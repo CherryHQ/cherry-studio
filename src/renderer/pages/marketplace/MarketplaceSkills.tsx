@@ -1,5 +1,5 @@
 import { Check, Loader2, Plus, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog, ScrollArea } from '@cherrystudio/ui'
@@ -10,11 +10,98 @@ import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
-import { MarketplaceCard, MarketplaceCardAction, MarketplaceGrid, MarketplaceLoadState } from './MarketplaceComponents'
+import {
+  MarketplaceCard,
+  MarketplaceCardAction,
+  MarketplaceGrid,
+  MarketplaceLoadState,
+  MarketplaceVirtualSections
+} from './MarketplaceComponents'
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 import type { MarketplaceUninstallPlan, useMarketplace } from './useMarketplace'
+
+const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
+  skill,
+  count,
+  complete,
+  busy,
+  installDisabled,
+  uninstallDisabled,
+  language,
+  installLabel,
+  uninstallLabel,
+  onOpen,
+  onInstall,
+  onRequestUninstall
+}: {
+  skill: MarketplaceSkill
+  count: number
+  complete: boolean
+  busy: boolean
+  installDisabled: boolean
+  uninstallDisabled: boolean
+  language: string
+  installLabel: string
+  uninstallLabel: string
+  onOpen: (skill: MarketplaceSkill, event: MouseEvent<HTMLButtonElement>) => void
+  onInstall: (skill: MarketplaceSkill) => void
+  onRequestUninstall: (skill: MarketplaceSkill) => void
+}) {
+  const { t } = useTranslation()
+  const name = localizeMarketplaceText(skill.name, language)
+  const description = localizeMarketplaceText(skill.description, language)
+
+  return (
+    <MarketplaceCard
+      name={name}
+      description={description}
+      icon={<MarketplaceSkillIcon skill={skill} />}
+      onOpen={(event) => onOpen(skill, event)}
+      action={
+        <>
+          <MarketplaceCardAction
+            className={complete ? 'hover:bg-destructive/10 hover:text-destructive' : undefined}
+            aria-label={(complete ? uninstallLabel : installLabel) + ': ' + name}
+            title={complete ? uninstallLabel : installLabel}
+            disabled={installDisabled}
+            aria-busy={busy}
+            onClick={() => {
+              if (complete) onRequestUninstall(skill)
+              else onInstall(skill)
+            }}>
+            {busy ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : complete ? (
+              <Check className="size-4" />
+            ) : (
+              <Plus className="size-4" />
+            )}
+          </MarketplaceCardAction>
+          {count > 0 && !complete ? (
+            <MarketplaceCardAction
+              className="hover:bg-destructive/10 hover:text-destructive"
+              aria-label={uninstallLabel + ': ' + name}
+              title={uninstallLabel}
+              disabled={uninstallDisabled}
+              onClick={() => onRequestUninstall(skill)}>
+              <Trash2 className="size-4" />
+            </MarketplaceCardAction>
+          ) : null}
+        </>
+      }>
+      {count > 0 && !complete ? (
+        <span className="text-foreground-tertiary text-xs">
+          {t('marketplace.partial_install', {
+            installed: count,
+            total: skill.membersKnown ? skill.members.length : '—'
+          })}
+        </span>
+      ) : null}
+    </MarketplaceCard>
+  )
+})
 
 export function MarketplaceSkills({
   market,
@@ -170,29 +257,39 @@ export function MarketplaceSkills({
     }
   }, [completePluginInstall, pendingPluginReview, t])
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const preparedSkills = useMemo(() => {
+    const items = (catalog.data ?? []).map((skill) => ({
+      skill,
+      haystack: [skill.name.en, skill.name.zh, skill.description.en, skill.description.zh, skill.author, ...skill.tags]
+        .join(' ')
+        .toLocaleLowerCase()
+    }))
+    items.sort((a, b) => (b.skill.downloads ?? 0) - (a.skill.downloads ?? 0))
+    return items
+  }, [catalog.data])
   const filtered = useMemo(() => {
     const search = query.trim().toLocaleLowerCase()
-    return (catalog.data ?? [])
+    return preparedSkills
       .filter(
-        (skill) =>
-          (preview || !category || skill.domain === category) &&
-          [skill.name.en, skill.name.zh, skill.description.en, skill.description.zh, skill.author, ...skill.tags]
-            .join(' ')
-            .toLocaleLowerCase()
-            .includes(search)
+        ({ skill, haystack }) =>
+          (preview || !category || skill.domain === category) && (!search || haystack.includes(search))
       )
-      .sort((a, b) => (b.downloads ?? 0) - (a.downloads ?? 0))
-  }, [catalog.data, query, category, preview])
-  const groups = useMemo<[string, MarketplaceSkill[]][]>(() => {
-    if (preview) return [['', filtered.slice(0, 6)]]
+      .map(({ skill }) => skill)
+  }, [preparedSkills, query, category, preview])
+  const sections = useMemo(() => {
+    if (preview) return [{ key: '', title: undefined, items: filtered.slice(0, 6) }]
     const grouped = new Map<string, MarketplaceSkill[]>()
     for (const skill of filtered) {
       const group = grouped.get(skill.domain) ?? []
       group.push(skill)
       grouped.set(skill.domain, group)
     }
-    return [...grouped]
-  }, [filtered, preview])
+    return [...grouped].map(([domain, skills]) => ({
+      key: domain,
+      title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
+      items: skills
+    }))
+  }, [filtered, preview, t])
   const resolveUninstallPlan = useCallback(
     (skill: MarketplaceSkill): MarketplaceUninstallPlan => {
       if (getUninstallPlan) return getUninstallPlan(skill)
@@ -228,8 +325,83 @@ export function MarketplaceSkills({
       : null
   const uninstallStandaloneSkills = uninstallTarget?.plan.standaloneSkills ?? []
   const pluginReviewBusy = previewingSkillId !== null || pendingPluginReview !== null || confirmingPluginReview
+  const installLabel = t('settings.skills.install')
+  const uninstallLabel = t('library.action.uninstall')
 
-  return (
+  const handleOpen = useCallback((skill: MarketplaceSkill, event: MouseEvent<HTMLButtonElement>) => {
+    triggerRef.current = event.currentTarget
+    setSelected(skill)
+    setDetailOpen(true)
+  }, [])
+  const handleInstallCard = useCallback(
+    (skill: MarketplaceSkill) => {
+      void handleInstall(skill)
+    },
+    [handleInstall]
+  )
+  const handleRequestUninstall = useCallback(
+    (skill: MarketplaceSkill) => {
+      const plan = resolveUninstallPlan(skill)
+      if (!plan.ownershipUnresolved) {
+        setUninstallTarget({ skill, plan })
+      }
+    },
+    [resolveUninstallPlan]
+  )
+  const renderSkillItem = useCallback(
+    (skill: MarketplaceSkill) => {
+      const count = installedCount(skill)
+      const complete = isInstalled ? isInstalled(skill) : skill.members.length > 0 && count === skill.members.length
+      const uninstallPlan = complete || count > 0 ? resolveUninstallPlan(skill) : null
+      const uninstallBlocked = Boolean(uninstallPlan?.ownershipUnresolved)
+      const isGithubPackage = Boolean(isGithubPluginPackage?.(skill))
+      const busy =
+        mutating.has(skill.id) ||
+        previewingSkillId === skill.id ||
+        (confirmingPluginReview && pendingPluginReview?.skill.id === skill.id)
+      const installDisabled =
+        busy ||
+        installedUnavailable ||
+        (complete ? uninstallBlocked : !skill.hasPackage || (isGithubPackage && pluginReviewBusy))
+      const uninstallDisabled = busy || installedUnavailable || uninstallBlocked
+      return (
+        <MarketplaceSkillCard
+          skill={skill}
+          count={count}
+          complete={complete}
+          busy={busy}
+          installDisabled={installDisabled}
+          uninstallDisabled={uninstallDisabled}
+          language={i18n.language}
+          installLabel={installLabel}
+          uninstallLabel={uninstallLabel}
+          onOpen={handleOpen}
+          onInstall={handleInstallCard}
+          onRequestUninstall={handleRequestUninstall}
+        />
+      )
+    },
+    [
+      confirmingPluginReview,
+      handleInstallCard,
+      handleOpen,
+      handleRequestUninstall,
+      i18n.language,
+      installLabel,
+      installedCount,
+      installedUnavailable,
+      isGithubPluginPackage,
+      isInstalled,
+      mutating,
+      pendingPluginReview?.skill.id,
+      pluginReviewBusy,
+      previewingSkillId,
+      resolveUninstallPlan,
+      uninstallLabel
+    ]
+  )
+
+  const headerContent = (
     <>
       <MarketplaceLoadState
         loading={catalog.isLoading}
@@ -253,97 +425,29 @@ export function MarketplaceSkills({
           {t('marketplace.subscription.skipped', { count: skipped })}
         </p>
       ) : null}
-      {groups.map(([domain, skills]) => (
-        <section key={domain} className="mb-7 last:mb-0">
-          {domain ? (
-            <h2 className="mb-3 text-sm font-medium">
-              {MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain}
-            </h2>
-          ) : null}
-          <MarketplaceGrid
-            items={skills}
-            renderItem={(skill) => {
-              const count = installedCount(skill)
-              const complete = isInstalled
-                ? isInstalled(skill)
-                : skill.members.length > 0 && count === skill.members.length
-              const uninstallPlan = complete || count > 0 ? resolveUninstallPlan(skill) : null
-              const uninstallBlocked = Boolean(uninstallPlan?.ownershipUnresolved)
-              const isGithubPackage = Boolean(isGithubPluginPackage?.(skill))
-              const busy =
-                mutating.has(skill.id) ||
-                previewingSkillId === skill.id ||
-                (confirmingPluginReview && pendingPluginReview?.skill.id === skill.id)
-              const name = localizeMarketplaceText(skill.name, i18n.language)
-              return (
-                <MarketplaceCard
-                  name={name}
-                  description={localizeMarketplaceText(skill.description, i18n.language)}
-                  icon={<MarketplaceSkillIcon skill={skill} />}
-                  onOpen={(event) => {
-                    triggerRef.current = event.currentTarget
-                    setSelected(skill)
-                    setDetailOpen(true)
-                  }}
-                  action={
-                    <>
-                      <MarketplaceCardAction
-                        className={complete ? 'hover:bg-destructive/10 hover:text-destructive' : undefined}
-                        aria-label={t(complete ? 'library.action.uninstall' : 'settings.skills.install') + ': ' + name}
-                        title={t(complete ? 'library.action.uninstall' : 'settings.skills.install')}
-                        disabled={
-                          busy ||
-                          installedUnavailable ||
-                          (complete ? uninstallBlocked : !skill.hasPackage || (isGithubPackage && pluginReviewBusy))
-                        }
-                        aria-busy={busy}
-                        onClick={() => {
-                          if (complete) {
-                            if (uninstallPlan && !uninstallPlan.ownershipUnresolved) {
-                              setUninstallTarget({ skill, plan: uninstallPlan })
-                            }
-                          } else {
-                            void handleInstall(skill)
-                          }
-                        }}>
-                        {busy ? (
-                          <Loader2 className="size-4 animate-spin" />
-                        ) : complete ? (
-                          <Check className="size-4" />
-                        ) : (
-                          <Plus className="size-4" />
-                        )}
-                      </MarketplaceCardAction>
-                      {count > 0 && !complete ? (
-                        <MarketplaceCardAction
-                          className="hover:bg-destructive/10 hover:text-destructive"
-                          aria-label={t('library.action.uninstall') + ': ' + name}
-                          title={t('library.action.uninstall')}
-                          disabled={busy || installedUnavailable || uninstallBlocked}
-                          onClick={() => {
-                            if (uninstallPlan && !uninstallPlan.ownershipUnresolved) {
-                              setUninstallTarget({ skill, plan: uninstallPlan })
-                            }
-                          }}>
-                          <Trash2 className="size-4" />
-                        </MarketplaceCardAction>
-                      ) : null}
-                    </>
-                  }>
-                  {count > 0 && !complete ? (
-                    <span className="text-foreground-tertiary text-xs">
-                      {t('marketplace.partial_install', {
-                        installed: count,
-                        total: skill.membersKnown ? skill.members.length : '—'
-                      })}
-                    </span>
-                  ) : null}
-                </MarketplaceCard>
-              )
-            }}
-          />
-        </section>
-      ))}
+    </>
+  )
+
+  return (
+    <>
+      {preview ? (
+        <>
+          {headerContent}
+          {sections.map((section) => (
+            <section key={section.key} className="mb-7 last:mb-0">
+              {section.title ? <h2 className="mb-3 text-sm font-medium">{section.title}</h2> : null}
+              <MarketplaceGrid items={section.items} renderItem={renderSkillItem} />
+            </section>
+          ))}
+        </>
+      ) : (
+        <MarketplaceVirtualSections
+          sections={sections}
+          header={headerContent}
+          resetScrollKey={`${query}:${category}`}
+          renderItem={renderSkillItem}
+        />
+      )}
       <MarketplaceSkillDialog
         skill={catalog.data?.find((item) => item.id === selected?.id) ?? selected}
         open={detailOpen && active}

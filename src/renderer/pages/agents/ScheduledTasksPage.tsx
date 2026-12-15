@@ -3,7 +3,16 @@ import { Plus } from 'lucide-react'
 import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  EmptyState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip
+} from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { ConversationNavigationPane } from '@renderer/components/chat/shell/ConversationNavigationPane'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
@@ -134,7 +143,7 @@ export default function ScheduledTasksPage() {
   }
   // The pane content clips its children, so half of the pane padding sits inside it as room for focus halos.
   const pane = (
-    <ConversationNavigationPane className="border-r-[0.5px] border-border bg-background p-[3px] text-foreground">
+    <ConversationNavigationPane className="border-r-[0.5px] border-border p-[3px] text-foreground">
       <ResourceList.Header className="px-[3px] pt-[3px]">
         <ResourceList.HeaderItem
           ref={triggerRef}
@@ -218,19 +227,21 @@ export default function ScheduledTasksPage() {
     <div
       className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground"
       role={error ? 'alert' : 'status'}>
-      <p>
-        {error
-          ? t('scheduledTasks.unavailable')
-          : pending
-            ? t('common.loading')
-            : !taskId
-              ? t('scheduledTasks.select')
+      {!error && !pending && !taskId ? (
+        <EmptyState title={t('scheduledTasks.select')} />
+      ) : (
+        <p>
+          {error
+            ? t('scheduledTasks.unavailable')
+            : pending
+              ? t('common.loading')
               : conversation.hasMore
                 ? t('scheduledTasks.moreHistory')
                 : waitingForFirstRun
                   ? t('agent.tasks.reuseSession.pending')
                   : t('scheduledTasks.noConversation')}
-      </p>
+        </p>
+      )}
       {!!error && resultError && <p className="whitespace-pre-wrap break-words">{resultError}</p>}
       {!!error && (
         <Button

@@ -216,6 +216,50 @@ function rowToDescriptorSummary(row: PluginInstallationRow): PluginDescriptorSum
   }
 }
 
+function builtinSummaryToCatalogItem(summary: PluginDescriptorSummary): PluginCatalogItem {
+  return {
+    ...summary,
+    source: 'builtin',
+    sourceUrl: null,
+    display: {
+      displayName: titleCaseId(summary.id)
+    },
+    skills: [],
+    mcpServers: [],
+    diagnostics: []
+  }
+}
+
+interface ProjectedPluginIdsEntry {
+  readonly skillIdByComponentKey: Map<string, string>
+  readonly mcpIdByComponentKey: Map<string, string>
+  readonly skillIdByFolderKey: Map<string, string>
+  readonly serverIdByRef: Map<string, string>
+  hasProjectedSkills: boolean
+}
+
+const CATALOG_PARSE_CONCURRENCY = 6
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workerCount = Math.min(limit, items.length)
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex++
+        results[currentIndex] = await fn(items[currentIndex], currentIndex)
+      }
+    })
+  )
+  return results
+}
+
 function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageMetadata): PluginCatalogItem {
   const summary = rowToDescriptorSummary(row)
   const source: PluginCatalogItem['source'] = row.source === 'local' || row.source === 'archive' ? row.source : 'remote'
@@ -267,25 +311,25 @@ export class PluginManagerService extends BaseService {
   }
 
   async listCatalog(): Promise<PluginCatalogItem[]> {
-    const builtins: PluginCatalogItem[] = application
-      .get('PluginRegistryService')
-      .listPlugins()
-      .map((summary) => ({
-        ...summary,
-        source: 'builtin',
-        sourceUrl: null,
-        display: {
-          displayName: titleCaseId(summary.id)
-        },
-        skills: [],
-        mcpServers: [],
-        diagnostics: []
-      }))
+    const builtins = application.get('PluginRegistryService').listPlugins().map(builtinSummaryToCatalogItem)
     const rows = pluginInstallationService.listAll()
-    const installed = (await Promise.all(rows.map((row) => this.resolveCatalogItem(row)))).filter(
-      (item): item is PluginCatalogItem => item !== null
-    )
+    if (rows.length === 0) return builtins
+    const projectedIndex = this.buildProjectedIdsIndex()
+    const installed = (
+      await mapWithConcurrency(rows, CATALOG_PARSE_CONCURRENCY, (row) => this.resolveCatalogItem(row, projectedIndex))
+    ).filter((item): item is PluginCatalogItem => item !== null)
     return [...builtins, ...installed]
+  }
+
+  async getCatalogItem(pluginId: string): Promise<PluginCatalogItem | null> {
+    const registry = application.get('PluginRegistryService')
+    if (registry.hasPlugin(pluginId)) {
+      const summary = registry.listPlugins().find((item) => item.id === pluginId)
+      return summary ? builtinSummaryToCatalogItem(summary) : null
+    }
+    const row = pluginInstallationService.getById(pluginId)
+    if (!row) return null
+    return this.resolveCatalogItem(row)
   }
 
   async previewInstall(input: PluginInstallSourceRequest, senderId: WindowId | null): Promise<PluginInstallPreview> {
@@ -918,19 +962,76 @@ export class PluginManagerService extends BaseService {
     logger.info('Uninstalled plugin package', { pluginId })
   }
 
-  private hydrateProjectedIds(pluginId: string, metadata: ResolvedPackageMetadata): ResolvedPackageMetadata {
-    const components = pluginComponentService.listByPlugin(pluginId)
-    const skillIdByComponentKey = new Map(
-      components.filter((c) => c.kind === 'skill').map((c) => [c.componentKey, c.targetId])
-    )
-    const mcpIdByComponentKey = new Map(
-      components.filter((c) => c.kind === 'mcp').map((c) => [c.componentKey, c.targetId])
-    )
-    const skillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
-    const skillIdByFolderKey = new Map(skillRows.map((row) => [normalizeFolderKey(row.folderName), row.id]))
-    const serverRows = mcpServerService.listBySourcePluginId(pluginId)
-    const serverIdByRef = new Map(serverRows.filter((row) => row.reference).map((row) => [row.reference!, row.id]))
+  private buildProjectedIdsIndex(): Map<string, ProjectedPluginIdsEntry> {
+    const index = new Map<string, ProjectedPluginIdsEntry>()
+    const getOrCreate = (pluginId: string): ProjectedPluginIdsEntry => {
+      let entry = index.get(pluginId)
+      if (!entry) {
+        entry = {
+          skillIdByComponentKey: new Map(),
+          mcpIdByComponentKey: new Map(),
+          skillIdByFolderKey: new Map(),
+          serverIdByRef: new Map(),
+          hasProjectedSkills: false
+        }
+        index.set(pluginId, entry)
+      }
+      return entry
+    }
 
+    for (const component of pluginComponentService.listAll()) {
+      const entry = getOrCreate(component.pluginId)
+      if (component.kind === 'skill') {
+        entry.skillIdByComponentKey.set(component.componentKey, component.targetId)
+        entry.hasProjectedSkills = true
+      } else if (component.kind === 'mcp') {
+        entry.mcpIdByComponentKey.set(component.componentKey, component.targetId)
+      }
+    }
+
+    for (const skill of agentGlobalSkillService.listPluginSkillRefs()) {
+      const entry = getOrCreate(skill.sourcePluginId)
+      entry.skillIdByFolderKey.set(normalizeFolderKey(skill.folderName), skill.id)
+      entry.hasProjectedSkills = true
+    }
+
+    for (const server of mcpServerService.listPluginServerRefs()) {
+      if (!server.reference) continue
+      const entry = getOrCreate(server.sourcePluginId)
+      entry.serverIdByRef.set(server.reference, server.id)
+    }
+
+    return index
+  }
+
+  private hydrateProjectedIds(
+    pluginId: string,
+    metadata: ResolvedPackageMetadata,
+    projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
+  ): ResolvedPackageMetadata {
+    const indexed = projectedIndex?.get(pluginId)
+    let skillIdByComponentKey: ReadonlyMap<string, string>
+    let mcpIdByComponentKey: ReadonlyMap<string, string>
+    let skillIdByFolderKey: ReadonlyMap<string, string>
+    let serverIdByRef: ReadonlyMap<string, string>
+
+    if (projectedIndex) {
+      if (!indexed) return metadata
+      skillIdByComponentKey = indexed.skillIdByComponentKey
+      mcpIdByComponentKey = indexed.mcpIdByComponentKey
+      skillIdByFolderKey = indexed.skillIdByFolderKey
+      serverIdByRef = indexed.serverIdByRef
+    } else {
+      const components = pluginComponentService.listByPlugin(pluginId)
+      skillIdByComponentKey = new Map(
+        components.filter((c) => c.kind === 'skill').map((c) => [c.componentKey, c.targetId])
+      )
+      mcpIdByComponentKey = new Map(components.filter((c) => c.kind === 'mcp').map((c) => [c.componentKey, c.targetId]))
+      const skillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
+      skillIdByFolderKey = new Map(skillRows.map((row) => [normalizeFolderKey(row.folderName), row.id]))
+      const serverRows = mcpServerService.listBySourcePluginId(pluginId)
+      serverIdByRef = new Map(serverRows.filter((row) => row.reference).map((row) => [row.reference!, row.id]))
+    }
     return {
       ...metadata,
       skills: metadata.skills.map((skill) => {
@@ -949,11 +1050,13 @@ export class PluginManagerService extends BaseService {
   private async parseInstalledPackage(
     pluginId: string,
     packageDir: string,
-    dataDir: string
+    dataDir: string,
+    hasProjectedSkillsOverride?: boolean
   ): Promise<ParsedPluginPackage> {
     const hasProjectedSkills =
-      pluginComponentService.listByPluginAndKind(pluginId, 'skill').length > 0 ||
-      agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0
+      hasProjectedSkillsOverride ??
+      (pluginComponentService.listByPluginAndKind(pluginId, 'skill').length > 0 ||
+        agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0)
 
     try {
       const parsed = await parsePluginPackage(packageDir, {
@@ -978,10 +1081,13 @@ export class PluginManagerService extends BaseService {
     })
   }
 
-  private async resolveCatalogItem(row: PluginInstallationRow): Promise<PluginCatalogItem | null> {
+  private async resolveCatalogItem(
+    row: PluginInstallationRow,
+    projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
+  ): Promise<PluginCatalogItem | null> {
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
-      return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata))
+      return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata, projectedIndex))
     }
 
     // Serialize cold disk reads per plugin so in-flight swaps/rollbacks cannot poison metadataCache.
@@ -991,16 +1097,19 @@ export class PluginManagerService extends BaseService {
 
       const cachedAfterLock = this.metadataCache.get(current.id)
       if (cachedAfterLock && cachedAfterLock.digest === current.digest) {
-        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, cachedAfterLock.metadata))
+        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, cachedAfterLock.metadata, projectedIndex))
       }
 
       const packageDir = application.getPath('feature.plugins.packages', current.id)
       const dataDir = application.getPath('feature.plugins.data', current.id)
+      const hasProjectedSkillsOverride = projectedIndex
+        ? (projectedIndex.get(current.id)?.hasProjectedSkills ?? false)
+        : undefined
       try {
-        const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir)
+        const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir, hasProjectedSkillsOverride)
         const metadata = toCatalogMetadata(parsed)
         this.metadataCache.set(current.id, { digest: current.digest, metadata })
-        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata))
+        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata, projectedIndex))
       } catch (error) {
         logger.warn('Failed to parse installed plugin package metadata from disk', {
           pluginId: current.id,

@@ -10,6 +10,7 @@ import {
   useRef,
   useState
 } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { HtmlArtifactPopupHost } from '@renderer/components/chat/HtmlArtifactPopupHost'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -17,6 +18,7 @@ import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/Chat
 import MultiSelectActionPopup from '@renderer/components/chat/messages/MultiSelectActionPopup'
 import LoadingIcon from '@renderer/components/icons/LoadingIcon'
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
@@ -124,6 +126,10 @@ type MessageGroupLayerProps = ComponentProps<typeof MessageGroup> & {
   sidePaddingPx: number
   messageEndInsetPx: number
   messageHead?: ReactNode
+  messageFooter?: {
+    messageId: string
+    content: ReactNode
+  }
 }
 
 function MessageGroupLayer({
@@ -135,6 +141,7 @@ function MessageGroupLayer({
   sidePaddingPx,
   messageEndInsetPx,
   messageHead,
+  messageFooter,
   messages,
   partsByMessageId,
   ...messageGroupProps
@@ -159,7 +166,13 @@ function MessageGroupLayer({
             paddingRight: sidePaddingPx + messageEndInsetPx + railGutterPx
           }}>
           {messageHead}
-          <MessageGroup key={groupKey} {...messageGroupProps} messages={messages} partsByMessageId={partsByMessageId} />
+          <MessageGroup
+            key={groupKey}
+            {...messageGroupProps}
+            messages={messages}
+            partsByMessageId={partsByMessageId}
+            messageFooter={messageFooter}
+          />
         </NarrowLayout>
       </div>
     </PartsProvider>
@@ -202,16 +215,22 @@ const MessageLayer = memo(MessageGroupLayer, (previous, next) => {
     previous.isLatestAssistantGroup === next.isLatestAssistantGroup &&
     previous.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
     previous.messageTail === next.messageTail &&
-    previous.messageHead === next.messageHead
+    previous.messageHead === next.messageHead &&
+    previous.aiDisclaimer === next.aiDisclaimer &&
+    previous.messageFooter?.messageId === next.messageFooter?.messageId &&
+    previous.messageFooter?.content === next.messageFooter?.content
   )
 })
 
 interface MessageListProps {
   enableSearch?: boolean
+  showAiDisclaimer?: boolean
   scrollPositionKey?: string
 }
 
-const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListProps) => {
+const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPositionKey }: MessageListProps) => {
+  const { t } = useTranslation()
+  const edition = useAppEdition()
   const data = useMessageListData()
   const actions = useMessageListActions()
   const meta = useMessageListMeta()
@@ -224,7 +243,16 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
   // message column; this component both writes it (via the resize observer
   // below) and renders from it.
   const { setForceWideLayout, railGutterPx, setRailGutterPx, sidePaddingPx, messageEndInsetPx } = useChatLayoutMode()
-  const { topic, beforeList, afterMessages, messageHead, messageTail, hasOlder = false, messageNavigation } = data
+  const {
+    topic,
+    beforeList,
+    afterMessages,
+    messageHead,
+    messageTail,
+    messageFooters,
+    hasOlder = false,
+    messageNavigation
+  } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
   const messages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
@@ -297,7 +325,11 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
         : [],
     [groupedMessages, latestAssistantGroupKey]
   )
-  const shouldKeepLatestAssistantGroupMounted = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
+  const isLatestAssistantGroupProcessing = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
+  const aiDisclaimer =
+    showAiDisclaimer && edition === 'cn' && !isLatestAssistantGroupProcessing
+      ? t('chat.input.ai_disclaimer')
+      : undefined
   const streamingLayers = data.streamingLayers
   const liveMessageIds = streamingLayers?.liveMessageIds ?? EMPTY_LIVE_MESSAGE_IDS
   const liveMessageIdSet = useMemo(() => new Set(liveMessageIds), [liveMessageIds])
@@ -791,10 +823,10 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
 
   const keepMountedKeys = useMemo(() => {
     const keys = new Set<string>()
-    if (shouldKeepLatestAssistantGroupMounted && latestAssistantGroupKey) keys.add(latestAssistantGroupKey)
+    if (isLatestAssistantGroupProcessing && latestAssistantGroupKey) keys.add(latestAssistantGroupKey)
     for (const key of leasedGroupKeys) keys.add(key)
     return [...keys]
-  }, [leasedGroupKeys, latestAssistantGroupKey, shouldKeepLatestAssistantGroupMounted])
+  }, [leasedGroupKeys, latestAssistantGroupKey, isLatestAssistantGroupProcessing])
 
   const getMessageParts = useCallback(
     (messageId: string) =>
@@ -901,11 +933,22 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 )
               }
               const [key, groupMessages] = item
+              const isLatestAssistantGroup = key === latestAssistantGroupKey
               const groupMessageTail =
                 messageTail && groupMessages.some((message) => message.id === messageTail.messageId)
                   ? messageTail
                   : undefined
               const groupMessageHead = messageHead?.messageId === groupMessages[0]?.id ? messageHead.content : undefined
+              let groupMessageFooter: MessageGroupLayerProps['messageFooter']
+              if (messageFooters?.size) {
+                for (let i = groupMessages.length - 1; i >= 0; i--) {
+                  const candidate = messageFooters.get(groupMessages[i].id)
+                  if (candidate !== undefined) {
+                    groupMessageFooter = { messageId: groupMessages[i].id, content: candidate }
+                    break
+                  }
+                }
+              }
               const props: MessageGroupLayerProps = {
                 groupKey: key,
                 isLive: index >= firstLiveGroupIndex,
@@ -915,10 +958,12 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 sidePaddingPx,
                 messageEndInsetPx,
                 quoteTopicId: actions.locateMessage ? topic.id : undefined,
-                isLatestAssistantGroup: key === latestAssistantGroupKey,
+                isLatestAssistantGroup,
+                aiDisclaimer: isLatestAssistantGroup ? aiDisclaimer : undefined,
                 directAssistantModelsByUserId,
                 messageTail: groupMessageTail,
                 messageHead: groupMessageHead,
+                messageFooter: groupMessageFooter,
                 messages: groupMessages,
                 partsByMessageId:
                   index < firstLiveGroupIndex && streamingLayers

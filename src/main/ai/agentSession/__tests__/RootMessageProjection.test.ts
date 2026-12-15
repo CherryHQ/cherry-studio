@@ -9,6 +9,7 @@ import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionToolOutputTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
@@ -1518,6 +1519,103 @@ it('restores checkpoints with coexisting legacy/canonical sources or overlapping
   ])
 })
 
+it.each([
+  { path: 'reopen', trigger: 'metadata', taskId: '1' },
+  { path: 'reopen', trigger: 'output', taskId: '7' },
+  { path: 'committed reply', trigger: 'output', taskId: '7' },
+  { path: 'same reply', trigger: 'metadata', taskId: '1' }
+])('retains an offloaded TaskCreate title after $path ($trigger)', ({ path, trigger, taskId }) => {
+  const f = fixture()
+  const reply1 = f.reply()
+  const large = 'x'.repeat(40 * 1024)
+  const subject = 'Build shared projector'
+  f.projection.accept(
+    f.update([
+      {
+        id: 'native-create',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'Read',
+            toolCallId: 'read',
+            state: 'output-available',
+            input: {},
+            output: 'UNRELATED_LIVE_SENTINEL' + large
+          },
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskCreate',
+            toolCallId: 'create',
+            state: 'output-available',
+            input: { subject },
+            output: { task: { id: taskId, subject }, ...(trigger === 'output' && { details: large }) },
+            ...(trigger === 'metadata' && { resultProviderMetadata: { provider: { details: large } } })
+          }
+        ]
+      }
+    ]),
+    reply1
+  )
+
+  if (path === 'same reply') {
+    const completed = f.projection.completions(f.projection.replyEntries(reply1)!)
+    expect(messages.saveCompletedMessageParts(f.sessionId, reply1, completed)).toBe(true)
+    f.projection.committed(reply1, completed.parts)
+  } else {
+    f.save(reply1)
+    f.projection.committedReply(reply1)
+  }
+
+  const column = agentSessionToolOutputTable.output
+  const decode = column.mapFromDriverValue.bind(column)
+  const guard = vi.spyOn(column, 'mapFromDriverValue').mockImplementation((raw) => {
+    if (typeof raw === 'string' && raw.includes('UNRELATED_LIVE_SENTINEL')) throw new Error('Decoded unrelated Read')
+    return decode(raw)
+  })
+  try {
+    const projection = path === 'reopen' ? f.reopen() : f.projection
+    const target = path === 'same reply' ? reply1 : f.reply()
+    projection.accept(
+      f.update([
+        {
+          id: 'native-update',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'TaskUpdate',
+              toolCallId: 'update',
+              state: 'output-available',
+              input: { taskId, status: 'completed' },
+              output: { success: true }
+            }
+          ]
+        }
+      ]),
+      target
+    )
+    expect(projection.parts(target)).toContainEqual({
+      type: 'data-agent-plan',
+      id: 'task-plan',
+      data: { entries: [{ id: taskId, content: subject, status: 'completed' }] }
+    })
+    for (const entries of [messages.getStoredMessageParts(f.sessionId, reply1), projection.replyEntries(reply1)!]) {
+      for (const toolCallId of ['read', 'create']) {
+        const entry = entries.find(({ payload }) => isToolUIPart(payload) && payload.toolCallId === toolCallId)
+        expect(entry?.payload).toMatchObject({
+          output: {
+            $deferredToolResult: { toolCallId, partId: entry?.partId },
+            ...(toolCallId === 'create' && trigger === 'metadata' && { archivedProviderMetadata: true })
+          }
+        })
+      }
+    }
+  } finally {
+    guard.mockRestore()
+  }
+})
+
 it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate after reopen, and fills legacy history on read', () => {
   const f = fixture()
   const reply1 = f.reply()
@@ -1925,4 +2023,85 @@ it('retains the plan until a terminal TodoWrite replaces an unavailable TaskList
   } finally {
     lookup.mockRestore()
   }
+})
+
+it('keeps an archived task title when an offloaded failed TaskList replays', () => {
+  const f = fixture()
+  const archived = f.reply()
+  const taskControl = (action: 'create' | 'list' | 'update') => ({
+    cherry: { transport: 'acp', canonicalTool: { kind: 'task_control', action } }
+  })
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskCreate',
+            toolCallId: 'create',
+            state: 'output-available',
+            input: { subject: 'Keep this title' },
+            output: { task: { id: '7', subject: 'Keep this title' } },
+            callProviderMetadata: taskControl('create')
+          },
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskList',
+            toolCallId: 'list',
+            state: 'output-available',
+            input: {},
+            output: { isError: true, tasks: [], detail: 'x'.repeat(40000) },
+            callProviderMetadata: taskControl('list')
+          }
+        ]
+      }
+    ]),
+    archived
+  )
+  messages.saveMessage(
+    {
+      sessionId: f.sessionId,
+      partBody: f.projection.partBody(archived)!,
+      message: { id: archived, role: 'assistant', status: 'success', data: {} }
+    },
+    { projection: f.projection.checkpoint() }
+  )
+  expect(messages.getStoredMessageParts(f.sessionId, archived)).toContainEqual(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        toolCallId: 'list',
+        output: expect.objectContaining({ $deferredToolResult: expect.anything() })
+      })
+    })
+  )
+
+  const reopened = f.reopen()
+  const reply = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'next',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskUpdate',
+            toolCallId: 'update',
+            state: 'output-available',
+            input: { taskId: '7', status: 'completed' },
+            output: { success: true },
+            callProviderMetadata: taskControl('update')
+          }
+        ]
+      }
+    ]),
+    reply
+  )
+  expect(reopened.parts(reply)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: { entries: [{ id: '7', content: 'Keep this title', status: 'completed' }] }
+  })
 })

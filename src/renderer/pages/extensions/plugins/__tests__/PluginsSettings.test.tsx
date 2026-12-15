@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
+import type { ReactElement } from 'react'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
@@ -19,9 +21,10 @@ import {
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
 
-const { navigateMock, listeners } = vi.hoisted(() => ({
+const { navigateMock, listeners, refetchSkillsMock } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
-  listeners: new Map<string, Set<(payload: unknown) => void>>()
+  listeners: new Map<string, Set<(payload: unknown) => void>>(),
+  refetchSkillsMock: vi.fn()
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -36,12 +39,22 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
+vi.mock('@renderer/components/VirtualList', () => ({
+  DynamicVirtualList: ({ list, children, className, getItemKey, role, scrollerProps }: any) => (
+    <div role={role} aria-label={scrollerProps?.['aria-label']} className={className}>
+      {list.map((item: unknown, index: number) => (
+        <div key={getItemKey ? getItemKey(index) : index}>{children(item, index)}</div>
+      ))}
+    </div>
+  )
+}))
+
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
-  useQuery: () => ({ data: [], refetch: vi.fn() }),
+  useQuery: () => ({ data: [], refetch: refetchSkillsMock }),
   useDataChange: vi.fn(),
   useInvalidateCache: () => vi.fn()
 }))
@@ -98,6 +111,10 @@ vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) =>
   }
 })
 
+function renderWithSWR(ui: ReactElement, cache: Map<string, unknown> = new Map()) {
+  return render(<SWRConfig value={{ provider: () => cache as any, dedupingInterval: 0 }}>{ui}</SWRConfig>)
+}
+
 function emitIpcEvent(event: string, payload: unknown): void {
   for (const listener of listeners.get(event) ?? []) {
     listener(payload)
@@ -108,6 +125,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     listeners.clear()
+    refetchSkillsMock.mockReset()
     cacheService.setPersist('plugin.ui_persist_cache', {})
     await i18n.changeLanguage('en-US')
   })
@@ -147,9 +165,11 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     try {
       const { unmount } = render(
-        <CherryPluginUiHostProvider>
-          <div>host</div>
-        </CherryPluginUiHostProvider>
+        <ExtensionsProvider>
+          <CherryPluginUiHostProvider>
+            <div>host</div>
+          </CherryPluginUiHostProvider>
+        </ExtensionsProvider>
       )
 
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(true)
@@ -165,6 +185,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         } satisfies PluginDescriptorSummary)
       })
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(false)
+      expect(refetchSkillsMock).toHaveBeenCalledTimes(1)
 
       act(() => {
         emitIpcEvent('plugin.state_changed', {
@@ -267,7 +288,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
 
     try {
-      render(<PluginsSettings registry={registry} />)
+      renderWithSWR(<PluginsSettings registry={registry} />)
 
       expect(await screen.findByText('Fixture Remote')).toBeInTheDocument()
       expect(screen.getByText('Metadata-only description')).toBeInTheDocument()
@@ -707,7 +728,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       return undefined
     }) as typeof ipcApi.request)
 
-    const { unmount } = render(
+    const { unmount } = renderWithSWR(
       <ExtensionsProvider>
         <PluginsSettings registry={registry} />
       </ExtensionsProvider>
@@ -730,7 +751,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     // Now render detail page for the installed external plugin
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.catalog') return [installedItem]
+      if (route === 'plugin.get') return installedItem
       if (route === 'plugin.settings.get') return {}
       if (route === 'plugin.uninstall') return undefined
       return undefined
@@ -793,7 +814,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       return undefined
     }) as typeof ipcApi.request)
 
-    render(<PluginsSettings registry={registry} />)
+    renderWithSWR(<PluginsSettings registry={registry} />)
 
     const alphaRow = await screen.findByRole('button', { name: 'Alpha Toolkit' })
     expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
@@ -848,7 +869,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }
 
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.catalog') return [itemWithIds]
+      if (route === 'plugin.get') return itemWithIds
       if (route === 'plugin.settings.get') return {}
       return undefined
     }) as typeof ipcApi.request)
@@ -952,7 +973,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       return undefined
     }) as typeof ipcApi.request)
 
-    render(<PluginsSettings registry={registry} />)
+    renderWithSWR(<PluginsSettings registry={registry} />)
 
     await screen.findByRole('button', { name: 'Builtin Plugin' })
     expect(screen.queryByRole('tab')).not.toBeInTheDocument()
@@ -978,29 +999,28 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     const user = userEvent.setup()
     const longDescription = 'Long plugin description '.repeat(12).trim()
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.catalog') {
-        return [
-          {
-            id: 'long-desc-plugin',
-            version: '0.0.0',
-            builtin: false,
-            installState: 'installed-enabled' as const,
-            runtimeState: 'active' as const,
-            generation: 1,
-            source: 'remote' as const,
-            manifestSource: 'skills-collection',
-            display: { displayName: 'Long Desc Plugin', shortDescription: longDescription },
-            skills: [],
-            mcpServers: [],
-            diagnostics: []
-          }
-        ]
+      if (route === 'plugin.catalog' || route === 'plugin.get') {
+        const longItem = {
+          id: 'long-desc-plugin',
+          version: '0.0.0',
+          builtin: false,
+          installState: 'installed-enabled' as const,
+          runtimeState: 'active' as const,
+          generation: 1,
+          source: 'remote' as const,
+          manifestSource: 'skills-collection',
+          display: { displayName: 'Long Desc Plugin', shortDescription: longDescription },
+          skills: [],
+          mcpServers: [],
+          diagnostics: []
+        }
+        return route === 'plugin.catalog' ? [longItem] : longItem
       }
       if (route === 'plugin.settings.get') return {}
       return undefined
     }) as typeof ipcApi.request)
 
-    render(<PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />)
+    renderWithSWR(<PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />)
 
     const descParagraph = await screen.findByText(longDescription)
     expect(descParagraph).toHaveClass('line-clamp-3')
@@ -1010,5 +1030,119 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await user.click(expandButton)
     expect(descParagraph).not.toHaveClass('line-clamp-3')
     expect(screen.getByRole('button', { name: /(collapse|收起)/i })).toBeInTheDocument()
+  })
+
+  it('patches state_changed in place for loaded plugins without refetching plugin.catalog', async () => {
+    const registry = new UiPluginRegistry()
+    const item = {
+      id: 'loaded-plugin',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'active' as const,
+      generation: 1,
+      source: 'local' as const,
+      display: { displayName: 'Loaded Plugin', shortDescription: 'Stays cached' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [item]
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(<PluginsSettings registry={registry} />)
+    expect(await screen.findByText('Loaded Plugin')).toBeInTheDocument()
+
+    const catalogCallsBefore = vi
+      .mocked(ipcApi.request)
+      .mock.calls.filter(([route]) => route === 'plugin.catalog').length
+    expect(catalogCallsBefore).toBe(1)
+
+    act(() => {
+      emitIpcEvent('plugin.state_changed', {
+        id: 'loaded-plugin',
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-disabled',
+        runtimeState: 'disposed',
+        generation: 2
+      } satisfies PluginDescriptorSummary)
+    })
+
+    expect(screen.getByRole('switch', { name: 'Loaded Plugin' })).not.toBeChecked()
+    const catalogCallsAfter = vi
+      .mocked(ipcApi.request)
+      .mock.calls.filter(([route]) => route === 'plugin.catalog').length
+    expect(catalogCallsAfter).toBe(1)
+  })
+
+  it('loads PluginSettingsDetail via plugin.get instead of plugin.catalog', async () => {
+    const registry = new UiPluginRegistry()
+    const item = {
+      id: 'detail-only',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'active' as const,
+      generation: 1,
+      source: 'local' as const,
+      display: { displayName: 'Detail Only Plugin' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: unknown) => {
+      if (route === 'plugin.get' && (input as { pluginId?: string })?.pluginId === 'detail-only') return item
+      if (route === 'plugin.settings.get') return {}
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(<PluginSettingsDetail pluginId="detail-only" registry={registry} />)
+    expect(await screen.findByText('Detail Only Plugin')).toBeInTheDocument()
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.get', { pluginId: 'detail-only' })
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.catalog')
+  })
+
+  it('seeds PluginSettingsDetail immediately from shared SWR catalog cache before plugin.get resolves', async () => {
+    const registry = new UiPluginRegistry()
+    const item = {
+      id: 'cached-plugin',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'active' as const,
+      generation: 1,
+      source: 'local' as const,
+      display: { displayName: 'Cached Plugin', shortDescription: 'From SWR cache' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    }
+    let resolveDetail!: (value: typeof item) => void
+    const pendingDetail = new Promise<typeof item>((resolve) => {
+      resolveDetail = resolve
+    })
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return pendingDetail
+      if (route === 'plugin.settings.get') return {}
+      return undefined
+    }) as typeof ipcApi.request)
+
+    const sharedCache = new Map<string, unknown>()
+    const listView = renderWithSWR(<PluginsSettings registry={registry} />, sharedCache)
+    expect(await screen.findByText('Cached Plugin')).toBeInTheDocument()
+    listView.unmount()
+
+    renderWithSWR(<PluginSettingsDetail pluginId="cached-plugin" registry={registry} />, sharedCache)
+    expect(screen.getByText('Cached Plugin')).toBeInTheDocument()
+    expect(screen.getByText('From SWR cache')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveDetail(item)
+    })
   })
 })

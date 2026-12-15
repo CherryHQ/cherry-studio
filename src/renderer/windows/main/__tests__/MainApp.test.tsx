@@ -35,7 +35,7 @@ vi.mock('@renderer/components/layout/TabsProvider', () => ({
   }
 }))
 
-vi.mock('@renderer/components/layout/AppShell', () => ({
+vi.mock('../AppShell', () => ({
   AppShell: () => <div data-testid="app-shell">app-shell</div>
 }))
 

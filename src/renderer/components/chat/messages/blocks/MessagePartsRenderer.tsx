@@ -1925,7 +1925,8 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
 }: MessagePartsRendererContentProps) {
   const { expandLiveToolSteps, expandToolSteps, subagentListTitle, thoughtAutoCollapse, userMessageDefaultExpanded } =
     useMessageRenderConfig()
-  const { openAgentToolFlow, openFile, previewFile, previewInputFile } = useMessageListActions()
+  const { openAgentToolFlow, openDiffReview, openFile, previewFile, previewInputFile } = useMessageListActions()
+  const hasHostDiffReview = Boolean(openDiffReview)
   const hoistNonImageFiles = !!hoistAttachments && !!(previewInputFile || previewFile || openFile)
   const isUserMessage = message.role === 'user'
   const subscribeDisclosures = React.useCallback(
@@ -2166,7 +2167,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const canRenderReportArtifacts =
     !isActiveTurnProcessing &&
     unsettledTextPlayoutPartIds.size === 0 &&
-    (reportArtifactToolResponses.length > 0 || changedPaths.length > 0)
+    (reportArtifactToolResponses.length > 0 || (changedPaths.length > 0 && !hasHostDiffReview))
   const placeholder = isActiveTurnProcessing ? (
     <AnimatedBlockWrapper key="message-loading-placeholder" enableAnimation={true}>
       <PlaceholderBlock isProcessing={true} createdAt={message.createdAt} status={placeholderStatus} />

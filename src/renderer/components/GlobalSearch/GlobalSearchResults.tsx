@@ -102,7 +102,7 @@ export function GlobalSearchGroupHeader({ group }: { group: GlobalSearchPanelGro
   return (
     <div
       role="presentation"
-      className="text-muted-foreground flex h-7 items-center gap-1.5 px-5 pt-1 text-sm font-medium">
+      className="text-muted-foreground flex h-7 items-center gap-1.5 px-4 pt-1 text-xs font-medium">
       <span>{t(getGroupLabelKey(group.id))}</span>
       <span>·</span>
       <span>{group.total ?? group.items.length}</span>
@@ -140,11 +140,11 @@ export function GlobalSearchGroupFooter({
         onMouseEnter={onMouseEnter}
         onClick={onOpen}
         className={cn(
-          'mx-5 flex h-8 w-[calc(100%-2.5rem)] items-center gap-1 rounded-lg py-0 pr-3 pl-8 text-left text-xs font-medium transition-[color]',
+          'mx-2 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg py-0 pr-3 pl-8 text-left text-xs font-medium transition-[color]',
           // The input keeps focus and forced colors drop the background, so outline the active row there.
           active
-            ? 'bg-muted/60 text-accent-foreground forced-colors:outline-2'
-            : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground'
+            ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
+            : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'
         )}>
         <span>{label}</span>
         <Icon className="size-4" />
@@ -207,13 +207,15 @@ export function GlobalSearchRow({
       onMouseEnter={onMouseEnter}
       onClick={onOpen}
       className={cn(
-        'mx-5 flex h-[48px] w-[calc(100%-2.5rem)] items-center gap-2.5 rounded-[12px] px-3 text-left transition-[color]',
-        active ? 'bg-muted/60 text-accent-foreground forced-colors:outline-2' : 'hover:bg-muted/40'
+        'mx-2 flex h-12 w-[calc(100%-1rem)] items-center gap-2.5 rounded-lg px-2 text-left transition-[color]',
+        active
+          ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
+          : 'hover:bg-resource-list-row-hover'
       )}>
       {emoji ? (
-        <AvatarGlyph emoji={emoji} size={32} className="bg-muted/50" />
+        <AvatarGlyph emoji={emoji} size={28} className="bg-background-subtle" />
       ) : (
-        <span className="text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-full bg-muted/50">
+        <span className="text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg bg-background-subtle">
           <Icon className="size-4" />
         </span>
       )}
@@ -257,7 +259,7 @@ export function GlobalMessageSearchGroupHeader({
   return (
     <div
       role="presentation"
-      className={cn('flex h-8 items-center gap-2 text-sm', inset === 'nested' ? 'px-8' : 'px-5')}>
+      className={cn('flex h-8 items-center gap-2 text-sm', inset === 'nested' ? 'px-8' : 'px-4')}>
       <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted/50">
         <Icon className="size-3.5" />
       </span>
@@ -309,10 +311,10 @@ export function GlobalMessageSearchRow({
           onClick={onOpen}
           className={cn(
             'flex h-8 items-center gap-1 rounded-lg py-0 pr-3 pl-8 text-left text-xs font-medium transition-[color]',
-            inset === 'nested' ? 'mx-8 w-[calc(100%-4rem)]' : 'mx-5 w-[calc(100%-2.5rem)]',
+            inset === 'nested' ? 'mx-8 w-[calc(100%-4rem)]' : 'mx-2 w-[calc(100%-1rem)]',
             active
-              ? 'bg-muted/60 text-accent-foreground forced-colors:outline-2'
-              : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground'
+              ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
+              : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'
           )}>
           <span>{t('globalSearch.messageSearch.more', { count: item.remainingCount })}</span>
           <ChevronDown className="size-4" />
@@ -344,8 +346,10 @@ export function GlobalMessageSearchRow({
       onClick={onOpen}
       className={cn(
         'group flex h-11 cursor-pointer items-center gap-2 rounded-[10px] pr-3 pl-8 text-left transition-[color]',
-        inset === 'nested' ? 'mx-8 w-[calc(100%-4rem)]' : 'mx-5 w-[calc(100%-2.5rem)]',
-        active ? 'bg-muted/60 text-accent-foreground forced-colors:outline-2' : 'hover:bg-muted/40'
+        inset === 'nested' ? 'mx-8 w-[calc(100%-4rem)]' : 'mx-2 w-[calc(100%-1rem)]',
+        active
+          ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
+          : 'hover:bg-resource-list-row-hover'
       )}>
       <span className="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">
         <span className="text-muted-foreground font-medium">{actorLabel}</span>
@@ -377,7 +381,7 @@ export function GlobalMessageSearchRow({
 
 export function GlobalSearchRecentHint({ label, offset }: { label: string; offset: number }) {
   return (
-    <div className="text-muted-foreground pointer-events-none absolute right-5 left-5 text-sm" style={{ top: offset }}>
+    <div className="text-muted-foreground pointer-events-none absolute right-4 left-4 text-sm" style={{ top: offset }}>
       {label}
     </div>
   )

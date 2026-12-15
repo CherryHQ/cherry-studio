@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
-import { type KeyboardEvent, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { type KeyboardEvent, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPluginI18nNamespace, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
@@ -17,6 +17,7 @@ import {
   SettingsContentBody,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
@@ -24,9 +25,21 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
+import { usePluginCatalog } from './usePluginCatalog'
+
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
 }
+
+interface PreparedPluginItem {
+  readonly item: PluginCatalogItem
+  readonly title: string
+  readonly description?: string
+  readonly haystack: string
+  readonly buttonLabel: string
+}
+
+const PLUGIN_ROW_ESTIMATE_PX = 68
 
 function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: () => void) {
   if (event.target !== event.currentTarget) return
@@ -36,90 +49,245 @@ function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: ()
   }
 }
 
+interface PluginCatalogRowProps {
+  readonly item: PluginCatalogItem
+  readonly title: string
+  readonly description?: string
+  readonly buttonLabel: string
+  readonly pending: boolean
+  readonly builtinBadgeLabel: string
+  readonly skillsBadgeLabel?: string
+  readonly mcpBadgeLabel?: string
+  readonly onOpenDetail: (pluginId: string) => void
+  readonly onToggle: (pluginId: string, displayName: string, nextEnabled: boolean) => void
+}
+
+const PluginCatalogRow = memo(function PluginCatalogRow({
+  item,
+  title,
+  description,
+  buttonLabel,
+  pending,
+  builtinBadgeLabel,
+  skillsBadgeLabel,
+  mcpBadgeLabel,
+  onOpenDetail,
+  onToggle
+}: PluginCatalogRowProps) {
+  const pluginId = item.id
+  const enabled = item.installState === 'installed-enabled'
+  const logoDataUrl = item.display?.logoDataUrl
+  const handleOpen = () => onOpenDetail(pluginId)
+
+  return (
+    <>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={title}
+        onClick={handleOpen}
+        onKeyDown={(event) => activateRowOnKeyDown(event, handleOpen)}
+        className="cursor-pointer bg-transparent py-1">
+        <SettingRow className="flex-nowrap gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            {logoDataUrl && (
+              <img
+                src={logoDataUrl}
+                alt={title}
+                loading="lazy"
+                decoding="async"
+                className="size-5 shrink-0 rounded object-contain"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <SettingRowTitle className="font-medium">{title}</SettingRowTitle>
+                {!item.builtin && item.version && item.version !== '0.0.0' && (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
+                )}
+                {item.builtin && (
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                    {builtinBadgeLabel}
+                  </Badge>
+                )}
+                {skillsBadgeLabel && (
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                    {skillsBadgeLabel}
+                  </Badge>
+                )}
+                {mcpBadgeLabel && (
+                  <Badge
+                    variant="secondary"
+                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                    {mcpBadgeLabel}
+                  </Badge>
+                )}
+              </div>
+              {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+            <Switch
+              size="sm"
+              aria-label={title}
+              checked={enabled}
+              disabled={pending}
+              onCheckedChange={(checked) => onToggle(pluginId, title, checked)}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
+              onClick={handleOpen}>
+              <span>{buttonLabel}</span>
+              <ChevronRight className="size-3.5" />
+            </Button>
+          </div>
+        </SettingRow>
+      </div>
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </>
+  )
+})
+
 export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettingsProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const extensionsCtx = useOptionalExtensionsContext()
   const uiSnapshot = useUiPluginRegistrySnapshot(registry)
-  void uiSnapshot.version
-  const [catalog, setCatalog] = useState<readonly PluginCatalogItem[]>([])
+  const { rawCatalog, catalog, isLoading, refresh, patchPlugin, upsertPlugin, removePlugin } = usePluginCatalog()
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set())
   const [searchText, setSearchText] = useState('')
   const deferredSearchText = useDeferredValue(searchText)
-
-  const refresh = useCallback(async () => {
-    try {
-      const list = await ipcApi.request('plugin.catalog')
-      if (Array.isArray(list)) {
-        setCatalog(list)
-        return
-      }
-      setCatalog([])
-    } catch {
-      setCatalog([])
-    }
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
+  const catalogIdsRef = useRef<Set<string>>(new Set())
+  catalogIdsRef.current = useMemo(() => new Set(catalog.map((item) => item.id)), [catalog])
 
   useIpcOn('plugin.state_changed', (summary) => {
     if (summary.installState === 'uninstalled') {
-      setCatalog((prev) => prev.filter((item) => item.id !== summary.id))
+      removePlugin(summary.id)
       return
     }
-    let found = false
-    setCatalog((prev) =>
-      prev.map((item) => {
-        if (item.id !== summary.id) return item
-        found = true
-        return { ...item, ...summary }
-      })
-    )
-    if (!found) {
-      void refresh()
+    if (catalogIdsRef.current.has(summary.id)) {
+      patchPlugin(summary.id, summary)
+      return
     }
+    void ipcApi
+      .request('plugin.get', { pluginId: summary.id })
+      .then((item) => {
+        if (!item) {
+          void refresh()
+          return
+        }
+        upsertPlugin(item)
+      })
+      .catch(() => {
+        void refresh()
+      })
   })
 
-  const togglePlugin = async (pluginId: string, displayName: string, nextEnabled: boolean) => {
-    setPendingIds((prev) => new Set(prev).add(pluginId))
-    try {
-      const updated = await ipcApi.request('plugin.set_enabled', { pluginId, enabled: nextEnabled })
-      setCatalog((prev) => prev.map((item) => (item.id === pluginId ? { ...item, ...updated } : item)))
-      if (nextEnabled) registry.enablePlugin(pluginId)
-      else registry.disablePlugin(pluginId)
-    } catch {
-      toast.error({ title: t('settings.plugins.toggleFailed', { name: displayName }) })
-    } finally {
-      setPendingIds((prev) => {
-        const next = new Set(prev)
-        next.delete(pluginId)
-        return next
-      })
-    }
-  }
+  const togglePlugin = useCallback(
+    async (pluginId: string, displayName: string, nextEnabled: boolean) => {
+      setPendingIds((prev) => new Set(prev).add(pluginId))
+      try {
+        const updated = await ipcApi.request('plugin.set_enabled', { pluginId, enabled: nextEnabled })
+        patchPlugin(pluginId, updated)
+        if (nextEnabled) registry.enablePlugin(pluginId)
+        else registry.disablePlugin(pluginId)
+      } catch {
+        toast.error({ title: t('settings.plugins.toggleFailed', { name: displayName }) })
+      } finally {
+        setPendingIds((prev) => {
+          const next = new Set(prev)
+          next.delete(pluginId)
+          return next
+        })
+      }
+    },
+    [patchPlugin, registry, t]
+  )
+
+  const openPluginDetail = useCallback(
+    (pluginId: string) => {
+      void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId } })
+    },
+    [navigate]
+  )
+
+  const handleToggleRow = useCallback(
+    (pluginId: string, displayName: string, checked: boolean) => {
+      void togglePlugin(pluginId, displayName, checked)
+    },
+    [togglePlugin]
+  )
 
   const truePlugins = useMemo(() => catalog.filter(isTruePlugin), [catalog])
+  const builtinBadgeLabel = t('settings.plugins.builtinBadge')
+
+  const preparedCatalog = useMemo<readonly PreparedPluginItem[]>(() => {
+    void uiSnapshot.version
+    const configureLabel = t('settings.plugins.configure')
+    const detailsLabel = t('settings.plugins.details')
+
+    return truePlugins.map((item) => {
+      const settingsEntry = registry.getSettingsPage(item.id)
+      const pluginNs = [getPluginI18nNamespace(item.id), 'translation']
+      const title = settingsEntry
+        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.id }))
+        : (item.display?.displayName ?? item.id)
+      const description = settingsEntry?.contribution.descriptionKey
+        ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
+        : (item.display?.shortDescription ?? item.display?.longDescription)
+      const hasSettingsPage = Boolean(
+        settingsEntry && ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
+      )
+      const buttonLabel = hasSettingsPage || item.builtin ? configureLabel : detailsLabel
+      const haystack = `${title} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
+
+      return { item, title, description, haystack, buttonLabel }
+    })
+  }, [registry, t, truePlugins, uiSnapshot.version])
 
   const filteredCatalog = useMemo(() => {
     const keywords = deferredSearchText.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (keywords.length === 0) return [...preparedCatalog]
 
-    return truePlugins.filter((server) => {
-      if (keywords.length === 0) return true
+    return preparedCatalog.filter((entry) => keywords.every((keyword) => entry.haystack.includes(keyword)))
+  }, [preparedCatalog, deferredSearchText])
 
-      const settingsEntry = registry.getSettingsPage(server.id)
-      const pluginNs = [getPluginI18nNamespace(server.id), 'translation']
-      const title = settingsEntry
-        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: server.id }))
-        : (server.display?.displayName ?? server.id)
-      const description = settingsEntry?.contribution.descriptionKey
-        ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
-        : (server.display?.shortDescription ?? server.display?.longDescription ?? '')
-      const haystack = `${title} ${server.id} ${description} ${server.display?.developerName ?? ''}`.toLowerCase()
-      return keywords.every((keyword) => haystack.includes(keyword))
-    })
-  }, [deferredSearchText, registry, t, truePlugins])
+  const estimatePluginRowSize = useCallback(() => PLUGIN_ROW_ESTIMATE_PX, [])
+  const getPluginRowKey = useCallback((index: number) => filteredCatalog[index]?.item.id ?? index, [filteredCatalog])
+  const listScrollerProps = useMemo(() => ({ 'aria-label': t('settings.plugins.title') }), [t])
+
+  const renderPluginRow = useCallback(
+    (entry: PreparedPluginItem) => {
+      const skillsCount = entry.item.skills?.length ?? 0
+      const mcpCount = entry.item.mcpServers?.length ?? 0
+      return (
+        <div role="listitem">
+          <PluginCatalogRow
+            item={entry.item}
+            title={entry.title}
+            description={entry.description}
+            buttonLabel={entry.buttonLabel}
+            pending={pendingIds.has(entry.item.id)}
+            builtinBadgeLabel={builtinBadgeLabel}
+            skillsBadgeLabel={
+              skillsCount > 0 ? t('settings.plugins.skillsCountBadge', { count: skillsCount }) : undefined
+            }
+            mcpBadgeLabel={mcpCount > 0 ? t('settings.plugins.mcpCountBadge', { count: mcpCount }) : undefined}
+            onOpenDetail={openPluginDetail}
+            onToggle={handleToggleRow}
+          />
+        </div>
+      )
+    },
+    [builtinBadgeLabel, handleToggleRow, openPluginDetail, pendingIds, t]
+  )
 
   return (
     <SettingsContentBody
@@ -149,9 +317,12 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
       </div>
 
       {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
-      <ScrollArea className="-mt-[3px] min-h-0 flex-1" contentProps={{ className: 'pt-[3px]' }}>
+      <ScrollArea
+        className="-mt-[3px] min-h-0 flex-1"
+        viewportProps={{ ref: setScrollElement }}
+        contentProps={{ className: 'pt-[3px]' }}>
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
-          {filteredCatalog.length === 0 ? (
+          {isLoading && rawCatalog === undefined ? null : filteredCatalog.length === 0 ? (
             <EmptyState
               compact
               title={truePlugins.length === 0 ? t('settings.plugins.emptyTitle') : undefined}
@@ -159,103 +330,16 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               className="py-16"
             />
           ) : (
-            <div role="list" aria-label={t('settings.plugins.title')}>
-              {filteredCatalog.map((server) => {
-                const pluginId = server.id
-                const settingsEntry = registry.getSettingsPage(pluginId)
-                const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
-                const title = settingsEntry
-                  ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: pluginId }))
-                  : (server.display?.displayName ?? pluginId)
-                const description = settingsEntry?.contribution.descriptionKey
-                  ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
-                  : (server.display?.shortDescription ?? server.display?.longDescription)
-                const enabled = server.installState === 'installed-enabled'
-                const logoDataUrl = server.display?.logoDataUrl
-                const skillsCount = server.skills?.length ?? 0
-                const mcpCount = server.mcpServers?.length ?? 0
-                const hasSettingsPage = Boolean(
-                  settingsEntry &&
-                  ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
-                )
-                const buttonLabel =
-                  hasSettingsPage || server.builtin ? t('settings.plugins.configure') : t('settings.plugins.details')
-                const openPluginDetail = () =>
-                  void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId } })
-
-                return (
-                  <div key={pluginId} role="listitem">
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      aria-label={title}
-                      onClick={openPluginDetail}
-                      onKeyDown={(event) => activateRowOnKeyDown(event, openPluginDetail)}
-                      className="cursor-pointer bg-transparent py-1">
-                      <SettingRow className="flex-nowrap gap-4">
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          {logoDataUrl && (
-                            <img src={logoDataUrl} alt={title} className="size-5 shrink-0 rounded object-contain" />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                              <SettingRowTitle className="font-medium">{title}</SettingRowTitle>
-                              {!server.builtin && server.version && server.version !== '0.0.0' && (
-                                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                                  v{server.version}
-                                </span>
-                              )}
-                              {server.builtin && (
-                                <Badge
-                                  variant="secondary"
-                                  className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                                  {t('settings.plugins.builtinBadge')}
-                                </Badge>
-                              )}
-                              {skillsCount > 0 && (
-                                <Badge
-                                  variant="secondary"
-                                  className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                                  {t('settings.plugins.skillsCountBadge', { count: skillsCount })}
-                                </Badge>
-                              )}
-                              {mcpCount > 0 && (
-                                <Badge
-                                  variant="secondary"
-                                  className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                                  {t('settings.plugins.mcpCountBadge', { count: mcpCount })}
-                                </Badge>
-                              )}
-                            </div>
-                            {description && (
-                              <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                          <Switch
-                            size="sm"
-                            aria-label={title}
-                            checked={enabled}
-                            disabled={pendingIds.has(pluginId)}
-                            onCheckedChange={(checked) => void togglePlugin(pluginId, title, checked)}
-                          />
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
-                            onClick={openPluginDetail}>
-                            <span>{buttonLabel}</span>
-                            <ChevronRight className="size-3.5" />
-                          </Button>
-                        </div>
-                      </SettingRow>
-                    </div>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </div>
-                )
-              })}
-            </div>
+            <DynamicVirtualList
+              externalScrollElement={scrollElement}
+              list={filteredCatalog}
+              role="list"
+              scrollerProps={listScrollerProps}
+              estimateSize={estimatePluginRowSize}
+              overscan={6}
+              getItemKey={getPluginRowKey}>
+              {renderPluginRow}
+            </DynamicVirtualList>
           )}
         </SettingGroup>
       </ScrollArea>

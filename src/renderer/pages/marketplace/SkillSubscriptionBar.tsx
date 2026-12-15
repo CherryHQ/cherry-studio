@@ -43,7 +43,7 @@ export function SkillSubscriptionBar({
     []
   )
   return (
-    <div className="flex shrink-0 items-center gap-2 py-3">
+    <div className="flex shrink-0 items-center gap-2 py-2 pr-4">
       {/* A negative margin with matching padding leaves focus halos 3px of room inside the clip. */}
       <ScrollArea
         orientation="horizontal"

@@ -1416,4 +1416,78 @@ describe('PluginManagerService (SQLite integration)', () => {
     await expect(manager.uninstallSkill(realSkill.id)).rejects.toThrow(/managed by plugin "real-single"/i)
     expect((await manager.listCatalog()).find((item) => item.id === 'real-single')).toBeDefined()
   })
+
+  it('fetches a single item via getCatalogItem without scanning other plugins', async () => {
+    const sourceA = path.join(tempRoot, 'source-single-a')
+    createSamplePackage(sourceA, { version: '1.0.0' })
+    await manager.installPackageDirect({ kind: 'local_dir', target: sourceA })
+
+    const builtinMod = { id: 'builtin.single', version: '2.0.0', setup: vi.fn() }
+    await registry.registerPlugin(builtinMod, { builtin: true, enabled: true })
+
+    const externalItem = await manager.getCatalogItem('acme-tools')
+    expect(externalItem).toMatchObject({
+      id: 'acme-tools',
+      builtin: false,
+      version: '1.0.0',
+      display: { displayName: 'Acme Tools' }
+    })
+    expect(externalItem?.skills[0]?.installedSkillId).toBeTruthy()
+    expect(externalItem?.mcpServers.every((s) => Boolean(s.installedServerId))).toBe(true)
+
+    const builtinItem = await manager.getCatalogItem('builtin.single')
+    expect(builtinItem).toMatchObject({
+      id: 'builtin.single',
+      builtin: true,
+      version: '2.0.0',
+      source: 'builtin'
+    })
+
+    expect(await manager.getCatalogItem('does-not-exist')).toBeNull()
+  })
+
+  it('hydrates listCatalog in batch without per-plugin DB queries or recursive skill size lstat traversal', async () => {
+    const sourceA = path.join(tempRoot, 'source-batch-a')
+    createSamplePackage(sourceA, { version: '1.0.0' })
+    writeFile(sourceA, 'skills/lint/assets/heavy.bin', 'payload')
+    await manager.installPackageDirect({ kind: 'local_dir', target: sourceA })
+
+    const sourceB = path.join(tempRoot, 'source-batch-b')
+    writeFile(sourceB, 'SKILL.md', '---\nname: Beta Helper\ndescription: Second plugin\n---\n# Beta\n')
+    writeFile(sourceB, 'assets/extra.bin', 'payload')
+    await manager.installPackageDirect(
+      { kind: 'local_dir', target: sourceB },
+      { pluginIdOverride: 'beta-helper', displayNameOverride: 'Beta Helper' }
+    )
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+
+    const listByPluginSpy = vi.spyOn(pluginComponentService, 'listByPlugin')
+    const listSkillsByPluginSpy = vi.spyOn(agentGlobalSkillService, 'listBySourcePluginId')
+    const listServersByPluginSpy = vi.spyOn(mcpServerService, 'listBySourcePluginId')
+    const lstatSpy = vi.spyOn(fs.promises, 'lstat')
+
+    try {
+      const catalog = await coldManager.listCatalog()
+      const acme = catalog.find((item) => item.id === 'acme-tools')
+      const beta = catalog.find((item) => item.id === 'beta-helper')
+      expect(acme?.skills[0]?.installedSkillId).toBeTruthy()
+      expect(acme?.mcpServers.every((s) => Boolean(s.installedServerId))).toBe(true)
+      expect(beta?.skills[0]?.installedSkillId).toBeTruthy()
+
+      expect(listByPluginSpy).not.toHaveBeenCalled()
+      expect(listSkillsByPluginSpy).not.toHaveBeenCalled()
+      expect(listServersByPluginSpy).not.toHaveBeenCalled()
+
+      const lstatTargets = lstatSpy.mock.calls.map(([target]) => String(target))
+      expect(lstatTargets.some((p) => p.endsWith('heavy.bin'))).toBe(false)
+      expect(lstatTargets.some((p) => p.endsWith('extra.bin'))).toBe(false)
+    } finally {
+      listByPluginSpy.mockRestore()
+      listSkillsByPluginSpy.mockRestore()
+      listServersByPluginSpy.mockRestore()
+      lstatSpy.mockRestore()
+    }
+  })
 })

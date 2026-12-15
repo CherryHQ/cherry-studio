@@ -9,10 +9,10 @@ import { BaseService, DependsOn, Emitter, Injectable, Phase, ServicePhase } from
 import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityProcess'
 import type { UtilityProcessInstance } from '@main/core/utilityProcess/types'
 import { findExecutableInEnv, autoDiscoverGitBash } from '@main/utils/commandResolver'
-import { getShellEnv } from '@main/utils/shellEnv'
+import { getRawShellEnv } from '@main/utils/shellEnv'
 import type { terminalViewAction } from '@shared/ipc/schemas/terminal'
 import type { WindowId } from '@shared/ipc/types'
-import type { TerminalViewFrame, GhosttyTheme, TerminalResourceView } from '@shared/types/terminal'
+import type { TerminalViewFrame, GhosttyTheme, TerminalResourceView, TerminalViewLayout } from '@shared/types/terminal'
 
 import {
   terminalConversationId,
@@ -43,6 +43,7 @@ const definition = defineUtilityProcess<TerminalHostContract, TerminalHostInit>(
   cancellation: 'cooperative'
 })
 const limits = { maxFrameBytes: 64 * 1024, maxBufferedBytes: 256 * 1024, maxBufferedFrames: 8, maxPendingWrites: 2 }
+const userTerminalContextId = 'user-terminal'
 export interface TerminalLease {
   conversationId: TerminalConversationId
   context: TerminalContext
@@ -59,6 +60,7 @@ interface Execution {
   kind: TerminalLaunch['kind']
   state?: TerminalResourceState
   toolCallId?: string
+  toolTaskId?: string
   usageId?: string
   output: TerminalCapture
   ready: Promise<TerminalReceipt>
@@ -149,9 +151,13 @@ export class TerminalService extends BaseService {
       await prepare()
       if (!this.accepting || conversation.sealed) return { kind: 'rejected', reason: 'closing' }
       if (workspaceRevision !== conversation.workspaceRevision) return { kind: 'rejected', reason: 'stale_context' }
-      const lease = await this.attachRuntime({ conversationId, contextId: 'user-terminal', bindingId: 'user-terminal' })
+      const lease = await this.attachRuntime({
+        conversationId,
+        contextId: userTerminalContextId,
+        bindingId: userTerminalContextId
+      })
       lease.workspaceRevision = workspaceRevision
-      const env = await getShellEnv()
+      const env = await getRawShellEnv()
       const requested =
         shell === 'default'
           ? env.SHELL ||
@@ -307,6 +313,7 @@ export class TerminalService extends BaseService {
     lease: TerminalLease
     replayKey: string
     toolCallId?: string
+    toolTaskId?: string
     turnId: string
     launch: TerminalLaunch
     background?: boolean
@@ -362,7 +369,7 @@ export class TerminalService extends BaseService {
       ...(retention.kind === 'turn' && {
         reservation: { context: input.lease.context, turnId: retention.turnId, cancelled: false }
       }),
-      ...(launch.kind === 'pipe' && { toolCallId: input.toolCallId ?? input.replayKey }),
+      ...(launch.kind === 'pipe' && { toolCallId: input.toolCallId ?? input.replayKey, toolTaskId: input.toolTaskId }),
       output: new TerminalCapture(64 * 1024),
       ready: completion.promise,
       onOutput: input.onOutput
@@ -578,11 +585,22 @@ export class TerminalService extends BaseService {
     )
   }
 
-  listForView(conversationId: TerminalConversationId, selectedId?: string) {
-    const all: TerminalResourceView[] = this.list(conversationId).map((resource) => ({
-      ...resource,
-      toolCallId: this.conversations.get(conversationId)?.executions.get(resource.id)?.toolCallId
-    }))
+  listForView(
+    conversationId: TerminalConversationId,
+    selectedId?: string,
+    call?: { toolCallId: string; toolTaskId: string }
+  ) {
+    const executions = this.conversations.get(conversationId)?.executions
+    const all: TerminalResourceView[] = []
+    for (const execution of executions?.values() ?? []) {
+      const { state, toolCallId, toolTaskId } = execution
+      if (!state || (call && (toolCallId !== call.toolCallId || toolTaskId !== call.toolTaskId))) continue
+      all.push({
+        ...snapshotTerminalResource(execution.screen ? { ...state, screenAvailable: true } : state),
+        toolCallId,
+        toolTaskId
+      })
+    }
     const priority = [
       ...all.filter((item) => item.id === selectedId),
       ...all.filter((item) => item.cleanup !== 'confirmed'),
@@ -747,6 +765,16 @@ export class TerminalService extends BaseService {
     return id
   }
 
+  private agentConnected(resource: TerminalResourceState): boolean {
+    const agent = resource.claimedContext ?? resource.context
+    const context = this.conversations.get(resource.host.conversationId)?.contexts.get(agent.contextId)
+    return (
+      agent.contextId !== userTerminalContextId &&
+      context?.bindingId === agent.bindingId &&
+      context.revision === agent.revision
+    )
+  }
+
   private ownedView(viewId: string, owner: WindowId) {
     const view = this.views.get(viewId)
     if (!view || view.owner !== owner) throw new Error('Stale terminal view')
@@ -759,7 +787,8 @@ export class TerminalService extends BaseService {
     rowStart: number,
     offset: number,
     revision: number | null,
-    theme?: GhosttyTheme
+    theme?: GhosttyTheme,
+    layout?: TerminalViewLayout
   ): Promise<TerminalViewFrame> {
     const view = this.ownedView(viewId, owner)
     if (view.pending) throw new Error('Terminal view request is already pending')
@@ -774,6 +803,7 @@ export class TerminalService extends BaseService {
           ...frame,
           viewId,
           controlling: false,
+          agentConnected: false,
           resource: snapshotTerminalResource(execution.state!),
           snapshot: { ...frame.snapshot, cursorVisible: false }
         }
@@ -781,34 +811,63 @@ export class TerminalService extends BaseService {
       const host = conversation?.host
       if (!host || host.identity.generation !== view.ref.host.generation || host.phase !== 'ready')
         throw new Error('Terminal Host is unavailable')
-      const frame = await host.instance.request('view', { ...view.ref, viewId, rowStart, offset, revision, theme })
+      const frame = await host.instance.request('view', {
+        ...view.ref,
+        viewId,
+        rowStart,
+        offset,
+        revision,
+        theme,
+        layout
+      })
       view.offset = frame.scrollOffset
-      return { ...frame, controlling: this.controllingViews.get(view.ref.id) === viewId }
+      const latest = execution?.state
+      if (latest && latest.revision > frame.resource.revision) frame.resource = snapshotTerminalResource(latest)
+      if (
+        this.views.get(viewId) === view &&
+        frame.resource.process.kind === 'running' &&
+        frame.resource.cleanup === 'none' &&
+        !this.controllingViews.has(view.ref.id)
+      ) {
+        if (frame.resource.control.kind === 'user') this.controllingViews.set(view.ref.id, viewId)
+        else if (frame.resource.control.kind === 'unassigned' && !this.agentConnected(frame.resource)) {
+          const receipt = await this.viewCommand(viewId, owner, {
+            kind: 'control',
+            id: view.ref.id,
+            actor: { kind: 'user' },
+            controlRevision: frame.resource.controlRevision,
+            target: { kind: 'user' }
+          })
+          if (receipt.kind === 'resource') frame.resource = receipt.resource
+        }
+      }
+      return {
+        ...frame,
+        controlling: this.controllingViews.get(view.ref.id) === viewId,
+        agentConnected: this.agentConnected(frame.resource)
+      }
     } finally {
       view.pending = false
     }
   }
 
-  async viewCommand(
+  private async viewCommand(
     viewId: string,
     owner: WindowId,
-    operationId: number,
     command: Exclude<TerminalCommand, { kind: 'bind' | 'release-context' | 'start' | 'promote' | 'shell-command' }>
   ) {
     const view = this.ownedView(viewId, owner)
     if (command.id !== view.ref.id || !('actor' in command) || command.actor.kind !== 'user')
       throw new Error('Invalid terminal view command')
     if (
-      ['resize', 'key', 'paste', 'mouse', 'wheel', 'input'].includes(command.kind) &&
+      ['resize', 'key', 'paste', 'mouse', 'wheel', 'focus', 'input', 'rerun'].includes(command.kind) &&
       this.controllingViews.get(command.id) !== viewId
     )
       return { kind: 'rejected' as const, reason: 'stale_control' as const }
     if ((command.kind === 'mouse' || command.kind === 'wheel') && view.offset !== 0)
       return { kind: 'rejected' as const, reason: 'stale_control' as const }
-    if (operationId <= view.lastOperation) return { kind: 'rejected' as const, reason: 'stale_control' as const }
-    view.lastOperation = operationId
     const result = await this.performMutation(view.ref, command)
-    if (result.kind === 'resource' && command.kind === 'control') {
+    if (result.kind === 'resource' && command.kind === 'control' && this.views.get(viewId) === view) {
       if (result.resource.control.kind === 'user') this.controllingViews.set(command.id, viewId)
       else this.controllingViews.delete(command.id)
     }
@@ -823,23 +882,90 @@ export class TerminalService extends BaseService {
     action: z.infer<typeof terminalViewAction>
   ): Promise<TerminalReceipt> {
     const view = this.ownedView(viewId, owner)
+    if (operationId <= view.lastOperation) return { kind: 'rejected' as const, reason: 'stale_control' as const }
+    view.lastOperation = operationId
     const state = this.list(view.ref.host.conversationId).find((item) => item.id === view.ref.id)
     if (!state) throw new Error('Unknown terminal resource')
     const common = { id: state.id, actor: { kind: 'user' as const }, controlRevision }
+    if (action.kind === 'return-control' && !this.agentConnected(state))
+      return { kind: 'rejected', reason: 'stale_context' }
     if (action.kind === 'take-control' || action.kind === 'return-control')
-      return this.viewCommand(viewId, owner, operationId, {
+      return this.viewCommand(viewId, owner, {
         ...common,
         kind: 'control',
         target: { kind: action.kind === 'take-control' ? 'user' : 'unassigned' }
       })
     if (action.kind === 'stop')
-      return this.viewCommand(viewId, owner, operationId, {
+      return this.viewCommand(viewId, owner, {
         ...common,
         kind: 'stop',
         cancelRevision: state.cancelRevision,
         reason: 'user'
       })
-    return this.viewCommand(viewId, owner, operationId, { ...action, ...common })
+    return this.viewCommand(viewId, owner, { ...action, ...common })
+  }
+
+  private viewHost(viewId: string, owner: WindowId) {
+    const view = this.ownedView(viewId, owner)
+    const host = this.conversations.get(view.ref.host.conversationId)?.host
+    return {
+      host: host?.phase === 'ready' && host.identity.generation === view.ref.host.generation ? host : null,
+      ref: { ...view.ref, viewId }
+    }
+  }
+
+  async listBlocks(
+    viewId: string,
+    owner: WindowId,
+    input: Omit<TerminalHostContract['methods']['listBlocks']['input'], 'host' | 'id' | 'viewId'>
+  ): Promise<TerminalHostContract['methods']['listBlocks']['output']> {
+    const { host, ref } = this.viewHost(viewId, owner)
+    if (!host)
+      return input.cursor || (input.expectedIndexRevision !== null && input.expectedIndexRevision !== 0)
+        ? { kind: 'stale' }
+        : { kind: 'blocks', indexRevision: 0, blocks: [], cursor: null }
+    return host.instance.request('listBlocks', { ...ref, ...input })
+  }
+  async readBlock(
+    viewId: string,
+    owner: WindowId,
+    input: Omit<TerminalHostContract['methods']['readBlock']['input'], 'host' | 'id' | 'viewId'>
+  ): Promise<TerminalHostContract['methods']['readBlock']['output']> {
+    const { host, ref } = this.viewHost(viewId, owner)
+    if (!host) return { kind: 'unavailable' }
+    return host.instance.request('readBlock', { ...ref, ...input })
+  }
+  async setSearch(
+    viewId: string,
+    owner: WindowId,
+    input: Omit<TerminalHostContract['methods']['setSearch']['input'], 'host' | 'id' | 'viewId'>
+  ): Promise<TerminalHostContract['methods']['setSearch']['output']> {
+    const { host, ref } = this.viewHost(viewId, owner)
+    if (!host)
+      return {
+        queryRevision: input.queryRevision,
+        resultRevision: 0,
+        status: 'unavailable',
+        count: 0,
+        selected: null,
+        matches: [],
+        highlightsLimited: false,
+        partial: false
+      }
+    return host.instance.request('setSearch', { ...ref, ...input })
+  }
+  async navigateSearch(
+    viewId: string,
+    owner: WindowId,
+    input: Omit<TerminalHostContract['methods']['navigateSearch']['input'], 'host' | 'id' | 'viewId'>
+  ) {
+    const { host, ref } = this.viewHost(viewId, owner)
+    if (!host) return null
+    return host.instance.request('navigateSearch', { ...ref, ...input })
+  }
+  async closeSearch(viewId: string, owner: WindowId, queryRevision: number) {
+    const { host, ref } = this.viewHost(viewId, owner)
+    return host?.instance.request('closeSearch', { ...ref, queryRevision })
   }
 
   async closeView(viewId: string, owner: WindowId): Promise<void> {
@@ -1010,7 +1136,7 @@ export class TerminalService extends BaseService {
               if (!execution.state || execution.state.revision <= state.revision) execution.state = state
               this.updateUsage(execution)
               if (state.cleanup === 'confirmed' && state.outputCursor === execution.output.cursor) {
-                if (state.kind === 'pty' && !execution.screen) {
+                if (state.kind === 'pty' && state.screenAvailable !== false && !execution.screen) {
                   try {
                     const frames: TerminalViewFrame[] = []
                     let rowStart = 0
