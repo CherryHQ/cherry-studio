@@ -60919,7 +60919,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -60942,7 +60941,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61001,7 +60999,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61024,7 +61021,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61087,7 +61083,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61110,7 +61105,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61169,7 +61163,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61192,7 +61185,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61255,7 +61247,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61278,7 +61269,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61341,7 +61331,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61364,7 +61353,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61450,7 +61438,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61473,7 +61460,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61536,7 +61522,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61559,7 +61544,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61684,7 +61668,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61707,7 +61690,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61770,7 +61752,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61793,7 +61774,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61860,7 +61840,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61883,7 +61862,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61950,7 +61928,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -61973,7 +61950,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62094,7 +62070,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62117,7 +62092,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62214,7 +62188,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62237,7 +62210,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62562,7 +62534,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62585,7 +62556,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62629,7 +62599,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62652,7 +62621,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62730,7 +62698,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62753,7 +62720,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62812,7 +62778,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62835,7 +62800,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62894,7 +62858,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62917,7 +62880,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -62980,7 +62942,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63003,7 +62964,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63062,7 +63022,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63085,7 +63044,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63144,7 +63102,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63167,7 +63124,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63226,7 +63182,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63249,7 +63204,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63312,7 +63266,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63335,7 +63288,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63417,7 +63369,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63440,7 +63391,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63547,7 +63497,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63570,7 +63519,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63629,7 +63577,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -63652,7 +63599,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -66510,5 +66456,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "e12e3f8f385dbf8f"
+  "version": "62325a90d50897bb"
 }
