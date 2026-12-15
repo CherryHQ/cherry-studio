@@ -51,7 +51,6 @@ export interface SessionActionContext {
   currentGroupId?: string | null
   customGroupTargets?: readonly SessionCustomGroupTarget[]
   exportMenuOptions?: Partial<SessionExportMenuOptions>
-  isActiveInCurrentTab: boolean
   isDeleting?: boolean
   isRenaming?: boolean
   onAutoRename?: () => void | Promise<void>
@@ -177,9 +176,9 @@ sessionActionRegistry.registerCommand({
 
 sessionActionRegistry.registerCommand({
   id: 'session.open-in-new-tab',
-  availability: ({ isActiveInCurrentTab, onOpenInNewTab }) => ({
-    visible: !!onOpenInNewTab && !isActiveInCurrentTab,
-    enabled: !!onOpenInNewTab && !isActiveInCurrentTab
+  availability: ({ onOpenInNewTab }) => ({
+    visible: !!onOpenInNewTab,
+    enabled: !!onOpenInNewTab
   }),
   run: ({ onOpenInNewTab }) => onOpenInNewTab?.()
 })
@@ -454,6 +453,7 @@ sessionActionRegistry.registerAction({
   commandId: 'session.open-in-new-tab',
   label: ({ t }) => t('common.open_in_new_tab'),
   icon: () => <ExternalLink size={14} />,
+  group: 'open',
   order: 35,
   surface: 'menu'
 })
@@ -463,6 +463,7 @@ sessionActionRegistry.registerAction({
   commandId: 'session.open-in-new-window',
   label: ({ t }) => t('tab.open_in_new_window'),
   icon: () => <OpenInNewWindowIcon size={14} />,
+  group: 'open',
   order: 37,
   surface: 'menu'
 })
@@ -471,7 +472,7 @@ sessionActionRegistry.registerAction({
   id: 'session.position',
   label: ({ t }) => t('settings.agent.position.label'),
   icon: () => <PanelLeft size={14} />,
-  order: 36,
+  order: 34,
   surface: 'menu',
   availability: ({ onSetPanePosition, panePosition }) => ({ visible: !!onSetPanePosition && !!panePosition }),
   children: [
