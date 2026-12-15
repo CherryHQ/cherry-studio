@@ -138,6 +138,15 @@ describe('paintingHandlers', () => {
     ])
   })
 
+  it('forwards an explicit requestedSize reset on PATCH', async () => {
+    await paintingHandlers['/paintings/:id'].PATCH({
+      params: { id: 'painting-1' },
+      body: { requestedSize: null }
+    })
+
+    expect(updatePaintingMock).toHaveBeenCalledWith('painting-1', { requestedSize: null })
+  })
+
   it.each(['  ', 123])('rejects invalid requestedSize %j on PATCH', async (requestedSize) => {
     await expect(
       paintingHandlers['/paintings/:id'].PATCH({

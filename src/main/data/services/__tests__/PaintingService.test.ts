@@ -229,6 +229,23 @@ describe('PaintingService', () => {
       ])
     })
 
+    it('clears the previous requested size when replacing output with an Auto result', async () => {
+      const oldOut = '019606a0-0000-7000-8000-00000000c101'
+      const newOut = '019606a0-0000-7000-8000-00000000c102'
+      await seedFileEntry(oldOut)
+      await seedFileEntry(newOut)
+      const { id } = paintingService.create(p({ providerId: 'openai', prompt: 'landscape' }))
+      paintingService.update(id, { requestedSize: '1792x1024', files: { output: [oldOut], input: [] } })
+      expect(paintingService.getById(id).requestedSize).toBe('1792x1024')
+
+      const files = { output: [newOut], input: [] }
+      paintingService.update(id, { requestedSize: null, files })
+
+      expect(dbh.db.select().from(paintingTable).where(eq(paintingTable.id, id)).get()?.requestedSize).toBeNull()
+      expect(paintingService.getById(id)).toMatchObject({ files, requestedSize: undefined })
+      expect(paintingService.list({ limit: 20 }).items).toMatchObject([{ id, files, requestedSize: undefined }])
+    })
+
     it('creates painting_file_ref rows for output and input files', async () => {
       const outputId = '019606a0-0000-7000-8000-00000000c101'
       const inputId = '019606a0-0000-7000-8000-00000000c102'

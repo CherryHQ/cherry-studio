@@ -64,12 +64,12 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       const shouldCreate = hasOutput(base) || !base.persistedAt
       const targetPainting: PaintingData = shouldCreate
         ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files, requestedSize: undefined }
-        : { ...base }
+        : { ...base, requestedSize: undefined }
 
       try {
         const persisted = shouldCreate
           ? await createPainting(paintingDataToCreateDto(targetPainting))
-          : await updatePainting(targetPainting.id, paintingDataToUpdateDto(targetPainting))
+          : await updatePainting(targetPainting.id, { ...paintingDataToUpdateDto(targetPainting), requestedSize: null })
         targetPainting.persistedAt = persisted.createdAt
       } catch (error) {
         presentPaintingGenerateError(error)
@@ -102,7 +102,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
           abortController: controller
         })
         await updatePainting(targetPainting.id, {
-          requestedSize,
+          requestedSize: requestedSize ?? null,
           files: {
             output: files.map((file) => file.id),
             input: targetPainting.inputFiles?.map((entry) => entry.id) ?? []
