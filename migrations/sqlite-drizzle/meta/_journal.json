@@ -399,6 +399,13 @@
       "when": 1797325944314,
       "tag": "0056_drop_legacy_assistant_topic_message_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797330323728,
+      "tag": "0057_sqlite_slow_query_indexes",
+      "breakpoints": true
     }
   ],
   "version": "7"

@@ -67,6 +67,7 @@ export const fileEntryTable = sqliteTable(
   (t) => [
     index('fe_deleted_at_idx').on(t.deletedAt),
     index('fe_created_at_idx').on(t.createdAt),
+    index('fe_deleted_created_id_idx').on(t.deletedAt, t.createdAt, t.id),
     // Content hashes are deliberately non-unique: duplicate content may have
     // multiple logical entries, and callers choose whether to reuse one.
     index('fe_content_hash_idx').on(t.contentHash),

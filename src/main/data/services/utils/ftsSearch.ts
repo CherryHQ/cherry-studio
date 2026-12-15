@@ -21,6 +21,7 @@ export type SearchCursor = {
 
 export type SearchFetchContext = {
   ftsConditions: SQL[]
+  usesFts: boolean
   cursor: SearchCursor | undefined
   createdAtFromMs: number | undefined
   offset: number
@@ -51,6 +52,7 @@ type SearchWithCursorOptions<Row, PublicItem> = {
   cursor?: string
   createdAtFrom?: string
   maxCandidates?: number
+  nonFtsTextColumn?: SQL
   cursorConfig: CursorConfig
   fetchRows: (context: SearchFetchContext) => Row[]
   getSearchableText: (row: Row) => string
@@ -77,14 +79,18 @@ export function encodeSearchCursor(createdAt: number, id: string): string {
   return encodeCursor(createdAt, id)
 }
 
-function buildFtsCondition(term: string, regex: RegExp): SQL {
+function extractFtsFragment(term: string): string | undefined {
+  if (/[%_]/.test(term)) return undefined
   // FTS5 uses older Unicode case tables. Only use a literal fragment whose case it can match reliably.
-  const fragment = term.split(/[\p{Cased}--\p{ASCII}]|\0/v).find((part) => [...part].length >= 3)
-  const literalMatch = sql`search_regexp(${regex.source}, fts.searchable_text)`
+  return term.split(/[\p{Cased}--\p{ASCII}]|\0/v).find((part) => [...part].length >= 3)
+}
+
+function buildFtsCondition(term: string, regex: RegExp, fragment: string | undefined, textColumn: SQL): SQL {
+  const literalMatch = sql`search_regexp(${regex.source}, ${textColumn})`
   const wildcard = term.match(/[%_]/)?.[0]
   if (wildcard) {
     // Markdown can split the visible term. The literal wildcard must still occur in the source.
-    return sql`(instr(fts.searchable_text, ${wildcard}) > 0 AND ${literalMatch})`
+    return sql`(instr(${textColumn}, ${wildcard}) > 0 AND ${literalMatch})`
   }
   if (!fragment) return literalMatch
 
@@ -104,6 +110,7 @@ export function searchWithCursor<Row, PublicItem>({
   cursor: rawCursor,
   createdAtFrom,
   maxCandidates = FTS_SEARCH_MAX_CANDIDATES,
+  nonFtsTextColumn,
   cursorConfig,
   fetchRows,
   getSearchableText,
@@ -116,7 +123,12 @@ export function searchWithCursor<Row, PublicItem>({
   const matchMode: KeywordMatchMode = 'substring'
   const fetchLimit = limit + 1
   const regexes = buildKeywordRegexes(terms, { matchMode, flags: 'i' })
-  const ftsConditions = terms.map((term, index) => buildFtsCondition(term, regexes[index]))
+  const fragments = terms.map(extractFtsFragment)
+  const usesFts = fragments.some((fragment) => fragment !== undefined)
+  const textColumn = usesFts ? sql.raw('fts.searchable_text') : (nonFtsTextColumn ?? sql.raw('fts.searchable_text'))
+  const ftsConditions = terms.map((term, index) =>
+    buildFtsCondition(term, regexes[index], fragments[index], textColumn)
+  )
   const cursor = rawCursor !== undefined ? decodeSearchCursor(rawCursor, cursorConfig) : undefined
   const createdAtFromMs = getCreatedAtFromMs(createdAtFrom)
   const results: Array<SearchMappedItem<PublicItem>> = []
@@ -126,6 +138,7 @@ export function searchWithCursor<Row, PublicItem>({
   while (results.length < fetchLimit) {
     const rows = fetchRows({
       ftsConditions,
+      usesFts,
       cursor,
       createdAtFromMs,
       offset,

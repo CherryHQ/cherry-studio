@@ -375,6 +375,34 @@ export class AgentChannelService {
     return rows.map((row) => this.rowToEntity(row))
   }
 
+  getSubscribedChannelIdsByTaskIds(taskIds: readonly string[]): Map<string, string[]> {
+    const uniqueTaskIds = [...new Set(taskIds)]
+    const byTaskId = new Map<string, string[]>()
+    if (uniqueTaskIds.length === 0) return byTaskId
+
+    const database = application.get('DbService').getDb()
+    for (let index = 0; index < uniqueTaskIds.length; index += 500) {
+      const chunk = uniqueTaskIds.slice(index, index + 500)
+      const subs = database
+        .select({
+          taskId: channelTaskSubscriptionsTable.taskId,
+          channelId: channelTaskSubscriptionsTable.channelId
+        })
+        .from(channelTaskSubscriptionsTable)
+        .where(inArray(channelTaskSubscriptionsTable.taskId, chunk))
+        .all()
+      for (const sub of subs) {
+        const list = byTaskId.get(sub.taskId)
+        if (list) {
+          list.push(sub.channelId)
+        } else {
+          byTaskId.set(sub.taskId, [sub.channelId])
+        }
+      }
+    }
+    return byTaskId
+  }
+
   getSubscribedTasks(channelId: string): string[] {
     const database = application.get('DbService').getDb()
     const subs = database

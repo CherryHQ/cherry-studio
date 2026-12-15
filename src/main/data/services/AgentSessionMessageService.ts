@@ -1112,12 +1112,12 @@ export class AgentSessionMessageService {
 
   readChildMessages(sessionId: string): CherryUIMessage[] {
     const db = application.get('DbService').getDb()
-    return readStoredAgentSessionPath(db, sessionId).map((row) => ({
+    return readStoredAgentSessionPath(db, sessionId, undefined, true).map((row) => ({
       id: row.id,
       role: row.role as CherryUIMessage['role'],
       metadata: { status: row.status as MessageStatus },
       parts: row.data.parts,
-      partIds: readAgentSessionMessagePartIdsTx(db, row.id)
+      partIds: row.partIds ?? []
     }))
   }
 
@@ -2002,9 +2002,11 @@ export class AgentSessionMessageService {
       limit: query.limit,
       cursor: query.cursor,
       createdAtFrom: query.createdAtFrom,
+      nonFtsTextColumn: sql.raw('sm.searchable_text'),
       cursorConfig: MESSAGE_CURSOR_CONFIG,
-      fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
+      fetchRows: ({ ftsConditions, usesFts, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
         const createdAtCondition = createdAtFromMs !== undefined ? sql`sm.created_at >= ${createdAtFromMs}` : sql`1 = 1`
+        const ftsJoin = usesFts ? sql`JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid` : sql``
 
         return db.all<SessionMessageSearchRow>(sql`
           SELECT
@@ -2017,7 +2019,7 @@ export class AgentSessionMessageService {
             sm.role,
             sm.created_at AS "createdAt"
           FROM agent_session_message sm
-          JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid
+          ${ftsJoin}
           JOIN agent_session s ON s.id = sm.session_id
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND sm.searchable_text != ''
@@ -2052,19 +2054,32 @@ export class AgentSessionMessageService {
   searchRanked(query: RankedSessionMessageSearchInput): SessionMessageContentSearchItem[] {
     const database = application.get('DbService').getDb()
     const limit = Math.min(Math.max(Math.trunc(query.limit ?? 20), 1), 100)
+    const scanLimit = Math.max(limit, 20) * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
     const agentCondition = query.agentId ? sql`s.agent_id = ${query.agentId}` : sql`1 = 1`
+    const addressableJoin = query.addressableOnly ? sql`JOIN agent a ON a.id = s.agent_id` : sql``
     const addressableCondition = query.addressableOnly
-      ? sql`s.agent_id IS NOT NULL AND a.id IS NOT NULL AND a.deleted_at IS NULL`
+      ? sql`s.agent_id IS NOT NULL AND a.deleted_at IS NULL`
       : sql`1 = 1`
     const matchQuery = toFtsMatchQuery(query.q)
     const snippetTerms = [...extractMatchTerms(query.q), ...extractShortTerms(query.q)]
 
-    const fetchMatchRows = (shortTerms: string[], chunkLimit: number, offset: number): SessionMessageSearchRow[] => {
-      if (!matchQuery) return []
-      const shortTermConditions = shortTerms.map(
-        (term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`
-      )
-      return database.all<SessionMessageSearchRow>(sql`
+    const selectDistinctSessionMessageIds = (
+      candidates: ReadonlyArray<{ rowId: string; sessionId: string }>
+    ): string[] => {
+      const ids: string[] = []
+      const seenSessionIds = new Set<string>()
+      for (const candidate of candidates) {
+        if (seenSessionIds.has(candidate.sessionId)) continue
+        seenSessionIds.add(candidate.sessionId)
+        ids.push(candidate.rowId)
+        if (ids.length === limit) break
+      }
+      return ids
+    }
+
+    const loadSearchRowsByIds = (ids: readonly string[]): SessionMessageSearchRow[] => {
+      if (ids.length === 0) return []
+      const fetched = database.all<SessionMessageSearchRow>(sql`
         SELECT
           sm.id AS "rowId",
           sm.searchable_text AS "searchableText",
@@ -2074,84 +2089,74 @@ export class AgentSessionMessageService {
           a.name AS "agentName",
           sm.role,
           sm.created_at AS "createdAt"
+        FROM agent_session_message sm
+        JOIN agent_session s ON s.id = sm.session_id
+        LEFT JOIN agent a ON a.id = s.agent_id
+        WHERE sm.id IN (${sql.join(
+          ids.map((id) => sql`${id}`),
+          sql`, `
+        )})
+      `)
+      const byId = new Map(fetched.map((row) => [row.rowId, row]))
+      return ids.map((id) => byId.get(id)).filter((row): row is SessionMessageSearchRow => row !== undefined)
+    }
+
+    const fetchMatchCandidateIds = (shortTerms: string[]): Array<{ rowId: string; sessionId: string }> => {
+      if (!matchQuery) return []
+      const shortTermConditions = shortTerms.map(
+        (term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`
+      )
+      return database.all<{ rowId: string; sessionId: string }>(sql`
+        SELECT
+          sm.id AS "rowId",
+          sm.session_id AS "sessionId"
         FROM agent_session_message_fts
         JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
         JOIN agent_session s ON s.id = sm.session_id
-        LEFT JOIN agent a ON a.id = s.agent_id
+        ${addressableJoin}
         WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
-            AND s.deleted_at IS NULL
+          AND s.deleted_at IS NULL
           AND json_extract(sm.data, '$.stagedFollowup') IS NULL
           AND ${agentCondition}
           AND ${addressableCondition}
           ${shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``}
         ORDER BY bm25(agent_session_message_fts), sm.created_at DESC, sm.id DESC
-        LIMIT ${chunkLimit}
-        OFFSET ${offset}
+        LIMIT ${scanLimit}
       `)
     }
 
-    const collectDistinctSessions = (
-      fetchRows: (chunkLimit: number, offset: number) => SessionMessageSearchRow[]
-    ): SessionMessageSearchRow[] => {
-      const rows: SessionMessageSearchRow[] = []
-      const seenSessionIds = new Set<string>()
-      const chunkLimit = Math.max(limit, 20)
-      const scanLimit = chunkLimit * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
-      let offset = 0
-      while (rows.length < limit && offset < scanLimit) {
-        const chunk = fetchRows(Math.min(chunkLimit, scanLimit - offset), offset)
-        for (const row of chunk) {
-          if (seenSessionIds.has(row.sessionId)) continue
-          seenSessionIds.add(row.sessionId)
-          rows.push(row)
-          if (rows.length === limit) break
-        }
-        if (chunk.length < chunkLimit) break
-        offset += chunk.length
-      }
-      return rows
-    }
-
-    let rows: SessionMessageSearchRow[]
     if (needsLikeFallback(query.q)) {
       const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
       if (terms.length === 0) return []
       const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
-      rows = collectDistinctSessions((chunkLimit, offset) =>
-        database.all<SessionMessageSearchRow>(sql`
+      const candidateIds = selectDistinctSessionMessageIds(
+        database.all<{ rowId: string; sessionId: string }>(sql`
           SELECT
             sm.id AS "rowId",
-            sm.searchable_text AS "searchableText",
-            sm.session_id AS "sessionId",
-            s.name AS "sessionName",
-            s.agent_id AS "agentId",
-            a.name AS "agentName",
-            sm.role,
-            sm.created_at AS "createdAt"
+            sm.session_id AS "sessionId"
           FROM agent_session_message sm
           JOIN agent_session s ON s.id = sm.session_id
-          LEFT JOIN agent a ON a.id = s.agent_id
+          ${addressableJoin}
           WHERE s.type = 'conversation' AND ${agentCondition}
             AND s.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
           ORDER BY length(sm.searchable_text), sm.created_at DESC, sm.id DESC
-          LIMIT ${chunkLimit}
-          OFFSET ${offset}
+          LIMIT ${scanLimit}
         `)
       )
-      return rows.map((row) =>
+      return loadSearchRowsByIds(candidateIds).map((row) =>
         mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
       )
     }
 
     const shortTerms = extractShortTerms(query.q)
-    rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows(shortTerms, chunkLimit, offset))
-    if (rows.length === 0 && shortTerms.length > 0) {
-      rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows([], chunkLimit, offset))
+    let candidateIds = selectDistinctSessionMessageIds(fetchMatchCandidateIds(shortTerms))
+    if (candidateIds.length === 0 && shortTerms.length > 0) {
+      candidateIds = selectDistinctSessionMessageIds(fetchMatchCandidateIds([]))
     }
-    return rows.map((row) =>
+    return loadSearchRowsByIds(candidateIds).map((row) =>
       mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, snippetTerms, 'substring'))
     )
   }

@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { desc, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
@@ -54,7 +54,18 @@ export const agentSessionTable = sqliteTable(
     index('agent_session_owner_idx').on(t.ownerSessionId),
     index('agent_session_last_activity_at_idx').on(t.lastActivityAt),
     index('agent_session_updated_at_idx').on(t.updatedAt),
-    index('agent_session_group_id_idx').on(t.groupId)
+    index('agent_session_group_id_idx').on(t.groupId),
+    index('agent_session_workspace_idx').on(t.workspaceId),
+    index('agent_session_agent_order_idx').on(t.agentId, t.orderKey, t.id),
+    index('agent_session_ordinary_order_idx')
+      .on(t.taskId, t.orderKey, t.id)
+      .where(sql`${t.taskId} IS NULL AND ${t.deletedAt} IS NULL`),
+    index('agent_session_deleted_at_idx')
+      .on(desc(t.deletedAt), t.id)
+      .where(sql`${t.deletedAt} IS NOT NULL`),
+    index('agent_session_model_idx')
+      .on(t.model)
+      .where(sql`${t.model} IS NOT NULL`)
   ]
 )
 

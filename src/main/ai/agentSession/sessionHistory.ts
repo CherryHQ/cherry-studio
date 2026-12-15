@@ -36,11 +36,11 @@ export async function readSessionHistory(
   includeBoundary = false
 ): Promise<CherryMessagePart[] | undefined> {
   if (contextId && messages.hasContextModelInput(sessionId, contextId)) return
+  const contextRow = contextId ? contexts.context(contextId) : undefined
+  if (contextRow?.handoffStatus === 'delivered') return
   const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
-  const contextRow = contextId ? contexts.context(contextId) : undefined
-  if (contextRow?.handoffStatus === 'delivered') return
   const hasPendingHandoff = contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
   const maxEnd = before + Number(includeBoundary)
   const cutoffIndex = hasPendingHandoff ? path.findIndex((row) => row.id === contextRow.handoffCutoffMessageId!) : -1

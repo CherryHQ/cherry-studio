@@ -500,8 +500,11 @@ export class AgentTaskService {
         : sorted
 
     const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(sliced.map((task) => task.id))
+    const channelIdsByTaskId = agentChannelService.getSubscribedChannelIdsByTaskIds(sliced.map((task) => task.id))
     return {
-      tasks: sliced.map((s) => this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null)),
+      tasks: sliced.map((s) =>
+        this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null, channelIdsByTaskId.get(s.id) ?? [])
+      ),
       total: filtered.length,
       activeTotal: filtered.filter((schedule) => deriveStatus(schedule) === 'active').length
     }
@@ -608,12 +611,17 @@ export class AgentTaskService {
   // Mappers (snapshot → entity)
   // ------------------------------------------------------------------
 
-  private toScheduledTaskEntity(snapshot: JobScheduleSnapshot, reuseSessionId: string | null): ScheduledTaskEntity {
+  private toScheduledTaskEntity(
+    snapshot: JobScheduleSnapshot,
+    reuseSessionId: string | null,
+    preloadedChannelIds?: string[]
+  ): ScheduledTaskEntity {
     const tmpl = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!tmpl) {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task template')
     }
-    const channelRows = agentChannelService.getSubscribedChannels(snapshot.id)
+    const channelIds =
+      preloadedChannelIds ?? agentChannelService.getSubscribedChannels(snapshot.id).map((channel) => channel.id)
     const reuse = readTaskSessionReuse(snapshot.metadata)
     return {
       id: snapshot.id,
@@ -628,7 +636,7 @@ export class AgentTaskService {
       workspace: tmpl.workspace,
       reuseSession: reuse.enabled,
       reuseSessionId: reuse.enabled ? reuseSessionId : null,
-      channelIds: channelRows.map((c) => c.id),
+      channelIds,
       nextRun: snapshot.nextRun,
       lastRun: snapshot.lastRun,
       enabled: snapshot.enabled,
