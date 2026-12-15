@@ -472,7 +472,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const form = useGenUi()
       const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
       const showMissingFieldHint =
-        form.interactive &&
+        !form.streaming &&
         message === undefined &&
         props.message !== undefined &&
         genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
@@ -489,9 +489,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       if (!showMissingFieldHint) return button
 
       return (
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-min flex-col gap-1">
           {button}
-          <p id={hintId} className="text-sm text-muted-foreground">
+          <p id={hintId} className="text-sm wrap-anywhere text-muted-foreground">
             {form.missingFieldHint ?? DEFAULT_MISSING_FIELD_HINT}
           </p>
         </div>

@@ -174,7 +174,8 @@ export const defaultServiceInstances = {
   },
   PluginRegistryService: {
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
-    getProtectedDataPaths: vi.fn(() => [])
+    getProtectedDataPaths: vi.fn(() => []),
+    getHooks: vi.fn(() => ({ runCollector: vi.fn(async () => []) }))
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
@@ -215,10 +216,11 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     // Mirror real ServiceContainer semantics: resolve without creating, and
     // return undefined (never throw) for an unregistered service.
     getInstance(name: string) {
+      if (serviceOverrides.has(name)) return serviceOverrides.get(name)
       return name in serviceInstances ? serviceInstances[name as keyof typeof serviceInstances] : undefined
     }
     has(name: string) {
-      return name in serviceInstances
+      return serviceOverrides.has(name) || name in serviceInstances
     }
     register() {}
     setInstance() {}

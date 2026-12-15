@@ -148,7 +148,10 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   for (const section of prompt.sections) {
     const content = await section.render()
     const text = typeof content === 'object' ? content.text : content
-    if (text !== undefined) live.push({ key: section.key, kind: 'live', text })
+    const untagged = 'tag' in section && section.tag === false
+    if (text !== undefined && (!untagged || text.length > 0)) {
+      live.push({ key: section.key, kind: 'live', text })
+    }
   }
   return { blocks: [...live, ...prompt.blocks], builtinInstructions }
 }
