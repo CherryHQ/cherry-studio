@@ -59,14 +59,12 @@ import {
   type ModelLabels,
   useDebouncedAutoSave
 } from '../components/EditDialogShared'
-import { HeartbeatCard } from '../components/HeartbeatCard'
 import { KnowledgeCapabilityList } from '../components/KnowledgeCapabilityList'
 import { McpCapabilityList } from '../components/McpCapabilityList'
 import { ReplyLanguageSelect } from '../components/ReplyLanguageSelect'
 import { AgentMemoryPanel, type AgentMemoryPanelHandle, MEMORY_FILE_LABEL_KEYS } from './AgentMemoryPanel'
 import { AgentTasksPage } from './AgentTasksPage'
 import { countSummary, type EditPage, type EditSubPage, resolveInitialEditPage } from './editPages'
-import { HeartbeatTasksPage, type HeartbeatTasksPageHandle } from './HeartbeatTasksPage'
 
 export type AgentEditDialogProps = EditDialogBaseProps & {
   resource: AgentDetail | null
@@ -88,9 +86,6 @@ type AgentEditFormValues = {
   disabledTools: string[]
   permissionMode: string
   envVarsText: string
-  heartbeatEnabled: boolean
-  heartbeatInterval: number
-  heartbeatTimeoutMinutes: number
   languageMode: AgentLanguageMode
   languageCustom: string
   claudeCodeNativePromptEnabled: boolean
@@ -109,7 +104,6 @@ function agentSubPages(resource: AgentDetail): Set<EditSubPage> {
     'memory',
     'channels',
     'tasks',
-    ...(caps.heartbeat ? (['heartbeat'] as const) : []),
     ...(caps.skills && !sealedSkills ? (['skills'] as const) : []),
     ...(caps.knowledgeBases ? (['knowledge'] as const) : []),
     ...(caps.mcp ? (['mcp'] as const) : [])
@@ -132,9 +126,6 @@ function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
     disabledTools: [...form.disabledTools],
     permissionMode: form.permissionMode,
     envVarsText: form.envVarsText,
-    heartbeatEnabled: form.heartbeatEnabled,
-    heartbeatInterval: form.heartbeatInterval,
-    heartbeatTimeoutMinutes: form.heartbeatTimeoutMinutes,
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
     claudeCodeNativePromptEnabled: form.claudeCodeNativePromptEnabled,
@@ -167,9 +158,6 @@ function buildAgentFormState(baseline: AgentFormState, values: AgentEditFormValu
     disabledTools: [...values.disabledTools],
     permissionMode: values.permissionMode,
     envVarsText: values.envVarsText,
-    heartbeatEnabled: values.heartbeatEnabled,
-    heartbeatInterval: values.heartbeatInterval,
-    heartbeatTimeoutMinutes: values.heartbeatTimeoutMinutes,
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
     claudeCodeNativePromptEnabled: values.claudeCodeNativePromptEnabled,
@@ -205,10 +193,6 @@ function advanceAgentFormBaseline(
     if (hasOwn(configuration, 'avatar')) next.avatar = submitted.avatar
     if (hasOwn(configuration, 'permission_mode')) next.permissionMode = submitted.permissionMode
     if (hasOwn(configuration, 'env_vars')) next.envVarsText = submitted.envVarsText
-    if (hasOwn(configuration, 'heartbeat_enabled')) next.heartbeatEnabled = submitted.heartbeatEnabled
-    if (hasOwn(configuration, 'heartbeat_interval')) next.heartbeatInterval = submitted.heartbeatInterval
-    if (hasOwn(configuration, 'heartbeat_timeout_minutes'))
-      next.heartbeatTimeoutMinutes = submitted.heartbeatTimeoutMinutes
     if (hasOwn(configuration, 'language')) {
       next.languageMode = submitted.languageMode
       next.languageCustom = submitted.languageCustom
@@ -230,9 +214,6 @@ function syncAgentFormState(form: UseFormReturn<AgentEditFormValues>, next: Agen
   form.setValue('skillIds', next.skillIds, { shouldDirty: true })
   form.setValue('disabledTools', next.disabledTools, { shouldDirty: true })
   form.setValue('permissionMode', next.permissionMode, { shouldDirty: true })
-  form.setValue('heartbeatEnabled', next.heartbeatEnabled, { shouldDirty: true })
-  form.setValue('heartbeatInterval', next.heartbeatInterval, { shouldDirty: true })
-  form.setValue('heartbeatTimeoutMinutes', next.heartbeatTimeoutMinutes, { shouldDirty: true })
   form.setValue('languageMode', next.languageMode, { shouldDirty: true })
   form.setValue('languageCustom', next.languageCustom, { shouldDirty: true })
 }
@@ -278,7 +259,6 @@ function AgentEditDialogContent({
   const [memoryFile, setMemoryFile] = useState<AgentMemoryFileKey | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const memoryPanelRef = useRef<AgentMemoryPanelHandle>(null)
-  const heartbeatPageRef = useRef<HeartbeatTasksPageHandle>(null)
   const [avatarSrc, setAvatarSrc] = useState(resource.avatarSrc)
   const [dialogContentElement, setDialogContentElement] = useState<HTMLDivElement | null>(null)
   const [modelLabels, setModelLabels] = useState<ModelLabels>(() => modelLabelsForAgent(resource))
@@ -481,7 +461,6 @@ function AgentEditDialogContent({
       return true
     }
     if (memoryPanelRef.current && !(await memoryPanelRef.current.confirmLeave())) return false
-    if (heartbeatPageRef.current && !(await heartbeatPageRef.current.confirmLeave())) return false
     const valuesBeforeSave = JSON.stringify(form.getValues())
     const pendingSave = getPendingSave()
     if (pendingSave) await pendingSave
@@ -549,15 +528,13 @@ function AgentEditDialogContent({
     mcp: t('library.config.dialogs.edit.page.mcp'),
     channels: t('library.config.dialogs.edit.page.channels'),
     tasks: t('settings.scheduledTasks.title'),
-    heartbeat: t('agent.heartbeat.tasks'),
     memory: t('agent.memory.button'),
     context: ''
   }
 
-  // Leaving Memory or the heartbeat tasks with an unsaved edit asks first, as switching tabs did.
+  // Leaving Memory with an unsaved edit asks first, as switching tabs did.
   const goTo = async (next: EditPage) => {
     if (page === 'memory' && memoryPanelRef.current && !(await memoryPanelRef.current.confirmLeave())) return
-    if (page === 'heartbeat' && heartbeatPageRef.current && !(await heartbeatPageRef.current.confirmLeave())) return
     setPromptSection(null)
     setMemoryFile(null)
     setPage(next)
@@ -640,10 +617,6 @@ function AgentEditDialogContent({
             patchAgentForm={patchAgentForm}
             permissionAuthorityKey={`${resource.id}:${resource.configuration?.permission_mode ?? 'default'}`}
             onOpen={setPage}
-            beforeHeartbeatOpen={async () => {
-              await flush()
-              return failedSaveKeyRef.current === null
-            }}
           />
         </div>
       ) : null}
@@ -723,9 +696,6 @@ function AgentEditDialogContent({
           onCreateWithAgent={createTaskWithAgent}
         />
       ) : null}
-      {page === 'heartbeat' ? (
-        <HeartbeatTasksPage ref={heartbeatPageRef} agentId={resource.id} enabled={values.heartbeatEnabled} />
-      ) : null}
       {open && page === 'memory' ? (
         <AgentMemoryPanel
           key={resource.id}
@@ -750,8 +720,7 @@ function AgentSettingsCards({
   subPages,
   patchAgentForm,
   permissionAuthorityKey,
-  onOpen,
-  beforeHeartbeatOpen
+  onOpen
 }: {
   agent: AgentDetail
   form: UseFormReturn<AgentEditFormValues>
@@ -761,10 +730,8 @@ function AgentSettingsCards({
   patchAgentForm: (patch: Partial<AgentFormState>) => void
   permissionAuthorityKey: string
   onOpen: (page: EditPage) => void
-  beforeHeartbeatOpen: () => Promise<boolean>
 }) {
   const { t } = useTranslation()
-  const caps = AGENT_RUNTIME_CAPABILITIES[agent.type]
   const [disabledTools, knowledgeBaseIds, skillIds, mcps, instructions] = useWatch({
     control: form.control,
     name: ['disabledTools', 'knowledgeBaseIds', 'skillIds', 'mcps', 'instructions']
@@ -861,17 +828,6 @@ function AgentSettingsCards({
         <ReplyLanguageRow form={form} portalContainer={portalContainer} patchAgentForm={patchAgentForm} />
       </SettingsSection>
 
-      {caps.heartbeat ? (
-        <HeartbeatSection
-          agentId={agent.id}
-          form={form}
-          patchAgentForm={patchAgentForm}
-          onEdit={async () => {
-            if (await beforeHeartbeatOpen()) onOpen('heartbeat')
-          }}
-        />
-      ) : null}
-
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>
         <SettingsRow label={promptLabel}>
           <SettingsLinkButton
@@ -959,70 +915,6 @@ function ReplyLanguageRow({
       />
     </div>
   )
-}
-
-/** Heartbeat switch, interval and run time, plus the heartbeat document's task count and its page. */
-function HeartbeatSection({
-  agentId,
-  form,
-  patchAgentForm,
-  onEdit
-}: {
-  agentId: string
-  form: UseFormReturn<AgentEditFormValues>
-  patchAgentForm: (patch: Partial<AgentFormState>) => void
-  onEdit: () => void
-}) {
-  const { t } = useTranslation()
-  const [heartbeatEnabled, heartbeatInterval, heartbeatTimeoutMinutes] = useWatch({
-    control: form.control,
-    name: ['heartbeatEnabled', 'heartbeatInterval', 'heartbeatTimeoutMinutes']
-  })
-  const [taskCount, setTaskCount] = useState<number | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    ipcApi
-      .request('ai.agent.heartbeat.read', { agentId })
-      .then((document) => {
-        if (!cancelled) setTaskCount(countHeartbeatTasks(document.content))
-      })
-      .catch((error) => logger.warn('Failed to read heartbeat tasks for their count', { error }))
-    return () => {
-      cancelled = true
-    }
-  }, [agentId])
-
-  return (
-    <section aria-label={t('library.config.dialogs.edit.section.heartbeat')}>
-      <div className="mb-1.5 px-1 text-muted-foreground text-xs">
-        {t('library.config.dialogs.edit.section.heartbeat')}
-      </div>
-      <HeartbeatCard value={{ heartbeatEnabled, heartbeatInterval, heartbeatTimeoutMinutes }} onChange={patchAgentForm}>
-        <SettingsRow
-          label={t('agent.heartbeat.tasks')}
-          hint={
-            taskCount === null
-              ? undefined
-              : taskCount > 0
-                ? t('library.config.dialogs.edit.heartbeat_tasks_count', { count: taskCount })
-                : t('library.config.dialogs.edit.heartbeat_tasks_none')
-          }>
-          <Button type="button" variant="outline" size="sm" onClick={onEdit}>
-            {t('agent.heartbeat.edit')}
-          </Button>
-        </SettingsRow>
-      </HeartbeatCard>
-    </section>
-  )
-}
-
-/** One task per non-empty line; HTML comments are the template's guidance, not tasks. */
-function countHeartbeatTasks(content: string): number {
-  return content
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .split('\n')
-    .filter((line) => line.trim()).length
 }
 
 function EnvVarsRow({ form }: { form: UseFormReturn<AgentEditFormValues> }) {

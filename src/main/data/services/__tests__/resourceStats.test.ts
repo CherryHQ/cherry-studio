@@ -151,18 +151,18 @@ describe('Agent stats', () => {
       .run()
   }
 
-  function seedTask(name: string, agentId: string, prompt = `Prompt for ${name}`): string {
+  function seedTask(name: string, agentId: string): string {
     return jobScheduleService.create({
       type: 'agent.task',
       name,
       trigger: { kind: 'interval', ms: 60_000 },
-      jobInputTemplate: { agentId, prompt, timeoutMinutes: 2, workspace: { type: 'system' } },
+      jobInputTemplate: { agentId, prompt: `Prompt for ${name}`, timeoutMinutes: 2, workspace: { type: 'system' } },
       catchUpPolicy: { kind: 'skip-missed' }
     }).id
   }
 
   let runSequence = 0
-  function seedRun(scheduleId: string, startedAt: number | null, agentId = 'reviewer', prompt = 'Review') {
+  function seedRun(scheduleId: string, startedAt: number | null, agentId = 'reviewer') {
     dbh.db
       .insert(jobTable)
       .values({
@@ -174,7 +174,7 @@ describe('Agent stats', () => {
         scheduledAt: startedAt ?? NOW,
         startedAt,
         finishedAt: startedAt,
-        input: { agentId, prompt, timeoutMinutes: 2 },
+        input: { agentId, prompt: 'Review', timeoutMinutes: 2 },
         createdAt: startedAt ?? NOW
       })
       .run()
@@ -214,14 +214,6 @@ describe('Agent stats', () => {
       recentTaskRunCount: 2,
       recentTokens: 1_200_000
     })
-  })
-
-  it('does not count heartbeat runs as task runs', () => {
-    seedAgent('reviewer')
-    const heartbeat = seedTask('heartbeat', 'reviewer', '__heartbeat__')
-    seedRun(heartbeat, NOW - DAY, 'reviewer', '__heartbeat__')
-
-    expect(agentService.getStats('reviewer', NOW)?.recentTaskRunCount).toBe(0)
   })
 
   it('counts recent task executions after schedule deletion and count-based cleanup', () => {

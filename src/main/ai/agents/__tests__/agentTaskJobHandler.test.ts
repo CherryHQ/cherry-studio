@@ -71,7 +71,7 @@ function makeSettled(overrides: Partial<JobSettledEvent<AgentTaskInput>>): JobSe
     status: 'failed',
     input: {
       agentId: 'a1',
-      prompt: '__heartbeat__',
+      prompt: 'run my report',
       timeoutMinutes: 30,
       workspace: WORKSPACE_SOURCE,
       reuseRevision: 0
@@ -107,7 +107,7 @@ describe('AgentTaskJobHandler', () => {
       .values({
         id: 's1',
         type: 'agent.task',
-        name: 'heartbeat',
+        name: 'daily-summary',
         trigger: { kind: 'interval', ms: 60_000 },
         jobInputTemplate: {},
         catchUpPolicy: { kind: 'skip-missed' }
@@ -217,17 +217,6 @@ describe('AgentTaskJobHandler', () => {
       expect(missed).toMatchObject({ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null })
       expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', missed.id, 'membership']])
       expect(runAgentTask).not.toHaveBeenCalled()
-    })
-
-    it('records no missed row for a heartbeat', async () => {
-      dbh.db
-        .update(jobScheduleTable)
-        .set({ jobInputTemplate: { agentId: 'a1', prompt: '__heartbeat__' } })
-        .run()
-
-      await agentTaskJobHandler.onMissed?.({ scheduleId: 's1', type: 'agent.task', missedCount: 7, lastFireAt: 1000 })
-
-      expect(audit()).toEqual([])
     })
   })
 

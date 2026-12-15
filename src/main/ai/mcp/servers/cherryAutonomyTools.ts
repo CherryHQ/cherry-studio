@@ -52,7 +52,6 @@ import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
-import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import {
   AGENT_DELEGATE_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
@@ -1234,7 +1233,6 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
   const agent = agentService.getAgent(ctx.agentId)
   if (!agent) throw new Error(`Agent not found: ${ctx.agentId}`)
 
-  const config = agent.configuration
   const channels = channelService.listChannels({ agentId: ctx.agentId })
 
   const adapterStatuses = application.get('ChannelManager').getAdapterStatuses(ctx.agentId)
@@ -1258,8 +1256,7 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
       required_fields: schema.required,
       optional_fields: schema.optional
     })),
-    channels: channelSummary,
-    heartbeat_enabled: isHeartbeatEnabled(config ?? {})
+    channels: channelSummary
   }
 
   logger.info('Config status queried', { agentId: ctx.agentId })
@@ -1628,7 +1625,7 @@ export function registerAutonomyTools(
       CONFIG_UPDATE_TOOL_NAME,
       {
         description:
-          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language, heartbeat. Pass only the fields to change; the user approves every call.',
+          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language. Pass only the fields to change; the user approves every call.',
         inputSchema: SelfUpdateToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },

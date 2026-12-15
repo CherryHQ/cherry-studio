@@ -393,19 +393,6 @@ describe('AgentTaskRunService', () => {
     expect(agentTaskRunFactsFromJob({ ...catchUp, scheduleId: null })).toBeNull()
   })
 
-  // Catches heartbeat runs, every few minutes per agent, filling the task audit.
-  it('does not audit heartbeat jobs, including at reconciliation', () => {
-    const taskId = seedTask()
-    const heartbeat = seedJob('job-heartbeat', taskId, {
-      status: 'completed',
-      finishedAt: 2000,
-      input: { agentId: 'agent-1', prompt: '__heartbeat__', timeoutMinutes: 2, reuseRevision: 0 }
-    })
-    expect(agentTaskRunFactsFromJob(heartbeat)).toBeNull()
-    expect(dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))).toBe(0)
-    expect(records(taskId)).toEqual([])
-  })
-
   describe('retention', () => {
     const DAY = 86_400_000
     const now = 1000 * DAY

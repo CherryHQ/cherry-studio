@@ -2,8 +2,7 @@
  * Audit records for scheduled agent task runs (`agent_task_run`).
  *
  * The `agent.task` handler writes one record per job at enqueue, start and
- * settlement, and one record per startup miss detection. Heartbeat runs are
- * not audited: they fire every few minutes and are not tasks the user manages. Writes are
+ * settlement, and one record per startup miss detection. Writes are
  * best-effort observers of the job lifecycle, so a startup pass reconciles
  * records against the job rows that survive GC.
  */
@@ -42,7 +41,6 @@ import {
 } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
-import { HEARTBEAT_PROMPT_SENTINEL } from '@data/services/agentTaskDefaults'
 import { jobService } from '@data/services/JobService'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
@@ -112,12 +110,7 @@ function stringField(record: Record<string, unknown> | null, key: string): strin
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-/** Whether an `agent.task` input or schedule template belongs to an agent heartbeat. */
-export function isHeartbeatTaskInput(input: unknown): boolean {
-  return isPlainRecord(input) && input.prompt === HEARTBEAT_PROMPT_SENTINEL
-}
-
-/** The facts an audit record needs from an `agent.task` job, or null for an ad-hoc job or a heartbeat. */
+/** The facts an audit record needs from an `agent.task` job, or null for an ad-hoc job. */
 export function agentTaskRunFactsFromJob(
   job: Pick<
     JobSnapshot,
@@ -125,7 +118,7 @@ export function agentTaskRunFactsFromJob(
   >,
   trigger?: AgentTaskRunTrigger
 ): AgentTaskRunJobFacts | null {
-  if (job.type !== AGENT_TASK_TYPE || !job.scheduleId || isHeartbeatTaskInput(job.input)) return null
+  if (job.type !== AGENT_TASK_TYPE || !job.scheduleId) return null
   const agentId = isPlainRecord(job.input) ? stringField(job.input, 'agentId') : null
   if (!agentId) return null
   return {

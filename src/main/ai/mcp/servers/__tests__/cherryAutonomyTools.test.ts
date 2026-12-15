@@ -1613,7 +1613,7 @@ describe('cherry-tools autonomy tools', () => {
       name: 'Test Agent',
       model: 'claude-sonnet-4-20250514',
       configuration: {
-        heartbeat_enabled: true
+        avatar: '🤖'
       }
     }
 
@@ -1645,8 +1645,6 @@ describe('cherry-tools autonomy tools', () => {
         expect(parsed.model).toBe('claude-sonnet-4-20250514')
         expect(parsed.channels).toHaveLength(1)
         expect(parsed.channels[0].type).toBe('telegram')
-
-        expect(parsed.heartbeat_enabled).toBe(true)
       })
 
       it('should return empty channels when none configured', async () => {

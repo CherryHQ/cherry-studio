@@ -67,20 +67,6 @@ function makeSnapshot(overrides: Partial<JobScheduleSnapshot> = {}): JobSchedule
   }
 }
 
-/**
- * What the v1→v2 migration actually writes for an agent heartbeat: the reserved
- * prompt survives verbatim, the `heartbeat` name does not — `job_schedule` is
- * UNIQUE on (type, name), so every agent past the first is renamed `task_<v1Id>`.
- */
-function makeHeartbeatSnapshot(overrides: Partial<JobScheduleSnapshot> = {}): JobScheduleSnapshot {
-  return makeSnapshot({
-    name: 'task_v1-7',
-    jobInputTemplate: { agentId: AGENT_ID, prompt: '__heartbeat__', timeoutMinutes: 2, workspace: taskWorkspace },
-    metadata: { migratedFrom: 'v1.agentTask', v1Id: 'v1-7' },
-    ...overrides
-  })
-}
-
 describe('AgentTaskService (read side)', () => {
   beforeEach(() => {
     MockMainDbServiceUtils.resetMocks()
@@ -211,19 +197,6 @@ describe('AgentTaskService (read side)', () => {
       expect(agentTaskService.getTask(AGENT_ID, TASK_ID)).toBeNull()
     })
 
-    it('hides a heartbeat row from the by-id lookups, including the v1-migrated shape', () => {
-      // The list side excludes heartbeat rows; a known schedule id must not
-      // let ordinary task commands reach the row the heartbeat sync owns.
-      vi.mocked(jobScheduleService.getById).mockReturnValue(makeHeartbeatSnapshot())
-
-      try {
-        expect(agentTaskService.getTaskById(TASK_ID)).toBeNull()
-        expect(agentTaskService.getTask(AGENT_ID, TASK_ID)).toBeNull()
-      } finally {
-        vi.mocked(jobScheduleService.getById).mockReset()
-      }
-    })
-
     it('derives status=paused when the schedule is disabled', () => {
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSnapshot({ enabled: false }))
 
@@ -245,15 +218,14 @@ describe('AgentTaskService (read side)', () => {
   })
 
   describe('listTasks', () => {
-    it('filters by agentId and excludes heartbeat tasks by default', () => {
+    it('filters by agentId', () => {
       vi.mocked(jobScheduleService.listAll).mockReturnValueOnce([
         makeSnapshot({ id: 's1', name: 'a' }),
         makeSnapshot({
           id: 's2',
           name: 'b',
           jobInputTemplate: { agentId: 'other', prompt: 'x', timeoutMinutes: 2, workspace: taskWorkspace }
-        }),
-        makeHeartbeatSnapshot({ id: 's3' })
+        })
       ])
 
       const result = agentTaskService.listTasks(AGENT_ID)
@@ -263,37 +235,17 @@ describe('AgentTaskService (read side)', () => {
       expect(result.tasks[0].id).toBe('s1')
       expect(result.tasks[0]).not.toHaveProperty('runSummary')
     })
-
-    it('lists a user task that merely happens to be named heartbeat', () => {
-      vi.mocked(jobScheduleService.listAll).mockReturnValueOnce([makeSnapshot({ id: 's1', name: 'heartbeat' })])
-
-      const result = agentTaskService.listTasks(AGENT_ID)
-
-      expect(result.tasks.map((t) => t.id)).toEqual(['s1'])
-    })
-
-    it('returns heartbeat tasks when includeHeartbeat=true', () => {
-      vi.mocked(jobScheduleService.listAll).mockReturnValueOnce([
-        makeSnapshot({ id: 's1', name: 'a' }),
-        makeHeartbeatSnapshot({ id: 's3' })
-      ])
-
-      const result = agentTaskService.listTasks(AGENT_ID, { includeHeartbeat: true })
-
-      expect(result.tasks).toHaveLength(2)
-    })
   })
 
   describe('listAllTasks', () => {
-    it('returns tasks across agents, excludes heartbeat tasks, and paginates after sorting', () => {
+    it('returns tasks across agents and paginates after sorting', () => {
       vi.mocked(jobScheduleService.listAll).mockReturnValueOnce([
         makeSnapshot({ id: 'older', createdAt: '2026-05-20T00:00:00.000Z' }),
         makeSnapshot({
           id: 'newer',
           createdAt: '2026-05-22T00:00:00.000Z',
           jobInputTemplate: { agentId: 'other', prompt: 'x', timeoutMinutes: 2, workspace: taskWorkspace }
-        }),
-        makeHeartbeatSnapshot({ id: 'heartbeat', createdAt: '2026-05-23T00:00:00.000Z' })
+        })
       ])
 
       const result = agentTaskService.listAllTasks({ limit: 1, offset: 0 })
