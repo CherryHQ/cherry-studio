@@ -29203,6 +29203,17 @@
                   }
                 }
               ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "disabled"
+                  }
+                }
+              ]
             }
           }
         },
@@ -29214,6 +29225,17 @@
                   "target": "reasoningEffort",
                   "value": {
                     "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "literal",
+                    "value": "none"
                   }
                 }
               ]
@@ -29577,6 +29599,17 @@
                   }
                 }
               ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "disabled"
+                  }
+                }
+              ]
             }
           }
         },
@@ -29588,6 +29621,17 @@
                   "target": "reasoningEffort",
                   "value": {
                     "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "literal",
+                    "value": "none"
                   }
                 }
               ]
@@ -66452,5 +66496,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "d1169791b6b47872"
+  "version": "d91d8b2b06015238"
 }
