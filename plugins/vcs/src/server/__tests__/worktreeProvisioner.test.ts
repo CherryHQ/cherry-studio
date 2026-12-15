@@ -264,6 +264,99 @@ describe('worktree provisioner', () => {
     expect(inWorktree?.content).toContain(`isolated Git worktree of \`${repo}\``)
     expect(await context({ workspacePath: tmp }, call())).toBeNull()
   })
+
+  it('reports unpushed commits on Cherry-created branch after worktree switches to another branch', async () => {
+    const remote = path.join(tmp, 'remote.git')
+    sh(tmp, 'init', '--bare', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    const { path: worktree, state } = await provision({ branch: 'feat/switched-away' })
+    await writeFile(path.join(worktree, 'c1.txt'), 'c1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c1')
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2')
+
+    sh(worktree, 'checkout', '-b', 'other-clean', 'main')
+
+    const localOnlyInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(localOnlyInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 2 } }])
+    expect(localOnlyInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Partial push: c1 is pushed to origin/<branch> with upstream configured, c2 stays local-only.
+    sh(worktree, 'checkout', state.branch)
+    sh(worktree, 'reset', '--hard', 'HEAD~1')
+    sh(worktree, 'push', '-u', 'origin', state.branch)
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2-local')
+    sh(worktree, 'checkout', 'other-clean')
+
+    const partialPushInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(partialPushInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(partialPushInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Once c2 is also pushed to origin/<branch>, deleteBranch becomes safe again.
+    sh(worktree, 'push', 'origin', `${state.branch}:${state.branch}`)
+    const fullyPushedInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(fullyPushedInspect.risks).toEqual([])
+    expect(fullyPushedInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }
+    ])
+
+    // No false positive if the provisioned branch was already deleted manually.
+    sh(repo, 'branch', '-D', state.branch)
+    const deletedBranchInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(deletedBranchInspect.risks).toEqual([])
+    expect(deletedBranchInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }
+    ])
+  })
+
+  it('deduplicates unpushed commits when HEAD is detached and Cherry branch diverged', async () => {
+    const { path: worktree, state } = await provision({ branch: 'feat/diverged-head' })
+    await writeFile(path.join(worktree, 'shared.txt'), 'shared')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'shared c1')
+    await writeFile(path.join(worktree, 'branch-only.txt'), 'branch-only')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'branch c2')
+
+    sh(worktree, 'checkout', '--detach', 'HEAD~1')
+    await writeFile(path.join(worktree, 'detached-only.txt'), 'detached-only')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'detached d1')
+
+    const inspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(inspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 3 } }])
+    expect(inspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+  })
+
+  it('reports unpushed commits on Cherry-created branch even if worktree directory is missing', async () => {
+    const { path: worktree, state } = await provision({ branch: 'feat/missing-dir' })
+    await writeFile(path.join(worktree, 'c1.txt'), 'c1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c1')
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2')
+
+    await rm(worktree, { recursive: true, force: true })
+
+    const inspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(inspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 2 } }])
+    expect(inspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+  })
 })
 
 describe('parseStatus', () => {
