@@ -9,6 +9,7 @@ import { loggerService } from '@logger'
 import { claudeBranchQueryIdentity, prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { deriveRootSpanId } from '@shared/data/types/trace'
 
 import type { AgentNotificationContext } from '../agentMcpServers'
@@ -25,6 +26,7 @@ const logger = loggerService.withContext('ClaudeCodeWarmQueryManager')
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 
 type WarmQueryEntry = {
+  usageId?: string
   signature: string
   promise: Promise<WarmQuery | undefined>
   closePromise?: Promise<void>
@@ -165,7 +167,7 @@ export function createClaudeCodeWarmQuerySignature(
 @ServicePhase(Phase.WhenReady)
 // Warm queries spawn CLI children through ClaudeCodeProcessManager. Declaring it keeps that owner
 // stopping LAST, so its sweep runs after these entries are disposed — do not drop it as unused.
-@DependsOn(['ClaudeCodeProcessManager'])
+@DependsOn(['ClaudeCodeProcessManager', 'AgentWorkspaceStorageService'])
 export class ClaudeCodeWarmQueryManager extends BaseService {
   private readonly entries = new Map<string, WarmQueryEntry>()
   private readonly preparingSessions = new Map<string, Set<Promise<void>>>()
@@ -186,7 +188,14 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
   }
 
   private async prepareAgentSession(sessionId: string): Promise<void> {
+    let usageId: string | undefined
     try {
+      const session = agentSessionService.getById(sessionId)
+      usageId = await application.get('AgentWorkspaceStorageService').acquireUsage({
+        sessionId,
+        cwd: getSessionWorkingDirectory(session),
+        owner: { kind: 'runtime', contextId: 'claude-warm:' + crypto.randomUUID() }
+      })
       const { buildClaudeCodeWarmQueryRequestForAgentSession } = await import('./agentSessionWarmup')
       const warmRequest = await buildClaudeCodeWarmQueryRequestForAgentSession(sessionId)
       if (!warmRequest) return
@@ -202,10 +211,32 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
         ...warmRequest.options,
         ...claudeBranchQueryIdentity(context, storedResume)
       }
-      await this.prewarm(await this.withTraceEnv(sessionId, warmRequest))
+      if (await this.prewarm(await this.withTraceEnv(sessionId, warmRequest), usageId)) usageId = undefined
     } catch (error) {
       logger.warn('Failed to prewarm agent session', { sessionId, error })
+    } finally {
+      if (usageId) await this.releaseUsage(usageId)
     }
+  }
+
+  private async releaseUsage(id: string): Promise<void> {
+    await application
+      .get('AgentWorkspaceStorageService')
+      .releaseUsage(id)
+      .catch((error) => {
+        logger.warn('Warm query journal release requires retry', { id, error })
+      })
+  }
+
+  async retryWorkspaceCleanup(id: string): Promise<boolean> {
+    for (const [key, entries] of this.failedClosures) {
+      for (const entry of entries) {
+        if (entry.usageId !== id) continue
+        await this.closeEntry(key, entry)
+        return true
+      }
+    }
+    return false
   }
 
   /**
@@ -234,7 +265,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     return { ...request, options: { ...request.options, env: { ...request.options.env, ...traceEnv } } }
   }
 
-  async prewarm(request: WarmQueryRequest): Promise<void> {
+  async prewarm(request: WarmQueryRequest, usageId?: string): Promise<boolean> {
     // Delayed loading: the agent SDK stays out of the boot path and loads on first prewarm. The
     // single await sits before any `entries` access, so the body below still runs without gaps.
     const { startup } = await import('@anthropic-ai/claude-agent-sdk')
@@ -250,7 +281,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
 
     if (existing?.signature === signature) {
       this.refreshIdleTimer(request.key, existing)
-      return
+      return false
     }
 
     if (existing) {
@@ -261,7 +292,8 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     const promise = startup({
       options: { ...warmOptions, spawnClaudeCodeProcess: createSpawnClaudeCodeProcess(processDiagnostics) },
       initializeTimeoutMs: request.initializeTimeoutMs
-    }).catch((error) => {
+    }).catch(async (error) => {
+      if (usageId) await this.releaseUsage(usageId)
       if (this.entries.get(request.key)?.promise === promise) {
         this.entries.delete(request.key)
       }
@@ -269,9 +301,16 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       return undefined
     })
 
-    const entry: WarmQueryEntry = { signature, promise, usageCapture: request.usageCapture, processDiagnostics }
+    const entry: WarmQueryEntry = {
+      usageId,
+      signature,
+      promise,
+      usageCapture: request.usageCapture,
+      processDiagnostics
+    }
     this.entries.set(request.key, entry)
     this.refreshIdleTimer(request.key, entry)
+    return true
   }
 
   async consume(request: WarmQueryRequest): Promise<ConsumedWarmQuery | undefined> {
@@ -296,6 +335,8 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
 
     const warmQuery = await entry.promise
     if (!warmQuery) return undefined
+    // The consuming connection acquired its own hold before calling the driver.
+    if (entry.usageId) await this.releaseUsage(entry.usageId)
     return { warmQuery, usageCapture: entry.usageCapture, processDiagnostics: entry.processDiagnostics }
   }
 
@@ -354,6 +395,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     const closing = entry.promise
       .then(async (warmQuery) => {
         await warmQuery?.[Symbol.asyncDispose]()
+        if (warmQuery && entry.usageId) await this.releaseUsage(entry.usageId)
         const failed = this.failedClosures.get(key)
         failed?.delete(entry)
         if (failed?.size === 0) this.failedClosures.delete(key)
@@ -361,6 +403,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       .catch((error) => {
         const failed = this.failedClosures.get(key) ?? new Set<WarmQueryEntry>()
         failed.add(entry)
+        if (entry.usageId) application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(entry.usageId)
         this.failedClosures.set(key, failed)
         entry.closePromise = undefined
         throw error

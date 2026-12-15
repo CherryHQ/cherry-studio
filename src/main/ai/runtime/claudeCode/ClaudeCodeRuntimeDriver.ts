@@ -274,8 +274,13 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     } catch (error) {
       logAiFailure(logger, 'Claude Code startup failed', error, 'agent.claude.start', classifyClaudeFailure(error))
       await connection.close()
+      input.onStartupReleased?.()
       throw error
     }
+  }
+
+  retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    return application.get('ClaudeCodeWarmQueryManager').retryWorkspaceCleanup(usageId)
   }
 
   onSessionIdle(sessionId: string): void {
