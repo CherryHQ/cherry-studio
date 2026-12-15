@@ -188,9 +188,11 @@ export function AgentToolCallCard({
               : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const hasPresentationBody = Boolean(deferredOutput) || Boolean(presentation.renderBody)
-  const errorText = shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
-    ? (propErrorText ?? extractToolErrorText(output))
-    : undefined
+  const hasMissingFallbackOutput = presentation.key === 'unknown-tool' && !deferredOutput && output == null
+  const errorText =
+    hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
+      ? (propErrorText ?? extractToolErrorText(output))
+      : undefined
   const renderBody = deferredOutput
     ? () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
     : presentation.renderBody

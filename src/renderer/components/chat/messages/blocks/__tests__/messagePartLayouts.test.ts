@@ -1018,7 +1018,13 @@ describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpda
           { ...failed, output: { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: '5' } } },
           { output: { isError: true, content: [{ type: 'text', text: 'Unavailable' }] } },
           { output: { isError: true, content: 'Cannot save' } },
-          ...(toolName === 'TaskUpdate' ? [{ output: { success: false, error: 'Unavailable' } }] : [])
+          ...(toolName === 'TaskUpdate'
+            ? [
+                { output: { success: false, error: 'Unavailable' } },
+                { output: { success: false, content: 'Task unavailable' } },
+                { output: { success: false, content: [{ type: 'text', text: 'Task unavailable' }] } }
+              ]
+            : [])
         ],
         true
       )
@@ -1027,6 +1033,7 @@ describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpda
       checkLayouts(
         [
           { output: { success: true } },
+          { output: { success: true, content: 'Updated' } },
           { state: 'input-available' },
           { state: 'input-streaming' },
           { state: 'approval-responded', approval: { id: 'a', approved: true } },

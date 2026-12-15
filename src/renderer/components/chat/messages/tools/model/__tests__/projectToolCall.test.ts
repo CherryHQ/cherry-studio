@@ -323,16 +323,33 @@ describe('normalizeToolOutput & textBudget', () => {
 })
 
 describe('plan result failures', () => {
-  it.each(['TaskUpdate', 'UpdateAlias'])('recognizes unsuccessful %s results', (toolName) => {
-    const output = { success: false, taskId: '1', updatedFields: [], error: 'Task unavailable' }
-    const part = makeToolPart({
-      toolName,
-      output,
-      ...(toolName === 'UpdateAlias' && {
-        callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'update' } } }
+  describe.each(['TaskUpdate', 'UpdateAlias'])('%s', (toolName) => {
+    it.each([
+      { success: false, taskId: '1', updatedFields: [], error: 'Task unavailable' },
+      { success: false, content: 'Task unavailable' },
+      { success: false, content: [{ type: 'text', text: 'Task unavailable' }] },
+      { success: false, content: undefined, error: 'Task unavailable' },
+      { success: false, metadata: { type: 'provider' }, error: 'Task unavailable' }
+    ])('recognizes unsuccessful results %j', (output) => {
+      const part = makeToolPart({
+        toolName,
+        output,
+        ...(toolName === 'UpdateAlias' && {
+          callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'update' } } }
+        })
       })
+      expect(projectToolCall(part)?.execution).toMatchObject({ phase: 'error', errorText: 'Task unavailable' })
     })
-    expect(projectToolCall(part)?.execution).toMatchObject({ phase: 'error', errorText: 'Task unavailable' })
+  })
+  it('prefers a successful TaskUpdate result over stale canonical output', () => {
+    const part = makeToolPart({
+      toolName: 'TaskUpdate',
+      output: { success: true, metadata: { type: 'provider' } },
+      callProviderMetadata: {
+        cherry: { canonicalTool: { kind: 'task_control', action: 'update', output: { success: false } } }
+      }
+    })
+    expect(projectToolCall(part)?.execution.phase).toBe('done')
   })
   it.each([
     { isError: true, content: 'Cannot save' },
@@ -357,6 +374,8 @@ describe('plan result failures', () => {
   })
   it.each([
     ['Read', { success: false }],
+    ['Read', { success: false, content: 'Not found' }],
+    ['TaskUpdate', { success: true, content: 'Updated task #1' }],
     ['TaskUpdate', { success: true, status: 'failed' }],
     ['TodoWrite', { error: 'note' }],
     ['TaskList', 'failed']

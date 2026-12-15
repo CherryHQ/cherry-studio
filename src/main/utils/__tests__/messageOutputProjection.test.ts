@@ -460,6 +460,7 @@ describe('deferred plan outcomes', () => {
   } as const
   it.each([
     { toolName: 'TodoWrite', output: { isError: true, content: [{ type: 'text', text: longText }] } },
+    { toolName: 'todo_write', output: { isError: true, content: longText } },
     {
       toolName: 'TaskUpdate',
       input: { taskId: '1', status: 'completed' },
@@ -485,13 +486,35 @@ describe('deferred plan outcomes', () => {
       expect(JSON.stringify(projected)).not.toContain(longText)
     }
   })
-  it.each([false, true])('does not stamp success or preliminary results (preliminary %s)', (preliminary) => {
+  it('retains builtin todo_write failure metadata without transport metadata', () => {
     const projected = projectMessagePartForRenderer(
-      { ...base, toolName: 'TodoWrite', preliminary, output: { isError: preliminary, content: longText } },
+      { ...base, type: 'tool-todo_write', output: { isError: true, content: longText } },
       TOPIC_ID,
       MESSAGE_ID
     )
     expect(projected).toHaveProperty('output.$deferredToolResult')
-    expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.status', 'failed')
+    expect(projected).toHaveProperty('callProviderMetadata.cherry.canonicalTool', {
+      kind: 'todo_write',
+      rawName: 'todo_write',
+      todos: [],
+      status: 'failed'
+    })
   })
+  it.each([
+    { toolName: 'TodoWrite', preliminary: false },
+    { toolName: 'TodoWrite', preliminary: true },
+    { toolName: 'todo_write', preliminary: false },
+    { toolName: 'todo_write', preliminary: true }
+  ])(
+    'does not stamp $toolName success or preliminary results (preliminary $preliminary)',
+    ({ toolName, preliminary }) => {
+      const projected = projectMessagePartForRenderer(
+        { ...base, toolName, preliminary, output: { isError: preliminary, content: longText } },
+        TOPIC_ID,
+        MESSAGE_ID
+      )
+      expect(projected).toHaveProperty('output.$deferredToolResult')
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.status', 'failed')
+    }
+  )
 })

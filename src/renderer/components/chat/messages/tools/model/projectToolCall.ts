@@ -177,20 +177,14 @@ function buildInlineErrorOutput(text: string): NormalizedToolOutput {
   }
 }
 
-function isExplicitPlanToolFailure(
-  part: ToolResponsePart,
-  output: NormalizedToolOutput | undefined,
-  canonical: CanonicalToolCall | undefined
-): boolean {
+function isExplicitPlanToolFailure(part: ToolResponsePart, canonical: CanonicalToolCall | undefined): boolean {
   const name = canonical ? getCanonicalCoreDisplayToolName(canonical) : getToolName(part).trim()
   if (!name || !TASK_PLAN_LEGACY_TOOL_NAMES.has(name)) return false
-  if (isPlainRecord(part.output) && part.output.isError === true) return true
-  return (
-    name === AgentToolsType.TaskUpdate &&
-    output?.storage === 'inline' &&
-    isPlainRecord(output.raw) &&
-    output.raw.success === false
-  )
+  const raw = part.output !== undefined ? part.output : canonical?.output
+  if (!isPlainRecord(raw)) return false
+  const wrapped = isPlainRecord(raw.content) ? raw.content : undefined
+  if (raw.isError === true || wrapped?.isError === true) return true
+  return name === AgentToolsType.TaskUpdate && (raw.success === false || wrapped?.success === false)
 }
 
 function buildExecutionState(
@@ -325,7 +319,7 @@ function buildExecutionState(
     const isFailed =
       canonical?.status === 'failed' ||
       (output?.storage === 'inline' && output.isError) ||
-      isExplicitPlanToolFailure(part, output, canonical)
+      isExplicitPlanToolFailure(part, canonical)
     if (isFailed) {
       const errorText =
         extractNormalizedErrorText(output?.storage === 'inline' ? output.raw : undefined) ??

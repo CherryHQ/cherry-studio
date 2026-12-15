@@ -695,8 +695,14 @@ describe('plan failure feedback', () => {
       toolName: 'TaskUpdate',
       canonicalTool: { kind: 'task_control', action: 'update' },
       output: { success: false, error: 'Cannot save' }
+    },
+    {
+      toolName: 'TaskUpdate',
+      canonicalTool: { kind: 'task_control', action: 'update' },
+      output: { success: false, content: 'Task unavailable' },
+      expected: 'Task unavailable'
     }
-  ])('shows $toolName result errors for $output', ({ toolName, canonicalTool, output }) => {
+  ])('shows $toolName result errors for $output', ({ toolName, canonicalTool, output, expected = 'Cannot save' }) => {
     const view = buildView({
       type: 'dynamic-tool',
       toolName,
@@ -709,12 +715,27 @@ describe('plan failure feedback', () => {
     render(<ToolPartRenderer view={view} />)
     expect(screen.getByText(toolName)).toBeVisible()
     expect(screen.getByText('Failed')).toBeVisible()
-    expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
+    expect(screen.getByRole('alert')).toHaveTextContent(expected)
   })
   it('discloses builtin todo_write errors without canonical metadata', async () => {
     const user = userEvent.setup()
     render(<ToolPartRenderer view={buildView({ ...failure, type: 'tool-todo_write' })} />)
     await user.click(screen.getByRole('button'))
     expect(await screen.findByText(/Cannot save/)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+  it('discloses builtin todo_write provider errors without inline output', async () => {
+    const user = userEvent.setup()
+    const view = buildView({
+      type: 'tool-todo_write',
+      toolCallId: 'plan',
+      state: 'output-available',
+      input: {},
+      output: { isError: true, metadata: { type: 'provider' }, error: 'Cannot save' }
+    })
+    render(<ToolPartRenderer view={view} />)
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByText('Failed')).toBeVisible()
+    expect(within(await screen.findByRole('alert')).getByText('Cannot save')).toBeVisible()
   })
 })

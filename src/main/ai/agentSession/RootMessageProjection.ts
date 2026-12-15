@@ -10,6 +10,7 @@ import type { AgentControlChunk, AgentRuntimeEvent, RuntimeMessageProjection } f
 import { type ExecutionPart } from '@main/ai/streamManager'
 import { asMessagePartId, type MessagePartBody, type MessagePartId } from '@main/utils/MessagePartBody'
 import { createTaskPlanProjector, hasTaskPlanToolPart } from '@main/utils/taskPlanProjection'
+import type { DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
@@ -152,6 +153,15 @@ export class RootMessageProjection {
     }
   }
 
+  private readDeferredTaskPlanOutput(ref: DeferredToolResultRef): unknown {
+    try {
+      const resolved = messages.getSessionToolOutput(this.sessionId, ref.messageId, ref.toolCallId, ref.partId)
+      return resolved?.found ? resolved.output : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   private syncReplyTaskPlan(replyId: AgentReplyId, ledger: ReplyLedger): AcceptedRootPart | undefined {
     const currentParts = ledger
       .entries(this.sourcePartReader(replyId), this.storedFactsReader(replyId))
@@ -159,7 +169,7 @@ export class RootMessageProjection {
     const scan = hasTaskPlanToolPart(currentParts)
     if (!scan.hasAny) return undefined
 
-    const projector = createTaskPlanProjector()
+    const projector = createTaskPlanProjector({ resolveDeferredOutput: (ref) => this.readDeferredTaskPlanOutput(ref) })
     if (scan.hasIncrementalLedger) {
       for (const [earlierId, entry] of this.replies) {
         if (earlierId === replyId) break
@@ -185,6 +195,7 @@ export class RootMessageProjection {
     }
 
     const outcome = projector.applyMessage(replyId, currentParts)
+    if (outcome.hasUnresolvedDeferred) return undefined
     return ledger.syncTaskPlan(outcome.writer === 'tool' ? outcome.entries : undefined, this.singlePartReader(replyId))
   }
 

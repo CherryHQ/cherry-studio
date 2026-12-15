@@ -395,6 +395,10 @@ describe('plan write eligibility', () => {
       success: false,
       error: 'Task unavailable'
     }),
+    toolPart('content-error', 'TaskUpdate', undefined, 'output-available', update, {
+      success: false,
+      content: 'Task unavailable'
+    }),
     toolPart('wrapped', 'TaskUpdate', undefined, 'output-available', update, { content: { success: false } }),
     toolPart('list', 'TaskList', undefined, 'output-available', {}, { isError: true, tasks: [] }),
     {
@@ -479,6 +483,69 @@ describe('plan write eligibility', () => {
     expect(history[3].parts.at(-1)).toMatchObject({
       type: 'data-agent-plan',
       data: { entries: [{ content: 'Step 1', status: 'in_progress' }] }
+    })
+  })
+})
+
+describe('deferred TaskList replay', () => {
+  const ref = { topicId: 'session', messageId: 'reply', partId: 'part', toolCallId: 'list' }
+  const list = toolPart('list', 'TaskList', undefined, 'output-available', {}, { $deferredToolResult: ref })
+  const todo = (state: string, content: string) =>
+    toolPart('todo', 'TodoWrite', undefined, state, {
+      todos: [{ content, status: 'pending' }]
+    })
+  const pending = todo('input-available', 'Wrong')
+  it('restores the list from its stored reference', () => {
+    const projector = createTaskPlanProjector({
+      resolveDeferredOutput: (requested) => {
+        expect(requested).toEqual(ref)
+        return { tasks: [{ id: '1', subject: 'Build plan' }] }
+      }
+    })
+    expect(projector.applyMessage('reply', [list])).toEqual({
+      writer: 'tool',
+      entries: [{ id: '1', content: 'Build plan', status: 'pending' }]
+    })
+  })
+
+  it('ignores an unstamped failed list without clearing the plan', () => {
+    const projector = createTaskPlanProjector({ resolveDeferredOutput: () => ({ isError: true, tasks: [] }) })
+    const prior = todo('output-available', 'Keep')
+    expect(projector.applyMessage('reply', [prior, list])).toEqual(
+      createTaskPlanProjector().applyMessage('reply', [prior])
+    )
+  })
+
+  it('flags missing lists with and without a resolver', () => {
+    for (const projector of [
+      createTaskPlanProjector(),
+      createTaskPlanProjector({ resolveDeferredOutput: () => undefined })
+    ]) {
+      expect(projector.applyMessage('reply', [list])).toEqual({ writer: 'none', hasUnresolvedDeferred: true })
+    }
+  })
+
+  it.each([
+    ['pending', pending],
+    ['preliminary', { ...todo('output-available', 'Wrong'), preliminary: true } as CherryMessagePart],
+    ['failed', todo('output-error', 'Wrong')],
+    [
+      'incremental',
+      toolPart('update', 'TaskUpdate', undefined, 'output-available', { taskId: '1', status: 'completed' })
+    ]
+  ] as const)('protects a missing list during %s writes', (_, part) => {
+    expect(createTaskPlanProjector().applyMessage('reply', [list, part])).toMatchObject({ hasUnresolvedDeferred: true })
+  })
+
+  it('allows terminal replacement and ordinary optimistic writes', () => {
+    const projector = createTaskPlanProjector()
+    expect(projector.applyMessage('reply', [list, todo('output-available', 'New step')])).toStrictEqual({
+      writer: 'tool',
+      entries: [{ id: 'todo:0:New step', content: 'New step', status: 'pending' }]
+    })
+    expect(projector.applyMessage('next', [pending])).toStrictEqual({
+      writer: 'tool',
+      entries: [{ id: 'todo:0:Wrong', content: 'Wrong', status: 'pending' }]
     })
   })
 })
