@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
-import type { RegisteredKeybindingRule } from '@shared/types/command'
+import type { RegisteredKeybindingRule, SupportedPlatform } from '@shared/types/command'
 
 import { parseContextExpr } from '../contextExpr'
 import {
@@ -376,6 +376,61 @@ describe('findKeybindingConflicts', () => {
         }),
         `unexpected default conflict for ${rule.command}`
       ).toEqual([])
+    }
+  })
+
+  it('keeps Cmd/Ctrl+T exclusive to topic.rename across all platforms (including disabled defaults) and leaves extra workbench shortcuts empty', () => {
+    const platforms: readonly SupportedPlatform[] = ['darwin', 'win32', 'linux']
+
+    for (const targetPlatform of platforms) {
+      // Force-enable every non-empty default binding to ensure disabled items never secretly duplicate keys either.
+      const allNonEmptyDefaultsEnabled = Object.fromEntries(
+        REGISTERED_KEYBINDINGS.flatMap((rule) => {
+          const pref = getCommandDefaultShortcutPreference(rule.command, targetPlatform)
+          return pref?.binding.length ? [[rule.command, { binding: pref.binding, enabled: true }]] : []
+        })
+      )
+
+      for (const rule of REGISTERED_KEYBINDINGS) {
+        const pref = allNonEmptyDefaultsEnabled[rule.command]
+        if (!pref) continue
+
+        expect(
+          findKeybindingConflicts({
+            command: rule.command,
+            preference: pref,
+            preferences: allNonEmptyDefaultsEnabled,
+            platform: targetPlatform
+          }),
+          `unexpected duplicate declared default on ${targetPlatform} for ${rule.command}`
+        ).toEqual([])
+      }
+
+      const cmdTOwners = REGISTERED_KEYBINDINGS.filter((rule) => {
+        const resolved = getCommandDefaultShortcutPreference(rule.command, targetPlatform)
+        return (
+          resolved?.binding.length === 2 && resolved.binding[0] === 'CommandOrControl' && resolved.binding[1] === 'T'
+        )
+      }).map((rule) => rule.command)
+
+      expect(cmdTOwners, `Cmd/Ctrl+T owners on ${targetPlatform}`).toEqual(['topic.rename'])
+
+      expect(getCommandDefaultShortcutPreference('agent.workbench.open_terminal', targetPlatform)).toEqual({
+        binding: ['CommandOrControl', 'J'],
+        enabled: true
+      })
+      for (const unallocated of [
+        'agent.workbench.new_tab',
+        'agent.workbench.open_files',
+        'agent.workbench.open_changes',
+        'agent.workbench.open_browser',
+        'agent.workbench.open_trace'
+      ] as const) {
+        expect(getCommandDefaultShortcutPreference(unallocated, targetPlatform)).toEqual({
+          binding: [],
+          enabled: false
+        })
+      }
     }
   })
 })

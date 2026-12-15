@@ -6,13 +6,15 @@ import {
   closeWorkbenchTab,
   createInitialWorkbenchDockState,
   ensureAndActivateWorkbenchTab,
+  getNewTabKey,
   getTabGroup,
+  isGroupShowingLauncher,
   mergeAllTabsToRightGroup,
   moveWorkbenchTabToGroup,
-  openWorkbenchLauncherForGroup,
+  openWorkbenchNewTab,
   reconcileWorkbenchDockTabs,
   reorderTabsWithinGroup,
-  returnFromWorkbenchLauncherInGroup,
+  replaceWorkbenchTabInGroup,
   serializeWorkbenchDockState,
   setWorkbenchGroupMaximized
 } from '../agentWorkbenchTabLayout'
@@ -99,7 +101,7 @@ describe('agentWorkbenchTabLayout', () => {
     expect(state.openByGroup).toEqual({ right: true, bottom: false })
   })
 
-  it('handles per-group launcher, maximize/restore, within-group reorder, and mergeAllTabsToRightGroup', () => {
+  it('handles per-group new tab page, in-place replacement, singleton reuse without disturbing opposite group, and persistence stripping', () => {
     let state = createInitialWorkbenchDockState({
       rightKeys: ['browser:p1', 'files'],
       bottomKeys: ['terminal:t1'],
@@ -109,28 +111,64 @@ describe('agentWorkbenchTabLayout', () => {
       bottomOpen: true
     })
 
-    state = openWorkbenchLauncherForGroup(state, 'right')
-    expect(state.launcherGroup).toBe('right')
-    state = returnFromWorkbenchLauncherInGroup(state, 'right')
-    expect(state.launcherGroup).toBeNull()
-    expect(state.activeKeyByGroup.right).toBe('browser:p1')
+    // Opening New tab keeps existing tabs intact and activates ephemeral new-tab:right
+    state = openWorkbenchNewTab(state, 'right')
+    expect(state.orderByGroup.right).toEqual(['browser:p1', 'files', getNewTabKey('right')])
+    expect(state.activeKeyByGroup.right).toBe(getNewTabKey('right'))
+    expect(isGroupShowingLauncher(state, 'right')).toBe(true)
+    expect(isGroupShowingLauncher(state, 'bottom')).toBe(false)
+
+    // Serializing strips ephemeral new-tab entries and falls back to surviving real tab
+    const serializedWithNewTab = serializeWorkbenchDockState(state)
+    expect(serializedWithNewTab.rightKeys).toEqual(['browser:p1', 'files'])
+    expect(serializedWithNewTab.rightActiveKey).toBe('browser:p1')
+    expect(
+      serializeWorkbenchDockState({
+        ...state,
+        activeKeyByGroup: { ...state.activeKeyByGroup, right: null },
+        openByGroup: { ...state.openByGroup, right: false }
+      }).rightActiveKey
+    ).toBeNull()
+
+    // Selecting an existing opposite-group singleton from new-tab:right closes new-tab:right and focuses bottom without moving it
+    state = replaceWorkbenchTabInGroup(state, 'right', getNewTabKey('right'), 'terminal:t1')
+    expect(state.orderByGroup).toEqual({ right: ['browser:p1', 'files'], bottom: ['terminal:t1'] })
+    expect(state.activeKeyByGroup).toEqual({ right: 'files', bottom: 'terminal:t1' })
+    expect(state.lastFocusedGroup).toBe('bottom')
+
+    // Opening new-tab:right and creating a new instance replaces new-tab:right in-place
+    state = openWorkbenchNewTab(state, 'right')
+    state = replaceWorkbenchTabInGroup(state, 'right', getNewTabKey('right'), 'terminal:t2', { forceTargetGroup: true })
+    expect(state.orderByGroup.right).toEqual(['browser:p1', 'files', 'terminal:t2'])
+    expect(state.activeKeyByGroup.right).toBe('terminal:t2')
 
     state = setWorkbenchGroupMaximized(state, 'bottom', true)
     expect(state.maximizedGroup).toBe('bottom')
 
-    state = reorderTabsWithinGroup(state, 'right', ['files', 'browser:p1'])
-    expect(state.orderByGroup.right).toEqual(['files', 'browser:p1'])
+    state = reorderTabsWithinGroup(state, 'right', ['files', 'browser:p1', 'terminal:t2'])
+    expect(state.orderByGroup.right).toEqual(['files', 'browser:p1', 'terminal:t2'])
 
     state = ensureAndActivateWorkbenchTab(state, 'terminal:t1', 'right')
     expect(getTabGroup(state, 'terminal:t1')).toBe('bottom')
 
     state = mergeAllTabsToRightGroup(state)
-    expect(state.orderByGroup).toEqual({ right: ['files', 'browser:p1', 'terminal:t1'], bottom: [] })
+    expect(state.orderByGroup).toEqual({ right: ['files', 'browser:p1', 'terminal:t2', 'terminal:t1'], bottom: [] })
     expect(state.openByGroup).toEqual({ right: true, bottom: false })
 
     const serialized = serializeWorkbenchDockState(state)
     const rehydrated = createInitialWorkbenchDockState(serialized)
-    expect(rehydrated.orderByGroup.right).toEqual(['files', 'browser:p1', 'terminal:t1'])
+    expect(rehydrated.orderByGroup.right).toEqual(['files', 'browser:p1', 'terminal:t2', 'terminal:t1'])
+
+    // Opening zero-tab launcher uses empty group without adding a new-tab pill
+    const emptyState = openWorkbenchNewTab(createInitialWorkbenchDockState(), 'right')
+    expect(emptyState.orderByGroup.right).toEqual([])
+    expect(isGroupShowingLauncher(emptyState, 'right')).toBe(true)
+
+    // Discovering a background tab while zero-tab launcher is open preserves launcher via new-tab:right
+    const afterBackgroundTab = reconcileWorkbenchDockTabs(emptyState, ['terminal:t1'])
+    expect(afterBackgroundTab.orderByGroup.right).toEqual(['terminal:t1', getNewTabKey('right')])
+    expect(afterBackgroundTab.activeKeyByGroup.right).toBe(getNewTabKey('right'))
+    expect(isGroupShowingLauncher(afterBackgroundTab, 'right')).toBe(true)
 
     state = closeWorkbenchGroup(state, 'right')
     expect(state.openByGroup).toEqual({ right: false, bottom: false })

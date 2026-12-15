@@ -535,6 +535,66 @@ export const COMMAND_DEFINITIONS = [
     keybinding: {
       defaultBinding: { default: ['CommandOrControl', 'Shift', 'Tab'], darwin: ['Ctrl', 'Shift', 'Tab'] }
     }
+  }),
+  defineCommand({
+    id: 'agent.workbench.new_tab',
+    titleKey: 'settings.shortcuts.workbench_new_tab',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_terminal',
+    titleKey: 'settings.shortcuts.workbench_open_terminal',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'J'],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_files',
+    titleKey: 'settings.shortcuts.workbench_open_files',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_changes',
+    titleKey: 'settings.shortcuts.workbench_open_changes',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_browser',
+    titleKey: 'settings.shortcuts.workbench_open_browser',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
+    id: 'agent.workbench.open_trace',
+    titleKey: 'settings.shortcuts.workbench_open_trace',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
   })
 ] as const satisfies readonly CommandDefinition[]
 

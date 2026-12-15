@@ -12,16 +12,22 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
+import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
+import { useCommandContextKey } from '@renderer/hooks/command'
+import { TabIdContext, TabRouteActiveContext, TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import type * as RendererIpc from '@renderer/ipc'
+import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { isMac } from '@renderer/utils/platform'
 import type {
   AgentWorkbenchConfig,
   AgentWorkbenchHintsConfig,
   PreferenceKeyType
 } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
+import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 const DEFAULT_CONFIG: AgentWorkbenchConfig = {
   order: ['files', 'changes', 'browser', 'terminal', 'trace'],
@@ -105,16 +111,44 @@ function useReactivePref<T>(key: string): [T, (next: T) => void] {
   ]
 }
 
+function useReactiveMultiplePrefs<T extends Record<string, string>>(
+  keys: T
+): [{ [K in keyof T]: unknown }, (patch: Partial<{ [K in keyof T]: unknown }>) => Promise<void>] {
+  useSyncExternalStore(
+    (listener) => {
+      prefStore.listeners.add(listener)
+      return () => prefStore.listeners.delete(listener)
+    },
+    () => prefStore.getVersion(),
+    () => 0
+  )
+  const values = {} as { [K in keyof T]: unknown }
+  for (const [alias, prefKey] of Object.entries(keys)) {
+    values[alias as keyof T] = prefStore.getPref(prefKey) ?? getDefaultValue(prefKey as PreferenceKeyType)
+  }
+  return [
+    values,
+    async (patch: Partial<{ [K in keyof T]: unknown }>) => {
+      for (const [alias, value] of Object.entries(patch)) {
+        const prefKey = keys[alias as keyof T]
+        if (prefKey) prefStore.setPref(prefKey, value)
+      }
+    }
+  ]
+}
+
 const resizeObservers: Array<{ target: Element; callback: ResizeObserverCallback }> = []
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryUi>())
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
-  usePreference: useReactivePref
+  usePreference: useReactivePref,
+  useMultiplePreferences: useReactiveMultiplePrefs
 }))
 
 vi.mock('@data/hooks/usePreference', () => ({
-  usePreference: useReactivePref
+  usePreference: useReactivePref,
+  useMultiplePreferences: useReactiveMultiplePrefs
 }))
 
 vi.mock('@renderer/hooks/agent/useAgentDesktopControls', () => ({
@@ -262,7 +296,12 @@ vi.mock('@renderer/components/terminal/TerminalPane', () => ({
     renderHeader?: (node: ReactNode) => ReactNode
     renderHeaderMenu?: (menu: { items: ReactNode; onCloseAutoFocus?: (event: Event) => void }) => ReactNode
   }) => (
-    <div data-testid="terminal-pane" data-session-id={sessionId} data-resource-id={resourceId ?? ''}>
+    <div
+      data-testid="terminal-pane"
+      data-terminal-surface="true"
+      tabIndex={-1}
+      data-session-id={sessionId}
+      data-resource-id={resourceId ?? ''}>
       {renderHeaderMenu
         ? renderHeaderMenu({ items: <div data-testid="terminal-header-menu-items">Terminal Menu Item</div> })
         : renderHeader?.(<span data-testid="terminal-header-slot" />)}
@@ -317,46 +356,71 @@ function PanelStateProbe() {
   )
 }
 
+function WebviewFocusProbe({ focused }: { focused: boolean }) {
+  useCommandContextKey('webview.focused', focused)
+  return null
+}
+
 function TestWorkbenchHarness({
   sessionId = 'session-wb',
   workspacePath = '/tmp/workbench-ws',
   browserEnabled = true,
+  routeActive = true,
+  activeTabId = 'tab-agent',
+  webviewFocused = false,
   extraChildren
 }: {
   sessionId?: string | null
   workspacePath?: string | null
   browserEnabled?: boolean
+  routeActive?: boolean
+  activeTabId?: string
+  webviewFocused?: boolean
   extraChildren?: ReactNode
 }) {
   return (
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
-      <FileEditSessionProvider>
-        <div data-chat-app-shell-main-region style={{ width: '1200px', height: '800px' }}>
-          <AgentRightPane.Scope
-            sessionId={sessionId ?? undefined}
-            agentId="agent-1"
-            workspacePath={workspacePath ?? undefined}
-            workspaceType="user"
-            browserEnabled={browserEnabled}
-            messages={[]}
-            partsByMessageId={{}}>
-            <ToolbarHost browserEnabled={browserEnabled} />
-            <PanelStateProbe />
-            {extraChildren}
-            <AgentRightPane.BottomViewport />
-            <AgentRightPane.Viewport />
-          </AgentRightPane.Scope>
-        </div>
-      </FileEditSessionProvider>
-    </SWRConfig>
+    <CommandContextKeyProvider>
+      <CommandProvider>
+        <WebviewFocusProbe focused={webviewFocused} />
+        <TabsContext
+          value={
+            {
+              tabs: [{ id: 'tab-agent', type: 'route', url: '/agents', title: 'Agent' }],
+              activeTabId
+            } as TabsContextValue
+          }>
+          <TabIdContext value="tab-agent">
+            <TabRouteActiveContext value={routeActive}>
+              <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+                <FileEditSessionProvider>
+                  <div data-chat-app-shell-main-region style={{ width: '1200px', height: '800px' }}>
+                    <AgentRightPane.Scope
+                      sessionId={sessionId ?? undefined}
+                      agentId="agent-1"
+                      workspacePath={workspacePath ?? undefined}
+                      workspaceType="user"
+                      browserEnabled={browserEnabled}
+                      messages={[]}
+                      partsByMessageId={{}}>
+                      <ToolbarHost browserEnabled={browserEnabled} />
+                      <PanelStateProbe />
+                      {extraChildren}
+                      <AgentRightPane.BottomViewport />
+                      <AgentRightPane.Viewport />
+                    </AgentRightPane.Scope>
+                  </div>
+                </FileEditSessionProvider>
+              </SWRConfig>
+            </TabRouteActiveContext>
+          </TabIdContext>
+        </TabsContext>
+      </CommandProvider>
+    </CommandContextKeyProvider>
   )
 }
 
 async function openLauncherViaPlus(user: ReturnType<typeof userEvent.setup>, group: 'right' | 'bottom' = 'right') {
   await user.click(screen.getByTestId(group === 'bottom' ? 'agent-bottom-resources-plus' : 'agent-resources-plus'))
-  await user.click(
-    screen.getByTestId(group === 'bottom' ? 'agent-bottom-resources-all-tools' : 'agent-resources-all-tools')
-  )
 }
 
 const customPluginDisposables: Array<ReturnType<typeof uiPluginRegistry.registerPlugin>> = []
@@ -463,8 +527,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(savedConfig.order).toContain('browser')
   })
 
-  it('AC2: Terminal -> Grid (Escape returns) -> collapse -> reopen resumes terminal; + menu has resource actions & All tools; close returns focus to toggle; cleanup warnings surface', async () => {
+  it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More keeps cleanup only', async () => {
     const user = userEvent.setup()
+    terminalState.resources = []
     terminalState.cleanupCount = 2
     terminalState.cleanupRecords = [{ id: 'cleanup-1', cwd: '/tmp/stale-terminal' }]
 
@@ -473,32 +538,60 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     // Cleanup warning appears on collapsed Workbench toggle before opening
     await waitFor(() => expect(screen.getByTestId('agent-workbench-toggle-warning')).toBeInTheDocument())
 
+    // Opening with 0 tabs shows the Launcher directly without a separate Workbench header, Back button, or New tab pill
     await user.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
+    expect(screen.queryByTestId('agent-workbench-header')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-back-button')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-workbench-tab-key="new-tab:right"]')).toBeNull()
     expect(screen.getByTestId('workbench-tile-terminal-warning')).toBeInTheDocument()
 
-    // Open Terminal from grid
+    // Open Terminal from grid -> zero Back/Grid buttons; + exposes localized "New tab" label
     await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
     expect(await screen.findByTestId('terminal-pane')).toBeVisible()
     expect(screen.queryByTestId('workbench-grid-button')).not.toBeInTheDocument()
     expect(screen.queryByTestId('workbench-bottom-grid-button')).not.toBeInTheDocument()
+    const plusBtn = screen.getByTestId('agent-resources-plus')
+    expect(plusBtn).toHaveAccessibleName(enUs['agent.workbench.open_new_tab'])
 
-    // + menu includes existing resource actions and "All tools"
+    // Clicking + appends a closable temporary "New tab" while preserving existing tabs and opening NO dropdown
+    await user.click(plusBtn)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1,new-tab:right')
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
+    const newTabEl = document.querySelector<HTMLElement>('[data-workbench-tab-key="new-tab:right"]')!
+    expect(newTabEl).toHaveTextContent(enUs['agent.workbench.new_tab'])
+
+    // Clicking the original tab switches back directly; reopening and closing New tab also returns cleanly
+    await user.click(document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-1"] [role="tab"]')!)
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-1')
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('terminal')
+
     await user.click(screen.getByTestId('agent-resources-plus'))
-    const plusMenu = screen.getByRole('menu')
-    expect(within(plusMenu).getByText(enUs['terminal.new_terminal'])).toBeInTheDocument()
-    expect(within(plusMenu).getByText(enUs['agent.resources.new_web_page'])).toBeInTheDocument()
-    expect(within(plusMenu).getByText(enUs['agent.right_pane.tabs.files'])).toBeInTheDocument()
-    expect(screen.getByTestId('agent-resources-all-tools')).toHaveTextContent(enUs['agent.workbench.all_tools'])
+    expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
+    await user.click(
+      document.querySelector<HTMLElement>('[data-workbench-tab-key="new-tab:right"] [data-tab-close="true"]')!
+    )
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1')
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-1')
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('terminal')
 
-    // Open Launcher via "+ -> All tools", then Back button & Escape return to Terminal
-    await user.click(screen.getByTestId('agent-resources-all-tools'))
-    expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
-    await user.click(screen.getByTestId('workbench-back-button'))
-    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('terminal')
-    await openLauncherViaPlus(user, 'right')
-    expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
+    // Terminal tab right-click menu offers "New terminal"
+    fireEvent.contextMenu(document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-1"]')!)
+    expect(await screen.findByRole('menuitem', { name: enUs['terminal.new_terminal'] })).toBeInTheDocument()
     await user.keyboard('{Escape}')
-    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('terminal')
+
+    // More menu warning dot & menu retain unconfirmed cleanup without duplicating New terminal, Files, or All tools
+    expect(screen.getByTestId('workbench-more-warning')).toBeInTheDocument()
+    await user.click(screen.getByTestId('workbench-more-button'))
+    const moreMenu = await screen.findByRole('menu')
+    expect(within(moreMenu).getByText(enUs['terminal.cleanup.unconfirmed'])).toBeInTheDocument()
+    expect(await within(moreMenu).findByText('/tmp/stale-terminal')).toBeInTheDocument()
+    expect(within(moreMenu).queryByText(enUs['terminal.new_terminal'])).not.toBeInTheDocument()
+    expect(within(moreMenu).queryByText(enUs['agent.right_pane.tabs.files'])).not.toBeInTheDocument()
+    expect(within(moreMenu).queryByText(enUs['agent.workbench.all_tools'])).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
 
     // Panel close returns focus to Workbench toggle
     await user.click(screen.getByRole('button', { name: enUs['common.close_sidebar'] }))
@@ -556,11 +649,13 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     await openLauncherViaPlus(user, 'right')
     expect(screen.getByTestId('workbench-launcher-empty')).toBeVisible()
 
-    // Restore via More menu then Escape returns to preserved Terminal without replaying dismissed hints
+    // Restore via More menu then closing temporary New tab returns to preserved Terminal without replaying dismissed hints
     await user.click(screen.getByTestId('workbench-more-button'))
     await user.click(screen.getByTestId('workbench-restore-defaults'))
     expect(screen.getByTestId('workbench-tool-tile-terminal')).toBeVisible()
-    await user.keyboard('{Escape}')
+    await user.click(
+      document.querySelector<HTMLElement>('[data-workbench-tab-key="new-tab:right"] [data-tab-close="true"]')!
+    )
     expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('terminal')
     config = prefStore.getPref('agent.workbench.config') as AgentWorkbenchConfig
     expect(config).toEqual(DEFAULT_CONFIG)
@@ -699,73 +794,106 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
   it('AC5 & AC6: moves only one of two terminals via menu & pointer drag into bottom/existing groups, supports Escape cancel & simultaneous panes', async () => {
     const user = userEvent.setup()
-    terminalState.resources = [
-      ...terminalState.resources,
-      {
-        id: 'term-2',
-        host: { conversationId: 'session-wb', generation: 'gen-1' },
-        title: 'Terminal 2',
-        kind: 'pty',
-        shell: 'zsh',
-        createdAt: 2,
-        retention: { kind: 'session' },
-        process: { kind: 'running' },
-        revision: 1,
-        controlRevision: 1,
-        cleanup: 'none'
-      }
-    ]
+    browserRuntime.declare('session-wb', 'wb-test-owner')
+    try {
+      render(<TestWorkbenchHarness />)
 
-    render(<TestWorkbenchHarness />)
+      const mainRegion = document.querySelector<HTMLElement>('[data-chat-app-shell-main-region]')!
+      vi.spyOn(mainRegion, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 800))
 
-    const mainRegion = document.querySelector<HTMLElement>('[data-chat-app-shell-main-region]')!
-    vi.spyOn(mainRegion, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 800))
+      // Wait for SWR terminal.list to populate term-1, then open Terminal in Right (creates term-2)
+      await waitFor(() => expect(document.querySelector('[data-workbench-tab-key="terminal:term-1"]')).toBeNull())
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+      await waitFor(() =>
+        expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1,terminal:term-2')
+      )
 
-    // Wait for SWR terminal.list to populate term-1 and term-2 tabs, then open Terminal in Right
-    await waitFor(() => expect(document.querySelector('[data-workbench-tab-key="terminal:term-2"]')).toBeNull())
-    await user.click(screen.getByTestId('agent-workbench-toggle'))
-    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
-    await waitFor(() => expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-2'))
+      // Select Terminal from New tab when Terminal 1 & 2 already exist -> creates Terminal 3 replacing new-tab:right in-place
+      await openLauncherViaPlus(user, 'right')
+      await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+      await waitFor(() => expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-3'))
+      expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(
+        'terminal:term-1,terminal:term-2,terminal:term-3'
+      )
+      expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-3')
 
-    // Select Terminal 2 on Right and move ONLY Terminal 2 to Bottom via More menu
-    const term2Tab = document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-2"] [role="tab"]')!
-    await user.click(term2Tab)
-    await user.click(screen.getByTestId('workbench-more-button'))
-    await user.click(screen.getByTestId('workbench-move-tab-bottom'))
+      // Selecting Browser twice via + New tab creates two distinct web page instances replacing new-tab:right in-place
+      await openLauncherViaPlus(user, 'right')
+      await user.click(screen.getByTestId('workbench-tool-tile-browser'))
+      await openLauncherViaPlus(user, 'right')
+      await user.click(screen.getByTestId('workbench-tool-tile-browser'))
+      const browserKeys = (screen.getByTestId('probe-right-keys').textContent ?? '')
+        .split(',')
+        .filter((key) => key.startsWith('browser:'))
+      expect(browserKeys).toHaveLength(2)
+      expect(new Set(browserKeys).size).toBe(2)
 
-    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1')
-    expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2')
-    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-1')
-    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('terminal:term-2')
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
+      // Activate Terminal 1, then move ONLY Terminal 2 to Bottom -> Terminal 1, Terminal 3 & browsers stay in Right
+      await user.click(document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-1"] [role="tab"]')!)
+      const term2Tab = document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-2"] [role="tab"]')!
+      await user.click(term2Tab)
+      await user.click(screen.getByTestId('workbench-more-button'))
+      await user.click(screen.getByTestId('workbench-move-tab-bottom'))
 
-    // Escape during pointer drag cancels without moving Terminal 1
-    const rightPane = screen.getByTestId('right-pane')
-    vi.spyOn(rightPane, 'getBoundingClientRect').mockReturnValue(new DOMRect(720, 0, 480, 800))
-    const bottomPane = screen.getByTestId('bottom-pane')
-    vi.spyOn(bottomPane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 540, 720, 260))
+      expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1,terminal:term-3')
+      expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2')
+      expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-3')
+      expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('terminal:term-2')
+      expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
+      expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
 
-    const term1Row = document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-1"]')!
-    fireEvent.pointerDown(term1Row, { button: 0, clientX: 780, clientY: 20 })
-    fireEvent.pointerMove(window, { clientX: 300, clientY: 650 })
-    expect(screen.getByTestId('workbench-dock-preview')).toHaveAttribute('data-dock-mode', 'join-group')
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.queryByTestId('workbench-dock-preview')).not.toBeInTheDocument()
-    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1')
-    expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2')
+      // Bottom + opens New tab in Bottom without disturbing Right; clicking singleton Files reuses its group without yanking it
+      const bottomPlus = screen.getByTestId('agent-bottom-resources-plus')
+      expect(bottomPlus).toHaveAccessibleName(enUs['agent.workbench.open_new_tab'])
+      await user.click(bottomPlus)
+      expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2,new-tab:bottom')
+      expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1,terminal:term-3')
+      await user.click(within(screen.getByTestId('bottom-pane')).getByTestId('workbench-tool-tile-files'))
+      expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2,files')
+      expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
 
-    // Drag Terminal 2 back from Bottom into Right's existing tab group -> Bottom collapses cleanly
-    const term2Row = document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-2"]')!
-    fireEvent.pointerDown(term2Row, { button: 0, clientX: 120, clientY: 560 })
-    fireEvent.pointerMove(window, { clientX: 900, clientY: 200 })
-    expect(screen.getByTestId('workbench-dock-preview')).toHaveAttribute('data-dock-target', 'right')
-    expect(screen.getByTestId('workbench-dock-preview')).toHaveAttribute('data-dock-mode', 'join-group')
-    fireEvent.pointerUp(window, { clientX: 900, clientY: 200 })
+      await user.click(screen.getByTestId('agent-resources-plus'))
+      await user.click(within(screen.getByTestId('right-pane')).getByTestId('workbench-tool-tile-files'))
+      expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2,files')
+      expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
+      expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1,terminal:term-3')
+      expect(screen.getByTestId('probe-right-active')).toHaveTextContent(browserKeys[1])
 
-    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'false')
-    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1,terminal:term-2')
-    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-2')
+      await user.click(document.querySelector<HTMLElement>('[data-workbench-tab-key="files"] [data-tab-close="true"]')!)
+      expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2')
+
+      // Escape during pointer drag cancels without moving Terminal 1
+      const rightPane = screen.getByTestId('right-pane')
+      vi.spyOn(rightPane, 'getBoundingClientRect').mockReturnValue(new DOMRect(720, 0, 480, 800))
+      const bottomPane = screen.getByTestId('bottom-pane')
+      vi.spyOn(bottomPane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 540, 720, 260))
+
+      const term1Row = document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-1"]')!
+      fireEvent.pointerDown(term1Row, { button: 0, clientX: 780, clientY: 20 })
+      fireEvent.pointerMove(window, { clientX: 300, clientY: 650 })
+      expect(screen.getByTestId('workbench-dock-preview')).toHaveAttribute('data-dock-mode', 'join-group')
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByTestId('workbench-dock-preview')).not.toBeInTheDocument()
+      expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('terminal:term-1,terminal:term-3')
+      expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('terminal:term-2')
+
+      // Drag Terminal 2 back from Bottom into Right's existing tab group -> Bottom collapses cleanly
+      const term2Row = document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-2"]')!
+      fireEvent.pointerDown(term2Row, { button: 0, clientX: 120, clientY: 560 })
+      fireEvent.pointerMove(window, { clientX: 900, clientY: 200 })
+      expect(screen.getByTestId('workbench-dock-preview')).toHaveAttribute('data-dock-target', 'right')
+      expect(screen.getByTestId('workbench-dock-preview')).toHaveAttribute('data-dock-mode', 'join-group')
+      fireEvent.pointerUp(window, { clientX: 900, clientY: 200 })
+
+      expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'false')
+      expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(
+        `terminal:term-1,terminal:term-3,${browserKeys.join(',')},terminal:term-2`
+      )
+      expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-2')
+    } finally {
+      browserRuntime.close('session-wb')
+    }
   })
 
   it('AC5+AC10: moving the last Right tab to Bottom keeps the topbar Workbench toggle unpressed and clicking it opens the Right Launcher alongside Bottom', async () => {
@@ -1033,5 +1161,233 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       rightOpen: true,
       bottomOpen: true
     })
+  })
+
+  it('shortcuts & typography: Cmd/Ctrl+J spawns terminals in active group, Cmd/Ctrl+T is unbound, Launcher F/C/B/T/R are stable by ID with guards, and font weights follow 400/500 hierarchy', async () => {
+    const user = userEvent.setup()
+    const modInit = isMac ? { metaKey: true } : { ctrlKey: true }
+    const terminalShortcutDisplay = formatShortcutDisplay(['CommandOrControl', 'J'], isMac)
+
+    terminalState.resources = []
+    prefStore.setPref('agent.workbench.hints', { ...DEFAULT_HINTS, tipsDisabled: true })
+    prefStore.setPref('agent.workbench.config', {
+      ...DEFAULT_CONFIG,
+      // Reordered tools verify F/C/B/T/R follow tool IDs rather than tile grid positions.
+      order: ['trace', 'browser', 'terminal', 'changes', 'files']
+    })
+
+    registerCustomPlugin(
+      defineUiPlugin({
+        id: 'plugin.shortcut-check',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'custom-slot',
+            launcher: { label: 'Plugin Slot', icon: Puzzle, defaultOrder: 50 },
+            resolve: (scope) => ({
+              instanceKey: `custom:${scope.sessionId}`,
+              title: 'Plugin Slot',
+              readiness: 'ready'
+            }),
+            component: () => <div data-testid="plugin-slot-body">Plugin body</div>
+          })
+        }
+      })
+    )
+
+    const composerRef: { current: HTMLTextAreaElement | null } = { current: null }
+    const view = render(
+      <TestWorkbenchHarness
+        extraChildren={
+          <textarea
+            aria-label="Test composer"
+            data-testid="test-composer-input"
+            ref={(el) => {
+              composerRef.current = el
+            }}
+          />
+        }
+      />
+    )
+
+    // 1. Cmd/Ctrl+T does NOT hijack topic.rename by default (workbench stays closed)
+    fireEvent.keyDown(window, { key: 't', code: 'KeyT', ...modInit })
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+
+    // 2. Click Workbench to open 0-tab Launcher, verify typography (400) & lightweight hints, and focus launcher for local single keys
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    const launcher = screen.getByTestId('agent-workbench-launcher')
+    expect(launcher).toBeVisible()
+
+    for (const id of ['files', 'changes', 'browser', 'terminal', 'trace'] as const) {
+      const tile = screen.getByTestId(`workbench-tool-tile-${id}`)
+      const labelSpan = tile.querySelector('span.truncate.text-xs')
+      expect(labelSpan).toHaveClass('font-normal')
+      expect(labelSpan).not.toHaveClass('font-medium')
+    }
+    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    expect(screen.getByTestId('workbench-tool-shortcut-changes')).toHaveTextContent('C')
+    expect(screen.getByTestId('workbench-tool-shortcut-browser')).toHaveTextContent('B')
+    expect(screen.getByTestId('workbench-tool-shortcut-terminal')).toHaveTextContent(`T · ${terminalShortcutDisplay}`)
+    expect(screen.getByTestId('workbench-tool-shortcut-trace')).toHaveTextContent('R')
+    expect(screen.queryByTestId('workbench-tool-shortcut-custom-slot')).not.toBeInTheDocument()
+
+    // Focus Launcher then single-key R opens Call Chain despite reordered grid (trace was first in config.order!)
+    launcher.focus()
+    fireEvent.keyDown(launcher, { key: 'r', code: 'KeyR' })
+    await waitFor(() => {
+      expect(screen.getByTestId('trace-pane')).toBeVisible()
+    })
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('trace')
+
+    // + button tooltip has NO Cmd/Ctrl+T shortcut by default
+    const plusBtn = screen.getByTestId('agent-resources-plus')
+    await user.hover(plusBtn)
+    await waitFor(() => {
+      const tipText = screen
+        .queryAllByRole('tooltip')
+        .map((el) => el.textContent ?? '')
+        .join(' ')
+      expect(tipText).toContain(enUs['agent.workbench.open_new_tab'])
+      expect(tipText).not.toMatch(/⌘T|Ctrl\+T/i)
+    })
+    await user.unhover(plusBtn)
+
+    // 3. Single-key R check finished; verify tab weight classes (400 regular, 500 active)
+    const traceTrigger = document.querySelector<HTMLElement>('[data-workbench-tab-key="trace"] [role="tab"]')!
+    expect(traceTrigger).toHaveClass('font-normal')
+    expect(traceTrigger).toHaveClass('data-[state=active]:font-medium')
+
+    // 4. Cmd/Ctrl+J directly creates Terminal 1 -> Terminal 2 -> Terminal 3 even with multiple existing terminals
+    plusBtn.focus()
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-1')
+    })
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-2')
+    })
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-3')
+    })
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('terminal:term-3')
+
+    // 5. Clicking + focuses New tab Launcher; single-key F opens Files in-place, and Move to Bottom lets Bottom become focused group
+    await openLauncherViaPlus(user, 'right')
+    const focusedLauncher = screen.getByTestId('agent-workbench-launcher')
+    expect(document.activeElement).toBe(focusedLauncher)
+    fireEvent.keyDown(focusedLauncher, { key: 'f', code: 'KeyF' })
+    expect(screen.getByTestId('probe-right-keys').textContent).not.toContain('new-tab:right')
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('files')
+
+    // Move terminal:term-2 to bottom so both groups are open; focusing Bottom makes + -> C / Cmd+J target Bottom without disturbing Right
+    await user.click(document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-2"] [role="tab"]')!)
+    await user.click(screen.getByTestId('workbench-more-button'))
+    await user.click(screen.getByTestId('workbench-move-tab-bottom'))
+    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
+
+    const bottomGroupEl = screen.getByTestId('agent-workbench-bottom-group')
+    fireEvent.pointerDown(bottomGroupEl, { button: 0 })
+    await openLauncherViaPlus(user, 'bottom')
+    const bottomLauncher = within(bottomGroupEl).getByTestId('agent-workbench-launcher')
+    expect(document.activeElement).toBe(bottomLauncher)
+    fireEvent.keyDown(bottomLauncher, { key: 'c', code: 'KeyC' })
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-3')
+
+    // Cmd/Ctrl+J when Bottom is focused opens Terminal 4 in Bottom
+    screen.getByTestId('agent-bottom-resources-plus').focus()
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-bottom-keys').textContent).toContain('terminal:term-4')
+    })
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('terminal:term-4')
+
+    // Cmd/Ctrl+] (topic.sidebar.toggle) toggles Right independently while Bottom stays open
+    fireEvent.keyDown(window, { key: ']', code: 'BracketRight', ...modInit })
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
+    fireEvent.keyDown(window, { key: ']', code: 'BracketRight', ...modInit })
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
+
+    // 6. Custom global bindings for new_tab (Cmd/Ctrl+Shift+T) and open_files (Cmd/Ctrl+Shift+O) update hints & open in active group
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.new_tab', {
+        binding: ['CommandOrControl', 'Shift', 'T'],
+        enabled: true
+      })
+      prefStore.setPref('shortcut.agent.workbench.open_files', {
+        binding: ['CommandOrControl', 'Shift', 'O'],
+        enabled: true
+      })
+    })
+    fireEvent.pointerDown(screen.getByTestId('agent-workbench-right-group'), { button: 0 })
+    screen.getByTestId('agent-resources-plus').focus()
+    fireEvent.keyDown(window, { key: 't', code: 'KeyT', shiftKey: true, ...modInit })
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
+    const rightLauncher = within(screen.getByTestId('agent-workbench-right-group')).getByTestId(
+      'agent-workbench-launcher'
+    )
+    expect(document.activeElement).toBe(rightLauncher)
+    expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files')).toHaveTextContent(
+      `F · ${formatShortcutDisplay(['CommandOrControl', 'Shift', 'O'], isMac)}`
+    )
+
+    // Press T on Launcher to open Terminal 5 in-place
+    fireEvent.keyDown(rightLauncher, { key: 't', code: 'KeyT' })
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-5')
+    })
+
+    // 7. Guards: composer input, terminal surface, IME composing, disabled/hidden tools, webview.focused, and inactive tab must NOT fire
+    const beforeCount = terminalState.resources.length
+
+    // Composer textarea focus
+    composerRef.current!.focus()
+    fireEvent.keyDown(composerRef.current!, { key: 'j', code: 'KeyJ', ...modInit })
+    fireEvent.keyDown(composerRef.current!, { key: 't', code: 'KeyT', shiftKey: true, ...modInit })
+    expect(terminalState.resources).toHaveLength(beforeCount)
+
+    // Terminal surface focus
+    const termSurface = within(screen.getByTestId('agent-workbench-right-group')).getByTestId('terminal-pane')
+    termSurface.focus()
+    fireEvent.keyDown(termSurface, { key: 'j', code: 'KeyJ', ...modInit })
+    expect(terminalState.resources).toHaveLength(beforeCount)
+
+    // IME composition
+    plusBtn.focus()
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', isComposing: true, keyCode: 229, ...modInit })
+    await openLauncherViaPlus(user, 'right')
+    const imeLauncher = within(screen.getByTestId('agent-workbench-right-group')).getByTestId(
+      'agent-workbench-launcher'
+    )
+    fireEvent.keyDown(imeLauncher, { key: 'f', code: 'KeyF', isComposing: true, keyCode: 229 })
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
+
+    // Disabled tool (`app.developer_mode.enabled = false` hides/disables trace -> custom shortcut & single-key R do not fire)
+    act(() => {
+      prefStore.setPref('app.developer_mode.enabled', false)
+      prefStore.setPref('shortcut.agent.workbench.open_trace', {
+        binding: ['CommandOrControl', 'Shift', 'R'],
+        enabled: true
+      })
+    })
+    fireEvent.keyDown(imeLauncher, { key: 'r', code: 'KeyR' })
+    fireEvent.keyDown(window, { key: 'r', code: 'KeyR', shiftKey: true, ...modInit })
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
+
+    // webview.focused & inactive tab block Cmd/Ctrl+J
+    view.rerender(<TestWorkbenchHarness webviewFocused />)
+    plusBtn.focus()
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
+    expect(terminalState.resources).toHaveLength(beforeCount)
+
+    view.rerender(<TestWorkbenchHarness routeActive={false} />)
+    plusBtn.focus()
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ...modInit })
+    expect(terminalState.resources).toHaveLength(beforeCount)
+
+    uiPluginRegistry.disablePlugin('plugin.shortcut-check')
   })
 })

@@ -132,15 +132,15 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
         if ((await existingPin.getAttribute('aria-pressed')) !== 'true') await existingPin.click()
       } else {
         if ((await workbenchToggle.getAttribute('aria-pressed')) !== 'true') await workbenchToggle.click()
-        const gridBtn = pane.getByTestId('workbench-grid-button')
+        const plusBtn = pane.getByTestId('agent-resources-plus')
         if (
           !(await pane
             .getByTestId(tileId)
             .isVisible()
             .catch(() => false)) &&
-          (await gridBtn.isVisible().catch(() => false))
+          (await plusBtn.isVisible().catch(() => false))
         ) {
-          await gridBtn.click()
+          await plusBtn.click()
         }
         await pane.getByTestId(tileId).click()
       }

@@ -84,6 +84,7 @@ interface RightPaneTabsProps {
   closeLabel: string | ((tab: RightPaneTab) => string)
   tabIdPrefix?: string
   panelId?: string
+  triggerClassName?: string
   italicActive?: boolean
   overflowLabel: string
   dockGroup?: 'right' | 'bottom'
@@ -123,6 +124,7 @@ export function RightPaneTabs({
   closeLabel,
   tabIdPrefix,
   panelId,
+  triggerClassName,
   italicActive = false,
   overflowLabel,
   dockGroup,
@@ -171,7 +173,10 @@ export function RightPaneTabs({
                 }
               }}
               // Start-aligned with a truncating span: the shared trigger centres flex content, which clips both ends.
-              className="min-w-0 flex-1 justify-start p-0 text-inherit data-[state=active]:text-inherit data-[state=active]:after:bg-transparent">
+              className={cn(
+                'min-w-0 flex-1 justify-start p-0 text-inherit data-[state=active]:text-inherit data-[state=active]:after:bg-transparent',
+                triggerClassName
+              )}>
               {tab.icon}
               <span className={cn('truncate', active && italicActive && 'pr-0.5 italic')}>{tab.title}</span>
               {tab.status}

@@ -1,9 +1,40 @@
 import type { AgentWorkbenchConfig, AgentWorkbenchDockPosition } from '@shared/data/preference/preferenceTypes'
+import type { CommandId } from '@shared/utils/command'
 
 export const WORKBENCH_LAUNCHER_PANE_ID = 'workbench-launcher'
 
 export const WORKBENCH_BUILTIN_TOOL_IDS = ['files', 'changes', 'browser', 'terminal', 'trace'] as const
 export type WorkbenchBuiltinToolId = (typeof WORKBENCH_BUILTIN_TOOL_IDS)[number]
+
+/** Stable command bindings keyed by built-in tool ID (never by grid order; plugins excluded). */
+export const WORKBENCH_TOOL_COMMAND_IDS = {
+  files: 'agent.workbench.open_files',
+  changes: 'agent.workbench.open_changes',
+  browser: 'agent.workbench.open_browser',
+  terminal: 'agent.workbench.open_terminal',
+  trace: 'agent.workbench.open_trace'
+} as const satisfies Readonly<Record<WorkbenchBuiltinToolId, CommandId>>
+
+/** Local single-key shortcuts active when the launcher surface has focus. */
+export const WORKBENCH_LAUNCHER_QUICK_KEYS = {
+  files: 'F',
+  changes: 'C',
+  browser: 'B',
+  terminal: 'T',
+  trace: 'R'
+} as const satisfies Readonly<Record<WorkbenchBuiltinToolId, string>>
+
+export function getWorkbenchToolCommandId(toolId: string): CommandId | undefined {
+  return Object.hasOwn(WORKBENCH_TOOL_COMMAND_IDS, toolId)
+    ? WORKBENCH_TOOL_COMMAND_IDS[toolId as WorkbenchBuiltinToolId]
+    : undefined
+}
+
+export function getWorkbenchLauncherQuickKey(toolId: string): string | undefined {
+  return Object.hasOwn(WORKBENCH_LAUNCHER_QUICK_KEYS, toolId)
+    ? WORKBENCH_LAUNCHER_QUICK_KEYS[toolId as WorkbenchBuiltinToolId]
+    : undefined
+}
 
 const WORKBENCH_BUILTIN_TOOL_SET = new Set<string>(WORKBENCH_BUILTIN_TOOL_IDS)
 

@@ -170,6 +170,7 @@ import { AgentWorkbenchGroupPane } from './AgentWorkbenchGroupPane'
 import { AgentWorkbenchDockOverlay } from './AgentWorkbenchHeader'
 import { AgentWorkbenchLauncher } from './AgentWorkbenchLauncher'
 import { WORKBENCH_LAUNCHER_PANE_ID } from './agentWorkbenchModel'
+import { AgentWorkbenchShortcuts } from './AgentWorkbenchShortcuts'
 import { getTabGroup, type WorkbenchDockGroup } from './agentWorkbenchTabLayout'
 import { AgentWorkbenchToolbar } from './AgentWorkbenchToolbar'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
@@ -2534,6 +2535,7 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
         available={present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized}>
         <AgentRunTaskStopsProvider>
           <ProfileDetailsExclusivity />
+          <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
           {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
             <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
           )}

@@ -709,9 +709,7 @@ describe('AgentChat artifact pane', () => {
       const toggle = screen.getByTestId('agent-workbench-toggle')
       if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle)
       if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
-        const plusBtn = screen.getByTestId('agent-resources-plus')
-        fireEvent.keyDown(plusBtn, { key: 'Enter' })
-        fireEvent.click(screen.getByTestId('agent-resources-all-tools'))
+        fireEvent.click(screen.getByTestId('agent-resources-plus'))
       }
     }
     fireEvent.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))

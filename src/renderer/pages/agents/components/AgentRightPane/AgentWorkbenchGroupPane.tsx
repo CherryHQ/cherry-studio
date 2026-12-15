@@ -5,7 +5,6 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  LayoutGrid,
   LoaderCircle,
   PanelBottom,
   PanelRight,
@@ -17,39 +16,30 @@ import {
 } from 'lucide-react'
 import { Activity, type ReactNode, use, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-  Tooltip,
-  TooltipSurface
-} from '@cherrystudio/ui'
+import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface } from '@cherrystudio/ui'
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
-import { type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { type CommandContextMenuExtraItem, TooltipLabelWithShortcut } from '@renderer/components/command'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
-import { ipcApi } from '@renderer/ipc'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { getFileIconName } from '@renderer/utils/fileIconName'
 import { cn } from '@renderer/utils/style'
 
 import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceTabs'
 import { useAgentWorkbench, type WorkbenchOpenTab } from './AgentWorkbenchContext'
-import { AgentWorkbenchHeader, WorkbenchHeaderTrailing } from './AgentWorkbenchHeader'
+import { WorkbenchHeaderTrailing } from './AgentWorkbenchHeader'
 import { AgentWorkbenchLauncher } from './AgentWorkbenchLauncher'
-import { oppositeDockGroup, type WorkbenchDockGroup } from './agentWorkbenchTabLayout'
+import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
+import {
+  isGroupShowingLauncher,
+  isNewTabKey,
+  oppositeDockGroup,
+  type WorkbenchDockGroup
+} from './agentWorkbenchTabLayout'
 
 export interface WorkbenchGroupPaneRenderProps {
   readonly group: WorkbenchDockGroup
@@ -199,22 +189,27 @@ function WorkbenchGroupPaneInner({
   const { t } = useTranslation()
   const workbench = useAgentWorkbench()
   const terminal = useTerminalResources()
+  const newTabShortcut = useWorkbenchShortcutLabel('agent.workbench.new_tab')
+  const newTabTooltip = newTabShortcut ? (
+    <TooltipLabelWithShortcut label={t('agent.workbench.open_new_tab')} shortcutLabel={newTabShortcut} />
+  ) : (
+    t('agent.workbench.open_new_tab')
+  )
   const slot = use(HeaderSlotContext)
   const prefix = useResourceTabPrefix()
-  const [plusMenuOpen, setPlusMenuOpen] = useState(false)
   const batchRunningRef = useRef(false)
   const [closingBatch, setClosingBatch] = useState(false)
 
   const { dockState, tabMap, feasibility, dockDrag } = workbench
   const isGroupOpen = dockState.openByGroup[group]
-  const onLauncher = dockState.launcherGroup === group
+  const showingLauncher = isGroupShowingLauncher(dockState, group)
   const isCoveredByOtherMax = dockState.maximizedGroup !== null && dockState.maximizedGroup !== group
   const groupActive = isGroupOpen && !isCoveredByOtherMax
 
   const groupKeys = dockState.orderByGroup[group]
   const activeKey = dockState.activeKeyByGroup[group]
-  const activeTab = activeKey ? (tabMap.get(activeKey) ?? null) : null
-  const activeCanMaximize = workbench.canTabMaximize(activeKey, group)
+  const activeTab = activeKey && !isNewTabKey(activeKey) ? (tabMap.get(activeKey) ?? null) : null
+  const activeCanMaximize = workbench.canTabMaximize(activeKey)
 
   const pluginIcons = useMemo(() => {
     const map = new Map<string, React.ComponentType<{ readonly className?: string }>>()
@@ -227,6 +222,15 @@ function WorkbenchGroupPaneInner({
   const groupTabs = useMemo<RightPaneTab[]>(() => {
     const items: RightPaneTab[] = []
     for (const key of groupKeys) {
+      if (isNewTabKey(key)) {
+        items.push({
+          key,
+          title: t('agent.workbench.new_tab'),
+          path: t('agent.workbench.new_tab'),
+          icon: <Plus className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        })
+        continue
+      }
       const tab = tabMap.get(key)
       if (!tab) continue
       items.push({
@@ -236,10 +240,6 @@ function WorkbenchGroupPaneInner({
     }
     return items
   }, [groupKeys, pluginIcons, t, tabMap, terminal])
-
-  const cleanup = useSWR(plusMenuOpen ? 'terminal-cleanup-list' : null, () =>
-    ipcApi.request('terminal.cleanup.list', {})
-  )
 
   const getBrowserMenuItems = useSessionBrowserTabMenu({
     runtime: browserRuntime,
@@ -284,210 +284,177 @@ function WorkbenchGroupPaneInner({
     <div
       data-testid={group === 'bottom' ? 'agent-workbench-bottom-group' : 'agent-workbench-right-group'}
       data-workbench-group={group}
+      onPointerDownCapture={() => workbench.focusGroup(group)}
+      onFocusCapture={() => workbench.focusGroup(group)}
       className="flex size-full min-h-0 flex-col bg-background text-foreground">
-      {!isGroupOpen ? null : onLauncher ? (
-        <AgentWorkbenchHeader
-          group={group}
-          title={t('agent.workbench.title')}
-          activeTabKey={activeKey}
-          canMaximize={false}
-        />
-      ) : (
+      {!isGroupOpen ? null : (
         <div
           className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-1 border-b-[0.5px] border-border bg-card px-2 [-webkit-app-region:no-drag]"
           data-testid={group === 'bottom' ? 'agent-bottom-resource-header' : 'agent-resource-header'}
           data-workbench-group-header={group}>
-          <RightPaneTabs
-            dockGroup={group}
-            tabs={groupTabs}
-            activeKey={activeKey}
-            label={t('agent.resources.tabs')}
-            dirtyLabel={t('agent.preview_pane.edit.unsaved')}
-            closeLabel={t('common.close')}
-            overflowLabel={t('webview.tabs.all')}
-            tabIdPrefix={prefix}
-            panelId={activeKey?.startsWith('browser:') ? `${prefix}-browser-content` : undefined}
-            onActivate={(key) => workbench.activateTabInGroup(group, key)}
-            onClose={(key) => {
-              if (!batchRunningRef.current) void workbench.closeTabKey(key)
-            }}
-            onTabPointerDown={(key, event) => dockDrag.startTabDrag(key, group, event)}
-            tabTooltip={() => t('agent.workbench.tab_drag_tooltip')}
-            isTabTooltipDisabled={() =>
-              dockDrag.active || (workbench.activeHint === 'terminal-dock' && workbench.hintAnchorTabKey !== null)
-            }
-            renderTab={(tab, row) => {
-              const showAnchoredHint =
-                group === 'right' && workbench.activeHint === 'terminal-dock' && workbench.hintAnchorTabKey === tab.key
-              if (!showAnchoredHint) return row
+          {groupTabs.length > 0 ? (
+            <>
+              <RightPaneTabs
+                dockGroup={group}
+                tabs={groupTabs}
+                activeKey={activeKey}
+                label={t('agent.resources.tabs')}
+                dirtyLabel={t('agent.preview_pane.edit.unsaved')}
+                closeLabel={t('common.close')}
+                overflowLabel={t('webview.tabs.all')}
+                tabIdPrefix={prefix}
+                panelId={activeKey?.startsWith('browser:') ? `${prefix}-browser-content` : undefined}
+                triggerClassName="font-normal data-[state=active]:font-medium"
+                onActivate={(key) => workbench.activateTabInGroup(group, key)}
+                onClose={(key) => {
+                  if (!batchRunningRef.current) void workbench.closeTabKey(key)
+                }}
+                onTabPointerDown={(key, event) => {
+                  if (!isNewTabKey(key)) dockDrag.startTabDrag(key, group, event)
+                }}
+                tabTooltip={(tab) => (isNewTabKey(tab.key) ? undefined : t('agent.workbench.tab_drag_tooltip'))}
+                isTabTooltipDisabled={() =>
+                  dockDrag.active || (workbench.activeHint === 'terminal-dock' && workbench.hintAnchorTabKey !== null)
+                }
+                renderTab={(tab, row) => {
+                  if (isNewTabKey(tab.key)) return row
+                  const showAnchoredHint =
+                    group === 'right' &&
+                    workbench.activeHint === 'terminal-dock' &&
+                    workbench.hintAnchorTabKey === tab.key
+                  if (!showAnchoredHint) return row
 
-              return (
-                <Popover open>
-                  <PopoverAnchor className="inline-flex max-w-48 min-w-0 flex-1 basis-28">{row}</PopoverAnchor>
-                  <PopoverContent
-                    align="start"
-                    side="bottom"
-                    sideOffset={8}
-                    data-testid="workbench-terminal-dock-hint"
-                    className="w-72 p-3"
-                    onOpenAutoFocus={(event) => event.preventDefault()}
-                    onCloseAutoFocus={(event) => event.preventDefault()}
-                    onInteractOutside={(event) => event.preventDefault()}>
-                    <div className="flex flex-col gap-2.5 text-xs">
-                      <p className="font-medium text-foreground">{t('agent.workbench.terminal_dock_hint')}</p>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                          onClick={workbench.disableAllTips}>
-                          {t('agent.workbench.dont_show_tips')}
-                        </button>
-                        <div className="flex items-center gap-1.5">
-                          <Button size="sm" variant="ghost" onClick={workbench.dismissTerminalDockHint}>
-                            {t('agent.workbench.dismiss')}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="default"
-                            onClick={() => workbench.moveTabToGroup(tab.key, 'bottom')}>
-                            {t('agent.workbench.move_tab_to_bottom_action')}
-                          </Button>
+                  return (
+                    <Popover open>
+                      <PopoverAnchor className="inline-flex max-w-48 min-w-0 flex-1 basis-28">{row}</PopoverAnchor>
+                      <PopoverContent
+                        align="start"
+                        side="bottom"
+                        sideOffset={8}
+                        data-testid="workbench-terminal-dock-hint"
+                        className="w-72 p-3"
+                        onOpenAutoFocus={(event) => event.preventDefault()}
+                        onCloseAutoFocus={(event) => event.preventDefault()}
+                        onInteractOutside={(event) => event.preventDefault()}>
+                        <div className="flex flex-col gap-2.5 text-xs">
+                          <p className="font-medium text-foreground">{t('agent.workbench.terminal_dock_hint')}</p>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                              onClick={workbench.disableAllTips}>
+                              {t('agent.workbench.dont_show_tips')}
+                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <Button size="sm" variant="ghost" onClick={workbench.dismissTerminalDockHint}>
+                                {t('agent.workbench.dismiss')}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="default"
+                                onClick={() => workbench.moveTabToGroup(tab.key, 'bottom')}>
+                                {t('agent.workbench.move_tab_to_bottom_action')}
+                              </Button>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              )
-            }}
-            getMenuItems={async (key): Promise<readonly CommandContextMenuExtraItem[]> => {
-              const openTab = tabMap.get(key)
-              if (!openTab) return []
-              const extra: readonly CommandContextMenuExtraItem[] =
-                openTab.kind === 'file'
-                  ? await fileMenus.getTabMenuItems({ selection: openTab.file, active: key === activeKey })
-                  : openTab.kind === 'browser'
-                    ? [...getBrowserMenuItems(openTab.pageId)]
-                    : []
-              const moveItem: CommandContextMenuExtraItem = {
-                type: 'item',
-                id: 'workbench.move-tab',
-                label:
-                  oppositeGroup === 'bottom'
-                    ? t('agent.workbench.move_tab_bottom')
-                    : t('agent.workbench.move_tab_right'),
-                description: unavailableReason,
-                icon:
-                  oppositeGroup === 'bottom' ? (
-                    <PanelBottom className="size-3.5" />
-                  ) : (
-                    <PanelRight className="size-3.5" />
-                  ),
-                enabled: oppositeFeasible && !isMaximized,
-                onSelect: () => workbench.moveTabToGroup(key, oppositeGroup)
-              }
-              return [
-                ...extra,
-                ...(extra.length ? [{ type: 'separator' as const }] : []),
-                moveItem,
-                { type: 'separator' as const },
-                ...buildTabCloseMenuItems({
-                  keys: groupKeys,
-                  key,
-                  t,
-                  enabled: !closingBatch,
-                  close: () => {
-                    if (!batchRunningRef.current) void workbench.closeTabKey(key)
-                  },
-                  closeMany: (targets) => {
-                    void closeMany(targets)
+                      </PopoverContent>
+                    </Popover>
+                  )
+                }}
+                getMenuItems={async (key): Promise<readonly CommandContextMenuExtraItem[]> => {
+                  if (isNewTabKey(key)) {
+                    return buildTabCloseMenuItems({
+                      keys: groupKeys,
+                      key,
+                      t,
+                      enabled: !closingBatch,
+                      close: () => {
+                        if (!batchRunningRef.current) void workbench.closeTabKey(key)
+                      },
+                      closeMany: (targets) => {
+                        void closeMany(targets)
+                      }
+                    })
                   }
-                })
-              ]
-            }}
-          />
 
-          <div ref={slot?.setElement} className="flex shrink-0 items-center gap-1" />
+                  const openTab = tabMap.get(key)
+                  if (!openTab) return []
+                  const terminalNewItem: CommandContextMenuExtraItem[] =
+                    openTab.kind === 'terminal' || openTab.kind === 'terminal-empty'
+                      ? [
+                          {
+                            type: 'item',
+                            id: 'workbench.new-terminal',
+                            label: t('terminal.new_terminal'),
+                            icon: <TerminalSquare className="size-3.5" />,
+                            enabled: !terminal.creating,
+                            onSelect: () => workbench.openNewTerminalInGroup(group, { manual: true })
+                          }
+                        ]
+                      : []
+                  const extra: readonly CommandContextMenuExtraItem[] =
+                    openTab.kind === 'file'
+                      ? await fileMenus.getTabMenuItems({ selection: openTab.file, active: key === activeKey })
+                      : openTab.kind === 'browser'
+                        ? [...getBrowserMenuItems(openTab.pageId)]
+                        : []
+                  const topItems = [...terminalNewItem, ...extra]
+                  const moveItem: CommandContextMenuExtraItem = {
+                    type: 'item',
+                    id: 'workbench.move-tab',
+                    label:
+                      oppositeGroup === 'bottom'
+                        ? t('agent.workbench.move_tab_bottom')
+                        : t('agent.workbench.move_tab_right'),
+                    description: unavailableReason,
+                    icon:
+                      oppositeGroup === 'bottom' ? (
+                        <PanelBottom className="size-3.5" />
+                      ) : (
+                        <PanelRight className="size-3.5" />
+                      ),
+                    enabled: oppositeFeasible && !isMaximized,
+                    onSelect: () => workbench.moveTabToGroup(key, oppositeGroup)
+                  }
+                  return [
+                    ...topItems,
+                    ...(topItems.length ? [{ type: 'separator' as const }] : []),
+                    moveItem,
+                    { type: 'separator' as const },
+                    ...buildTabCloseMenuItems({
+                      keys: groupKeys,
+                      key,
+                      t,
+                      enabled: !closingBatch,
+                      close: () => {
+                        if (!batchRunningRef.current) void workbench.closeTabKey(key)
+                      },
+                      closeMany: (targets) => {
+                        void closeMany(targets)
+                      }
+                    })
+                  ]
+                }}
+              />
 
-          <DropdownMenu open={plusMenuOpen} onOpenChange={setPlusMenuOpen}>
-            <Tooltip content={t('agent.resources.open_create')}>
-              <DropdownMenuTrigger asChild>
+              <div ref={slot?.setElement} className="flex shrink-0 items-center gap-1" />
+
+              <Tooltip content={newTabTooltip} placement="bottom" delay={600} asChild>
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  aria-label={t('agent.resources.open_create')}
+                  aria-label={t('agent.workbench.open_new_tab')}
                   data-testid={group === 'bottom' ? 'agent-bottom-resources-plus' : 'agent-resources-plus'}
-                  className="relative shrink-0">
+                  className="size-6.5 shrink-0 text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
+                  onClick={() => workbench.openNewTab(group)}>
                   <Plus className="size-4" />
-                  {terminal.truncated && (
-                    <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('terminal.history_limited')}</p>
-                  )}
-                  {terminal.cleanupWarning && (
-                    <span
-                      className="absolute end-0 top-0 size-1.5 rounded-full bg-warning"
-                      aria-label={t('terminal.cleanup.unconfirmed')}
-                    />
-                  )}
                 </Button>
-              </DropdownMenuTrigger>
-            </Tooltip>
-            <DropdownMenuContent align="end" className="max-h-96 w-72 overflow-auto">
-              <DropdownMenuItem
-                disabled={terminal.creating}
-                onSelect={() => workbench.openNewTerminalInGroup(group, { manual: true })}>
-                <TerminalSquare className="size-4" />
-                {t('terminal.new_terminal')}
-              </DropdownMenuItem>
-              {workbench.browserAvailable && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    const pageId = browserRuntime.openStartPage(terminal.sessionId)
-                    if (pageId) {
-                      workbench.reportBrowserPageOpened(pageId, group)
-                    } else {
-                      workbench.openTool('browser', { manual: true, group })
-                    }
-                  }}>
-                  <Globe className="size-4" />
-                  {t('agent.resources.new_web_page')}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => workbench.openTool('files', { manual: true, group })}>
-                <FolderOpen className="size-4" />
-                {t('agent.right_pane.tabs.files')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                data-testid={group === 'bottom' ? 'agent-bottom-resources-all-tools' : 'agent-resources-all-tools'}
-                onSelect={() => workbench.openLauncher(group)}>
-                <LayoutGrid className="size-4" />
-                {t('agent.workbench.all_tools')}
-              </DropdownMenuItem>
-              {terminal.cleanupWarning && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="text-warning">{t('terminal.cleanup.unconfirmed')}</DropdownMenuLabel>
-                  {cleanup.data?.map((record) => (
-                    <DropdownMenuItem
-                      key={record.id}
-                      onSelect={() => {
-                        terminal.openCleanup(record, { openPanel: false })
-                        workbench.activateTabInGroup(group, `cleanup:${record.id}`)
-                      }}>
-                      <TriangleAlert className="size-4 shrink-0" />
-                      <span className="truncate" title={record.cwd}>
-                        {record.cwd}
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                  {cleanup.error && (
-                    <p role="alert" className="px-2 py-1.5 text-xs text-warning">
-                      {t('terminal.cleanup.protected')}
-                    </p>
-                  )}
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </Tooltip>
+            </>
+          ) : (
+            <div className="min-w-0 flex-1" />
+          )}
 
           <WorkbenchHeaderTrailing group={group} activeTabKey={activeKey} canMaximize={activeCanMaximize} />
         </div>
@@ -500,7 +467,7 @@ function WorkbenchGroupPaneInner({
             group === 'bottom' ? 'flex flex-col' : 'flex flex-col'
           )}>
           {keptFileBrowserTabs.map((retainedTab) => {
-            const tabVisible = isGroupOpen && !onLauncher && groupActive && retainedTab.key === activeKey
+            const tabVisible = isGroupOpen && !showingLauncher && groupActive && retainedTab.key === activeKey
             return (
               <Activity key={retainedTab.key} mode={tabVisible ? 'visible' : 'hidden'}>
                 {renderTabBody(retainedTab, {
@@ -511,8 +478,12 @@ function WorkbenchGroupPaneInner({
               </Activity>
             )
           })}
-          {!isGroupOpen ? null : onLauncher ? (
-            <AgentWorkbenchLauncher active={groupActive} group={group} />
+          {!isGroupOpen ? null : showingLauncher ? (
+            <AgentWorkbenchLauncher
+              active={groupActive}
+              group={group}
+              replaceTabKey={isNewTabKey(activeKey) ? activeKey : null}
+            />
           ) : activeTab && activeTab.kind !== 'file-browser' ? (
             renderTabBody(activeTab, {
               active: groupActive,

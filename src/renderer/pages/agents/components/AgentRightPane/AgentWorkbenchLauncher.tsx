@@ -1,5 +1,5 @@
 import { EyeOff, Pin, PinOff, SlidersHorizontal } from 'lucide-react'
-import { useEffect } from 'react'
+import { type KeyboardEvent, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -12,23 +12,141 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
   ReorderableList,
-  ScrollArea
+  ScrollArea,
+  Tooltip
 } from '@cherrystudio/ui'
+import { TooltipLabelWithShortcut } from '@renderer/components/command'
 import { cn } from '@renderer/utils/style'
 
 import { useAgentWorkbench, type WorkbenchToolItem } from './AgentWorkbenchContext'
+import { getWorkbenchLauncherQuickKey, getWorkbenchToolCommandId } from './agentWorkbenchModel'
+import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
 import type { WorkbenchDockGroup } from './agentWorkbenchTabLayout'
 
-export function AgentWorkbenchLauncher({ active, group = 'right' }: { active: boolean; group?: WorkbenchDockGroup }) {
+function isLauncherTargetBlocked(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (target.closest('[role="menu"], [role="dialog"], [role="alertdialog"], [data-terminal-surface="true"]')) {
+    return true
+  }
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'WEBVIEW') return true
+  return target instanceof HTMLElement && target.isContentEditable
+}
+
+function LauncherToolTile({
+  tool,
+  group,
+  replaceTabKey,
+  onOpen,
+  onTogglePin,
+  onHide,
+  onCustomize
+}: {
+  tool: WorkbenchToolItem
+  group: WorkbenchDockGroup
+  replaceTabKey: string | null
+  onOpen: (
+    toolId: string,
+    options: { manual: boolean; group: WorkbenchDockGroup; createNew: boolean; replaceTabKey: string | null }
+  ) => void
+  onTogglePin: (toolId: string) => void
+  onHide: (toolId: string, hidden: boolean) => void
+  onCustomize: () => void
+}) {
+  const { t } = useTranslation()
+  const Icon = tool.icon
+  const quickKey = getWorkbenchLauncherQuickKey(tool.id)
+  const globalShortcut = useWorkbenchShortcutLabel(getWorkbenchToolCommandId(tool.id))
+  const shortcutHint = [quickKey, globalShortcut].filter((part): part is string => Boolean(part)).join(' · ')
+  const accessibleLabel = tool.warningLabel ? `${tool.label} — ${tool.warningLabel}` : tool.label
+  const tooltipContent = shortcutHint ? (
+    <TooltipLabelWithShortcut label={accessibleLabel} shortcutLabel={shortcutHint} />
+  ) : (
+    accessibleLabel
+  )
+
+  return (
+    <ContextMenu>
+      <Tooltip content={tooltipContent} placement="bottom" delay={500} asChild>
+        <ContextMenuTrigger asChild>
+          <button
+            type="button"
+            data-testid={`workbench-tool-tile-${tool.id}`}
+            aria-label={accessibleLabel}
+            className={cn(
+              'group relative flex w-full flex-col items-center justify-start gap-1 rounded-lg px-2 py-2 text-center transition-colors',
+              'hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring'
+            )}
+            onClick={() => onOpen(tool.id, { manual: true, group, createNew: true, replaceTabKey })}>
+            {tool.isNew && (
+              <Badge
+                variant="secondary"
+                data-testid={`workbench-tool-new-${tool.id}`}
+                className="absolute top-1 left-1 px-1.5 py-0 text-[10px]">
+                {t('agent.workbench.new_badge')}
+              </Badge>
+            )}
+            {tool.hasWarning && (
+              <span
+                aria-hidden="true"
+                data-testid={`workbench-tile-${tool.id}-warning`}
+                className="absolute top-1.5 right-1.5 size-2 rounded-full bg-warning"
+              />
+            )}
+            <div className="flex size-10 items-center justify-center rounded-xl bg-muted/65 text-foreground transition-colors group-hover:bg-accent">
+              <Icon className={cn('size-5', tool.hasWarning && 'text-warning')} />
+            </div>
+            <span className="w-full truncate text-xs leading-4 font-normal text-foreground">{tool.label}</span>
+            {shortcutHint && (
+              <span
+                aria-hidden="true"
+                data-testid={`workbench-tool-shortcut-${tool.id}`}
+                className="w-full truncate text-[11px] leading-4 font-normal text-muted-foreground tabular-nums">
+                {shortcutHint}
+              </span>
+            )}
+          </button>
+        </ContextMenuTrigger>
+      </Tooltip>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => onTogglePin(tool.id)}>
+          <ContextMenuItemContent icon={tool.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}>
+            {tool.pinned ? t('agent.workbench.unpin_from_toolbar') : t('agent.workbench.pin_to_toolbar')}
+          </ContextMenuItemContent>
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => onHide(tool.id, true)}>
+          <ContextMenuItemContent icon={<EyeOff className="size-3.5" />}>
+            {t('agent.workbench.hide_tool')}
+          </ContextMenuItemContent>
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={onCustomize}>
+          <ContextMenuItemContent icon={<SlidersHorizontal className="size-3.5" />}>
+            {t('agent.workbench.customize_tools')}
+          </ContextMenuItemContent>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+export function AgentWorkbenchLauncher({
+  active = true,
+  group = 'right',
+  replaceTabKey = null
+}: {
+  active?: boolean
+  group?: WorkbenchDockGroup
+  replaceTabKey?: string | null
+}) {
   const { t } = useTranslation()
   const {
     gridTools,
-    customizeOpen,
+    launcherFocusSeq,
     activeHint,
     dismissLauncherHint,
     disableAllTips,
     openTool,
-    returnFromLauncher,
     reorderGridTools,
     togglePin,
     setToolHidden,
@@ -36,92 +154,65 @@ export function AgentWorkbenchLauncher({ active, group = 'right' }: { active: bo
     restoreDefaults
   } = useAgentWorkbench()
 
+  const launcherRef = useRef<HTMLDivElement>(null)
+  const lastHandledFocusSeqRef = useRef(0)
+  const focusSeq = launcherFocusSeq[group]
+
   useEffect(() => {
-    if (!active || customizeOpen) return
+    if (!active || focusSeq === 0 || focusSeq === lastHandledFocusSeqRef.current) return
+    lastHandledFocusSeqRef.current = focusSeq
+    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+    const node = launcherRef.current
+    if (!node || node.contains(document.activeElement)) return
+    node.focus({ preventScroll: true })
+  }, [active, focusSeq])
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      const openFloatingLayer = document.querySelector(
-        '[data-slot="dialog-content"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"]'
-      )
-      if (openFloatingLayer) return
-      event.preventDefault()
-      returnFromLauncher(group)
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!active || event.defaultPrevented) return
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key === 'Process' || event.key === 'Dead') {
+      return
     }
+    if (isLauncherTargetBlocked(event.target)) return
+    if (event.key.length !== 1) return
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [active, customizeOpen, group, returnFromLauncher])
+    const pressed = event.key.toUpperCase()
+    const matched = gridTools.find((tool) => getWorkbenchLauncherQuickKey(tool.id) === pressed)
+    if (!matched) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    openTool(matched.id, { manual: true, group, createNew: true, replaceTabKey })
+  }
 
   return (
-    <div data-testid="agent-workbench-launcher" className="flex h-full min-h-0 flex-col bg-card">
+    <div
+      ref={launcherRef}
+      tabIndex={-1}
+      data-testid="agent-workbench-launcher"
+      onKeyDown={handleKeyDown}
+      className="flex h-full min-h-0 flex-col bg-background outline-none">
       <ScrollArea className="min-h-0 flex-1">
         {gridTools.length > 0 ? (
-          <div className="p-4">
+          <div className="mx-auto w-full max-w-md px-3 py-2.5">
             <ReorderableList
               items={[...gridTools]}
               getId={(tool) => tool.id}
               layout="grid"
-              gap={12}
-              className="grid grid-cols-2 gap-3 sm:grid-cols-3"
+              gap={6}
+              className="grid grid-cols-3 gap-1.5 sm:grid-cols-4"
               onReorder={(nextItems: WorkbenchToolItem[]) => reorderGridTools(nextItems.map((item) => item.id))}
-              renderItem={(tool) => {
-                const Icon = tool.icon
-                return (
-                  <ContextMenu>
-                    <ContextMenuTrigger asChild>
-                      <button
-                        type="button"
-                        data-testid={`workbench-tool-tile-${tool.id}`}
-                        aria-label={tool.warningLabel ? `${tool.label} — ${tool.warningLabel}` : tool.label}
-                        className={cn(
-                          'group relative flex h-24 w-full flex-col items-center justify-center gap-2 rounded-xl border border-border/75 bg-background/60 px-3 py-3 text-center transition-colors',
-                          'hover:border-border hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring'
-                        )}
-                        onClick={() => openTool(tool.id, { manual: true, group })}>
-                        {tool.isNew && (
-                          <Badge
-                            variant="secondary"
-                            data-testid={`workbench-tool-new-${tool.id}`}
-                            className="absolute top-2 left-2 px-1.5 py-0 text-[10px]">
-                            {t('agent.workbench.new_badge')}
-                          </Badge>
-                        )}
-                        {tool.hasWarning && (
-                          <span
-                            aria-hidden="true"
-                            data-testid={`workbench-tile-${tool.id}-warning`}
-                            className="absolute top-2 right-2 size-2 rounded-full bg-warning"
-                          />
-                        )}
-                        <div className="flex size-9 items-center justify-center rounded-lg bg-muted/70 text-foreground transition-colors group-hover:bg-background">
-                          <Icon className={cn('size-5', tool.hasWarning && 'text-warning')} />
-                        </div>
-                        <span className="w-full truncate text-xs font-medium text-foreground">{tool.label}</span>
-                      </button>
-                    </ContextMenuTrigger>
-                    <ContextMenuContent>
-                      <ContextMenuItem onSelect={() => togglePin(tool.id)}>
-                        <ContextMenuItemContent
-                          icon={tool.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}>
-                          {tool.pinned ? t('agent.workbench.unpin_from_toolbar') : t('agent.workbench.pin_to_toolbar')}
-                        </ContextMenuItemContent>
-                      </ContextMenuItem>
-                      <ContextMenuItem onSelect={() => setToolHidden(tool.id, true)}>
-                        <ContextMenuItemContent icon={<EyeOff className="size-3.5" />}>
-                          {t('agent.workbench.hide_tool')}
-                        </ContextMenuItemContent>
-                      </ContextMenuItem>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem onSelect={() => setCustomizeOpen(true)}>
-                        <ContextMenuItemContent icon={<SlidersHorizontal className="size-3.5" />}>
-                          {t('agent.workbench.customize_tools')}
-                        </ContextMenuItemContent>
-                      </ContextMenuItem>
-                    </ContextMenuContent>
-                  </ContextMenu>
-                )
-              }}
+              renderItem={(tool) => (
+                <LauncherToolTile
+                  tool={tool}
+                  group={group}
+                  replaceTabKey={replaceTabKey}
+                  onOpen={openTool}
+                  onTogglePin={togglePin}
+                  onHide={setToolHidden}
+                  onCustomize={() => setCustomizeOpen(true)}
+                />
+              )}
             />
           </div>
         ) : (

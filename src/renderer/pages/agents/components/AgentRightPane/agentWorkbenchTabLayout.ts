@@ -9,6 +9,18 @@ export interface PersistedSessionTabGroups {
   readonly bottomOpen?: boolean
 }
 
+export const WORKBENCH_NEW_TAB_PREFIX = 'new-tab:'
+
+export function getNewTabKey(group: WorkbenchDockGroup): string {
+  return `${WORKBENCH_NEW_TAB_PREFIX}${group}`
+}
+
+export function isNewTabKey(
+  tabKey: string | null | undefined
+): tabKey is `${typeof WORKBENCH_NEW_TAB_PREFIX}${string}` {
+  return typeof tabKey === 'string' && tabKey.startsWith(WORKBENCH_NEW_TAB_PREFIX)
+}
+
 export interface WorkbenchDockState {
   readonly orderByGroup: {
     readonly right: readonly string[]
@@ -23,12 +35,17 @@ export interface WorkbenchDockState {
     readonly bottom: boolean
   }
   readonly maximizedGroup: WorkbenchDockGroup | null
-  readonly launcherGroup: WorkbenchDockGroup | null
   readonly lastFocusedGroup: WorkbenchDockGroup
   readonly preferredOpenGroups: {
     readonly right: boolean
     readonly bottom: boolean
   }
+}
+
+export function isGroupShowingLauncher(state: WorkbenchDockState, group: WorkbenchDockGroup): boolean {
+  return (
+    state.openByGroup[group] && (state.orderByGroup[group].length === 0 || isNewTabKey(state.activeKeyByGroup[group]))
+  )
 }
 
 export function oppositeDockGroup(group: WorkbenchDockGroup): WorkbenchDockGroup {
@@ -47,15 +64,21 @@ function dedupeKeys(keys: readonly string[] | undefined): string[] {
   return result
 }
 
+function stripEphemeralKeys(keys: readonly string[] | undefined): string[] {
+  return dedupeKeys(keys).filter((key) => !isNewTabKey(key))
+}
+
 export function createInitialWorkbenchDockState(saved?: PersistedSessionTabGroups | null): WorkbenchDockState {
-  const rightKeys = dedupeKeys(saved?.rightKeys)
+  const rightKeys = stripEphemeralKeys(saved?.rightKeys)
   const rightSet = new Set(rightKeys)
-  const bottomKeys = dedupeKeys(saved?.bottomKeys).filter((key) => !rightSet.has(key))
+  const bottomKeys = stripEphemeralKeys(saved?.bottomKeys).filter((key) => !rightSet.has(key))
 
   const rightActive =
-    saved?.rightActiveKey && rightKeys.includes(saved.rightActiveKey) ? saved.rightActiveKey : (rightKeys[0] ?? null)
+    saved?.rightActiveKey && !isNewTabKey(saved.rightActiveKey) && rightKeys.includes(saved.rightActiveKey)
+      ? saved.rightActiveKey
+      : (rightKeys[0] ?? null)
   const bottomActive =
-    saved?.bottomActiveKey && bottomKeys.includes(saved.bottomActiveKey)
+    saved?.bottomActiveKey && !isNewTabKey(saved.bottomActiveKey) && bottomKeys.includes(saved.bottomActiveKey)
       ? saved.bottomActiveKey
       : (bottomKeys[0] ?? null)
 
@@ -67,20 +90,33 @@ export function createInitialWorkbenchDockState(saved?: PersistedSessionTabGroup
     activeKeyByGroup: { right: rightActive, bottom: bottomActive },
     openByGroup: { right: rightOpen, bottom: bottomOpen },
     maximizedGroup: null,
-    launcherGroup: null,
     lastFocusedGroup: bottomOpen && !rightOpen ? 'bottom' : 'right',
     preferredOpenGroups: { right: rightOpen, bottom: bottomOpen }
   }
 }
 
 export function serializeWorkbenchDockState(state: WorkbenchDockState): PersistedSessionTabGroups {
+  const rightKeys = stripEphemeralKeys(state.orderByGroup.right)
+  const bottomKeys = stripEphemeralKeys(state.orderByGroup.bottom)
+  const rightActiveKey =
+    state.activeKeyByGroup.right && rightKeys.includes(state.activeKeyByGroup.right)
+      ? state.activeKeyByGroup.right
+      : isNewTabKey(state.activeKeyByGroup.right)
+        ? (rightKeys[0] ?? null)
+        : null
+  const bottomActiveKey =
+    state.activeKeyByGroup.bottom && bottomKeys.includes(state.activeKeyByGroup.bottom)
+      ? state.activeKeyByGroup.bottom
+      : isNewTabKey(state.activeKeyByGroup.bottom)
+        ? (bottomKeys[0] ?? null)
+        : null
   return {
-    rightKeys: [...state.orderByGroup.right],
-    bottomKeys: [...state.orderByGroup.bottom],
-    rightActiveKey: state.activeKeyByGroup.right,
-    bottomActiveKey: state.activeKeyByGroup.bottom,
-    rightOpen: state.openByGroup.right,
-    bottomOpen: state.openByGroup.bottom
+    rightKeys,
+    bottomKeys,
+    rightActiveKey,
+    bottomActiveKey,
+    rightOpen: state.openByGroup.right && rightKeys.length > 0,
+    bottomOpen: state.openByGroup.bottom && bottomKeys.length > 0
   }
 }
 
@@ -108,12 +144,12 @@ export function reconcileWorkbenchDockTabs(
   const placed = new Set<string>()
 
   for (const key of state.orderByGroup.right) {
-    if (!availableSet.has(key) || placed.has(key)) continue
+    if ((!availableSet.has(key) && !isNewTabKey(key)) || placed.has(key)) continue
     placed.add(key)
     nextRight.push(key)
   }
   for (const key of state.orderByGroup.bottom) {
-    if (!availableSet.has(key) || placed.has(key)) continue
+    if ((!availableSet.has(key) && !isNewTabKey(key)) || placed.has(key)) continue
     placed.add(key)
     nextBottom.push(key)
   }
@@ -124,6 +160,20 @@ export function reconcileWorkbenchDockTabs(
     const target = savedBottomSet.has(key) ? 'bottom' : newKeyTargetGroup
     if (target === 'bottom') nextBottom.push(key)
     else nextRight.push(key)
+  }
+
+  const rightWasEmptyLauncher =
+    state.openByGroup.right && state.orderByGroup.right.length === 0 && state.activeKeyByGroup.right === null
+  const bottomWasEmptyLauncher =
+    state.openByGroup.bottom && state.orderByGroup.bottom.length === 0 && state.activeKeyByGroup.bottom === null
+
+  if (rightWasEmptyLauncher && nextRight.length > 0) {
+    const newTabKey = getNewTabKey('right')
+    if (!nextRight.includes(newTabKey)) nextRight.push(newTabKey)
+  }
+  if (bottomWasEmptyLauncher && nextBottom.length > 0) {
+    const newTabKey = getNewTabKey('bottom')
+    if (!nextBottom.includes(newTabKey)) nextBottom.push(newTabKey)
   }
 
   const resolveActive = (
@@ -137,23 +187,31 @@ export function reconcileWorkbenchDockTabs(
     return allowFallback ? (groupKeys[0] ?? null) : null
   }
 
-  const nextRightActive = resolveActive(
-    nextRight,
-    state.activeKeyByGroup.right,
-    savedPlacement?.rightActiveKey,
-    state.openByGroup.right || state.preferredOpenGroups.right
-  )
-  const nextBottomActive = resolveActive(
-    nextBottom,
-    state.activeKeyByGroup.bottom,
-    savedPlacement?.bottomActiveKey,
-    state.openByGroup.bottom || state.preferredOpenGroups.bottom
-  )
+  const nextRightActive =
+    rightWasEmptyLauncher && nextRight.length > 0
+      ? getNewTabKey('right')
+      : resolveActive(
+          nextRight,
+          state.activeKeyByGroup.right,
+          savedPlacement?.rightActiveKey,
+          state.openByGroup.right || state.preferredOpenGroups.right
+        )
+  const nextBottomActive =
+    bottomWasEmptyLauncher && nextBottom.length > 0
+      ? getNewTabKey('bottom')
+      : resolveActive(
+          nextBottom,
+          state.activeKeyByGroup.bottom,
+          savedPlacement?.bottomActiveKey,
+          state.openByGroup.bottom || state.preferredOpenGroups.bottom
+        )
 
   const rightOpen =
-    nextRight.length > 0 ? state.openByGroup.right : state.openByGroup.right && state.launcherGroup === 'right'
+    nextRight.length > 0 ? state.openByGroup.right : state.openByGroup.right && state.orderByGroup.right.length === 0
   const bottomOpen =
-    nextBottom.length > 0 ? state.openByGroup.bottom : state.openByGroup.bottom && state.launcherGroup === 'bottom'
+    nextBottom.length > 0
+      ? state.openByGroup.bottom
+      : state.openByGroup.bottom && state.orderByGroup.bottom.length === 0
 
   const maximizedGroup =
     state.maximizedGroup === 'right' && rightOpen
@@ -215,7 +273,6 @@ export function moveWorkbenchTabToGroup(
       orderByGroup: { ...state.orderByGroup, [targetGroup]: filtered },
       activeKeyByGroup: { ...state.activeKeyByGroup, [targetGroup]: tabKey },
       openByGroup: nextOpen,
-      launcherGroup: state.launcherGroup === targetGroup ? null : state.launcherGroup,
       lastFocusedGroup: targetGroup,
       preferredOpenGroups: nextOpen
     }
@@ -258,10 +315,6 @@ export function moveWorkbenchTabToGroup(
     },
     openByGroup: nextOpen,
     maximizedGroup: nextMaximized,
-    launcherGroup:
-      state.launcherGroup === targetGroup || (sourceWillCollapse && state.launcherGroup === sourceGroup)
-        ? null
-        : state.launcherGroup,
     lastFocusedGroup: targetGroup,
     preferredOpenGroups: nextOpen
   }
@@ -286,7 +339,6 @@ export function activateWorkbenchTabInGroup(
     orderByGroup: { ...state.orderByGroup, [group]: nextList },
     activeKeyByGroup: { ...state.activeKeyByGroup, [group]: tabKey },
     openByGroup: nextOpen,
-    launcherGroup: state.launcherGroup === group ? null : state.launcherGroup,
     lastFocusedGroup: group,
     preferredOpenGroups: nextOpen
   }
@@ -347,58 +399,117 @@ export function closeWorkbenchTab(state: WorkbenchDockState, tabKey: string): Wo
     activeKeyByGroup: { ...state.activeKeyByGroup, [group]: nextActive },
     openByGroup: nextOpen,
     maximizedGroup: empty && state.maximizedGroup === group ? null : state.maximizedGroup,
-    launcherGroup: empty && state.launcherGroup === group ? null : state.launcherGroup,
     preferredOpenGroups: nextOpen
   }
 }
 
-export function openWorkbenchLauncherForGroup(
-  state: WorkbenchDockState,
-  group: WorkbenchDockGroup
-): WorkbenchDockState {
+export function openWorkbenchNewTab(state: WorkbenchDockState, group: WorkbenchDockGroup): WorkbenchDockState {
   const nextOpen = { ...state.openByGroup, [group]: true }
+  const nextMaximized = state.maximizedGroup === group ? null : state.maximizedGroup
+  const currentList = state.orderByGroup[group]
+  if (currentList.length === 0) {
+    return {
+      ...state,
+      openByGroup: nextOpen,
+      maximizedGroup: nextMaximized,
+      lastFocusedGroup: group,
+      preferredOpenGroups: nextOpen
+    }
+  }
+  const newTabKey = getNewTabKey(group)
+  const nextList = currentList.includes(newTabKey) ? currentList : [...currentList, newTabKey]
   return {
     ...state,
+    orderByGroup: { ...state.orderByGroup, [group]: nextList },
+    activeKeyByGroup: { ...state.activeKeyByGroup, [group]: newTabKey },
     openByGroup: nextOpen,
-    launcherGroup: group,
-    maximizedGroup: state.maximizedGroup === group ? null : state.maximizedGroup,
-    lastFocusedGroup: group
+    maximizedGroup: nextMaximized,
+    lastFocusedGroup: group,
+    preferredOpenGroups: nextOpen
   }
 }
 
-export function returnFromWorkbenchLauncherInGroup(
+export function replaceWorkbenchTabInGroup(
   state: WorkbenchDockState,
-  group: WorkbenchDockGroup
+  group: WorkbenchDockGroup,
+  oldTabKey: string | null | undefined,
+  newTabKey: string,
+  options?: { readonly forceTargetGroup?: boolean }
 ): WorkbenchDockState {
-  if (state.launcherGroup !== group) return state
-  const activeKey = state.activeKeyByGroup[group]
-  if (activeKey && state.orderByGroup[group].includes(activeKey)) {
-    return {
-      ...state,
-      launcherGroup: null,
-      lastFocusedGroup: group
-    }
+  const existingGroup = getTabGroup(state, newTabKey)
+  if (existingGroup && existingGroup !== group && !options?.forceTargetGroup) {
+    const cleaned =
+      oldTabKey && oldTabKey !== newTabKey && isNewTabKey(oldTabKey) ? closeWorkbenchTab(state, oldTabKey) : state
+    return activateWorkbenchTabInGroup(cleaned, existingGroup, newTabKey)
   }
-  const nextOpen = { ...state.openByGroup, [group]: false }
+
+  let working = state
+  if (existingGroup && existingGroup !== group && options?.forceTargetGroup) {
+    working = moveWorkbenchTabToGroup(state, newTabKey, group)
+  }
+
+  const currentList = working.orderByGroup[group]
+  const oldIdx = oldTabKey ? currentList.indexOf(oldTabKey) : -1
+  let nextList: string[]
+  if (currentList.includes(newTabKey)) {
+    const newIdx = currentList.indexOf(newTabKey)
+    if (
+      options?.forceTargetGroup &&
+      oldIdx >= 0 &&
+      oldTabKey !== newTabKey &&
+      isNewTabKey(oldTabKey) &&
+      newIdx > oldIdx
+    ) {
+      const stripped = currentList.filter((key) => key !== newTabKey)
+      const insertAt = stripped.indexOf(oldTabKey)
+      if (insertAt >= 0) stripped[insertAt] = newTabKey
+      else stripped.push(newTabKey)
+      nextList = stripped
+    } else {
+      nextList =
+        oldTabKey && oldTabKey !== newTabKey ? currentList.filter((key) => key !== oldTabKey) : [...currentList]
+    }
+  } else if (oldIdx >= 0) {
+    nextList = [...currentList]
+    nextList[oldIdx] = newTabKey
+  } else {
+    nextList = [...currentList, newTabKey]
+  }
+
+  const nextOpen = { ...working.openByGroup, [group]: true }
   return {
-    ...state,
-    launcherGroup: null,
+    ...working,
+    orderByGroup: { ...working.orderByGroup, [group]: nextList },
+    activeKeyByGroup: { ...working.activeKeyByGroup, [group]: newTabKey },
     openByGroup: nextOpen,
-    maximizedGroup: state.maximizedGroup === group ? null : state.maximizedGroup
+    maximizedGroup: working.maximizedGroup === group && isNewTabKey(newTabKey) ? null : working.maximizedGroup,
+    lastFocusedGroup: group,
+    preferredOpenGroups: nextOpen
   }
 }
 
 export function closeWorkbenchGroup(state: WorkbenchDockState, group: WorkbenchDockGroup): WorkbenchDockState {
+  const cleanList = stripEphemeralKeys(state.orderByGroup[group])
+  const nextActive =
+    state.activeKeyByGroup[group] && cleanList.includes(state.activeKeyByGroup[group])
+      ? state.activeKeyByGroup[group]
+      : isNewTabKey(state.activeKeyByGroup[group])
+        ? (cleanList[0] ?? null)
+        : null
   const nextOpen = { ...state.openByGroup, [group]: false }
   const nextPreferred =
     nextOpen.right || nextOpen.bottom
       ? nextOpen
-      : { right: group === 'right' || state.orderByGroup.right.length > 0, bottom: group === 'bottom' }
+      : {
+          right: group === 'right' || stripEphemeralKeys(state.orderByGroup.right).length > 0,
+          bottom: group === 'bottom'
+        }
   return {
     ...state,
+    orderByGroup: { ...state.orderByGroup, [group]: cleanList },
+    activeKeyByGroup: { ...state.activeKeyByGroup, [group]: nextActive },
     openByGroup: nextOpen,
     maximizedGroup: state.maximizedGroup === group ? null : state.maximizedGroup,
-    launcherGroup: state.launcherGroup === group ? null : state.launcherGroup,
     lastFocusedGroup: nextOpen[oppositeDockGroup(group)] ? oppositeDockGroup(group) : group,
     preferredOpenGroups: nextPreferred
   }
@@ -421,11 +532,20 @@ export function setWorkbenchGroupMaximized(
  * resources, collapsing bottom cleanly (used by Restore defaults).
  */
 export function mergeAllTabsToRightGroup(state: WorkbenchDockState): WorkbenchDockState {
-  const mergedRight = dedupeKeys([...state.orderByGroup.right, ...state.orderByGroup.bottom])
+  const keepNewTab = isNewTabKey(state.activeKeyByGroup.right) || isNewTabKey(state.activeKeyByGroup.bottom)
+  const baseRight = stripEphemeralKeys([...state.orderByGroup.right, ...state.orderByGroup.bottom])
   const anyWasOpen = state.openByGroup.right || state.openByGroup.bottom
-  const nextActiveRight = state.activeKeyByGroup.right ?? state.activeKeyByGroup.bottom ?? mergedRight[0] ?? null
+  const mergedRight = keepNewTab && baseRight.length > 0 ? [...baseRight, getNewTabKey('right')] : baseRight
+  const nextActiveRight =
+    keepNewTab && baseRight.length > 0
+      ? getNewTabKey('right')
+      : state.activeKeyByGroup.right && baseRight.includes(state.activeKeyByGroup.right)
+        ? state.activeKeyByGroup.right
+        : state.activeKeyByGroup.bottom && baseRight.includes(state.activeKeyByGroup.bottom)
+          ? state.activeKeyByGroup.bottom
+          : (baseRight[0] ?? null)
   const nextOpen = {
-    right: anyWasOpen && (mergedRight.length > 0 || state.launcherGroup !== null),
+    right: anyWasOpen,
     bottom: false
   }
 
@@ -435,8 +555,7 @@ export function mergeAllTabsToRightGroup(state: WorkbenchDockState): WorkbenchDo
     activeKeyByGroup: { right: nextActiveRight, bottom: null },
     openByGroup: nextOpen,
     maximizedGroup: state.maximizedGroup ? 'right' : null,
-    launcherGroup: state.launcherGroup ? 'right' : null,
     lastFocusedGroup: 'right',
-    preferredOpenGroups: { right: nextOpen.right, bottom: false }
+    preferredOpenGroups: { right: nextOpen.right && baseRight.length > 0, bottom: false }
   }
 }

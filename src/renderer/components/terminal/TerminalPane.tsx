@@ -48,7 +48,7 @@ export function TerminalPane({
       show(lastTerminal.id, lastTerminal.title)
   }, [explicitTarget, active, terminal.tabs.selectedTerminalId, terminal.selectedCleanupId, lastTerminal, show])
   return (
-    <div className="flex size-full min-h-0 flex-col bg-background text-foreground">
+    <div data-terminal-surface="true" className="flex size-full min-h-0 flex-col bg-background text-foreground">
       {terminal.error && (
         <p role="alert" className="px-3 py-2 text-xs text-destructive">
           {terminal.error}

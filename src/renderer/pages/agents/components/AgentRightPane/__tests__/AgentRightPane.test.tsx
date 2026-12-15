@@ -645,9 +645,7 @@ function openWorkbenchToolSync(toolId: 'files' | 'changes' | 'browser' | 'termin
     const toggle = screen.getByTestId('agent-workbench-toggle')
     if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle)
     if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
-      const plusBtn = screen.getByTestId('agent-resources-plus')
-      fireEvent.keyDown(plusBtn, { key: 'Enter' })
-      fireEvent.click(screen.getByTestId('agent-resources-all-tools'))
+      fireEvent.click(screen.getByTestId('agent-resources-plus'))
     }
   }
   fireEvent.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))
@@ -667,7 +665,6 @@ async function openWorkbenchTool(
     if (toggle.getAttribute('aria-pressed') !== 'true') await user.click(toggle)
     if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
       await user.click(screen.getByTestId('agent-resources-plus'))
-      await user.click(screen.getByTestId('agent-resources-all-tools'))
     }
   }
   await user.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))

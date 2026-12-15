@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   Check,
   Maximize2,
   Minimize2,
@@ -8,11 +7,13 @@ import {
   PanelBottomClose,
   PanelRight,
   RotateCcw,
-  SlidersHorizontal
+  SlidersHorizontal,
+  TriangleAlert
 } from 'lucide-react'
-import { type ReactNode, use, useEffect, useRef, useState } from 'react'
+import { use, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import {
   Button,
@@ -26,12 +27,14 @@ import {
 } from '@cherrystudio/ui'
 import { RightSidebarCollapseIcon } from '@renderer/components/icons/SidebarToggleIcons'
 import NavbarIcon from '@renderer/components/NavbarIcon'
+import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
+import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 
 import { HeaderSlotContext } from './AgentResourceTabs'
 import { useAgentWorkbench } from './AgentWorkbenchContext'
 import { WORKBENCH_LAUNCHER_PANE_ID } from './agentWorkbenchModel'
-import type { WorkbenchDockGroup } from './agentWorkbenchTabLayout'
+import { isGroupShowingLauncher, type WorkbenchDockGroup } from './agentWorkbenchTabLayout'
 
 export function WorkbenchHeaderTrailing({
   group = 'right',
@@ -44,19 +47,22 @@ export function WorkbenchHeaderTrailing({
 }) {
   const { t } = useTranslation()
   const {
+    hasCleanupWarning,
     dockState,
     feasibility,
     moveTabToGroup,
+    activateTabInGroup,
     setCustomizeOpen,
     restoreDefaults,
     toggleGroupMaximized,
     closeGroupAndRestoreFocus
   } = useAgentWorkbench()
+  const terminal = useOptionalTerminalResources()
 
   const isOpen = dockState.openByGroup[group]
   const isMaximized = dockState.maximizedGroup === group
-  const onLauncher = dockState.launcherGroup === group
-  const canMoveActiveTab = Boolean(activeTabKey && !onLauncher)
+  const showingLauncher = isGroupShowingLauncher(dockState, group)
+  const canMoveActiveTab = Boolean(activeTabKey && !showingLauncher)
 
   const rightReason =
     !feasibility.right.feasible && feasibility.right.reason === 'too_narrow'
@@ -70,7 +76,11 @@ export function WorkbenchHeaderTrailing({
   const slot = use(HeaderSlotContext)
   const [menuOpen, setMenuOpen] = useState(false)
   const skipResourceCloseFocusRef = useRef(false)
-  const extraMenu = menuOpen && !onLauncher ? (slot?.getActiveMoreMenu() ?? null) : null
+  const extraMenu = menuOpen && !showingLauncher ? (slot?.getActiveMoreMenu() ?? null) : null
+  const cleanupWarning = Boolean(terminal?.cleanupWarning || hasCleanupWarning)
+  const cleanup = useSWR(menuOpen && cleanupWarning ? 'terminal-cleanup-list' : null, () =>
+    ipcApi.request('terminal.cleanup.list', {})
+  )
 
   const maximizeLabel = t(isMaximized ? 'common.minimize' : 'common.maximize')
   const MaximizeIcon = isMaximized ? Minimize2 : Maximize2
@@ -87,8 +97,15 @@ export function WorkbenchHeaderTrailing({
               aria-label={t('agent.workbench.more_actions')}
               data-testid={group === 'bottom' ? 'workbench-bottom-more-button' : 'workbench-more-button'}
               data-workbench-more-button={group}
-              className="size-6.5 shrink-0 text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]">
+              className="relative size-6.5 shrink-0 text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]">
               <MoreHorizontal className="size-3.5" />
+              {cleanupWarning && (
+                <span
+                  data-testid={group === 'bottom' ? 'workbench-bottom-more-warning' : 'workbench-more-warning'}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute end-0.5 top-0.5 size-1.5 rounded-full bg-warning"
+                />
+              )}
             </Button>
           </DropdownMenuTrigger>
         </Tooltip>
@@ -153,6 +170,36 @@ export function WorkbenchHeaderTrailing({
             <RotateCcw className="size-3.5" />
             {t('agent.workbench.restore_defaults')}
           </DropdownMenuItem>
+          {cleanupWarning && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs font-medium text-warning">
+                {t('terminal.cleanup.unconfirmed')}
+              </DropdownMenuLabel>
+              {cleanup.data?.map((record) => (
+                <DropdownMenuItem
+                  key={record.id}
+                  onSelect={() => {
+                    skipResourceCloseFocusRef.current = true
+                    terminal?.openCleanup(record, { openPanel: false })
+                    activateTabInGroup(group, `cleanup:${record.id}`)
+                  }}>
+                  <TriangleAlert className="size-3.5 shrink-0 text-warning" />
+                  <span className="truncate" title={record.cwd}>
+                    {record.cwd}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+              {cleanup.error && (
+                <p role="alert" className="px-2 py-1.5 text-xs text-warning">
+                  {t('terminal.cleanup.protected')}
+                </p>
+              )}
+            </>
+          )}
+          {terminal?.truncated && (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('terminal.history_limited')}</p>
+          )}
           {extraMenu && (
             <>
               <DropdownMenuSeparator />
@@ -192,53 +239,6 @@ export function WorkbenchHeaderTrailing({
         </Tooltip>
       </div>
     </>
-  )
-}
-
-export function AgentWorkbenchHeader({
-  group = 'right',
-  title,
-  activeTabKey,
-  canMaximize
-}: {
-  group?: WorkbenchDockGroup
-  title?: ReactNode
-  activeTabKey?: string | null
-  canMaximize?: boolean
-}) {
-  const { t } = useTranslation()
-  const { hasPreviousValidToolInGroup, returnFromLauncher } = useAgentWorkbench()
-  const hasPrevious = hasPreviousValidToolInGroup(group)
-
-  return (
-    <div
-      data-testid={group === 'bottom' ? 'agent-bottom-workbench-header' : 'agent-workbench-header'}
-      data-workbench-group-header={group}
-      className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border bg-card px-2 [-webkit-app-region:no-drag]">
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        {hasPrevious && (
-          <Tooltip content={t('common.back')} placement="bottom" delay={600} asChild>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t('common.back')}
-              data-testid={group === 'bottom' ? 'workbench-bottom-back-button' : 'workbench-back-button'}
-              className="size-6.5 shrink-0 text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
-              onClick={() => returnFromLauncher(group)}>
-              <ArrowLeft className="size-3.5" />
-            </Button>
-          </Tooltip>
-        )}
-        <div
-          data-testid="shell-tab-title"
-          className={cn('min-w-0 flex-1 truncate text-sm font-medium text-foreground', !hasPrevious && 'pl-1')}>
-          {title ?? t('agent.workbench.title')}
-        </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-0.5">
-        <WorkbenchHeaderTrailing group={group} activeTabKey={activeTabKey} canMaximize={canMaximize} />
-      </div>
-    </div>
   )
 }
 

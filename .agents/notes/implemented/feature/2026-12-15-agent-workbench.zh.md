@@ -16,10 +16,26 @@ Status: implemented
 
 | 控件 | 行为 |
 | --- | --- |
-| 启动台与返回按钮 | 通过加号菜单「全部工具」在当前窗格打开启动台并保留已打开的资源。不再保留常驻左上角网格按钮；仅当该组存在上一个有效标签页时，标题栏显示左箭头「返回」按钮（并支持按 `Escape` 返回）。 |
-| 资源标签和加号 | 保留[现有资源操作](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentResourceTabs.tsx)（新建终端、新建网页、清理等），并按窗格标签栏各自生效，加号菜单底部提供「全部工具」。已打开的 Trace、工具流和插件面板同样作为独立可移动标签参与停靠。 |
-| 统一更多菜单 | 标题栏保留单一 `•••` 更多按钮，合并工作台布局操作（「将此标签移至底部」/「将此标签移至右侧」、「自定义工具」、「恢复默认布局」）与当前激活资源的设置菜单；即使隐藏全部工具也保持可点击。 |
+| 临时「新标签页」（`+`） | 点击窗格标签栏 `+`（新建标签页）保留当前完整标签栏与已打开资源，并在末尾追加可关闭的临时「新标签页」以展示紧凑图标网格，不设单独页头、独立标题及返回/`Escape` 导航。从「新标签页」选择多实例工具（终端、浏览器）将在原地新建实例替换该临时页（例如已有 `Terminal 1` 与 `2` 时新建得到 `Terminal 3`）；单例工具（文件、变更、Trace、插件）直接复用并激活已有实例而不干扰另一窗格。直接点击原有标签或关闭临时页即可返回；无任何标签时直接渲染启动台而不显示标签条。 |
+| 终端右键菜单与资源标签 | 两侧窗格直接渲染 [AgentWorkbenchGroupPane](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchGroupPane.tsx) 标签栏（`+` 不再提供资源创建下拉菜单或重复渲染 [AgentResourceTabs](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentResourceTabs.tsx)）；终端标签右键菜单提供「新建终端」。已打开的 Trace、工具流和插件面板同样作为独立可移动标签参与停靠。 |
+| 统一更多菜单 | 标题栏保留单一 `•••` 更多按钮，合并工作台布局操作（「将此标签移至底部」/「将此标签移至右侧」、「自定义工具」、「恢复默认布局」）、有条件展示的未确认终端清理恢复与 `terminal.history_limited` 提示及当前激活资源的设置菜单；即使隐藏全部工具也保持可点击。 |
 | 窗格关闭与右侧开关 | 底部使用 `PanelBottomClose`、右侧使用关闭按钮，仅收起当前窗格并保留另一窗格中的资源；关闭最后一个可见窗格时焦点回到工作台按钮。当仅底部开启时，右上角工作台开关仍独立控制右侧面板展开与收起。 |
+
+### 字重排版与快捷键
+
+启动台工具标题采用常规 `400` 字重（`text-xs leading-4 font-normal`）替代过重的 `font-medium`，工作台普通标签保持 `400`、选中标签（含「新标签页」）最高为 `500` 中等字重（`data-[state=active]:font-medium`），通过 [AgentWorkbenchGroupPane](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchGroupPane.tsx) 与 [RightPaneTabs](../../../../src/renderer/components/RightPaneTabs.tsx) 的 `triggerClassName` 严格限定作用域，不影响其他页面。过长标签省略截断并在提示中展示完整名称与实际按键绑定。
+
+键盘快捷键通过接入共享[命令注册表](../../../../src/shared/utils/command/definitions.ts)与[快捷键设置](../../../../src/renderer/pages/settings/ShortcutSettings.tsx)（经由 [AgentWorkbenchShortcuts](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchShortcuts.tsx)）实现，按命令 ID 稳定绑定而非随网格排序变化：
+
+| 操作 | 默认按键绑定 | 作用域与行为 |
+| --- | --- | --- |
+| 开关右侧边栏（`topic.sidebar.toggle`） | `CommandOrControl+]` | 保持原有 `RightPanelKeyboardShortcut` 行为不变，独立控制右侧面板而不影响底部。 |
+| 新建终端（`agent.workbench.open_terminal`） | `CommandOrControl+J` | 在当前焦点窗格（`right` 或 `bottom`）直接创建新的终端实例（已有多个终端时同样新建），仅在 Agent 工作台上下文激活（`agent.workbench.active && !input.focused && !webview.focused`）。 |
+| 工作台新建标签页（`agent.workbench.new_tab`） | 空（默认未绑定） | 可在快捷键设置中自由绑定而不与 `topic.rename` 冲突（全平台含禁用默认项在内 `CommandOrControl+T` 仅归属 `topic.rename`）；`+` 工具提示动态同步自定义绑定。 |
+| 内置工具命令（`open_files`、`open_changes`、`open_browser`、`open_trace`） | 空（默认未绑定） | 支持在快捷键设置中按工具分别自定义直达组合键；插件槽位不自动分配快捷键。 |
+| 焦点位于启动台时的单键 | `F`、`C`、`B`、`T`、`R` | 仅在可见启动台持有焦点时生效（`F` 文件、`C` 变更、`B` 浏览器、`T` 终端、`R` 调用链）。点击 `+` 或触发 `agent.workbench.new_tab` 会聚焦启动台以支持紧接按 `T`；点击右上角工作台按钮仍按 AC4 规则保留按钮焦点。 |
+
+全局工作台快捷键与启动台单键均会自动跳过不可用/隐藏工具，且绝不拦截文本输入框、[TerminalPane](../../../../src/renderer/components/terminal/TerminalPane.tsx) 表面（`data-terminal-surface`）、`<webview>` 网页容器（`!webview.focused`）及 IME 输入法组合态。
 
 ### 水平悬浮工具栏
 
@@ -84,16 +100,22 @@ Status: implemented
 
 ## 验证
 
-合并 `origin/main`（`3edae6a4c2156`）后在 Node v26.15.0 下完成了全部受影响静态门禁与单元测试验证：`pnpm test:protocol`（1 个文件 / 4 项通过）、`pnpm test:plugin-sdk`（2 个文件 / 19 项通过）、`pnpm test:main src/main/ai/agents/__tests__/AgentLifecycleService.workspace.test.ts`（1 个文件 / 71 项通过、darwin 下 1 项跳过）、`pnpm test:renderer` 覆盖 56 个受影响文件（56 个文件 / 748 项通过）、`pnpm --filter @cherrystudio/protocol typecheck`、`pnpm --filter @cherrystudio/plugin-sdk typecheck`、`pnpm typecheck:web`、`pnpm typecheck:node`、`pnpm i18n:check`（145,926 条翻译）与 `pnpm lint`（11,212 个文件 0 错误 / 0 警告；15,946 个文件大小写冲突检查通过）。真实 Electron 验收脚本（`verify-electron-all.mjs`、`verify-electron-restart.mjs`）于合入 `origin/main`（`Changes`、#27943、#27932）前已全部通过，本次未在合并后重跑真机脚本；完整仓库门禁由 CI 独立执行。
+最终代码修改后在 Node v26.15.0 下通过了全部受影响验证：命令定义测试（`keybindings.test.ts` 与 `definitions.i18n.test.ts`：共 `2` 个文件 / `80` 项通过）、受影响渲染测试套件（共 `8` 个文件 / `186` 项通过，覆盖 `AgentWorkbench.test.tsx`、`AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`、`RightPaneTabs.test.tsx`、`ShortcutSettings.test.tsx`、`useCommandShortcuts.test.tsx`、`AgentWorkspaceOpenShortcut.test.tsx` 与 `agentWorkbenchTabLayout.test.ts`）、`pnpm --filter @cherrystudio/plugin-sdk typecheck`、`pnpm typecheck:web`、`pnpm typecheck:node`、`pnpm i18n:check`（`146,070` 条翻译）与 `pnpm lint`（`11,213` 个文件 `0` 错误 / `0` 警告；`15,944` 个文件大小写冲突检查通过）。修订前真机 Electron 脚本（`verify-electron-all.mjs`、`verify-electron-restart.mjs`）已覆盖单标签跨区拖拽、冷启动恢复、尺寸调节与连续性，修订后真机 Electron（`verify-new-tab-page.mjs`，CDP 端口 `9226`）验证了临时「新标签页」、字重排版与确认后的快捷键方案：
 
-- AC1 — `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx` 与 `AgentWorkbench.test.tsx`（合入后共 `748` 项渲染测试）：默认工具栏只保留会话详情与工作台入口且无分隔线；打开详情不改变停靠几何；启动台按本地化名称展示工具（含「变更」）并在浏览器禁用时隐藏浏览器项。
-- AC2 — 合入前 Electron（`verify-electron-all.mjs` `[AC2] PASSED`）与合入后 `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`：移除多余左上角网格按钮，加号菜单「全部工具」打开启动台并支持左箭头返回及 `Escape` 返回上一标签，清理告警徽章与最后窗格关闭后焦点回到工作台按钮均通过。
-- AC3 — 合入前 Electron 冷重启（`verify-electron-restart.mjs` `[AC3 RESTART] PASSED`）与合入后 `AgentWorkbench.test.tsx`（`RightPanel.test.tsx`）：键盘重排固定项、工具顺序及单标签停靠分布（底部 `changes`/`trace`、右侧 `files`）跨越重启与异步冷启动水合完整保留；恢复默认布局不关闭已有资源且不重放已关闭引导。
-- AC4 — 合入后 `AgentWorkbench.test.tsx`：新用户无焦点抢占地先后触发启动台页脚提示及首次手动右侧打开终端时的「将此终端标签移至底部」提示，关闭、移动标签或不再显示后跨会话不再弹出，被动悬停与聚焦提示始终保留。
-- AC5 — 合入前 Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）与合入后 `AgentWorkbench.test.tsx`、`AgentChatArtifactPane.test.tsx`、`ChatAppShell.test.tsx`、`AgentRightPane.test.tsx`：单标签（含 `changes` 与 `files` 并存及外部 `openDiffReview` 路由）可在右侧、底部与已有标签组间拖拽和菜单移动而不影响其余标签，源组仅在变空时收起，`Escape` 或无效放置无变化，极端缩窄保留输入框可用且经典右侧列表独立。
-- AC6 — 合入前 Electron（`verify-electron-all.mjs` `[AC6] PASSED`，259 帧 `roundtrip-continuity.mp4` 录屏及明暗对比截图）：右侧同时运行两个 PTY 终端（`Terminal 1` 与 `Terminal 2`）、未保存表单网页与脏编辑状态 `notes.md`，仅迁移 `Terminal 2` 再迁入并拖回未保存文件与 `Terminal 2`（底部变空自动收起），全程网页 `__loadId` 未重载、表单草稿完好、双终端持续执行、文件未保存内容仍在。
-- AC7 — 合入后 `usePluginRightPanelCapabilities`、`AgentWorkbench.test.tsx`、`pnpm test:protocol`（`4/4`）及 `pnpm test:plugin-sdk`（`19/19`）：声明 `launcher` 元数据的插件显示一轮「新」角标，未声明插件维持显式入口，停用当前插件干净清理标签而不自动切换工具。
-- AC8 — 合入前 Electron（`verify-electron-all.mjs` `[AC8+AC9] PASSED`）与合入后 `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`：切换至浏览器实例不同的会话不闪现旧页面，下次点击工作台进入启动台，显式文件与引用链接仍打开目标资源。
-- AC9 — 合入前 Electron（`verify-electron-all.mjs` `[AC8+AC9] PASSED`）与合入后 `AgentWorkbench.test.tsx`：内置与插件工具支持固定、拖拽排序及工具栏右键取消固定；`440x800` 缩窄时最左侧固定项按顺序收进溢出菜单并截断过长工作区名称以保按钮可达；拉宽自动恢复，移除最后一个固定项后分隔线消失。
-- AC10 — 合入前 Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）：34 px 悬浮胶囊在右侧展开时紧跟对话右缘，仅底部展开时锚定右上角；任一窗格最大化均隐藏工具栏，还原时恢复双区布局与记忆尺寸；受限视图无法最大化并在切换前先行还原。
-- AC11 — 合入前 Electron（`verify-electron-all.mjs` `[AC5+AC10+AC11] PASSED`）与合入后 `workbenchDockLayout.test.ts`、`BottomPaneHost.test.tsx`、`RightPaneHost.test.tsx`、`splitterA11y.test.ts`：拖拽预览框与落位边界一致，右宽与底高跨移动和最大化周期独立保存，双击仅重置当前轴，尊重已有自定义宽度，不可用目标禁用并给出原因且跳过引导。
+- AC1 — `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`、`AgentWorkbench.test.tsx` 与 `verify-new-tab-page.mjs`：默认工具栏只保留会话详情与工作台入口且无分隔线；打开详情不改变停靠几何；启动台展示本地化工具（文件、变更、浏览器、终端、Trace）并采用 `400` 常规字重（英文与窄屏简体中文实测 `12px`/`16px`），浏览器禁用时排除对应条目。
+- AC2 — `AgentWorkbench.test.tsx`、`AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx`、`RightPaneTabs.test.tsx`、`agentWorkbenchTabLayout.test.ts` 与 `verify-new-tab-page.mjs`：点击 `+` 在末尾追加可关闭的临时「新标签页」，无下拉菜单及返回/`Escape` 导航，原地新建 `Terminal`/`Browser` 实例，终端右键菜单保留「新建终端」，支持 `Cmd/Ctrl+J`（`CommandOrControl+J`），保留 `Cmd/Ctrl+]` 与 `topic.rename`（`keybindings.test.ts` 校验 `CommandOrControl+T` 全平台仅归属 `topic.rename`），焦点位于启动台时按工具 ID 触发 `F/C/B/T/R` 且在输入框/终端/网页/IME/禁用态下安全拦截。
+- AC3 — 修订前 Electron 冷重启（`verify-electron-restart.mjs`）与终版单测 `AgentWorkbench.test.tsx`（`ShortcutSettings.test.tsx`、`useCommandShortcuts.test.tsx`）：固定项键盘重排、自定义工具排序、可自定义工作台命令快捷键（`agent.workbench.new_tab` 及内置工具默认空绑定）与单标签停靠分布跨越重启与异步水合完整保留；恢复默认布局不关闭资源且不重放已关闭引导。
+- AC4 — `AgentWorkbench.test.tsx` 与 `verify-new-tab-page.mjs`：启动台页脚提示与首次手动右侧打开终端提示在无焦点抢占下各触发一次（右上角工作台开关保留 AC4 按钮焦点，而 `+`/`agent.workbench.new_tab` 聚焦启动台），关闭/移动/不再显示后持久抑制，被动标签提示始终可用。
+- AC5 — 修订前 Electron（`verify-electron-all.mjs`）与 `AgentWorkbench.test.tsx`、`AgentChatArtifactPane.test.tsx`、`AgentRightPane.test.tsx`、`verify-new-tab-page.mjs`：单标签（`Terminal`、`Browser`、`Files`、`Changes`）可在右侧、底部与已有标签组间跨区移动而不影响同组兄弟标签或另一窗格，源组仅变空收起，`Escape` 或无效放置不变，窄宽下输入框与经典右侧列表仍可用。
+- AC6 — 修订前 Electron（`verify-electron-all.mjs`，含 259 帧 `roundtrip-continuity.mp4` 录屏）与修订后 `verify-new-tab-page.mjs`：多个实时 PTY 终端、`<webview>` 表单草稿与未保存 `FileEditor` 缓冲在单标签跨区往返与空底部自动收起期间完整保留连续运行。
+- AC7 — `AgentWorkbench.test.tsx`、`usePluginRightPanelCapabilities` 及此前 `pnpm test:protocol` / `pnpm test:plugin-sdk`：声明 `launcher` 元数据的插件显示一轮「新」角标且不自动占用全局快捷键，未声明插件保持显式入口，停用当前插件干净清理标签而不自动切换工具。
+- AC8 — `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx` 与 `AgentWorkbench.test.tsx`：切换至浏览器实例不同的会话不闪现旧页面，下次点击工作台进入启动台，显式文件与引用链接仍打开目标资源。
+- AC9 — `AgentWorkbench.test.tsx` 与 `verify-new-tab-page.mjs`：内置与插件工具支持固定、拖拽排序与右键取消固定，`440x800` 收窄时最左侧固定项按序收进溢出菜单并保障工作区选择与控制按钮可达，拉宽恢复，零固定时隐藏分隔线。
+- AC10 — 修订前 Electron（`verify-electron-all.mjs`）与 `AgentWorkbench.test.tsx`：34px（`h-8.5`、`p-[3px]`、`size-6.5`）悬浮胶囊在右侧展开时紧跟对话右缘、仅底部展开时锚定右上角，任一窗格最大化时隐藏并在还原后恢复分栏布局与记忆尺寸。
+- AC11 — 修订前 Electron（`verify-electron-all.mjs`）与 `agentWorkbenchTabLayout.test.ts`、`AgentWorkbench.test.tsx`：拖拽预览框与目标位置一致，右宽与底高跨移动和最大化周期独立保存，不可用目标禁用并说明原因，普通标签 `400` / 激活标签 `500` 字重。
+
+### 已知限制
+
+- 若用户在 [快捷键设置](../../../../src/renderer/pages/settings/ShortcutSettings.tsx) 中同时启用 `topic.rename` 并为 `agent.workbench.new_tab` 手动绑定同一快捷键，需要用户清除或改绑其中一个命令；默认配置下 `agent.workbench.new_tab` 为空且禁用，`CommandOrControl+T` 仅归属 `topic.rename`。
+- 单个 Agent 会话在 [TerminalService](../../../../src/main/services/terminal/TerminalService.ts) 中存在最多同时打开 4 个 PTY 终端实例的硬上限；达到上限后继续触发 `Cmd/Ctrl+J` 将无法新建第 5 个终端，直到关闭已有终端。
+- 按需 Playwright E2E（[agent-panel-intent.ts](../../../../tests/e2e/ondemand/specs/agent-panel-intent.ts)）已从 `workbench-grid-button` 更新为 `agent-resources-plus` 并通过类型检查，但未在本地针对完整构建运行按需 E2E 套件。
