@@ -39,9 +39,15 @@ function bundle() {
   const root = mkdtempSync(path.join(tmpdir(), 'release-bundle-'))
   roots.push(root)
   const directory = path.join(root, 'out')
-  for (const name of ['main', 'preload', 'renderer', 'utility-process']) {
+  for (const name of ['main', 'preload', 'renderer', 'utility-process', 'sandbox-plugin']) {
     mkdirSync(path.join(directory, name), { recursive: true })
-    writeFileSync(path.join(directory, name, 'entry.js'), `module.exports = '${name}'`)
+    if (name === 'sandbox-plugin') {
+      writeFileSync(path.join(directory, name, 'extHostSupervisor.mjs'), "export * from './protocol-chunk.mjs'\n")
+      writeFileSync(path.join(directory, name, 'pluginWorkerBootstrap.mjs'), "export * from './protocol-chunk.mjs'\n")
+      writeFileSync(path.join(directory, name, 'protocol-chunk.mjs'), 'export const ok = true\n')
+    } else {
+      writeFileSync(path.join(directory, name, 'entry.js'), `module.exports = '${name}'`)
+    }
   }
   const options = {
     directory,
@@ -102,6 +108,7 @@ function createBundleRepoFixture(version = '2.2.6') {
   writeFixtureFile(root, 'electron.vite.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'electron.vite.entries.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'electron.vite.pi.config.ts', 'export default {}\n')
+  writeFixtureFile(root, 'electron.vite.sandboxPlugin.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'vite.ui-icons.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'tsconfig.json', '{}\n')
   writeFixtureFile(root, 'tsconfig.node.json', '{}\n')
@@ -261,7 +268,7 @@ describe('remote avatar bundle inputs', () => {
 })
 
 describe('unit cache key isolation', () => {
-  it('keeps all 7 unit keys invariant on version bumps, releaseNotes edits, SENTRY_AUTH_TOKEN, tests, and docs', () => {
+  it('keeps all unit keys invariant on version bumps, releaseNotes edits, SENTRY_AUTH_TOKEN, tests, and docs', () => {
     const root = createBundleRepoFixture('2.2.6')
     const baseEnv = {
       MAIN_VITE_CHERRYAI_CLIENT_SECRET: 'main-sec',
@@ -272,7 +279,7 @@ describe('unit cache key isolation', () => {
       SENTRY_PROJECT: 'desktop'
     }
     const baseKeys = computeAllUnitCacheKeys({ rootDir: root, env: baseEnv })
-    expect(Object.keys(baseKeys)).toHaveLength(7)
+    expect(Object.keys(baseKeys)).toHaveLength(BUNDLE_UNITS.length)
 
     writeFixtureFile(
       root,
@@ -539,7 +546,14 @@ if (cmd === 'cache-restore') {
 
     const seededStore: Record<string, Record<string, string>> = {}
     for (const unit of BUNDLE_UNITS) {
-      seededStore[`${unit.name}:${keys[unit.name]}`] = { [`${unit.name}.js`]: `cached-${unit.name}` }
+      seededStore[`${unit.name}:${keys[unit.name]}`] =
+        unit.name === 'sandbox-plugin'
+          ? {
+              'extHostSupervisor.mjs': 'cached-supervisor',
+              'pluginWorkerBootstrap.mjs': 'cached-worker',
+              'protocol-chunk.mjs': 'cached-shared-chunk'
+            }
+          : { [`${unit.name}.js`]: `cached-${unit.name}` }
     }
     writeFileSync(storePath, JSON.stringify(seededStore))
 
@@ -588,6 +602,9 @@ if (cmd === 'cache-restore') {
     expect(readFileSync(path.join(root, 'out/renderer/renderer-main.js'), 'utf8')).toBe('cached-renderer-main')
     expect(readFileSync(path.join(root, 'out/renderer/renderer-aux.js'), 'utf8')).toBe('cached-renderer-aux')
     expect(readFileSync(path.join(root, 'out/ui-icons/ui-icons.js'), 'utf8')).toBe('cached-ui-icons')
+    expect(readFileSync(path.join(root, 'out/sandbox-plugin/extHostSupervisor.mjs'), 'utf8')).toBe('cached-supervisor')
+    expect(readFileSync(path.join(root, 'out/sandbox-plugin/pluginWorkerBootstrap.mjs'), 'utf8')).toBe('cached-worker')
+    expect(readFileSync(path.join(root, 'out/sandbox-plugin/protocol-chunk.mjs'), 'utf8')).toBe('cached-shared-chunk')
     expect(readFileSync(path.join(root, 'out/renderer/release-metadata.js'), 'utf8')).toContain('"2.2.7"')
     execFileSync(process.execPath, [jsBundleScript, 'verify'], { cwd: root, env, stdio: 'pipe' })
   })
@@ -623,6 +640,9 @@ if (args.includes('build:agent-runtimes')) {
 } else if (args.includes('build:pi-acp')) {
   unit = 'pi-acp'
   outDir = path.join(process.cwd(), 'out/pi-acp')
+} else if (args.includes('build:sandbox-plugin')) {
+  unit = 'sandbox-plugin'
+  outDir = path.join(process.cwd(), 'out/sandbox-plugin')
 } else if (process.env.CHERRY_BUILD_TARGETS === 'renderer') {
   unit = 'renderer-' + process.env.CHERRY_RENDERER_GROUP
   outDir = process.env.CHERRY_BUILD_OUT_DIR
@@ -633,7 +653,13 @@ if (args.includes('build:agent-runtimes')) {
 fs.appendFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify({ args, unit }) + '\\n')
 if (outDir) {
   fs.mkdirSync(outDir, { recursive: true })
-  fs.writeFileSync(path.join(outDir, unit + '.js'), 'built-' + unit)
+  if (unit === 'sandbox-plugin') {
+    fs.writeFileSync(path.join(outDir, 'extHostSupervisor.mjs'), 'built-supervisor')
+    fs.writeFileSync(path.join(outDir, 'pluginWorkerBootstrap.mjs'), 'built-worker')
+    fs.writeFileSync(path.join(outDir, 'protocol-chunk.mjs'), 'built-shared-chunk')
+  } else {
+    fs.writeFileSync(path.join(outDir, unit + '.js'), 'built-' + unit)
+  }
 }
 `
       )
@@ -650,7 +676,14 @@ if (outDir) {
       const seededStore: Record<string, Record<string, string>> = {}
       for (const unit of BUNDLE_UNITS) {
         if (unit.name === 'main' || unit.name === 'preload') continue
-        seededStore[`${unit.name}:${keys[unit.name]}`] = { [`${unit.name}.js`]: `cached-${unit.name}` }
+        seededStore[`${unit.name}:${keys[unit.name]}`] =
+          unit.name === 'sandbox-plugin'
+            ? {
+                'extHostSupervisor.mjs': 'cached-supervisor',
+                'pluginWorkerBootstrap.mjs': 'cached-worker',
+                'protocol-chunk.mjs': 'cached-shared-chunk'
+              }
+            : { [`${unit.name}.js`]: `cached-${unit.name}` }
       }
       writeFileSync(storePath, JSON.stringify(seededStore))
 
@@ -702,6 +735,9 @@ if (outDir) {
         .filter((unit) => unit !== 'agent-runtimes')
         .sort()
       expect(forcedUnits).toEqual(BUNDLE_UNITS.map((unit) => unit.name).sort())
+      expect(readFileSync(path.join(root, 'out/sandbox-plugin/extHostSupervisor.mjs'), 'utf8')).toBe('built-supervisor')
+      expect(readFileSync(path.join(root, 'out/sandbox-plugin/pluginWorkerBootstrap.mjs'), 'utf8')).toBe('built-worker')
+      expect(readFileSync(path.join(root, 'out/sandbox-plugin/protocol-chunk.mjs'), 'utf8')).toBe('built-shared-chunk')
     }
   )
 })

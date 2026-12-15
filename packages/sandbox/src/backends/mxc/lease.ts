@@ -62,7 +62,10 @@ export function createLease(
         proxy = await createProxy(
           spec.network.targets,
           () => fail(new SandboxError('START_FAILED', 'Sandbox proxy failed')),
-          { upstreamProxyUrl: spec.network.upstreamProxyUrl }
+          {
+            upstreamProxyUrl: spec.network.upstreamProxyUrl,
+            ...(spec.network.upstreamProxyCa !== undefined ? { upstreamProxyCa: spec.network.upstreamProxyCa } : {})
+          }
         )
         policy.request.network = {
           ...policy.request.network,

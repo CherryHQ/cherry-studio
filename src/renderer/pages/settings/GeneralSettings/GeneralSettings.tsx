@@ -59,6 +59,7 @@ import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
 import { ContextManagementSettings } from './ContextManagementSettings'
+import { PluginCustomCaSettings } from './PluginCustomCaSettings'
 
 function getRetryFallbackModelsTriggerLabel(
   rawFallbackModelIds: readonly UniqueModelId[],
@@ -562,6 +563,7 @@ const GeneralSettings: FC = () => {
             onCheckedChange={(checked) => void setAllowPrivateNetworkFetch(checked)}
           />
         </SettingRow>
+        <PluginCustomCaSettings />
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>

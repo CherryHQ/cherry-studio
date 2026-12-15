@@ -96,6 +96,9 @@ export function buildPathRegistry() {
     'app.pi_acp.file': app.isPackaged
       ? path.join(appExtraResources, 'pi-acp', 'index.mjs')
       : path.join(app.getAppPath(), 'out', 'pi-acp', 'index.mjs'),
+    'app.sandbox_plugin.dir': app.isPackaged
+      ? path.join(appExtraResources, 'sandbox-plugin')
+      : path.join(app.getAppPath(), 'out', 'sandbox-plugin'),
     'app.extra_resources': appExtraResources, // electron-builder extraResources output root
     'app.temp': appTemp, // Cherry-specific temp under sys.temp
     'app.userdata': appUserData, // Electron per-app data dir (Cherry-owned)
@@ -302,11 +305,13 @@ export function buildPathRegistry() {
       'product-manifest.json'
     ),
 
-    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
+    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, host runtime state, and install staging
     'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
     'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    // Sibling to `Plugins/` so per-plugin data purge can never collide with host-owned TLS/runtime files.
+    'feature.plugins.runtime': path.join(appUserDataData, 'PluginsRuntime'),
     'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
     // Files / Notes / Knowledgebase
@@ -569,6 +574,7 @@ const NO_ENSURE = [
   'app.root.resources.binaries',
   'feature.selection.native_panel_file',
   'app.utility_process',
+  'app.sandbox_plugin.dir',
   'app.session.webview',
   'feature.backup.restore.session',
   'app.database.migrations',

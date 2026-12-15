@@ -265,6 +265,65 @@ describe('parsePluginPackage', () => {
     )
   })
 
+  it('discovers valid Cherry server entry declarations and rejects escaping or non-JS server entries', async () => {
+    const validRoot = makeTempDir('plugin-parser-server-valid-')
+    writeFile(validRoot, 'com.cherryai.studio/server/index.mjs', 'export default { id: "srv-demo" }\n')
+    writeFile(
+      validRoot,
+      'plugin.json',
+      JSON.stringify({
+        name: 'srv-demo',
+        version: '1.2.3',
+        extensions: {
+          'com.cherryai.studio': {
+            entry: { server: './com.cherryai.studio/server/index.mjs' },
+            isolation: 'dedicated',
+            permissions: ['plugin.log', 'cap.cache.*', 'cap.network.fetch', 'cap.unknown'],
+            network: { hosts: ['API.Example.com', '127.0.0.1', '*.wildcard.com'] }
+          }
+        }
+      })
+    )
+
+    const validParsed = await parsePluginPackage(validRoot)
+    expect(validParsed.serverRuntime).toEqual({
+      entryPath: 'com.cherryai.studio/server/index.mjs',
+      absoluteEntryPath: path.join(fs.realpathSync(validRoot), 'com.cherryai.studio/server/index.mjs'),
+      isolation: 'dedicated',
+      permissions: ['cap.cache.clear', 'cap.cache.delete', 'cap.cache.get', 'cap.cache.set', 'cap.network.fetch'],
+      networkHosts: ['api.example.com']
+    })
+    expect(validParsed.diagnostics.map((d) => d.code)).toEqual(
+      expect.arrayContaining(['INVALID_PERMISSION', 'INVALID_NETWORK_HOST'])
+    )
+
+    const badRoot = makeTempDir('plugin-parser-server-bad-')
+    const outsideEntry = makeTempDir('plugin-parser-server-outside-')
+    writeFile(outsideEntry, 'evil.mjs', 'export default {}\n')
+    fs.symlinkSync(path.join(outsideEntry, 'evil.mjs'), path.join(badRoot, 'escape.mjs'))
+    writeFile(
+      badRoot,
+      'plugin.json',
+      JSON.stringify({
+        name: 'srv-bad',
+        extensions: {
+          'com.cherryai.studio': {
+            entry: { server: './escape.mjs' }
+          }
+        }
+      })
+    )
+
+    const badParsed = await parsePluginPackage(badRoot)
+    expect(badParsed.serverRuntime).toBeUndefined()
+    expect(badParsed.diagnostics).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        code: 'SERVER_ENTRY_INVALID'
+      })
+    )
+  })
+
   it('parses .dxt / .mcpb manifest.json with platform overrides, placeholder stripping, and metadata projection', async () => {
     const root = makeTempDir('plugin-parser-dxt-')
     writeFile(root, 'server/index.js', 'console.log("dxt")')

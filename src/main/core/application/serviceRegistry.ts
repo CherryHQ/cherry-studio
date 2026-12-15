@@ -86,7 +86,7 @@ import { OfficialAnnouncementService } from '@main/services/OfficialAnnouncement
 import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
-import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { PluginHostService, PluginRegistryService } from '@main/services/plugins'
 import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
 import { ProviderRegistryUpdaterService } from '@main/services/ProviderRegistryUpdaterService'
@@ -218,6 +218,7 @@ export const services = {
   PowerShellRuntimeService,
   OpenClawService,
   PdfTranslationService,
+  PluginHostService,
   PluginRegistryService,
   PluginManagerService,
   ClaudeCodeBinaryService,

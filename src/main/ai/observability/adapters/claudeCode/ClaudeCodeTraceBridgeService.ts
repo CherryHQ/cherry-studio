@@ -51,6 +51,20 @@ export class ClaudeCodeTraceBridgeService extends BaseService implements Activat
     return this.isActivated
   }
 
+  getListeningPort(): number | null {
+    const address = this.server?.address()
+    if (address && typeof address === 'object' && typeof address.port === 'number') {
+      return address.port
+    }
+    if (!this.endpoint) return null
+    try {
+      const port = Number(new URL(this.endpoint).port)
+      return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null
+    } catch {
+      return null
+    }
+  }
+
   async prepareTrace(context: ClaudeCodeTraceContext): Promise<Record<string, string> | undefined> {
     const normalizedContext = this.registerTraceContext(context)
     if (!normalizedContext) return undefined

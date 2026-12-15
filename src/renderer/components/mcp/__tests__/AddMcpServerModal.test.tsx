@@ -354,4 +354,48 @@ describe('AddMcpServerModal', () => {
     expect(mocks.toastError).toHaveBeenCalledWith('settings.mcp.addServer.importFrom.dxtProcessFailed')
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('rejects archive previews declaring serverGrants, cancels the preview, and never calls confirm', async () => {
+    const onSuccess = vi.fn()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.install.preview_archive') {
+        return {
+          previewId: 'prev-server-grants',
+          pluginId: 'server-plugin',
+          name: 'server-plugin',
+          version: '1.0.0',
+          isUpgrade: false,
+          display: { displayName: 'Server Plugin' },
+          skills: [],
+          mcpServers: [],
+          serverGrants: {
+            requestedPermissions: ['cap.network.fetch'],
+            requestedNetworkHosts: ['api.example.com'],
+            addedPermissions: ['cap.network.fetch'],
+            addedNetworkHosts: ['api.example.com']
+          }
+        }
+      }
+      return undefined
+    })
+
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="dxt" />)
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'server-plugin.dxt', { type: 'application/octet-stream' })
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new Uint8Array([80, 75, 3, 4]).buffer
+    })
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
+
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-server-grants' })
+    )
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+    expect(mocks.toastError).toHaveBeenCalledWith('settings.mcp.addServer.importFrom.pluginGrantsNotSupported')
+    expect(onClose).not.toHaveBeenCalled()
+  })
 })

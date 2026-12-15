@@ -12,7 +12,15 @@ const {
 } = require('./js-bundle-cache')
 const { writeReleaseMetadata } = require('./release-metadata')
 
-const KNOWN_UNIT_DIRS = new Set(['main', 'preload', 'renderer', 'ui-icons', 'utility-process', 'pi-acp'])
+const KNOWN_UNIT_DIRS = new Set([
+  'main',
+  'preload',
+  'renderer',
+  'ui-icons',
+  'utility-process',
+  'pi-acp',
+  'sandbox-plugin'
+])
 
 function parseBundleManifest(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -53,8 +61,13 @@ function inventory(directory) {
     }
   }
   walk('')
-  for (const part of ['main', 'preload', 'renderer', 'utility-process']) {
+  for (const part of ['main', 'preload', 'renderer', 'utility-process', 'sandbox-plugin']) {
     if (!entries.some(([name]) => name.startsWith(`${part}/`))) throw new Error(`Missing bundle output: ${part}`)
+  }
+  for (const entryFile of ['sandbox-plugin/extHostSupervisor.mjs', 'sandbox-plugin/pluginWorkerBootstrap.mjs']) {
+    if (!entries.some(([name]) => name === entryFile)) {
+      throw new Error(`Missing sandbox-plugin entry: ${entryFile}`)
+    }
   }
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)))
 }
@@ -117,6 +130,12 @@ function hasUsableUnitOutput(unit) {
   if (!fs.existsSync(workDir)) return false
   const stat = fs.lstatSync(workDir)
   if (!stat.isDirectory()) return false
+  if (unit.name === 'sandbox-plugin') {
+    return (
+      fs.existsSync(path.join(workDir, 'extHostSupervisor.mjs')) &&
+      fs.existsSync(path.join(workDir, 'pluginWorkerBootstrap.mjs'))
+    )
+  }
   return fs.readdirSync(workDir).length > 0
 }
 
@@ -323,6 +342,12 @@ function getUnitBuildCommand(unit) {
       return {
         command: 'pnpm',
         args: ['run', 'build:pi-acp'],
+        env: customEnv
+      }
+    case 'sandbox-plugin':
+      return {
+        command: 'pnpm',
+        args: ['run', 'build:sandbox-plugin'],
         env: customEnv
       }
     default:

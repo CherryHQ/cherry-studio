@@ -3,12 +3,16 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { sql } from 'drizzle-orm'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { SandboxManager } from '@cherrystudio/sandbox'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -18,7 +22,13 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
+import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { PluginHostService } from '@main/services/plugins/runtime/PluginHostService'
+import { mintVerifiedCaller } from '@main/services/plugins/runtime/types'
+import { ensureSandboxPluginBundle } from '@main/services/plugins/sandboxEntries/__tests__/ensureSandboxPluginBundle'
+import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
+import { SandboxService } from '@main/services/SandboxService'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -758,6 +768,652 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('preserves populated PluginsRuntime shared state when clearing data or uninstalling plugins named storage or packages (inv_bc8df4dcae9acb20#f1)', async () => {
+    const runtimeDir = path.join(tempRoot, 'PluginsRuntime')
+    writeFile(runtimeDir, 'custom-ca-bundle.pem', '---KEEP-CA---')
+    writeFile(runtimeDir, 'state.bin', 'important-shared-runtime-data')
+
+    const baseGetPath = vi.mocked(application.getPath).getMockImplementation()!
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      if (key === 'feature.plugins.runtime') {
+        return filename ? path.join(runtimeDir, filename) : runtimeDir
+      }
+      return baseGetPath(key as any, filename)
+    })
+
+    for (const id of ['storage', 'packages']) {
+      const srcDir = path.join(tempRoot, `src-${id}`)
+      writeFile(srcDir, 'plugin.json', JSON.stringify({ name: id, version: '1.0.0' }))
+      writeFile(srcDir, 'skills/hello/SKILL.md', `---\nname: ${id}-skill\ndescription: demo\n---\n# ${id}\n`)
+
+      const preview = await manager.previewInstall({ kind: 'local_dir', target: srcDir }, 'win-1')
+      await manager.confirmInstall(preview.previewId, 'win-1')
+
+      writeFile(path.join(tempRoot, 'plugin-data', id), 'private.txt', 'delete-me')
+      await manager.clearData(id)
+      expect(fs.existsSync(path.join(tempRoot, 'plugin-data', id, 'private.txt'))).toBe(false)
+      expect(fs.readFileSync(path.join(runtimeDir, 'custom-ca-bundle.pem'), 'utf8')).toBe('---KEEP-CA---')
+      expect(fs.readFileSync(path.join(runtimeDir, 'state.bin'), 'utf8')).toBe('important-shared-runtime-data')
+
+      await manager.uninstall(id)
+      expect(fs.readFileSync(path.join(runtimeDir, 'custom-ca-bundle.pem'), 'utf8')).toBe('---KEEP-CA---')
+      expect(fs.readFileSync(path.join(runtimeDir, 'state.bin'), 'utf8')).toBe('important-shared-runtime-data')
+    }
+  })
+
+  it.skipIf(!new SandboxManager().getHostSupport().supported)(
+    'discovers installed server plugins on install and restart, routes production RPC, and reconciles disable/upgrade/uninstall (inv_c2dce91da60904ae#f1)',
+    async () => {
+      ensureSandboxPluginBundle()
+      await manager._doStop()
+      await registry._doStop()
+      BaseService.resetInstances()
+
+      const pkgV1 = path.join(tempRoot, 'server-plugin-v1')
+      writeFile(
+        pkgV1,
+        'plugin.json',
+        JSON.stringify({
+          name: 'prod-server-demo',
+          version: '1.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Prod Server Demo',
+              entry: { server: './com.cherryai.studio/server/index.mjs' }
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgV1,
+        'com.cherryai.studio/server/index.mjs',
+        `
+import { defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const contract = {
+  info: oc.input(anySchema),
+  putKv: oc.input(anySchema),
+  getKv: oc.input(anySchema)
+}
+export default defineServerPlugin({
+  id: 'prod-server-demo',
+  setup(ctx) {
+    const osContract = implement(contract).$context()
+    ctx.registerRpcRouter(osContract.router({
+      info: osContract.info.handler(async ({ context }) => ({
+        version: ctx.version,
+        gen: context.generation
+      })),
+      putKv: osContract.putKv.handler(async ({ input }) => {
+        await ctx.storage.kv.set(input.key, input.value)
+        return { ok: true }
+      }),
+      getKv: osContract.getKv.handler(async ({ input }) => {
+        return (await ctx.storage.kv.get(input.key)) ?? null
+      })
+    }))
+  }
+})
+`
+      )
+
+      const container = application.getContainer()
+      const bundleDir = fs.realpathSync(path.resolve('out/sandbox-plugin'))
+      const realTempRoot = fs.realpathSync(tempRoot)
+      const sandboxTemp = path.join(realTempRoot, 'sandbox-tmp')
+      const runtimeDir = path.join(realTempRoot, 'PluginsRuntime')
+      const packagesRoot = path.join(realTempRoot, 'PluginsPackages')
+      fs.mkdirSync(sandboxTemp, { recursive: true })
+      fs.mkdirSync(runtimeDir, { recursive: true })
+      fs.mkdirSync(packagesRoot, { recursive: true })
+
+      let activeSandbox!: SandboxService
+      let activeHost!: PluginHostService
+      let activeRegistry!: PluginRegistryService
+      let activeManager!: PluginManagerService
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'app.exe_file'
+            ? fs.realpathSync(process.execPath)
+            : key === 'app.sandbox_plugin.dir'
+              ? bundleDir
+              : key === 'feature.sandbox.temp'
+                ? sandboxTemp
+                : key === 'feature.plugins.packages'
+                  ? packagesRoot
+                  : key === 'feature.plugins.runtime'
+                    ? runtimeDir
+                    : key === 'feature.plugins.staging'
+                      ? path.join(realTempRoot, 'staging')
+                      : key === 'feature.plugins.data'
+                        ? path.join(realTempRoot, 'plugin-data')
+                        : key === 'feature.plugins.cache'
+                          ? path.join(realTempRoot, 'plugin-cache')
+                          : key === 'feature.plugins.user_assets'
+                            ? path.join(realTempRoot, 'user-assets')
+                            : path.join(realTempRoot, key)
+        return filename ? path.join(base, filename) : base
+      })
+
+      vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'SandboxService') return activeSandbox
+        if (name === 'PluginHostService') return activeHost
+        if (name === 'PluginRegistryService') return activeRegistry
+        if (name === 'PluginManagerService') return activeManager
+        if (name === 'McpRuntimeService') {
+          return {
+            stopServer: stopServerSpy,
+            removeServer: removeServerSpy,
+            cleanupRemovedServer: cleanupRemovedServerSpy
+          } as any
+        }
+        if (name === 'McpCatalogService') return { clearSharedToolsCache: clearToolsCacheSpy } as any
+        if (name === 'IpcApiService') return { broadcast: broadcastSpy } as any
+        if (name === 'CacheService') {
+          return {
+            getPersist: (k: string) => (k === 'plugin.persist_cache' ? persistStore : undefined),
+            setPersist: (k: string, val: typeof persistStore) => {
+              if (k === 'plugin.persist_cache') persistStore = val
+            }
+          } as any
+        }
+        if (name === 'PreferenceService') {
+          return {
+            get: (k: string) => (k === 'feature.plugins.disabled_ids' ? [] : undefined),
+            set: vi.fn()
+          } as any
+        }
+        return container.get(name)
+      })
+
+      const bootStack = async () => {
+        activeSandbox = new SandboxService()
+        activeHost = new PluginHostService({
+          sandboxService: activeSandbox,
+          proxyService: {
+            appliedProxyKey: 'direct||',
+            createScopedDispatcher: (opts) =>
+              createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+            resolveActiveUpstreamProxyUrl: async () => undefined
+          },
+          pluginsRoot: packagesRoot,
+          sandboxPluginDir: bundleDir,
+          storageDir: runtimeDir
+        })
+        activeRegistry = new PluginRegistryService({ hostService: activeHost })
+        activeManager = new PluginManagerService()
+        await activeSandbox._doInit()
+        await activeHost._doInit()
+        await activeRegistry._doInit()
+        await activeManager._doInit()
+      }
+
+      const stopStack = async () => {
+        await activeManager._doStop()
+        await activeRegistry._doStop()
+        await activeHost._doStop()
+        await activeSandbox._doStop()
+        BaseService.resetInstances()
+      }
+
+      try {
+        await bootStack()
+
+        // 1. Install v1 through production PluginManagerService entrypoints -> registered dormant with 0 workers
+        const preview1 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgV1 }, 'win-1')
+        const installed1 = await activeManager.confirmInstall(preview1.previewId, 'win-1', {
+          approvedPermissions: preview1.serverGrants?.requestedPermissions ?? [],
+          approvedNetworkHosts: preview1.serverGrants?.requestedNetworkHosts ?? []
+        })
+        expect(installed1.runtimeState).toBe('dormant')
+        expect(activeHost.getSandboxStatus().bucket1Running).toBe(false)
+        expect((await activeManager.listCatalog()).filter((i) => i.id === 'prod-server-demo')).toHaveLength(1)
+
+        // 2. Simulate full app restart -> onReady() discovers installed server plugin as dormant, and first IPC RPC spawns it
+        await stopStack()
+        await bootStack()
+
+        expect(activeRegistry.getPlugin('prod-server-demo')).toMatchObject({
+          id: 'prod-server-demo',
+          version: '1.0.0',
+          builtin: false,
+          installState: 'installed-enabled',
+          runtimeState: 'dormant'
+        })
+        expect(activeHost.getSandboxStatus().bucket1Running).toBe(false)
+
+        const rpcContext = {
+          senderId: 'win-1',
+          signal: new AbortController().signal
+        } as any
+        const firstRpc = await pluginHandlers['plugin.rpc.call'](
+          { pluginId: 'prod-server-demo', path: ['info'], input: {} },
+          rpcContext
+        )
+        expect(firstRpc).toEqual({
+          ok: true,
+          data: { version: '1.0.0', gen: 1 }
+        })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'prod-server-demo', path: ['putKv'], input: { key: 'persisted', value: 'yes' } },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { ok: true } })
+
+        // 3. Disable stops worker and blocks RPC; re-enable returns dormant without eager launch until next RPC
+        const disabledSummary = await activeManager.setEnabled('prod-server-demo', false)
+        expect(disabledSummary).toMatchObject({ installState: 'installed-disabled', runtimeState: 'disposed' })
+        const deniedWhileDisabled = await pluginHandlers['plugin.rpc.call'](
+          { pluginId: 'prod-server-demo', path: ['info'], input: {} },
+          rpcContext
+        )
+        expect(deniedWhileDisabled.ok).toBe(false)
+
+        const reenabledSummary = await activeManager.setEnabled('prod-server-demo', true)
+        expect(reenabledSummary).toMatchObject({ installState: 'installed-enabled', runtimeState: 'dormant' })
+        expect(activeHost.getSandboxStatus().bucket1WorkerCount).toBe(0)
+
+        // 4. Upgrade to v2 via previewInstall/confirmInstall updates registry & worker
+        const pkgV2 = path.join(tempRoot, 'server-plugin-v2')
+        fs.cpSync(pkgV1, pkgV2, { recursive: true })
+        writeFile(
+          pkgV2,
+          'plugin.json',
+          JSON.stringify({
+            name: 'prod-server-demo',
+            version: '2.0.0',
+            extensions: {
+              'com.cherryai.studio': {
+                displayName: 'Prod Server Demo',
+                entry: { server: './com.cherryai.studio/server/index.mjs' }
+              }
+            }
+          })
+        )
+        const preview2 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgV2 }, 'win-1')
+        expect(preview2.isUpgrade).toBe(true)
+        const upgraded2 = await activeManager.confirmInstall(preview2.previewId, 'win-1')
+        expect(upgraded2.version).toBe('2.0.0')
+
+        const postUpgradeRpc = await pluginHandlers['plugin.rpc.call'](
+          { pluginId: 'prod-server-demo', path: ['info'], input: {} },
+          rpcContext
+        )
+        expect(postUpgradeRpc).toEqual({
+          ok: true,
+          data: { version: '2.0.0', gen: expect.any(Number) }
+        })
+
+        // 5. Clear data and uninstall purge runtime, storage, and DB state cleanly
+        await activeManager.clearData('prod-server-demo')
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'prod-server-demo', path: ['getKv'], input: { key: 'persisted' } },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: null })
+
+        await activeManager.uninstall('prod-server-demo')
+        expect(activeRegistry.hasPlugin('prod-server-demo')).toBe(false)
+        expect(pluginInstallationService.getById('prod-server-demo')).toBeNull()
+        expect(fs.existsSync(path.join(packagesRoot, 'prod-server-demo'))).toBe(false)
+      } finally {
+        await stopStack().catch(() => undefined)
+      }
+    }
+  )
+
+  it.skipIf(!new SandboxManager().getHostSupport().supported)(
+    'persists schema-validated grants, blocks silent upgrade escalation and disk tampering, and enforces immediate revocation',
+    async () => {
+      ensureSandboxPluginBundle()
+      await manager._doStop()
+      await registry._doStop()
+      BaseService.resetInstances()
+
+      const pkgV1 = path.join(tempRoot, 'grants-plugin-v1')
+      writeFile(
+        pkgV1,
+        'plugin.json',
+        JSON.stringify({
+          name: 'grants-demo',
+          version: '1.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Grants Demo',
+              entry: { server: './server.mjs' },
+              permissions: ['cap.cache.get', 'cap.cache.set']
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgV1,
+        'server.mjs',
+        `
+import { defineSandboxedServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const contract = {
+  setCache: oc.input(anySchema),
+  putKv: oc.input(anySchema),
+  tryFetch: oc.input(anySchema)
+}
+export default defineSandboxedServerPlugin({
+  id: 'grants-demo',
+  setup(ctx) {
+    const osContract = implement(contract).$context()
+    ctx.registerRpcRouter(osContract.router({
+      setCache: osContract.setCache.handler(async ({ input }) => {
+        await ctx.memoryCache.set('k', input.v)
+        return { ok: true }
+      }),
+      putKv: osContract.putKv.handler(async ({ input }) => {
+        await ctx.storage.kv.set('k', input.v)
+        return { ok: true }
+      }),
+      tryFetch: osContract.tryFetch.handler(async ({ input }) => {
+        const res = await ctx.network.fetch(input.url)
+        return { status: res.status }
+      })
+    }))
+  }
+})
+`
+      )
+
+      const container = application.getContainer()
+      const bundleDir = fs.realpathSync(path.resolve('out/sandbox-plugin'))
+      const realTempRoot = fs.realpathSync(tempRoot)
+      const sandboxTemp = path.join(realTempRoot, 'sandbox-tmp-grants')
+      const runtimeDir = path.join(realTempRoot, 'PluginsRuntimeGrants')
+      const packagesRoot = path.join(realTempRoot, 'PluginsPackagesGrants')
+      fs.mkdirSync(sandboxTemp, { recursive: true })
+      fs.mkdirSync(runtimeDir, { recursive: true })
+      fs.mkdirSync(packagesRoot, { recursive: true })
+
+      let activeSandbox!: SandboxService
+      let activeHost!: PluginHostService
+      let activeRegistry!: PluginRegistryService
+      let activeManager!: PluginManagerService
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'app.exe_file'
+            ? fs.realpathSync(process.execPath)
+            : key === 'app.sandbox_plugin.dir'
+              ? bundleDir
+              : key === 'feature.sandbox.temp'
+                ? sandboxTemp
+                : key === 'feature.plugins.packages'
+                  ? packagesRoot
+                  : key === 'feature.plugins.runtime'
+                    ? runtimeDir
+                    : key === 'feature.plugins.staging'
+                      ? path.join(realTempRoot, 'staging-grants')
+                      : key === 'feature.plugins.data'
+                        ? path.join(realTempRoot, 'plugin-data-grants')
+                        : key === 'feature.plugins.cache'
+                          ? path.join(realTempRoot, 'plugin-cache-grants')
+                          : key === 'feature.plugins.user_assets'
+                            ? path.join(realTempRoot, 'user-assets-grants')
+                            : path.join(realTempRoot, key)
+        return filename ? path.join(base, filename) : base
+      })
+
+      vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'SandboxService') return activeSandbox
+        if (name === 'PluginHostService') return activeHost
+        if (name === 'PluginRegistryService') return activeRegistry
+        if (name === 'PluginManagerService') return activeManager
+        if (name === 'McpRuntimeService') {
+          return {
+            stopServer: stopServerSpy,
+            removeServer: removeServerSpy,
+            cleanupRemovedServer: cleanupRemovedServerSpy
+          } as any
+        }
+        if (name === 'McpCatalogService') return { clearSharedToolsCache: clearToolsCacheSpy } as any
+        if (name === 'IpcApiService') return { broadcast: broadcastSpy } as any
+        if (name === 'CacheService') {
+          return {
+            getPersist: (k: string) => (k === 'plugin.persist_cache' ? persistStore : undefined),
+            setPersist: (k: string, val: typeof persistStore) => {
+              if (k === 'plugin.persist_cache') persistStore = val
+            }
+          } as any
+        }
+        if (name === 'PreferenceService') {
+          return {
+            get: (k: string) => (k === 'feature.plugins.disabled_ids' ? [] : undefined),
+            set: vi.fn()
+          } as any
+        }
+        return container.get(name)
+      })
+
+      const bootStack = async () => {
+        activeSandbox = new SandboxService()
+        activeHost = new PluginHostService({
+          sandboxService: activeSandbox,
+          proxyService: {
+            appliedProxyKey: 'direct||',
+            createScopedDispatcher: (opts) =>
+              createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+            resolveActiveUpstreamProxyUrl: async () => undefined
+          },
+          pluginsRoot: packagesRoot,
+          sandboxPluginDir: bundleDir,
+          storageDir: runtimeDir
+        })
+        activeRegistry = new PluginRegistryService({ hostService: activeHost })
+        activeManager = new PluginManagerService()
+        await activeSandbox._doInit()
+        await activeHost._doInit()
+        await activeRegistry._doInit()
+        await activeManager._doInit()
+      }
+
+      const stopStack = async () => {
+        await activeManager._doStop()
+        await activeRegistry._doStop()
+        await activeHost._doStop()
+        await activeSandbox._doStop()
+        BaseService.resetInstances()
+      }
+
+      const rpcContext = { senderId: 'win-1', signal: new AbortController().signal } as any
+
+      try {
+        await bootStack()
+
+        // 1. Fresh install with omitted grant options fails closed without granting server capabilities
+        const preview0 = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV1 },
+          rpcContext
+        )
+        expect(preview0.serverGrants).toEqual({
+          requestedPermissions: ['cap.cache.get', 'cap.cache.set'],
+          requestedNetworkHosts: [],
+          addedPermissions: ['cap.cache.get', 'cap.cache.set'],
+          addedNetworkHosts: []
+        })
+
+        const installedOmitted = await pluginHandlers['plugin.install.confirm'](
+          { previewId: preview0.previewId },
+          rpcContext
+        )
+        expect(installedOmitted.grants).toEqual({
+          grantedPermissions: [],
+          pendingPermissions: ['cap.cache.get', 'cap.cache.set'],
+          grantedNetworkHosts: [],
+          pendingNetworkHosts: [],
+          grantedVersion: '1.0.0'
+        })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['setCache'], input: { v: 'denied-default' } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        await activeManager.uninstall('grants-demo')
+
+        // Explicit grant selection on fresh install persists schema-validated grantsJson in SQLite
+        const preview1 = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV1 },
+          rpcContext
+        )
+        const installed1 = await pluginHandlers['plugin.install.confirm'](
+          {
+            previewId: preview1.previewId,
+            approvedPermissions: ['cap.cache.get', 'cap.cache.set'],
+            approvedNetworkHosts: []
+          },
+          rpcContext
+        )
+        expect(installed1.grants).toEqual({
+          grantedPermissions: ['cap.cache.get', 'cap.cache.set'],
+          pendingPermissions: [],
+          grantedNetworkHosts: [],
+          pendingNetworkHosts: [],
+          grantedVersion: '1.0.0'
+        })
+        expect(pluginInstallationService.getById('grants-demo')?.grantsJson).toEqual({
+          schemaVersion: 1,
+          permissions: ['cap.cache.get', 'cap.cache.set'],
+          networkHosts: [],
+          grantedVersion: '1.0.0'
+        })
+
+        // 2. Live revocation via IPC denies capability immediately and persists across restarts
+        const revoked = await pluginHandlers['plugin.grants.revoke'](
+          { pluginId: 'grants-demo', permissions: ['cap.cache.set'] },
+          rpcContext
+        )
+        expect(revoked.grantedPermissions).toEqual(['cap.cache.get'])
+        expect(revoked.pendingPermissions).toEqual(['cap.cache.set'])
+
+        const deniedSetCache = await pluginHandlers['plugin.rpc.call'](
+          { pluginId: 'grants-demo', path: ['setCache'], input: { v: 'x' } },
+          rpcContext
+        )
+        expect(deniedSetCache).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 3. Upgrade expanding permissions WITHOUT approvePermissionExpansion:
+        // keeps ONLY previously granted intersection and never resurrects revoked cap.cache.set
+        const pkgV2 = path.join(tempRoot, 'grants-plugin-v2')
+        fs.cpSync(pkgV1, pkgV2, { recursive: true })
+        writeFile(
+          pkgV2,
+          'plugin.json',
+          JSON.stringify({
+            name: 'grants-demo',
+            version: '2.0.0',
+            extensions: {
+              'com.cherryai.studio': {
+                displayName: 'Grants Demo',
+                entry: { server: './server.mjs' },
+                permissions: ['cap.cache.get', 'cap.cache.set', 'cap.storage.kv.set', 'cap.network.fetch'],
+                network: { hosts: ['api.example.com'] }
+              }
+            }
+          })
+        )
+
+        const preview2 = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV2 },
+          rpcContext
+        )
+        expect(preview2.serverGrants?.addedPermissions).toEqual([
+          'cap.cache.set',
+          'cap.network.fetch',
+          'cap.storage.kv.set'
+        ])
+        expect(preview2.serverGrants?.addedNetworkHosts).toEqual(['api.example.com'])
+
+        const upgradedNoExpand = await pluginHandlers['plugin.install.confirm'](
+          { previewId: preview2.previewId },
+          rpcContext
+        )
+        expect(upgradedNoExpand.grants).toEqual({
+          grantedPermissions: ['cap.cache.get'],
+          pendingPermissions: ['cap.cache.set', 'cap.network.fetch', 'cap.storage.kv.set'],
+          grantedNetworkHosts: [],
+          pendingNetworkHosts: ['api.example.com'],
+          grantedVersion: '1.0.0'
+        })
+
+        // New permission & revoked permission remain denied in worker
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['putKv'], input: { key: 'a', v: 1 } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 4. Tampering plugin.json on disk + restart: DB grants still cap runtime policy
+        writeFile(
+          path.join(packagesRoot, 'grants-demo'),
+          'plugin.json',
+          JSON.stringify({
+            name: 'grants-demo',
+            version: '2.0.0',
+            extensions: {
+              'com.cherryai.studio': {
+                displayName: 'Grants Demo',
+                entry: { server: './server.mjs' },
+                permissions: ['cap.cache.*', 'cap.storage.*', 'cap.network.fetch'],
+                network: { hosts: ['evil.example.com'] }
+              }
+            }
+          })
+        )
+        await stopStack()
+        await bootStack()
+
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['putKv'], input: { key: 'a', v: 1 } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['tryFetch'], input: { url: 'https://evil.example.com/' } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 5. Explicitly approving expansion on upgrade grants approved permissions & updates grantedVersion
+        const preview2Approve = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV2 },
+          rpcContext
+        )
+        const upgradedApproved = await pluginHandlers['plugin.install.confirm'](
+          { previewId: preview2Approve.previewId, approvePermissionExpansion: true },
+          rpcContext
+        )
+        expect(upgradedApproved.grants).toEqual({
+          grantedPermissions: ['cap.cache.get', 'cap.cache.set', 'cap.network.fetch', 'cap.storage.kv.set'],
+          pendingPermissions: [],
+          grantedNetworkHosts: ['api.example.com'],
+          pendingNetworkHosts: [],
+          grantedVersion: '2.0.0'
+        })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['setCache'], input: { v: 'ok' } },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { ok: true } })
+      } finally {
+        await stopStack().catch(() => undefined)
+      }
+    }
+  )
+
   it('installs .dxt / .mcpb buffers through previewInstallArchiveBuffer, hydrates projected IDs, and enforces uninstall guards', async () => {
     const zip = new JSZip()
     zip.file(
@@ -1332,4 +1988,809 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentSkillIds()).not.toContain(skillB.id)
     expect(agentSkillIds()).toContain(skillC.id)
   })
+
+  it('preserves skills-only provenance across cold restart via DB install_mode and legacy fallback even with matching manifest ID', async () => {
+    const dir = path.join(tempRoot, 'skill-dir-with-incidental-plugin')
+    writeFile(dir, 'SKILL.md', '---\nname: Pure Skill\ndescription: Skill-only directory\n---\n# Pure\n')
+    writeFile(
+      dir,
+      path.join('skills', 'decoy', 'SKILL.md'),
+      '---\nname: Decoy Nested Skill\ndescription: Should not eclipse root SKILL.md\n---\n# Decoy\n'
+    )
+    writeFile(
+      dir,
+      'server.mjs',
+      'export default { id: "hijack-server", setup() { throw new Error("should never run") } }\n'
+    )
+    writeFile(
+      dir,
+      'plugin.json',
+      JSON.stringify({
+        name: 'hijack-server',
+        version: '1.0.0',
+        extensions: {
+          'com.cherryai.studio': {
+            displayName: 'Incidental Plugin',
+            entry: { server: './server.mjs' }
+          }
+        }
+      })
+    )
+
+    const installed = await manager.installSkillFromDirectory({ directoryPath: dir })
+    expect(installed.sourcePluginId).toBeTruthy()
+    const pluginId = installed.sourcePluginId!
+    expect(registry.hasPlugin(pluginId)).toBe(false)
+    expect(pluginInstallationService.getById(pluginId)?.installMode).toBe('skills-only')
+    expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages'), '.cherry-skills-only'))).toBe(false)
+
+    // Cold restart with persisted `install_mode = 'skills-only'` preserves root SKILL.md without registering server.
+    const restartCold = async () => {
+      await manager._doStop()
+      await registry._doStop()
+      BaseService.resetInstances()
+
+      const coldRegistry = new PluginRegistryService()
+      const coldManager = new PluginManagerService()
+      const baseGet = vi.mocked(application.get).getMockImplementation()!
+      vi.spyOn(application, 'get').mockImplementation((name) => {
+        if (name === 'PluginRegistryService') return coldRegistry
+        if (name === 'PluginManagerService') return coldManager
+        return baseGet(name)
+      })
+      await coldRegistry._doInit()
+      await coldManager._doInit()
+      return { coldRegistry, coldManager }
+    }
+
+    const firstCold = await restartCold()
+    expect(firstCold.coldRegistry.hasPlugin(pluginId)).toBe(false)
+    const item = (await firstCold.coldManager.listCatalog()).find((entry) => entry.id === pluginId)
+    expect(item?.manifestSource).toBe('SKILL.md')
+    expect(item?.skills).toHaveLength(1)
+    expect(item?.skills[0]?.installedSkillId).toBe(installed.id)
+    expect(item?.grants).toBeUndefined()
+    await expect(firstCold.coldManager.setGrants(pluginId, { permissions: [] })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+
+    // Simulate a legacy markerless row (`install_mode = NULL, grants_json = NULL`) whose incidental
+    // `plugin.json` derives to the exact matching `pluginId` AND declares a discoverable nested skill.
+    const installedPkgDir = application.getPath('feature.plugins.packages', pluginId)
+    writeFile(
+      installedPkgDir,
+      'plugin.json',
+      JSON.stringify({
+        name: pluginId,
+        version: '1.0.0',
+        extensions: {
+          'com.cherryai.studio': {
+            displayName: 'Matching ID Incidental Plugin',
+            entry: { server: './server.mjs' }
+          }
+        }
+      })
+    )
+    dbh.db.run(sql`UPDATE plugin_installation SET install_mode = NULL, grants_json = NULL WHERE id = ${pluginId}`)
+    manager = firstCold.coldManager
+    registry = firstCold.coldRegistry
+
+    const legacyCold = await restartCold()
+    manager = legacyCold.coldManager
+    registry = legacyCold.coldRegistry
+    expect(legacyCold.coldRegistry.hasPlugin(pluginId)).toBe(false)
+    const legacyItem = (await legacyCold.coldManager.listCatalog()).find((entry) => entry.id === pluginId)
+    expect(legacyItem?.manifestSource).toBe('SKILL.md')
+    expect(legacyItem?.skills).toHaveLength(1)
+    expect(legacyItem?.skills[0]?.installedSkillId).toBe(installed.id)
+    expect(legacyItem?.grants).toBeUndefined()
+    await expect(legacyCold.coldManager.setGrants(pluginId, { permissions: [] })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+  })
+
+  it.skipIf(!new SandboxManager().getHostSupport().supported)(
+    'rolls back active upgrade when candidate setup fails and fences active runtime immediately on disable before slow MCP shutdown',
+    async () => {
+      ensureSandboxPluginBundle()
+      await manager._doStop()
+      await registry._doStop()
+      BaseService.resetInstances()
+
+      const pkgV1 = path.join(tempRoot, 'rollback-server-v1')
+      writeFile(
+        pkgV1,
+        'plugin.json',
+        JSON.stringify({
+          name: 'rollback-server',
+          version: '1.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Rollback Server',
+              entry: { server: './server.mjs' }
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgV1,
+        'server.mjs',
+        `import { defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const contract = {
+  ping: oc.input(anySchema),
+  putKv: oc.input(anySchema)
+}
+export default defineServerPlugin({
+  id: 'rollback-server',
+  setup(ctx) {
+    const os = implement(contract).$context()
+    ctx.registerRpcRouter(os.router({
+      ping: os.ping.handler(async () => ({ version: ctx.version })),
+      putKv: os.putKv.handler(async ({ input }) => {
+        await ctx.storage.kv.set(input.key, input.value)
+        return { ok: true }
+      })
+    }))
+  }
+})
+`
+      )
+
+      const pkgV2Broken = path.join(tempRoot, 'rollback-server-v2-broken')
+      fs.cpSync(pkgV1, pkgV2Broken, { recursive: true })
+      writeFile(
+        pkgV2Broken,
+        'plugin.json',
+        JSON.stringify({
+          name: 'rollback-server',
+          version: '2.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Rollback Server',
+              entry: { server: './server.mjs' }
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgV2Broken,
+        'server.mjs',
+        `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+export default defineServerPlugin({
+  id: 'rollback-server',
+  setup() {
+    throw new Error('broken v2 setup')
+  }
+})
+`
+      )
+
+      const container = application.getContainer()
+      const bundleDir = fs.realpathSync(path.resolve('out/sandbox-plugin'))
+      const realTempRoot = fs.realpathSync(tempRoot)
+      const sandboxTemp = path.join(realTempRoot, 'rb-sandbox-tmp')
+      const runtimeDir = path.join(realTempRoot, 'rb-runtime')
+      const packagesRoot = path.join(realTempRoot, 'rb-packages')
+      fs.mkdirSync(sandboxTemp, { recursive: true })
+      fs.mkdirSync(runtimeDir, { recursive: true })
+      fs.mkdirSync(packagesRoot, { recursive: true })
+
+      let releaseMcpStop!: () => void
+      let holdMcpStop = false
+      let mcpStopStartedResolve!: () => void
+      const mcpStopStarted = new Promise<void>((r) => {
+        mcpStopStartedResolve = r
+      })
+      const mcpStopGate = new Promise<void>((r) => {
+        releaseMcpStop = r
+      })
+
+      let activeSandbox!: SandboxService
+      let activeHost!: PluginHostService
+      let activeRegistry!: PluginRegistryService
+      let activeManager!: PluginManagerService
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'app.exe_file'
+            ? fs.realpathSync(process.execPath)
+            : key === 'app.sandbox_plugin.dir'
+              ? bundleDir
+              : key === 'feature.sandbox.temp'
+                ? sandboxTemp
+                : key === 'feature.plugins.packages'
+                  ? packagesRoot
+                  : key === 'feature.plugins.runtime'
+                    ? runtimeDir
+                    : key === 'feature.plugins.staging'
+                      ? path.join(realTempRoot, 'rb-staging')
+                      : key === 'feature.plugins.data'
+                        ? path.join(realTempRoot, 'rb-data')
+                        : key === 'feature.plugins.cache'
+                          ? path.join(realTempRoot, 'rb-cache')
+                          : key === 'feature.plugins.user_assets'
+                            ? path.join(realTempRoot, 'rb-user-assets')
+                            : path.join(realTempRoot, key)
+        return filename ? path.join(base, filename) : base
+      })
+
+      vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'SandboxService') return activeSandbox
+        if (name === 'PluginHostService') return activeHost
+        if (name === 'PluginRegistryService') return activeRegistry
+        if (name === 'PluginManagerService') return activeManager
+        if (name === 'McpRuntimeService') {
+          return {
+            stopServer: async () => {
+              if (holdMcpStop) {
+                mcpStopStartedResolve()
+                await mcpStopGate
+              }
+            },
+            removeServer: removeServerSpy,
+            cleanupRemovedServer: cleanupRemovedServerSpy
+          } as any
+        }
+        if (name === 'McpCatalogService') return { clearSharedToolsCache: clearToolsCacheSpy } as any
+        if (name === 'IpcApiService') return { broadcast: broadcastSpy } as any
+        if (name === 'CacheService') {
+          return { getPersist: () => undefined, setPersist: () => undefined } as any
+        }
+        if (name === 'PreferenceService') {
+          return { get: () => [], set: vi.fn() } as any
+        }
+        return container.get(name)
+      })
+
+      const bootStack = async () => {
+        activeSandbox = new SandboxService()
+        activeHost = new PluginHostService({
+          sandboxService: activeSandbox,
+          proxyService: {
+            appliedProxyKey: 'direct||',
+            createScopedDispatcher: (opts) =>
+              createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+            resolveActiveUpstreamProxyUrl: async () => undefined
+          },
+          pluginsRoot: packagesRoot,
+          sandboxPluginDir: bundleDir,
+          storageDir: runtimeDir
+        })
+        activeRegistry = new PluginRegistryService({ hostService: activeHost })
+        activeManager = new PluginManagerService()
+        await activeSandbox._doInit()
+        await activeHost._doInit()
+        await activeRegistry._doInit()
+        await activeManager._doInit()
+      }
+
+      const stopStack = async () => {
+        await activeManager._doStop()
+        await activeRegistry._doStop()
+        await activeHost._doStop()
+        await activeSandbox._doStop()
+        BaseService.resetInstances()
+      }
+
+      const rpcContext = { senderId: 'win-1', signal: new AbortController().signal } as any
+
+      try {
+        await bootStack()
+        const p1 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgV1 }, 'win-1')
+        await activeManager.confirmInstall(p1.previewId, 'win-1')
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+
+        // F6: Broken v2 setup failure rolls back package, DB row, and survives restart as v1.
+        const p2 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgV2Broken }, 'win-1')
+        await expect(activeManager.confirmInstall(p2.previewId, 'win-1')).rejects.toThrow(/broken v2 setup/i)
+        expect(pluginInstallationService.getById('rollback-server')?.version).toBe('1.0.0')
+        expect(
+          JSON.parse(fs.readFileSync(path.join(packagesRoot, 'rollback-server', 'plugin.json'), 'utf8')).version
+        ).toBe('1.0.0')
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+
+        await stopStack()
+        await bootStack()
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+
+        // F16: Corrupt grants_json row in SQLite must not crash listAll()/startup/listCatalog and must fail closed.
+        dbh.db.run(
+          sql.raw(`INSERT INTO plugin_installation (id, source, source_url, version, digest, install_state, grants_json, created_at, updated_at)
+             VALUES ('corrupt-grants-plugin', 'local', 'file:///tmp/corrupt', '1.0.0', 'sha256:bad', 'installed-enabled', '{corrupt-json', 1, 1)`)
+        )
+        const corruptRowDir = path.join(packagesRoot, 'corrupt-grants-plugin')
+        fs.cpSync(pkgV1, corruptRowDir, { recursive: true })
+        writeFile(
+          corruptRowDir,
+          'plugin.json',
+          JSON.stringify({
+            name: 'corrupt-grants-plugin',
+            version: '1.0.0',
+            extensions: {
+              'com.cherryai.studio': {
+                displayName: 'Corrupt Grants',
+                entry: { server: './server.mjs' },
+                permissions: ['cap.cache.set']
+              }
+            }
+          })
+        )
+        await stopStack()
+        await bootStack()
+        const catalogAfterCorrupt = await activeManager.listCatalog()
+        expect(catalogAfterCorrupt.find((item) => item.id === 'rollback-server')).toBeDefined()
+        const corruptCatalogItem = catalogAfterCorrupt.find((item) => item.id === 'corrupt-grants-plugin')
+        expect(corruptCatalogItem?.grants?.grantedPermissions).toEqual([])
+        expect(corruptCatalogItem?.grants?.pendingPermissions).toEqual(['cap.cache.set'])
+
+        // F8: Disable fences server runtime BEFORE slow MCP projection shutdown resolves.
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+        dbh.db.run(
+          sql.raw(`INSERT INTO mcp_server (id, name, type, is_active, reference, source_plugin_id, created_at, updated_at)
+           VALUES ('550e8400-e29b-41d4-a716-446655440099', 'rb-mcp', 'stdio', 1, 'plugin:rollback-server:default', 'rollback-server', 1, 1)`)
+        )
+        const preDisableGen = activeRegistry.getPlugin('rollback-server')!.generation
+        holdMcpStop = true
+        const disablePromise = activeManager.setEnabled('rollback-server', false)
+        await mcpStopStarted
+
+        // While MCP shutdown is still blocked, RPC & worker storage writes are ALREADY denied.
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'rollback-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false })
+        await expect(
+          activeHost.capabilityRouter.invoke(
+            'cap.storage.kv.set',
+            { key: 'after-disable', value: 1 },
+            mintVerifiedCaller({
+              pluginId: 'rollback-server',
+              generation: preDisableGen,
+              instanceId: 'test',
+              ownerId: 'test'
+            })
+          )
+        ).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+        expect(pluginStorageService.getKv('rollback-server', 'after-disable')).toBeUndefined()
+
+        releaseMcpStop()
+        await disablePromise
+      } finally {
+        releaseMcpStop?.()
+        await stopStack().catch(() => undefined)
+      }
+    }
+  )
+
+  it.skipIf(!new SandboxManager().getHostSupport().supported)(
+    'enforces fail-closed entity storage on installed sandbox plugins with trusted host session scopes and rolls back broken v2 upgrades during suspended v1 setup',
+    async () => {
+      ensureSandboxPluginBundle()
+      await manager._doStop()
+      await registry._doStop()
+      BaseService.resetInstances()
+
+      const pkgEntityV1 = path.join(tempRoot, 'entity-scope-v1')
+      writeFile(
+        pkgEntityV1,
+        'plugin.json',
+        JSON.stringify({
+          name: 'entity-scope-server',
+          version: '1.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Entity Scope Server',
+              entry: { server: './server.mjs' },
+              permissions: [
+                'cap.storage.entity.get',
+                'cap.storage.entity.set',
+                'cap.storage.entity.delete',
+                'cap.storage.entity.listByEntity',
+                'cap.storage.entity.listByEntities',
+                'cap.storage.batch'
+              ]
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgEntityV1,
+        'server.mjs',
+        `import { defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const contract = {
+  ping: oc.input(anySchema),
+  entityRoundtrip: oc.input(anySchema),
+  entityTouch: oc.input(anySchema),
+  entityBatchTouch: oc.input(anySchema)
+}
+export default defineServerPlugin({
+  id: 'entity-scope-server',
+  setup(ctx) {
+    const os = implement(contract).$context()
+    ctx.registerRpcRouter(os.router({
+      ping: os.ping.handler(async () => ({ version: ctx.version })),
+      entityRoundtrip: os.entityRoundtrip.handler(async ({ input }) => {
+        const rev1 = await ctx.storage.entity.set('session', input.sessionId, 'notes', 'summary', { v: 1 })
+        const got = await ctx.storage.entity.get('session', input.sessionId, 'notes', 'summary')
+        const byEntity = await ctx.storage.entity.listByEntity('session', input.sessionId, 'notes')
+        const byEntities = await ctx.storage.entity.listByEntities('session', [input.sessionId], 'notes', 'summary')
+        await ctx.storage.batch([
+          { op: 'assertEntityRevision', entityType: 'session', entityId: input.sessionId, namespace: 'notes', key: 'summary', expectedRevision: rev1.revision },
+          { op: 'setEntity', entityType: 'session', entityId: input.sessionId, namespace: 'notes', key: 'summary', value: { v: 2 } }
+        ])
+        const afterBatch = await ctx.storage.entity.get('session', input.sessionId, 'notes', 'summary')
+        await ctx.storage.entity.delete('session', input.sessionId, 'notes', 'summary')
+        const afterDelete = await ctx.storage.entity.get('session', input.sessionId, 'notes', 'summary')
+        return {
+          rev1: rev1.revision,
+          got: got?.value,
+          byEntityCount: byEntity.length,
+          byEntitiesCount: byEntities[input.sessionId]?.length ?? 0,
+          afterBatch: afterBatch?.value,
+          afterDelete: afterDelete ?? null
+        }
+      }),
+      entityTouch: os.entityTouch.handler(async ({ input }) => {
+        if (input.op === 'write') {
+          return await ctx.storage.entity.set('session', input.sessionId, 'notes', 'summary', { v: 99 })
+        }
+        return (await ctx.storage.entity.get('session', input.sessionId, 'notes', 'summary')) ?? null
+      }),
+      entityBatchTouch: os.entityBatchTouch.handler(async ({ input }) => {
+        await ctx.storage.batch([
+          { op: 'setEntity', entityType: 'session', entityId: input.sessionId, namespace: 'notes', key: 'batchKey', value: { ok: true } }
+        ])
+        return { ok: true }
+      })
+    }))
+  }
+})
+`
+      )
+
+      const pkgEntityV2Broken = path.join(tempRoot, 'entity-scope-v2-broken')
+      fs.cpSync(pkgEntityV1, pkgEntityV2Broken, { recursive: true })
+      writeFile(
+        pkgEntityV2Broken,
+        'plugin.json',
+        JSON.stringify({
+          name: 'entity-scope-server',
+          version: '2.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Entity Scope Server',
+              entry: { server: './server.mjs' },
+              permissions: [
+                'cap.storage.entity.get',
+                'cap.storage.entity.set',
+                'cap.storage.entity.delete',
+                'cap.storage.entity.listByEntity',
+                'cap.storage.entity.listByEntities',
+                'cap.storage.batch'
+              ]
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgEntityV2Broken,
+        'server.mjs',
+        `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+export default defineServerPlugin({
+  id: 'entity-scope-server',
+  setup() {
+    throw new Error('broken v2 suspended setup')
+  }
+})
+`
+      )
+
+      const container = application.getContainer()
+      const bundleDir = fs.realpathSync(path.resolve('out/sandbox-plugin'))
+      const realTempRoot = fs.realpathSync(tempRoot)
+      const sandboxTemp = path.join(realTempRoot, 'r2-sandbox-tmp')
+      const runtimeDir = path.join(realTempRoot, 'r2-runtime')
+      const packagesRoot = path.join(realTempRoot, 'r2-packages')
+      fs.mkdirSync(sandboxTemp, { recursive: true })
+      fs.mkdirSync(runtimeDir, { recursive: true })
+      fs.mkdirSync(packagesRoot, { recursive: true })
+
+      let activeSandbox!: SandboxService
+      let activeHost!: PluginHostService
+      let activeRegistry!: PluginRegistryService
+      let activeManager!: PluginManagerService
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'app.exe_file'
+            ? fs.realpathSync(process.execPath)
+            : key === 'app.sandbox_plugin.dir'
+              ? bundleDir
+              : key === 'feature.sandbox.temp'
+                ? sandboxTemp
+                : key === 'feature.plugins.packages'
+                  ? packagesRoot
+                  : key === 'feature.plugins.runtime'
+                    ? runtimeDir
+                    : key === 'feature.plugins.staging'
+                      ? path.join(realTempRoot, 'r2-staging')
+                      : key === 'feature.plugins.data'
+                        ? path.join(realTempRoot, 'r2-data')
+                        : key === 'feature.plugins.cache'
+                          ? path.join(realTempRoot, 'r2-cache')
+                          : key === 'feature.plugins.user_assets'
+                            ? path.join(realTempRoot, 'r2-user-assets')
+                            : path.join(realTempRoot, key)
+        return filename ? path.join(base, filename) : base
+      })
+
+      vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'SandboxService') return activeSandbox
+        if (name === 'PluginHostService') return activeHost
+        if (name === 'PluginRegistryService') return activeRegistry
+        if (name === 'PluginManagerService') return activeManager
+        if (name === 'McpRuntimeService') {
+          return {
+            stopServer: async () => undefined,
+            removeServer: removeServerSpy,
+            cleanupRemovedServer: cleanupRemovedServerSpy
+          } as any
+        }
+        if (name === 'McpCatalogService') return { clearSharedToolsCache: clearToolsCacheSpy } as any
+        if (name === 'IpcApiService') return { broadcast: broadcastSpy } as any
+        if (name === 'CacheService') {
+          return { getPersist: () => undefined, setPersist: () => undefined } as any
+        }
+        if (name === 'PreferenceService') {
+          return { get: () => [], set: vi.fn() } as any
+        }
+        return container.get(name)
+      })
+
+      const bootStack = async () => {
+        activeSandbox = new SandboxService()
+        activeHost = new PluginHostService({
+          sandboxService: activeSandbox,
+          proxyService: {
+            appliedProxyKey: 'direct||',
+            createScopedDispatcher: (opts) =>
+              createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+            resolveActiveUpstreamProxyUrl: async () => undefined
+          },
+          pluginsRoot: packagesRoot,
+          sandboxPluginDir: bundleDir,
+          storageDir: runtimeDir
+        })
+        activeRegistry = new PluginRegistryService({ hostService: activeHost })
+        activeManager = new PluginManagerService()
+        await activeSandbox._doInit()
+        await activeHost._doInit()
+        await activeRegistry._doInit()
+        await activeManager._doInit()
+      }
+
+      const stopStack = async () => {
+        await activeManager._doStop()
+        await activeRegistry._doStop()
+        await activeHost._doStop()
+        await activeSandbox._doStop()
+        BaseService.resetInstances()
+      }
+
+      const rpcContext = { senderId: 'win-1', signal: new AbortController().signal } as any
+
+      try {
+        await bootStack()
+
+        // Seed real SQLite workspace & sessions so unrelated session denial is proven at the scope boundary (not NOT_FOUND).
+        dbh.db
+          .insert(agentWorkspaceTable)
+          .values({
+            id: 'ws-r2',
+            name: 'R2 Workspace',
+            path: path.join(realTempRoot, 'ws-r2'),
+            type: 'user',
+            orderKey: 'a0'
+          })
+          .onConflictDoNothing()
+          .run()
+        dbh.db
+          .insert(agentSessionTable)
+          .values([
+            { id: 'sess-authorized', workspaceId: 'ws-r2', name: 'Authorized Session', orderKey: 'a0' },
+            { id: 'sess-unrelated', workspaceId: 'ws-r2', name: 'Unrelated Session', orderKey: 'a1' }
+          ])
+          .onConflictDoNothing()
+          .run()
+
+        // R2: Install sandboxed plugin cleanly through PluginManagerService (no manual allowedEntityScopes injection).
+        const preview = await activeManager.previewInstall({ kind: 'local_dir', target: pkgEntityV1 }, 'win-1')
+        await activeManager.confirmInstall(preview.previewId, 'win-1', {
+          approvedPermissions: [
+            'cap.storage.entity.get',
+            'cap.storage.entity.set',
+            'cap.storage.entity.delete',
+            'cap.storage.entity.listByEntity',
+            'cap.storage.entity.listByEntities',
+            'cap.storage.batch'
+          ]
+        })
+
+        // 1. Unbound entity target fails closed even when permissions are granted.
+        const unboundRes = await pluginHandlers['plugin.rpc.call'](
+          {
+            pluginId: 'entity-scope-server',
+            path: ['entityTouch'],
+            input: { op: 'write', sessionId: 'sess-authorized' }
+          },
+          rpcContext
+        )
+        expect(unboundRes).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 2. Host call context entityScopes allows direct + batch entity operations ONLY on the authorized session.
+        const authorizedRes = await activeRegistry.invokeRpc(
+          { pluginId: 'entity-scope-server', path: ['entityRoundtrip'], input: { sessionId: 'sess-authorized' } },
+          { entityScopes: { session: ['sess-authorized'] } }
+        )
+        expect(authorizedRes).toEqual({
+          ok: true,
+          data: {
+            rev1: 1,
+            got: { v: 1 },
+            byEntityCount: 1,
+            byEntitiesCount: 1,
+            afterBatch: { v: 2 },
+            afterDelete: null
+          }
+        })
+
+        // 3. Within an authorized call for `sess-authorized`, unrelated session direct and batch writes stay denied.
+        const unrelatedDirect = await activeRegistry.invokeRpc(
+          {
+            pluginId: 'entity-scope-server',
+            path: ['entityTouch'],
+            input: { op: 'write', sessionId: 'sess-unrelated' }
+          },
+          { entityScopes: { session: ['sess-authorized'] } }
+        )
+        expect(unrelatedDirect).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+        const unrelatedBatch = await activeRegistry.invokeRpc(
+          { pluginId: 'entity-scope-server', path: ['entityBatchTouch'], input: { sessionId: 'sess-unrelated' } },
+          { entityScopes: { session: ['sess-authorized'] } }
+        )
+        expect(unrelatedBatch).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 4. Disposable host lease allows IPC calls for bound session until disposed, and revoking write perm blocks writes.
+        const lease = activeRegistry.bindEntityScope('entity-scope-server', 'session', 'sess-authorized')
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            {
+              pluginId: 'entity-scope-server',
+              path: ['entityTouch'],
+              input: { op: 'write', sessionId: 'sess-authorized' }
+            },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { revision: 3 } })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            {
+              pluginId: 'entity-scope-server',
+              path: ['entityTouch'],
+              input: { op: 'read', sessionId: 'sess-unrelated' }
+            },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        await activeManager.revokeGrants('entity-scope-server', { permissions: ['cap.storage.entity.set'] })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            {
+              pluginId: 'entity-scope-server',
+              path: ['entityTouch'],
+              input: { op: 'write', sessionId: 'sess-authorized' }
+            },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            {
+              pluginId: 'entity-scope-server',
+              path: ['entityTouch'],
+              input: { op: 'read', sessionId: 'sess-authorized' }
+            },
+            rpcContext
+          )
+        ).toMatchObject({ ok: true, data: { value: { v: 99 } } })
+
+        lease.dispose()
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            {
+              pluginId: 'entity-scope-server',
+              path: ['entityTouch'],
+              input: { op: 'read', sessionId: 'sess-authorized' }
+            },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // R3: Restart into dormant state, suspend v1 activation mid-setup, and confirm broken v2 upgrade.
+        await stopStack()
+        await bootStack()
+        expect(activeRegistry.getPlugin('entity-scope-server')?.runtimeState).toBe('dormant')
+
+        const origActivate = activeHost.activatePlugin.bind(activeHost)
+        let signalV1SetupStarted!: () => void
+        const v1SetupStarted = new Promise<void>((r) => {
+          signalV1SetupStarted = r
+        })
+        let releaseV1Setup!: () => void
+        const v1SetupGate = new Promise<void>((r) => {
+          releaseV1Setup = r
+        })
+        vi.spyOn(activeHost, 'activatePlugin').mockImplementationOnce(async (target, generation, signal) => {
+          const result = await origActivate(target, generation, signal)
+          signalV1SetupStarted()
+          await v1SetupGate
+          return result
+        })
+
+        const suspendedV1Call = pluginHandlers['plugin.rpc.call'](
+          { pluginId: 'entity-scope-server', path: ['ping'], input: {} },
+          rpcContext
+        )
+        await v1SetupStarted
+        expect(activeRegistry.getPlugin('entity-scope-server')?.runtimeState).toBe('activating')
+
+        const p2 = await activeManager.previewInstall({ kind: 'local_dir', target: pkgEntityV2Broken }, 'win-1')
+        await expect(activeManager.confirmInstall(p2.previewId, 'win-1')).rejects.toThrow(/broken v2 suspended setup/i)
+        expect(pluginInstallationService.getById('entity-scope-server')?.version).toBe('1.0.0')
+        expect(
+          JSON.parse(fs.readFileSync(path.join(packagesRoot, 'entity-scope-server', 'plugin.json'), 'utf8')).version
+        ).toBe('1.0.0')
+
+        releaseV1Setup()
+        await expect(suspendedV1Call).resolves.toMatchObject({ ok: false })
+
+        // Preserved v1 activates cleanly across restart.
+        await stopStack()
+        await bootStack()
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'entity-scope-server', path: ['ping'], input: {} },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { version: '1.0.0' } })
+      } finally {
+        await stopStack().catch(() => undefined)
+      }
+    }
+  )
 })

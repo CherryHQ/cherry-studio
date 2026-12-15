@@ -201,6 +201,28 @@ const BUNDLE_UNITS = [
     ],
     excludeInputPaths: [],
     envKeys: []
+  },
+  {
+    name: 'sandbox-plugin',
+    outDir: 'out/sandbox-plugin',
+    requiresAgentRuntimes: false,
+    hasSecrets: false,
+    excludeFromCache: [],
+    inputPaths: [
+      'electron.vite.sandboxPlugin.config.ts',
+      'pnpm-lock.yaml',
+      'pnpm-workspace.yaml',
+      '.node-version',
+      'patches',
+      'tsconfig.json',
+      'tsconfig.node.json',
+      'src/main/services/plugins/sandboxEntries',
+      'packages/plugin-sdk',
+      'packages/protocol',
+      'packages/sandbox'
+    ],
+    excludeInputPaths: [],
+    envKeys: []
   }
 ]
 

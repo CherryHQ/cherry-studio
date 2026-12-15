@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import type { AddressInfo } from 'node:net'
+import net, { type AddressInfo } from 'node:net'
+import { join } from 'node:path'
 
 import { HeadBucketCommand, S3Client } from '@aws-sdk/client-s3'
 import { startTestHttpServer, startTestHttpsServer, unusedPort } from '@test-helpers/http/server'
@@ -9,6 +11,7 @@ import { HttpsProxyAgent } from 'https-proxy-agent'
 import { fetch as undiciFetch } from 'undici'
 import { describe, expect, it, vi } from 'vitest'
 
+import { createProxy } from '../../../../../packages/sandbox/src/backends/mxc/proxy'
 import type { ProxyBypassRuleMatcher } from '../bypassRules'
 import { NodeProxyBackend } from '../NodeProxyBackend'
 
@@ -259,5 +262,96 @@ describe('NodeProxyBackend request binding', () => {
     bound(options)
 
     expect(originalMethod.mock.calls[0][0]).toEqual(options)
+  })
+
+  it('preserves caller agent ca and respects bypassGlobalAgent marker across global http/https interception', () => {
+    const { bound, originalMethod, sharedProxyAgent } = bindWithSharedAgent()
+    const customCa = '-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----'
+    bound('https://example.test/ca', { agent: new https.Agent({ ca: customCa, rejectUnauthorized: true }) })
+    expect(originalMethod.mock.calls[0][1].ca).toBe(customCa)
+    expect(originalMethod.mock.calls[0][1].agent).toBe(sharedProxyAgent)
+
+    const bypassAgent = Object.assign(new https.Agent({ ca: customCa }), {
+      [Symbol.for('cherrystudio.proxy.bypassGlobalAgent')]: true
+    })
+    bound('https://example.test/bypass', { agent: bypassAgent })
+    expect(originalMethod.mock.calls[1][1].agent).toBe(bypassAgent)
+  })
+
+  it('keeps sandbox upstream HTTPS proxy custom CA intact when NodeProxyBackend intercepts https.request', async () => {
+    const fixturesDir = join(import.meta.dirname, '../../__tests__/fixtures')
+    const cert = readFileSync(join(fixturesDir, 'self-signed-cert.pem'), 'utf8')
+    const key = readFileSync(join(fixturesDir, 'self-signed-key.pem'), 'utf8')
+
+    let decoyHits = 0
+    const decoyProxy = await startTestHttpServer((_req, res) => {
+      decoyHits++
+      res.writeHead(502).end()
+    })
+    const upstreamHttpsProxy = https.createServer({ key, cert })
+    upstreamHttpsProxy.on('connect', (_req, clientSocket) => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      clientSocket.end('upstream-ok')
+    })
+    await new Promise<void>((resolve) => upstreamHttpsProxy.listen(0, '127.0.0.1', resolve))
+    const upstreamPort = (upstreamHttpsProxy.address() as AddressInfo).port
+    const upstreamUrl = `https://127.0.0.1:${upstreamPort}`
+
+    const backend = new NodeProxyBackend()
+    const connectViaProxy = (proxyUrl: string, target: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const parsed = new URL(proxyUrl)
+        const socket = net.connect(Number(parsed.port), parsed.hostname, () => {
+          socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`)
+        })
+        let buf = ''
+        socket.on('data', (chunk) => {
+          buf += chunk.toString('utf8')
+        })
+        socket.on('end', () => {
+          const [head, ...rest] = buf.split('\r\n\r\n')
+          const status = Number(head.split(' ')[1] ?? 0)
+          resolve({ status, body: rest.join('\r\n\r\n') })
+        })
+        socket.on('error', reject)
+      })
+
+    try {
+      await backend.configure(
+        decoyProxy.url,
+        { kind: 'http', url: decoyProxy.url, displayOrigin: decoyProxy.url },
+        [],
+        () => {}
+      )
+
+      const withCa = await createProxy([{ host: '93.184.216.34', port: 443 }], () => {}, {
+        upstreamProxyUrl: upstreamUrl,
+        upstreamProxyCa: [cert]
+      })
+      try {
+        const ok = await connectViaProxy(withCa.url, '93.184.216.34:443')
+        expect(ok.status).toBe(200)
+        expect(ok.body).toBe('upstream-ok')
+        expect(decoyHits).toBe(0)
+      } finally {
+        await withCa.close()
+      }
+
+      const withoutCa = await createProxy([{ host: '93.184.216.34', port: 443 }], () => {}, {
+        upstreamProxyUrl: upstreamUrl
+      })
+      try {
+        const rejected = await connectViaProxy(withoutCa.url, '93.184.216.34:443')
+        expect(rejected.status).not.toBe(200)
+        expect(decoyHits).toBe(0)
+      } finally {
+        await withoutCa.close()
+      }
+    } finally {
+      await backend.configure(undefined, null, [], () => {})
+      upstreamHttpsProxy.closeAllConnections()
+      await new Promise<void>((resolve) => upstreamHttpsProxy.close(() => resolve()))
+      await decoyProxy.close()
+    }
   })
 })

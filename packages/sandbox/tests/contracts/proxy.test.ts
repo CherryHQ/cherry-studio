@@ -199,3 +199,129 @@ it('validates upstreamProxyUrl and redacts credentials in effectivePolicy', () =
     ).toBe(false)
   }
 })
+
+it('forwards HTTPS upstream proxy requests using custom upstreamProxyCa roots when configured', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const https = await import('node:https')
+  const net = await import('node:net')
+  const { tmpdir } = await import('node:os')
+  const path = await import('node:path')
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'proxy-custom-ca-'))
+  try {
+    const caKey = path.join(dir, 'ca.key')
+    const caCert = path.join(dir, 'ca.pem')
+    const srvKey = path.join(dir, 'srv.key')
+    const srvCsr = path.join(dir, 'srv.csr')
+    const srvCert = path.join(dir, 'srv.crt')
+    const extFile = path.join(dir, 'ext.cnf')
+
+    execFileSync('openssl', ['genrsa', '-out', caKey, '2048'], { stdio: 'ignore' })
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-new',
+        '-nodes',
+        '-key',
+        caKey,
+        '-sha256',
+        '-days',
+        '30',
+        '-out',
+        caCert,
+        '-subj',
+        '/CN=UpstreamTestCA'
+      ],
+      { stdio: 'ignore' }
+    )
+    execFileSync('openssl', ['genrsa', '-out', srvKey, '2048'], { stdio: 'ignore' })
+    execFileSync('openssl', ['req', '-new', '-key', srvKey, '-out', srvCsr, '-subj', '/CN=127.0.0.1'], {
+      stdio: 'ignore'
+    })
+    writeFileSync(extFile, 'subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n', 'utf8')
+    execFileSync(
+      'openssl',
+      [
+        'x509',
+        '-req',
+        '-in',
+        srvCsr,
+        '-CA',
+        caCert,
+        '-CAkey',
+        caKey,
+        '-CAcreateserial',
+        '-out',
+        srvCert,
+        '-days',
+        '30',
+        '-sha256',
+        '-extfile',
+        extFile
+      ],
+      { stdio: 'ignore' }
+    )
+
+    const caPem = readFileSync(caCert, 'utf8')
+    const targetServer = createServer((_, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('tunneled-ok')
+    })
+    await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', resolve))
+    const targetAddr = targetServer.address()
+    if (!targetAddr || typeof targetAddr === 'string') throw new Error('Missing target address')
+
+    const upstream = https.createServer({ key: readFileSync(srvKey), cert: readFileSync(srvCert) }, (req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(`https-upstream:${req.url}`)
+    })
+    upstream.on('connect', (_req, clientSocket) => {
+      const targetSocket = net.connect(targetAddr.port, '127.0.0.1', () => {
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+        targetSocket.pipe(clientSocket)
+        clientSocket.pipe(targetSocket)
+      })
+      targetSocket.on('error', () => clientSocket.destroy())
+      clientSocket.on('error', () => targetSocket.destroy())
+    })
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+    const upstreamAddr = upstream.address()
+    if (!upstreamAddr || typeof upstreamAddr === 'string') throw new Error('Missing upstream address')
+
+    const upstreamUrl = `https://127.0.0.1:${upstreamAddr.port}`
+    const untrustedProxy = await createProxy([{ host: 'allowed.invalid', port: targetAddr.port }], () => {}, {
+      upstreamProxyUrl: upstreamUrl
+    })
+    const trustedProxy = await createProxy([{ host: 'allowed.invalid', port: targetAddr.port }], () => {}, {
+      upstreamProxyUrl: upstreamUrl,
+      upstreamProxyCa: [caPem]
+    })
+
+    try {
+      const untrustedGet = await get(untrustedProxy.url, `http://allowed.invalid:${targetAddr.port}/http`)
+      expect(untrustedGet.status).toBeGreaterThanOrEqual(500)
+
+      const trustedGet = await get(trustedProxy.url, `http://allowed.invalid:${targetAddr.port}/http`)
+      expect(trustedGet).toEqual({
+        status: 200,
+        body: `https-upstream:http://allowed.invalid:${targetAddr.port}/http`
+      })
+
+      const trustedConnect = await get(trustedProxy.url, `http://allowed.invalid:${targetAddr.port}/`, 'CONNECT')
+      expect(trustedConnect.status).toBe(200)
+    } finally {
+      await Promise.all([untrustedProxy.close(), trustedProxy.close()])
+      upstream.closeAllConnections()
+      targetServer.closeAllConnections()
+      await Promise.all([
+        new Promise<void>((resolve) => upstream.close(() => resolve())),
+        new Promise<void>((resolve) => targetServer.close(() => resolve()))
+      ])
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
