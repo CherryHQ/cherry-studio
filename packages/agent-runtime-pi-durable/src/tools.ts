@@ -187,7 +187,7 @@ type PiParsedDiffHunk = {
   newStartLine?: number
 }
 
-const PI_PATCH_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/
+const PI_PATCH_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/
 const PI_PATCH_HEADER_RE = new RegExp(PI_PATCH_HUNK_LINE_RE.source, 'm')
 
 function buildPiDiffHunk(current: {
@@ -208,7 +208,14 @@ function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
   if (!PI_PATCH_HEADER_RE.test(patchText)) return null
   const lines = patchText.split(/\r?\n/)
   const hunks: PiParsedDiffHunk[] = []
-  let current: { oldLines: string[]; newLines: string[]; oldStartLine?: number; newStartLine?: number } | null = null
+  let current: {
+    oldLines: string[]
+    newLines: string[]
+    oldRemaining: number
+    newRemaining: number
+    oldStartLine?: number
+    newStartLine?: number
+  } | null = null
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
@@ -216,10 +223,14 @@ function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
     if (headerMatch) {
       if (current) hunks.push(buildPiDiffHunk(current))
       const oldStart = Number.parseInt(headerMatch[1], 10)
-      const newStart = Number.parseInt(headerMatch[2], 10)
+      const oldCount = headerMatch[2] !== undefined ? Number.parseInt(headerMatch[2], 10) : 1
+      const newStart = Number.parseInt(headerMatch[3], 10)
+      const newCount = headerMatch[4] !== undefined ? Number.parseInt(headerMatch[4], 10) : 1
       current = {
         oldLines: [],
         newLines: [],
+        oldRemaining: oldCount,
+        newRemaining: newCount,
         ...(oldStart >= 1 && { oldStartLine: oldStart }),
         ...(newStart >= 1 && { newStartLine: newStart })
       }
@@ -227,26 +238,33 @@ function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
     }
     if (!current) continue
     if (i === lines.length - 1 && line === '') continue
+    if (line === '\\ No newline at end of file') continue
+    // End the active hunk at a new file header without dropping deleted `-- ` or added `++ ` lines inside a hunk.
     if (
+      line.startsWith('diff --git ') ||
       line.startsWith('Index: ') ||
-      /^=+$/.test(line) ||
-      line.startsWith('--- ') ||
-      line.startsWith('+++ ') ||
-      line === '\\ No newline at end of file'
+      (current.oldRemaining === 0 &&
+        current.newRemaining === 0 &&
+        line.startsWith('--- ') &&
+        lines[i + 1]?.startsWith('+++ ') &&
+        PI_PATCH_HUNK_LINE_RE.test(lines[i + 2] ?? ''))
     ) {
+      hunks.push(buildPiDiffHunk(current))
+      current = null
       continue
     }
     if (line.startsWith('-')) {
       current.oldLines.push(line.slice(1))
+      if (current.oldRemaining > 0) current.oldRemaining--
     } else if (line.startsWith('+')) {
       current.newLines.push(line.slice(1))
-    } else if (line.startsWith(' ')) {
-      const text = line.slice(1)
+      if (current.newRemaining > 0) current.newRemaining--
+    } else {
+      const text = line.startsWith(' ') ? line.slice(1) : line
       current.oldLines.push(text)
       current.newLines.push(text)
-    } else {
-      current.oldLines.push(line)
-      current.newLines.push(line)
+      if (current.oldRemaining > 0) current.oldRemaining--
+      if (current.newRemaining > 0) current.newRemaining--
     }
   }
 

@@ -147,4 +147,96 @@ describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
     })
     expect((errorProjection as { oldStartLine?: number }).oldStartLine).toBeUndefined()
   })
+
+  it('preserves deleted -- and added ++ lines inside single-hunk Pi edit patches', () => {
+    const singleMarkerPatch = [
+      '--- /repo/query.sql',
+      '+++ /repo/query.sql',
+      '@@ -1,3 +1,3 @@',
+      ' SELECT 1',
+      '--- old comment',
+      '+++ count',
+      ' FROM dual'
+    ].join('\n')
+
+    expect(
+      projectPiToolCall(
+        'edit',
+        { path: '/repo/query.sql', oldText: '-- old comment', newText: '++ count' },
+        { diff: '...', patch: singleMarkerPatch, firstChangedLine: 2 }
+      )
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/query.sql',
+      oldString: 'SELECT 1\n-- old comment\nFROM dual',
+      newString: 'SELECT 1\n++ count\nFROM dual',
+      oldStartLine: 1,
+      newStartLine: 1
+    })
+  })
+
+  it('terminates multi-section Pi patches at file headers while preserving -- and ++ lines', () => {
+    const multiSectionPatch = [
+      'Index: /repo/query.sql',
+      '===================================================================',
+      '--- /repo/query.sql',
+      '+++ /repo/query.sql',
+      '@@ -1,3 +1,3 @@',
+      ' SELECT 1',
+      '--- old comment',
+      '+++ count',
+      ' FROM dual',
+      'Index: /repo/query.sql',
+      '===================================================================',
+      '--- /repo/query.sql',
+      '+++ /repo/query.sql',
+      '@@ -10 +10 @@',
+      '--- tail',
+      '+++ next',
+      '--- /repo/query.sql',
+      '+++ /repo/query.sql',
+      '@@ -20,1 +20,1 @@',
+      '-x',
+      '+y'
+    ].join('\n')
+
+    expect(
+      projectPiToolCall(
+        'edit',
+        {
+          path: '/repo/query.sql',
+          edits: [
+            { oldText: '-- old comment', newText: '++ count' },
+            { oldText: '-- tail', newText: '++ next', replaceAll: true },
+            { oldText: 'x', newText: 'y' }
+          ]
+        },
+        { diff: '...', patch: multiSectionPatch, firstChangedLine: 2 }
+      )
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/query.sql',
+      edits: [
+        {
+          oldString: 'SELECT 1\n-- old comment\nFROM dual',
+          newString: 'SELECT 1\n++ count\nFROM dual',
+          oldStartLine: 1,
+          newStartLine: 1
+        },
+        {
+          oldString: '-- tail',
+          newString: '++ next',
+          oldStartLine: 10,
+          newStartLine: 10,
+          replaceAll: true
+        },
+        {
+          oldString: 'x',
+          newString: 'y',
+          oldStartLine: 20,
+          newStartLine: 20
+        }
+      ]
+    })
+  })
 })
