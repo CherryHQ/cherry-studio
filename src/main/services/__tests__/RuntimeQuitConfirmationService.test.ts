@@ -518,6 +518,33 @@ describe('RuntimeQuitConfirmationService', () => {
     }
   )
 
+  it('falls back once only for a non-aborted main-frame load failure after ACK', async () => {
+    activity.begin('request')
+    requestNativeQuit()
+    const { requestId } = latest()
+    win.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://localhost:5173', true)
+    await drain()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    expect(service.acknowledgePrompt(requestId, 'main')).toBe(true)
+
+    win.webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'http://localhost:5173', true)
+    win.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://localhost:5173/frame', false)
+    await drain()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+
+    win.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://localhost:5173', true)
+    await drain()
+    expect.soft(send).toHaveBeenCalledWith('main', ended, { requestId })
+    expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+    win.emit('closed')
+    win.webContents.emit('did-navigate')
+    await drain()
+    expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+    prompt.resolve({ response: 1, checkboxChecked: false })
+    await drain()
+    expect(acceptedExits).toBe(1)
+  })
+
   it.each(['missing', 'crashed', 'throws'])('defers fallback for a %s Main', async (failure) => {
     activity.begin('job')
     missing = failure !== 'crashed'

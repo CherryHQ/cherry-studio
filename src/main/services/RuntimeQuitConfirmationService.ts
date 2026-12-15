@@ -125,6 +125,7 @@ export class RuntimeQuitConfirmationService extends BaseService {
         win.off('unresponsive', unavailable)
         contents.off('render-process-gone', unavailable)
         contents.off('did-navigate', onNavigate)
+        contents.off('did-fail-load', onFailLoad)
         resolve(result)
         try {
           if (!contents.isDestroyed()) ipc.send(windowId, 'app.quit_confirmation.ended', { requestId })
@@ -135,6 +136,15 @@ export class RuntimeQuitConfirmationService extends BaseService {
       const unavailable = () => settle('fallback')
       const onNavigate = () => {
         if (acked) unavailable()
+      }
+      const onFailLoad = (
+        _event: Electron.Event,
+        code: number,
+        _description: string,
+        _url: string,
+        isMainFrame: boolean
+      ) => {
+        if (acked && isMainFrame && code !== -3) unavailable()
       }
       const deliver = () => {
         if (settled || acked || !presentable(win)) return
@@ -179,6 +189,7 @@ export class RuntimeQuitConfirmationService extends BaseService {
       win.once('unresponsive', unavailable)
       contents.once('render-process-gone', unavailable)
       contents.on('did-navigate', onNavigate)
+      contents.on('did-fail-load', onFailLoad)
       deliver()
     })
   }

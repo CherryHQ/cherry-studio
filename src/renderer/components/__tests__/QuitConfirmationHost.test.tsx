@@ -160,6 +160,50 @@ describe('QuitConfirmationHost', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('keeps a replay actionable when a rejected ACK queues dismissal before replay', async () => {
+    const { user, request, show, emit } = setup()
+    const first = Promise.withResolvers<boolean>()
+    request.mockReturnValueOnce(first.promise)
+    await show()
+    await act(async () => {
+      first.resolve(false)
+      await first.promise
+      emit('app.quit_confirmation.requested', payload)
+    })
+    expect(request.mock.calls).toEqual([
+      [ack, { requestId: 'one' }],
+      [ack, { requestId: 'one' }]
+    ])
+    expect(screen.getByRole('dialog', { name: payload.title })).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request).toHaveBeenLastCalledWith(respond, { requestId: 'one', decision: 'continue' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps a replay actionable when the first ACK is rejected after replay succeeds', async () => {
+    const { user, request, show } = setup()
+    const first = Promise.withResolvers<boolean>()
+    request.mockReturnValueOnce(first.promise)
+    await show()
+    await show()
+    expect(request.mock.calls).toEqual([
+      [ack, { requestId: 'one' }],
+      [ack, { requestId: 'one' }]
+    ])
+    expect(screen.getByRole('dialog', { name: payload.title })).toBeVisible()
+    await act(async () => {
+      first.resolve(false)
+      await first.promise
+    })
+    expect(screen.getByRole('dialog', { name: payload.title })).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(2)
+    await user.keyboard('{Escape}')
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request).toHaveBeenLastCalledWith(respond, { requestId: 'one', decision: 'continue' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('dismisses only matching ended requests without responding', async () => {
     const { show, end, request } = setup()
     await show()

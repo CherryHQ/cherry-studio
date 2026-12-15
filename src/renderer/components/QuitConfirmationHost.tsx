@@ -17,26 +17,23 @@ export function QuitConfirmationHost() {
     setRequest((current) => (current?.requestId === requestId ? null : current))
   }
 
-  async function acknowledge(requestId: string) {
+  async function acknowledge(delivery: AppQuitConfirmationRequestPayload) {
     try {
-      if (await ipcApi.request('app.quit_confirmation.ack', { requestId })) return
+      if (await ipcApi.request('app.quit_confirmation.ack', { requestId: delivery.requestId })) return
     } catch (error) {
       logger.error('Failed to acknowledge quit confirmation', error as Error)
     }
-    dismiss(requestId)
+    setRequest((current) => (current === delivery ? null : current))
   }
 
   useIpcOn('app.quit_confirmation.requested', (payload) => {
-    if (request?.requestId === payload.requestId) void acknowledge(payload.requestId)
-    else {
-      setRequest(payload)
-      setLayer(0)
-    }
+    setRequest({ ...payload })
+    if (request?.requestId !== payload.requestId) setLayer(0)
   })
   useIpcOn('app.quit_confirmation.ended', ({ requestId }) => dismiss(requestId))
 
   useEffect(() => {
-    if (request) void acknowledge(request.requestId)
+    if (request) void acknowledge(request)
   }, [request])
 
   async function respond(requestId: string, decision: 'continue' | 'quit') {
