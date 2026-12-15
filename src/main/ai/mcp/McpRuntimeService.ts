@@ -242,8 +242,16 @@ export class McpRuntimeService extends BaseService {
   private pendingProbes = new Map<string, Promise<McpConnection | undefined>>()
   // Keyed by server key, so a config change starts fresh; restart/stop/remove clear it.
   private connectFailures = new Map<string, ConnectFailure>()
-  // An explicit auto entry records an attempted fallback that has yet to succeed.
-  private readonly connectionVersionModes = new Map<string, 'auto' | 'legacy'>()
+  // Sidecar connection that serves every tools path while the modern main connection stays current.
+  private readonly legacyToolConnections = new Map<string, McpConnection>()
+  private readonly legacyToolGenerations = new Map<string, symbol>()
+  // Kept apart from `pendingConnections` so a tools fallback never serves prompts or resources.
+  private readonly pendingLegacyToolFallbacks = new Map<
+    string,
+    { promise: Promise<McpConnection | undefined>; controller: AbortController }
+  >()
+  // Recorded before the candidate is created so a failed attempt is not retried until teardown.
+  private readonly legacyToolFallbackAttempted = new Set<string>()
   private removedServerIds = new Set<string>()
   private pendingRemovals = new Map<string, Promise<void>>()
   private activeToolCalls = new Map<string, Set<ActiveToolCall>>()
@@ -270,7 +278,10 @@ export class McpRuntimeService extends BaseService {
         const keys = [
           ...this.connections.keys(),
           ...this.pendingConnections.keys(),
-          ...this.connectionVersionModes.keys()
+          ...this.legacyToolConnections.keys(),
+          ...this.pendingLegacyToolFallbacks.keys(),
+          ...this.legacyToolFallbackAttempted.keys(),
+          ...this.connectFailures.keys()
         ]
         if (
           server?.isActive &&
@@ -287,11 +298,13 @@ export class McpRuntimeService extends BaseService {
   protected async onStop(): Promise<void> {
     this.stopping = true
     this.connectionGenerations.clear()
+    this.legacyToolGenerations.clear()
     this.oauthCoordinator.close()
     this.abortActiveToolCalls()
     for (const controller of this.desktopRequests.values()) controller.abort()
     this.cancelPendingInteractions()
     for (const controller of this.pendingConnectionControllers.values()) controller.abort()
+    for (const { controller } of this.pendingLegacyToolFallbacks.values()) controller.abort()
     await Promise.all([...this.resourceObservers.values()].map((close) => close()))
     await this.waitForPendingConnections()
     await this.closeAllConnections()
@@ -299,7 +312,9 @@ export class McpRuntimeService extends BaseService {
     this.pendingConnectionControllers.clear()
     this.pendingProbes.clear()
     this.connectFailures.clear()
-    this.connectionVersionModes.clear()
+    this.pendingLegacyToolFallbacks.clear()
+    this.legacyToolFallbackAttempted.clear()
+    this.legacyToolConnections.clear()
     this.connections.clear()
     this.serverLogs.clear()
     mcpPackageService.cleanup()
@@ -376,11 +391,18 @@ export class McpRuntimeService extends BaseService {
     return this.serverLogs.get(this.getServerKey(this.getServerById(serverId)))
   }
 
-  private connectionEvents(server: McpServer, generation: symbol): McpConnectionEvents {
-    const current = () => this.connectionGenerations.get(this.getServerKey(server)) === generation
+  private connectionEvents(
+    server: McpServer,
+    generation: symbol,
+    role: 'main' | 'legacyTools' = 'main'
+  ): McpConnectionEvents {
+    const serverKey = this.getServerKey(server)
+    const current = () =>
+      (role === 'legacyTools' ? this.legacyToolGenerations : this.connectionGenerations).get(serverKey) === generation
     return {
       toolsChanged: (error, tools) => {
-        if (!current()) return
+        // The sidecar is the single tools source; a main push would overwrite its cached list.
+        if (!current() || (role === 'main' && this.legacyToolConnections.has(serverKey))) return
         if (error) {
           this.logFailure(server, 'mcp.tools.refresh', error)
           return
@@ -388,17 +410,18 @@ export class McpRuntimeService extends BaseService {
         if (tools) this._onToolListChanged.fire({ serverId: server.id, tools })
       },
       promptsChanged: (error) => {
-        if (!current()) return
+        if (role === 'legacyTools' || !current()) return
         if (error) this.logFailure(server, 'mcp.prompts.refresh', error)
         else this._onCatalogChanged.fire({ serverId: server.id, kind: 'prompts' })
       },
       resourcesChanged: (error) => {
-        if (!current()) return
+        if (role === 'legacyTools' || !current()) return
         if (error) this.logFailure(server, 'mcp.resources.refresh', error)
         else this._onCatalogChanged.fire({ serverId: server.id, kind: 'resources' })
       },
       resourceUpdated: (uri) => {
-        if (current()) this._onResourceUpdated.fire({ serverId: server.id, uri })
+        if (role === 'legacyTools' || !current()) return
+        this._onResourceUpdated.fire({ serverId: server.id, uri })
       },
       log: (level, source, data) => {
         if (!current()) return
@@ -425,7 +448,7 @@ export class McpRuntimeService extends BaseService {
     const generation = legacyCandidateGeneration ?? Symbol()
     // Keep the current connection's events active while the candidate is being verified.
     if (!legacyCandidateGeneration) this.connectionGenerations.set(serverKey, generation)
-    const events = this.connectionEvents(server, generation)
+    const events = this.connectionEvents(server, generation, legacyCandidateGeneration ? 'legacyTools' : 'main')
 
     if (mcpTransportKind(server) === 'inMemory') {
       return createInProcessMcpConnection({
@@ -450,7 +473,7 @@ export class McpRuntimeService extends BaseService {
       appVersion: app.getVersion(),
       events,
       connectTimeoutMs,
-      versionMode: legacyCandidateGeneration ? 'legacy' : (this.connectionVersionModes.get(serverKey) ?? 'auto'),
+      versionMode: legacyCandidateGeneration ? 'legacy' : 'auto',
       log: {
         info: (message, data) => getServerLogger(server).info(message, { data }),
         warn: (message, data) => getServerLogger(server).warn(message, { data }),
@@ -656,21 +679,20 @@ export class McpRuntimeService extends BaseService {
     const serverKey = this.getServerKey(server)
     if (this.stopping || this.connections.get(serverKey) !== connection || !this.connectionGenerations.has(serverKey))
       return undefined
-    const pending = this.pendingConnections.get(serverKey)
-    if (pending) {
-      const replacement = await pending.catch(() => undefined)
-      if (replacement && replacement !== connection && this.connections.get(serverKey) === replacement) {
-        const tools = await replacement.listTools(cacheMode)
-        if (this.connections.get(serverKey) === replacement) return tools
+    const pendingFallback = this.pendingLegacyToolFallbacks.get(serverKey)
+    if (pendingFallback) {
+      const sidecar = await pendingFallback.promise.catch(() => undefined)
+      if (sidecar && this.legacyToolConnections.get(serverKey) === sidecar) {
+        const tools = await sidecar.listTools(cacheMode)
+        if (this.legacyToolConnections.get(serverKey) === sidecar) return tools
       }
       return undefined
     }
-    if (this.connectionVersionModes.has(serverKey)) return undefined
-    this.connectionVersionModes.set(serverKey, 'auto')
+    if (this.legacyToolFallbackAttempted.has(serverKey)) return undefined
+    this.legacyToolFallbackAttempted.add(serverKey)
 
     const controller = new AbortController()
     const generation = Symbol()
-    this.pendingConnectionControllers.set(serverKey, controller)
     let tools: Tool[] | undefined
     const fallback = (async () => {
       let candidate: McpConnection | undefined
@@ -689,27 +711,34 @@ export class McpRuntimeService extends BaseService {
         controller.signal.throwIfAborted()
         if (this.connections.get(serverKey) !== connection) throw error
         getServerLogger(server).warn('Legacy MCP tool listing fallback failed', { error })
-        return connection
+        return undefined
       }
 
-      this.connectionGenerations.set(serverKey, generation)
-      this.connectionVersionModes.set(serverKey, 'legacy')
-      this.connections.set(serverKey, candidate)
-      this.pendingProbes.delete(serverKey)
-      this.setServerStatus(server.id, 'connected')
-      await connection.close().catch((error) => this.logFailure(server, 'mcp.close', error))
+      this.legacyToolGenerations.set(serverKey, generation)
+      this.legacyToolConnections.set(serverKey, candidate)
       controller.signal.throwIfAborted()
       return candidate
     })().finally(() => {
-      if (this.pendingConnections.get(serverKey) === fallback) this.pendingConnections.delete(serverKey)
-      if (this.pendingConnectionControllers.get(serverKey) === controller) {
-        this.pendingConnectionControllers.delete(serverKey)
+      if (this.pendingLegacyToolFallbacks.get(serverKey)?.promise === fallback) {
+        this.pendingLegacyToolFallbacks.delete(serverKey)
       }
     })
-    this.pendingConnections.set(serverKey, fallback)
+    this.pendingLegacyToolFallbacks.set(serverKey, { promise: fallback, controller })
 
     const current = await fallback.catch(() => undefined)
-    return !controller.signal.aborted && this.connections.get(serverKey) === current ? tools : undefined
+    return !controller.signal.aborted && current && this.legacyToolConnections.get(serverKey) === current
+      ? tools
+      : undefined
+  }
+
+  /** Tools always come from the legacy sidecar when one exists; main keeps serving everything else. */
+  private async getToolsConnection(
+    server: McpServer,
+    requestContext: McpInteractionContext | null,
+    signal?: AbortSignal
+  ): Promise<McpConnection> {
+    const main = await this.getOrCreateConnection(server, requestContext, signal)
+    return this.legacyToolConnections.get(this.getServerKey(server)) ?? main
   }
 
   /** Same as `listTools`, but the caller can open the OAuth sign-in browser window. */
@@ -721,7 +750,7 @@ export class McpRuntimeService extends BaseService {
     const server = this.getServerById(serverId)
     return this.runRequest(server, 'mcp.tools.list', async () => {
       const serverKey = this.getServerKey(server)
-      const connection = await this.getOrCreateConnection(server, requestContext)
+      const connection = await this.getToolsConnection(server, requestContext)
       let tools: Tool[]
       try {
         tools = await connection.listTools(cacheMode)
@@ -738,7 +767,7 @@ export class McpRuntimeService extends BaseService {
         }
         throw error
       }
-      if (this.connections.get(serverKey) !== connection)
+      if (this.connections.get(serverKey) !== connection && this.legacyToolConnections.get(serverKey) !== connection)
         throw new DOMException('MCP connection replaced', 'AbortError')
       return tools
     })
@@ -907,7 +936,7 @@ export class McpRuntimeService extends BaseService {
           args: redactSensitive(normalizedArgs)
         })
         const host = this.resolveInteractionContext(server.id, { ...interactionContext, requestId: toolCallId })
-        const connection = await this.getOrCreateConnection(server, host ?? null, effectiveSignal)
+        const connection = await this.getToolsConnection(server, host ?? null, effectiveSignal)
         let appResourceUri: string | undefined
         if (audience) {
           const definition = (await connection.listTools('use', effectiveSignal)).find((tool) => tool.name === name)
@@ -996,8 +1025,12 @@ export class McpRuntimeService extends BaseService {
     const result = await this.runRequest(
       server,
       'mcp.forward',
-      async () =>
-        (await this.getOrCreateConnection(server, null, options.signal)).forwardRequest(method, params, {
+      async () => {
+        const connection =
+          method === 'tools/call'
+            ? await this.getToolsConnection(server, null, options.signal)
+            : await this.getOrCreateConnection(server, null, options.signal)
+        return connection.forwardRequest(method, params, {
           ...options,
           toolDefinition:
             method === 'tools/call'
@@ -1009,7 +1042,8 @@ export class McpRuntimeService extends BaseService {
           timeoutMs: policy.timeout,
           resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
           maxTotalTimeoutMs: policy.maxTotalTimeout
-        }),
+        })
+      },
       options.signal
     )
     if (method === 'tools/call' && !isInputRequiredResult(result) && 'content' in result) {
@@ -1186,6 +1220,12 @@ export class McpRuntimeService extends BaseService {
     const reason = new UnauthorizedError(t('settings.mcp.oauth.cancelled'))
     for (const [key, controller] of this.pendingConnectionControllers) {
       if (this.isServerKeyForId(key, serverId)) controller.abort(reason)
+    }
+    for (const [key, { controller }] of this.pendingLegacyToolFallbacks) {
+      if (this.isServerKeyForId(key, serverId)) {
+        controller.abort(reason)
+        this.legacyToolFallbackAttempted.delete(key)
+      }
     }
   }
 
@@ -1398,11 +1438,20 @@ export class McpRuntimeService extends BaseService {
   }
 
   private async waitForPendingConnections(): Promise<void> {
-    await Promise.allSettled([...this.pendingConnections.values()])
+    await Promise.allSettled([
+      ...this.pendingConnections.values(),
+      ...[...this.pendingLegacyToolFallbacks.values()].map((entry) => entry.promise)
+    ])
   }
 
   private async closeAllConnections(): Promise<void> {
-    const keys = new Set([...this.connections.keys(), ...this.pendingConnectionClosures.keys()])
+    const keys = new Set([
+      ...this.connections.keys(),
+      ...this.pendingConnectionClosures.keys(),
+      ...this.legacyToolConnections.keys(),
+      ...this.pendingLegacyToolFallbacks.keys(),
+      ...this.legacyToolFallbackAttempted.keys()
+    ])
     await Promise.allSettled([...keys].map((key) => this.closeConnection(key)))
   }
 
@@ -1410,12 +1459,20 @@ export class McpRuntimeService extends BaseService {
     const pending = this.pendingConnectionClosures.get(serverKey)
     if (pending) return pending
     const connection = this.connections.get(serverKey)
-    if (!connection || (expected && connection !== expected)) return
+    if (expected && connection !== expected) return
+    const sidecar = this.legacyToolConnections.get(serverKey)
+    const pendingFallback = this.pendingLegacyToolFallbacks.get(serverKey)
+    if (!connection && !sidecar && !pendingFallback && !this.legacyToolFallbackAttempted.has(serverKey)) return
     this.connections.delete(serverKey)
     this.connectionGenerations.delete(serverKey)
+    this.legacyToolConnections.delete(serverKey)
+    this.legacyToolGenerations.delete(serverKey)
+    this.legacyToolFallbackAttempted.delete(serverKey)
+    pendingFallback?.controller.abort()
     const closing = Promise.resolve()
       .then(async () => {
-        await connection.close()
+        await pendingFallback?.promise.catch(() => undefined)
+        await Promise.allSettled([connection?.close(), sidecar?.close()])
         this.serverLogs.remove(serverKey)
       })
       .finally(() => {
@@ -1434,9 +1491,6 @@ export class McpRuntimeService extends BaseService {
     for (const key of this.connectFailures.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.connectFailures.delete(key)
     }
-    for (const key of this.connectionVersionModes.keys()) {
-      if (this.isServerKeyForId(key, serverId)) this.connectionVersionModes.delete(key)
-    }
     const pendingKeys = [...this.pendingConnections.keys()].filter((key) => this.isServerKeyForId(key, serverId))
     for (const key of pendingKeys) {
       this.connectionGenerations.delete(key)
@@ -1447,7 +1501,29 @@ export class McpRuntimeService extends BaseService {
       return pending ? [pending.catch(() => undefined)] : []
     })
     if (pendingConnections.length) await Promise.all(pendingConnections)
-    const keys = new Set([...this.connections.keys(), ...this.pendingConnectionClosures.keys()])
+    const fallbackKeys = [...this.pendingLegacyToolFallbacks.keys()].filter((key) =>
+      this.isServerKeyForId(key, serverId)
+    )
+    for (const key of fallbackKeys) {
+      this.legacyToolGenerations.delete(key)
+      this.pendingLegacyToolFallbacks.get(key)?.controller.abort()
+    }
+    const pendingFallbacks = fallbackKeys.flatMap((key) => {
+      const pending = this.pendingLegacyToolFallbacks.get(key)
+      return pending ? [pending.promise.catch(() => undefined)] : []
+    })
+    if (pendingFallbacks.length) await Promise.all(pendingFallbacks)
+    // Cleared only now: while main is still current a concurrent list failure would start a new fallback.
+    for (const key of this.legacyToolFallbackAttempted) {
+      if (this.isServerKeyForId(key, serverId)) this.legacyToolFallbackAttempted.delete(key)
+    }
+    const keys = new Set([
+      ...this.connections.keys(),
+      ...this.pendingConnectionClosures.keys(),
+      ...this.legacyToolConnections.keys(),
+      ...this.pendingLegacyToolFallbacks.keys(),
+      ...this.legacyToolFallbackAttempted.keys()
+    ])
     await Promise.all(
       [...keys].filter((key) => this.isServerKeyForId(key, serverId)).map((key) => this.closeConnection(key))
     )
