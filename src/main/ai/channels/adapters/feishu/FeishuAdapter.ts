@@ -129,7 +129,11 @@ class FeishuAdapter extends ChannelAdapter {
   private shouldStop = false
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private connectSignal: AbortSignal | null = null
+  private reconnectAbort: AbortController | null = null
+  private isConnecting = false
+  // Bumped on disconnect/abort/new attempt so unsettled handshakes cannot hijack a newer session.
+  private connectAttemptId = 0
+  private channelAttemptId = 0
   private readonly reconnectDelays = [1000, 2000, 5000, 10000, 30000, 60000]
   private readonly maxReconnectAttempts = 50
 
@@ -152,9 +156,13 @@ class FeishuAdapter extends ChannelAdapter {
   }
 
   protected override async performConnect(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return
     this.shouldStop = false
+    this.connectAttemptId++
+    this.isConnecting = false
     this.reconnectAttempts = 0
-    this.connectSignal = signal
+    this.clearReconnectTimer()
+    this.abortReconnect()
 
     if (!this.appId || !this.appSecret) {
       this.startRegistrationInBackground(signal)
@@ -164,107 +172,154 @@ class FeishuAdapter extends ChannelAdapter {
     await this.startChannel(signal)
   }
 
+  override abortConnect(): void {
+    super.abortConnect()
+    this.connectAttemptId++
+    this.isConnecting = false
+    this.clearReconnectTimer()
+    this.abortReconnect()
+  }
+
   private async startChannel(signal: AbortSignal): Promise<void> {
-    const sdkLogger: Lark.Logger = {
-      error: (...args) => this.log.error('Feishu SDK error', { detail: args.map(String).join(' ') }),
-      warn: (...args) => this.log.warn('Feishu SDK warning', { detail: args.map(String).join(' ') }),
-      info: (...args) => this.log.info('Feishu SDK', { detail: args.map(String).join(' ') }),
-      debug: (...args) => this.log.debug('Feishu SDK', { detail: args.map(String).join(' ') }),
-      trace: (...args) => this.log.debug('Feishu SDK trace', { detail: args.map(String).join(' ') })
-    }
-
-    const channel = Lark.createLarkChannel({
-      appId: this.appId,
-      appSecret: this.appSecret,
-      transport: 'websocket',
-      ...((this.encryptKey || this.verificationToken) && {
-        webhook: {
-          ...(this.encryptKey && { encryptKey: this.encryptKey }),
-          ...(this.verificationToken && { verificationToken: this.verificationToken })
-        }
-      }),
-      domain: resolveDomain(this.domain),
-      source: 'cherry-studio',
-      logger: sdkLogger,
-      loggerLevel: Lark.LoggerLevel.info,
-      httpInstance: createFeishuHttpInstance(),
-      policy: {
-        dmMode: 'open',
-        requireMention: this.mentionOnly,
-        respondToMentionAll: false
-      },
-      safety: { batch: { text: { delayMs: 0 } } },
-      outbound: { textChunkLimit: FEISHU_MAX_LENGTH },
-      wsConfig: { pingTimeout: FEISHU_PING_TIMEOUT_SECONDS }
-    })
-    this.channel = channel
-
-    let active = true
-    const isCurrent = () => active && this.channel === channel && !signal.aborted && !this.shouldStop
-    const unsubscribe = channel.on({
-      message: (message) => {
-        if (!isCurrent()) return
-        void this.handleMessage(message, isCurrent).catch((error) => {
-          this.log.error('Failed to handle Feishu message', {
-            chatId: message.chatId,
-            messageId: message.messageId,
-            error: error instanceof Error ? error.message : String(error)
-          })
-        })
-      },
-      reconnecting: () => {
-        if (!isCurrent()) return
-        this.log.warn('Feishu WebSocket reconnecting')
-      },
-      reconnected: () => {
-        if (!isCurrent()) return
-        this.markConnected()
-        this.log.info('Feishu WebSocket reconnected')
-      },
-      reject: (event) => {
-        if (!isCurrent()) return
-        this.log.warn('Feishu message rejected', { chatId: event.chatId, reason: event.reason })
-        if (event.reason === 'no_mention' || event.reason === 'mention_all_blocked') return
-        this.notifyDrop(event.chatId)
-      },
-      error: (error) => {
-        if (!isCurrent()) return
-        this.log.error('Feishu channel error', { error: error.message, code: error.code })
-      }
-    })
-
-    this.channelSubscriptions.set(channel, () => {
-      active = false
-      unsubscribe()
-    })
+    if (this.isConnecting || this.shouldStop || signal.aborted) return
+    this.isConnecting = true
+    const attemptId = ++this.connectAttemptId
 
     try {
-      await channel.connect()
+      if (this.channel) {
+        const previousChannel = this.channel
+        this.channel = null
+        await this.disconnectChannel(previousChannel)
+        if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      }
+
+      const sdkLogger: Lark.Logger = {
+        error: (...args) => this.log.error('Feishu SDK error', { detail: args.map(String).join(' ') }),
+        warn: (...args) => this.log.warn('Feishu SDK warning', { detail: args.map(String).join(' ') }),
+        info: (...args) => this.log.info('Feishu SDK', { detail: args.map(String).join(' ') }),
+        debug: (...args) => this.log.debug('Feishu SDK', { detail: args.map(String).join(' ') }),
+        trace: (...args) => this.log.debug('Feishu SDK trace', { detail: args.map(String).join(' ') })
+      }
+
+      const channel = Lark.createLarkChannel({
+        appId: this.appId,
+        appSecret: this.appSecret,
+        transport: 'websocket',
+        ...((this.encryptKey || this.verificationToken) && {
+          webhook: {
+            ...(this.encryptKey && { encryptKey: this.encryptKey }),
+            ...(this.verificationToken && { verificationToken: this.verificationToken })
+          }
+        }),
+        domain: resolveDomain(this.domain),
+        source: 'cherry-studio',
+        logger: sdkLogger,
+        loggerLevel: Lark.LoggerLevel.info,
+        httpInstance: createFeishuHttpInstance(),
+        policy: {
+          dmMode: 'open',
+          requireMention: this.mentionOnly,
+          respondToMentionAll: false
+        },
+        safety: { batch: { text: { delayMs: 0 } } },
+        outbound: { textChunkLimit: FEISHU_MAX_LENGTH },
+        wsConfig: { pingTimeout: FEISHU_PING_TIMEOUT_SECONDS }
+      })
+      this.channel = channel
+      this.channelAttemptId = attemptId
+
+      let active = true
+      const isCurrent = () =>
+        active && this.channel === channel && this.channelAttemptId === attemptId && !signal.aborted && !this.shouldStop
+      const unsubscribe = channel.on({
+        message: (message) => {
+          if (!isCurrent()) return
+          void this.handleMessage(message, isCurrent).catch((error) => {
+            this.log.error('Failed to handle Feishu message', {
+              chatId: message.chatId,
+              messageId: message.messageId,
+              error: error instanceof Error ? error.message : String(error)
+            })
+          })
+        },
+        reconnecting: () => {
+          if (!isCurrent()) return
+          this.log.warn('Feishu WebSocket reconnecting')
+        },
+        reconnected: () => {
+          if (!isCurrent()) return
+          this.markConnected()
+          this.log.info('Feishu WebSocket reconnected')
+        },
+        reject: (event) => {
+          if (!isCurrent()) return
+          this.log.warn('Feishu message rejected', { chatId: event.chatId, reason: event.reason })
+          if (event.reason === 'no_mention' || event.reason === 'mention_all_blocked') return
+          this.notifyDrop(event.chatId)
+        },
+        error: (error) => {
+          if (!isCurrent()) return
+          this.log.error('Feishu channel error', { error: error.message, code: error.code })
+        }
+      })
+
+      this.channelSubscriptions.set(channel, () => {
+        active = false
+        unsubscribe()
+      })
+
+      try {
+        await channel.connect()
+      } catch (error) {
+        const wasCurrent = this.channel === channel && this.channelAttemptId === attemptId
+        if (wasCurrent) this.channel = null
+        if (this.channel !== channel || this.channelAttemptId === attemptId) {
+          await this.disconnectChannel(channel)
+        }
+        if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId || !wasCurrent || this.channel) {
+          return
+        }
+        const message = `Feishu WebSocket connection failed: ${error instanceof Error ? error.message : String(error)}`
+        this.log.error(message)
+        this.markDisconnected(message)
+        this.scheduleReconnect()
+        return
+      }
+
+      if (
+        signal.aborted ||
+        this.shouldStop ||
+        this.connectAttemptId !== attemptId ||
+        this.channel !== channel ||
+        this.channelAttemptId !== attemptId
+      ) {
+        if (this.channel === channel && this.channelAttemptId !== attemptId) return
+        if (this.channel === channel) this.channel = null
+        await this.disconnectChannel(channel)
+        return
+      }
+
+      this.reconnectAttempts = 0
+      this.markConnected()
+      this.log.info('Feishu bot connected (WebSocket)')
     } catch (error) {
-      const wasCurrent = this.channel === channel
-      if (wasCurrent) this.channel = null
-      await this.disconnectChannel(channel)
-      if (signal.aborted || this.shouldStop || !wasCurrent || this.channel) return
+      if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       const message = `Feishu WebSocket connection failed: ${error instanceof Error ? error.message : String(error)}`
       this.log.error(message)
       this.markDisconnected(message)
       this.scheduleReconnect()
-      return
+    } finally {
+      if (this.connectAttemptId === attemptId) {
+        this.isConnecting = false
+        if (this.reconnectAbort?.signal === signal) {
+          this.reconnectAbort = null
+        }
+      }
     }
-
-    if (signal.aborted || this.shouldStop || this.channel !== channel) {
-      await this.disconnectChannel(channel)
-      return
-    }
-
-    this.reconnectAttempts = 0
-    this.markConnected()
-    this.log.info('Feishu bot connected (WebSocket)')
   }
 
   private scheduleReconnect(): void {
-    const signal = this.connectSignal
-    if (this.shouldStop || this.reconnectTimer || !signal || signal.aborted) return
+    if (this.shouldStop || this.reconnectTimer) return
 
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.log.error('Feishu max reconnect attempts reached, giving up')
@@ -277,9 +332,11 @@ class FeishuAdapter extends ChannelAdapter {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      const retrySignal = this.connectSignal
-      if (this.shouldStop || !retrySignal || retrySignal.aborted) return
-      void this.startChannel(retrySignal).catch((error) => {
+      if (this.shouldStop || this.isConnecting) return
+      const controller = new AbortController()
+      this.reconnectAbort = controller
+      void this.startChannel(controller.signal).catch((error) => {
+        if (controller.signal.aborted || this.shouldStop) return
         const msg = error instanceof Error ? error.message : String(error)
         this.markDisconnected(msg)
         this.log.error(`Feishu reconnect failed: ${msg}`)
@@ -287,6 +344,11 @@ class FeishuAdapter extends ChannelAdapter {
       })
     }, delay)
     this.reconnectTimer.unref?.()
+  }
+
+  private abortReconnect(): void {
+    this.reconnectAbort?.abort()
+    this.reconnectAbort = null
   }
 
   private clearReconnectTimer(): void {
@@ -297,18 +359,20 @@ class FeishuAdapter extends ChannelAdapter {
   }
 
   private startRegistrationInBackground(signal: AbortSignal): void {
+    if (signal.aborted || this.shouldStop) return
+    const attemptId = ++this.connectAttemptId
     this.log.info('Starting Feishu app registration flow (background)', { domain: this.domain })
     this.emitQrLogin('', 'pending')
 
-    registrationBegin(this.domain)
+    registrationBegin(this.domain, signal)
       .then(({ deviceCode, verificationUri, interval, expiresIn }) => {
-        if (signal.aborted) return
+        if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
         this.emit('qr', verificationUri)
         this.emitQrLogin(verificationUri, 'pending')
         return registrationPoll(this.domain, deviceCode, { interval, expiresIn, signal })
       })
       .then((result) => {
-        if (!result || signal.aborted) return
+        if (!result || signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
         this.appId = result.appId
         this.appSecret = result.appSecret
         this.emit('credentials', { appId: result.appId, appSecret: result.appSecret })
@@ -316,7 +380,7 @@ class FeishuAdapter extends ChannelAdapter {
         this.log.info('Feishu app registration completed')
       })
       .catch((error) => {
-        if (signal.aborted) return
+        if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
         const errorMessage = error instanceof Error ? error.message : String(error)
         this.emitQrLogin('', /expired|timed out/i.test(errorMessage) ? 'expired' : 'error')
         this.log.warn(`Registration failed: ${errorMessage}`)
@@ -332,7 +396,11 @@ class FeishuAdapter extends ChannelAdapter {
 
   protected override async performDisconnect(): Promise<void> {
     this.shouldStop = true
+    this.connectAttemptId++
+    this.isConnecting = false
+    this.reconnectAttempts = 0
     this.clearReconnectTimer()
+    this.abortReconnect()
 
     for (const stream of this.streams.values()) stream.dispose()
     this.streams.clear()

@@ -68,6 +68,16 @@ vi.mock('@larksuiteoapi/node-sdk', () => ({
 
 import { createFeishuAdapter } from '../feishu/FeishuAdapter'
 
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 function incomingMessage(overrides: Partial<NormalizedMessage> = {}): NormalizedMessage {
   return {
     messageId: 'msg-in-1',
@@ -998,4 +1008,160 @@ describe('FeishuAdapter', () => {
       expect(loggerMocks.debug).not.toHaveBeenCalled()
     }
   )
+
+  it('skips channel creation and QR registration when abortConnect() or disconnect() runs before checkReady resolves', async () => {
+    const adapter1 = createAdapter()
+    const connect1 = adapter1.connect()
+    adapter1.abortConnect()
+    await connect1
+    expect(mockConnect).not.toHaveBeenCalled()
+    expect(adapter1.connected).toBe(false)
+
+    const adapter2 = createAdapter({ channelId: 'ch-2' })
+    const connect2 = adapter2.connect()
+    await adapter2.disconnect()
+    await connect2
+    expect(mockConnect).not.toHaveBeenCalled()
+    expect(adapter2.connected).toBe(false)
+
+    const qrLoginSpy = vi.fn()
+    const adapter3 = createAdapter({ channelId: 'ch-3', app_id: '', app_secret: '' })
+    adapter3.on('qrLogin', qrLoginSpy)
+    const connect3 = adapter3.connect()
+    adapter3.abortConnect()
+    await connect3
+    await Promise.resolve()
+    expect(registrationMocks.begin).not.toHaveBeenCalled()
+    expect(qrLoginSpy).not.toHaveBeenCalled()
+  })
+
+  it('clears pending reconnect timers on abortConnect() so a later connect() is not overwritten by a stale timer', async () => {
+    vi.useFakeTimers()
+    mockConnect.mockRejectedValueOnce(new Error('fetch failed')).mockResolvedValue(undefined)
+    const adapter = createAdapter()
+
+    await adapter.connect()
+    expect(adapter.connected).toBe(false)
+    expect(mockConnect).toHaveBeenCalledTimes(1)
+
+    adapter.abortConnect()
+    await adapter.connect()
+    expect(mockConnect).toHaveBeenCalledTimes(2)
+    expect(adapter.connected).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mockConnect).toHaveBeenCalledTimes(2)
+    expect(adapter.connected).toBe(true)
+    await adapter.disconnect()
+  })
+
+  it('resets reconnect state on disconnect() and keeps a fresh connect() isolated from unsettled reconnect attempts', async () => {
+    vi.useFakeTimers()
+    const retryHandshake = deferred<void>()
+    mockConnect
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(retryHandshake.promise)
+      .mockResolvedValueOnce(undefined)
+    const adapter = createAdapter()
+
+    await adapter.connect()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mockConnect).toHaveBeenCalledTimes(2)
+    expect(adapter.reconnectAttempts).toBe(1)
+
+    await adapter.disconnect()
+    expect(adapter.reconnectAttempts).toBe(0)
+
+    const statuses: Array<{ connected: boolean }> = []
+    adapter.on('statusChange', (status) => statuses.push(status))
+    await adapter.connect()
+    expect(adapter.connected).toBe(true)
+    expect(mockConnect).toHaveBeenCalledTimes(3)
+
+    mockDisconnect.mockClear()
+    mockWsClose.mockClear()
+    const onMessage = vi.fn()
+    adapter.on('message', onMessage)
+
+    retryHandshake.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(adapter.connected).toBe(true)
+    expect(statuses.map((status) => status.connected)).toEqual([true])
+    expect(mockConnect).toHaveBeenCalledTimes(3)
+    expect(mockDisconnect).not.toHaveBeenCalled()
+    expect(mockWsClose).not.toHaveBeenCalled()
+
+    await channelHandlers.message(incomingMessage())
+    expect(onMessage).toHaveBeenCalledOnce()
+    await adapter.disconnect()
+  })
+
+  it('ignores late settlement of an abortConnect()-cancelled reconnect handshake after a fresh connect()', async () => {
+    vi.useFakeTimers()
+    const retryHandshake = deferred<void>()
+    mockConnect
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(retryHandshake.promise)
+      .mockResolvedValueOnce(undefined)
+    const adapter = createAdapter()
+
+    await adapter.connect()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mockConnect).toHaveBeenCalledTimes(2)
+
+    adapter.abortConnect()
+    await adapter.connect()
+    expect(adapter.connected).toBe(true)
+    expect(mockConnect).toHaveBeenCalledTimes(3)
+
+    mockDisconnect.mockClear()
+    mockWsClose.mockClear()
+    const onMessage = vi.fn()
+    adapter.on('message', onMessage)
+
+    retryHandshake.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(adapter.connected).toBe(true)
+    expect(mockDisconnect).not.toHaveBeenCalled()
+    expect(mockWsClose).not.toHaveBeenCalled()
+
+    await channelHandlers.message(incomingMessage())
+    expect(onMessage).toHaveBeenCalledOnce()
+    await adapter.disconnect()
+  })
+
+  it('forwards AbortSignal to registrationBegin and aborts it on abortConnect() and disconnect()', async () => {
+    let signal1: AbortSignal | undefined
+    registrationMocks.begin.mockImplementationOnce((_domain: string, signal?: AbortSignal) => {
+      signal1 = signal
+      return new Promise(() => {})
+    })
+    const adapter1 = createAdapter({ app_id: '', app_secret: '' })
+    await adapter1.connect()
+    await vi.waitFor(() => expect(registrationMocks.begin).toHaveBeenCalledOnce())
+
+    expect(signal1).toBeInstanceOf(AbortSignal)
+    expect(signal1!.aborted).toBe(false)
+    adapter1.abortConnect()
+    expect(signal1!.aborted).toBe(true)
+
+    let signal2: AbortSignal | undefined
+    registrationMocks.begin.mockImplementationOnce((_domain: string, signal?: AbortSignal) => {
+      signal2 = signal
+      return new Promise(() => {})
+    })
+    const adapter2 = createAdapter({ channelId: 'ch-2', app_id: '', app_secret: '' })
+    await adapter2.connect()
+    await vi.waitFor(() => expect(registrationMocks.begin).toHaveBeenCalledTimes(2))
+
+    expect(signal2).toBeInstanceOf(AbortSignal)
+    expect(signal2!.aborted).toBe(false)
+    await adapter2.disconnect()
+    expect(signal2!.aborted).toBe(true)
+  })
 })
