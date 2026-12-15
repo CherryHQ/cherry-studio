@@ -105,8 +105,6 @@
   /* A translucent tab can't hide a border underneath it. Draw the two exposed segments instead. */
   [data-ui~='app.shell']:has(.shell-tab[data-active='true']) {
     main[data-ui~='app.content'] {
-      /* Keep docked panes below the frame segments drawn by the tab bar. */
-      isolation: isolate;
       border-top: 0;
     }
 
@@ -115,7 +113,8 @@
       content: '';
       position: absolute;
       position-anchor: --active-shell-tab;
-      z-index: 1;
+      /* Keep the frame above docked panels and below window-wide dialogs. */
+      z-index: 75;
       top: 100%;
       height: 12px;
       border: 0.5px solid transparent;

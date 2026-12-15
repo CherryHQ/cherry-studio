@@ -128,7 +128,7 @@ export function CreateAvatarPicker({
       {picker}
       <div className="flex w-full flex-col gap-2 rounded-xl border border-border/70 bg-muted/30 px-2.5 py-2">
         <div className="flex w-full items-center justify-center gap-1.5">
-          <div className="flex flex-wrap items-center justify-center gap-1.5 py-0.5">
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-1 py-0.5">
             {CHERRY_IP_OUTFIT_IDS.map((outfitId) => {
               const label = t(CHERRY_IP_OUTFIT_LABEL_KEYS[outfitId])
               const selected = !avatarImage && selectedPreset === outfitId
@@ -141,10 +141,10 @@ export function CreateAvatarPicker({
                   aria-pressed={selected}
                   onClick={() => selectPreset(outfitId, false, selectedColor)}
                   className={cn(
-                    'relative shrink-0 cursor-pointer rounded-xl p-1 transition-all hover:bg-muted',
+                    'relative flex aspect-square min-w-0 max-w-9.5 flex-1 cursor-pointer items-center justify-center rounded-xl p-1 transition-all hover:bg-muted',
                     selected ? 'bg-muted ring-1 ring-border-strong' : 'opacity-85 hover:opacity-100'
                   )}>
-                  <CherryIpAvatar outfit={outfitId} color={selectedColor} size={30} shape="square" animated={false} />
+                  <CherryIpAvatar outfit={outfitId} color={selectedColor} shape="square" animated={false} />
                 </button>
               )
             })}
