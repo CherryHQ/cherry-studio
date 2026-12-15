@@ -10,7 +10,7 @@ import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
-import { IpcError } from '@shared/ipc/errors/IpcError'
+import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
 const {
   appGetMock,
@@ -463,7 +463,8 @@ describe('aiHandlers', () => {
       expect(onFetch).toHaveBeenCalledTimes(3)
       expect(outcome).toBeInstanceOf(IpcError)
       if (!(outcome instanceof IpcError)) throw new Error('Expected the AI IPC error envelope')
-      const envelope = structuredClone(outcome.toJSON())
+      const wire = JSON.stringify(outcome.toJSON())
+      const envelope = JSON.parse(wire) as SerializedIpcError
       const detail = aiErrorDetail(IpcError.fromJSON(envelope))
       expect(detail).toMatchObject({
         name: 'AI_RetryError',
@@ -471,7 +472,7 @@ describe('aiHandlers', () => {
         lastError: { name: 'AI_APICallError', statusCode: status, responseBody: null, responseHeaders: null },
         errors: [{ statusCode: 504 }, { statusCode: status }, { statusCode: status }]
       })
-      expect(JSON.stringify(envelope)).not.toContain(secret)
+      expect(wire).not.toContain(secret)
     }
   )
 
