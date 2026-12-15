@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -26,6 +27,29 @@ describe(`workspace storage protocol (${process.platform})`, () => {
   const reconcile = (state: 'active' | 'archived' = 'archived') => service.reconcileWorkspace(workspace, state, quiesce)
   const record = () => readFile(`${workspace.path}.storage.json`, 'utf8').then(JSON.parse)
   const output = (suffix = '') => readFile(path.join(`${workspace.path}${suffix}`, 'result.txt'), 'utf8')
+
+  it.each(['count', 'bytes'])(
+    'admits the exact journal %s limit and leaves the file intact on overflow',
+    async (limit) => {
+      const file = path.join(root, 'workspace-usage.json')
+      const input = { sessionId: 'session', cwd: root, owner: { kind: 'runtime' as const, contextId: 'context' } }
+      const record = () => ({ id: randomUUID(), ...input, createdAt: Date.now() })
+      const seed = Array.from({ length: limit === 'count' ? 4095 : 1 }, record)
+      if (limit === 'bytes') {
+        const remaining = 16 * 1024 * 1024 - Buffer.byteLength(JSON.stringify([...seed, record()]))
+        seed[0].cwd += 'x'.repeat(remaining)
+      }
+      await writeFile(file, JSON.stringify(seed))
+      const id = await service.acquireUsage(input)
+      const full = await readFile(file, 'utf8')
+      if (limit === 'bytes') expect(Buffer.byteLength(full)).toBe(16 * 1024 * 1024)
+      else expect(JSON.parse(full)).toHaveLength(4096)
+      await expect(service.acquireUsage(input)).rejects.toThrow(/capacity/)
+      expect(await readFile(file, 'utf8')).toBe(full)
+      await service.releaseUsage(id)
+      expect(await readFile(file, 'utf8')).toBe(JSON.stringify(seed))
+    }
+  )
 
   it('keeps the reservation during shutdown and rechecks eligibility before packing', async () => {
     let archived = true

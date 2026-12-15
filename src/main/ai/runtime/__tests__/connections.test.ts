@@ -179,6 +179,22 @@ describe('local protocol processes', () => {
     }
   )
 
+  it('confirms startup cleanup when an ACP executable disappeared', async () => {
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      executableOverride: path.join(cwd, 'missing-cli')
+    })
+    const onStartupReleased = vi.fn()
+    await expect(
+      connectAcp(
+        { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+        config,
+        cwd
+      )
+    ).rejects.toThrow()
+    expect(onStartupReleased).toHaveBeenCalledOnce()
+  })
+
   it('uses the Antigravity launch flag when the Agent requests bypass and ACP does not advertise it', async () => {
     const { config, target } = localLaunch({
       ...fixtureConfig('acp', 'antigravity-native-permissions'),
