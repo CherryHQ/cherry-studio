@@ -361,7 +361,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider, model)
   const hasMask = !!painting.maskDataUrl
   const isSvgOutput =
     typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'

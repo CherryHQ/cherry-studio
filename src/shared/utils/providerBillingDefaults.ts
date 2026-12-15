@@ -113,8 +113,12 @@ export function getCherryInPublishedPricing(modelId: string): RuntimeModelPricin
   }
 }
 
+export function getCherryInPublishedOneHourCacheWriteMultiplier(modelId: string): number | undefined {
+  return cherryInCacheDurationRates.get(modelId)?.oneHourMultiplier
+}
+
 export function getCherryInOneHourCacheWriteMultiplier(modelId: string): number {
-  return cherryInCacheDurationRates.get(modelId)?.oneHourMultiplier ?? 1.6
+  return getCherryInPublishedOneHourCacheWriteMultiplier(modelId) ?? 1.6
 }
 
 /** Only first-party catalog prices inherit the published billing rules. */
