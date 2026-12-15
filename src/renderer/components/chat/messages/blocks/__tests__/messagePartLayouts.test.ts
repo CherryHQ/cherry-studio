@@ -985,3 +985,64 @@ describe('classifyMessagePart and getPartHistoryKind', () => {
     expect(getPartHistoryKind(plainText, true)).toBe('barrier')
   })
 })
+
+describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])(
+  '%s plan visibility',
+  (toolName) => {
+    const canonical = toolName.startsWith('Task')
+      ? { kind: 'task_control', action: toolName.slice(4).toLowerCase() }
+      : { kind: 'todo_write', todos: [] }
+    const failed = { callProviderMetadata: { cherry: { canonicalTool: { ...canonical, status: 'failed' } } } }
+    const base = {
+      type: 'dynamic-tool',
+      toolName,
+      toolCallId: 'plan',
+      input: {},
+      state: 'output-available',
+      ...(toolName === 'SetTodoList' && { callProviderMetadata: { cherry: { canonicalTool: canonical } } })
+    }
+    function checkLayouts(cases: Record<string, unknown>[], visible: boolean) {
+      const parts = entries(cases.map((overrides, index) => ({ ...base, ...overrides, toolCallId: String(index) })))
+      const expected = visible ? indexes(parts) : []
+      expect(indexes(historyEntries(projectLiveMessageParts(parts)))).toEqual(expected)
+      expect(indexes(historyEntries(projectCompletedMessageParts(parts).items))).toEqual(expected)
+      if (!visible) expect(parts.map(({ part }) => classifyMessagePart(part))).toEqual(parts.map(() => 'hidden'))
+    }
+    it('keeps failures, denials and approval requests in activity', () => {
+      checkLayouts(
+        [
+          { state: 'output-error', errorText: 'Cannot save' },
+          { state: 'output-denied', approval: { id: 'a', approved: false } },
+          { state: 'approval-responded', approval: { id: 'a', approved: false } },
+          { state: 'approval-requested', approval: { id: 'a' } },
+          { ...failed, output: { error: 'Unavailable' } },
+          { ...failed, output: { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: '5' } } },
+          { output: { isError: true, content: [{ type: 'text', text: 'Unavailable' }] } },
+          { output: { isError: true, content: 'Cannot save' } },
+          ...(toolName === 'TaskUpdate'
+            ? [
+                { output: { success: false, error: 'Unavailable' } },
+                { output: { success: false, content: 'Task unavailable' } },
+                { output: { success: false, content: [{ type: 'text', text: 'Task unavailable' }] } }
+              ]
+            : [])
+        ],
+        true
+      )
+    })
+    it('hides successful, running and explicitly hidden calls', () => {
+      checkLayouts(
+        [
+          { output: { success: true } },
+          { output: { success: true, content: 'Updated' } },
+          { state: 'input-available' },
+          { state: 'input-streaming' },
+          { state: 'approval-responded', approval: { id: 'a', approved: true } },
+          { ...failed, preliminary: true, output: { isError: true } },
+          { state: 'output-error', errorText: 'Unavailable', providerMetadata: { cherry: { hidden: true } } }
+        ],
+        false
+      )
+    })
+  }
+)

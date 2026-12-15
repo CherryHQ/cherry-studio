@@ -44,7 +44,7 @@ import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
 import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
-import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingGroup, SettingsPageHeader, SettingTitle } from '@renderer/components/SettingsPrimitives'
 import { useGroupMutations } from '@renderer/hooks/useGroups'
 import { toast } from '@renderer/services/toast'
 import type { GroupItem, ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
@@ -95,7 +95,12 @@ interface Props {
   title?: ReactNode
   description?: ReactNode
   headerActions?: ReactNode
+  addActions?: ReactNode
   toolbarFooter?: ReactNode
+  splitSecondarySection?: {
+    title: string
+    predicate: (resource: ResourceItem) => boolean
+  }
 }
 
 function getGridColumnCount(width: number) {
@@ -252,7 +257,9 @@ export const ResourceGrid: FC<Props> = ({
   title,
   description,
   headerActions,
-  toolbarFooter
+  addActions: customAddActions,
+  toolbarFooter,
+  splitSecondarySection
 }) => {
   const { t } = useTranslation()
   const hasNoMatches = Boolean(search) || hasHiddenResources
@@ -272,6 +279,19 @@ export const ResourceGrid: FC<Props> = ({
   const [deletingGroup, setDeletingGroup] = useState<GroupItem | null>(null)
   const [deleting, setDeleting] = useState(false)
   const showGroupToolbar = activeResourceType === 'assistant'
+  const secondaryPredicate = isSettings ? splitSecondarySection?.predicate : undefined
+  const { primaryResources, secondaryResources } = useMemo(() => {
+    if (!secondaryPredicate) {
+      return { primaryResources: resources, secondaryResources: [] as ResourceItem[] }
+    }
+    const primary: ResourceItem[] = []
+    const secondary: ResourceItem[] = []
+    for (const resource of resources) {
+      if (secondaryPredicate(resource)) secondary.push(resource)
+      else primary.push(resource)
+    }
+    return { primaryResources: primary, secondaryResources: secondary }
+  }, [resources, secondaryPredicate])
   const unusedGroups = useMemo(() => {
     const usedIds = new Set(groups.map((group) => group.id))
     return allGroups
@@ -356,8 +376,9 @@ export const ResourceGrid: FC<Props> = ({
     }
   }, [activeGroupId, deleteGroup, deleting, deletingGroup, onGroupFilter, t])
 
-  const addActions =
-    activeResourceType === 'assistant' ? (
+  const resolvedAddActions =
+    customAddActions ??
+    (activeResourceType === 'assistant' ? (
       <AssistantAddActions
         onNew={() => onCreate('assistant')}
         onImport={onImportAssistant}
@@ -381,7 +402,7 @@ export const ResourceGrid: FC<Props> = ({
         <Plus size={isSettings ? 16 : 12} className="lucide-custom" />
         <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META[activeResourceType].labelKey) })}</span>
       </Button>
-    )
+    ))
 
   const searchInput = (
     <ResourceCatalogSearchInput
@@ -421,7 +442,7 @@ export const ResourceGrid: FC<Props> = ({
                   {headerActions}
                   {toolbarLeading}
                   {settingsSearchInput}
-                  {addActions}
+                  {resolvedAddActions}
                 </>
               }
             />
@@ -438,7 +459,7 @@ export const ResourceGrid: FC<Props> = ({
 
               <div className="flex-1" />
 
-              <div className="flex shrink-0 items-center gap-2">{addActions}</div>
+              <div className="flex shrink-0 items-center gap-2">{resolvedAddActions}</div>
             </div>
             {toolbarFooter ? (
               <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
@@ -584,6 +605,48 @@ export const ResourceGrid: FC<Props> = ({
               }
               className="py-20"
             />
+          ) : isSettings && splitSecondarySection ? (
+            <>
+              {primaryResources.length > 0 && (
+                <VirtualizedResourceGrid
+                  scrollRef={scrollRef}
+                  columnCount={columnCount}
+                  resources={primaryResources}
+                  variant={variant}
+                  allGroups={allGroups}
+                  onDelete={onDelete}
+                  onDuplicate={onDuplicate}
+                  onEdit={onEdit}
+                  onExport={onExport}
+                  onLaunchSkill={onLaunchSkill}
+                  onManagePlugin={onManagePlugin}
+                />
+              )}
+              {secondaryResources.length > 0 && (
+                <SettingGroup
+                  variant="plain"
+                  className={cn('border-t-0 pt-0', primaryResources.length > 0 ? 'mt-6' : 'mt-0')}>
+                  <SettingTitle>{splitSecondarySection.title}</SettingTitle>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                  {secondaryResources.map((resource) => (
+                    <div key={resource.id}>
+                      <ResourceCard
+                        resource={resource}
+                        variant={variant}
+                        allGroups={allGroups}
+                        onDelete={onDelete}
+                        onDuplicate={onDuplicate}
+                        onEdit={onEdit}
+                        onExport={onExport}
+                        onLaunchSkill={onLaunchSkill}
+                        onManagePlugin={onManagePlugin}
+                      />
+                      <SettingDivider className={settingsFlatDividerClassName} />
+                    </div>
+                  ))}
+                </SettingGroup>
+              )}
+            </>
           ) : (
             <VirtualizedResourceGrid
               scrollRef={scrollRef}

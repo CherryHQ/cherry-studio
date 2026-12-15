@@ -5,6 +5,7 @@ import {
   CodeXml,
   Database,
   ExternalLink,
+  Film,
   Folder,
   Globe,
   Loader2,
@@ -22,12 +23,17 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
+import { Dify } from '@cherrystudio/ui/icons/providers'
+import braveLogo from '@renderer/assets/images/mcp/brave.svg'
+import didiLogo from '@renderer/assets/images/mcp/didi.svg'
+import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
+import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
 import { getIconDisplayConfig } from '@renderer/components/icons/iconDisplayConfig'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -56,6 +62,8 @@ import { providers as providerConfigs } from './providers/config'
 const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.flomo]: NotebookPen,
   [BuiltinMcpServerNames.qveris]: SearchCode,
+  [BuiltinMcpServerNames.kling]: Film,
+  [BuiltinMcpServerNames.klingCn]: Film,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
   [BuiltinMcpServerNames.sequentialThinking]: Workflow,
   [BuiltinMcpServerNames.fetch]: Globe,
@@ -68,15 +76,44 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.nowledgeMem]: Database
 }
 
+const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = {
+  [BuiltinMcpServerNames.qveris]: qverisLogo,
+  [BuiltinMcpServerNames.braveSearch]: braveLogo,
+  [BuiltinMcpServerNames.didiMcp]: didiLogo
+}
+
+const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
+  [BuiltinMcpServerNames.flomo]: 'flomoapp.com',
+  [BuiltinMcpServerNames.nowledgeMem]: 'mem.nowledge.co'
+}
+
 function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']; large?: boolean }) {
   const Icon = builtinMcpIcons[name] ?? Wrench
   const displayConfig = getIconDisplayConfig('mini-app', 'mcp')
+  const brandAsset = builtinMcpBrandAssets[name]
+  const brandHost = builtinMcpBrandFaviconHosts[name]
+  const glyph =
+    name === BuiltinMcpServerNames.difyKnowledge ? (
+      <Dify className="size-full" aria-hidden />
+    ) : brandAsset ? (
+      <img src={brandAsset} alt="" className="size-full object-cover" aria-hidden />
+    ) : brandHost ? (
+      <FallbackFavicon
+        hostname={brandHost}
+        alt=""
+        fullBleed
+        fallback={<Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />}
+      />
+    ) : (
+      <Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />
+    )
+
   return (
     <span
       aria-hidden="true"
       className={`flex shrink-0 items-center justify-center overflow-hidden bg-muted text-foreground ${large ? 'size-14' : 'size-10'}`}
       style={{ borderRadius: displayConfig?.borderRadius }}>
-      <Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />
+      {glyph}
     </span>
   )
 }
@@ -133,7 +170,7 @@ export function MarketplaceMcp({
   const busy = selected ? catalog.adding.has(selected.name) : false
   const configure = (id: string) => {
     setSelected(null)
-    openSettingsTab(`/settings/mcp/settings/${id}`)
+    openRoute(`/app/marketplace/mcp/${encodeURIComponent(id)}`)
   }
   const add = async (preset: McpServerPreset) => {
     const existing = catalog.findInstalled(preset)
@@ -280,15 +317,8 @@ export function MarketplaceMcp({
               trigger.current = event.currentTarget
               setSelected(preset)
             }}
-            action={action(preset)}>
-            {catalog.findInstalled(preset) ? (
-              <span className="mt-1 block text-xs font-normal text-success">{t('marketplace.added')}</span>
-            ) : preset.shouldConfig ? (
-              <span className="mt-1 block text-xs font-normal text-foreground-tertiary">
-                {t('settings.mcp.requiresConfig')}
-              </span>
-            ) : null}
-          </MarketplaceCard>
+            action={action(preset)}
+          />
         )}
       />
       <Dialog

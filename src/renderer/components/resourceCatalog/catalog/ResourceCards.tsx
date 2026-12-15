@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
@@ -11,7 +12,9 @@ import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
 import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
+import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
+import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 import { ResourceCardMenu } from './ResourceCardMenu'
 import { SkillSourceBadge } from './SkillSourceBadge'
 
@@ -82,15 +85,23 @@ export function ResourceCard({
   onManagePlugin
 }: ResourceCardProps) {
   const { t } = useTranslation()
+  const extensionsCtx = useOptionalExtensionsContext()
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
-  const isPluginSkill = r.type === 'skill' && (Boolean(r.raw.sourcePluginId) || r.raw.source === 'plugin')
+  const isPluginSkill =
+    r.type === 'skill' &&
+    isPluginManagedSkill(
+      r.raw,
+      extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
+    )
+  const effectiveSkillSource = r.type === 'skill' ? resolveEffectiveSkillSource(r.raw) : undefined
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)
   const visibleGroup = r.type === 'assistant' ? r.groupName : undefined
-  const skillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
+  const rawSkillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
+  const skillVersion = rawSkillVersion && rawSkillVersion !== '0.0.0' ? rawSkillVersion : undefined
   const ContentRow = isSkillSettings ? SettingRow : 'div'
 
   return (
@@ -114,7 +125,9 @@ export function ResourceCard({
       onKeyDown={(e) => activateCardOnKeyDown(e, () => onEdit(r))}>
       <div className={isSkillSettings ? 'py-1' : isSettings ? 'p-4' : 'p-3.5'}>
         <ContentRow className={isSkillSettings ? 'flex-nowrap gap-3' : 'flex items-center gap-3'}>
-          {!isSkillSettings && (
+          {isSkillSettings ? (
+            <MarketplaceSkillIcon skill={{ icon: null, sourceUrl: r.raw.sourceUrl ?? null }} size="sm" />
+          ) : (
             <div
               className={cn(
                 'flex size-10 shrink-0 items-center justify-center rounded-lg text-base',
@@ -145,9 +158,9 @@ export function ResourceCard({
                   {skillVersion}
                 </Badge>
               )}
-              {r.type === 'skill' ? (
+              {r.type === 'skill' && effectiveSkillSource ? (
                 <SkillSourceBadge
-                  source={r.raw.source}
+                  source={effectiveSkillSource}
                   sourceUrl={r.raw.sourceUrl}
                   className={isSkillSettings ? 'border border-border bg-transparent text-muted-foreground' : undefined}
                 />

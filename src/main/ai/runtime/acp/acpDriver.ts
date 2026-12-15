@@ -36,7 +36,10 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
           systemPrompt: input.systemPrompt,
           additionalDirectories: input.additionalDirectories
         }),
-      () => live.close()
+      async () => {
+        await live.close()
+        input.onStartupReleased?.()
+      }
     )
   }
   const live = await start()

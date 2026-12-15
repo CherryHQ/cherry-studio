@@ -76,6 +76,7 @@ const CHERRY_SESSION_SHORT_NAMES = new Set<string>([
 ])
 
 const CHERRY_AGENT_TOOL_NAMES = new Set<string>([
+  'todo_write',
   'web_fetch',
   KB_SEARCH_TOOL_NAME,
   KB_LIST_TOOL_NAME,

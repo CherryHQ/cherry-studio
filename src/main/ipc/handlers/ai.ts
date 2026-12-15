@@ -12,7 +12,6 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
-import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
@@ -497,6 +496,24 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     )
     return { deletedIds: result.deletedIds }
   },
+  'ai.agent.session.workspace.set': async ({ sessionId, workspace }) => {
+    try {
+      return await exposeAiStreamAdmission(() =>
+        application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace)
+      )
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Workspace'))
+        throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
+      if (isDataApiResourceNotFoundError(error, 'Session'))
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.message)
+      if (
+        isDataApiError(error) &&
+        (error.code === ErrorCode.INVALID_OPERATION || error.code === ErrorCode.RESOURCE_LOCKED)
+      )
+        throw new IpcError(error.code, error.message)
+      throw error
+    }
+  },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
   'ai.agent.session.reassign': ({ sessionId, agentId }) => reassignAgentSession(sessionId, agentId),
   'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
@@ -522,7 +539,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.workspace.register': async ({ path, name }) =>
-    agentWorkspaceStorageService.registerWorkspace(path, { name }),
+    application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name }),
   'ai.agent.workspace.delete': ({ workspaceId }) =>
     application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
 

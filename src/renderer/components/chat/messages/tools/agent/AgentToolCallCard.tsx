@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
@@ -102,6 +103,7 @@ function mapStatusToPhase(status: ToolStatus | undefined, hasError: boolean): To
 
 type AgentToolCallCardProps = {
   toolCallId?: string
+  toolTaskId?: string
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
@@ -109,6 +111,7 @@ type AgentToolCallCardProps = {
   isStreaming?: boolean
   status?: ToolStatus
   hasError?: boolean
+  errorText?: string
   isCherrySessionTool?: boolean
   openFlowOnClick?: boolean
   showInlineDetails?: boolean
@@ -116,6 +119,7 @@ type AgentToolCallCardProps = {
 
 export function AgentToolCallCard({
   toolCallId,
+  toolTaskId,
   toolName,
   input,
   output: rawOutput,
@@ -123,6 +127,7 @@ export function AgentToolCallCard({
   isStreaming = false,
   status,
   hasError = false,
+  errorText: propErrorText,
   isCherrySessionTool = false,
   openFlowOnClick = false,
   showInlineDetails = true
@@ -186,9 +191,11 @@ export function AgentToolCallCard({
               : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const hasPresentationBody = Boolean(deferredOutput) || Boolean(presentation.renderBody)
-  const errorText = shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
-    ? extractToolErrorText(output)
-    : undefined
+  const hasMissingFallbackOutput = presentation.key === 'unknown-tool' && !deferredOutput && output == null
+  const errorText =
+    hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
+      ? (propErrorText ?? extractToolErrorText(output))
+      : undefined
   const renderBody = deferredOutput
     ? () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
     : presentation.renderBody
@@ -213,7 +220,16 @@ export function AgentToolCallCard({
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
       bodyClassName={presentation.bodyClassName}
-      actions={presentation.actions}
+      actions={
+        toolTaskId ? (
+          <div className="flex items-center gap-1">
+            {presentation.actions}
+            <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+          </div>
+        ) : (
+          presentation.actions
+        )
+      }
       headerLink={presentation.headerLink}
       headerTrailing={
         presentation.headerTrailing || (presentation.headerLink && statusIndicator) ? (
