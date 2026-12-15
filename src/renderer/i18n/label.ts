@@ -205,7 +205,7 @@ const sidebarIconKeyMap = {
   assistants: 'title.chat',
   agents: 'title.work',
   paintings: 'title.paintings',
-  marketplace: 'title.marketplace',
+  marketplace: 'extensions.title',
   translate: 'translate.title',
   mini_app: 'miniApp.title',
   knowledge: 'knowledge.title',

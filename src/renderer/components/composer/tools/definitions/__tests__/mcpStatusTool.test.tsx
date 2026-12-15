@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   mcpServers: [] as McpServer[],
   mcpServerOptions: [] as Array<{ enabled?: boolean } | undefined>,
   open: vi.fn(),
-  openSettingsTab: vi.fn(),
+  openRoute: vi.fn(),
   registerLaunchers: vi.fn<(launchers: unknown[], footerActions?: unknown[]) => () => void>(() => () => undefined),
   toastError: vi.fn(),
   updateAgent: vi.fn(),
@@ -63,7 +63,7 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 
 vi.mock('@renderer/services/mainWindowNavigation', () => ({
-  openSettingsTab: mocks.openSettingsTab
+  openRoute: mocks.openRoute
 }))
 
 const editDialogMocks = vi.hoisted(() => ({ openResourceEditDialog: vi.fn() }))
@@ -426,6 +426,6 @@ describe('mcpStatusTool', () => {
 
     action.action({} as any)
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/mcp/servers')
+    expect(mocks.openRoute).toHaveBeenCalledWith('/app/marketplace/mcp')
   })
 })

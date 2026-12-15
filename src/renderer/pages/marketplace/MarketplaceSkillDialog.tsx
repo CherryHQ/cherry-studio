@@ -26,6 +26,7 @@ type Props = {
   onOpenChange: (open: boolean) => void
   onReturnFocus: () => void
   installedCount: number
+  installedComplete?: boolean
   installing: boolean
   installedLoading: boolean
   failures: MarketplaceInstallResult['failed']
@@ -40,6 +41,7 @@ export function MarketplaceSkillDialog({
   onOpenChange,
   onReturnFocus,
   installedCount,
+  installedComplete,
   installing,
   installedLoading,
   failures,
@@ -77,7 +79,7 @@ export function MarketplaceSkillDialog({
   if (!skill) return null
   const item = detail ?? skill
   const text = (value: { en: string; zh: string | null }) => localizeMarketplaceText(value, i18n.language)
-  const installed = item.members.length > 0 && installedCount === item.members.length
+  const installed = installedComplete ?? (item.members.length > 0 && installedCount === item.members.length)
   const source = item.githubRepoUrl || item.sourceUrl
   const validSource = source && /^https?:\/\//i.test(source) ? source : null
   const date = new Date(item.releaseDate)

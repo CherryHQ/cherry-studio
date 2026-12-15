@@ -235,9 +235,14 @@ export default function Sidebar({
         }
         const activateInNewTab =
           isResolved && provider && resolution.resource.supportsNewTab ? () => activate(true) : undefined
+        const dataUi =
+          shortcut.target.locator.providerId === 'core.app' && shortcut.target.locator.resourceId === 'marketplace'
+            ? 'sidebar.extensions'
+            : undefined
 
         return {
           key: shortcut.id,
+          dataUi,
           label,
           renderIcon,
           disabled: !isResolved || !provider,
