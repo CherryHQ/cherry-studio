@@ -108,6 +108,7 @@ import {
   type AgentPermissionMode,
   type UpdateAgentDto
 } from '@shared/data/api/schemas/agents'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -209,6 +210,10 @@ const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
 const USER_STOP_REASONS: ReadonlySet<unknown> = new Set(['user-requested', 'remote-cancel'])
 type NativeInputState = Extract<AgentRuntimeEvent, { type: 'input-state' }>['input']
 type RuntimeTurnCompletion = Extract<AgentRuntimeEvent, { type: 'turn-complete' }>
+type StandaloneCompactionFailureReason = 'stale' | 'busy' | 'background-work' | 'unavailable' | 'failed'
+type StandaloneCompactionResult =
+  | { accepted: true; compacted?: boolean }
+  | { accepted: false; reason: StandaloneCompactionFailureReason; error?: string }
 /** Shown on a card whose requesting runtime went away before the user could answer it. */
 const ABANDONED_APPROVAL_ERROR = 'The runtime connection closed before this request was answered'
 
@@ -249,6 +254,7 @@ export interface BeginAgentSessionTurnInput {
   assistantMessageId: string
   userMessage?: AgentSessionMessageEntity
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -285,6 +291,7 @@ export interface AgentSessionRuntimeSnapshot {
 }
 
 export interface AgentSessionInteractionState {
+  autoApproveHeadlessTools?: boolean
   currentTurn: 'none' | 'interactive' | 'headless'
   userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -320,6 +327,7 @@ type AgentSessionRun = {
   parentId?: string
   origin?: AutonomousTurnOrigin
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
   permissionModeOverride?: AgentPermissionMode
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
@@ -336,6 +344,7 @@ type QueuedAgentSessionInput = {
   steer?: boolean
   /** The follow-up must open a responder-less/headless turn. */
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -1117,6 +1126,7 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? []) ?? [],
       fastMode: input.fastMode === true,
       headless: input.headless === true,
+      ...(input.headless === true && input.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
       permissionModeOverride: input.permissionModeOverride,
       trustedNotifyChannels: input.trustedNotifyChannels
     })
@@ -1776,6 +1786,7 @@ export class AgentSessionRuntimeService extends BaseService {
     message: AgentSessionMessageEntity,
     opts: {
       headless?: boolean
+      autoApproveHeadlessTools?: boolean
       permissionModeOverride?: AgentPermissionMode
       trustedNotifyChannels?: readonly NotifyChannel[]
       messageSnapshot?: MessageSnapshot
@@ -1831,6 +1842,7 @@ export class AgentSessionRuntimeService extends BaseService {
       fastMode,
       steer: !opts.followUp,
       ...(headless ? { headless } : {}),
+      ...(headless && opts.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
       ...(opts.permissionModeOverride ? { permissionModeOverride: opts.permissionModeOverride } : {}),
       ...(trustedNotifyChannels !== undefined ? { trustedNotifyChannels } : {}),
       ...(messageSnapshot ? { messageSnapshot } : {})
@@ -2696,7 +2708,7 @@ export class AgentSessionRuntimeService extends BaseService {
     agent: AgentEntity | null = agentService.getAgent(entry.agentId)
   ): AgentSessionConnectionTarget {
     const localWorkingDirectory =
-      entry.agentType === 'local' ? agentSessionService.getById(entry.sessionId).workspace.path : undefined
+      entry.agentType === 'local' ? getSessionWorkingDirectory(agentSessionService.getById(entry.sessionId)) : undefined
     const turn = this.currentTurn(entry)
     const localPermissionMode =
       entry.agentType === 'local' && !entry.secondaryContextId ? agent?.configuration?.permission_mode : undefined
@@ -3677,7 +3689,7 @@ export class AgentSessionRuntimeService extends BaseService {
       !generation ||
       (expectedConnection && generation !== expectedConnection)
     )
-      return { accepted: false }
+      return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
 
     const live = capabilities?.liveCatalog
       ? await connection.getSupportedCommands?.(!commandName && capabilities.liveCatalog === 'query' ? true : undefined)
@@ -3687,14 +3699,21 @@ export class AgentSessionRuntimeService extends BaseService {
       !this.isCurrentGeneration(entry, generation) ||
       this.currentConnection(entry) !== connection ||
       entry.closing ||
-      entry.stopping ||
       agentSessionMessageService.captureHead(sessionId) !== branchHead
     )
-      return { accepted: false }
+      return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('stale') }) }
+    // A stop this session is still confirming keeps the same connection and generation: the command is
+    // refused for now, it did not outlive them, so do not tell the person the agent reconnected.
+    if (entry.stopping) return { accepted: false, ...(compact && { notice: this.compactionRejectionNotice('busy') }) }
 
     if (commandName && command && command.name !== commandName) return missing()
     const discovered = !commandName && command ? { commandName: command.name, generation } : {}
-    if (entry.slashCommandRequestId) return { accepted: false, ...discovered }
+    if (entry.slashCommandRequestId)
+      return {
+        accepted: false,
+        ...discovered,
+        ...(compact && { notice: this.compactionRejectionNotice('busy') })
+      }
     if (command?.skill || command?.submitAsMessage) return { accepted: false, submitAsMessage: true }
     if (command?.argsAsMessage && invocation.args) return { accepted: false, submitAsMessage: true }
     if (command?.name === 'plan' && invocation.args && !command.subcommands?.includes(invocation.args)) {
@@ -3713,25 +3732,27 @@ export class AgentSessionRuntimeService extends BaseService {
       (!invocation.args || connection.compactWithInstructions) &&
       command?.builtin !== false
     ) {
-      const { accepted, compacted } = await this.runStandaloneCompaction(
-        sessionId,
-        generation,
-        invocation.args || undefined
-      )
-      const notice =
-        compacted === undefined
+      const result = await this.runStandaloneCompaction(sessionId, generation, invocation.args || undefined)
+      const notice = result.accepted
+        ? result.compacted === undefined
           ? undefined
           : {
               severity: 'info' as const,
-              title: compacted ? t('common.channel_session_compacted') : t('common.agent_compaction_unchanged')
+              title: result.compacted ? t('common.channel_session_compacted') : t('common.agent_compaction_unchanged')
             }
-      return { accepted, ...discovered, ...(notice && { notice }) }
+        : this.compactionRejectionNotice(result.reason, result.error)
+      return { accepted: result.accepted, ...discovered, ...(notice && { notice }) }
     }
     if (!command) {
       if (capabilities?.liveCatalog === 'query' && !live) return { accepted: false }
       return missing()
     }
-    if (!connection.executeCommand) return { accepted: false, ...discovered }
+    if (!connection.executeCommand)
+      return {
+        accepted: false,
+        ...discovered,
+        ...(compact && { notice: this.compactionRejectionNotice('unavailable') })
+      }
     if (senderId) entry.interactionWindowId = senderId
     const requestId = uuidv7()
     entry.slashCommandRequestId = requestId
@@ -3827,29 +3848,43 @@ export class AgentSessionRuntimeService extends BaseService {
     return (await this.runStandaloneCompaction(sessionId, expectedConnection, instructions)).accepted
   }
 
+  private compactionRejectionNotice(reason: StandaloneCompactionFailureReason, error?: string): LocalAgentNotice {
+    switch (reason) {
+      case 'busy':
+        return { severity: 'warning', title: t('common.agent_compaction_busy') }
+      case 'background-work':
+        return { severity: 'warning', title: t('common.agent_compaction_background') }
+      case 'stale':
+        return { severity: 'warning', title: t('common.agent_compaction_reconnected') }
+      case 'unavailable':
+        return { severity: 'warning', title: t('common.agent_compaction_unavailable') }
+      case 'failed':
+        return {
+          severity: 'error',
+          title: t('common.agent_compaction_failed'),
+          ...(error ? { description: error } : {})
+        }
+    }
+  }
+
   private async runStandaloneCompaction(
     sessionId: string,
     expectedConnection: string,
     instructions?: string
-  ): Promise<{ accepted: boolean; compacted?: boolean }> {
+  ): Promise<StandaloneCompactionResult> {
     this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
     const connection = entry && this.currentConnection(entry)
     const compact = connection?.compact
-    if (
-      !entry ||
-      !connection ||
-      !compact ||
-      (instructions && !connection.compactWithInstructions) ||
-      entry.connectionGeneration !== expectedConnection ||
-      this.isSessionBusy(sessionId)
-    )
-      return { accepted: false }
+    if (!entry || !connection || !compact || (instructions && !connection.compactWithInstructions))
+      return { accepted: false, reason: 'unavailable' }
+    if (entry.connectionGeneration !== expectedConnection) return { accepted: false, reason: 'stale' }
+    if (this.isSessionBusy(sessionId)) return { accepted: false, reason: 'busy' }
     if (
       hasAgentSessionRuntimeBackgroundWork(entry.runtimeState) ||
       [...(entry.pendingInputs?.values() ?? [])].some((pending) => pending.generation === expectedConnection)
     )
-      return { accepted: false }
+      return { accepted: false, reason: 'background-work' }
 
     this.handleCompactionStart(entry, 'manual', agentSessionMessageService.captureHead(sessionId))
     const result = await compact(instructions).catch((error: unknown) => ({
@@ -3857,7 +3892,7 @@ export class AgentSessionRuntimeService extends BaseService {
       error: { code: 'missing-receipt', message: error instanceof Error ? error.message : String(error) }
     }))
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
-      return { accepted: false }
+      return { accepted: false, reason: 'stale' }
     if (result.status === 'confirmed') {
       this.invalidateContextUsage(entry)
       this.handleCompactionComplete(entry, {
@@ -3883,7 +3918,9 @@ export class AgentSessionRuntimeService extends BaseService {
       )
     }
     if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
-    return result.status === 'confirmed' ? { accepted: true, compacted: result.value?.compacted } : { accepted: false }
+    return result.status === 'confirmed'
+      ? { accepted: true, compacted: result.value?.compacted }
+      : { accepted: false, reason: 'failed', error: result.error.message }
   }
 
   private publishRuntimeControls(entry: AgentSessionRuntimeEntry, connection?: AgentRuntimeConnection): void {
@@ -4920,6 +4957,9 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: pending.knowledgeBaseIds,
       fastMode: pending.fastMode,
       headless: pending.headless,
+      ...(pending.headless === true && pending.autoApproveHeadlessTools === true
+        ? { autoApproveHeadlessTools: true }
+        : {}),
       permissionModeOverride: pending.permissionModeOverride,
       trustedNotifyChannels: pending.trustedNotifyChannels
     })
@@ -5056,12 +5096,27 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
-    if (execution.kind === 'run-handoff')
-      return { currentTurn, userResponse: execution.reply.turn.headless ? 'unavailable' : 'stream' }
+    if (execution.kind === 'run-handoff') {
+      const replyTurn = execution.reply.turn
+      return {
+        currentTurn,
+        userResponse: replyTurn.headless ? 'unavailable' : 'stream',
+        ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
+          ? { autoApproveHeadlessTools: true }
+          : {})
+      }
+    }
+    const unattended: AgentSessionInteractionState = {
+      currentTurn,
+      userResponse: 'unavailable',
+      ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
+        ? { autoApproveHeadlessTools: true }
+        : {})
+    }
     const backgroundResponder = getAgentSessionRuntimeOccupancy(entry.runtimeState)?.background?.responder
     if (backgroundResponder) {
       if (backgroundResponder === 'headless') {
-        return { currentTurn, userResponse: 'unavailable' }
+        return unattended
       }
       // A background wake is deliberately an independent interaction. It must not attach approval
       // UI to a prior turn's stream merely because the receive-only projection is still opening.
@@ -5070,7 +5125,7 @@ export class AgentSessionRuntimeService extends BaseService {
         hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
       return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
     }
-    if (currentTurn !== 'interactive') return { currentTurn, userResponse: 'unavailable' }
+    if (currentTurn !== 'interactive') return unattended
     const hasStream =
       hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
     return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }

@@ -134,11 +134,19 @@ export function killProcessTree(child: ChildProcess): void {
  * POSIX signals the negative PID (the detached child's process group) and swallows
  * ESRCH (the group is already gone).
  */
-export async function terminateProcessTree(child: ChildProcess, force: boolean, label: string): Promise<void> {
+export async function terminateProcessTree(
+  child: ChildProcess,
+  force: boolean,
+  label: string,
+  timeoutMs?: number
+): Promise<void> {
   if (!child.pid) return
   if (isWin) {
     const args = ['/PID', String(child.pid), '/T', ...(force ? ['/F'] : [])]
-    await execFileAsync('taskkill', args, { windowsHide: true }).catch((error) => {
+    await execFileAsync('taskkill', args, {
+      windowsHide: true,
+      ...(timeoutMs !== undefined && { timeout: Math.max(1, timeoutMs), killSignal: 'SIGKILL' as const })
+    }).catch((error) => {
       if (child.exitCode !== null || child.signalCode !== null) return
       if (force) throw error
       logger.warn(`Failed to gracefully stop the managed ${label} process tree`, error as Error)

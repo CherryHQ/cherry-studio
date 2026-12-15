@@ -143,7 +143,8 @@ describe('Session tree populated branch upgrade', () => {
       ...sessionBefore,
       group_id: null,
       last_pos: 2,
-      local_model: null
+      local_model: null,
+      environment_id: null
     })
     expect(dbh.db.select().from(sessions).where(eq(sessions.id, 'flat')).get()).toMatchObject({
       createdAt: 10,

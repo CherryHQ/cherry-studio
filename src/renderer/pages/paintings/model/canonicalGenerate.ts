@@ -8,6 +8,8 @@ import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/t
 import { FILE_TYPE } from '@shared/types/file'
 import { createFileEntryHandle, getFileTypeByExt } from '@shared/utils/file'
 
+import { isOptionsConfigItem } from '../form/baseConfigItem'
+import { imageGenerationToFields } from '../form/imageGenerationToFields'
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
@@ -59,7 +61,8 @@ export interface CanonicalGenerateOptions<T extends PaintingData> {
  * mapping — the renderer stays vendor-agnostic.
  *
  * Empty / undefined / empty-string entries are dropped here (and again in main)
- * so the server applies its own default, except for explicit Seedream 5.5 defaults.
+ * so the server applies its own default, except for the Paintings size selection
+ * and explicit Seedream 5.5 defaults.
  */
 export async function canonicalGenerate<T extends PaintingData>(
   input: GenerateInput<T>,
@@ -106,6 +109,10 @@ export async function canonicalGenerate<T extends PaintingData>(
   // 1. Validate / coerce raw form params through the central catalog. Soft-fail:
   //    a bad / legacy value must never break submit, so fall back to raw params.
   const rawParams = { ...painting.params }
+  if (rawParams.size === undefined || rawParams.size === null || rawParams.size === '') {
+    const sizeField = imageGenerationToFields(options.support, { mode }).find((field) => field.key === 'size')
+    if (sizeField && isOptionsConfigItem(sizeField)) rawParams.size = sizeField.initialValue
+  }
   const outputFormat = options.support?.modes?.[mode]?.supports?.outputFormat
   // A generation draft can retain GIF after references select a static-only edit adapter.
   if (rawParams.outputFormat === 'gif' && outputFormat?.type === 'enum' && !outputFormat.options.includes('gif')) {

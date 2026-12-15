@@ -196,16 +196,48 @@ function serializeBody({ chunks, length, status }: BodyCapture) {
       return { status, omittedBody: 'invalid_or_incomplete_json' }
     }
   }
-  if (/^(?:data:|event:|:)/m.test(text)) {
-    const lines = text.split('\n').map((line) => {
-      const data = line.startsWith('data:') ? line.slice(5).trim() : undefined
-      if (!data || data === '[DONE]') return line
-      try {
-        return `data: ${redactJson(data)}`
-      } catch {
-        return 'data: <omitted incomplete or non-JSON event>'
+  const sseText = text.replace(/^\uFEFF/, '')
+  if (/^(?:data:|event:|:)/m.test(sseText)) {
+    const omitted = 'data: <omitted incomplete or non-JSON event>'
+    const lines: string[] = []
+    const data: string[] = []
+    let unknownField = false
+
+    const flushEvent = () => {
+      if (unknownField) {
+        lines.push(omitted)
+      } else if (data.length > 0) {
+        const payload = data.join('\n')
+        if (payload === '') lines.push('data:')
+        else if (payload === '[DONE]') lines.push('data: [DONE]')
+        else {
+          try {
+            lines.push(`data: ${redactJson(payload)}`)
+          } catch {
+            lines.push(omitted)
+          }
+        }
       }
-    })
+      data.length = 0
+      unknownField = false
+    }
+
+    for (const line of sseText.split(/\r\n|\r|\n/)) {
+      if (line === '') {
+        flushEvent()
+        lines.push('')
+      } else if (line === 'data') {
+        data.push('')
+      } else if (line.startsWith('data:')) {
+        data.push(line.slice(line.startsWith('data: ') ? 6 : 5))
+      } else if (line === ': keepalive' || line === ': <omitted keepalive>' || line === 'event: error') {
+        lines.push(line)
+      } else if (!/^(?::|(?:event|id|retry)(?::|$))/.test(line)) {
+        // An ignored continuation can carry a key whose value looks like standalone JSON.
+        unknownField = true
+      }
+    }
+    flushEvent()
     return { status, body: lines.join('\n') }
   }
   return { status, body: text }

@@ -6,8 +6,8 @@ import { I18nextProvider } from 'react-i18next'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
-import type { McpTool } from '@renderer/types/tool'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import type { McpTool } from '@shared/types/mcp'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('react-i18next')
