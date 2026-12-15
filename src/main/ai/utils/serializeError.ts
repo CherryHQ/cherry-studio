@@ -1,6 +1,10 @@
 import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 
-import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
+import {
+  classifyProviderErrorCodes,
+  getSafeProviderErrorMessage,
+  serializeNestedProviderError
+} from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
@@ -133,6 +137,9 @@ export function serializeError(error: unknown): SerializedError {
     if ('providerErrorCategory' in e && isErrorCategory(e.providerErrorCategory)) {
       serialized.providerErrorCategory = e.providerErrorCategory
     }
+    if ('providerErrorCodeCategory' in e && isErrorCategory(e.providerErrorCodeCategory)) {
+      serialized.providerErrorCodeCategory = e.providerErrorCodeCategory
+    }
     if ('claudeCodeExitCategory' in e && isErrorCategory(e.claudeCodeExitCategory)) {
       serialized.claudeCodeExitCategory = e.claudeCodeExitCategory
     }
@@ -158,6 +165,7 @@ export function serializeError(error: unknown): SerializedError {
   const safeMessage = getSafeProviderErrorMessage({ data: error })
   let statusCode: number | undefined
   let category: ErrorCategory | undefined
+  let providerErrorCodeCategory: ErrorCategory | undefined
   if (typeof error === 'object' && error !== null && !Array.isArray(error)) {
     const record = error as Record<string, unknown>
     if (record.errorSource !== 'local' && typeof record.message === 'string') {
@@ -172,6 +180,11 @@ export function serializeError(error: unknown): SerializedError {
           text: [safeMessage, errorType].filter(Boolean).join('\n'),
           status: statusCode
         })
+        const structuredCodeCategory = classifyProviderErrorCodes({ data: record })
+        if (structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit') {
+          providerErrorCodeCategory = structuredCodeCategory
+          if (category === 'bad_request' || category === 'unknown') category = structuredCodeCategory
+        }
       }
     }
   }
@@ -180,6 +193,7 @@ export function serializeError(error: unknown): SerializedError {
     message: safeMessage || (typeof error === 'object' && error !== null ? null : String(error)),
     stack: null,
     ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(providerErrorCodeCategory ? { providerErrorCodeCategory } : {}),
     ...(category && category !== 'unknown' ? { providerErrorCategory: category } : {}),
     ...ownership
   }

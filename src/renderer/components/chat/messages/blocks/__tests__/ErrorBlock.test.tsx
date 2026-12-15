@@ -217,6 +217,33 @@ describe('ErrorBlock', () => {
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
 
   it.each([
+    ['invalid_api_key', 'invalid api key', 'error.diagnosis.auth'],
+    ['rate_limit_exceeded', 'rate limit exceeded', 'error.diagnosis.rate_limit'],
+    ['invalid_api_key', 'rate limit exceeded', 'error.diagnosis.auth']
+  ] as const)('shows %s recovery for a Pi relay of %s', async (code, downstream, heading) => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set(heading, enUS[heading])
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { code, message: `${piRefusal}: downstream ${downstream}` } })
+      })
+    )
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+    expect(screen.getByText(enUS[heading])).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+    if (code === 'invalid_api_key') {
+      await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+    }
+  })
+
+  it.each([
     [`${piRefusal}: downstream rate limit exceeded`, 'error.diagnosis.bad_request'],
     [`${piRefusal}: downstream invalid api key`, 'error.diagnosis.bad_request'],
     ['rate_limit exceeded', 'error.diagnosis.rate_limit'],

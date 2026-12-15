@@ -1,4 +1,4 @@
-import { APICallError } from 'ai'
+import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
@@ -371,6 +371,9 @@ describe('classifyError', () => {
     ['downstream invalid api key', 'auth'],
     [`Invalid API key. Previous error: ${piRefusal}`, 'auth'],
     [`Invalid API key. Previous error: ${piRefusal}: downstream invalid api key`, 'auth'],
+    [`${piRefusal}: downstream invalid api key`, 'auth', 'invalid_api_key'],
+    [`${piRefusal}: downstream rate limit exceeded`, 'rate_limit', 'rate_limit_exceeded'],
+    [`${piRefusal}: downstream invalid api key`, 'rate_limit', 'rate_limit_exceeded'],
     [piRefusal, 'auth', 'invalid_api_key'],
     [`${piRefusal}: downstream rate limit exceeded`, 'auth', 'invalid_api_key']
   ] as const)('classifies HTTP 400 "%s" as %s', (message, category, code?: string) => {
@@ -385,6 +388,32 @@ describe('classifyError', () => {
     )
 
     expect(classifyError(error).category).toBe(category)
+  })
+
+  it('uses the terminal structured type for a retried Pi relay', () => {
+    const message = `${piRefusal}: downstream invalid api key`
+    const attempt = new APICallError({
+      message: 'Bad Request',
+      url: 'https://gateway.example.com',
+      requestBodyValues: {},
+      statusCode: 400,
+      data: { error: { type: 'rate_limit_exceeded', message } }
+    })
+    const retry = new RetryError({ message: 'Failed after retries', reason: 'maxRetriesExceeded', errors: [attempt] })
+    expect(classifyError(serializeError(retry)).category).toBe('rate_limit')
+  })
+
+  it('recovers structured codes from unredacted Pi relay payloads', () => {
+    const message = `${piRefusal}: downstream invalid api key`
+    const data = { error: { message, code: 'invalid_api_key' } }
+    const responseBody = JSON.stringify(data)
+    for (const error of [
+      makeError({ statusCode: 400, message, responseBody }),
+      makeError({ statusCode: 400, message, data }),
+      makeError({ message: `400: ${responseBody}` })
+    ]) {
+      expect(classifyError(error).category).toBe('auth')
+    }
   })
 
   it('recognizes a Pi relay in a 400-prefixed stream without a stored category', () => {
