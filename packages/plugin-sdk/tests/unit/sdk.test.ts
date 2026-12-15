@@ -1,4 +1,5 @@
 import { oc } from '@orpc/contract'
+import type { ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -34,6 +35,14 @@ import {
   type SlotContributionBase,
   UiPluginRegistry
 } from '../../src/ui'
+import {
+  type AgentDiffSourceContribution,
+  agentDiffSourceSlot,
+  type AgentSessionPluginBridgeValue,
+  AgentSessionPluginProvider,
+  type DiffFileSummary,
+  type DiffReviewTarget
+} from '../../src/ui/agent'
 
 function stringObjectSchema<K extends string>(key: K): StandardSchemaV1<unknown, Record<K, string>> {
   return {
@@ -510,5 +519,83 @@ describe('plugin setting key contract', () => {
         )
       ).toThrowError(PluginError)
     }
+  })
+})
+
+describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
+  const sampleFile: DiffFileSummary = {
+    path: 'src/index.ts',
+    previousPath: null,
+    kind: 'modified',
+    additions: 3,
+    deletions: 1,
+    binary: false
+  }
+
+  it('orders agentDiffSourceSlot entries deterministically and removes them when the plugin disables', async () => {
+    const registry = new UiPluginRegistry()
+    const makeSource = (id: string, order: number): AgentDiffSourceContribution => ({
+      id,
+      order,
+      listScopes: () => [{ id: `${id}:workspace`, kind: 'working-tree', label: `${id} changes` }],
+      listFiles: async () => [sampleFile],
+      loadFileDiff: async () => ({
+        format: 'hunks',
+        path: sampleFile.path,
+        previousPath: null,
+        kind: 'modified',
+        binary: false,
+        hunks: [{ oldString: 'a', newString: 'b' }],
+        truncated: false
+      })
+    })
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.second',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, makeSource('second', 20))
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.first',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, makeSource('first', 10))
+        }
+      })
+    )
+
+    const entries = registry.getSlotEntries(agentDiffSourceSlot)
+    expect(entries.map((entry) => entry.contribution.id)).toEqual(['first', 'second'])
+
+    const files = await entries[0].contribution.listFiles(
+      { scope: { sessionId: 's1', workspaceId: 'w1', workspacePath: '/tmp/ws', isStreaming: false } },
+      'first:workspace'
+    )
+    expect(files).toEqual([sampleFile])
+
+    registry.disablePlugin('fixture.first')
+    expect(registry.getSlotEntries(agentDiffSourceSlot).map((entry) => entry.contribution.id)).toEqual(['second'])
+  })
+
+  it('provides a default no-op openDiffReview action and preserves custom overrides', () => {
+    const defaultTree = AgentSessionPluginProvider({
+      scope: null,
+      children: null
+    }) as ReactElement<{ value: AgentSessionPluginBridgeValue }>
+
+    expect(() => defaultTree.props.value.actions.openDiffReview({ kind: 'turn', turnId: 'turn-1' })).not.toThrow()
+
+    const customOpen = vi.fn<(target?: DiffReviewTarget) => void>()
+    const customTree = AgentSessionPluginProvider({
+      scope: { sessionId: 's1', workspaceId: null, workspacePath: '/tmp/ws', isStreaming: false },
+      actions: { openDiffReview: customOpen },
+      children: null
+    }) as ReactElement<{ value: AgentSessionPluginBridgeValue }>
+
+    customTree.props.value.actions.openDiffReview({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
+    expect(customOpen).toHaveBeenCalledWith({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
   })
 })

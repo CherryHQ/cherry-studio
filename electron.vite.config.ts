@@ -490,6 +490,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
         '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
         '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+        '@cherrystudio/protocol/ui/diff': resolve('packages/protocol/src/ui/diff.ts'),
         '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
         '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
         '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),

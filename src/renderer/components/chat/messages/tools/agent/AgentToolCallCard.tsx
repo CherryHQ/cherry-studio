@@ -1,9 +1,12 @@
+import { FileDiff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { Tooltip } from '@cherrystudio/ui'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -201,6 +204,63 @@ export function AgentToolCallCard({
     : presentation.renderBody
   const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
 
+  const phase = mapStatusToPhase(displayStatus ?? status, hasError)
+  const isFileEditTool =
+    toolName === AgentToolsType.Edit ||
+    toolName === AgentToolsType.MultiEdit ||
+    toolName === AgentToolsType.Write ||
+    canonicalTool?.kind === 'edit' ||
+    canonicalTool?.kind === 'multi_edit' ||
+    canonicalTool?.kind === 'write'
+  const rawInput: unknown = input
+  const editFilePath =
+    canonicalTool &&
+    (canonicalTool.kind === 'edit' || canonicalTool.kind === 'multi_edit' || canonicalTool.kind === 'write')
+      ? canonicalTool.filePath
+      : isPlainRecord(rawInput) && typeof rawInput.file_path === 'string'
+        ? rawInput.file_path
+        : undefined
+  const openDiffAction =
+    isFileEditTool &&
+    actions?.openDiffReview &&
+    toolCallId &&
+    !hasError &&
+    !isStreaming &&
+    !canonicalTool?.turnEnded &&
+    phase === 'done' ? (
+      <Tooltip content={t('agent.diff.open_in_panel')} delay={600}>
+        <button
+          type="button"
+          data-testid={`open-tool-diff-${toolCallId}`}
+          aria-label={t('agent.diff.open_in_panel')}
+          onClick={(event) => {
+            event.stopPropagation()
+            actions.openDiffReview?.({
+              kind: 'tool-call',
+              toolCallId,
+              filePath: editFilePath
+            })
+          }}
+          className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground">
+          <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
+        </button>
+      </Tooltip>
+    ) : null
+  const shellExecutionAction = toolTaskId ? (
+    <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+  ) : null
+  const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
+  const combinedActions =
+    hasMultipleActions || shellExecutionAction ? (
+      <div className="flex items-center gap-1">
+        {presentation.actions}
+        {openDiffAction}
+        {shellExecutionAction}
+      </div>
+    ) : (
+      (presentation.actions ?? openDiffAction)
+    )
+
   const statusIndicator = canonicalTool?.turnEnded ? (
     <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
   ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
@@ -209,7 +269,7 @@ export function AgentToolCallCard({
 
   return (
     <ToolRowFrame
-      phase={mapStatusToPhase(displayStatus ?? status, hasError)}
+      phase={phase}
       variant="agent"
       chevron="none"
       isStreaming={isStreaming && !canonicalTool?.turnEnded}
@@ -220,16 +280,7 @@ export function AgentToolCallCard({
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
       bodyClassName={presentation.bodyClassName}
-      actions={
-        toolTaskId ? (
-          <div className="flex items-center gap-1">
-            {presentation.actions}
-            <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
-          </div>
-        ) : (
-          presentation.actions
-        )
-      }
+      actions={combinedActions}
       headerLink={presentation.headerLink}
       headerTrailing={
         presentation.headerTrailing || (presentation.headerLink && statusIndicator) ? (

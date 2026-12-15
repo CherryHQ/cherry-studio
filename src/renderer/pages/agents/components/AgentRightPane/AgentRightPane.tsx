@@ -1,5 +1,4 @@
-import { ArrowLeft, Bot, FolderOpen, GitBranch, TerminalSquare, Waypoints } from 'lucide-react'
-import { Globe } from 'lucide-react'
+import { ArrowLeft, Bot, FileDiff, FolderOpen, GitBranch, Globe, TerminalSquare, Waypoints } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   createContext,
@@ -17,8 +16,12 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { AgentSessionPluginProvider, type AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
-import { ScrollArea } from '@cherrystudio/ui'
+import {
+  type AgentSessionActions,
+  AgentSessionPluginProvider,
+  type AgentSessionScope
+} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
   Badge,
   Breadcrumb,
@@ -31,6 +34,7 @@ import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
+  ScrollArea,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -74,6 +78,8 @@ import { useArtifactPanePreviewNavigation } from '@renderer/components/chat/pane
 import { EmptyState } from '@renderer/components/chat/primitives'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
+import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/components/diff/LazyDiffReviewPanel'
+import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -104,7 +110,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
-import type { ComposerFileReference } from '@renderer/types/selectionReference'
+import { type ComposerFileReference, SELECTION_EXCERPT_MAX_LENGTH } from '@renderer/types/selectionReference'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
@@ -125,6 +131,11 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
+import {
+  buildAgentSessionTurnDiffModel,
+  createBuiltInSessionDiffSource,
+  isAgentDiffToolPart
+} from '../../diff/agentTurnDiffModel'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
 import {
@@ -295,9 +306,11 @@ interface AgentRightPaneActions {
   isAgentToolFlowActive: (toolCallId: string) => boolean
   canOpenAgentToolFlow: boolean
   canOpenArtifactFile: boolean
+  canOpenDiffReview: boolean
   canPreviewInputFileInRightPane: boolean
   openAgentToolFlow: (input: AgentToolFlowOpenInput, nested?: boolean) => void
   openArtifactFile: (path: string, location?: FileLocation) => void
+  openDiffReview: (target?: DiffReviewTarget) => void
   openFileFromPreview: (path: string, location?: FileLocation) => void
   previewInputFileInRightPane: (input: MessageInputFilePreview) => void
   openBrowserUrl?: (url: string) => void
@@ -317,6 +330,7 @@ interface AgentRightPaneActions {
 interface AgentRightPanelScope {
   terminalTitle: string
   browserTitle: string
+  changesTitle: string
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
   hasSystemWorkspaceEntries: boolean
@@ -356,6 +370,7 @@ const AgentRightPaneRuntimeContext = createContext<AgentRightPaneRuntime | null>
 const AgentRightPaneFileStateContext = createContext<AgentRightPaneFileState | null>(null)
 const AgentRightPaneActionsContext = createContext<AgentRightPaneActions | null>(null)
 const AgentFileNavigationContext = createContext<AgentFileNavigationRequest | null>(null)
+const AgentRightPaneDiffRequestContext = createContext<DiffReviewTargetRequest | null>(null)
 
 function useAgentRightPaneMeta(): AgentRightPaneMeta {
   const value = use(AgentRightPaneMetaContext)
@@ -407,6 +422,8 @@ interface AgentRightPaneActionsProviderProps {
   setFileTreeExpandedIds: (ids: ReadonlySet<string>) => void
   setFileTreeSearchKeyword: (keyword: string) => void
   workspaceCurrent: boolean
+  pluginSessionScope: AgentSessionScope | null
+  requestDiffReviewTarget: (target?: DiffReviewTarget) => void
 }
 
 function AgentRightPaneActionsProvider({
@@ -426,7 +443,9 @@ function AgentRightPaneActionsProvider({
   setFileEditMode,
   setFileTreeExpandedIds,
   setFileTreeSearchKeyword,
-  workspaceCurrent
+  workspaceCurrent,
+  pluginSessionScope,
+  requestDiffReviewTarget
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
@@ -472,6 +491,7 @@ function AgentRightPaneActionsProvider({
   }, [artifactOpenRequestRef, sessionId, workspacePath])
   const canOpenAgentToolFlow = conversationState === 'ready' && Boolean(sessionId)
   const canOpenArtifactFile = workspaceCurrent && Boolean(workspacePath) && conversationState === 'ready'
+  const canOpenDiffReview = conversationState === 'ready' && Boolean(sessionId)
   const canPreviewInputFileInRightPane = conversationState === 'ready'
   const {
     clearReturnTarget,
@@ -495,6 +515,14 @@ function AgentRightPaneActionsProvider({
       panelActions.requestOpen(getFlowTabValue(input.toolCallId), { userInitiated: true })
     },
     [canOpenAgentToolFlow, panelActions, replaceFlowTab]
+  )
+  const openDiffReview = useCallback(
+    (target?: DiffReviewTarget) => {
+      if (!canOpenDiffReview) return
+      requestDiffReviewTarget(target)
+      panelActions.requestOpen(CHANGES_PANE_ID, { userInitiated: true })
+    },
+    [canOpenDiffReview, panelActions, requestDiffReviewTarget]
   )
   const openArtifactFileTarget = useCallback(
     (path: string, fromPreview: boolean, location?: FileLocation) => {
@@ -617,9 +645,11 @@ function AgentRightPaneActionsProvider({
       isAgentToolFlowActive,
       canOpenAgentToolFlow,
       canOpenArtifactFile,
+      canOpenDiffReview,
       canPreviewInputFileInRightPane,
       openAgentToolFlow,
       openArtifactFile,
+      openDiffReview,
       openFileFromPreview,
       previewInputFileInRightPane,
       openBrowserUrl: canOpenBrowser ? openBrowserPanel : undefined,
@@ -641,6 +671,7 @@ function AgentRightPaneActionsProvider({
       isAgentToolFlowActive,
       canOpenAgentToolFlow,
       canOpenArtifactFile,
+      canOpenDiffReview,
       canPreviewInputFileInRightPane,
       closeFilePreview,
       attachPathToContext,
@@ -648,6 +679,7 @@ function AgentRightPaneActionsProvider({
       openBrowserPanel,
       openAgentToolFlow,
       openArtifactFile,
+      openDiffReview,
       openFileFromPreview,
       openExternalUrl,
       previewInputFileInRightPane,
@@ -658,7 +690,25 @@ function AgentRightPaneActionsProvider({
     ]
   )
 
-  return <AgentRightPaneActionsContext value={actions}>{children}</AgentRightPaneActionsContext>
+  const pluginSessionActions = useMemo<AgentSessionActions>(
+    () => ({
+      openRightPanel: (panelId: string) => panelActions.requestOpen(panelId, { userInitiated: true }),
+      openDiffReview,
+      openFileInEditor: (filePath: string, line?: number) => {
+        openArtifactFile(filePath, line ? { line } : undefined)
+      },
+      sendAgentPrompt: async () => {}
+    }),
+    [openArtifactFile, openDiffReview, panelActions]
+  )
+
+  return (
+    <AgentRightPaneActionsContext value={actions}>
+      <AgentSessionPluginProvider scope={pluginSessionScope} actions={pluginSessionActions}>
+        {children}
+      </AgentSessionPluginProvider>
+    </AgentRightPaneActionsContext>
+  )
 }
 
 function AgentRightPaneStateProvider({
@@ -697,6 +747,24 @@ function AgentRightPaneStateProvider({
     sessionId,
     tabs: []
   }))
+  const [diffReviewRequestState, setDiffReviewRequestState] = useState<{
+    sessionId?: string
+    request: DiffReviewTargetRequest
+  } | null>(null)
+  const diffReviewRequest =
+    diffReviewRequestState && diffReviewRequestState.sessionId === sessionId ? diffReviewRequestState.request : null
+  const requestDiffReviewTarget = useCallback(
+    (target?: DiffReviewTarget) => {
+      setDiffReviewRequestState((prev) => ({
+        sessionId,
+        request: {
+          seq: (prev?.request.seq ?? 0) + 1,
+          target
+        }
+      }))
+    },
+    [sessionId]
+  )
   const [browserUrlState, setBrowserUrlState] = useState<{
     sessionId?: string
     url: string | null
@@ -1102,6 +1170,7 @@ function AgentRightPaneStateProvider({
   const scope = useMemo<AgentRightPanelScope>(
     () => ({
       browserTitle: t('agent.right_pane.tabs.browser'),
+      changesTitle: t('agent.right_pane.tabs.changes'),
       terminalTitle: t('terminal.title'),
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
@@ -1156,7 +1225,7 @@ function AgentRightPaneStateProvider({
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <AgentSessionPluginProvider scope={pluginSessionScope}>
+            <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
               <RightPanelProvider
                 capabilities={capabilities}
                 scope={scope}
@@ -1182,7 +1251,9 @@ function AgentRightPaneStateProvider({
                   setFileEditMode={requestFileEditMode}
                   setFileTreeExpandedIds={setFileTreeExpandedIds}
                   setFileTreeSearchKeyword={setFileTreeSearchKeyword}
-                  workspaceCurrent={fileWorkspace.key === workspaceKey}>
+                  workspaceCurrent={fileWorkspace.key === workspaceKey}
+                  pluginSessionScope={pluginSessionScope}
+                  requestDiffReviewTarget={requestDiffReviewTarget}>
                   <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present}>
                     <AgentResourceHeaderProvider>
                       <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
@@ -1190,7 +1261,7 @@ function AgentRightPaneStateProvider({
                   </TerminalResourcesProvider>
                 </AgentRightPaneActionsProvider>
               </RightPanelProvider>
-            </AgentSessionPluginProvider>
+            </AgentRightPaneDiffRequestContext>
             <ConfirmDialog
               open={pendingLeave !== null}
               onOpenChange={(open) => {
@@ -1378,6 +1449,77 @@ function AgentBrowserRightPanel({ active, scope }: RightPanelComponentProps<Agen
       header={null}
       externalTabPrefix={tabPrefix}
       onEmpty={panelActions.close}
+    />
+  )
+}
+
+function AgentChangesRightPanel({ active, scope }: RightPanelComponentProps<AgentRightPanelScope>) {
+  const { t } = useTranslation()
+  const runtime = useAgentRightPaneRuntime()
+  const actions = useAgentRightPaneActions()
+  const diffReviewRequest = use(AgentRightPaneDiffRequestContext)
+  const sessionId = scope.meta.sessionId
+  const workspacePath = scope.meta.workspacePath
+
+  const diffToolParts = useAgentToolParts(active ? sessionId : undefined, runtime.partsByMessageId, isAgentDiffToolPart)
+
+  const turnDiffModel = useMemo(
+    () => buildAgentSessionTurnDiffModel(runtime.messages, diffToolParts, workspacePath),
+    [diffToolParts, runtime.messages, workspacePath]
+  )
+
+  const labels = useMemo(
+    () => ({
+      sessionAll: t('agent.diff.all_session_changes'),
+      turnLabel: (turnNumber: number, filesCount: number) =>
+        t('agent.diff.turn_scope_label', { turn: turnNumber, count: filesCount }),
+      emptyMessage: t('agent.diff.empty.description')
+    }),
+    [t]
+  )
+
+  const builtInSource = useMemo(() => createBuiltInSessionDiffSource(turnDiffModel, labels), [turnDiffModel, labels])
+
+  const pluginScope = useMemo<AgentSessionScope>(
+    () => ({
+      sessionId: sessionId ?? '',
+      workspaceId: scope.meta.workspaceId ?? null,
+      workspacePath: workspacePath ?? null,
+      isStreaming: scope.isStreaming
+    }),
+    [scope.isStreaming, scope.meta.workspaceId, sessionId, workspacePath]
+  )
+
+  const insertDiffLineComment = useCallback(
+    (filePath: string, { startLine, endLine, lines, comment }: DiffLineComment) => {
+      if (!sessionId) return
+      const selection = resolveArtifactPaneFileSelection(workspacePath, filePath)
+      const resolvedPath = selection ? getArtifactPaneSelectionPath(selection) : filePath
+      const excerpt = [...lines].slice(0, SELECTION_EXCERPT_MAX_LENGTH).join('')
+      void EventEmitter.emit(EVENT_NAMES.INSERT_COMPOSER_SELECTION_REFERENCE, {
+        topicId: buildAgentSessionTopicId(sessionId),
+        reference: { path: resolvedPath, startLine, endLine, excerpt, comment }
+      })
+    },
+    [sessionId, workspacePath]
+  )
+
+  const handleOpenFileInEditor = useCallback(
+    (filePath: string) => {
+      actions.openArtifactFile(filePath)
+    },
+    [actions]
+  )
+
+  return (
+    <LazyDiffReviewPanel
+      active={active}
+      scope={pluginScope}
+      builtInSource={builtInSource}
+      targetRequest={diffReviewRequest}
+      paneActions={<RightPanelHeaderControls canMaximize />}
+      onLineComment={sessionId ? insertDiffLineComment : undefined}
+      onOpenFileInEditor={actions.canOpenArtifactFile ? handleOpenFileInEditor : undefined}
     />
   )
 }
@@ -1981,6 +2123,7 @@ function resolveAgentTraceReadiness(scope: AgentRightPanelScope): RightPanelRead
 }
 
 /** Stable capability registry; runtime messages are intentionally absent. */
+const CHANGES_PANE_ID = 'changes'
 const TRACE_PANE_ID = 'trace'
 const BROWSER_PANE_ID = 'browser'
 const TERMINAL_PANE_ID = 'terminal'
@@ -2007,6 +2150,17 @@ const AGENT_BROWSER_PANE_CAPABILITY = {
     canMaximize: true
   })
 } satisfies RightPanelCapability<AgentRightPanelScope>
+const AGENT_CHANGES_PANE_CAPABILITY = {
+  component: AgentChangesRightPanel,
+  resolve: (scope: AgentRightPanelScope) => ({
+    id: CHANGES_PANE_ID,
+    instanceKey: `session:${scope.meta.sessionId ?? ''}:changes`,
+    title: scope.changesTitle,
+    readiness: scope.meta.sessionId && scope.meta.conversationState !== 'unavailable' ? 'ready' : 'unavailable',
+    headerMode: 'content',
+    canMaximize: true
+  })
+} satisfies RightPanelCapability<AgentRightPanelScope>
 const AGENT_RIGHT_PANEL_CAPABILITIES = [
   AGENT_RESOURCE_PANE_CAPABILITY,
   {
@@ -2021,6 +2175,7 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
     })
   },
   AGENT_BROWSER_PANE_CAPABILITY,
+  AGENT_CHANGES_PANE_CAPABILITY,
   {
     component: ({ active, scope }) =>
       scope.meta.sessionId ? (
@@ -2114,6 +2269,11 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
         tab={FILES_PANE_ID}
         label={t('agent.right_pane.tabs.files')}
         icon={<FolderOpen className="size-3.5" />}
+      />
+      <RightPanelShortcut
+        tab={CHANGES_PANE_ID}
+        label={t('agent.right_pane.tabs.changes')}
+        icon={<FileDiff className="size-3.5" />}
       />
       {browserEnabled && browserControlEnabled && (
         <RightPanelShortcut
