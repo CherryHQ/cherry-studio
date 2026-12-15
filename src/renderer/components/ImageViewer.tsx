@@ -68,6 +68,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   contextMenuTransform,
   onClick,
   onContextMenu,
+  onKeyDown,
   preview,
   src,
   ...props
@@ -268,6 +269,9 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const image = (
     <img
       alt={alt}
+      aria-haspopup={previewEnabled ? 'dialog' : undefined}
+      role={previewEnabled ? 'button' : undefined}
+      tabIndex={previewEnabled ? 0 : undefined}
       className={cn(previewEnabled && 'cursor-zoom-in', className)}
       onClick={(event) => {
         onClick?.(event)
@@ -275,6 +279,13 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           setActiveIndex(initialIndex)
           setOpen(true)
         }
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        if (event.defaultPrevented || !previewEnabled || event.repeat) return
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        event.currentTarget.click()
       }}
       onContextMenu={onContextMenu}
       src={src}
