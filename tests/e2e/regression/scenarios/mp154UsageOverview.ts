@@ -625,7 +625,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     await page.getByRole('radio', { name: WINDOW_LABEL['30d'], exact: true }).click()
     await expect(overview).toContainText(WINDOW_LABEL['30d'])
     await expect(heatmapCells).toHaveCount(WINDOW_DAYS['30d'])
-    await expect(sparklinePoints('Total tokens')).toBe(points30)
+    expect(await sparklinePoints('Total tokens')).toBe(points30)
     await expect(cardValue('Requests')).toHaveText(cardSnapshot.requests)
     await expect(cardValue('Total tokens')).toHaveText(cardSnapshot.tokens)
     await expect(cardValue('Total cost')).toHaveText(cardSnapshot.cost)

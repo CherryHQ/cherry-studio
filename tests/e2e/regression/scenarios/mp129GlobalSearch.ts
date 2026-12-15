@@ -342,8 +342,19 @@ export async function mp129GlobalSearchGroups(app: RegressionApp, page: Page, te
     ])
     await attachScreenshot('MP-129 grouped results across types with counts')
 
+    // Capturing the evidence can blur the dialog or move the virtualized result list, which
+    // unmounts the topic row; re-issue the query so the grouped results are mounted again.
+    if (!(await search.isVisible().catch(() => false))) await openSearch()
+    await input.fill(sharedQuery)
+    await expect(option(`topic:${topicId}`)).toBeVisible()
     await option(`topic:${topicId}`).click()
     await expect(search).toBeHidden()
+    // The jumped-to row may sit outside the rendered window of the virtualized topic list.
+    await revealVirtualized(
+      page,
+      chat.locator('[data-virtual-scrolling]').first(),
+      chat.locator(`#resource-list-option-${topicId}`)
+    )
     await expect(chat.locator(`#resource-list-option-${topicId}`)).toHaveAttribute('aria-selected', 'true')
     await expect(activeTab).toHaveAttribute('aria-label', topicName)
 
@@ -354,6 +365,12 @@ export async function mp129GlobalSearchGroups(app: RegressionApp, page: Page, te
     await expect(search).toBeHidden()
     const work = page.locator('[data-ui~="agent.view"]:visible')
     await expect(work).toBeVisible()
+    // The jumped-to session may sit outside the rendered window of the virtualized Work list.
+    await revealVirtualized(
+      page,
+      work.locator('[data-virtual-scrolling]').first(),
+      work.locator(`#resource-list-option-${sessionId}`)
+    )
     await expect(work.locator(`#resource-list-option-${sessionId}`)).toHaveAttribute('aria-selected', 'true')
     await expect(activeTab).toHaveAttribute('aria-label', sessionName)
     await attachScreenshot('MP-129 task result jump')
