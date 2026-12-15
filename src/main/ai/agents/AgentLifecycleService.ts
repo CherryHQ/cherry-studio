@@ -312,8 +312,8 @@ export class AgentLifecycleService extends BaseService {
         const current = agentSessionService.getConversationById(id)
         const unchanged =
           source.type === 'system' ? current.workspace.type === 'system' : current.workspaceId === source.workspaceId
-        if (unchanged) return current
         agentSessionService.assertWorkspaceChangeAllowed(id)
+        if (unchanged) return current
         return application
           .get('AgentSessionRuntimeService')
           .changeWorkspace(id, () =>

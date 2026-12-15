@@ -8,6 +8,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
@@ -436,6 +437,11 @@ describe('ClaudeCodeWarmQueryManager', () => {
       startupMock.mockResolvedValueOnce(warmQuery())
       const preparing = manager.prewarmAgentSession('session-1')
       await entered.promise
+      const storage = application.get('AgentWorkspaceStorageService')
+      expect(storage.acquireUsage).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session-1', cwd: '/test/work' })
+      )
+      expect(storage.releaseUsage).not.toHaveBeenCalled()
       let closed = false
       const closing = (scope === 'all' ? manager.closeAll() : manager.close('session-1')).then(() => {
         closed = true
@@ -446,6 +452,7 @@ describe('ClaudeCodeWarmQueryManager', () => {
         resume.resolve()
         await preparing
         await closing
+        expect(storage.releaseUsage).toHaveBeenCalledOnce()
         expect(await manager.consume({ key: 'session-1', options: { model: 'sonnet' } })).toBeUndefined()
         await packWorkspaceDirectory(workspace, `${workspace}.tar.gz`)
         await rm(workspace, { recursive: true })
@@ -497,9 +504,15 @@ describe('ClaudeCodeWarmQueryManager', () => {
     const warm = warmQuery()
     warm[Symbol.asyncDispose].mockRejectedValueOnce(new Error('process still alive'))
     startupMock.mockResolvedValueOnce(warm)
-    await manager.prewarm({ key: 'session-1', options: { model: 'sonnet' } })
+    buildWarmRequestMock.mockResolvedValueOnce({ key: 'session-1', options: { model: 'sonnet' } })
+    await manager.prewarmAgentSession('session-1')
+    const storage = application.get('AgentWorkspaceStorageService')
+    const usage = await vi.mocked(storage.acquireUsage).mock.results[0].value
     await expect(manager.close('session-1')).rejects.toThrow('process still alive')
-    await expect(manager.close('session-1')).resolves.toBeUndefined()
+    expect(storage.markUsageUnconfirmed).toHaveBeenCalledWith(usage)
+    expect(storage.releaseUsage).not.toHaveBeenCalled()
+    expect(await manager.retryWorkspaceCleanup(usage)).toBe(true)
+    expect(storage.releaseUsage).toHaveBeenCalledWith(usage)
     expect(warm[Symbol.asyncDispose]).toHaveBeenCalledTimes(2)
   })
 

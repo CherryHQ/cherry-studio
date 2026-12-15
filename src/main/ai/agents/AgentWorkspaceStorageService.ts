@@ -114,22 +114,20 @@ export class AgentWorkspaceStorageService extends BaseService {
     })())
   }
 
-  private async persistUsage(): Promise<void> {
-    await this.journalWrites.runExclusive('usage', async () => {
-      try {
-        const file = application.getPath('feature.agents.data', 'workspace-usage.json')
-        const content = JSON.stringify([...this.usage.values()])
-        if (Buffer.byteLength(content) > 16 * 1024 * 1024) throw new Error('Workspace usage journal exceeds capacity')
-        await atomicWriteFile(AbsoluteFilePathSchema.parse(file), content, {
-          mode: 0o600
-        })
-        await storage.syncWorkspaceStorageDirectory(path.dirname(file))
-        if (this.journalFailure === 'write') this.journalFailure = null
-      } catch (error) {
-        if (this.journalFailure !== 'recovery') this.journalFailure = 'write'
-        throw error
-      }
-    })
+  private async persistUsage(records: UsageRecord[]): Promise<void> {
+    const content = JSON.stringify(records)
+    if (Buffer.byteLength(content) > 16 * 1024 * 1024) throw new Error('Workspace usage journal exceeds capacity')
+    try {
+      const file = application.getPath('feature.agents.data', 'workspace-usage.json')
+      await atomicWriteFile(AbsoluteFilePathSchema.parse(file), content, {
+        mode: 0o600
+      })
+      await storage.syncWorkspaceStorageDirectory(path.dirname(file))
+      if (this.journalFailure === 'write') this.journalFailure = null
+    } catch (error) {
+      if (this.journalFailure !== 'recovery') this.journalFailure = 'write'
+      throw error
+    }
   }
 
   async acquireUsage(input: WorkspaceUsage, options?: { waitForReclaim: boolean }): Promise<string> {
@@ -139,18 +137,22 @@ export class AgentWorkspaceStorageService extends BaseService {
     try {
       if (this.reclaiming) await this.reclaiming
       await this.loadUsageJournal()
-      if (this.journalFailure) throw new Error('Workspace usage recovery requires verification')
-      if (this.usage.size >= 4096) throw new Error('Workspace usage capacity exceeded')
-      const record = usageRecord.parse({ ...input, id: randomUUID(), createdAt: Date.now() })
-      this.usage.set(record.id, record)
-      try {
-        await this.persistUsage()
-      } catch (error) {
-        this.uncertainUsage.add(record.id)
-        this.journalOnlyRetries.add(record.id)
-        throw error
-      }
-      return record.id
+      return await this.journalWrites.runExclusive('usage', async () => {
+        if (this.journalFailure) throw new Error('Workspace usage recovery requires verification')
+        if (this.usage.size >= 4096) throw new Error('Workspace usage capacity exceeded')
+        const record = usageRecord.parse({ ...input, id: randomUUID(), createdAt: Date.now() })
+        try {
+          await this.persistUsage([...this.usage.values(), record])
+        } catch (error) {
+          if (!this.journalFailure) throw error
+          this.usage.set(record.id, record)
+          this.uncertainUsage.add(record.id)
+          this.journalOnlyRetries.add(record.id)
+          throw error
+        }
+        this.usage.set(record.id, record)
+        return record.id
+      })
     } finally {
       this.pendingUsage--
     }
@@ -161,19 +163,20 @@ export class AgentWorkspaceStorageService extends BaseService {
     if (pending) return pending
     const release = (async () => {
       await this.loadUsageJournal()
-      const record = this.usage.get(id)
-      if (!record || this.recoveredUsage.has(id)) return
-      this.usage.delete(id)
-      this.uncertainUsage.delete(id)
-      try {
-        await this.persistUsage()
-        this.journalOnlyRetries.delete(id)
-      } catch (error) {
-        this.usage.set(id, record)
-        this.uncertainUsage.add(id)
-        this.journalOnlyRetries.add(id)
-        throw error
-      }
+      return this.journalWrites.runExclusive('usage', async () => {
+        const record = this.usage.get(id)
+        if (!record || this.recoveredUsage.has(id)) return
+        try {
+          await this.persistUsage([...this.usage.values()].filter((item) => item.id !== id))
+          this.usage.delete(id)
+          this.uncertainUsage.delete(id)
+          this.journalOnlyRetries.delete(id)
+        } catch (error) {
+          this.uncertainUsage.add(id)
+          this.journalOnlyRetries.add(id)
+          throw error
+        }
+      })
     })().finally(() => this.usageReleases.delete(id))
     this.usageReleases.set(id, release)
     return release
