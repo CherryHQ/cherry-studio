@@ -10,7 +10,7 @@ import { LLMock, MCPMock } from '@copilotkit/aimock'
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
-import type { Message } from '../../../../src/shared/data/types/message'
+import type { AgentSessionMessageEntity } from '../../../../src/shared/data/api/schemas/agentSessionMessages'
 import { selectSidebarApp } from '../../regression/navigation'
 
 const modelId = 'gpt-4o-mini'
@@ -454,8 +454,8 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
       const messageId = await answer.locator('xpath=ancestor::*[@data-message-id][1]').getAttribute('data-message-id')
       expect(messageId).toBeTruthy()
       const path = `/agent-sessions/${conversation.id}/messages/${messageId}`
-      await expect.poll(async () => (await api<Message>('GET', path)).status).toBe('success')
-      const message = await api<Message>('GET', path)
+      await expect.poll(async () => (await api<AgentSessionMessageEntity>('GET', path)).status).toBe('success')
+      const message = await api<AgentSessionMessageEntity>('GET', path)
       const toolIds = (message.data.parts ?? []).flatMap((part) =>
         'toolCallId' in part && part.state === 'output-available' ? [part.toolCallId] : []
       )
@@ -490,7 +490,7 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
     }
     if (stress) {
       const modelPath = `/agent-sessions/${conversation.id}/messages`
-      const latest = await api<{ items: Message[]; nextCursor?: string }>('GET', modelPath)
+      const latest = await api<{ items: AgentSessionMessageEntity[]; nextCursor?: string }>('GET', modelPath)
       expect(latest.nextCursor).toBeTruthy()
       await measure(page, 'work-rich-stress/load-oldest', async () => {
         const oldest = view

@@ -17,7 +17,6 @@ import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@
 import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import { LocalAgentTurnUsageSchema, type LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
-import type { CursorPaginationResponse } from '@shared/data/api/types'
 import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import type { MessageProvenance } from './conversationImport'
@@ -413,17 +412,6 @@ export function isMemoryCitation(ref: ContentReference): ref is MemoryCitationRe
 }
 
 /**
- * Serialized error for storage
- */
-export interface SerializedErrorData {
-  name?: string
-  message: string
-  code?: string
-  stack?: string
-  cause?: unknown
-}
-
-/**
  * Runtime schema for `MessageData`. `parts` is optional on the TS interface
  * and the DB column, so the runtime check mirrors that: accept any object,
  * reject only if `parts` is present and the wrong shape. Part entry types
@@ -497,10 +485,9 @@ export type MessageSnapshot = z.infer<typeof MessageSnapshotSchema>
  * Message role.
  *
  * - `user` / `assistant` / `system` — content messages.
- * - `root` — the per-topic content-less virtual root sentinel (one per topic,
- *   `parentId IS NULL`). Self-identifying so role-filtered content queries
- *   (`WHERE role = 'system'`) exclude it for free; never rendered or sent to a
- *   model. See `docs/dev/references/chat/message-tree.md`.
+ * - `root` — content-less virtual root sentinel (`parentId IS NULL`). Self-identifying so
+ *   role-filtered content queries (`WHERE role = 'system'`) exclude it for free; never rendered
+ *   or sent to a model.
  */
 export const MessageRoleSchema = z.enum(['user', 'assistant', 'system', 'root'])
 export type MessageRole = z.infer<typeof MessageRoleSchema>
@@ -551,138 +538,3 @@ export function coerceSearchRole<TRole extends MessageRole>(
  */
 export const MessageStatusSchema = z.enum(['pending', 'success', 'error', 'paused'])
 export type MessageStatus = z.infer<typeof MessageStatusSchema>
-
-/**
- * Complete message entity as stored in database.
- *
- * JSON blob columns (`data`, `messageSnapshot`, `stats`) are typed via
- * {@link MessageDataSchema} / {@link MessageSnapshotSchema} / {@link MessageStatsSchema}.
- */
-export const MessageSchema = z.strictObject({
-  /** Message ID (UUID — v4 legacy or v7 v2-native) */
-  id: MessageIdSchema,
-  /** Topic ID this message belongs to */
-  topicId: z.string(),
-  /** Parent message ID (null for root) */
-  parentId: z.string().nullable(),
-  /** Message role */
-  role: MessageRoleSchema,
-  /** Message content stored as AI SDK UIMessage.parts */
-  data: MessageDataSchema,
-  /** Searchable text extracted from data.parts (DB DEFAULT ''; trigger fills on insert/update) */
-  searchableText: z.string(),
-  /** Message status */
-  status: MessageStatusSchema,
-  /** Siblings group ID (0 = normal branch, >0 = multi-model response group) */
-  siblingsGroupId: z.number(),
-  // Assistant info is derived via topic → assistant FK chain; not stored on message.
-  /** Model identifier */
-  modelId: z.string().nullable().optional(),
-  /** Snapshot of the producing author (assistant|agent, model nested) at creation time */
-  messageSnapshot: MessageSnapshotSchema.nullable().optional(),
-  /** Statistics: token usage, performance metrics */
-  stats: MessageStatsSchema.nullable().optional(),
-  /** Durable compaction marker: rolling summary covering the conversation up to & incl. this row. */
-  compactionSummary: z.string().nullable().optional(),
-  /** Creation timestamp (ISO string) */
-  createdAt: z.iso.datetime(),
-  /** Last update timestamp (ISO string) */
-  updatedAt: z.iso.datetime()
-})
-export type Message = z.infer<typeof MessageSchema>
-
-// ============================================================================
-// Tree Structure Types
-// ============================================================================
-
-/**
- * Lightweight tree node for tree visualization (ReactFlow)
- * Contains only essential display info, not full message content
- */
-export interface TreeNode {
-  /** Message ID */
-  id: string
-  /** Parent message ID — the topic's virtual root for first turns, else a content message; omitted in SiblingsGroup.nodes */
-  parentId: string
-  /** Message role — a tree node is never the virtual root, so content roles only */
-  role: ContentMessageRole
-  /** Derived from the message's hidden `data-clear` part. */
-  isContextBoundary?: boolean
-  /** Whether this is an empty successful user leaf awaiting composer input. */
-  isAwaitingInput?: boolean
-  /** Content preview (first 50 characters) */
-  preview: string
-  /** Model identifier */
-  modelId?: string | null
-  /** Message status */
-  status: MessageStatus
-  /** Creation timestamp (ISO string) */
-  createdAt: string
-  /** Whether this node has children (for expand indicator) */
-  hasChildren: boolean
-}
-
-/**
- * Group of sibling nodes with same parentId and siblingsGroupId
- * Used for multi-model responses in tree view
- */
-export interface SiblingsGroup {
-  /** Parent message ID — the virtual root for first-turn groups, else a content message */
-  parentId: string
-  /** Siblings group ID (non-zero) */
-  siblingsGroupId: number
-  /** Nodes in this group (parentId omitted to avoid redundancy) */
-  nodes: Omit<TreeNode, 'parentId'>[]
-}
-
-/**
- * Off-path branches in a {@link TreeResponse} stop this many levels below their first-turn
- * message, keeping the flow canvas within what its recursive Dagre layout can handle. The
- * active path and its direct children are always returned in full.
- */
-export const TREE_OFF_PATH_DEPTH_LIMIT = 1000
-
-/**
- * Tree query response structure
- */
-export interface TreeResponse {
-  /** Regular nodes (siblingsGroupId = 0) */
-  nodes: TreeNode[]
-  /** Multi-model response groups (siblingsGroupId != 0) */
-  siblingsGroups: SiblingsGroup[]
-  /** Current active node ID */
-  activeNodeId: string | null
-  /** The topic's virtual-root id */
-  rootId: string | null
-}
-
-// ============================================================================
-// Branch Message Types
-// ============================================================================
-
-/**
- * Message with optional siblings group for conversation view
- * Used in GET /topics/:id/messages response
- */
-export interface BranchMessage {
-  /** The message itself */
-  message: Message
-  /** Other messages in the same siblings group (only when siblingsGroupId != 0 and includeSiblings=true) */
-  siblingsGroup?: Message[]
-}
-
-/**
- * Branch messages response structure
- */
-export interface BranchMessagesResponse extends CursorPaginationResponse<BranchMessage> {
-  /** Current active node ID */
-  activeNodeId: string | null
-  /** The topic's virtual-root id */
-  rootId: string | null
-  /**
-   * Topic's `assistantId` — embedded in the response so renderers don't
-   * need a separate `/topics/:id` round-trip just to enrich each message
-   * with its parent assistant's id. Always present in successful responses.
-   */
-  assistantId: string | null
-}

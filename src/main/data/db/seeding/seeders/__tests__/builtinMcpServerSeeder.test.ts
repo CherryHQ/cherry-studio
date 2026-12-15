@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
-import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { agentMcpServerTable } from '@data/db/schemas/agentRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { BuiltinMcpServerSeeder } from '@data/db/seeding/seeders/builtinMcpServerSeeder'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'

@@ -704,14 +704,20 @@ describe('applyMigrations over a populated database', () => {
 
     sqlite
       .prepare(
-        `INSERT INTO topic (id, name, order_key, last_activity_at, created_at, updated_at)
-         VALUES ('33333333-3333-7333-8333-333333333333', 'Legacy topic', 'a0', ?, ?, ?)`
+        `INSERT INTO agent_workspace (id, name, path, type, order_key, created_at, updated_at)
+         VALUES ('22222222-2222-7222-8222-222222222221', 'Legacy WS', '/tmp/legacy-ws', 'user', 'a0', ?, ?)`
+      )
+      .run(migrationCompletedAt - 1, migrationCompletedAt - 1)
+    sqlite
+      .prepare(
+        `INSERT INTO agent_session (id, name, workspace_id, order_key, last_activity_at, created_at, updated_at)
+         VALUES ('33333333-3333-7333-8333-333333333333', 'Legacy session', '22222222-2222-7222-8222-222222222221', 'a0', ?, ?, ?)`
       )
       .run(migrationCompletedAt - 1, migrationCompletedAt - 1, migrationCompletedAt - 1)
     sqlite
       .prepare(
-        `INSERT INTO message
-          (id, parent_id, topic_id, role, data, status, created_at, updated_at)
+        `INSERT INTO agent_session_message
+          (id, parent_id, session_id, role, data, status, created_at, updated_at)
          VALUES
           ('44444444-4444-7444-8444-444444444444', NULL, '33333333-3333-7333-8333-333333333333',
            'root', '{"parts":[]}', 'success', ?, ?),
@@ -721,7 +727,7 @@ describe('applyMigrations over a populated database', () => {
       .run(migrationCompletedAt - 1, migrationCompletedAt - 1, migrationCompletedAt - 1, migrationCompletedAt - 1)
     sqlite
       .prepare(
-        `INSERT INTO chat_message_file_ref (id, file_entry_id, source_id, role, created_at, updated_at)
+        `INSERT INTO agent_session_message_file_ref (id, file_entry_id, source_id, role, created_at, updated_at)
          VALUES ('66666666-6666-7666-8666-666666666666', ?, '55555555-5555-7555-8555-555555555555',
                  'attachment', ?, ?)`
       )
@@ -1337,7 +1343,10 @@ describe('applyMigrations over a populated database', () => {
       )
       .run()
 
-    applyMigrations(db, resolveMigrationsPath())
+    applyMigrations(
+      db,
+      baselineMigrationsFolder(join(tempDir, 'pre-0056-activity'), '0056_drop_legacy_assistant_topic_message_tables')
+    )
 
     expect(sqlite.prepare(`SELECT last_activity_at FROM topic WHERE id = 'topic-activity'`).get()).toEqual({
       last_activity_at: 700
@@ -1364,6 +1373,10 @@ describe('applyMigrations over a populated database', () => {
         )
         .get()
     ).toEqual({ count: 4 })
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
+
+    applyMigrations(db, resolveMigrationsPath())
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
     expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
   })
@@ -1434,7 +1447,11 @@ describe('applyMigrations over a populated database', () => {
     sqlite.close()
     sqlite = new Database(join(tempDir, 'test.db'))
     db = drizzle({ client: sqlite, casing: 'snake_case' })
-    applyMigrations(db, resolveMigrationsPath())
+    const pre0056 = baselineMigrationsFolder(
+      join(tempDir, 'pre-0056-avatar'),
+      '0056_drop_legacy_assistant_topic_message_tables'
+    )
+    applyMigrations(db, pre0056)
     const expected = tables.map((table, index) =>
       table === 'topic'
         ? before[index].map((row) => ({ ...(row as Record<string, unknown>), group_id: null }))
@@ -1476,7 +1493,7 @@ describe('applyMigrations over a populated database', () => {
       ])
     }
     const after = tables.map((table) => sqlite.prepare('SELECT * FROM ' + table + ' ORDER BY id').all())
-    applyMigrations(db, resolveMigrationsPath())
+    applyMigrations(db, pre0056)
     expect(tables.map((table) => sqlite.prepare('SELECT * FROM ' + table + ' ORDER BY id').all())).toEqual(after)
     expect(sqlite.prepare('SELECT count(*) AS n FROM assistant_avatar_file_ref').get()).toEqual({ n: 1 })
     sqlite.prepare("DELETE FROM assistant WHERE id='avatar-owner'").run()
@@ -1486,6 +1503,10 @@ describe('applyMigrations over a populated database', () => {
     expect(sqlite.prepare('SELECT count(*) AS n FROM chat_message_file_ref').get()).toEqual({ n: 2 })
     sqlite.prepare("DELETE FROM message WHERE id='avatar-message'").run()
     expect(sqlite.prepare('SELECT * FROM chat_message_file_ref').all()).toEqual([])
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+
+    applyMigrations(db, resolveMigrationsPath())
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
     expect(sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
   })

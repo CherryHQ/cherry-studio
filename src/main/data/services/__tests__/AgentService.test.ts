@@ -11,10 +11,10 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/agentRelations'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -2327,7 +2327,7 @@ describe('AgentService', () => {
   describe('agent group validation', () => {
     it('rejects non-existent or cross-entity groups on create and update while accepting agent groups', () => {
       const agentGroup = groupService.create({ entityType: 'agent', name: 'Agent Group' })
-      const assistantGroup = groupService.create({ entityType: 'assistant', name: 'Assistant Group' })
+      const sessionGroup = groupService.create({ entityType: 'session', name: 'Session Group' })
 
       expect(
         captureError(() =>
@@ -2346,7 +2346,7 @@ describe('AgentService', () => {
             type: 'pi-durable',
             name: 'Wrong Entity Group Agent',
             model: TEST_MODEL_ID,
-            groupId: assistantGroup.id
+            groupId: sessionGroup.id
           })
         )
       ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
@@ -2362,7 +2362,7 @@ describe('AgentService', () => {
       expect(
         captureError(() =>
           agentService.updateAgent(created.id, {
-            groupId: assistantGroup.id
+            groupId: sessionGroup.id
           })
         )
       ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })

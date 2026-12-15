@@ -14,18 +14,16 @@
  * the cheap/expensive buckets, and the FTS5 fts_rowid rule).
  *
  * To add new custom SQL:
- * 1. Create statements in the relevant schema file (e.g., schemas/message.ts)
+ * 1. Create statements in the relevant schema file (e.g., schemas/agentSessionMessage.ts)
  * 2. Import and spread them into CUSTOM_SQL_STATEMENTS below
  */
 
 import { AGENT_SESSION_MESSAGE_FTS_STATEMENTS } from './schemas/agentSessionMessage'
-import { MESSAGE_FTS_STATEMENTS } from './schemas/message'
 
 /**
  * All custom SQL statements to run after migrations
  */
 export const CUSTOM_SQL_STATEMENTS: string[] = [
-  ...MESSAGE_FTS_STATEMENTS,
   ...AGENT_SESSION_MESSAGE_FTS_STATEMENTS
   // Add more custom SQL arrays here as needed
 ]

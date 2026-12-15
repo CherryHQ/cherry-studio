@@ -1,13 +1,14 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import type { LanguageModelMiddleware } from 'ai'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
-import { assistantTable } from '@data/db/schemas/assistant'
-import { messageTable } from '@data/db/schemas/message'
-import { topicTable } from '@data/db/schemas/topic'
 import {
   aiUsageRecordService,
   mergeMessageRuntimeStats,
@@ -18,7 +19,6 @@ import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 import { createLanguageUsageMiddleware } from '@main/ai/hooks/billingHook'
 import { gatewayUsageNormalizeFeature } from '@main/ai/runtime/aiSdk/params/features/gatewayUsageNormalize'
 import { createAiUsageCaptureContext, createAiUsagePricingSnapshot } from '@main/ai/utils/usageCapture'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
   notifyDataApiDataChangeMock: vi.fn()
@@ -50,8 +50,8 @@ function context(
       label: 'Primary',
       masked: 'sk-****0001'
     },
-    source: { type: 'assistant', id: 'assistant-1', name: 'Assistant', icon: '🍒' },
-    messageRef: { kind: 'chat', id: messageId },
+    source: { type: 'agent', id: 'agent-1', name: 'Agent', icon: '🍒' },
+    messageRef: { kind: 'agent-session', id: messageId },
     ...overrides
   })
 }
@@ -106,43 +106,46 @@ describe('AiUsageRecordService', () => {
   beforeEach(() => {
     notifyDataApiDataChangeMock.mockClear()
     dbh.db
-      .insert(assistantTable)
+      .insert(agentTable)
       .values({
-        id: 'assistant-1',
-        name: 'Assistant',
-        prompt: '',
-        emoji: '🍒',
-        settings: DEFAULT_ASSISTANT_SETTINGS,
+        id: 'agent-1',
+        type: 'default',
+        name: 'Agent',
+        instructions: '',
         orderKey: generateOrderKeyBetween(null, null)
       })
       .run()
     dbh.db
-      .insert(topicTable)
+      .insert(agentWorkspaceTable)
       .values({
-        id: 'topic-1',
-        assistantId: 'assistant-1',
-        activeNodeId: null,
+        id: 'ws-1',
+        name: 'Workspace',
+        path: '/tmp/usage-ws-1',
+        type: 'user',
         orderKey: generateOrderKeyBetween(null, null)
       })
       .run()
     dbh.db
-      .insert(messageTable)
-      .values(
-        withRoot('topic-1', [
-          {
-            id: messageId,
-            topicId: 'topic-1',
-            parentId: null,
-            role: 'assistant',
-            data: { parts: [] },
-            status: 'success',
-            stats: { timeFirstTokenMs: 300, timeCompletionMs: 900, timeThinkingMs: 200 },
-            createdAt: 1_000,
-            updatedAt: 1_000
-          }
-        ])
-      )
+      .insert(agentSessionTable)
+      .values({
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        name: 'Session',
+        orderKey: generateOrderKeyBetween(null, null)
+      })
       .run()
+    insertAgentSessionMessages(dbh.db, {
+      id: messageId,
+      sessionId: 'session-1',
+      parentId: seedSessionRoot(dbh.db, 'session-1'),
+      role: 'assistant',
+      data: { parts: [] },
+      status: 'success',
+      stats: { timeFirstTokenMs: 300, timeCompletionMs: 900, timeThinkingMs: 200 },
+      createdAt: 1_000,
+      updatedAt: 1_000
+    })
   })
 
   it('inserts one immutable invocation and materializes message usage without overwriting message timing', () => {
@@ -153,7 +156,7 @@ describe('AiUsageRecordService', () => {
       requestId: 'request-1',
       recordKind: 'invocation',
       requestCount: 1,
-      messageKind: 'chat',
+      messageKind: 'agent-session',
       messageId,
       providerId: 'provider-1',
       providerName: 'Provider One',
@@ -171,7 +174,11 @@ describe('AiUsageRecordService', () => {
       timeThinkingMs: 40
     })
 
-    const message = dbh.db.select().from(messageTable).where(eq(messageTable.id, messageId)).get()
+    const message = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, messageId))
+      .get()
     expect(message?.stats).toEqual({
       inputTokens: 1_000_000,
       outputTokens: 500_000,
@@ -200,8 +207,8 @@ describe('AiUsageRecordService', () => {
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({
-          endpoint: '/topics/:topicId/messages',
-          routeParams: { topicId: 'topic-1' },
+          endpoint: '/agent-sessions/:sessionId/messages',
+          routeParams: { sessionId: 'session-1' },
           entityIds: [messageId]
         })
       ])
@@ -317,7 +324,7 @@ describe('AiUsageRecordService', () => {
       })
     ])
 
-    expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })).toMatchObject({
+    expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'agent-session', id: messageId })).toMatchObject({
       requestCount: 3,
       estimatedRequestCount: 0,
       unpricedRequestCount: 1,
@@ -762,7 +769,9 @@ describe('AiUsageRecordService', () => {
     )
 
     expect(dbh.db.select().from(aiUsageRecordTable).all()).toEqual([])
-    expect(dbh.db.select().from(messageTable).where(eq(messageTable.id, messageId)).get()?.stats).toEqual({
+    expect(
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, messageId)).get()?.stats
+    ).toEqual({
       timeFirstTokenMs: 300,
       timeCompletionMs: 900,
       timeThinkingMs: 200
@@ -784,7 +793,7 @@ describe('AiUsageRecordService', () => {
       })
     ])
 
-    expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })).toMatchObject({
+    expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'agent-session', id: messageId })).toMatchObject({
       inputTokens: 7,
       outputTokens: 3,
       totalTokens: 10,
@@ -813,7 +822,7 @@ describe('AiUsageRecordService', () => {
       })
     ])
 
-    expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })).toMatchObject({
+    expect(aiUsageRecordService.getMessageUsageProjection({ kind: 'agent-session', id: messageId })).toMatchObject({
       outputTokens: 60,
       providerPerformance: {
         measuredOutputTokens: 30,
@@ -880,7 +889,7 @@ describe('AiUsageRecordService', () => {
       invocation({ requestId: 'message-page-2', completedAt: 3_002 }),
       invocation({
         requestId: 'different-message',
-        context: context({ messageRef: { kind: 'chat', id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } }),
+        context: context({ messageRef: { kind: 'agent-session', id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } }),
         completedAt: 3_003
       })
     ])
@@ -889,14 +898,14 @@ describe('AiUsageRecordService', () => {
       limit: 1,
       sortBy: 'createdAt',
       sortOrder: 'asc',
-      messageKind: 'chat',
+      messageKind: 'agent-session',
       messageId
     })
     const second = aiUsageRecordService.list({
       limit: 1,
       sortBy: 'createdAt',
       sortOrder: 'asc',
-      messageKind: 'chat',
+      messageKind: 'agent-session',
       messageId,
       cursor: first.nextCursor
     })

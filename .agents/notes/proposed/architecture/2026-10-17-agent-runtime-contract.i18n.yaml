@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-10-17-agent-runtime-contract.md
-2026-10-17-agent-runtime-contract.md: 39c650ea6a3ff55804c15459220306ac0b92dc91
-2026-10-17-agent-runtime-contract.zh.md: 751056038e33c438ab2cb7d702fdbb69cc82ffbd
+2026-10-17-agent-runtime-contract.md: 6b7088a11f3bb88742a9dbab056b60f650696866
+2026-10-17-agent-runtime-contract.zh.md: 79e3c2fbce20ea78eef1035cf7fbab026a5ec5e3

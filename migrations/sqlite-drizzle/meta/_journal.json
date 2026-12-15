@@ -392,6 +392,13 @@
       "when": 1797100308615,
       "tag": "0055_retire_prompt_bindings",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797325944314,
+      "tag": "0056_drop_legacy_assistant_topic_message_tables",
+      "breakpoints": true
     }
   ],
   "version": "7"

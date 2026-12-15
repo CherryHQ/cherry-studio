@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  agentAvatarRef,
   agentSessionMessageFileRefSchema,
   agentSessionMessageSourceType,
-  chatMessageFileRefSchema,
-  chatMessageSourceType,
   FileRefSchema,
   jobFileRefSchema,
   jobSourceType,
@@ -24,48 +23,31 @@ const JOB_ID = '019606a0-0000-7000-8000-000000000009' // UUIDv7 (job.id is uuidP
 const HISTORY_ID = '019606a0-0000-7000-8000-00000000000a' // UUIDv7 (translate_history.id is uuidPrimaryKeyOrdered)
 const TS = 1700000000000
 
-describe('chatMessageFileRefSchema', () => {
-  function makeChatMessageRef(overrides: Record<string, unknown> = {}) {
-    return {
-      id: REF_ID,
-      fileEntryId: ENTRY_ID,
-      sourceType: chatMessageSourceType,
-      sourceId: MESSAGE_ID,
-      role: 'attachment',
-      createdAt: TS,
-      updatedAt: TS,
-      ...overrides
-    }
-  }
-
-  it('accepts a well-formed chat_message ref', () => {
-    const parsed = chatMessageFileRefSchema.parse(makeChatMessageRef())
-    expect(parsed.sourceType).toBe('chat_message')
-    expect(parsed.sourceId).toBe(MESSAGE_ID)
-    expect(parsed.role).toBe('attachment')
-  })
-
-  it('rejects role values outside the chat_message vocabulary', () => {
-    for (const role of ['source', 'preview', 'thumbnail', '']) {
-      expect(() => chatMessageFileRefSchema.parse(makeChatMessageRef({ role }))).toThrow()
-    }
-  })
-})
-
 describe('agentSessionMessageFileRefSchema', () => {
-  it('accepts only attachment refs owned by an agent-session message', () => {
-    const ref = {
-      id: REF_ID,
-      fileEntryId: ENTRY_ID,
-      sourceType: agentSessionMessageSourceType,
-      sourceId: MESSAGE_ID,
-      role: 'attachment',
-      createdAt: TS,
-      updatedAt: TS
+  it('accepts attachment, author_avatar, and tool_output refs owned by an agent-session message', () => {
+    for (const role of ['attachment', 'author_avatar', 'tool_output']) {
+      const ref = {
+        id: REF_ID,
+        fileEntryId: ENTRY_ID,
+        sourceType: agentSessionMessageSourceType,
+        sourceId: MESSAGE_ID,
+        role,
+        createdAt: TS,
+        updatedAt: TS
+      }
+      expect(agentSessionMessageFileRefSchema.parse(ref)).toEqual(ref)
     }
-
-    expect(agentSessionMessageFileRefSchema.parse(ref)).toEqual(ref)
-    expect(() => agentSessionMessageFileRefSchema.parse({ ...ref, role: 'tool_output' })).toThrow()
+    expect(() =>
+      agentSessionMessageFileRefSchema.parse({
+        id: REF_ID,
+        fileEntryId: ENTRY_ID,
+        sourceType: agentSessionMessageSourceType,
+        sourceId: MESSAGE_ID,
+        role: 'invalid',
+        createdAt: TS,
+        updatedAt: TS
+      })
+    ).toThrow()
   })
 })
 
@@ -201,19 +183,19 @@ describe('translateHistoryFileRefSchema', () => {
 })
 
 describe('FileRefSchema discriminated union', () => {
-  it('dispatches to the chat_message variant', () => {
+  it('dispatches to the agent_session_message variant', () => {
     const parsed = FileRefSchema.parse({
       id: REF_ID,
       fileEntryId: ENTRY_ID,
-      sourceType: chatMessageSourceType,
+      sourceType: agentSessionMessageSourceType,
       sourceId: MESSAGE_ID,
       role: 'attachment',
       createdAt: TS,
       updatedAt: TS
     })
-    expect(parsed.sourceType).toBe('chat_message')
+    expect(parsed.sourceType).toBe('agent_session_message')
     // Narrow the heterogeneous union (single-file variants are roleless).
-    if (parsed.sourceType === 'chat_message') expect(parsed.role).toBe('attachment')
+    if (parsed.sourceType === 'agent_session_message') expect(parsed.role).toBe('attachment')
   })
 
   it('dispatches to the painting variant', () => {
@@ -276,16 +258,16 @@ describe('FileRefSchema discriminated union', () => {
   })
 })
 
-describe('assistant avatar references', () => {
+describe('agent avatar references', () => {
   it('accepts roleless owner slots and the dedicated frozen author role', () => {
     const common = { id: REF_ID, fileEntryId: ENTRY_ID, sourceId: MESSAGE_ID, createdAt: TS, updatedAt: TS }
-    expect(FileRefSchema.parse({ ...common, sourceType: 'assistant_avatar' })).toEqual({
+    expect(FileRefSchema.parse({ ...common, sourceType: agentAvatarRef.sourceType })).toEqual({
       ...common,
-      sourceType: 'assistant_avatar'
+      sourceType: 'agent_avatar'
     })
-    expect(FileRefSchema.parse({ ...common, sourceType: 'chat_message', role: 'author_avatar' })).toEqual({
+    expect(FileRefSchema.parse({ ...common, sourceType: 'agent_session_message', role: 'author_avatar' })).toEqual({
       ...common,
-      sourceType: 'chat_message',
+      sourceType: 'agent_session_message',
       role: 'author_avatar'
     })
   })

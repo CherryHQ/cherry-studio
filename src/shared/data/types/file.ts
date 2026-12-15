@@ -440,8 +440,8 @@ export type BusinessRefShape = {
  * (`id`, `fileEntryId`, `createdAt`, `updatedAt`) with business-specific fields
  * (`sourceType`, `sourceId`, `role`).
  *
- * Each sourceType variant should call this once. See the `chatMessage` section
- * below for a working example.
+ * Each sourceType variant should call this once. See the `agentSessionMessage`
+ * section below for a working example.
  */
 export const createRefSchema = <T extends BusinessRefShape>(shape: T): z.ZodObject<typeof refCommonFields & T> =>
   z.object({
@@ -449,43 +449,15 @@ export const createRefSchema = <T extends BusinessRefShape>(shape: T): z.ZodObje
     ...shape
   })
 
-// ─── chat_message variant ───
-//
-// Links a FileEntry to a message row in the v2 chat subsystem. The owning
-// service writes refs when a message is created with file or image blocks. The
-// association table has an FK to `message`, so message deletion cascades its
-// refs at the database layer.
-//
-// `sourceId` uses `MessageIdSchema = z.uuid()` (not `z.uuidv7()`) because v1
-// legacy message IDs are UUIDv4 and are preserved verbatim during migration;
-// both formats are valid UUIDs, so `z.uuid()` accepts both. Roles:
-// - `'attachment'` — image blocks and file blocks attached to the message.
-// - `'tool_output'` — a persisted oversized tool-result blob referenced by a
-//   `$persistedToolOutput` envelope in `message.data` (the blob is the only
-//   full copy; the ref keeps it alive until the message is deleted).
-
-export const chatMessageSourceType = 'chat_message' as const
-
-export const chatMessageRoles = ['attachment', 'tool_output', 'author_avatar'] as const
-export const chatMessageRoleSchema = z.enum(chatMessageRoles)
-
-export const chatMessageRefFields = {
-  sourceType: z.literal(chatMessageSourceType),
-  sourceId: z.lazy(() => MessageIdSchema),
-  role: chatMessageRoleSchema
-}
-
-export const chatMessageFileRefSchema = createRefSchema(chatMessageRefFields)
-
 // ─── agent_session_message variant ───
 //
-// Agent uploads are internal FileEntries referenced from an agent-session user
-// message's FileUIParts. The ref keeps those bytes alive for exactly as long as
-// the message; runtime delivery (managed path, native image, etc.) is a projection.
+// Agent uploads, author avatars, and persisted oversized tool-output blobs
+// (`'tool_output'`) referenced by an agent-session message. The association table
+// FKs to `agent_session_message`, so message deletion cascades its refs.
 
 export const agentSessionMessageSourceType = 'agent_session_message' as const
 
-export const agentSessionMessageRoles = ['attachment', 'author_avatar'] as const
+export const agentSessionMessageRoles = ['attachment', 'author_avatar', 'tool_output'] as const
 export const agentSessionMessageRoleSchema = z.enum(agentSessionMessageRoles)
 
 export const agentSessionMessageRefFields = {
@@ -617,7 +589,6 @@ function defineSingleFileRef<const T extends string>(sourceType: T) {
 }
 
 export const agentAvatarRef = defineSingleFileRef('agent_avatar')
-export const assistantAvatarRef = defineSingleFileRef('assistant_avatar')
 export const providerLogoRef = defineSingleFileRef('provider_logo')
 export const miniAppLogoRef = defineSingleFileRef('mini_app_logo')
 
@@ -661,13 +632,11 @@ export function tagStoredFileRef(id: string): string {
  * "type declared but schema unaware" gap.
  */
 export const allSourceTypes = [
-  chatMessageSourceType,
   agentSessionMessageSourceType,
   paintingSourceType,
   jobSourceType,
   translateHistorySourceType,
   agentAvatarRef.sourceType,
-  assistantAvatarRef.sourceType,
   providerLogoRef.sourceType,
   miniAppLogoRef.sourceType,
   miniAppFileRef.sourceType
@@ -691,13 +660,11 @@ export const FileRefSourceTypeSchema = z.enum(allSourceTypes)
  * bypassed the variant-registration discipline.
  */
 export const FileRefSchema = z.discriminatedUnion('sourceType', [
-  chatMessageFileRefSchema,
   agentSessionMessageFileRefSchema,
   paintingFileRefSchema,
   jobFileRefSchema,
   translateHistoryFileRefSchema,
   agentAvatarRef.schema,
-  assistantAvatarRef.schema,
   providerLogoRef.schema,
   miniAppLogoRef.schema,
   miniAppFileRef.schema

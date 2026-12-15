@@ -4,7 +4,6 @@ import { agentSessionMessagePartTable, agentSessionMessageTable } from '@data/db
 import { fileEntryTable } from '@data/db/schemas/file'
 import {
   agentSessionMessageFileRefTable,
-  chatMessageFileRefTable,
   miniAppLogoFileRefTable,
   paintingFileRefTable,
   providerLogoFileRefTable
@@ -65,9 +64,6 @@ export class LegacyFileCleanupPolicySeeder implements ISeeder {
           AND message.updated_at <= ${completedAt}
           AND file.created_at <= ${completedAt}
           AND file.updated_at <= ${completedAt}
-        UNION
-        SELECT file_entry_id FROM ${chatMessageFileRefTable}
-        WHERE created_at <= ${completedAt}
         UNION
         SELECT file_entry_id FROM ${paintingFileRefTable}
         WHERE created_at <= ${completedAt}

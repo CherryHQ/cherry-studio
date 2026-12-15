@@ -6,12 +6,9 @@ import { archiveHandlers } from '@data/api/handlers/archives'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingTable } from '@data/db/schemas/painting'
-import { topicTable } from '@data/db/schemas/topic'
 import { listArchives } from '@data/services/archive'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 const dbh = setupTestDatabase()
 
@@ -96,25 +93,5 @@ describe('archive list', () => {
     expect(byId.get('agents:same')).toMatchObject({ parentName: null })
 
     expect(listArchives({ domain: 'sessions', limit: 10 }).items.map(({ domain }) => domain)).toEqual(['sessions'])
-  })
-
-  it('never resurrects soft-deleted rows left in legacy assistant/topic tables after unified deletion', () => {
-    dbh.db
-      .insert(assistantTable)
-      .values({
-        id: 'purged-migrated-a1',
-        name: 'Legacy Deleted Assistant',
-        emoji: '',
-        settings: DEFAULT_ASSISTANT_SETTINGS,
-        orderKey: 'a0',
-        deletedAt: 200
-      })
-      .run()
-    dbh.db
-      .insert(topicTable)
-      .values({ id: 'purged-migrated-t1', name: 'Legacy Deleted Topic', orderKey: 'a0', deletedAt: 300 })
-      .run()
-
-    expect(listArchives({ limit: 20 }).items).toEqual([])
   })
 })

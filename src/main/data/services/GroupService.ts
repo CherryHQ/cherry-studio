@@ -22,7 +22,6 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { groupTable } from '@data/db/schemas/group'
-import { topicTable } from '@data/db/schemas/topic'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
@@ -71,16 +70,7 @@ function notifyGroupChange(
 
   if (deleted) {
     const memberIds = [...new Set(affectedMemberIds)]
-    if (entityType === 'topic') {
-      effects.push(
-        memberIds.length > 0
-          ? { endpoint: '/topics', kind: 'projection', entityIds: memberIds }
-          : { endpoint: '/topics', kind: 'projection' }
-      )
-      if (memberIds.length > 0) {
-        effects.push({ endpoint: '/topics/:id', entityIds: memberIds })
-      }
-    } else if (entityType === 'session') {
+    if (entityType === 'session') {
       effects.push(
         memberIds.length > 0
           ? { endpoint: '/agent-sessions', kind: 'projection', entityIds: memberIds }
@@ -89,8 +79,6 @@ function notifyGroupChange(
       if (memberIds.length > 0) {
         effects.push({ endpoint: '/agent-sessions/:sessionId', entityIds: memberIds })
       }
-    } else if (entityType === 'assistant') {
-      effects.push({ endpoint: '/assistants', kind: 'projection' })
     }
   }
 
@@ -235,15 +223,6 @@ export class GroupService {
       let memberIds: string[] = []
       if (existing.entityType === 'knowledge') {
         getDataService('KnowledgeBaseService').ungroupTx(tx, id)
-      } else if (existing.entityType === 'topic') {
-        // Explicit clear satisfies the ALTER TABLE FK constraint and ungroups all topics cleanly.
-        memberIds = tx
-          .update(topicTable)
-          .set({ groupId: null })
-          .where(eq(topicTable.groupId, id))
-          .returning({ id: topicTable.id })
-          .all()
-          .map((row) => row.id)
       } else if (existing.entityType === 'session') {
         memberIds = tx
           .update(agentSessionTable)

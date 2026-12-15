@@ -26,8 +26,8 @@ const windowManager = application.get('WindowManager') as unknown as {
 }
 
 const effects: DataApiDataChangeEffect[] = [
-  { endpoint: '/topics', kind: 'membership', entityIds: ['topic_1'] },
-  { endpoint: '/topics/latest' }
+  { endpoint: '/agent-sessions', kind: 'membership', entityIds: ['s_1'] },
+  { endpoint: '/files/entries/stats' }
 ]
 
 describe('notifyDataApiDataChange', () => {

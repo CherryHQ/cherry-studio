@@ -16,9 +16,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dataApiService } from '@data/DataApiService'
 import type * as RendererConstantModule from '@renderer/utils/platform'
 import type { ResponseForPath } from '@shared/data/api/paths'
+import type { AiUsageRecordListResponse } from '@shared/data/api/schemas/aiUsageRecords'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
-import type { BranchMessagesResponse } from '@shared/data/types/message'
+
+type MessagesPage = ResponseForPath<'/agent-sessions/:sessionId/messages', 'GET'>
 
 import { createSWRTestWrapper as makeWrapper } from './testUtils'
 
@@ -120,7 +122,7 @@ describe('createMultiKeyMatcher', () => {
     expect(match(['/models/openai-gpt-4'])).toBe(true)
     expect(match(['/models/openai-gpt-4/variants'])).toBe(true)
     expect(match(['/providers/abc'])).toBe(false) // exact, not prefix
-    expect(match(['/topics'])).toBe(false)
+    expect(match(['/agent-sessions'])).toBe(false)
   })
 
   it('returns false for invalid key shapes', () => {
@@ -177,7 +179,7 @@ describe('resolveTemplate', () => {
   })
 
   it('accepts numeric param values', () => {
-    expect(resolveTemplate('/topics/:topicId', { topicId: 42 })).toBe('/topics/42')
+    expect(resolveTemplate('/agent-sessions/:sessionId', { sessionId: 42 })).toBe('/agent-sessions/42')
   })
 
   it('leaves RPC verb suffixes (`models:resolve`, `models:reconcile`) intact', () => {
@@ -479,12 +481,15 @@ describe('invalidatePathPatterns with live useSWRInfinite', () => {
     let secondPageName = 'Old name'
     const fetcher = vi.fn(async ([, query]: [string, { cursor?: string }]) =>
       query.cursor === 'page-2'
-        ? { items: [{ id: 'old-topic', name: secondPageName }], nextCursor: null }
-        : { items: [{ id: 'recent-topic', name: 'Recent topic' }], nextCursor: 'page-2' }
+        ? { items: [{ id: 'old-session', name: secondPageName }], nextCursor: null }
+        : { items: [{ id: 'recent-session', name: 'Recent session' }], nextCursor: 'page-2' }
     )
     const pagedGetKey = (_pageIndex: number, previousPageData: { nextCursor?: string | null } | null) => {
       if (previousPageData && !previousPageData.nextCursor) return null
-      return ['/topics', { limit: 1, ...(previousPageData?.nextCursor ? { cursor: previousPageData.nextCursor } : {}) }]
+      return [
+        '/agent-sessions',
+        { limit: 1, ...(previousPageData?.nextCursor ? { cursor: previousPageData.nextCursor } : {}) }
+      ]
     }
     const callsForCursor = (cursor?: string) =>
       fetcher.mock.calls.filter(([key]) => (key as [string, { cursor?: string }])[1].cursor === cursor).length
@@ -506,7 +511,7 @@ describe('invalidatePathPatterns with live useSWRInfinite', () => {
     const { result: cfg } = renderHook(() => useSWRConfig(), { wrapper: Wrapper })
 
     await act(async () => {
-      await invalidatePathPatterns(cache, cfg.current.mutate, ['/topics'])
+      await invalidatePathPatterns(cache, cfg.current.mutate, ['/agent-sessions'])
     })
 
     // Page 0 always revalidates. Waiting on it settles the cache so the page-2
@@ -554,28 +559,28 @@ describe('invalidatePathPatterns with live useSWRInfinite', () => {
 
 describe('useInfiniteQuery / useInfiniteFlatItems type contracts', () => {
   // The bodies of these tests never execute (`if (false)`), but TypeScript
-  // type-checks them. Regressions — losing `BranchMessagesResponse` precision
+  // type-checks them. Regressions — losing `AiUsageRecordListResponse` precision
   // on `pages`, restoring the legacy `items` field, or wiring an offset path
   // into `useInfiniteQuery` — fail the build.
 
-  it('preserves BranchMessagesResponse subtype fields on pages (issue 14593)', () => {
+  it('preserves AiUsageRecordListResponse subtype fields on pages (issue 14593)', () => {
     if ((false as boolean) === true) {
-      const r = useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: '' } })
-      // `pages[0]` is BranchMessagesResponse — assigning to that type compiles only
-      // if the precise subtype (including `activeNodeId`) is preserved.
-      const _firstPage: BranchMessagesResponse | undefined = r.pages[0]
-      // The `activeNodeId` extension field is exposed without cast.
-      const _activeNodeId: string | null | undefined = r.pages[0]?.activeNodeId
+      const r = useInfiniteQuery('/ai-usage-records')
+      // `pages[0]` is AiUsageRecordListResponse — assigning to that type compiles only
+      // if the precise subtype (including `total`) is preserved.
+      const _firstPage: AiUsageRecordListResponse | undefined = r.pages[0]
+      // The `total` extension field is exposed without cast.
+      const _total: number | undefined = r.pages[0]?.total
       // mutate accepts the full subtype array (issue 14593 — would have failed
       // when mutate was typed `KeyedMutator<CursorPaginationResponse<T>[]>`).
-      const _mutate: SWRInfiniteKeyedMutator<BranchMessagesResponse[]> = r.mutate
-      void [_firstPage, _activeNodeId, _mutate]
+      const _mutate: SWRInfiniteKeyedMutator<AiUsageRecordListResponse[]> = r.mutate
+      void [_firstPage, _total, _mutate]
     }
   })
 
   it('removes the legacy `items` field from useInfiniteQuery result', () => {
     if ((false as boolean) === true) {
-      const r = useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: '' } })
+      const r = useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: '' } })
       // @ts-expect-error - `items` was removed; derive via useInfiniteFlatItems
       void r.items
     }
@@ -583,28 +588,28 @@ describe('useInfiniteQuery / useInfiniteFlatItems type contracts', () => {
 
   it('rejects offset-paginated paths passed to useInfiniteQuery', () => {
     if ((false as boolean) === true) {
-      // `/assistants` returns OffsetPaginationResponse, so `CursorPaginatedPath`
+      // `/agents` returns OffsetPaginationResponse, so `CursorPaginatedPath`
       // collapses it to `never` — TS rejects the path argument outright.
 
       // @ts-expect-error - offset-paginated path rejected by CursorPaginatedPath guard
-      void useInfiniteQuery('/assistants')
+      void useInfiniteQuery('/agents')
     }
   })
 
   it('rejects cursor-paginated paths passed to usePaginatedQuery', () => {
     if ((false as boolean) === true) {
-      // `/topics/:topicId/messages` returns CursorPaginationResponse, so
+      // `/agent-sessions/:sessionId/messages` returns CursorPaginationResponse, so
       // `OffsetPaginatedPath` collapses it to `never` and TS rejects the path.
 
       // @ts-expect-error - cursor-paginated path rejected by OffsetPaginatedPath guard
-      void usePaginatedQuery('/topics/:topicId/messages', { params: { topicId: '' } })
+      void usePaginatedQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: '' } })
     }
   })
 
   it('rejects parallel loading for cursor-paginated queries', () => {
     if ((false as boolean) === true) {
-      void useInfiniteQuery('/topics/:topicId/messages', {
-        params: { topicId: '' },
+      void useInfiniteQuery('/agent-sessions/:sessionId/messages', {
+        params: { sessionId: '' },
         // @ts-expect-error - each page key depends on the previous page cursor
         swrOptions: { parallel: true }
       })
@@ -613,12 +618,12 @@ describe('useInfiniteQuery / useInfiniteFlatItems type contracts', () => {
 
   it('useInfiniteFlatItems infers the page item type', () => {
     if ((false as boolean) === true) {
-      const r = useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: '' } })
+      const r = useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: '' } })
 
       const messages = useInfiniteFlatItems(r.pages, { reverseItems: true })
-      // messages is BranchMessage[] — assigning the head must match the page item
+      // messages is AgentSessionMessageEntity[] — assigning the head must match the page item
       // type, not collapse to unknown / any.
-      const _first: BranchMessagesResponse['items'][number] | undefined = messages[0]
+      const _first: MessagesPage['items'][number] | undefined = messages[0]
       void _first
     }
   })
@@ -836,15 +841,18 @@ describe('useInfiniteQuery integration', () => {
     // revalidate and a page-1 fetch — order-based mocks would mis-feed them.
     spyGet().mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => {
       const cursor = opts?.query?.cursor
-      if (!cursor) return { items: [], nextCursor: 'c1', activeNodeId: null }
-      if (cursor === 'c1') return { items: [], nextCursor: 'c2', activeNodeId: null }
-      return { items: [], nextCursor: undefined, activeNodeId: null }
+      if (!cursor) return { items: [], nextCursor: 'c1' }
+      if (cursor === 'c1') return { items: [], nextCursor: 'c2' }
+      return { items: [], nextCursor: undefined }
     }) as never)
 
     const { Wrapper } = makeWrapper()
-    const { result } = renderHook(() => useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }), {
-      wrapper: Wrapper
-    })
+    const { result } = renderHook(
+      () => useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+      {
+        wrapper: Wrapper
+      }
+    )
 
     await waitFor(() => expect(result.current.pages).toHaveLength(1))
     expect(result.current.hasNext).toBe(true)
@@ -859,12 +867,15 @@ describe('useInfiniteQuery integration', () => {
   })
 
   it('hasNext is false when last page has no nextCursor', async () => {
-    spyGet().mockResolvedValueOnce({ items: [], nextCursor: undefined, activeNodeId: null })
+    spyGet().mockResolvedValueOnce({ items: [], nextCursor: undefined })
 
     const { Wrapper } = makeWrapper()
-    const { result } = renderHook(() => useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }), {
-      wrapper: Wrapper
-    })
+    const { result } = renderHook(
+      () => useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+      {
+        wrapper: Wrapper
+      }
+    )
 
     await waitFor(() => expect(result.current.pages).toHaveLength(1))
     expect(result.current.hasNext).toBe(false)
@@ -872,14 +883,15 @@ describe('useInfiniteQuery integration', () => {
 
   it('reset() collapses back to the first page', async () => {
     const getSpy = spyGet()
-    getSpy
-      .mockResolvedValueOnce({ items: [], nextCursor: 'c1', activeNodeId: null })
-      .mockResolvedValueOnce({ items: [], nextCursor: 'c2', activeNodeId: null })
+    getSpy.mockResolvedValueOnce({ items: [], nextCursor: 'c1' }).mockResolvedValueOnce({ items: [], nextCursor: 'c2' })
 
     const { Wrapper } = makeWrapper()
-    const { result } = renderHook(() => useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }), {
-      wrapper: Wrapper
-    })
+    const { result } = renderHook(
+      () => useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+      {
+        wrapper: Wrapper
+      }
+    )
 
     await waitFor(() => expect(result.current.pages).toHaveLength(1))
     await act(async () => {
@@ -894,33 +906,34 @@ describe('useInfiniteQuery integration', () => {
   })
 
   it('mutate replaces the pages array directly', async () => {
-    spyGet().mockResolvedValueOnce({ items: [], nextCursor: undefined, activeNodeId: 'a1' })
+    spyGet().mockResolvedValueOnce({ items: [{ id: 'a1' }], nextCursor: undefined })
 
     const { Wrapper } = makeWrapper()
-    const { result } = renderHook(() => useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }), {
-      wrapper: Wrapper
-    })
+    const { result } = renderHook(
+      () => useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+      {
+        wrapper: Wrapper
+      }
+    )
 
     await waitFor(() => expect(result.current.pages).toHaveLength(1))
 
-    const overriddenPages = [
-      { items: [], nextCursor: undefined, activeNodeId: 'overridden' }
-    ] as unknown as BranchMessagesResponse[]
+    const overriddenPages = [{ items: [{ id: 'overridden' }], nextCursor: undefined }] as unknown as MessagesPage[]
 
     await act(async () => {
       await result.current.mutate(overriddenPages, { revalidate: false })
     })
 
-    expect(result.current.pages[0]?.activeNodeId).toBe('overridden')
+    expect(result.current.pages[0]?.items[0]?.id).toBe('overridden')
   })
 
   it('keeps a cache-only writer stable across equivalent inline query options', () => {
     const { Wrapper } = makeWrapper()
     const { result, rerender } = renderHook(
       () =>
-        useWriteInfiniteCache('/topics/:topicId/messages', {
-          params: { topicId: 't1' },
-          query: { includeSiblings: true },
+        useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
+          params: { sessionId: 's1' },
+          query: { deferToolOutputs: true },
           limit: 37
         }),
       { wrapper: Wrapper }
@@ -938,91 +951,89 @@ describe('useInfiniteQuery integration', () => {
     const SuspenseWrapper = ({ children }: { children: ReactNode }) =>
       createElement(Wrapper, null, createElement(Suspense, { fallback: null }, children))
     const { result, rerender } = renderHook(
-      ({ shouldSuspend, topicId }) => {
-        const writer = useWriteInfiniteCache('/topics/:topicId/messages', {
-          params: { topicId },
-          query: { includeSiblings: true },
+      ({ shouldSuspend, sessionId }) => {
+        const writer = useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
+          params: { sessionId },
+          query: { deferToolOutputs: true },
           limit: 37
         })
         if (shouldSuspend) throw neverSettles
         return writer
       },
-      { wrapper: SuspenseWrapper, initialProps: { shouldSuspend: false, topicId: 't1' } }
+      { wrapper: SuspenseWrapper, initialProps: { shouldSuspend: false, sessionId: 's1' } }
     )
     const writer = result.current
 
-    startTransition(() => rerender({ shouldSuspend: true, topicId: 't2' }))
-    rerender({ shouldSuspend: false, topicId: 't1' })
+    startTransition(() => rerender({ shouldSuspend: true, sessionId: 's2' }))
+    rerender({ shouldSuspend: false, sessionId: 's1' })
 
     expect(result.current).toBe(writer)
   })
 
   it('keeps a captured cache-only writer scoped to the reader key and synchronizes page caches', async () => {
     spyGet().mockImplementation((async (path: string, opts: { query?: { cursor?: string } } = {}) => {
-      const topicId = path.includes('/t1/') ? 't1' : 't2'
+      const sessionId = path.includes('/s1/') ? 's1' : 's2'
       const isOlderPage = opts.query?.cursor === 'older-page'
       return {
-        items: [],
-        nextCursor: topicId === 't1' && !isOlderPage ? 'older-page' : undefined,
-        activeNodeId: `${topicId}-${isOlderPage ? 'older' : 'newest'}`
+        items: [{ id: `${sessionId}-${isOlderPage ? 'older' : 'newest'}` }],
+        nextCursor: sessionId === 's1' && !isOlderPage ? 'older-page' : undefined
       }
     }) as never)
 
     const { Wrapper, cache } = makeWrapper()
     const { result, rerender } = renderHook(
-      ({ topicId }) => ({
-        query: useInfiniteQuery('/topics/:topicId/messages', {
-          params: { topicId },
-          query: { includeSiblings: true },
+      ({ sessionId }) => ({
+        query: useInfiniteQuery('/agent-sessions/:sessionId/messages', {
+          params: { sessionId },
+          query: { deferToolOutputs: true },
           limit: 37
         }),
-        writeCache: useWriteInfiniteCache('/topics/:topicId/messages', {
-          params: { topicId },
-          query: { includeSiblings: true },
+        writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
+          params: { sessionId },
+          query: { deferToolOutputs: true },
           limit: 37
         })
       }),
-      { wrapper: Wrapper, initialProps: { topicId: 't1' } }
+      { wrapper: Wrapper, initialProps: { sessionId: 's1' } }
     )
     await waitFor(() => expect(result.current.query.pages).toHaveLength(1))
     await act(async () => result.current.query.loadNext())
     await waitFor(() => expect(result.current.query.pages).toHaveLength(2))
-    const writeTopicOneCache = result.current.writeCache
+    const writeSessionOneCache = result.current.writeCache
 
-    rerender({ topicId: 't2' })
-    await waitFor(() => expect(result.current.query.pages[0]?.activeNodeId).toBe('t2-newest'))
+    rerender({ sessionId: 's2' })
+    await waitFor(() => expect(result.current.query.pages[0]?.items[0]?.id).toBe('s2-newest'))
     await act(async () => {
-      await writeTopicOneCache((pages) =>
-        pages?.map((page) => (page.activeNodeId === 't1-older' ? { ...page, activeNodeId: 't1-updated' } : page))
+      await writeSessionOneCache((pages) =>
+        pages?.map((page) =>
+          page.items[0]?.id === 's1-older' ? { ...page, items: [{ ...page.items[0], id: 's1-updated' }] } : page
+        )
       )
     })
 
-    expect(result.current.query.pages[0]?.activeNodeId).toBe('t2-newest')
-    const topicOneOlderPageKey = unstable_serialize([
-      '/topics/t1/messages',
-      { includeSiblings: true, limit: 37, cursor: 'older-page' }
+    expect(result.current.query.pages[0]?.items[0]?.id).toBe('s2-newest')
+    const sessionOneOlderPageKey = unstable_serialize([
+      '/agent-sessions/s1/messages',
+      { deferToolOutputs: true, limit: 37, cursor: 'older-page' }
     ])
-    expect((cache.get(topicOneOlderPageKey)?.data as BranchMessagesResponse | undefined)?.activeNodeId).toBe(
-      't1-updated'
-    )
+    expect((cache.get(sessionOneOlderPageKey)?.data as MessagesPage | undefined)?.items[0]?.id).toBe('s1-updated')
 
-    rerender({ topicId: 't1' })
+    rerender({ sessionId: 's1' })
     await waitFor(() => expect(result.current.query.pages).toHaveLength(2))
-    expect(result.current.query.pages.map((page) => page.activeNodeId)).toEqual(['t1-newest', 't1-updated'])
+    expect(result.current.query.pages.map((page) => page.items[0]?.id)).toEqual(['s1-newest', 's1-updated'])
   })
 
   it('reconciles page size and stale cursor keys after a functional cache write', async () => {
     spyGet().mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => ({
-      items: [],
-      nextCursor: opts.query?.cursor ? undefined : 'old-page',
-      activeNodeId: opts.query?.cursor ?? 'newest'
+      items: [{ id: opts.query?.cursor ?? 'newest' }],
+      nextCursor: opts.query?.cursor ? undefined : 'old-page'
     })) as never)
 
     const { Wrapper, cache } = makeWrapper()
     const { result } = renderHook(
       () => ({
-        query: useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }),
-        writeCache: useWriteInfiniteCache('/topics/:topicId/messages', { params: { topicId: 't1' } })
+        query: useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+        writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } })
       }),
       { wrapper: Wrapper }
     )
@@ -1030,8 +1041,8 @@ describe('useInfiniteQuery integration', () => {
     await act(async () => result.current.query.loadNext())
     await waitFor(() => expect(result.current.query.pages).toHaveLength(2))
 
-    const infiniteKey = infKey('/topics/t1/messages', { limit: 10 })
-    const oldSecondPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10, cursor: 'old-page' }])
+    const infiniteKey = infKey('/agent-sessions/s1/messages', { limit: 10 })
+    const oldSecondPageKey = unstable_serialize(['/agent-sessions/s1/messages', { limit: 10, cursor: 'old-page' }])
     expect(cache.get(infiniteKey)).toMatchObject({ _l: 2 })
     expect(cache.has(oldSecondPageKey)).toBe(true)
 
@@ -1042,7 +1053,7 @@ describe('useInfiniteQuery integration', () => {
     })
 
     expect(cache.get(infiniteKey)).toMatchObject({
-      data: [{ items: [], nextCursor: 'replacement-page', activeNodeId: 'newest' }],
+      data: [{ items: [{ id: 'newest' }], nextCursor: 'replacement-page' }],
       _l: 1
     })
     expect(cache.has(oldSecondPageKey)).toBe(false)
@@ -1050,16 +1061,15 @@ describe('useInfiniteQuery integration', () => {
 
   it('clears infinite metadata and page keys when a functional cache write returns undefined', async () => {
     spyGet().mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => ({
-      items: [],
-      nextCursor: opts.query?.cursor ? undefined : 'old-page',
-      activeNodeId: opts.query?.cursor ?? 'newest'
+      items: [{ id: opts.query?.cursor ?? 'newest' }],
+      nextCursor: opts.query?.cursor ? undefined : 'old-page'
     })) as never)
 
     const { Wrapper, cache } = makeWrapper()
     const { result } = renderHook(
       () => ({
-        query: useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }),
-        writeCache: useWriteInfiniteCache('/topics/:topicId/messages', { params: { topicId: 't1' } })
+        query: useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+        writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } })
       }),
       { wrapper: Wrapper }
     )
@@ -1067,9 +1077,9 @@ describe('useInfiniteQuery integration', () => {
     await act(async () => result.current.query.loadNext())
     await waitFor(() => expect(result.current.query.pages).toHaveLength(2))
 
-    const infiniteKey = infKey('/topics/t1/messages', { limit: 10 })
-    const firstPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10 }])
-    const secondPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10, cursor: 'old-page' }])
+    const infiniteKey = infKey('/agent-sessions/s1/messages', { limit: 10 })
+    const firstPageKey = unstable_serialize(['/agent-sessions/s1/messages', { limit: 10 }])
+    const secondPageKey = unstable_serialize(['/agent-sessions/s1/messages', { limit: 10, cursor: 'old-page' }])
     expect(cache.get(infiniteKey)).toMatchObject({ _l: 2 })
     expect(cache.has(firstPageKey)).toBe(true)
     expect(cache.has(secondPageKey)).toBe(true)
@@ -1087,26 +1097,25 @@ describe('useInfiniteQuery integration', () => {
   it('keeps page zero refreshable after writing an empty page array', async () => {
     let refreshed = false
     const getSpy = spyGet().mockImplementation((async () => ({
-      items: [],
-      nextCursor: undefined,
-      activeNodeId: refreshed ? 'recovered' : 'initial'
+      items: [{ id: refreshed ? 'recovered' : 'initial' }],
+      nextCursor: undefined
     })) as never)
 
     const { Wrapper, cache } = makeWrapper()
     const { result } = renderHook(
       () => ({
-        query: useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }),
-        writeCache: useWriteInfiniteCache('/topics/:topicId/messages', { params: { topicId: 't1' } })
+        query: useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+        writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } })
       }),
       { wrapper: Wrapper }
     )
-    await waitFor(() => expect(result.current.query.pages[0]?.activeNodeId).toBe('initial'))
+    await waitFor(() => expect(result.current.query.pages[0]?.items[0]?.id).toBe('initial'))
 
     await act(async () => {
       await result.current.writeCache([])
     })
 
-    const infiniteKey = infKey('/topics/t1/messages', { limit: 10 })
+    const infiniteKey = infKey('/agent-sessions/s1/messages', { limit: 10 })
     expect(result.current.query.pages).toEqual([])
     expect(cache.get(infiniteKey)).toMatchObject({ data: [], _l: 1 })
 
@@ -1115,12 +1124,12 @@ describe('useInfiniteQuery integration', () => {
       await result.current.query.refresh()
     })
 
-    await waitFor(() => expect(result.current.query.pages[0]?.activeNodeId).toBe('recovered'))
+    await waitFor(() => expect(result.current.query.pages[0]?.items[0]?.id).toBe('recovered'))
     expect(getSpy).toHaveBeenCalledTimes(2)
   })
 
   it('skips page cache writes and rerenders when a functional writer returns the current pages', async () => {
-    spyGet().mockResolvedValue({ items: [], nextCursor: undefined, activeNodeId: 'unchanged' })
+    spyGet().mockResolvedValue({ items: [{ id: 'unchanged' }], nextCursor: undefined })
 
     const mutationKeys: unknown[] = []
     scopedMutateWrapper.current = (mutate) => {
@@ -1137,8 +1146,8 @@ describe('useInfiniteQuery integration', () => {
       () => {
         renderCount++
         return {
-          query: useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }),
-          writeCache: useWriteInfiniteCache('/topics/:topicId/messages', { params: { topicId: 't1' } })
+          query: useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+          writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } })
         }
       },
       { wrapper: Wrapper }
@@ -1151,22 +1160,21 @@ describe('useInfiniteQuery integration', () => {
       await result.current.writeCache((pages) => pages)
     })
 
-    expect(mutationKeys).toEqual([infKey('/topics/t1/messages', { limit: 10 })])
+    expect(mutationKeys).toEqual([infKey('/agent-sessions/s1/messages', { limit: 10 })])
     expect(renderCount).toBe(settledRenderCount)
   })
 
   it('does not synchronize page caches from an async write superseded by a newer write', async () => {
     spyGet().mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => ({
-      items: [],
-      nextCursor: opts.query?.cursor ? undefined : 'old-page',
-      activeNodeId: opts.query?.cursor ?? 'newest'
+      items: [{ id: opts.query?.cursor ?? 'newest' }],
+      nextCursor: opts.query?.cursor ? undefined : 'old-page'
     })) as never)
 
     const { Wrapper, cache } = makeWrapper()
     const { result } = renderHook(
       () => ({
-        query: useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }),
-        writeCache: useWriteInfiniteCache('/topics/:topicId/messages', { params: { topicId: 't1' } })
+        query: useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+        writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } })
       }),
       { wrapper: Wrapper }
     )
@@ -1174,22 +1182,22 @@ describe('useInfiniteQuery integration', () => {
     await act(async () => result.current.query.loadNext())
     await waitFor(() => expect(result.current.query.pages).toHaveLength(2))
 
-    let resolveStaleWrite!: (pages: BranchMessagesResponse[]) => void
+    let resolveStaleWrite!: (pages: MessagesPage[]) => void
     const stalePages = result.current.query.pages.map((page, index) => ({
       ...page,
       ...(index === 0 && { nextCursor: 'stale-page' }),
-      activeNodeId: index === 0 ? 'stale-newest' : 'stale-older'
+      items: [{ ...page.items[0], id: index === 0 ? 'stale-newest' : 'stale-older' }]
     }))
     const latestPages = result.current.query.pages.map((page, index) => ({
       ...page,
       ...(index === 0 && { nextCursor: 'latest-page' }),
-      activeNodeId: index === 0 ? 'latest-newest' : 'latest-older'
+      items: [{ ...page.items[0], id: index === 0 ? 'latest-newest' : 'latest-older' }]
     }))
-    const staleWriteValue = new Promise<BranchMessagesResponse[]>((resolve) => {
+    const staleWriteValue = new Promise<MessagesPage[]>((resolve) => {
       resolveStaleWrite = resolve
     })
 
-    let staleWrite!: Promise<BranchMessagesResponse[] | undefined>
+    let staleWrite!: Promise<MessagesPage[] | undefined>
     act(() => {
       staleWrite = result.current.writeCache(staleWriteValue)
     })
@@ -1201,28 +1209,28 @@ describe('useInfiniteQuery integration', () => {
       await staleWrite
     })
 
-    const infiniteKey = infKey('/topics/t1/messages', { limit: 10 })
-    const latestSecondPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10, cursor: 'latest-page' }])
-    const staleSecondPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10, cursor: 'stale-page' }])
+    const infiniteKey = infKey('/agent-sessions/s1/messages', { limit: 10 })
+    const latestSecondPageKey = unstable_serialize([
+      '/agent-sessions/s1/messages',
+      { limit: 10, cursor: 'latest-page' }
+    ])
+    const staleSecondPageKey = unstable_serialize(['/agent-sessions/s1/messages', { limit: 10, cursor: 'stale-page' }])
     expect(cache.get(infiniteKey)?.data).toBe(latestPages)
-    expect((cache.get(latestSecondPageKey)?.data as BranchMessagesResponse | undefined)?.activeNodeId).toBe(
-      'latest-older'
-    )
+    expect((cache.get(latestSecondPageKey)?.data as MessagesPage | undefined)?.items[0]?.id).toBe('latest-older')
     expect(cache.has(staleSecondPageKey)).toBe(false)
   })
 
   it('preserves a newer commit while an older undefined write reconciles page caches', async () => {
     spyGet().mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => ({
-      items: [],
-      nextCursor: opts.query?.cursor ? undefined : 'old-page',
-      activeNodeId: opts.query?.cursor ?? 'newest'
+      items: [{ id: opts.query?.cursor ?? 'newest' }],
+      nextCursor: opts.query?.cursor ? undefined : 'old-page'
     })) as never)
 
     const { Wrapper, cache } = makeWrapper()
     const { result } = renderHook(
       () => ({
-        query: useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }),
-        writeCache: useWriteInfiniteCache('/topics/:topicId/messages', { params: { topicId: 't1' } })
+        query: useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+        writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } })
       }),
       { wrapper: Wrapper }
     )
@@ -1233,11 +1241,11 @@ describe('useInfiniteQuery integration', () => {
     const latestPages = result.current.query.pages.map((page, index) => ({
       ...page,
       ...(index === 0 && { nextCursor: 'latest-page' }),
-      activeNodeId: index === 0 ? 'latest-newest' : 'latest-older'
+      items: [{ ...page.items[0], id: index === 0 ? 'latest-newest' : 'latest-older' }]
     }))
 
-    let olderWrite!: Promise<BranchMessagesResponse[] | undefined>
-    let newerWrite!: Promise<BranchMessagesResponse[] | undefined>
+    let olderWrite!: Promise<MessagesPage[] | undefined>
+    let newerWrite!: Promise<MessagesPage[] | undefined>
     act(() => {
       olderWrite = result.current.writeCache(() => undefined)
       newerWrite = result.current.writeCache(latestPages)
@@ -1246,22 +1254,22 @@ describe('useInfiniteQuery integration', () => {
       await Promise.all([olderWrite, newerWrite])
     })
 
-    const infiniteKey = infKey('/topics/t1/messages', { limit: 10 })
-    const latestSecondPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10, cursor: 'latest-page' }])
+    const infiniteKey = infKey('/agent-sessions/s1/messages', { limit: 10 })
+    const latestSecondPageKey = unstable_serialize([
+      '/agent-sessions/s1/messages',
+      { limit: 10, cursor: 'latest-page' }
+    ])
     expect(cache.get(infiniteKey)).toMatchObject({ data: latestPages, _l: 2 })
-    expect((cache.get(latestSecondPageKey)?.data as BranchMessagesResponse | undefined)?.activeNodeId).toBe(
-      'latest-older'
-    )
+    expect((cache.get(latestSecondPageKey)?.data as MessagesPage | undefined)?.items[0]?.id).toBe('latest-older')
   })
 
   it('does not let older undefined cleanup remove page caches from a newer commit', async () => {
     spyGet().mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => ({
-      items: [],
-      nextCursor: opts.query?.cursor ? undefined : 'old-page',
-      activeNodeId: opts.query?.cursor ?? 'newest'
+      items: [{ id: opts.query?.cursor ?? 'newest' }],
+      nextCursor: opts.query?.cursor ? undefined : 'old-page'
     })) as never)
 
-    const firstPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10 }])
+    const firstPageKey = unstable_serialize(['/agent-sessions/s1/messages', { limit: 10 }])
     let releaseOlderCleanup!: () => void
     const olderCleanupRelease = new Promise<void>((resolve) => {
       releaseOlderCleanup = resolve
@@ -1286,8 +1294,8 @@ describe('useInfiniteQuery integration', () => {
     const { Wrapper, cache } = makeWrapper()
     const { result } = renderHook(
       () => ({
-        query: useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }),
-        writeCache: useWriteInfiniteCache('/topics/:topicId/messages', { params: { topicId: 't1' } })
+        query: useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+        writeCache: useWriteInfiniteCache('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } })
       }),
       { wrapper: Wrapper }
     )
@@ -1298,9 +1306,9 @@ describe('useInfiniteQuery integration', () => {
     const latestPages = result.current.query.pages.map((page, index) => ({
       ...page,
       ...(index === 0 && { nextCursor: 'latest-page' }),
-      activeNodeId: index === 0 ? 'latest-newest' : 'latest-older'
+      items: [{ ...page.items[0], id: index === 0 ? 'latest-newest' : 'latest-older' }]
     }))
-    let olderWrite!: Promise<BranchMessagesResponse[] | undefined>
+    let olderWrite!: Promise<MessagesPage[] | undefined>
     act(() => {
       deferNextFirstPageMutation = true
       olderWrite = result.current.writeCache(() => undefined)
@@ -1314,13 +1322,14 @@ describe('useInfiniteQuery integration', () => {
       await olderWrite
     })
 
-    const infiniteKey = infKey('/topics/t1/messages', { limit: 10 })
-    const latestSecondPageKey = unstable_serialize(['/topics/t1/messages', { limit: 10, cursor: 'latest-page' }])
+    const infiniteKey = infKey('/agent-sessions/s1/messages', { limit: 10 })
+    const latestSecondPageKey = unstable_serialize([
+      '/agent-sessions/s1/messages',
+      { limit: 10, cursor: 'latest-page' }
+    ])
     expect(cache.get(infiniteKey)).toMatchObject({ data: latestPages, _l: 2 })
-    expect((cache.get(firstPageKey)?.data as BranchMessagesResponse | undefined)?.activeNodeId).toBe('latest-newest')
-    expect((cache.get(latestSecondPageKey)?.data as BranchMessagesResponse | undefined)?.activeNodeId).toBe(
-      'latest-older'
-    )
+    expect((cache.get(firstPageKey)?.data as MessagesPage | undefined)?.items[0]?.id).toBe('latest-newest')
+    expect((cache.get(latestSecondPageKey)?.data as MessagesPage | undefined)?.items[0]?.id).toBe('latest-older')
   })
 
   it('bound mutate revalidates every loaded page without revalidateAll', async () => {
@@ -1329,35 +1338,30 @@ describe('useInfiniteQuery integration', () => {
     getSpy.mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => {
       const isOlderPage = opts.query?.cursor === 'older-page'
       return {
-        items: [
-          {
-            message: { searchableText: isOlderPage ? olderPageText : 'newest message' },
-            siblingsGroup: []
-          }
-        ],
-        nextCursor: isOlderPage ? undefined : 'older-page',
-        activeNodeId: 'newest-message',
-        rootId: 'root',
-        assistantId: 'assistant'
+        items: [{ searchableText: isOlderPage ? olderPageText : 'newest message' }],
+        nextCursor: isOlderPage ? undefined : 'older-page'
       }
     }) as never)
 
     const { Wrapper } = makeWrapper()
-    const { result } = renderHook(() => useInfiniteQuery('/topics/:topicId/messages', { params: { topicId: 't1' } }), {
-      wrapper: Wrapper
-    })
+    const { result } = renderHook(
+      () => useInfiniteQuery('/agent-sessions/:sessionId/messages', { params: { sessionId: 's1' } }),
+      {
+        wrapper: Wrapper
+      }
+    )
 
     await waitFor(() => expect(result.current.pages).toHaveLength(1))
     await act(async () => result.current.loadNext())
     await waitFor(() => expect(result.current.pages).toHaveLength(2))
-    expect(result.current.pages[1]?.items[0]?.message.searchableText).toBe('stale approval')
+    expect(result.current.pages[1]?.items[0]?.searchableText).toBe('stale approval')
 
     olderPageText = 'settled approval'
     await act(async () => {
       await result.current.mutate()
     })
 
-    await waitFor(() => expect(result.current.pages[1]?.items[0]?.message.searchableText).toBe('settled approval'))
+    await waitFor(() => expect(result.current.pages[1]?.items[0]?.searchableText).toBe('settled approval'))
   })
 
   it('does not revalidate the first page while pagination grows when explicitly disabled', async () => {
@@ -1366,16 +1370,16 @@ describe('useInfiniteQuery integration', () => {
     getSpy.mockImplementation((async (_path: string, opts: { query?: { cursor?: string } } = {}) => {
       const cursor = opts.query?.cursor ?? null
       cursors.push(cursor)
-      if (cursor === null) return { items: [], nextCursor: 'c1', activeNodeId: null }
-      if (cursor === 'c1') return { items: [], nextCursor: 'c2', activeNodeId: null }
-      return { items: [], nextCursor: undefined, activeNodeId: null }
+      if (cursor === null) return { items: [], nextCursor: 'c1' }
+      if (cursor === 'c1') return { items: [], nextCursor: 'c2' }
+      return { items: [], nextCursor: undefined }
     }) as never)
 
     const { Wrapper } = makeWrapper()
     const { result } = renderHook(
       () =>
-        useInfiniteQuery('/topics/:topicId/messages', {
-          params: { topicId: 't1' },
+        useInfiniteQuery('/agent-sessions/:sessionId/messages', {
+          params: { sessionId: 's1' },
           swrOptions: { revalidateFirstPage: false }
         }),
       { wrapper: Wrapper }
@@ -1409,13 +1413,13 @@ describe('usePaginatedQuery reset-on-query-change', () => {
   it('can return directly to a valid page after the consumer observes a smaller total', async () => {
     const get = spyOffsetGet()
     const { Wrapper } = makeWrapper()
-    const { result } = renderHook(() => usePaginatedQuery('/assistants'), { wrapper: Wrapper })
+    const { result } = renderHook(() => usePaginatedQuery('/agents'), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.isLoading).toBe(false))
     await act(async () => result.current.goToPage(3))
     await waitFor(() => expect(result.current.page).toBe(3))
     await act(async () => result.current.goToPage(2))
     await waitFor(() =>
-      expect(get).toHaveBeenCalledWith('/assistants', expect.objectContaining({ query: { page: 2, limit: 10 } }))
+      expect(get).toHaveBeenCalledWith('/agents', expect.objectContaining({ query: { page: 2, limit: 10 } }))
     )
     expect(result.current.page).toBe(2)
     await act(async () => result.current.goToPage(0))
@@ -1427,13 +1431,10 @@ describe('usePaginatedQuery reset-on-query-change', () => {
 
     const { Wrapper } = makeWrapper()
     type Q = { a?: string; b?: string }
-    const { result, rerender } = renderHook(
-      ({ q }: { q: Q }) => usePaginatedQuery('/assistants', { query: q as never }),
-      {
-        wrapper: Wrapper,
-        initialProps: { q: { a: '1', b: '2' } }
-      }
-    )
+    const { result, rerender } = renderHook(({ q }: { q: Q }) => usePaginatedQuery('/agents', { query: q as never }), {
+      wrapper: Wrapper,
+      initialProps: { q: { a: '1', b: '2' } }
+    })
 
     await waitFor(() => expect(result.current.isLoading).toBe(false))
     expect(result.current.page).toBe(1)
@@ -1455,7 +1456,7 @@ describe('usePaginatedQuery reset-on-query-change', () => {
 
     const { Wrapper } = makeWrapper()
     type Q = { search: string }
-    const { result, rerender } = renderHook(({ q }: { q: Q }) => usePaginatedQuery('/assistants', { query: q }), {
+    const { result, rerender } = renderHook(({ q }: { q: Q }) => usePaginatedQuery('/agents', { query: q }), {
       wrapper: Wrapper,
       initialProps: { q: { search: 'foo' } }
     })
@@ -1478,7 +1479,7 @@ describe('usePaginatedQuery reset-on-query-change', () => {
 
     const { Wrapper } = makeWrapper()
     const stableQuery = { search: 'foo' } as never
-    const { result, rerender } = renderHook(() => usePaginatedQuery('/assistants', { query: stableQuery }), {
+    const { result, rerender } = renderHook(() => usePaginatedQuery('/agents', { query: stableQuery }), {
       wrapper: Wrapper
     })
 
@@ -1513,7 +1514,7 @@ describe('useMutation trigger identity & option freshness', () => {
     const { Wrapper } = makeWrapper()
     const firstCb = vi.fn()
     const secondCb = vi.fn()
-    const { result, rerender } = renderHook(({ cb }) => useMutation('POST', '/topics', { onSuccess: cb }), {
+    const { result, rerender } = renderHook(({ cb }) => useMutation('POST', '/tags', { onSuccess: cb }), {
       wrapper: Wrapper,
       initialProps: { cb: firstCb }
     })
@@ -1537,7 +1538,7 @@ describe('useMutation trigger identity & option freshness', () => {
     // without kicking off actual cache invalidation.
     const firstRefresh = vi.fn(() => [])
     const secondRefresh = vi.fn(() => [])
-    const { result, rerender } = renderHook(({ refresh }) => useMutation('POST', '/topics', { refresh }), {
+    const { result, rerender } = renderHook(({ refresh }) => useMutation('POST', '/tags', { refresh }), {
       wrapper: Wrapper,
       initialProps: { refresh: firstRefresh }
     })
@@ -1786,7 +1787,7 @@ describe('usePaginatedQuery identity', () => {
     // hasNext/hasPrev closures must stay fresh, or clamping breaks.
     spyOffsetGet()
     const { Wrapper } = makeWrapper()
-    const { result } = renderHook(() => usePaginatedQuery('/assistants'), { wrapper: Wrapper })
+    const { result } = renderHook(() => usePaginatedQuery('/agents'), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.isLoading).toBe(false))
 
     // prevPage at the first page must not go below 1

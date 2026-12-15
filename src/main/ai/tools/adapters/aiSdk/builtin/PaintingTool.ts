@@ -12,6 +12,7 @@ import { dynamicTool } from 'ai'
 
 import { artifactService } from '@data/services/ArtifactService'
 import { loggerService } from '@logger'
+import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '../../../generateImageTool'
@@ -30,15 +31,15 @@ export { GENERATE_IMAGE_TOOL_NAME }
 
 const logger = loggerService.withContext('PaintingTool')
 
-/** Index the images for the Assistant's Outputs; a failed index write never fails the generation. */
-function recordTopicImages(topicId: string, files: readonly { id: string }[]): void {
+/** Index generated images for the Agent's Outputs; a failed index write never fails generation. */
+function recordSessionImages(sessionId: string, files: readonly { id: string }[]): void {
   try {
-    artifactService.recordTopicFiles(
-      topicId,
+    artifactService.recordSessionFiles(
+      sessionId,
       files.map((file) => file.id)
     )
   } catch (error) {
-    logger.warn('Failed to index generated images', { topicId, error })
+    logger.warn('Failed to index generated images', { sessionId, error })
   }
 }
 
@@ -54,7 +55,9 @@ function buildGenerateImageTool(configuredModel?: ConfiguredPaintingModel) {
         configuredModel === undefined
           ? await generateImageFromPrompt(parsed, request.abortSignal)
           : await generateImageFromPrompt(parsed, request.abortSignal, configuredModel)
-      if (request.topicId && !isPaintingError(output)) recordTopicImages(request.topicId, output)
+      if (request.topicId && isAgentSessionTopic(request.topicId) && !isPaintingError(output)) {
+        recordSessionImages(extractAgentSessionId(request.topicId), output)
+      }
       return output
     },
     toModelOutput: ({ output }) => paintingModelOutput(output as PaintingResult)

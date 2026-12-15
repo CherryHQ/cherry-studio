@@ -7,7 +7,7 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { agentMcpServerTable } from '@data/db/schemas/agentRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'

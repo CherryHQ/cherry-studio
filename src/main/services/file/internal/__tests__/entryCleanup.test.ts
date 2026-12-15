@@ -2,18 +2,18 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
-import { chatMessageFileRefTable, paintingFileRefTable } from '@data/db/schemas/fileRelations'
-import { messageTable } from '@data/db/schemas/message'
+import { agentSessionMessageFileRefTable, paintingFileRefTable } from '@data/db/schemas/fileRelations'
 import { paintingTable } from '@data/db/schemas/painting'
-import { topicTable } from '@data/db/schemas/topic'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { fileRefService } from '@data/services/FileRefService'
 import { loggerService } from '@logger'
@@ -123,38 +123,27 @@ describe('entryCleanup', () => {
     })
   }
 
-  async function seedChatRef(fileEntryId: FileEntryId): Promise<{ topicId: string }> {
+  async function seedSessionRef(fileEntryId: FileEntryId): Promise<{ sessionId: string }> {
     const now = Date.now()
     const suffix = fileEntryId.slice(-12)
-    const topicId = `topic-${suffix}`
-    const rootId = `root-${suffix}`
+    const workspaceId = `workspace-${suffix}`
+    const sessionId = `session-${suffix}`
     const messageId = `message-${suffix}`
-    await dbh.db.insert(topicTable).values({ id: topicId, activeNodeId: messageId, orderKey: topicId })
-    await dbh.db.insert(messageTable).values([
-      {
-        id: rootId,
-        parentId: null,
-        topicId,
-        role: 'root',
-        data: { parts: [] },
-        status: 'success',
-        siblingsGroupId: 0,
-        createdAt: now,
-        updatedAt: now
-      },
-      {
-        id: messageId,
-        parentId: rootId,
-        topicId,
-        role: 'user',
-        data: { parts: [{ type: 'text', text: 'hello' }] },
-        status: 'success',
-        siblingsGroupId: 0,
-        createdAt: now,
-        updatedAt: now
-      }
-    ])
-    await dbh.db.insert(chatMessageFileRefTable).values({
+    await dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: workspaceId, path: `/tmp/${workspaceId}`, type: 'user', orderKey: workspaceId })
+    await dbh.db.insert(agentSessionTable).values({ id: sessionId, name: sessionId, workspaceId, orderKey: sessionId })
+    insertAgentSessionMessages(dbh.db, {
+      id: messageId,
+      parentId: seedSessionRoot(dbh.db, sessionId),
+      sessionId,
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'hello' }] },
+      status: 'success',
+      createdAt: now,
+      updatedAt: now
+    })
+    await dbh.db.insert(agentSessionMessageFileRefTable).values({
       id: `33333333-3333-4333-8333-${suffix}`,
       fileEntryId,
       sourceId: messageId,
@@ -162,7 +151,7 @@ describe('entryCleanup', () => {
       createdAt: now,
       updatedAt: now
     })
-    return { topicId }
+    return { sessionId }
   }
 
   it('reclaims an auto zero-ref entry past grace: row deleted, blob unlinked', async () => {
@@ -408,11 +397,11 @@ describe('entryCleanup', () => {
     expect(second.deleted).toBe(5)
   })
 
-  it('deleting a topic cascades refs and the pass then reclaims the attachment (integration)', async () => {
+  it('deleting a session cascades refs and the pass then reclaims the attachment (integration)', async () => {
     const id = nthId(9)
     await seedInternal(id, 'delete_when_unreferenced')
-    const { topicId } = await seedChatRef(id)
-    await dbh.db.delete(topicTable).where(eq(topicTable.id, topicId))
+    const { sessionId } = await seedSessionRef(id)
+    await dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, sessionId))
     const report = await runEntryCleanup(makeDeps())
     expect(report.deleted).toBe(1)
     expect(fileEntryService.findById(id)).toBeNull()

@@ -5,14 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
+import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { groupTable } from '@data/db/schemas/group'
-import { topicTable } from '@data/db/schemas/topic'
 import { groupService } from '@data/services/GroupService'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 const GROUP_ID_MISSING = '11111111-1111-4111-8111-111111111111'
 
@@ -25,14 +23,14 @@ describe('GroupService', () => {
 
   describe('create', () => {
     it('should create a group with an auto-assigned orderKey', async () => {
-      const result = groupService.create({ entityType: 'topic', name: 'Research' })
+      const result = groupService.create({ entityType: 'session', name: 'Research' })
 
-      expect(result).toMatchObject({ entityType: 'topic', name: 'Research' })
+      expect(result).toMatchObject({ entityType: 'session', name: 'Research' })
       expect(typeof result.orderKey).toBe('string')
       expect(result.orderKey.length).toBeGreaterThan(0)
 
       const [row] = await dbh.db.select().from(groupTable).where(eq(groupTable.id, result.id))
-      expect(row).toMatchObject({ name: 'Research', entityType: 'topic', orderKey: result.orderKey })
+      expect(row).toMatchObject({ name: 'Research', entityType: 'session', orderKey: result.orderKey })
     })
 
     it('should create knowledge groups', async () => {
@@ -44,21 +42,21 @@ describe('GroupService', () => {
 
   describe('listByEntityType', () => {
     it('should return groups ordered by orderKey, scoped to the requested entityType', async () => {
-      const topicA = groupService.create({ entityType: 'topic', name: 'A' })
-      const topicB = groupService.create({ entityType: 'topic', name: 'B' })
-      groupService.create({ entityType: 'assistant', name: 'assistant-only' })
+      const sessionA = groupService.create({ entityType: 'session', name: 'A' })
+      const sessionB = groupService.create({ entityType: 'session', name: 'B' })
+      groupService.create({ entityType: 'agent', name: 'agent-only' })
 
-      const topics = groupService.listByEntityType('topic')
-      expect(topics.map((g) => g.id)).toEqual([topicA.id, topicB.id])
+      const sessions = groupService.listByEntityType('session')
+      expect(sessions.map((g) => g.id)).toEqual([sessionA.id, sessionB.id])
     })
 
     it('should return an empty array when no groups exist for the entityType', () => {
-      expect(groupService.listByEntityType('assistant')).toEqual([])
+      expect(groupService.listByEntityType('agent')).toEqual([])
     })
 
     it('should list groups for the knowledge entityType', () => {
       const knowledgeGroup = groupService.create({ entityType: 'knowledge', name: 'Knowledge Group' })
-      groupService.create({ entityType: 'topic', name: 'Topic Group' })
+      groupService.create({ entityType: 'session', name: 'Session Group' })
 
       expect(groupService.listByEntityType('knowledge')).toEqual([knowledgeGroup])
     })
@@ -93,35 +91,35 @@ describe('GroupService', () => {
 
   describe('findOrCreateByNameTx', () => {
     it('creates a missing group inside the caller transaction', () => {
-      const result = dbh.db.transaction((tx) => groupService.findOrCreateByNameTx(tx, 'assistant', 'work'))
+      const result = dbh.db.transaction((tx) => groupService.findOrCreateByNameTx(tx, 'agent', 'work'))
 
-      expect(result).toMatchObject({ entityType: 'assistant', name: 'work' })
-      expect(groupService.listByEntityType('assistant')).toEqual([result])
+      expect(result).toMatchObject({ entityType: 'agent', name: 'work' })
+      expect(groupService.listByEntityType('agent')).toEqual([result])
     })
 
     it('reuses the first exact-name group in display order when duplicates already exist', () => {
-      const first = groupService.create({ entityType: 'assistant', name: 'work' })
-      groupService.create({ entityType: 'assistant', name: 'work' })
-      groupService.create({ entityType: 'topic', name: 'work' })
+      const first = groupService.create({ entityType: 'agent', name: 'work' })
+      groupService.create({ entityType: 'agent', name: 'work' })
+      groupService.create({ entityType: 'session', name: 'work' })
 
-      const result = dbh.db.transaction((tx) => groupService.findOrCreateByNameTx(tx, 'assistant', 'work'))
+      const result = dbh.db.transaction((tx) => groupService.findOrCreateByNameTx(tx, 'agent', 'work'))
 
       expect(result.id).toBe(first.id)
-      expect(groupService.listByEntityType('assistant')).toHaveLength(2)
+      expect(groupService.listByEntityType('agent')).toHaveLength(2)
     })
   })
 
   describe('update', () => {
     it('should update the name of an existing group', async () => {
-      const created = groupService.create({ entityType: 'topic', name: 'Old' })
+      const created = groupService.create({ entityType: 'session', name: 'Old' })
 
       const updated = groupService.update(created.id, { name: 'New' })
 
-      expect(updated).toMatchObject({ id: created.id, name: 'New', entityType: 'topic' })
+      expect(updated).toMatchObject({ id: created.id, name: 'New', entityType: 'session' })
     })
 
     it('should return the current row for an empty update payload', async () => {
-      const created = groupService.create({ entityType: 'topic', name: 'Unchanged' })
+      const created = groupService.create({ entityType: 'session', name: 'Unchanged' })
 
       const result = groupService.update(created.id, {})
 
@@ -141,46 +139,46 @@ describe('GroupService', () => {
 
   describe('reorder', () => {
     it("should move a group to the first position via { position: 'first' }", async () => {
-      const a = groupService.create({ entityType: 'topic', name: 'A' })
-      const b = groupService.create({ entityType: 'topic', name: 'B' })
-      const c = groupService.create({ entityType: 'topic', name: 'C' })
+      const a = groupService.create({ entityType: 'session', name: 'A' })
+      const b = groupService.create({ entityType: 'session', name: 'B' })
+      const c = groupService.create({ entityType: 'session', name: 'C' })
 
       groupService.reorder(c.id, { position: 'first' })
 
-      const ids = groupService.listByEntityType('topic').map((g) => g.id)
+      const ids = groupService.listByEntityType('session').map((g) => g.id)
       expect(ids).toEqual([c.id, a.id, b.id])
     })
 
     it('should move a group to before an anchor', async () => {
-      const a = groupService.create({ entityType: 'topic', name: 'A' })
-      const b = groupService.create({ entityType: 'topic', name: 'B' })
-      const c = groupService.create({ entityType: 'topic', name: 'C' })
+      const a = groupService.create({ entityType: 'session', name: 'A' })
+      const b = groupService.create({ entityType: 'session', name: 'B' })
+      const c = groupService.create({ entityType: 'session', name: 'C' })
 
       groupService.reorder(c.id, { before: b.id })
 
-      const ids = groupService.listByEntityType('topic').map((g) => g.id)
+      const ids = groupService.listByEntityType('session').map((g) => g.id)
       expect(ids).toEqual([a.id, c.id, b.id])
     })
 
     it('should move a group to after an anchor', async () => {
-      const a = groupService.create({ entityType: 'topic', name: 'A' })
-      const b = groupService.create({ entityType: 'topic', name: 'B' })
-      const c = groupService.create({ entityType: 'topic', name: 'C' })
+      const a = groupService.create({ entityType: 'session', name: 'A' })
+      const b = groupService.create({ entityType: 'session', name: 'B' })
+      const c = groupService.create({ entityType: 'session', name: 'C' })
 
       groupService.reorder(a.id, { after: b.id })
 
-      const ids = groupService.listByEntityType('topic').map((g) => g.id)
+      const ids = groupService.listByEntityType('session').map((g) => g.id)
       expect(ids).toEqual([b.id, a.id, c.id])
     })
 
     it("should move a group to the last position via { position: 'last' }", async () => {
-      const a = groupService.create({ entityType: 'topic', name: 'A' })
-      const b = groupService.create({ entityType: 'topic', name: 'B' })
-      const c = groupService.create({ entityType: 'topic', name: 'C' })
+      const a = groupService.create({ entityType: 'session', name: 'A' })
+      const b = groupService.create({ entityType: 'session', name: 'B' })
+      const c = groupService.create({ entityType: 'session', name: 'C' })
 
       groupService.reorder(a.id, { position: 'last' })
 
-      const ids = groupService.listByEntityType('topic').map((g) => g.id)
+      const ids = groupService.listByEntityType('session').map((g) => g.id)
       expect(ids).toEqual([b.id, c.id, a.id])
     })
 
@@ -197,29 +195,29 @@ describe('GroupService', () => {
 
   describe('reorderBatch', () => {
     it('should apply multi-move atomically within one entityType', async () => {
-      const a = groupService.create({ entityType: 'topic', name: 'A' })
-      const b = groupService.create({ entityType: 'topic', name: 'B' })
-      const c = groupService.create({ entityType: 'topic', name: 'C' })
-      const d = groupService.create({ entityType: 'topic', name: 'D' })
+      const a = groupService.create({ entityType: 'session', name: 'A' })
+      const b = groupService.create({ entityType: 'session', name: 'B' })
+      const c = groupService.create({ entityType: 'session', name: 'C' })
+      const d = groupService.create({ entityType: 'session', name: 'D' })
 
       groupService.reorderBatch([
         { id: d.id, anchor: { position: 'first' } },
         { id: a.id, anchor: { position: 'last' } }
       ])
 
-      const ids = groupService.listByEntityType('topic').map((g) => g.id)
+      const ids = groupService.listByEntityType('session').map((g) => g.id)
       expect(ids).toEqual([d.id, b.id, c.id, a.id])
     })
 
     it('should reject a batch spanning multiple entityTypes with VALIDATION_ERROR', () => {
-      const topic = groupService.create({ entityType: 'topic', name: 'topic-group' })
-      const assistant = groupService.create({ entityType: 'assistant', name: 'assistant-group' })
+      const session = groupService.create({ entityType: 'session', name: 'session-group' })
+      const agent = groupService.create({ entityType: 'agent', name: 'agent-group' })
 
       let err: unknown
       try {
         groupService.reorderBatch([
-          { id: topic.id, anchor: { position: 'first' } },
-          { id: assistant.id, anchor: { position: 'first' } }
+          { id: session.id, anchor: { position: 'first' } },
+          { id: agent.id, anchor: { position: 'first' } }
         ])
       } catch (e) {
         err = e
@@ -228,7 +226,7 @@ describe('GroupService', () => {
     })
 
     it('should throw NOT_FOUND when any move id is unknown', () => {
-      const a = groupService.create({ entityType: 'topic', name: 'A' })
+      const a = groupService.create({ entityType: 'session', name: 'A' })
 
       let err: unknown
       try {
@@ -244,52 +242,28 @@ describe('GroupService', () => {
   })
 
   describe('delete', () => {
-    it('should clear the groupId of referenced assistants', async () => {
-      const group = groupService.create({ entityType: 'assistant', name: 'Assistant Group' })
-      await dbh.db.insert(assistantTable).values({
-        id: 'assistant-1',
-        name: 'Assistant',
-        emoji: '🌟',
-        groupId: group.id,
-        settings: DEFAULT_ASSISTANT_SETTINGS,
-        orderKey: 'a0'
-      })
-
-      groupService.delete(group.id)
-
-      const [assistant] = await dbh.db
-        .select({ groupId: assistantTable.groupId })
-        .from(assistantTable)
-        .where(eq(assistantTable.id, 'assistant-1'))
-      expect(assistant.groupId).toBeNull()
-    })
-
-    it('should clear the groupId of referenced topics without deleting them', async () => {
-      const group = groupService.create({ entityType: 'topic', name: 'Topic Group' })
-      await dbh.db.insert(topicTable).values({
-        id: 'topic-grouped-1',
-        name: 'Grouped Topic',
+    it('should clear the groupId of referenced agents', async () => {
+      const group = groupService.create({ entityType: 'agent', name: 'Agent Group' })
+      await dbh.db.insert(agentTable).values({
+        id: 'agent-1',
+        type: 'default',
+        name: 'Agent',
+        instructions: '',
         groupId: group.id,
         orderKey: 'a0'
       })
 
       groupService.delete(group.id)
 
-      const [topic] = await dbh.db
-        .select({ id: topicTable.id, groupId: topicTable.groupId })
-        .from(topicTable)
-        .where(eq(topicTable.id, 'topic-grouped-1'))
-      expect(topic).toEqual({ id: 'topic-grouped-1', groupId: null })
-      expect(notifyDataApiDataChangeMock).toHaveBeenLastCalledWith([
-        { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
-        { endpoint: '/groups/:id', entityIds: [group.id] },
-        { endpoint: '/topics', kind: 'projection', entityIds: ['topic-grouped-1'] },
-        { endpoint: '/topics/:id', entityIds: ['topic-grouped-1'] }
-      ])
+      const [agent] = await dbh.db
+        .select({ groupId: agentTable.groupId })
+        .from(agentTable)
+        .where(eq(agentTable.id, 'agent-1'))
+      expect(agent.groupId).toBeNull()
     })
 
-    it('publishes list projection without empty by-id effects when deleting an empty topic group', () => {
-      const group = groupService.create({ entityType: 'topic', name: 'Empty Topic Group' })
+    it('publishes list projection without empty by-id effects when deleting an empty session group', () => {
+      const group = groupService.create({ entityType: 'session', name: 'Empty Session Group' })
       notifyDataApiDataChangeMock.mockClear()
 
       groupService.delete(group.id)
@@ -297,7 +271,7 @@ describe('GroupService', () => {
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
         { endpoint: '/groups', kind: 'membership', entityIds: [group.id] },
         { endpoint: '/groups/:id', entityIds: [group.id] },
-        { endpoint: '/topics', kind: 'projection' }
+        { endpoint: '/agent-sessions', kind: 'projection' }
       ])
     })
 
@@ -333,13 +307,13 @@ describe('GroupService', () => {
     })
 
     it('should not change orderKeys of sibling groups after a deletion', async () => {
-      const a = groupService.create({ entityType: 'topic', name: 'A' })
-      const b = groupService.create({ entityType: 'topic', name: 'B' })
-      const c = groupService.create({ entityType: 'topic', name: 'C' })
+      const a = groupService.create({ entityType: 'session', name: 'A' })
+      const b = groupService.create({ entityType: 'session', name: 'B' })
+      const c = groupService.create({ entityType: 'session', name: 'C' })
 
       groupService.delete(b.id)
 
-      const remaining = groupService.listByEntityType('topic')
+      const remaining = groupService.listByEntityType('session')
       expect(remaining.map((g) => g.id)).toEqual([a.id, c.id])
       expect(remaining[0].orderKey).toBe(a.orderKey)
       expect(remaining[1].orderKey).toBe(c.orderKey)

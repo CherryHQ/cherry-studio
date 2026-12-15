@@ -9,7 +9,7 @@ import { usePins } from '../usePins'
 
 const ASSISTANT_PIN: Pin = {
   id: '11111111-1111-4111-8111-111111111111',
-  entityType: 'assistant',
+  entityType: 'agent',
   entityId: '22222222-2222-4222-8222-222222222222',
   orderKey: 'a0',
   createdAt: '2026-01-01T00:00:00.000Z',

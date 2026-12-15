@@ -2,7 +2,7 @@
  * Lightweight service locator for the data-layer singletons.
  *
  * Why this exists: some data services call across each other in both directions
- * (e.g. MessageService <-> TopicService, ProviderService <-> ProviderRegistryService).
+ * (e.g. ProviderService <-> ProviderRegistryService).
  * Importing the sibling singleton at module top-level forms a value-level import
  * cycle that the bundler cannot order, which previously had to be papered over with
  * `await import(...)` at call sites.
@@ -29,18 +29,14 @@ import type { agentGlobalSkillService } from './AgentGlobalSkillService'
 import type { agentSessionMessageService } from './AgentSessionMessageService'
 import type { agentTaskService } from './AgentTaskService'
 import type { knowledgeBaseService } from './KnowledgeBaseService'
-import type { messageService } from './MessageService'
 import type { providerRegistryService } from './ProviderRegistryService'
 import type { providerService } from './ProviderService'
-import type { topicService } from './TopicService'
 
 interface DataServiceMap {
   KnowledgeBaseService: typeof knowledgeBaseService
   AgentSessionMessageService: typeof agentSessionMessageService
   AgentGlobalSkillService: typeof agentGlobalSkillService
   AgentTaskService: typeof agentTaskService
-  MessageService: typeof messageService
-  TopicService: typeof topicService
   ProviderService: typeof providerService
   ProviderRegistryService: typeof providerRegistryService
 }

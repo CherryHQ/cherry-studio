@@ -10,15 +10,15 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { groupTable } from '@data/db/schemas/group'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 describe('migration 0053 migrate-forward', () => {
   const dbh = setupTestDatabase({ beforeMigration: '0053_tidy_gamma_corps' })
 
-  it('adds unified columns, preserves legacy tables, and runs cutover backfill', () => {
+  it('adds unified columns, backfills agents, and cleans legacy tables after 0056', () => {
     const groupId = uuidv4()
+    const agentGroupId = uuidv4()
     const assistantId = uuidv4()
     const agentId = uuidv4()
     const workspaceId = uuidv4()
@@ -28,24 +28,18 @@ describe('migration 0053 migrate-forward', () => {
 
     dbh.db
       .insert(groupTable)
-      .values({ id: groupId, entityType: 'assistant', name: 'Work', orderKey: 'a0', createdAt: 100, updatedAt: 100 })
+      .values([
+        { id: groupId, entityType: 'assistant', name: 'Work', orderKey: 'a0', createdAt: 100, updatedAt: 100 },
+        { id: agentGroupId, entityType: 'agent', name: 'Agents', orderKey: 'a1', createdAt: 100, updatedAt: 100 }
+      ])
       .run()
 
-    dbh.db
-      .insert(assistantTable)
-      .values({
-        id: assistantId,
-        name: 'Legacy Assistant',
-        prompt: 'Be concise.',
-        emoji: '🤖',
-        description: 'Legacy',
-        groupId,
-        settings: DEFAULT_ASSISTANT_SETTINGS,
-        orderKey: 'a0',
-        createdAt: 100,
-        updatedAt: 100
-      })
-      .run()
+    dbh.sqlite
+      .prepare(
+        `INSERT INTO assistant (id, name, prompt, emoji, description, group_id, settings, order_key, created_at, updated_at)
+         VALUES (?, 'Legacy Assistant', 'Be concise.', '🤖', 'Legacy', ?, ?, 'a0', 100, 100)`
+      )
+      .run(assistantId, groupId, JSON.stringify(DEFAULT_ASSISTANT_SETTINGS))
 
     dbh.sqlite
       .prepare(
@@ -75,11 +69,11 @@ describe('migration 0053 migrate-forward', () => {
     applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
 
     // Pre-existing agent survives and accepts new groupId column + ON DELETE SET NULL.
-    dbh.db.update(agentTable).set({ groupId }).where(eq(agentTable.id, agentId)).run()
+    dbh.db.update(agentTable).set({ groupId: agentGroupId }).where(eq(agentTable.id, agentId)).run()
     const [updatedAgent] = dbh.db.select().from(agentTable).where(eq(agentTable.id, agentId)).all()
-    expect(updatedAgent.groupId).toBe(groupId)
+    expect(updatedAgent.groupId).toBe(agentGroupId)
 
-    dbh.db.delete(groupTable).where(eq(groupTable.id, groupId)).run()
+    dbh.db.delete(groupTable).where(eq(groupTable.id, agentGroupId)).run()
     const [afterGroupDelete] = dbh.db.select().from(agentTable).where(eq(agentTable.id, agentId)).all()
     expect(afterGroupDelete.groupId).toBeNull()
 
@@ -91,8 +85,11 @@ describe('migration 0053 migrate-forward', () => {
       .all()
     expect(migratedMsg.siblingsGroupId).toBe(0)
 
-    // Legacy tables are preserved and 0054 runs atomic cutover backfill into agent rows.
-    expect(dbh.db.select().from(assistantTable).where(eq(assistantTable.id, assistantId)).all()).toHaveLength(1)
+    // Cutover agent row is preserved while legacy assistant table + assistant group rows are dropped in 0056.
+    expect(
+      dbh.sqlite.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'assistant'`).all()
+    ).toEqual([])
+    expect(dbh.db.select().from(groupTable).where(eq(groupTable.id, groupId)).all()).toEqual([])
     expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, assistantId)).all()).toHaveLength(1)
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
   })
