@@ -3016,7 +3016,7 @@
           }
         },
         "openai-responses": {
-          "adapterFamily": "openai",
+          "adapterFamily": "open-responses",
           "baseUrl": "https://api.lunomi.io/v1"
         }
       },
@@ -3032,5 +3032,5 @@
       "name": "Lunomi"
     }
   ],
-  "version": "09b93899208b1bea"
+  "version": "5e2c3c3e24d37526"
 }

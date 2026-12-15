@@ -16,7 +16,7 @@ export default defineProvider({
       modelsApiUrls: { default: 'https://api.lunomi.io/v1/models' }
     },
     'openai-responses': {
-      adapterFamily: 'openai',
+      adapterFamily: 'open-responses',
       baseUrl: 'https://api.lunomi.io/v1'
     }
   },

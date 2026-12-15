@@ -2255,6 +2255,49 @@ describe('listModels — Poe declared chat endpoints', () => {
   })
 })
 
+describe('listModels — Lunomi routing', () => {
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const anthropic = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const baseUrl = 'https://api.lunomi.io/v1'
+  const provider = makeProvider({
+    id: 'lunomi',
+    defaultChatEndpoint: chat,
+    endpointConfigs: {
+      [chat]: { baseUrl },
+      [responses]: { baseUrl },
+      [anthropic]: { baseUrl: 'https://api.lunomi.io' }
+    }
+  })
+
+  it.each(['lunomi', 'lunomi-copy'])('honors supported endpoint preferences on %s', async (id) => {
+    const preset = makeProvider({ ...provider, id, presetProviderId: id === 'lunomi' ? undefined : 'lunomi' })
+    const data = [
+      { id: 'deepseek-v4.1-flash-uncensored' },
+      { id: 'deepseek-v4.1-flash-uncensored-1214-nothink' },
+      { id: 'deepseek-v4.1-flash-uncensored-1214' },
+      { id: 'deepseek-v4.1-flash-uncensored-nothink' },
+      { id: 'qwen4-35b-a3b-uncensored' },
+      { id: 'qwen4-35b-a3b-uncensored-nothink' },
+      { id: 'eg2-web3-v2' },
+      { id: 'unknown-model' }
+    ]
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data } })
+    const { models } = await listModels(preset, undefined, { throwOnError: true })
+    expect(models).toHaveLength(data.length)
+    for (const found of models.slice(0, 6)) {
+      const model = makeModel({ ...found })
+      expect(resolveEffectiveEndpoint(preset, model)).toMatchObject({ endpointType: chat, baseUrl })
+      expect(resolveEffectiveEndpoint(preset, model, responses)).toMatchObject({ endpointType: responses, baseUrl })
+      expect(resolveEffectiveEndpoint(preset, model, anthropic)).toMatchObject({
+        endpointType: anthropic,
+        baseUrl: 'https://api.lunomi.io'
+      })
+    }
+    for (const other of models.slice(6)) expect(other.endpointTypes).toBeUndefined()
+  })
+})
+
 describe('listModels — Command Code advertised routes', () => {
   const provider = makeProvider({
     id: 'commandcode',

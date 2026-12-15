@@ -35,7 +35,7 @@ describe('portable registry', () => {
           baseUrl: 'https://api.lunomi.io/v1',
           modelsApiUrls: { default: 'https://api.lunomi.io/v1/models' }
         },
-        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.lunomi.io/v1' },
+        'openai-responses': { adapterFamily: 'open-responses', baseUrl: 'https://api.lunomi.io/v1' },
         'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.lunomi.io' }
       },
       metadata: {

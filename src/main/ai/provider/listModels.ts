@@ -1165,6 +1165,33 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+// Only the documented Lunomi chat IDs share all three protocols. A key can
+// also return embeddings or other models with a different endpoint contract.
+const lunomiChatIds = new Set([
+  'deepseek-v4.1-flash-uncensored',
+  'deepseek-v4.1-flash-uncensored-nothink',
+  'deepseek-v4.1-flash-uncensored-1214',
+  'deepseek-v4.1-flash-uncensored-1214-nothink',
+  'qwen4-35b-a3b-uncensored',
+  'qwen4-35b-a3b-uncensored-nothink'
+])
+
+const lunomiFetcher: ModelFetcher = {
+  match: (provider) => matchesPreset(provider, SystemProviderIds.lunomi),
+  fetch: async (provider, signal) => {
+    const result = await listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
+    for (const model of result.models) {
+      if (!model.apiModelId || !lunomiChatIds.has(model.apiModelId)) continue
+      model.endpointTypes = [
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.OPENAI_RESPONSES,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      ]
+    }
+    return result
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1357,6 +1384,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  lunomiFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
