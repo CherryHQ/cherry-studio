@@ -95,6 +95,16 @@ function getAgentToolFlowTitle(
   return toolName
 }
 
+function getCanonicalDiffBlocks(canonicalTool: CanonicalToolCall | undefined): { path: string }[] {
+  const target = canonicalTool?.kind === 'custom' ? canonicalTool.fallback : canonicalTool
+  if (target?.kind !== 'generic' || !Array.isArray(target.blocks)) return []
+  return target.blocks.filter(
+    (b): b is { type: 'diff'; path: string; newText: string } => b.type === 'diff' && Boolean(b.path?.trim())
+  )
+}
+
+const LEGACY_DIFF_TOOL_NAMES = new Set<string>(['edit', 'multi_edit', 'multiedit', 'write'])
+
 function mapStatusToPhase(status: ToolStatus | undefined, hasError: boolean): ToolExecutionState['phase'] {
   if (hasError || status === 'error') return 'error'
   if (status === 'waiting') return 'awaiting-approval'
@@ -205,21 +215,26 @@ export function AgentToolCallCard({
   const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
 
   const phase = mapStatusToPhase(displayStatus ?? status, hasError)
+  const canonicalDiffBlocks = getCanonicalDiffBlocks(canonicalTool)
+  const lowerToolName = toolName?.toLowerCase()
   const isFileEditTool =
-    toolName === AgentToolsType.Edit ||
-    toolName === AgentToolsType.MultiEdit ||
-    toolName === AgentToolsType.Write ||
     canonicalTool?.kind === 'edit' ||
     canonicalTool?.kind === 'multi_edit' ||
-    canonicalTool?.kind === 'write'
+    canonicalTool?.kind === 'write' ||
+    canonicalDiffBlocks.length > 0 ||
+    (lowerToolName ? LEGACY_DIFF_TOOL_NAMES.has(lowerToolName) : false)
   const rawInput: unknown = input
   const editFilePath =
     canonicalTool &&
     (canonicalTool.kind === 'edit' || canonicalTool.kind === 'multi_edit' || canonicalTool.kind === 'write')
       ? canonicalTool.filePath
-      : isPlainRecord(rawInput) && typeof rawInput.file_path === 'string'
-        ? rawInput.file_path
-        : undefined
+      : canonicalDiffBlocks[0]?.path
+        ? canonicalDiffBlocks[0].path
+        : isPlainRecord(rawInput) && typeof rawInput.file_path === 'string'
+          ? rawInput.file_path
+          : isPlainRecord(rawInput) && typeof rawInput.path === 'string'
+            ? rawInput.path
+            : undefined
   const openDiffAction =
     isFileEditTool &&
     actions?.openDiffReview &&

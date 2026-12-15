@@ -9,6 +9,7 @@ import type {
 } from '@pierre/diffs'
 import * as PierreReact from '@pierre/diffs/react'
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { DiffFileHunk } from '@cherrystudio/protocol/ui/diff'
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
@@ -48,6 +49,13 @@ export type StyledDiffSource =
       patch: string
     }
   | {
+      kind: 'contents'
+      filePath: string
+      previousPath?: string | null
+      oldContents: string
+      newContents: string
+    }
+  | {
       kind: 'file-diff'
       fileDiff: FileDiffMetadata
     }
@@ -60,6 +68,7 @@ export interface StyledDiffViewProps {
   disableFileHeader?: boolean
   disableLineNumbers?: boolean
   hunkSeparators?: 'simple' | 'metadata' | 'line-info' | 'line-info-basic'
+  expandUnchanged?: boolean
   loadDiffFiles?: FileDiffContentsLoader
   onLineComment?: (comment: DiffLineComment) => void
   emptyMessage?: string
@@ -144,6 +153,21 @@ export function extractDiffLines(
 
 function buildFileDiffs(source: StyledDiffSource): FileDiffMetadata[] {
   if (source.kind === 'file-diff') return [source.fileDiff]
+  if (source.kind === 'contents') {
+    if (source.oldContents === source.newContents) return []
+    const oldName = source.previousPath ?? source.filePath
+    const oldFile = source.oldContents === '' ? null : { name: oldName, contents: source.oldContents }
+    const newFile = source.newContents === '' ? null : { name: source.filePath, contents: source.newContents }
+    if (!oldFile && !newFile) return []
+    try {
+      return [PierreDiffs.parseDiffFromFile(oldFile, newFile)]
+    } catch (error) {
+      logger.warn('Failed to parse full-file diff contents', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+      return []
+    }
+  }
   if (source.kind === 'hunks') {
     if (!source.hunks.length) return []
     const oldName = source.previousPath ?? source.filePath
@@ -239,6 +263,7 @@ export function StyledDiffView({
   disableFileHeader = false,
   disableLineNumbers = false,
   hunkSeparators = 'line-info',
+  expandUnchanged = false,
   loadDiffFiles,
   onLineComment,
   emptyMessage,
@@ -246,6 +271,7 @@ export function StyledDiffView({
   fontSize,
   lineHeight
 }: StyledDiffViewProps) {
+  const { t } = useTranslation()
   const { activeCodeTheme, isCodeThemeDark } = useCodeStyle()
   const themeType: 'dark' | 'light' = isCodeThemeDark ? 'dark' : 'light'
   const commentable = onLineComment !== undefined
@@ -256,11 +282,22 @@ export function StyledDiffView({
   const sourcePreviousPath = source.kind === 'file-diff' ? undefined : source.previousPath
   const sourceHunks = source.kind === 'hunks' ? source.hunks : undefined
   const sourcePatch = source.kind === 'patch' ? source.patch : undefined
+  const sourceOldContents = source.kind === 'contents' ? source.oldContents : undefined
+  const sourceNewContents = source.kind === 'contents' ? source.newContents : undefined
   const sourceFileDiff = source.kind === 'file-diff' ? source.fileDiff : undefined
 
   const fileDiffs = useMemo(() => {
     if (sourceKind === 'file-diff' && sourceFileDiff)
       return buildFileDiffs({ kind: 'file-diff', fileDiff: sourceFileDiff })
+    if (sourceKind === 'contents' && sourceOldContents !== undefined && sourceNewContents !== undefined) {
+      return buildFileDiffs({
+        kind: 'contents',
+        filePath: sourceFilePath,
+        previousPath: sourcePreviousPath,
+        oldContents: sourceOldContents,
+        newContents: sourceNewContents
+      })
+    }
     if (sourceKind === 'hunks' && sourceHunks) {
       return buildFileDiffs({
         kind: 'hunks',
@@ -278,7 +315,16 @@ export function StyledDiffView({
       })
     }
     return []
-  }, [sourceKind, sourceFilePath, sourcePreviousPath, sourceHunks, sourcePatch, sourceFileDiff])
+  }, [
+    sourceKind,
+    sourceFilePath,
+    sourcePreviousPath,
+    sourceHunks,
+    sourcePatch,
+    sourceOldContents,
+    sourceNewContents,
+    sourceFileDiff
+  ])
 
   // Clear open comment box when switching files or diff sources.
   useEffect(() => {
@@ -329,6 +375,7 @@ export function StyledDiffView({
       disableFileHeader,
       disableLineNumbers,
       hunkSeparators,
+      expandUnchanged,
       ...(loadDiffFiles ? { loadDiffFiles } : undefined),
       unsafeCSS:
         (activeCodeTheme === CHERRY_CODE_THEME ? CHERRY_EDITOR_CSS : '[data-gutter]{position:relative}') +
@@ -343,6 +390,7 @@ export function StyledDiffView({
       disableFileHeader,
       disableLineNumbers,
       hunkSeparators,
+      expandUnchanged,
       loadDiffFiles,
       commentable
     ]
@@ -364,23 +412,40 @@ export function StyledDiffView({
     ) : null
   }
 
+  const showMultiHunkDividers = sourceKind === 'hunks' && fileDiffs.length > 1
+
   return (
     <PierreWorkerPoolProvider>
       <div className={cn('min-w-0 select-text', commentable && '@container', className)}>
-        {fileDiffs.map((fileDiff, index) => (
-          <StyledDiffItem
-            key={`${fileDiff.name}-${index}`}
-            fileDiff={fileDiff}
-            hunkIndex={index}
-            baseOptions={baseOptions}
-            commentDraft={commentDraft}
-            onOpenCommentDraft={openCommentDraft}
-            onSubmitComment={submitComment}
-            onCloseCommentDraft={closeCommentDraft}
-            commentable={commentable}
-            diffStyleVars={diffStyleVars}
-          />
-        ))}
+        {fileDiffs.map((fileDiff, index) => {
+          const item = (
+            <StyledDiffItem
+              key={`${fileDiff.name}-${index}`}
+              fileDiff={fileDiff}
+              hunkIndex={index}
+              baseOptions={baseOptions}
+              commentDraft={commentDraft}
+              onOpenCommentDraft={openCommentDraft}
+              onSubmitComment={submitComment}
+              onCloseCommentDraft={closeCommentDraft}
+              commentable={commentable}
+              diffStyleVars={diffStyleVars}
+            />
+          )
+          if (!showMultiHunkDividers) return item
+          return (
+            <div
+              key={`${fileDiff.name}-${index}`}
+              className={cn('overflow-hidden rounded-md border border-border-subtle', index > 0 && 'mt-2.5')}>
+              <div
+                data-testid="styled-diff-hunk-header"
+                className="border-b border-border-subtle bg-background-subtle/70 px-2.5 py-1 font-mono text-[11px] text-muted-foreground select-none">
+                {t('agent.diff.hunk_section_label', { index: index + 1, total: fileDiffs.length })}
+              </div>
+              {item}
+            </div>
+          )
+        })}
       </div>
     </PierreWorkerPoolProvider>
   )

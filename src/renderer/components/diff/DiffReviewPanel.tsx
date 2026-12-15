@@ -1,5 +1,15 @@
 import type { FileDiffContentsLoader } from '@pierre/diffs'
-import { ChevronDown, Columns2, FileCode2, FileDiff, PanelLeft, RefreshCw, Rows2 } from 'lucide-react'
+import {
+  ChevronDown,
+  Columns2,
+  FileCode2,
+  FileDiff,
+  FoldVertical,
+  PanelLeft,
+  RefreshCw,
+  Rows2,
+  UnfoldVertical
+} from 'lucide-react'
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -9,6 +19,7 @@ import type {
   AgentDiffSourceContribution,
   AgentSessionScope,
   DiffFileContent,
+  DiffFileFullContents,
   DiffFileSummary,
   DiffReviewTarget,
   DiffScopeDescriptor,
@@ -52,6 +63,8 @@ const SCOPE_GROUP_LABEL_KEY: Record<
 }
 const TURN_SCOPE_PREFIX = 'turn:'
 const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
+const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
+const DIFF_COMPACT_HEADER_WIDTH_PX = 460
 
 function EmptyErrorFallback() {
   return null
@@ -144,13 +157,40 @@ export default function DiffReviewPanel({
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [showTree, setShowTree] = useState(true)
+  const [narrowTreeOpen, setNarrowTreeOpen] = useState(false)
+  const [containerWidth, setContainerWidth] = useState(0)
   const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified')
+  const [expandUnchanged, setExpandUnchanged] = useState(false)
   const [diffContent, setDiffContent] = useState<DiffFileContent | null>(null)
+  const [resolvedFullContents, setResolvedFullContents] = useState<DiffFileFullContents | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
   const [fullDiffForKey, setFullDiffForKey] = useState<string | null>(null)
 
+  const rootRef = useRef<HTMLDivElement>(null)
   const lastConsumedTargetSeqRef = useRef(-1)
+  const toolCallScopeLabelRef = useRef('')
+  toolCallScopeLabelRef.current = t('agent.diff.tool_call_scope_label')
+
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const updateWidth = (width: number) => {
+      if (width > 0) setContainerWidth((prev) => (Math.abs(prev - width) < 1 ? prev : width))
+    }
+    updateWidth(el.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) updateWidth(entry.contentRect.width)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const isWide = containerWidth === 0 || containerWidth >= DIFF_SPLIT_TREE_MIN_WIDTH_PX
+  const isCompactHeader = containerWidth > 0 && containerWidth < DIFF_COMPACT_HEADER_WIDTH_PX
+  const effectiveShowTree = isWide ? showTree : narrowTreeOpen
+  const effectiveDiffStyle = isCompactHeader ? 'unified' : diffStyle
   const pendingFilePathRef = useRef<string | null>(null)
   const scopesSeqRef = useRef(0)
   const filesSeqRef = useRef(0)
@@ -256,7 +296,7 @@ export default function DiffReviewPanel({
               id: scopeId,
               kind: 'tool-call',
               group: 'session',
-              label: t('agent.diff.tool_call_scope_label')
+              label: toolCallScopeLabelRef.current
             }
           })
           return
@@ -295,7 +335,7 @@ export default function DiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, orderedSources, scope, refreshSeq, targetRequest, builtInSource, t])
+  }, [active, orderedSources, scope, refreshSeq, targetRequest, builtInSource])
 
   // Load files for the selected scope.
   useEffect(() => {
@@ -356,6 +396,7 @@ export default function DiffReviewPanel({
   useEffect(() => {
     if (!active || !selectedScope || !selectedFile) {
       setDiffContent(null)
+      setResolvedFullContents(null)
       setDiffError(null)
       setDiffLoading(false)
       return
@@ -369,6 +410,7 @@ export default function DiffReviewPanel({
     }
 
     setDiffLoading(true)
+    setResolvedFullContents(null)
     setDiffError(null)
     void (async () => {
       try {
@@ -376,13 +418,24 @@ export default function DiffReviewPanel({
           full: forceFull
         })
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
+        let fullContents: DiffFileFullContents | null = null
+        if (content.format === 'hunks' && !content.binary && selectedScope.source.loadFileContents) {
+          try {
+            fullContents = await selectedScope.source.loadFileContents(ctx, selectedScope.descriptor.id, selectedFile)
+          } catch {
+            fullContents = null
+          }
+          if (controller.signal.aborted || seq !== diffSeqRef.current) return
+        }
         setDiffContent(content)
+        setResolvedFullContents(fullContents)
         setDiffLoading(false)
       } catch (error) {
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
         const message = error instanceof Error ? error.message : String(error)
         logger.warn(`Diff source "${selectedScope.source.id}" loadFileDiff failed`, { error: message })
         setDiffContent(null)
+        setResolvedFullContents(null)
         setDiffError(message)
         setDiffLoading(false)
       }
@@ -424,10 +477,22 @@ export default function DiffReviewPanel({
     [loadedScopes]
   )
 
-  const handleSelectFile = useCallback((file: DiffFileSummary) => {
-    setFullDiffForKey(null)
-    setSelectedFilePath(file.path)
-  }, [])
+  const handleToggleTree = useCallback(() => {
+    if (isWide) {
+      setShowTree((prev) => !prev)
+    } else {
+      setNarrowTreeOpen((prev) => !prev)
+    }
+  }, [isWide])
+
+  const handleSelectFile = useCallback(
+    (file: DiffFileSummary) => {
+      setFullDiffForKey(null)
+      setSelectedFilePath(file.path)
+      if (!isWide) setNarrowTreeOpen(false)
+    },
+    [isWide]
+  )
 
   const handleLineComment = useMemo(() => {
     if (!onLineComment || !selectedFile) return undefined
@@ -481,21 +546,172 @@ export default function DiffReviewPanel({
       )
   }, [selectedScope, scope, handleRefresh])
 
+  const canExpandFullFile = Boolean(
+    diffContent &&
+    !diffContent.binary &&
+    selectedFile &&
+    selectedFile.kind !== 'added' &&
+    selectedFile.kind !== 'deleted' &&
+    (resolvedFullContents !== null || (diffContent.format === 'patch' && loadDiffFiles !== undefined))
+  )
+
   const hasFiles = files.length > 0
+  const treeContent = (
+    <DiffFileTree
+      files={files}
+      selectedFilePath={selectedFilePath}
+      onSelectFile={handleSelectFile}
+      searchQuery={searchQuery}
+      onSearchQueryChange={setSearchQuery}
+      renderFileActions={renderTreeFileActions}
+      emptyMessage={selectedScope?.descriptor.emptyMessage}
+    />
+  )
+  const diffViewerColumn = (
+    <div
+      className={
+        isWide ? 'flex min-w-0 flex-1 flex-col overflow-hidden' : 'flex w-full min-w-0 flex-1 flex-col overflow-hidden'
+      }>
+      {selectedFile ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/40 px-3 py-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs">
+            <span className="min-w-0 flex-1 truncate font-mono font-medium text-foreground" title={selectedFile.path}>
+              {selectedFile.previousPath ? `${selectedFile.previousPath} → ${selectedFile.path}` : selectedFile.path}
+            </span>
+            {!selectedFile.binary ? (
+              <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+                <span className="text-success">+{selectedFile.additions}</span>
+                <span className="text-destructive">-{selectedFile.deletions}</span>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {renderTreeFileActions?.(selectedFile)}
+            {canExpandFullFile ? (
+              <Tooltip
+                content={expandUnchanged ? t('agent.diff.collapse_unchanged') : t('agent.diff.expand_full_file')}
+                delay={600}>
+                <Button
+                  type="button"
+                  variant={expandUnchanged ? 'secondary' : 'ghost'}
+                  size="icon-sm"
+                  data-testid="diff-expand-full-file-toggle"
+                  aria-label={expandUnchanged ? t('agent.diff.collapse_unchanged') : t('agent.diff.expand_full_file')}
+                  aria-pressed={expandUnchanged}
+                  onClick={() => setExpandUnchanged((prev) => !prev)}>
+                  {expandUnchanged ? <FoldVertical size={14} /> : <UnfoldVertical size={14} />}
+                </Button>
+              </Tooltip>
+            ) : null}
+            {onOpenFileInEditor && selectedFile.kind !== 'deleted' ? (
+              <Tooltip content={t('agent.diff.open_file')} delay={600}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('agent.diff.open_file')}
+                  onClick={() => onOpenFileInEditor(selectedFile.path)}>
+                  <FileCode2 size={14} />
+                </Button>
+              </Tooltip>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {diffContent?.truncated && currentFileRequestKey ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
+          <span>{t('agent.diff.truncated_notice')}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => setFullDiffForKey(currentFileRequestKey)}>
+            {t('agent.diff.load_full_diff')}
+          </Button>
+        </div>
+      ) : null}
+
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="p-2">
+          {diffLoading || filesLoading ? (
+            <div className="py-8">
+              <LoadingState label={t('agent.diff.loading')} />
+            </div>
+          ) : diffError ? (
+            <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
+              {diffError}
+            </div>
+          ) : !diffContent ? (
+            <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_file_selected')}</div>
+          ) : diffContent.binary ? (
+            <div className="rounded-md border border-border-subtle bg-background-subtle px-3 py-4 text-center text-xs text-muted-foreground">
+              {t('agent.diff.binary_file_notice')}
+            </div>
+          ) : diffContent.format === 'patch' ? (
+            <StyledDiffView
+              source={{
+                kind: 'patch',
+                filePath: diffContent.path,
+                previousPath: diffContent.previousPath,
+                patch: diffContent.patch
+              }}
+              diffStyle={effectiveDiffStyle}
+              overflow="scroll"
+              disableFileHeader
+              expandUnchanged={expandUnchanged}
+              loadDiffFiles={loadDiffFiles}
+              onLineComment={handleLineComment}
+              emptyMessage={t('agent.diff.no_patch_content')}
+            />
+          ) : resolvedFullContents ? (
+            <StyledDiffView
+              source={{
+                kind: 'contents',
+                filePath: diffContent.path,
+                previousPath: diffContent.previousPath,
+                oldContents: resolvedFullContents.oldContents,
+                newContents: resolvedFullContents.newContents
+              }}
+              diffStyle={effectiveDiffStyle}
+              overflow="scroll"
+              disableFileHeader
+              expandUnchanged={expandUnchanged}
+              onLineComment={handleLineComment}
+              emptyMessage={t('agent.diff.no_patch_content')}
+            />
+          ) : (
+            <StyledDiffView
+              source={{
+                kind: 'hunks',
+                filePath: diffContent.path,
+                previousPath: diffContent.previousPath,
+                hunks: diffContent.hunks
+              }}
+              diffStyle={effectiveDiffStyle}
+              overflow="scroll"
+              disableFileHeader
+              onLineComment={handleLineComment}
+              emptyMessage={t('agent.diff.no_patch_content')}
+            />
+          )}
+        </div>
+      </ScrollArea>
+    </div>
+  )
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
-        <div className="flex min-w-0 items-center gap-1.5">
+    <div ref={rootRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-border-subtle px-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           {hasFiles ? (
-            <Tooltip content={showTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')} delay={600}>
+            <Tooltip
+              content={effectiveShowTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')}
+              delay={600}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label={showTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')}
-                aria-pressed={showTree}
-                onClick={() => setShowTree((prev) => !prev)}>
+                className="shrink-0"
+                aria-label={effectiveShowTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')}
+                aria-pressed={effectiveShowTree}
+                onClick={handleToggleTree}>
                 <PanelLeft size={15} />
               </Button>
             </Tooltip>
@@ -509,9 +725,9 @@ export default function DiffReviewPanel({
                   variant="ghost"
                   size="sm"
                   data-testid="diff-scope-picker"
-                  className="max-w-56 gap-1.5 px-2 text-xs font-medium">
-                  <span className="truncate">{selectedScope.descriptor.label}</span>
-                  {selectedScope.descriptor.badge ? (
+                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-xs font-medium">
+                  <span className="min-w-0 truncate">{selectedScope.descriptor.label}</span>
+                  {!isCompactHeader && selectedScope.descriptor.badge ? (
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                       {selectedScope.descriptor.badge}
                     </span>
@@ -551,18 +767,22 @@ export default function DiffReviewPanel({
 
         <div className="flex shrink-0 items-center gap-1">
           {headerActionsNode}
-          <Tooltip
-            content={diffStyle === 'unified' ? t('agent.diff.switch_to_split') : t('agent.diff.switch_to_unified')}
-            delay={600}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={diffStyle === 'unified' ? t('agent.diff.switch_to_split') : t('agent.diff.switch_to_unified')}
-              onClick={() => setDiffStyle((prev) => (prev === 'unified' ? 'split' : 'unified'))}>
-              {diffStyle === 'unified' ? <Columns2 size={15} /> : <Rows2 size={15} />}
-            </Button>
-          </Tooltip>
+          {!isCompactHeader ? (
+            <Tooltip
+              content={diffStyle === 'unified' ? t('agent.diff.switch_to_split') : t('agent.diff.switch_to_unified')}
+              delay={600}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={
+                  diffStyle === 'unified' ? t('agent.diff.switch_to_split') : t('agent.diff.switch_to_unified')
+                }
+                onClick={() => setDiffStyle((prev) => (prev === 'unified' ? 'split' : 'unified'))}>
+                {diffStyle === 'unified' ? <Columns2 size={15} /> : <Rows2 size={15} />}
+              </Button>
+            </Tooltip>
+          ) : null}
           <Tooltip content={t('agent.diff.refresh')} delay={600}>
             <Button
               type="button"
@@ -589,120 +809,22 @@ export default function DiffReviewPanel({
             description={selectedScope?.descriptor.emptyMessage ?? t('agent.diff.empty.description')}
           />
         </div>
-      ) : (
+      ) : isWide ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {showTree ? (
-            <div className="flex w-56 shrink-0 flex-col border-r border-border-subtle bg-background-subtle/30">
-              <DiffFileTree
-                files={files}
-                selectedFilePath={selectedFilePath}
-                onSelectFile={handleSelectFile}
-                searchQuery={searchQuery}
-                onSearchQueryChange={setSearchQuery}
-                renderFileActions={renderTreeFileActions}
-                emptyMessage={selectedScope.descriptor.emptyMessage}
-              />
+          {effectiveShowTree ? (
+            <div className="flex w-52 shrink-0 flex-col border-r border-border-subtle bg-background-subtle/30">
+              {treeContent}
             </div>
           ) : null}
-
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {selectedFile ? (
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/40 px-3 py-1.5">
-                <div className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className="truncate font-mono font-medium text-foreground" title={selectedFile.path}>
-                    {selectedFile.previousPath
-                      ? `${selectedFile.previousPath} → ${selectedFile.path}`
-                      : selectedFile.path}
-                  </span>
-                  {!selectedFile.binary ? (
-                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                      <span className="text-success">+{selectedFile.additions}</span>
-                      <span className="text-destructive">-{selectedFile.deletions}</span>
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {renderTreeFileActions?.(selectedFile)}
-                  {onOpenFileInEditor && selectedFile.kind !== 'deleted' ? (
-                    <Tooltip content={t('agent.diff.open_file')} delay={600}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t('agent.diff.open_file')}
-                        onClick={() => onOpenFileInEditor(selectedFile.path)}>
-                        <FileCode2 size={14} />
-                      </Button>
-                    </Tooltip>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
-            {diffContent?.truncated && currentFileRequestKey ? (
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
-                <span>{t('agent.diff.truncated_notice')}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setFullDiffForKey(currentFileRequestKey)}>
-                  {t('agent.diff.load_full_diff')}
-                </Button>
-              </div>
-            ) : null}
-
-            <ScrollArea className="min-h-0 flex-1">
-              <div className="p-2">
-                {diffLoading || filesLoading ? (
-                  <div className="py-8">
-                    <LoadingState label={t('agent.diff.loading')} />
-                  </div>
-                ) : diffError ? (
-                  <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
-                    {diffError}
-                  </div>
-                ) : !diffContent ? (
-                  <div className="py-6 text-center text-xs text-muted-foreground">
-                    {t('agent.diff.no_file_selected')}
-                  </div>
-                ) : diffContent.binary ? (
-                  <div className="rounded-md border border-border-subtle bg-background-subtle px-3 py-4 text-center text-xs text-muted-foreground">
-                    {t('agent.diff.binary_file_notice')}
-                  </div>
-                ) : diffContent.format === 'patch' ? (
-                  <StyledDiffView
-                    source={{
-                      kind: 'patch',
-                      filePath: diffContent.path,
-                      previousPath: diffContent.previousPath,
-                      patch: diffContent.patch
-                    }}
-                    diffStyle={diffStyle}
-                    overflow="scroll"
-                    disableFileHeader
-                    loadDiffFiles={loadDiffFiles}
-                    onLineComment={handleLineComment}
-                    emptyMessage={t('agent.diff.no_patch_content')}
-                  />
-                ) : (
-                  <StyledDiffView
-                    source={{
-                      kind: 'hunks',
-                      filePath: diffContent.path,
-                      previousPath: diffContent.previousPath,
-                      hunks: diffContent.hunks
-                    }}
-                    diffStyle={diffStyle}
-                    overflow="scroll"
-                    disableFileHeader
-                    onLineComment={handleLineComment}
-                    emptyMessage={t('agent.diff.no_patch_content')}
-                  />
-                )}
-              </div>
-            </ScrollArea>
-          </div>
+          {diffViewerColumn}
+        </div>
+      ) : (
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          {narrowTreeOpen ? (
+            <div className="flex w-full min-w-0 flex-1 flex-col bg-background">{treeContent}</div>
+          ) : (
+            diffViewerColumn
+          )}
         </div>
       )}
     </div>

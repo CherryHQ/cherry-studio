@@ -24,15 +24,18 @@ vi.mock('../StyledDiffView', () => ({
     const body =
       props.source.kind === 'patch'
         ? props.source.patch
-        : props.source.kind === 'hunks'
-          ? props.source.hunks.map((h) => `${h.oldString ?? ''}->${h.newString ?? ''}`).join('|')
-          : props.source.fileDiff.name
+        : props.source.kind === 'contents'
+          ? `contents:${props.source.oldContents}=>${props.source.newContents}`
+          : props.source.kind === 'hunks'
+            ? props.source.hunks.map((h) => `${h.oldString ?? ''}->${h.newString ?? ''}`).join('|')
+            : props.source.fileDiff.name
     return (
       <div
         data-testid="styled-diff-view"
         data-kind={props.source.kind}
         data-file={filePath}
-        data-style={props.diffStyle}>
+        data-style={props.diffStyle}
+        data-expand-unchanged={String(Boolean(props.expandUnchanged))}>
         <span>{body || props.emptyMessage}</span>
         {props.onLineComment ? (
           <button
@@ -271,5 +274,93 @@ describe('DiffReviewPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:tool-call:tc-9->new:src/tool.ts')
     })
+  })
+
+  it('upgrades hunks to contents via loadFileContents and toggles expandUnchanged when available', async () => {
+    const registry = new UiPluginRegistry()
+    const baseSource = makeTurnBuiltInSource()
+    const hydratedSource: AgentDiffSourceContribution = {
+      ...baseSource,
+      loadFileContents: vi.fn(async (_ctx, _scopeId, file) =>
+        file.path === 'src/a.ts' ? { oldContents: 'full old a', newContents: 'full new a' } : null
+      )
+    }
+
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={hydratedSource} registry={registry} />)
+
+    const diffView = await screen.findByTestId('styled-diff-view')
+    expect(diffView).toHaveAttribute('data-kind', 'contents')
+    expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
+    expect(diffView).toHaveTextContent('contents:full old a=>full new a')
+
+    const toggleBtn = screen.getByTestId('diff-expand-full-file-toggle')
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggleBtn)
+    expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-expand-unchanged', 'true')
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true')
+
+    // Switching to deleted.ts where loadFileContents returns null falls back to hunks and hides toggle.
+    fireEvent.click(screen.getByRole('button', { name: /deleted\.ts/ }))
+    await waitFor(() => {
+      expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-kind', 'hunks')
+    })
+    expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
+  })
+
+  it('falls back cleanly to hunks and hides expand toggle when loadFileContents returns null for modified file', async () => {
+    const registry = new UiPluginRegistry()
+    const baseSource = makeTurnBuiltInSource()
+    const source: AgentDiffSourceContribution = {
+      ...baseSource,
+      loadFileContents: vi.fn().mockResolvedValue(null)
+    }
+
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={registry} />)
+
+    const diffView = await screen.findByTestId('styled-diff-view')
+    expect(diffView).toHaveAttribute('data-kind', 'hunks')
+    expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
+  })
+
+  it('exposes expand-full-file toggle for patch plugin sources with loadFileContents', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.patch-expand',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, {
+            id: 'workspace.patch',
+            order: 5,
+            listScopes: () => [{ id: 'working-tree', kind: 'working-tree', group: 'workspace', label: 'Working tree' }],
+            listFiles: async () => [
+              { path: 'src/app.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false }
+            ],
+            loadFileDiff: async () => ({
+              format: 'patch',
+              path: 'src/app.ts',
+              previousPath: null,
+              kind: 'modified',
+              binary: false,
+              patch: '@@ -1 +1 @@\n-old\n+new',
+              truncated: false
+            }),
+            loadFileContents: async () => ({ oldContents: 'ctx\nold', newContents: 'ctx\nnew' })
+          })
+        }
+      })
+    )
+
+    render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={makeTurnBuiltInSource()} registry={registry} />
+    )
+
+    const diffView = await screen.findByTestId('styled-diff-view')
+    expect(diffView).toHaveAttribute('data-kind', 'patch')
+    expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
+
+    const toggle = screen.getByTestId('diff-expand-full-file-toggle')
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-expand-unchanged', 'true')
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
   })
 })

@@ -62,6 +62,12 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key)
+  })
+}))
+
 vi.mock('@pierre/diffs', () => ({
   parseDiffFromFile: mocks.parseDiffFromFile,
   parsePatchFiles: mocks.parsePatchFiles,
@@ -258,6 +264,83 @@ describe('StyledDiffView', () => {
       lines: 'const b = 3',
       comment: 'Use const instead'
     })
+  })
+
+  it('supports contents source and forwards expandUnchanged without re-parsing file contents', () => {
+    const { rerender } = render(
+      <StyledDiffView
+        source={{
+          kind: 'contents',
+          filePath: 'src/full.ts',
+          oldContents: 'line 1\nline 2',
+          newContents: 'line 1\nline 2 updated'
+        }}
+        expandUnchanged={false}
+      />
+    )
+    expect(mocks.parseDiffFromFile).toHaveBeenCalledTimes(1)
+    expect(mocks.parseDiffFromFile).toHaveBeenCalledWith(
+      { name: 'src/full.ts', contents: 'line 1\nline 2' },
+      { name: 'src/full.ts', contents: 'line 1\nline 2 updated' }
+    )
+    expect(mocks.capturedDiffProps.at(-1)?.options.expandUnchanged).toBe(false)
+
+    rerender(
+      <StyledDiffView
+        source={{
+          kind: 'contents',
+          filePath: 'src/full.ts',
+          oldContents: 'line 1\nline 2',
+          newContents: 'line 1\nline 2 updated'
+        }}
+        expandUnchanged
+      />
+    )
+    expect(mocks.parseDiffFromFile).toHaveBeenCalledTimes(1)
+    expect(mocks.capturedDiffProps.at(-1)?.options.expandUnchanged).toBe(true)
+
+    rerender(
+      <StyledDiffView
+        source={{
+          kind: 'contents',
+          filePath: 'src/full.ts',
+          oldContents: 'identical',
+          newContents: 'identical'
+        }}
+        emptyMessage="No changes"
+      />
+    )
+    expect(screen.getByText('No changes')).toBeInTheDocument()
+  })
+
+  it('renders labeled section dividers when hunks source has multiple changes for the same file', () => {
+    const { rerender } = render(
+      <StyledDiffView
+        source={{
+          kind: 'hunks',
+          filePath: 'src/multi.ts',
+          hunks: [{ oldString: 'a', newString: 'b' }]
+        }}
+      />
+    )
+    expect(screen.queryAllByTestId('styled-diff-hunk-header')).toHaveLength(0)
+
+    rerender(
+      <StyledDiffView
+        source={{
+          kind: 'hunks',
+          filePath: 'src/multi.ts',
+          hunks: [
+            { oldString: 'a', newString: 'b' },
+            { oldString: 'c', newString: 'd' }
+          ]
+        }}
+      />
+    )
+    const headers = screen.getAllByTestId('styled-diff-hunk-header')
+    expect(headers).toHaveLength(2)
+    expect(headers[0]).toHaveTextContent('"index":1,"total":2')
+    expect(headers[1]).toHaveTextContent('"index":2,"total":2')
   })
 })
 

@@ -113,6 +113,7 @@ import type { FileLocation } from '@renderer/types/fileLocation'
 import { type ComposerFileReference, SELECTION_EXCERPT_MAX_LENGTH } from '@renderer/types/selectionReference'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
+import { getFileMetadataByPath, readTextFile } from '@renderer/utils/file'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { getFilePreviewExtension } from '@renderer/utils/filePreview'
 import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message/messagePartRows'
@@ -173,6 +174,7 @@ const logger = loggerService.withContext('AgentRightPane')
 const FLOW_TAB_PREFIX = 'flow:'
 const FILES_PANE_ID = 'files'
 const FALLBACK_TIMESTAMP = '1970-01-01T00:00:00.000Z'
+const MAX_DIFF_CONTEXT_FILE_BYTES = 512 * 1024
 
 /** HTML artifacts open in the browser pane instead of the file preview. */
 function toBrowsableHtmlUrl(filePath: string): string | null {
@@ -1478,7 +1480,26 @@ function AgentChangesRightPanel({ active, scope }: RightPanelComponentProps<Agen
     [t]
   )
 
-  const builtInSource = useMemo(() => createBuiltInSessionDiffSource(turnDiffModel, labels), [turnDiffModel, labels])
+  const readWorkspaceFile = useCallback(
+    async (filePath: string): Promise<string | null> => {
+      try {
+        const selection = resolveArtifactPaneFileSelection(workspacePath, filePath)
+        const fullPath = selection ? getArtifactPaneSelectionPath(selection) : filePath
+        const metadata = await getFileMetadataByPath(fullPath)
+        if (!metadata || metadata.size > MAX_DIFF_CONTEXT_FILE_BYTES) return null
+        const content = await readTextFile(fullPath, { detectEncoding: true })
+        return content.includes('\0') ? null : content
+      } catch {
+        return null
+      }
+    },
+    [workspacePath]
+  )
+
+  const builtInSource = useMemo(
+    () => createBuiltInSessionDiffSource(turnDiffModel, labels, { readWorkspaceFile }),
+    [turnDiffModel, labels, readWorkspaceFile]
+  )
 
   const pluginScope = useMemo<AgentSessionScope>(
     () => ({

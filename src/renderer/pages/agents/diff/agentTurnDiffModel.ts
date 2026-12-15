@@ -1,16 +1,22 @@
 import { isToolUIPart } from 'ai'
 
+import {
+  type CanonicalToolCall,
+  normalizeToolDiffHunks,
+  type ToolContentBlock
+} from '@cherrystudio/agent-runtime/tools'
 import type {
+  AgentDiffSourceContext,
   AgentDiffSourceContribution,
   DiffFileChangeKind,
   DiffFileContent,
+  DiffFileFullContents,
   DiffFileHunk,
   DiffFileSummary,
   DiffScopeDescriptor
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import { isToolCallError, type ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
-import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { messagePartsAt, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { isPlainRecord } from '@shared/utils/type'
@@ -28,6 +34,8 @@ export interface AgentToolDiffEntry {
   hunks: DiffFileHunk[]
   additions: number
   deletions: number
+  files: DiffFileSummary[]
+  fileHunks: ReadonlyMap<string, DiffFileHunk[]>
 }
 
 export interface AgentTurnDiffSummary {
@@ -42,12 +50,21 @@ export interface AgentTurnDiffSummary {
   fingerprint: string
 }
 
+export interface AgentFileEditStep {
+  turnId: string
+  toolCallId: string
+  changeKind: DiffFileChangeKind
+  hunks: readonly DiffFileHunk[]
+  replaceAll?: boolean
+}
+
 export interface AgentSessionTurnDiffModel {
   sessionFiles: DiffFileSummary[]
   sessionFileHunks: ReadonlyMap<string, DiffFileHunk[]>
   turns: readonly AgentTurnDiffSummary[]
   turnById: ReadonlyMap<string, AgentTurnDiffSummary>
   toolDiffById: ReadonlyMap<string, AgentToolDiffEntry>
+  fileTimeline: ReadonlyMap<string, readonly AgentFileEditStep[]>
   totalAdditions: number
   totalDeletions: number
 }
@@ -56,6 +73,10 @@ export interface BuiltInSessionDiffLabels {
   sessionAll: string
   turnLabel: (turnNumber: number, filesCount: number) => string
   emptyMessage: string
+}
+
+export interface BuiltInSessionDiffSourceOptions {
+  readWorkspaceFile?: (filePath: string) => Promise<string | null>
 }
 
 const MAX_LCS_CELLS = 2_000_000
@@ -154,77 +175,149 @@ export function normalizeDiffDisplayPath(rawPath: string, workspacePath?: string
 
 interface ExtractedEditPayload {
   filePath: string
-  toolKind: 'edit' | 'multi_edit' | 'write'
+  changeKind: DiffFileChangeKind
   hunks: DiffFileHunk[]
 }
 
-function extractEditPayload(view: ToolCallView): ExtractedEditPayload | null {
+export { normalizeToolDiffHunks }
+
+/** Converts a single Cursor/patch-style unified diff string into an `oldString`/`newString` pair. */
+export function normalizeToolDiffHunk(hunk: { oldString?: string; newString?: string }): DiffFileHunk {
+  return normalizeToolDiffHunks(hunk)[0] ?? { oldString: '', newString: '' }
+}
+
+export function getCanonicalDiffBlocks(
+  canonical: CanonicalToolCall | undefined
+): Extract<ToolContentBlock, { type: 'diff' }>[] {
+  const target = canonical?.kind === 'custom' ? canonical.fallback : canonical
+  if (target?.kind !== 'generic' || !Array.isArray(target.blocks)) return []
+  return target.blocks.filter(
+    (block): block is Extract<ToolContentBlock, { type: 'diff' }> =>
+      block.type === 'diff' && Boolean(block.path?.trim())
+  )
+}
+
+function inferBlockChangeKind(hunk: DiffFileHunk): DiffFileChangeKind {
+  const oldLen = (hunk.oldString ?? '').length
+  const newLen = (hunk.newString ?? '').length
+  if (oldLen > 0 && newLen === 0) return 'deleted'
+  if (oldLen === 0 && newLen > 0) return 'added'
+  return 'modified'
+}
+
+function collectLegacyEditsArray(edits: readonly unknown[]): DiffFileHunk[] {
+  const hunks: DiffFileHunk[] = []
+  for (const item of edits) {
+    if (!isPlainRecord(item)) continue
+    const oldRaw = item.old_string ?? item.oldText
+    const newRaw = item.new_string ?? item.newText
+    if (oldRaw === undefined && newRaw === undefined) continue
+    hunks.push(
+      ...normalizeToolDiffHunks({
+        oldString: typeof oldRaw === 'string' ? oldRaw : undefined,
+        newString: typeof newRaw === 'string' ? newRaw : ''
+      })
+    )
+  }
+  return hunks
+}
+
+function extractEditPayloads(view: ToolCallView): ExtractedEditPayload[] {
   const canonical = view.canonical
   if (canonical) {
     if (canonical.kind === 'edit') {
       const filePath = canonical.filePath?.trim()
-      if (!filePath) return null
+      if (!filePath) return []
       const hunks: DiffFileHunk[] = canonical.hunks?.length
-        ? canonical.hunks.map((h) => ({ oldString: h.oldString ?? '', newString: h.newString ?? '' }))
+        ? canonical.hunks.flatMap((h) => normalizeToolDiffHunks({ oldString: h.oldString, newString: h.newString }))
         : canonical.oldString !== undefined || canonical.newString !== undefined
-          ? [{ oldString: canonical.oldString ?? '', newString: canonical.newString ?? '' }]
+          ? normalizeToolDiffHunks({ oldString: canonical.oldString, newString: canonical.newString })
           : []
-      return hunks.length ? { filePath, toolKind: 'edit', hunks } : null
+      return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
     }
     if (canonical.kind === 'multi_edit') {
       const filePath = canonical.filePath?.trim()
-      if (!filePath) return null
-      const hunks = canonical.edits.map((entry) => ({
-        oldString: entry.oldString ?? '',
-        newString: entry.newString ?? ''
-      }))
-      return hunks.length ? { filePath, toolKind: 'multi_edit', hunks } : null
+      if (!filePath) return []
+      const hunks = canonical.edits.flatMap((entry) =>
+        normalizeToolDiffHunks({ oldString: entry.oldString, newString: entry.newString })
+      )
+      return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
     }
     if (canonical.kind === 'write') {
       const filePath = canonical.filePath?.trim()
-      if (!filePath || canonical.content === undefined) return null
-      return {
-        filePath,
-        toolKind: 'write',
-        hunks: [{ oldString: '', newString: canonical.content }]
-      }
+      if (!filePath || canonical.content === undefined) return []
+      return [
+        {
+          filePath,
+          changeKind: 'added',
+          hunks: [{ oldString: '', newString: canonical.content }]
+        }
+      ]
     }
-    return null
+    const diffBlocks = getCanonicalDiffBlocks(canonical)
+    if (diffBlocks.length === 0) return []
+    return diffBlocks.map((block) => {
+      const hunks = normalizeToolDiffHunks({
+        oldString: block.oldText ?? undefined,
+        newString: block.newText
+      })
+      const combined: DiffFileHunk = {
+        oldString: hunks.map((h) => h.oldString ?? '').join('\n'),
+        newString: hunks.map((h) => h.newString ?? '').join('\n')
+      }
+      return {
+        filePath: block.path.trim(),
+        changeKind: inferBlockChangeKind(combined),
+        hunks
+      }
+    })
   }
 
-  if (!isPlainRecord(view.input)) return null
-  const name = view.identity.displayName || view.identity.wireName
-  if (name === AgentToolsType.Edit) {
-    const filePath = typeof view.input.file_path === 'string' ? view.input.file_path.trim() : ''
-    if (!filePath) return null
-    const oldString = typeof view.input.old_string === 'string' ? view.input.old_string : ''
-    const newString = typeof view.input.new_string === 'string' ? view.input.new_string : ''
-    if (view.input.old_string === undefined && view.input.new_string === undefined) return null
-    return { filePath, toolKind: 'edit', hunks: [{ oldString, newString }] }
-  }
-  if (name === AgentToolsType.MultiEdit) {
-    const filePath = typeof view.input.file_path === 'string' ? view.input.file_path.trim() : ''
-    if (!filePath || !Array.isArray(view.input.edits)) return null
-    const hunks: DiffFileHunk[] = []
-    for (const item of view.input.edits) {
-      if (!isPlainRecord(item)) continue
-      hunks.push({
-        oldString: typeof item.old_string === 'string' ? item.old_string : '',
-        newString: typeof item.new_string === 'string' ? item.new_string : ''
-      })
+  if (!isPlainRecord(view.input)) return []
+  const lowerName = (view.identity.displayName || view.identity.wireName).toLowerCase()
+  const filePath =
+    typeof view.input.file_path === 'string'
+      ? view.input.file_path.trim()
+      : typeof view.input.path === 'string'
+        ? view.input.path.trim()
+        : ''
+  if (!filePath) return []
+
+  if (lowerName === 'edit') {
+    if (Array.isArray(view.input.edits)) {
+      const hunks = collectLegacyEditsArray(view.input.edits)
+      return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
     }
-    return hunks.length ? { filePath, toolKind: 'multi_edit', hunks } : null
+    const oldRaw = view.input.old_string ?? view.input.oldText
+    const newRaw = view.input.new_string ?? view.input.newText
+    if (oldRaw === undefined && newRaw === undefined) return []
+    return [
+      {
+        filePath,
+        changeKind: 'modified',
+        hunks: normalizeToolDiffHunks({
+          oldString: typeof oldRaw === 'string' ? oldRaw : undefined,
+          newString: typeof newRaw === 'string' ? newRaw : ''
+        })
+      }
+    ]
   }
-  if (name === AgentToolsType.Write) {
-    const filePath = typeof view.input.file_path === 'string' ? view.input.file_path.trim() : ''
-    if (!filePath || typeof view.input.content !== 'string') return null
-    return {
-      filePath,
-      toolKind: 'write',
-      hunks: [{ oldString: '', newString: view.input.content }]
-    }
+  if (lowerName === 'multiedit' || lowerName === 'multi_edit') {
+    if (!Array.isArray(view.input.edits)) return []
+    const hunks = collectLegacyEditsArray(view.input.edits)
+    return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
   }
-  return null
+  if (lowerName === 'write') {
+    if (typeof view.input.content !== 'string') return []
+    return [
+      {
+        filePath,
+        changeKind: 'added',
+        hunks: [{ oldString: '', newString: view.input.content }]
+      }
+    ]
+  }
+  return []
 }
 
 /** Fast predicate for `useAgentToolParts` so streaming text/shell chunks skip diff rebuilds. */
@@ -233,10 +326,15 @@ export function isAgentDiffToolPart(part: CherryMessagePart): boolean {
   const view = projectToolCall(part)
   if (!view) return false
   if (view.canonical) {
-    return view.canonical.kind === 'edit' || view.canonical.kind === 'multi_edit' || view.canonical.kind === 'write'
+    return (
+      view.canonical.kind === 'edit' ||
+      view.canonical.kind === 'multi_edit' ||
+      view.canonical.kind === 'write' ||
+      getCanonicalDiffBlocks(view.canonical).length > 0
+    )
   }
-  const name = view.identity.displayName || view.identity.wireName
-  return name === AgentToolsType.Edit || name === AgentToolsType.MultiEdit || name === AgentToolsType.Write
+  const lowerName = (view.identity.displayName || view.identity.wireName).toLowerCase()
+  return lowerName === 'edit' || lowerName === 'multiedit' || lowerName === 'multi_edit' || lowerName === 'write'
 }
 
 interface MutableFileAccumulator {
@@ -250,7 +348,7 @@ interface MutableFileAccumulator {
 function appendFileEdit(
   map: Map<string, MutableFileAccumulator>,
   displayPath: string,
-  toolKind: ExtractedEditPayload['toolKind'],
+  changeKind: DiffFileChangeKind,
   hunks: readonly DiffFileHunk[],
   additions: number,
   deletions: number
@@ -259,14 +357,17 @@ function appendFileEdit(
   if (!existing) {
     map.set(displayPath, {
       path: displayPath,
-      kind: toolKind === 'write' ? 'added' : 'modified',
+      kind: changeKind,
       hunks: [...hunks],
       additions,
       deletions
     })
     return
   }
-  // Subsequent edits to a file written earlier in the same scope remain 'added'; edits to existing files stay 'modified'.
+  // Preserve `'added'` across follow-up edits unless explicitly deleted; existing files remain `'modified'`.
+  if (changeKind === 'deleted') {
+    existing.kind = 'deleted'
+  }
   existing.hunks.push(...hunks)
   existing.additions += additions
   existing.deletions += deletions
@@ -311,6 +412,7 @@ export function buildAgentSessionTurnDiffModel(
   const turns: AgentTurnDiffSummary[] = []
   const turnById = new Map<string, AgentTurnDiffSummary>()
   const toolDiffById = new Map<string, AgentToolDiffEntry>()
+  const fileTimeline = new Map<string, AgentFileEditStep[]>()
 
   let turnNumber = 0
   for (const message of messages) {
@@ -325,32 +427,59 @@ export function buildAgentSessionTurnDiffModel(
       const view = projectToolCall(part, `${message.id}:tool:${i}`)
       if (!view || isToolCallError(view) || view.execution.phase !== 'done') continue
 
-      const payload = extractEditPayload(view)
-      if (!payload) continue
+      const payloads = extractEditPayloads(view)
+      if (payloads.length === 0) continue
 
-      const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
-      let additions = 0
-      let deletions = 0
-      for (const hunk of payload.hunks) {
-        const delta = computeHunkLineStats(hunk.oldString ?? '', hunk.newString ?? '')
-        additions += delta.additions
-        deletions += delta.deletions
+      const replaceAll =
+        view.canonical?.kind === 'edit'
+          ? Boolean(view.canonical.replaceAll)
+          : Boolean(isPlainRecord(view.input) && view.input.replace_all)
+
+      const toolMap = new Map<string, MutableFileAccumulator>()
+      for (const payload of payloads) {
+        const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
+        let additions = 0
+        let deletions = 0
+        for (const hunk of payload.hunks) {
+          const delta = computeHunkLineStats(hunk.oldString ?? '', hunk.newString ?? '')
+          additions += delta.additions
+          deletions += delta.deletions
+        }
+        appendFileEdit(toolMap, displayPath, payload.changeKind, payload.hunks, additions, deletions)
+        appendFileEdit(turnMap, displayPath, payload.changeKind, payload.hunks, additions, deletions)
+        appendFileEdit(sessionMap, displayPath, payload.changeKind, payload.hunks, additions, deletions)
       }
 
-      const kind: DiffFileChangeKind = payload.toolKind === 'write' ? 'added' : 'modified'
+      const finalizedTool = finalizeFileMap(toolMap)
+      if (finalizedTool.files.length === 0) continue
+
+      for (const fileEntry of finalizedTool.files) {
+        const stepHunks = finalizedTool.fileHunks.get(fileEntry.path) ?? []
+        const list = fileTimeline.get(fileEntry.path) ?? []
+        list.push({
+          turnId: message.id,
+          toolCallId: view.id,
+          changeKind: fileEntry.kind,
+          hunks: stepHunks,
+          replaceAll
+        })
+        fileTimeline.set(fileEntry.path, list)
+      }
+
+      const primaryFile = finalizedTool.files[0]
       toolDiffById.set(view.id, {
         toolCallId: view.id,
         turnId: message.id,
-        filePath: payload.filePath,
-        displayPath,
-        kind,
-        hunks: payload.hunks,
-        additions,
-        deletions
+        filePath: payloads[0].filePath,
+        displayPath: primaryFile.path,
+        kind: primaryFile.kind,
+        hunks: finalizedTool.fileHunks.get(primaryFile.path) ?? [],
+        additions: finalizedTool.totalAdditions,
+        deletions: finalizedTool.totalDeletions,
+        files: finalizedTool.files,
+        fileHunks: finalizedTool.fileHunks
       })
       toolCallIds.push(view.id)
-      appendFileEdit(turnMap, displayPath, payload.toolKind, payload.hunks, additions, deletions)
-      appendFileEdit(sessionMap, displayPath, payload.toolKind, payload.hunks, additions, deletions)
     }
 
     if (turnMap.size === 0) continue
@@ -387,9 +516,146 @@ export function buildAgentSessionTurnDiffModel(
     turns,
     turnById,
     toolDiffById,
+    fileTimeline,
     totalAdditions: finalizedSession.totalAdditions,
     totalDeletions: finalizedSession.totalDeletions
   }
+}
+
+function replaceUniqueMatch(content: string, needle: string, replacement: string, requireEof = false): string | null {
+  if (!needle) return null
+  const first = content.indexOf(needle)
+  if (first === -1) return null
+  if (content.indexOf(needle, first + 1) !== -1) return null
+  if (requireEof && first + needle.length !== content.length) return null
+  return `${content.slice(0, first)}${replacement}${content.slice(first + needle.length)}`
+}
+
+function reverseHunk(
+  content: string,
+  hunk: DiffFileHunk,
+  changeKind: DiffFileChangeKind,
+  isOnlyHunkInStep: boolean
+): string | null {
+  const oldString = hunk.oldString ?? ''
+  const newString = hunk.newString ?? ''
+  if (oldString === newString) return content
+
+  if (oldString === '') {
+    if (changeKind === 'added' && isOnlyHunkInStep) {
+      const normalizedContent = content.replace(/\r\n/g, '\n')
+      const normalizedNew = newString.replace(/\r\n/g, '\n')
+      if (
+        normalizedContent === normalizedNew ||
+        normalizedContent.replace(/\n$/, '') === normalizedNew.replace(/\n$/, '')
+      ) {
+        return ''
+      }
+      return null
+    }
+    return replaceUniqueMatch(content, newString, '')
+  }
+
+  if (newString === '') {
+    return content === '' ? oldString : null
+  }
+
+  const exact = replaceUniqueMatch(content, newString, oldString)
+  if (exact !== null) return exact
+
+  const hasCrlfMismatch = content.includes('\r\n') && !newString.includes('\r\n')
+  if (hasCrlfMismatch) {
+    const adaptedNew = newString.replace(/\n/g, '\r\n')
+    const adaptedOld = oldString.includes('\r\n') ? oldString : oldString.replace(/\n/g, '\r\n')
+    const crlfMatch = replaceUniqueMatch(content, adaptedNew, adaptedOld)
+    if (crlfMatch !== null) return crlfMatch
+  }
+
+  if (newString.endsWith('\n')) {
+    const trimmedNew = newString.slice(0, -1)
+    const trimmedOld = oldString.endsWith('\n') ? oldString.slice(0, -1) : oldString
+    const eofMatch = replaceUniqueMatch(content, trimmedNew, trimmedOld, true)
+    if (eofMatch !== null) return eofMatch
+
+    if (hasCrlfMismatch) {
+      const adaptedTrimmedNew = trimmedNew.replace(/\n/g, '\r\n')
+      const adaptedTrimmedOld = trimmedOld.includes('\r\n') ? trimmedOld : trimmedOld.replace(/\n/g, '\r\n')
+      const crlfEofMatch = replaceUniqueMatch(content, adaptedTrimmedNew, adaptedTrimmedOld, true)
+      if (crlfEofMatch !== null) return crlfEofMatch
+    }
+  }
+
+  return null
+}
+
+function unwindStep(content: string, step: AgentFileEditStep): string | null {
+  if (step.replaceAll) return null
+  let next = content
+  for (let i = step.hunks.length - 1; i >= 0; i--) {
+    const reversed = reverseHunk(next, step.hunks[i], step.changeKind, step.hunks.length === 1)
+    if (reversed === null) return null
+    next = reversed
+  }
+  return next
+}
+
+function resolveScopeStepBounds(
+  steps: readonly AgentFileEditStep[],
+  scopeId: string
+): { startIdx: number; endIdx: number } | null {
+  if (steps.length === 0) return null
+  if (scopeId === SESSION_ALL_SCOPE_ID) {
+    return { startIdx: 0, endIdx: steps.length - 1 }
+  }
+  if (scopeId.startsWith(TURN_SCOPE_PREFIX)) {
+    const turnId = scopeId.slice(TURN_SCOPE_PREFIX.length)
+    let startIdx = -1
+    let endIdx = -1
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i].turnId !== turnId) continue
+      if (startIdx === -1) startIdx = i
+      endIdx = i
+    }
+    return startIdx === -1 ? null : { startIdx, endIdx }
+  }
+  if (scopeId.startsWith(TOOL_CALL_SCOPE_PREFIX)) {
+    const toolCallId = scopeId.slice(TOOL_CALL_SCOPE_PREFIX.length)
+    const idx = steps.findIndex((step) => step.toolCallId === toolCallId)
+    return idx === -1 ? null : { startIdx: idx, endIdx: idx }
+  }
+  return null
+}
+
+/**
+ * Reconstructs before/after full file contents for a scoped diff by walking recorded tool-call edits
+ * backwards from the current workspace file. Returns `null` when any edit is ambiguous or diverges.
+ */
+export function reconstructScopedFileContents(
+  model: AgentSessionTurnDiffModel,
+  scopeId: string,
+  filePath: string,
+  currentDiskContent: string
+): DiffFileFullContents | null {
+  const steps = model.fileTimeline.get(filePath)
+  if (!steps?.length) return null
+  const bounds = resolveScopeStepBounds(steps, scopeId)
+  if (!bounds) return null
+
+  let newContents = currentDiskContent
+  for (let i = steps.length - 1; i > bounds.endIdx; i--) {
+    const unwound = unwindStep(newContents, steps[i])
+    if (unwound === null) return null
+    newContents = unwound
+  }
+
+  let oldContents = newContents
+  for (let i = bounds.endIdx; i >= bounds.startIdx; i--) {
+    const unwound = unwindStep(oldContents, steps[i])
+    if (unwound === null) return null
+    oldContents = unwound
+  }
+
+  return oldContents === newContents ? null : { oldContents, newContents }
 }
 
 function formatDiffBadge(additions: number, deletions: number): string {
@@ -398,11 +664,23 @@ function formatDiffBadge(additions: number, deletions: number): string {
 
 export function createBuiltInSessionDiffSource(
   model: AgentSessionTurnDiffModel,
-  labels: BuiltInSessionDiffLabels
+  labels: BuiltInSessionDiffLabels,
+  options?: BuiltInSessionDiffSourceOptions
 ): AgentDiffSourceContribution {
+  const readWorkspaceFile = options?.readWorkspaceFile
   return {
     id: 'host.session-turns',
     order: 100,
+    ...(readWorkspaceFile
+      ? {
+          loadFileContents: async (_ctx: AgentDiffSourceContext, scopeId: string, file: DiffFileSummary) => {
+            if (file.binary || file.kind === 'deleted') return null
+            const diskContent = await readWorkspaceFile(file.path)
+            if (diskContent === null || diskContent.includes('\0')) return null
+            return reconstructScopedFileContents(model, scopeId, file.path, diskContent)
+          }
+        }
+      : undefined),
     listScopes: () => {
       if (model.sessionFiles.length === 0) return []
       const scopes: DiffScopeDescriptor[] = [
@@ -437,18 +715,7 @@ export function createBuiltInSessionDiffSource(
       if (scopeId.startsWith(TOOL_CALL_SCOPE_PREFIX)) {
         const toolCallId = scopeId.slice(TOOL_CALL_SCOPE_PREFIX.length)
         const entry = model.toolDiffById.get(toolCallId)
-        if (!entry) return []
-        return [
-          {
-            path: entry.displayPath,
-            previousPath: null,
-            kind: entry.kind,
-            additions: entry.additions,
-            deletions: entry.deletions,
-            binary: false,
-            fingerprint: `${entry.toolCallId}:${entry.displayPath}`
-          }
-        ]
+        return entry ? [...entry.files] : []
       }
       return []
     },
@@ -462,9 +729,7 @@ export function createBuiltInSessionDiffSource(
       } else if (scopeId.startsWith(TOOL_CALL_SCOPE_PREFIX)) {
         const toolCallId = scopeId.slice(TOOL_CALL_SCOPE_PREFIX.length)
         const entry = model.toolDiffById.get(toolCallId)
-        if (entry && entry.displayPath === file.path) {
-          hunks = entry.hunks
-        }
+        hunks = entry?.fileHunks.get(file.path) ?? []
       }
       return {
         format: 'hunks',

@@ -274,7 +274,9 @@ vi.mock('@renderer/components/diff/StyledDiffView', () => ({
         ? source.hunks.map((h) => `${h.oldString ?? ''}->${h.newString ?? ''}`).join('|')
         : source.kind === 'patch'
           ? source.patch
-          : source.fileDiff.name
+          : source.kind === 'contents'
+            ? `${source.oldContents}=>${source.newContents}`
+            : source.fileDiff.name
     return (
       <div data-testid="mock-styled-diff-view" data-file-path={filePath}>
         <span>{body}</span>
