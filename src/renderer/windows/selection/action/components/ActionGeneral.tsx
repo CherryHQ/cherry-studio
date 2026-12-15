@@ -59,7 +59,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
   // Temporary in-memory topic — never touches SQLite, released on unmount.
   const { topicId: temporaryTopicId, ready } = useTemporaryTopic({
     enabled: !waitingForConfiguredAssistant,
-    assistantId: chosenAssistantId
+    agentId: chosenAssistantId
   })
 
   const promptContent = useMemo(() => {
@@ -140,7 +140,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
     setCompletionError(null)
     setRequestStartedAt(new Date().toISOString())
     setIsPreparing(true)
-    // topicId is captured by the command hook; Main resolves assistant/model from topic.assistantId.
+    // topicId is captured by the command hook; Main resolves agent/model from topic.agentId.
     void sendMessage({ text: promptContent }, { body: { oneShot: true } })
   }, [chosenAssistantId, promptContent, ready, sendMessage, temporaryTopicId, waitingForConfiguredAssistant])
 

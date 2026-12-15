@@ -19,8 +19,8 @@ import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { defangSystemReminderTags, sanitizeUntrustedText } from '@main/ai/untrustedContent'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import type { TemporaryMessage } from '@shared/ai/temporaryChat'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import type { Message } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 
@@ -51,7 +51,7 @@ const ERROR_FIELDS = [
   'cause'
 ] as const
 
-export type IncidentMessage = Message | AgentSessionMessageEntity
+export type IncidentMessage = TemporaryMessage | AgentSessionMessageEntity
 
 export function truncateText(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}… [${text.length - limit} more chars]` : text

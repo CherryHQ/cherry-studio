@@ -2,8 +2,9 @@ import { posix, win32 } from 'node:path'
 
 import { isToolUIPart } from 'ai'
 
+import type { TemporaryMessage } from '@shared/ai/temporaryChat'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import type { CherryMessagePart, Message } from '@shared/data/types/message'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import type { ReadConversationResult } from './readConversation'
 
@@ -56,7 +57,7 @@ export function conversationPartEvidence(part: CherryMessagePart): Record<string
   }
 }
 
-function messageEvidence(message: Message | AgentSessionMessageEntity) {
+function messageEvidence(message: TemporaryMessage | AgentSessionMessageEntity) {
   return {
     id: message.id,
     role: message.role,

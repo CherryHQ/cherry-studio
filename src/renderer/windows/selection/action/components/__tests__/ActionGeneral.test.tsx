@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   isChosenLoading: false as boolean,
   sendMessage: vi.fn(),
   stopChat: vi.fn(),
-  temporaryTopicOptions: [] as Array<{ enabled?: boolean; assistantId?: string }>,
+  temporaryTopicOptions: [] as Array<{ enabled?: boolean; agentId?: string }>,
   useChatIds: [] as string[],
   onError: undefined as ((error: Error) => void) | undefined,
   liveAssistants: [] as CherryUIMessage[],
@@ -77,7 +77,7 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
 }))
 
 vi.mock('@renderer/hooks/useTemporaryTopic', () => ({
-  useTemporaryTopic: (options: { enabled?: boolean; assistantId?: string }) => {
+  useTemporaryTopic: (options: { enabled?: boolean; agentId?: string }) => {
     state.temporaryTopicOptions.push(options)
     return options.enabled === false ? { topicId: null, ready: false } : { topicId: 'temp-topic', ready: true }
   }
@@ -194,7 +194,7 @@ describe('ActionGeneral', () => {
     render(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: undefined })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: undefined })
   })
 
   it('interpolates selected text literally into every custom prompt placeholder', async () => {
@@ -216,7 +216,7 @@ describe('ActionGeneral', () => {
     const action = createCustomAction({ runner: 'assistant', assistantId: 'assistant-1' })
     const { rerender } = render(<ActionGeneral sourceEntityId="test-session" action={action} />)
 
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: false, assistantId: undefined })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: false, agentId: undefined })
     expect(state.sendMessage).not.toHaveBeenCalled()
 
     state.isChosenLoading = false
@@ -224,7 +224,7 @@ describe('ActionGeneral', () => {
     rerender(<ActionGeneral sourceEntityId="test-session" action={{ ...action }} />)
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: 'assistant-1' })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: 'assistant-1' })
   })
 
   it('ignores the remembered assistant of an action that runs on the default model', async () => {
@@ -237,7 +237,7 @@ describe('ActionGeneral', () => {
     )
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: undefined })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: undefined })
   })
 
   it('falls back to quickAssistant when built-in has no explicit assistant', async () => {
@@ -247,7 +247,7 @@ describe('ActionGeneral', () => {
     render(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: 'fallback-1' })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: 'fallback-1' })
   })
 
   it('waits for fallback assistant when quickAssistant is configured but not yet loaded', async () => {
@@ -257,7 +257,7 @@ describe('ActionGeneral', () => {
 
     const { rerender } = render(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
 
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: false, assistantId: undefined })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: false, agentId: undefined })
     expect(state.sendMessage).not.toHaveBeenCalled()
 
     state.isFallbackLoading = false
@@ -265,7 +265,7 @@ describe('ActionGeneral', () => {
     rerender(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: 'fallback-1' })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: 'fallback-1' })
   })
 
   it('does not fall back for custom actions configured with default model', async () => {
@@ -280,7 +280,7 @@ describe('ActionGeneral', () => {
     )
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: undefined })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: undefined })
   })
 
   it('degrades to no-assistant when fallback assistant is stale (not found)', async () => {
@@ -291,7 +291,7 @@ describe('ActionGeneral', () => {
     render(<ActionGeneral sourceEntityId="test-session" action={createBuiltinAction()} />)
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: undefined })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: undefined })
   })
 
   it('localizes a known error', () => {

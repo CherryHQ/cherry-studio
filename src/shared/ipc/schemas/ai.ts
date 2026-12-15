@@ -27,6 +27,7 @@ import {
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
 import type { MultiModelForkRunEvent, MultiModelForkRunSnapshot } from '@shared/ai/multiModelFork'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
+import { CreateTemporaryTopicSchema, TemporaryTopicSchema } from '@shared/ai/temporaryChat'
 import type {
   AiStreamOpenResponse,
   AiToolApprovalRespondRequest,
@@ -61,7 +62,6 @@ import {
   AgentWorkspaceNameSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schemas/jobs'
-import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import { type CherryMessagePart, ContentMessageRoleSchema, ModelSnapshotSchema } from '@shared/data/types/message'
 import {
@@ -70,7 +70,6 @@ import {
   ServiceTierSelectionSchema,
   UniqueModelIdSchema
 } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileTypeSchema, FileVersionSchema } from '@shared/types/file'
 import {
@@ -1038,7 +1037,7 @@ export const aiRequestSchemas = {
     input: agentTaskRefSchema,
     output: z.void()
   }),
-  'ai.temporary_topic.create': defineRoute({ input: CreateTopicSchema, output: TopicSchema }),
+  'ai.temporary_topic.create': defineRoute({ input: CreateTemporaryTopicSchema, output: TemporaryTopicSchema }),
   'ai.temporary_topic.delete': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() })
 }
 

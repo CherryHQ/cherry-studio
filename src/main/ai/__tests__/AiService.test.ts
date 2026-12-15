@@ -4503,3 +4503,79 @@ describe('AiService.listModels', () => {
     await expect(p2).rejects.toThrow('aborted')
   })
 })
+
+describe('AiService.streamText — ephemeral-pi-durable strict routing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockProviderGetByProviderId.mockReturnValue({
+      id: 'test-provider',
+      name: 'Test Provider',
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      settings: {},
+      isEnabled: true
+    })
+    mockModelGetByKey.mockReturnValue({
+      id: 'test-provider::test-model',
+      providerId: 'test-provider',
+      apiModelId: 'test-model',
+      name: 'Test Model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+  })
+
+  it('rejects non-gateway-routable models and unconvertible messages without falling back to streamSdkText', async () => {
+    const service = createService()
+    const streamSdkSpy = vi.spyOn(service as any, 'streamSdkText')
+    const ac = new AbortController()
+
+    mockProviderGetByProviderId.mockReturnValueOnce({
+      id: 'external-cli',
+      name: 'External CLI',
+      apiKeys: [],
+      authMethods: ['external-cli'],
+      settings: {},
+      isEnabled: true
+    })
+    mockModelGetByKey.mockReturnValueOnce({
+      id: 'external-cli::model',
+      providerId: 'external-cli',
+      apiModelId: 'model',
+      name: 'CLI Model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+
+    await expect(
+      service.streamText({
+        conversation: { id: 'temp-1', topicId: 'temp-1' },
+        trigger: 'submit-message',
+        uniqueModelId: 'external-cli::model',
+        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+        runtime: { kind: 'ephemeral-pi-durable' },
+        requestOptions: { signal: ac.signal }
+      })
+    ).rejects.toThrow(/not supported by ephemeral Pi Durable runtime/i)
+
+    await expect(
+      service.streamText({
+        conversation: { id: 'temp-2', topicId: 'temp-2' },
+        trigger: 'submit-message',
+        uniqueModelId: 'test-provider::test-model',
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'file', mediaType: 'application/pdf', url: 'file:///a.pdf' }] }
+        ],
+        runtime: { kind: 'ephemeral-pi-durable' },
+        requestOptions: { signal: ac.signal }
+      })
+    ).rejects.toThrow(/could not be converted for ephemeral Pi Durable runtime/i)
+
+    expect(streamSdkSpy).not.toHaveBeenCalled()
+  })
+})

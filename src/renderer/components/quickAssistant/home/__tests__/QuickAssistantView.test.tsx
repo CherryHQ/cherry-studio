@@ -44,7 +44,7 @@ const state = vi.hoisted(() => ({
   listSend: undefined as ((text: string) => Promise<boolean>) | undefined,
   stopChat: vi.fn(),
   resetTemporaryTopic: vi.fn(),
-  temporaryTopicOptions: [] as Array<{ enabled?: boolean; assistantId?: string }>,
+  temporaryTopicOptions: [] as Array<{ enabled?: boolean; agentId?: string }>,
   temporaryTopicId: 'temp-topic',
   bindVoiceTarget: vi.fn(),
   unbindVoiceTarget: vi.fn(),
@@ -112,7 +112,7 @@ vi.mock('@renderer/hooks/useModel', () => ({
 }))
 
 vi.mock('@renderer/hooks/useTemporaryTopic', () => ({
-  useTemporaryTopic: (options: { enabled?: boolean; assistantId?: string }) => {
+  useTemporaryTopic: (options: { enabled?: boolean; agentId?: string }) => {
     state.temporaryTopicOptions.push(options)
     return {
       topicId: state.temporaryTopicId,
@@ -697,7 +697,7 @@ describe('QuickAssistantView', () => {
 
     const input = screen.getByTestId('quick-input')
     expect(input).toHaveAttribute('placeholder', 'Ask Research Agent')
-    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: 'agent-1' })
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, agentId: 'agent-1' })
 
     fireEvent.change(input, { target: { value: 'hello agent' } })
     fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
