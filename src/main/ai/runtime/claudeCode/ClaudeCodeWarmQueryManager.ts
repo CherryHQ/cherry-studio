@@ -293,6 +293,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       options: { ...warmOptions, spawnClaudeCodeProcess: createSpawnClaudeCodeProcess(processDiagnostics) },
       initializeTimeoutMs: request.initializeTimeoutMs
     }).catch(async (error) => {
+      await processDiagnostics.exited
       if (usageId) await this.releaseUsage(usageId)
       if (this.entries.get(request.key)?.promise === promise) {
         this.entries.delete(request.key)
@@ -395,6 +396,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     const closing = entry.promise
       .then(async (warmQuery) => {
         await warmQuery?.[Symbol.asyncDispose]()
+        await entry.processDiagnostics.exited
         if (warmQuery && entry.usageId) await this.releaseUsage(entry.usageId)
         const failed = this.failedClosures.get(key)
         failed?.delete(entry)
