@@ -272,6 +272,41 @@ describe('GenUiRenderer', () => {
       expect(sourceOf('File')).toBe('file:///workspace/out/b.png')
     })
 
+    it('shows alt text in failed thumbnails and keeps other thumbnails loaded', () => {
+      const thumbnail = (id: string, src: string, alt: string) => ({
+        id,
+        type: 'Image',
+        props: { src, alt, size: 'thumbnail', aspect: 'square' }
+      })
+      const expectImage = (alt: string, src: string) => {
+        const img = screen.getByRole('img', { name: alt })
+        expect(img.tagName).toBe('IMG')
+        expect(img.getAttribute('src')).toBe(src)
+        expect(img.getAttribute('alt')).toBe(alt)
+        return img
+      }
+      renderUi({
+        elements: [
+          thumbnail('garden', 'https://example.com/garden.png', 'Garden path'),
+          thumbnail('cafe', 'https://example.com/cafe.png', 'Cafe'),
+          thumbnail('lake', 'ftp://example.com/lake.png', 'Lake')
+        ]
+      })
+
+      const garden = expectImage('Garden path', 'https://example.com/garden.png')
+      expectImage('Cafe', 'https://example.com/cafe.png')
+      fireEvent.error(garden)
+
+      for (const alt of ['Garden path', 'Lake']) {
+        const placeholder = screen.getByRole('img', { name: alt })
+        expect(placeholder.tagName).not.toBe('IMG')
+        expect(placeholder.textContent).toBe(alt)
+        expect(placeholder.getAttribute('aria-label')).toBe(alt)
+        expect(placeholder.getAttribute('title')).toBe(alt)
+      }
+      expectImage('Cafe', 'https://example.com/cafe.png')
+    })
+
     // Catches a stored source reaching an img the write checks would have refused, such as a UNC path.
     it('shows the alt text for a source it may not or cannot load', () => {
       const resolveImagePath = vi.fn((path: string) => path)

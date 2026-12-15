@@ -46,18 +46,22 @@ export function GenUiImage({ src, alt, aspect, size, pending }: GenUiProps<'Imag
   const source = genUiImageSource(src)
   const url = source?.kind === 'file' ? resolveImagePath?.(source.path) : source?.url
   if (!url || url === failedUrl) {
+    const isThumbnail = size === 'thumbnail'
     return (
       <span
         role="img"
         aria-label={alt}
-        title={size === 'thumbnail' ? alt : undefined}
+        title={isThumbnail ? alt : undefined}
         className={cn(
-          'flex flex-col items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-background-subtle p-2 text-xs text-muted-foreground',
+          'flex flex-col items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-background-subtle text-xs text-muted-foreground',
+          isThumbnail ? 'overflow-hidden p-1' : 'p-2',
           STAND_IN[size][aspect],
           'max-h-64'
         )}>
         <ImageOff className="size-4 shrink-0" aria-hidden />
-        {size === 'full' && <span className="line-clamp-3 max-w-full text-center wrap-anywhere">{alt}</span>}
+        <span className={cn('max-w-full text-center wrap-anywhere', isThumbnail ? 'line-clamp-2' : 'line-clamp-3')}>
+          {alt}
+        </span>
       </span>
     )
   }
