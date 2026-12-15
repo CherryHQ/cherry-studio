@@ -132,6 +132,8 @@ export class GhosttyRuntime {
           throw new Error(`libghostty-vt capability is unavailable: ${feature}`)
       }
       for (const name of [
+        'ghostty_grid_ref_cell',
+        'ghostty_cell_get',
         'ghostty_search_new',
         'ghostty_search_set',
         'ghostty_search_feed',
