@@ -7,7 +7,7 @@ sources:
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
-  - src/renderer/pages/settings/McpSettings/McpSettings.tsx
+  - src/renderer/pages/extensions/mcp/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/sandboxSettings.ts
   - src/main/ai/toolApproval/sandboxPolicy.ts
@@ -299,11 +299,36 @@ and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandb
 `sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
 requires approval.
 
+## Pi Durable headless tool approval
+
+Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
+`autoApproveHeadlessTools` for their active headless turn. Pi can run native file
+tools within their allowed roots without a card. The same applies to mounted
+external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
+require manual approval (`prompt`). Unattended turns block these calls both
+directly and through `codemode`, except in Full Access (`bypassPermissions`).
+An external `filesystem` server can write or delete within its own `baseDir` as
+checked by `validatePath`. Pi's native roots do not constrain that server. Use
+`disabledTools` to prevent the Agent from calling a tool.
+
+The grant stays in memory and expires with the turn. Interactive turns, channels
+with inherited or overridden permissions, autonomous runs, Pi Durable runtime-recovered
+runs, and stale contexts receive no such grant. A scheduled job retried as a new
+turn after restart receives a fresh grant. Shell commands, built-in privileged tools and
+cross-session delegation retain their own checks. Plan restrictions, disabled tools,
+protected SQLite files and native path checks still apply. Claude Code keeps its
+existing SDK and workspace rules.
+
+Pi Durable checks the calling root's own turn for `cron` mutations. External
+channels and other headless turns without the grant can use `cron list`
+but cannot create, update, or remove scheduled tasks through `cron`. This applies
+even when the channel uses Full Access.
+
 ## Persistent decisions
 
 MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
 Users toggle them in MCP Settings
-(`src/renderer/pages/settings/McpSettings/McpSettings.tsx`), which persists the server's
+(`src/renderer/pages/extensions/mcp/McpSettings.tsx`), which persists the server's
 `disabledAutoApproveTools` list, while chat message leaves read that setting through
 `useMessageLeafCapabilities`
 (`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
@@ -471,5 +496,5 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 - IpcApi route: `src/main/ipc/handlers/ai.ts` (`ai.tool.respond_approval`)
 - Main decision owner: `src/main/ai/AiService.ts` (`respondToolApproval`)
 - Renderer bridge: `src/renderer/pages/home/hooks/useToolApprovalBridge.ts`
-- Persistent decisions: `src/renderer/pages/settings/McpSettings/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
+- Persistent decisions: `src/renderer/pages/extensions/mcp/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
 - Status broadcast: [Stream Manager](./stream-manager.md)

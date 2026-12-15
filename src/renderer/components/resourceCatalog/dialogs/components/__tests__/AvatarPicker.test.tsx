@@ -114,6 +114,13 @@ describe('AvatarPicker', () => {
 
     const popover = document.querySelector('[data-slot="popover-content"]')
     expect(popover?.className).toContain('w-80')
+    expect(popover?.className).toContain('max-h-(--radix-popover-content-available-height)')
+    expect(popover?.className).toContain('overflow-y-auto')
+
+    const selectedSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cherry' })
+    expect(selectedSwatch.className).toContain('ring-2')
+    const unselectedSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.ink' })
+    expect(unselectedSwatch.className).toContain('border-foreground/40')
 
     // Click Cobalt swatch at the bottom -> calls onPresetSelect with keepOpen=true and color='cobalt'
     await user.click(screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' }))

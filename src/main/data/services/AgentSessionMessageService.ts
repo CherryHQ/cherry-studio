@@ -55,11 +55,15 @@ import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
-import { normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
+import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
-import { synthesizeLegacyHistoryTaskPlans } from '@main/utils/taskPlanProjection'
+import {
+  hasTaskPlanToolPart,
+  type LegacyTaskPlanHistoryItem,
+  synthesizeLegacyHistoryTaskPlans
+} from '@main/utils/taskPlanProjection'
 import {
   extractFtsTokens,
   extractMatchTerms,
@@ -131,6 +135,7 @@ import {
   ensureAgentSessionRootTx,
   getAgentSessionHead,
   hydrateAgentSessionMessageDataTx,
+  hydrateAgentSessionMessagePartRefsTx,
   hydrateAgentSessionMessageRowsTx,
   orderAgentSessionPath,
   readAgentSessionAncestry,
@@ -168,6 +173,15 @@ const SQLITE_INARRAY_CHUNK = 500
 const RANKED_SESSION_SEARCH_SCAN_MULTIPLIER = 20
 // SQLite's default expression-depth ceiling is 1,000. Keep pure-LIKE fallback comfortably below it.
 const RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS = 128
+const LEGACY_INCREMENTAL_TASK_TOOL_NAMES = ['TaskCreate', 'TaskUpdate', 'TaskList'] as const
+const LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES = LEGACY_INCREMENTAL_TASK_TOOL_NAMES.flatMap((name) => [
+  name,
+  `ACP: ${name}`
+])
+const LEGACY_INCREMENTAL_TASK_STATIC_TYPES = LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES.map((name) => `tool-${name}`)
+
+const isIncrementalTaskPlanPart = (part: CherryMessagePart): boolean => hasTaskPlanToolPart([part]).hasIncrementalLedger
+
 const MESSAGE_CURSOR_CONFIG = {
   fieldMessage: 'must be a valid message cursor',
   errorMessage: 'Invalid message cursor'
@@ -2405,18 +2419,77 @@ export class AgentSessionMessageService {
         .all()
     }
     const storedRows = attachAgentSessionMessagePartsTx(database, selectedRows, options.deferToolOutputs)
-    const items = this.toHistoryMessages(database, sessionId, storedRows, options.deferToolOutputs)
     const tail = selectedRows.at(-1)
+    const readPrior =
+      head && hasNext && tail
+        ? () => this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail))
+        : undefined
+    const items = this.toHistoryMessages(database, sessionId, storedRows, options.deferToolOutputs, readPrior)
     const nextCursor = hasNext && tail ? ordering.encode(tail) : undefined
 
     return { items, nextCursor }
+  }
+
+  private readPriorTaskPlanHistory(
+    database: DbOrTx,
+    sessionId: string,
+    pathHead: string,
+    olderThan: SQL
+  ): LegacyTaskPlanHistoryItem[] {
+    const parts = sessionMessagePartsTable
+    const rows = database
+      .select({
+        messageId: sessionMessagesTable.id,
+        partId: parts.id,
+        payload: parts.payload
+      })
+      .from(sessionMessagesTable)
+      .innerJoin(parts, eq(parts.messageId, sessionMessagesTable.id))
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'assistant'),
+          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, pathHead)),
+          olderThan,
+          or(eq(parts.type, 'dynamic-tool'), sql`${parts.type} LIKE 'tool-%'`),
+          or(
+            and(
+              sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.kind') = 'task_control'`,
+              sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.action') IN ('create', 'update', 'list')`
+            ),
+            inArray(sql`json_extract(${parts.payload}, '$.toolName')`, LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES),
+            inArray(parts.type, LEGACY_INCREMENTAL_TASK_STATIC_TYPES)
+          )
+        )
+      )
+      .orderBy(...sessionMessageOrdering(database, sessionId, 'asc').orderBy, asc(parts.seq))
+      .all()
+    if (!rows.length) return []
+
+    const groupedRows: { id: string; data: { parts: CherryMessagePart[] }; partIds: string[] }[] = []
+    for (const row of rows) {
+      let message = groupedRows.at(-1)
+      if (message?.id !== row.messageId) {
+        message = { id: row.messageId, data: { parts: [] }, partIds: [] }
+        groupedRows.push(message)
+      }
+      message.data.parts.push(row.payload)
+      message.partIds.push(row.partId)
+    }
+    return groupedRows.map((row) => ({
+      id: row.id,
+      role: 'assistant',
+      parts: normalizeStoredMessageParts(row.data.parts),
+      partIds: row.partIds
+    }))
   }
 
   private toHistoryMessages(
     database: DbOrTx,
     sessionId: string,
     storedRows: SessionMessage[],
-    deferToolOutputs?: boolean
+    deferToolOutputs?: boolean,
+    readPrior?: () => readonly LegacyTaskPlanHistoryItem[]
   ): AgentSessionMessageEntity[] {
     const parents = storedRows.flatMap((row) => (row.parentId ? [row.parentId] : []))
     const siblings = parents.length
@@ -2458,7 +2531,6 @@ export class AgentSessionMessageService {
         historyItem: {
           id: entity.id,
           role: entity.role,
-          createdAt: row.createdAt,
           parts,
           partIds,
           partPositions
@@ -2467,7 +2539,10 @@ export class AgentSessionMessageService {
     })
 
     const planItems = prepared.map(({ historyItem }) => historyItem)
-    synthesizeLegacyHistoryTaskPlans(planItems)
+    // Replay oldest-first without changing the newest-first page returned to the caller.
+    synthesizeLegacyHistoryTaskPlans(planItems.toReversed(), readPrior, (messageId, parts, partIds) =>
+      hydrateAgentSessionMessagePartRefsTx(database, messageId, parts, partIds, isIncrementalTaskPlanPart)
+    )
 
     return prepared.map(({ row, entity }, index) => {
       const item = planItems[index]
@@ -2544,12 +2619,25 @@ export class AgentSessionMessageService {
     this.assertActiveSession(database, sessionId)
     const row = this.findExistingMessageRow(database, sessionId, messageId, options.deferToolOutputs)
     if (!row || row.role === 'root') throw DataApiErrorFactory.notFound('Message', messageId)
-    if (options.deferToolOutputs) return this.toHistoryMessages(database, sessionId, [row], true)[0]
+    if (options.deferToolOutputs) {
+      // Imported detail reads project just the requested message, even when the list replays its history.
+      const readPrior =
+        row.role === 'assistant' && !row.provenance
+          ? () =>
+              this.readPriorTaskPlanHistory(
+                database,
+                sessionId,
+                row.id,
+                sessionMessageOrdering(database, sessionId, 'desc').whereRow(row)
+              )
+          : undefined
+      return this.toHistoryMessages(database, sessionId, [row], true, readPrior)[0]
+    }
     return this.rowToEntity(hydrateAgentSessionMessageRowsTx(database, [row])[0])
   }
 
-  /** Reads the stored parts and their IDs without bringing sidecar output into the live projection. */
-  getStoredMessageParts(sessionId: string, messageId: string) {
+  /** Reads compact stored parts by default. Task-plan replay can resolve archived incremental task results. */
+  getStoredMessageParts(sessionId: string, messageId: string, options?: { hydrateTaskPlanOutputs?: boolean }) {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
     const parts = sessionMessagePartsTable
@@ -2568,11 +2656,22 @@ export class AgentSessionMessageService {
       .all()
     if (!rows.length) throw DataApiErrorFactory.notFound('Message', messageId)
     const topicId = buildAgentSessionTopicId(sessionId)
-    return rows.flatMap(({ partId, pos, payload }) => {
+    const entries = rows.flatMap(({ partId, pos, payload }) => {
       if (partId === null || payload === null) return []
       const part = this.bindStoredPart(payload, topicId, messageId, partId)
       return [{ partId, ...(pos === null ? {} : { pos }), payload: part }]
     })
+    if (!options?.hydrateTaskPlanOutputs || !entries.length) return entries
+    const payloads = entries.map((entry) => entry.payload)
+    const hydrated = hydrateAgentSessionMessagePartRefsTx(
+      database,
+      messageId,
+      payloads,
+      entries.map((entry) => entry.partId),
+      isIncrementalTaskPlanPart
+    )
+    if (hydrated === payloads) return entries
+    return entries.map((entry, index) => ({ ...entry, payload: hydrated[index] }))
   }
 
   getStoredMessagePart(sessionId: string, messageId: string, partId: string): CherryMessagePart | undefined {

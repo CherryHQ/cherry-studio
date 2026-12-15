@@ -359,6 +359,52 @@ describe('classifyError', () => {
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
 
   it.each([
+    [`${piRefusal}: downstream rate limit exceeded`, 'bad_request'],
+    [`${piRefusal}: downstream invalid api key`, 'bad_request'],
+    [
+      'Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents (downstream rate limit exceeded)',
+      'bad_request'
+    ],
+    ['rate_limit exceeded', 'rate_limit'],
+    ['Invalid API key', 'auth'],
+    ['downstream rate limit exceeded', 'rate_limit'],
+    ['downstream invalid api key', 'auth'],
+    [`Invalid API key. Previous error: ${piRefusal}`, 'auth'],
+    [`Invalid API key. Previous error: ${piRefusal}: downstream invalid api key`, 'auth'],
+    [piRefusal, 'auth', 'invalid_api_key'],
+    [`${piRefusal}: downstream rate limit exceeded`, 'auth', 'invalid_api_key']
+  ] as const)('classifies HTTP 400 "%s" as %s', (message, category, code?: string) => {
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message, code } })
+      })
+    )
+
+    expect(classifyError(error).category).toBe(category)
+  })
+
+  it('recognizes a Pi relay in a 400-prefixed stream without a stored category', () => {
+    const error = makeError({
+      message: `HTTP 400: ${piRefusal}: downstream rate limit exceeded`,
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(error).category).toBe('bad_request')
+  })
+
+  it('preserves a safety finish reason over an HTTP 400 Pi relay', () => {
+    const error = makeError({
+      statusCode: 400,
+      message: `${piRefusal}: downstream invalid api key`,
+      finishReason: 'safety'
+    })
+    expect(classifyError(error).category).toBe('content')
+  })
+
+  it.each([
     [null, `HTTP 400: ${piRefusal}`],
     [null, `400: ${piRefusal}`],
     ['StreamError', `Error code: 400 - ${piRefusal}`],
@@ -576,7 +622,7 @@ required service tier.`
     ['model', '/settings/provider?id=anthropic'],
     ['rate_limit', '/settings/provider?id=anthropic'],
     ['network', '/settings/general'],
-    ['mcp', '/settings/mcp/servers'],
+    ['mcp', '/app/marketplace/mcp'],
     ['unknown', null]
   ] as const)('uses an explicit Claude Code %s exit category', (category, navTarget) => {
     expect(

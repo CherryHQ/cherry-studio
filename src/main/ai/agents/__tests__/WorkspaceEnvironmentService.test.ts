@@ -31,7 +31,7 @@ import { PluginRegistryService } from '@main/services/plugins/PluginRegistryServ
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { AgentLifecycleService } from '../AgentLifecycleService'
-import { agentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 import {
   WorkspaceEnvironmentErrorCode,
   WorkspaceEnvironmentService,
@@ -48,8 +48,11 @@ describe('WorkspaceEnvironmentService', () => {
   let risks: WorkspaceEnvironmentReleaseRisk[]
   let workspaceId: string
 
+  let agentWorkspaceStorageService: AgentWorkspaceStorageService
   beforeEach(async () => {
     BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     registry = new PluginRegistryService()
     service = new WorkspaceEnvironmentService()
     risks = []

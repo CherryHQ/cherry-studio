@@ -211,6 +211,7 @@ export const agentRequestSchemas = {
 }
 
 export type AgentEventSchemas = {
+  'agent.workspace.cleanup_changed': void
   'agent.workspace.environment.progress': { operationId: string; progress: WorkspaceEnvironmentProgress }
   'agent.workspace.environment.changed': { workspaceId: string }
 }

@@ -62,6 +62,7 @@ import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import { onGeneratedTextAttachment, type GeneratedTextAttachmentResult } from '@renderer/services/EventService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { ThinkingOption } from '@renderer/types/reasoning'
@@ -77,6 +78,7 @@ import {
   resolveSteerShortcut
 } from '@renderer/utils/input'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
@@ -101,9 +103,10 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
-import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
+import { isVisionModel } from '@shared/utils/model'
 
 import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -147,6 +150,7 @@ import {
   writeAgentDraftCache
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
+import { AgentNonVisionImageNotice } from './agent/AgentNonVisionImageNotice'
 import { useAgentPromptSuggestion } from './agent/useAgentPromptSuggestion'
 import { createAttachmentFromPath, useAgentResourceMentionSource } from './agent/useAgentResourceMentionSource'
 import {
@@ -911,6 +915,15 @@ const AgentComposerInner = ({
     enabled: knowledgeBasesDataEnabled
   })
 
+  const showNonVisionImageNotice =
+    agent?.type === 'pi-durable' &&
+    model != null &&
+    !isVisionModel(model) &&
+    files.some((file) => file.type === FILE_TYPE.IMAGE)
+  const handleRemoveImageAttachments = useCallback(() => {
+    setFiles((prev) => prev.filter((file) => file.type !== FILE_TYPE.IMAGE))
+  }, [setFiles])
+
   const fileCapabilities = useComposerFileCapabilities(model)
   const canAddImageFile = agent?.type === 'local' ? true : fileCapabilities.canAddImageFile
   const supportedExts = useMemo(
@@ -989,6 +1002,82 @@ const AgentComposerInner = ({
     skillByFilename,
     text
   ])
+  const generatedTextDraft = useRef({
+    generation: 0,
+    intents: new Map<
+      string,
+      {
+        controller: AbortController
+        generation: number
+        settled: boolean
+        result: Promise<GeneratedTextAttachmentResult>
+      }
+    >()
+  })
+  const cancelGeneratedText = useCallback(() => {
+    generatedTextDraft.current.generation++
+    for (const intent of generatedTextDraft.current.intents.values()) intent.controller.abort()
+  }, [])
+  useEffect(() => {
+    if (!layerActive) {
+      cancelGeneratedText()
+      return
+    }
+    const dispose = onGeneratedTextAttachment((request) => {
+      if (request.topicId !== sessionTopicId) return
+      request.claim(() => {
+        const state = generatedTextDraft.current
+        const previous = state.intents.get(request.intentId)
+        if (previous)
+          return previous.generation === state.generation ? previous.result : Promise.resolve({ kind: 'cancelled' })
+        if (state.intents.size >= 128) {
+          const oldest = [...state.intents].find(([, intent]) => intent.settled)
+          if (!oldest) return Promise.resolve({ kind: 'unavailable' })
+          state.intents.delete(oldest[0])
+        }
+        const generation = state.generation
+        const controller = new AbortController()
+        const result = (async (): Promise<GeneratedTextAttachmentResult> => {
+          try {
+            const aborted = new Promise<never>((_resolve, reject) =>
+              controller.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+                once: true
+              })
+            )
+            const text = await Promise.race([request.capture(controller.signal), aborted])
+            if (controller.signal.aborted || generatedTextDraft.current.generation !== generation)
+              return { kind: 'cancelled' }
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+            const attachment: ComposerAttachment = {
+              fileTokenSourceId: createComposerFileTokenSourceId(),
+              blob,
+              name: request.name,
+              origin_name: request.name,
+              ext: '.txt',
+              size: blob.size,
+              type: 'text',
+              composerFileKind: 'pasted-text'
+            }
+            actionsRef.current.insertToken(agentFileToComposerToken(attachment))
+            setFiles((previous) => [...previous, attachment])
+            return { kind: 'attached', attachmentId: attachment.fileTokenSourceId }
+          } catch {
+            return { kind: controller.signal.aborted ? 'cancelled' : 'failed' }
+          }
+        })()
+        const intent = { controller, generation, result, settled: false }
+        state.intents.set(request.intentId, intent)
+        void result.then(() => {
+          intent.settled = true
+        })
+        return result
+      })
+    })
+    return () => {
+      dispose()
+      cancelGeneratedText()
+    }
+  }, [actionsRef, cancelGeneratedText, layerActive, sessionTopicId, setFiles])
   const filesRef = useLatest(files)
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases)
   const inputHistoryToolsRef = useRef<InputHistoryToolSnapshot | null>(null)
@@ -996,6 +1085,7 @@ const AgentComposerInner = ({
     (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
       const nextDraftTokens = getAgentDraftTokens(historyDraft.tokens)
       releaseFollowupEditRef.current()
+      cancelGeneratedText()
       actionsRef.current.replaceDraft(historyDraft)
       setText(historyDraft.text)
       setDraftTokens(nextDraftTokens)
@@ -1021,7 +1111,7 @@ const AgentComposerInner = ({
       setFiles(savedTools.files)
       setSelectedKnowledgeBases(savedTools.selectedKnowledgeBases)
     },
-    [actionsRef, filesRef, selectedKnowledgeBasesRef, setFiles, setSelectedKnowledgeBases, setText]
+    [actionsRef, cancelGeneratedText, filesRef, selectedKnowledgeBasesRef, setFiles, setSelectedKnowledgeBases, setText]
   )
   const { isInputHistoryActive, navigateHistory, resetHistoryIndex, saveHistory } = useInputHistory({
     applyDraft: applyHistoryDraft
@@ -1092,6 +1182,7 @@ const AgentComposerInner = ({
     actionsRef,
     agentId,
     commandIntentFor,
+    cancelGeneratedText,
     draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     draftTokens,
@@ -1786,6 +1877,7 @@ const AgentComposerInner = ({
   )
 
   const clearCurrentDraft = useCallback(() => {
+    cancelGeneratedText()
     const hadQueuedEditOwnership = queuedEditOwnershipRef.current !== null
     consumeFollowupEditRef.current()
     if (!hadQueuedEditOwnership) {
@@ -1814,6 +1906,7 @@ const AgentComposerInner = ({
     inputHistoryToolsRef.current = null
   }, [
     agentId,
+    cancelGeneratedText,
     draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     knowledgeBaseIdsRef,
@@ -1942,6 +2035,7 @@ const AgentComposerInner = ({
       const nextDraftTokens = getAgentDraftTokens(item.draft.tokens)
       resetHistoryIndex()
       inputHistoryToolsRef.current = null
+      cancelGeneratedText()
       actionsRef.current.replaceDraft(item.draft)
       setDraftTokens(nextDraftTokens)
       draftTokensRef.current = nextDraftTokens
@@ -1955,6 +2049,7 @@ const AgentComposerInner = ({
     },
     [
       actionsRef,
+      cancelGeneratedText,
       handleReasoningEffortChange,
       handleServiceTierChange,
       resetHistoryIndex,
@@ -2011,6 +2106,7 @@ const AgentComposerInner = ({
       }
       const payload = buildQueuedPayload(draft)
       if (!payload) return
+      cancelGeneratedText()
 
       const invocation = parseAgentSlashCommand(payload.text)
       if (invocation && !isAgentSkillName(invocation.name) && !payload.attachments?.length && !launchOptions?.editing) {
@@ -2107,6 +2203,7 @@ const AgentComposerInner = ({
       actionsRef,
       agent,
       buildQueuedPayload,
+      cancelGeneratedText,
       clearCurrentDraft,
       commandIntentFor,
       enqueueFollowup,
@@ -2369,7 +2466,6 @@ const AgentComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          showAiDisclaimer
           voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
           text={text}
           onTextChange={handleTextChange}
@@ -2411,6 +2507,12 @@ const AgentComposerInner = ({
           queueContent={
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
+              {showNonVisionImageNotice ? (
+                <AgentNonVisionImageNotice
+                  canChangeModel={canChangeModel}
+                  onRemoveImages={handleRemoveImageAttachments}
+                />
+              ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />

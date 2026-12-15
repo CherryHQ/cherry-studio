@@ -3,7 +3,8 @@
  * draws the UI from the streamed tool input, so execution only reports structural issues.
  */
 
-import { findGenUiIssues, GEN_UI_TOOL_NAME, genUiImageSource, type GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import { collectGenUiIssues, formatGenUiIssue, GEN_UI_TOOL_NAME, type GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import { GEN_UI_ISSUES_HEADER } from '@shared/ai/genUi'
 
 export { GEN_UI_TOOL_NAME }
 
@@ -33,21 +34,9 @@ export const GEN_UI_RENDERED_NOTE =
  * @param options.localImages Whether the conversation can show image files, which only Agent sessions do.
  */
 export function describeGenUiIssues(input: GenUiInput, options: { localImages: boolean }): string | undefined {
-  const issues = findGenUiIssues(input)
-  if (!options.localImages) {
-    for (const element of input.elements) {
-      if (element.type === 'Image' && genUiImageSource(element.props.src)?.kind === 'file') {
-        issues.push(
-          `Image "${element.id}" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.`
-        )
-      }
-    }
-  }
+  const issues = collectGenUiIssues(input, options)
   if (issues.length === 0) return undefined
-  return [
-    `The UI was not rendered. Fix these issues and call ${GEN_UI_TOOL_NAME} again:`,
-    ...issues.map((issue) => `- ${issue}`)
-  ].join('\n')
+  return [GEN_UI_ISSUES_HEADER, ...issues.map((issue) => `- ${formatGenUiIssue(issue)}`)].join('\n')
 }
 
 /**

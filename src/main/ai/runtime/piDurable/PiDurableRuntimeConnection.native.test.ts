@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -39,6 +39,7 @@ import {
   tempDir,
   toolCallPart
 } from '@test-helpers/piTestSupport'
+import { createTestTerminalService } from '@test-helpers/terminal'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
@@ -72,7 +73,9 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskService } from '@data/services/AgentTaskService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
@@ -93,7 +96,9 @@ import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as commandResolver from '@main/utils/commandResolver'
@@ -118,7 +123,9 @@ import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
+import { NativeContextUnavailableError } from '../types'
 import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import { DurableBackend } from './DurableBackend'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
@@ -127,7 +134,7 @@ import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from './piApprovalFacts'
 import { listPiSkillCommands } from './piCommandCatalog'
 import type * as PiConnectionSources from './piConnectionSignature'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
-import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
+import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 import { buildPiMcpToolName } from './piMcpExtension'
 
@@ -231,6 +238,7 @@ describe('desktop Pi Durable connection', () => {
   let snapshot: PiConnectionSnapshot
   let script: ReturnType<typeof scriptedModel>
   const connections: PiDurableRuntimeConnection[] = []
+  let terminalService: Awaited<ReturnType<typeof createTestTerminalService>>
   let driver: PiDurableRuntimeDriver
 
   beforeEach(async () => {
@@ -246,6 +254,7 @@ describe('desktop Pi Durable connection', () => {
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
+    terminalService = await createTestTerminalService()
     const agentId = uuid()
     const workspaceId = uuid()
     input = { sessionId: uuid(), agentId, modelId: modelId }
@@ -305,6 +314,7 @@ describe('desktop Pi Durable connection', () => {
   afterEach(async () => {
     runtimeDriverRegistry.clearForTest()
     for (const connection of connections.splice(0)) await connection.close()
+    await terminalService._doStop()
     vi.restoreAllMocks()
   })
 
@@ -363,7 +373,23 @@ describe('desktop Pi Durable connection', () => {
 
     const offeredTools = script.calls[0].tools.map(({ name }) => name)
     expect(offeredTools).toContain('tool_search')
-    for (const name of ['read', 'write', 'edit', 'bash', 'powershell', 'codemode']) {
+    for (const name of [
+      'read',
+      'write',
+      'edit',
+      'bash',
+      'powershell',
+      'codemode',
+      'terminal_open',
+      'terminal_send',
+      'terminal_signal',
+      'terminal_read',
+      'terminal_list',
+      'terminal_close',
+      'shell_task_list',
+      'shell_task_read',
+      'shell_task_stop'
+    ]) {
       expect(offeredTools).not.toContain(name)
     }
     expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')
@@ -725,6 +751,22 @@ describe('desktop Pi Durable connection', () => {
     await recovered.connection.close()
   })
 
+  it('releases workspace protection when the durable store cannot be probed', async () => {
+    const stores = join(directory, 'feature.agents.durable.stores')
+    writeFileSync(stores, 'not a directory')
+    const onStartupReleased = vi.fn()
+    try {
+      await expect(driver.connect({ ...input, onStartupReleased })).rejects.toThrow(
+        'Could not access the work session database'
+      )
+      expect(onStartupReleased).toHaveBeenCalledOnce()
+    } finally {
+      unlinkSync(stores)
+    }
+    const retry = await connect()
+    await retry.connection.close()
+  })
+
   it('does not detach or rebuild a healthy durable context when main-DB preparation fails with no such table', async () => {
     const first = await connect()
     await first.connection.send({ message: message('Remember the silver notebook') })
@@ -737,7 +779,9 @@ describe('desktop Pi Durable connection', () => {
     messages.selectBranch(input.sessionId, answer.id)
     input.branchHead = answer.id
     input.headless = false
-    await expect(driver.connect(input)).rejects.toThrow('no such table: providers')
+    const onStartupReleased = vi.fn()
+    await expect(driver.connect({ ...input, onStartupReleased })).rejects.toThrow('no such table: providers')
+    expect(onStartupReleased).toHaveBeenCalledOnce()
     expect(contexts.context(healthyContextId).status).toBe('active')
   })
 
@@ -1471,7 +1515,7 @@ describe('desktop Pi Durable connection', () => {
     runtimeDriverRegistry.register(driver)
     const iterators = vi.spyOn(connection.events, Symbol.asyncIterator)
     service.adoptDurableConnection(input, root, connection)
-    return { user, root, connection, service, iterators }
+    return { user, sibling, root, connection, service, iterators }
   }
 
   it('keeps the active scoped topic, decision and stop target after selecting a recovered root', async () => {
@@ -1818,6 +1862,50 @@ describe('desktop Pi Durable connection', () => {
           })()
         }
       )
+      const storage = application.get('AgentWorkspaceStorageService')
+      const orphan = join(application.getPath('feature.agents.system_workspaces'), '2026-10-14', uuid())
+      mkdirSync(orphan, { recursive: true })
+      writeFileSync(join(orphan, 'data'), 'retained')
+      const sweep = () => storage.reclaimOrphanWorkspace(orphan, { now: Date.now() + 60000, freshnessGateMs: 0 })
+      expect(storage.cleanupStatus()).toMatchObject({ count: 0 })
+      const recoveryStart = connections.length
+      const binding = vi.spyOn(DurableBackend.prototype as unknown as { bind(): void }, 'bind')
+      binding.mockImplementationOnce(function (this: DurableBackend) {
+        vi.spyOn(this.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+        throw new Error('binding interrupted')
+      })
+      await driver.recoverWork()
+      binding.mockRestore()
+      const unresolved = storage.listUnconfirmedUsage()
+      expect(unresolved).toHaveLength(2)
+      expect(connections).toHaveLength(recoveryStart)
+      expect(await sweep()).toContain(orphan)
+      await expect(driver.connect(input)).rejects.toBeInstanceOf(NativeContextUnavailableError)
+      expect(await driver.retryWorkspaceCleanup('unrelated')).toBe(false)
+      expect(await driver.retryWorkspaceCleanup(unresolved[0].id)).toBe(true)
+      expect(storage.listUnconfirmedUsage()).toEqual([])
+      const start = vi
+        .spyOn(PiDurableRuntimeConnection.prototype, 'start')
+        .mockRejectedValueOnce(new Error('observation failed'))
+      const shutdown = DurableBackend.prototype.shutdown
+      const stop = vi
+        .spyOn(DurableBackend.prototype, 'shutdown')
+        .mockImplementationOnce(function (this: DurableBackend) {
+          vi.spyOn(this.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+          return shutdown.call(this)
+        })
+      try {
+        await driver.recoverWork()
+        const pending = storage.listUnconfirmedUsage()
+        expect(pending).toHaveLength(2)
+        expect(connections).toHaveLength(recoveryStart)
+        expect(await driver.retryWorkspaceCleanup(pending[0].id)).toBe(true)
+        expect(stop.mock.contexts[1]).toBe(stop.mock.contexts[0])
+        expect(storage.listUnconfirmedUsage()).toEqual([])
+      } finally {
+        start.mockRestore()
+        stop.mockRestore()
+      }
       await driver.recoverWork()
       await Promise.all([...sinks.values()].map((events) => done(events, 5000)))
       const status = async (id: string, context: string, inputId: string) => {
@@ -1840,6 +1928,18 @@ describe('desktop Pi Durable connection', () => {
       })
       expect(text(sinks.get(primaryId)!)).toContain('reply to primary prompt')
       expect(text(sinks.get(secondaryId)!)).toContain('reply to secondary prompt')
+      const recovered = connections.splice(recoveryStart)
+      expect(recovered).toHaveLength(2)
+      await recovered[0].close()
+      const last = recovered[1]
+      const owner = last['access']!.owner
+      vi.spyOn(owner.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
+      await expect(last.close()).rejects.toThrow('shutdown interrupted')
+      const pending = storage.listUnconfirmedUsage()
+      expect(pending.every((record) => last.ownsRecoveryUsage(record.id))).toBe(true)
+      expect(pending.map((record) => record.sessionId).sort()).toEqual([primaryId, secondaryId].sort())
+      await last.close()
+      expect(storage.listUnconfirmedUsage()).toEqual([])
     } finally {
       transport.createAgentObjectTransports = routes
     }
@@ -1859,6 +1959,40 @@ describe('desktop Pi Durable connection', () => {
     bindNativeInput(input.sessionId, connection.contextId!, user)
     return connection.threadInput![kind]!.submit({ inputId: runtimeId(user.id), message: user })
   }
+  it.skipIf(process.platform === 'win32')(
+    'links retained Code Mode Bash to its native terminal execution',
+    { tags: ['native/macos'] },
+    async () => {
+      const { terminalConversationId } = await import('@main/services/terminal/contracts')
+      setScript([
+        assistantReply(
+          [toolCallPart('script', 'codemode', { code: "await tools.bash({command:'printf nested-terminal'})" })],
+          'toolUse'
+        ),
+        assistantReply('finished')
+      ])
+      const { connection, events, handle } = await connect()
+      await connection.send({ message: message('run nested Bash') })
+      await connection.drainChildWrites()
+      await done(events)
+      const { resources } = terminalService.listForView(terminalConversationId.parse(input.sessionId))
+      expect(resources).toHaveLength(1)
+      const [resource] = resources
+      expect(resource.toolTaskId).toBeTruthy()
+      let nested: unknown
+      await handle.observe((event) => {
+        if (event.type === 'snapshot')
+          nested = event.messages
+            .flatMap((message) => message.parts)
+            .find((part) => part.type === 'dynamic-tool' && part.toolName === 'bash')
+      })
+      expect(nested).toMatchObject({
+        toolCallId: resource.toolCallId,
+        callProviderMetadata: { pi: { nested: true, toolTaskId: resource.toolTaskId } }
+      })
+    }
+  )
+
   async function connect() {
     const connection = await driver.connect(input)
     connections.push(connection)
@@ -2452,7 +2586,7 @@ describe('desktop Pi Durable connection', () => {
     expect(toolApprovalRegistry.size()).toBe(0)
   })
 
-  describe('MCP Auto Approve in auto mode', () => {
+  describe('MCP and native file approval', () => {
     function mountApprovalTools() {
       const allowed = 'allowed_tool'
       const restricted = 'restricted_tool'
@@ -2510,6 +2644,100 @@ describe('desktop Pi Durable connection', () => {
     })
 
     const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
+
+    it('denies a cron update from an adopted secondary root without a grant while the foreground is interactive', async () => {
+      const { user, sibling, root, connection, service } = await recoveredSecondaryRoot()
+      const { sessionId, agentId } = input
+      const scheduler = new SchedulerService()
+      const jobs = new JobManager()
+      const tasks = new AgentJobsService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+      MockApplicationUtils.setService('SchedulerService', scheduler)
+      MockApplicationUtils.setService('JobManager', jobs)
+      MockApplicationUtils.setService('AgentJobsService', tasks)
+      try {
+        await scheduler._doInit()
+        await jobs._doInit()
+        await tasks._doInit()
+        const task = tasks.createTask(agentId, {
+          name: 'report',
+          prompt: 'Original instructions',
+          timeoutMinutes: 10,
+          trigger: { kind: 'interval', ms: 3_600_000 },
+          workspace: { type: 'system' }
+        })
+        const cron = 'mcp__cherry_tools__cron'
+        const search = () => callTool('search', 'tool_search', { query: cron, limit: 1 })
+        const update = (message: string) => callTool('update', cron, { action: 'update', id: task.id, message })
+        const held = gate()
+        script = respondingModel(() => held.wait(search()))
+        const assistant = messages.saveMessage({
+          sessionId,
+          parentId: sibling.id,
+          message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+        })
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: sibling
+        })
+        const signal = run.abortController.signal
+        const source = service.openTurnStream({ sessionId, turnId: run.turnId, signal })
+        const foreground = pipeMessageStream(
+          source,
+          signal,
+          { id: assistant.id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        )
+        try {
+          await held.reached
+          expect(service.getInteractionState(sessionId)).toMatchObject({
+            currentTurn: 'interactive',
+            userResponse: 'stream'
+          })
+          expect(service.getInteractionState(sessionId, root.id)).toMatchObject({
+            currentTurn: 'none',
+            userResponse: 'unavailable'
+          })
+          setScript([search(), update('Secondary instructions'), assistantReply('Secondary done')])
+          const secondary = script
+          await connection.send({ message: user })
+          await expect.poll(() => secondary.calls.length).toBe(3)
+          expect.soft(agentTaskService.getTask(agentId, task.id)?.prompt).toBe(task.prompt)
+          expect.soft(secondary.calls[2].messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolName: cron,
+              isError: true,
+              content: [
+                expect.objectContaining({
+                  text: expect.stringContaining('cannot create, update, or remove scheduled tasks')
+                })
+              ]
+            })
+          )
+        } finally {
+          setScript([update('Foreground instructions'), assistantReply('Foreground done')])
+          held.open()
+          await foreground
+        }
+        expect(script.calls.at(-1)?.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolName: cron, isError: false })
+        )
+        expect(agentTaskService.getTask(agentId, task.id)?.prompt).toBe('Foreground instructions')
+      } finally {
+        await service._doDestroy()
+        await tasks._doStop()
+        await jobs._doStop()
+        await scheduler._doStop()
+        MockApplicationUtils.resetServices()
+        BaseService.resetInstances()
+      }
+    })
 
     it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
       const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
@@ -2576,6 +2804,81 @@ describe('desktop Pi Durable connection', () => {
       expect(events.filter((event) => event.type === 'error')).toEqual([])
       expect(approvalEvents()).toHaveLength(1)
       expect(counts).toEqual({ allowed: 2, restricted: 2 })
+    })
+
+    it.each(['default', 'acceptEdits', 'auto'] as const)(
+      'executes authorized headless MCP and file calls in %s',
+      async (mode) => {
+        const { server, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
+        snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: mode }
+        input.headless = true
+        mocks.interaction.mockReturnValue({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+        const path = `task-${mode}.txt`
+        setScript([
+          search,
+          callTool('allowed', allowedPiName),
+          callTool('restricted', restrictedPiName),
+          callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+          callTool('create', 'write', { path, content: 'initial' }),
+          callTool('update', 'edit', { path, edits: [{ oldText: 'initial', newText: 'edited' }] }),
+          assistantReply('Finished')
+        ])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Use both tools and edit a new file') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+        expect(toolApprovalRegistry.size()).toBe(0)
+        expect.soft(counts).toEqual({ allowed: 1, restricted: 0 })
+        const messages = script.calls.at(-1)!.messages
+        for (const toolCallId of ['allowed', 'create', 'update']) {
+          expect(messages).toContainEqual(expect.objectContaining({ role: 'toolResult', toolCallId, isError: false }))
+        }
+        for (const toolCallId of ['restricted', 'nested']) {
+          expect(messages).toContainEqual(
+            expect.objectContaining({
+              role: 'toolResult',
+              toolCallId,
+              isError: true,
+              content: expect.arrayContaining([
+                expect.objectContaining({ text: expect.stringContaining(MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL) })
+              ])
+            })
+          )
+        }
+        expect(readFileSync(join(directory, path), 'utf8')).toBe('edited')
+        expect(mcpServerService.getById(server.id).disabledAutoApproveTools).toEqual(['restricted_tool'])
+      }
+    )
+
+    it('keeps authorized headless writes inside native roots', async () => {
+      const outside = await realpath(tempDir('outside-pi'))
+      symlinkSync(outside, join(directory, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
+      snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+      input.headless = true
+      mocks.interaction.mockReturnValue({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
+      setScript([
+        callTool('direct', 'write', { path: join(outside, 'direct.txt'), content: 'outside' }),
+        callTool('linked', 'write', { path: 'escape/linked.txt', content: 'outside' }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Try both outside paths') })
+      await done(events, APPROVAL_WAIT.timeout)
+      for (const toolCallId of ['direct', 'linked']) {
+        expect(script.calls.at(-1)!.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolCallId, isError: true })
+        )
+        expect(existsSync(join(outside, `${toolCallId}.txt`))).toBe(false)
+      }
+      expect(events.filter((event) => event.type === 'tool-approval-request')).toEqual([])
     })
 
     it('returns unattended denials for direct and nested MCP calls to the next model request', async () => {

@@ -19,8 +19,6 @@ import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
-import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
-
 const logger = loggerService.withContext('WorkspaceEnvironmentService')
 
 export const WorkspaceEnvironmentErrorCode = {
@@ -185,7 +183,7 @@ export class WorkspaceEnvironmentService {
     try {
       const environment = this.getUnreleased(environmentId)
       if (!input.keepFiles) {
-        pathReservation = agentWorkspaceStorageService.reserveEnvironmentPath(environment.path)
+        pathReservation = application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(environment.path)
       }
       if (this.isInUse(environmentId)) {
         throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment still has active sessions')

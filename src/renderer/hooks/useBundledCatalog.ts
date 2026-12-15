@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR, { unstable_serialize, useSWRConfig } from 'swr'
 
 import { useCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
@@ -14,86 +15,58 @@ interface UseBundledCatalogOptions<TItem> {
   load: BundledCatalogLoader<TItem>
 }
 
+const EMPTY_ITEMS: never[] = []
+
 export function useBundledCatalog<TItem>({ catalog, enabled = true, load }: UseBundledCatalogOptions<TItem>) {
   const { i18n } = useTranslation()
   const language = i18n?.resolvedLanguage ?? i18n?.language ?? 'en-US'
   const [resourcesPath] = useCache('app.path.resources')
-  const [items, setItems] = useState<TItem[]>([])
-  const [isLoading, setIsLoading] = useState(enabled)
-  const [error, setError] = useState<Error | null>(null)
-  const [revision, setRevision] = useState(0)
-  const loadedCatalogRef = useRef<{
-    catalog: string
-    items: TItem[]
-    language: string
-    load: BundledCatalogLoader<TItem>
-    resourcesPath: string
-  } | null>(null)
+  const { cache } = useSWRConfig()
+  const loadRef = useRef(load)
+  loadRef.current = load
 
   useEffect(() => {
-    if (!enabled) {
-      setIsLoading(false)
-      return
-    }
-
-    if (!resourcesPath) {
+    if (enabled && !resourcesPath) {
       logger.warn('Bundled catalog resources path is not ready', { catalog })
-      setItems([])
-      setIsLoading(true)
-      return
     }
+  }, [catalog, enabled, resourcesPath])
 
-    // Activity reconnects effects when a tab becomes visible; reuse matching loaded data
-    // so returning to a tab cannot re-read or reorder its catalog.
-    const loadedCatalog = loadedCatalogRef.current
-    if (
-      loadedCatalog?.catalog === catalog &&
-      loadedCatalog.language === language &&
-      loadedCatalog.load === load &&
-      loadedCatalog.resourcesPath === resourcesPath
-    ) {
-      setError(null)
-      setItems(loadedCatalog.items)
-      setIsLoading(false)
-      return
+  const catalogKey = resourcesPath ? (['bundled-catalog', catalog, resourcesPath, language] as const) : null
+  const {
+    data,
+    error,
+    isLoading: swrIsLoading,
+    mutate
+  } = useSWR<TItem[], Error>(
+    enabled ? catalogKey : null,
+    async ([, nextCatalog, nextResourcesPath, nextLanguage]: readonly [string, string, string, string]) => {
+      try {
+        return await loadRef.current(nextResourcesPath, nextLanguage)
+      } catch (err) {
+        logger.error('Failed to load bundled catalog', { catalog: nextCatalog, error: err })
+        throw err instanceof Error ? err : new Error(String(err))
+      }
+    },
+    {
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false
     }
-
-    let cancelled = false
-    setIsLoading(true)
-    setError(null)
-    setItems([])
-
-    void load(resourcesPath, language)
-      .then((loadedItems) => {
-        if (!cancelled) {
-          loadedCatalogRef.current = { catalog, items: loadedItems, language, load, resourcesPath }
-          setItems(loadedItems)
-        }
-      })
-      .catch((error) => {
-        if (cancelled) return
-        logger.error('Failed to load bundled catalog', { catalog, error })
-        setError(error instanceof Error ? error : new Error(String(error)))
-        setItems([])
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [catalog, enabled, language, load, resourcesPath, revision])
+  )
 
   const retry = useCallback(() => {
-    loadedCatalogRef.current = null
-    setRevision((value) => value + 1)
-  }, [])
+    void mutate()
+  }, [mutate])
+
+  // Preserve already-cached items when a caller temporarily toggles enabled=false (e.g. tab switches).
+  const cachedItems =
+    !enabled && catalogKey ? (cache.get(unstable_serialize(catalogKey))?.data as TItem[] | undefined) : undefined
 
   return {
-    error,
+    error: error ?? null,
     retry,
-    isLoading,
-    items
+    isLoading: (enabled && !resourcesPath) || swrIsLoading,
+    items: enabled ? (data ?? EMPTY_ITEMS) : (cachedItems ?? EMPTY_ITEMS)
   }
 }
