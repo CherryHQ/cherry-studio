@@ -105,6 +105,13 @@ function mergeDefinedFields<T extends Record<string, unknown>>(prev: T | undefin
   return next as T
 }
 
+function withoutCanonicalStatus(canonical: CanonicalToolCall): CanonicalToolCall {
+  if (!('status' in canonical) || canonical.status === undefined) return canonical
+  const next = { ...canonical }
+  delete next.status
+  return next
+}
+
 export class Projection {
   readonly feed: ThreadFeed
   revision = 0
@@ -116,7 +123,7 @@ export class Projection {
   private readonly tools = new Map<string, ToolCallUpdate>()
   private readonly emittedToolInputs = new Map<
     string,
-    { toolName: string; input: unknown; canonicalTool: CanonicalToolCall }
+    { toolName: string; input: unknown; canonicalFingerprint: CanonicalToolCall }
   >()
   private readonly emittedToolOutputs = new Map<
     string,
@@ -364,16 +371,17 @@ export class Projection {
       }
       const previousInput = this.emittedToolInputs.get(update.toolCallId)
       const previousOutput = this.emittedToolOutputs.get(update.toolCallId)
-      const isTerminal = tool.status === 'completed' || tool.status === 'failed'
+      const alreadyTerminal = previousOutput !== undefined
       const inputCanonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState))
+      const canonicalFingerprint = withoutCanonicalStatus(inputCanonicalTool)
       const inputChanged =
         !previousInput ||
         previousInput.toolName !== toolName ||
         !isDeepStrictEqual(previousInput.input, input) ||
-        (!isTerminal && !isDeepStrictEqual(previousInput.canonicalTool, inputCanonicalTool))
+        (!alreadyTerminal && !isDeepStrictEqual(previousInput.canonicalFingerprint, canonicalFingerprint))
       const chunks: Chunk[] = []
       if (inputChanged) {
-        this.emittedToolInputs.set(update.toolCallId, { toolName, input, canonicalTool: inputCanonicalTool })
+        this.emittedToolInputs.set(update.toolCallId, { toolName, input, canonicalFingerprint })
         chunks.push({
           type: 'tool-input-available',
           toolCallId: update.toolCallId,

@@ -999,6 +999,72 @@ describe('projection and observation', () => {
     ])
   })
 
+  it('refreshes callProviderMetadata when diff arrives on terminal completed or failed updates', async () => {
+    const { runtime } = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'term-diff-ok',
+          title: 'Edit ok',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'pending',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'term-diff-ok',
+          status: 'completed',
+          locations: [{ path: '/repo/term-ok.ts' }],
+          content: [{ type: 'diff', path: '/repo/term-ok.ts', oldText: 'a', newText: 'b' }],
+          rawOutput: 'ok'
+        })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'term-diff-err',
+          title: 'Edit err',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'pending',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'term-diff-err',
+          status: 'failed',
+          locations: [{ path: '/repo/term-err.ts' }],
+          content: [{ type: 'diff', path: '/repo/term-err.ts', oldText: 'x', newText: 'y' }],
+          rawOutput: 'failed'
+        })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages[0].parts).toMatchObject([
+      {
+        toolCallId: 'term-diff-ok',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'edit', filePath: '/repo/term-ok.ts', oldString: 'a', newString: 'b' } }
+        }
+      }
+    ])
+    expect(snapshot.messages[1].parts).toMatchObject([
+      {
+        toolCallId: 'term-diff-err',
+        state: 'output-error',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'edit', filePath: '/repo/term-err.ts', oldString: 'x', newString: 'y' } }
+        }
+      }
+    ])
+  })
+
   it('negotiates logout against agentCapabilities.auth.logout', async () => {
     let logoutCalls = 0
     const unadvertised = setup({
