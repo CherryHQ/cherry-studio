@@ -58,6 +58,7 @@ interface Props {
   showModelIdentity?: boolean
   lockedMentionedModels?: Model[]
   messageTail?: React.ReactNode
+  messageFooter?: React.ReactNode
 }
 
 const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
@@ -73,7 +74,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   aiDisclaimer,
   showModelIdentity = false,
   lockedMentionedModels,
-  messageTail
+  messageTail,
+  messageFooter
 }) => {
   const { t } = useTranslation()
   const actions = useMessageListActions()
@@ -255,7 +257,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           {messageBody}
         </div>
       )}
-      {isAssistantMessage ? messageTail : <UserMessageNotice message={message} />}
+      {isAssistantMessage ? (
+        <>
+          {messageFooter}
+          {messageTail}
+        </>
+      ) : (
+        <UserMessageNotice message={message} />
+      )}
     </>
   )
 

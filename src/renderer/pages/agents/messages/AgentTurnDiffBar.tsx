@@ -23,7 +23,7 @@ export const AgentTurnDiffBar = memo(function AgentTurnDiffBar({ summary, onRevi
   return (
     <div
       data-testid={`agent-turn-diff-bar-${summary.turnId}`}
-      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-background-subtle/50 px-3 py-1.5 text-xs">
+      className="mt-2.5 mb-1 flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-background-subtle/50 px-3 py-1.5 text-xs">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground">
           <FileDiff size={14} className="text-muted-foreground" aria-hidden />
