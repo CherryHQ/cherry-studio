@@ -322,6 +322,14 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
+    /** User-facing application home directory (e.g. ~/.cherrystudio) for shared user-visible directories. */
+    readonly home?: string
+  }
+  readonly system: {
+    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
+    /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
+    findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
     emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
