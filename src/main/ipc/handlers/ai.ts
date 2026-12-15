@@ -464,8 +464,22 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     )
     return { deletedIds: result.deletedIds }
   },
-  'ai.agent.session.workspace.set': ({ sessionId, workspace }) =>
-    application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace),
+  'ai.agent.session.workspace.set': async ({ sessionId, workspace }) => {
+    try {
+      return await application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace)
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Workspace'))
+        throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
+      if (isDataApiResourceNotFoundError(error, 'Session'))
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.message)
+      if (
+        isDataApiError(error) &&
+        (error.code === ErrorCode.INVALID_OPERATION || error.code === ErrorCode.RESOURCE_LOCKED)
+      )
+        throw new IpcError(error.code, error.message)
+      throw error
+    }
+  },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
   'ai.agent.session.reassign': ({ sessionId, agentId }) => reassignAgentSession(sessionId, agentId),
   'ai.agent.session.delete_permanently': async ({ sessionIds }) => {

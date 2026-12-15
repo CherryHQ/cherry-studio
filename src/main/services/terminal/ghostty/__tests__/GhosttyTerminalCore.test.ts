@@ -103,12 +103,12 @@ describe('headless Ghostty engine', () => {
     return result
   }
 
-  it('keeps navigation available when collecting native viewport matches exhausts the budget', () => {
+  it.each([12110, 12500])('keeps navigation available across feeds with %i dense matches', (count) => {
     const core = terminal()
     core.resize(80, 24, 8, 16)
-    core.write('a'.repeat(12500))
+    core.write('a'.repeat(count))
     core.openSearch('find', 'a')
-    expect(finishSearch(core)).toMatchObject({ count: 12500, highlightsLimited: true })
+    expect(finishSearch(core)).toMatchObject({ count, highlightsLimited: true })
     expect(core.navigateSearch('find', 'next').selected?.index).toBe(0)
     expect(core.navigateSearch('find', 'next').selected?.index).toBe(1)
   })
@@ -168,6 +168,15 @@ describe('headless Ghostty engine', () => {
       matches: [],
       selected: { range: selected?.range }
     })
+  })
+
+  it('only highlights matches that intersect the viewport after scrolling', () => {
+    const core = terminal()
+    core.write('hit\r\n' + 'row\r\n'.repeat(6) + 'hit')
+    core.openSearch('find', 'hit')
+    expect(finishSearch(core)).toMatchObject({ count: 2, matches: [{ start: { y: 7 } }] })
+    core.scroll(-4)
+    expect(finishSearch(core)).toMatchObject({ count: 2, matches: [{ start: { y: 0 } }] })
   })
 
   it('searches retained history incrementally without changing viewport or interactive selection', () => {

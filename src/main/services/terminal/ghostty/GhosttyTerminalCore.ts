@@ -103,7 +103,6 @@ interface NativeSearch {
   handle: number
   slot: number
   budget: GhosttyAllocationBudget
-  viewportFailed: boolean
 }
 
 export interface GhosttySearchProjection {
@@ -913,7 +912,7 @@ export class GhosttyTerminalCore {
         this.runtime.call('ghostty_search_set', handle, this.runtime.enumValue('GhosttySearchOption', 'NEEDLE'), value),
         budget
       )
-      this.searches.set(id, { handle, slot, budget, viewportFailed: false })
+      this.searches.set(id, { handle, slot, budget })
       accepted = true
     } finally {
       this.runtime.freeBudget(budget, value)
@@ -932,7 +931,6 @@ export class GhosttyTerminalCore {
     try {
       if (feed) {
         this.searchResult(this.runtime.call('ghostty_search_feed', search.handle), search.budget)
-        search.viewportFailed = false
       }
       for (let tick = 0; tick < 4; tick++) {
         this.searchResult(this.runtime.call('ghostty_search_tick', search.handle, this.scratch), search.budget)
@@ -1002,33 +1000,24 @@ export class GhosttyTerminalCore {
         matches: [],
         highlightsLimited: true
       }
+      // VIEWPORT_MATCHES retains native clones across feeds. MATCHES copies directly into caller-owned memory.
+      if (!count) return { ...projection, highlightsLimited: false }
       const bufferLayout = this.runtime.layout('GhosttySelectionBuffer')
-      if (search.viewportFailed || bufferLayout.size > this.runtime.remainingBudget(budget)) return projection
-      const buffer = this.runtime.allocBudget(budget, bufferLayout.size)
+      const bytes = count * selectionSize
+      if (count > 2000 || bufferLayout.size + bytes > this.runtime.remainingBudget(budget)) return projection
+      const viewport = this.scrollbarState()
+      if (!viewport) return projection
+      const buffer = this.runtime.allocBudget(budget, bufferLayout.size + bytes)
       try {
-        const result = get('VIEWPORT_MATCHES', buffer)
-        // The getter clones optional highlights before reporting length. Ghostty discards a failed cache until feed.
-        if (result === -1 && budget.exhausted) {
-          budget.exhausted = false
-          search.viewportFailed = true
-          return projection
-        }
-        if (result !== GHOSTTY_OUT_OF_SPACE) this.searchResult(result, budget)
-        const length = this.runtime.view(buffer, bufferLayout.size).getUint32(bufferLayout.fields.len.offset, true)
-        if (length > 2000 || length * selectionSize > this.runtime.remainingBudget(budget)) return projection
-        if (length) {
-          const storage = this.runtime.allocBudget(budget, length * selectionSize)
-          try {
-            this.runtime.view(buffer, bufferLayout.size).setUint32(bufferLayout.fields.ptr.offset, storage, true)
-            this.runtime.view(buffer, bufferLayout.size).setUint32(bufferLayout.fields.cap.offset, length, true)
-            this.searchResult(get('VIEWPORT_MATCHES', buffer), budget)
-            for (let index = 0; index < length; index++) {
-              const range = this.selectionCoordinates(storage + index * selectionSize)
-              if (range) projection.matches.push(range)
-            }
-          } finally {
-            this.runtime.freeBudget(budget, storage)
-          }
+        const storage = buffer + bufferLayout.size
+        const view = this.runtime.view(buffer, bufferLayout.size)
+        view.setUint32(bufferLayout.fields.ptr.offset, storage, true)
+        view.setUint32(bufferLayout.fields.cap.offset, count, true)
+        this.searchResult(get('MATCHES', buffer), budget)
+        for (let index = 0; index < count; index++) {
+          const range = this.selectionCoordinates(storage + index * selectionSize)
+          if (range && range.end.y >= viewport.offset && range.start.y < viewport.offset + viewport.len)
+            projection.matches.push(range)
         }
         projection.highlightsLimited = false
         return projection
