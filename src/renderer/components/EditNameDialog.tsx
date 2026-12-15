@@ -18,11 +18,12 @@ interface EditNameDialogProps {
   initialName: string
   inputLabel?: string
   onOpenChange: (open: boolean) => void
-  onSubmit: (name: string) => void | Promise<void>
+  onSubmit: (name: string) => boolean | void | Promise<boolean | void>
   open: boolean
   placeholder?: string
   submitLabel?: string
   title: string
+  validateName?: (trimmedName: string) => string | null
 }
 
 const EditNameDialog = ({
@@ -33,7 +34,8 @@ const EditNameDialog = ({
   open,
   placeholder,
   submitLabel,
-  title
+  title,
+  validateName
 }: EditNameDialogProps) => {
   const { t } = useTranslation()
   const inputId = useId()
@@ -54,11 +56,14 @@ const EditNameDialog = ({
     setIsSubmitting(false)
   }, [initialName, open])
 
+  const trimmedName = name.trim()
+  const nameError = trimmedName ? validateName?.(trimmedName) : undefined
+  const fieldError = hasAttemptedSubmit && !trimmedName ? t('common.required_field') : nameError
+
   const submitName = async () => {
-    const trimmedName = name.trim()
     setHasAttemptedSubmit(true)
 
-    if (!trimmedName) return
+    if (!trimmedName || nameError) return
 
     if (trimmedName === initialName.trim()) {
       onOpenChange(false)
@@ -67,8 +72,8 @@ const EditNameDialog = ({
 
     setIsSubmitting(true)
     try {
-      await onSubmit(trimmedName)
-      onOpenChange(false)
+      const result = await onSubmit(trimmedName)
+      if (result !== false) onOpenChange(false)
     } finally {
       setIsSubmitting(false)
     }
@@ -82,8 +87,13 @@ const EditNameDialog = ({
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // IME candidate confirmation still emits keydown; submitting there would save the raw pinyin
     // buffer instead of the composed text. `keyCode === 229` is the legacy fallback.
+    // Stop propagation even while composing so the key never reaches a sortable
+    // keyboard sensor behind the modal. Never submit mid-composition.
     // oxlint-disable-next-line no-deprecated
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation()
+      return
+    }
     if (event.key === ' ' || event.key === 'Spacebar') {
       event.stopPropagation()
       return
@@ -109,7 +119,7 @@ const EditNameDialog = ({
             </Label>
             <Input
               id={inputId}
-              aria-invalid={hasAttemptedSubmit && !name.trim()}
+              aria-invalid={!!fieldError}
               autoFocus
               className="h-8 rounded-lg px-2.5 leading-4 placeholder:text-muted-foreground"
               placeholder={placeholder}
@@ -120,9 +130,7 @@ const EditNameDialog = ({
               }}
               onKeyDown={handleKeyDown}
             />
-            {hasAttemptedSubmit && !name.trim() ? (
-              <FieldError className="leading-4">{t('common.required_field')}</FieldError>
-            ) : null}
+            {fieldError ? <FieldError className="leading-4">{fieldError}</FieldError> : null}
           </div>
           <DialogFooter className="gap-2 border-t border-border-subtle px-4 py-3 sm:justify-end">
             <Button type="button" variant="outline" className="h-8 rounded-lg px-3" onClick={() => onOpenChange(false)}>

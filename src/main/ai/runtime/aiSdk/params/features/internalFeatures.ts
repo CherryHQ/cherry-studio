@@ -14,17 +14,20 @@
 import type { RequestFeature } from '../feature'
 import { anthropicCacheFeature } from './anthropicCache'
 import { anthropicHeadersFeature } from './anthropicHeaders'
-import { anthropicThinkingBindingFeature, anthropicThinkingReplayFeature } from './anthropicThinkingBinding'
+import { anthropicThinkingBindingFeature } from './anthropicThinkingBinding'
 import { bedrockAnthropicCacheFeature } from './bedrockAnthropicCache'
 import { contextBuildFeature } from './contextBuild'
 import { conversationStateReplayFeature } from './conversationStateReplay'
 import { deepseekDsmlParserFeature } from './deepseekDsmlParserPlugin'
 import { deepseekResponsesReasoningReplayFeature } from './deepseekResponsesReasoningReplay'
+import { deepseekResponsesToolOrderFeature } from './deepseekResponsesToolOrder'
 import { devtoolsFeature } from './devtools'
+import { flattenTextContentFeature } from './flattenTextContent'
 import { gatewayAnthropicCacheFeature, gatewayUsageNormalizeFeature } from './gatewayUsageNormalize'
 import { grokReasoningReplayFeature } from './grokReasoningReplay'
 import { inLoopCompactionFeature } from './inLoopCompaction'
 import { noThinkFeature } from './noThink'
+import { openaiVideoFeature } from './openaiVideo'
 import { openrouterReasoningFeature } from './openrouterReasoning'
 import { providerUrlContextFeature } from './providerUrlContext'
 import { providerWebSearchFeature } from './providerWebSearch'
@@ -54,13 +57,15 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   // are placed on trailing messages (part-level providerOptions survive
   // the context middleware's IR round-trip — pinned by contextBuild.test.ts).
   contextBuildFeature,
+  deepseekResponsesToolOrderFeature,
   anthropicCacheFeature,
   // Bedrock drops the `anthropic` markers above and reads message-level cache points instead.
   bedrockAnthropicCacheFeature,
   // Vercel AI Gateway drops the `anthropic` markers above and caches on its own option instead.
   gatewayAnthropicCacheFeature,
   anthropicHeadersFeature,
-  anthropicThinkingReplayFeature,
+  // Chat Completions gateways reject content-part arrays where a string is expected.
+  flattenTextContentFeature,
   anthropicThinkingBindingFeature,
   // Provider compatibility: strip unsupported schema keywords, then apply Gemini-specific tool filtering.
   toolSchemaCompatibilityFeature,
@@ -72,6 +77,7 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   stripReasoningReplayFeature,
   providerWebSearchFeature,
   providerUrlContextFeature,
+  openaiVideoFeature,
   qwenAnthropicWebToolsFeature,
   // Stop when a trusted local tool cannot succeed without an external change.
   terminalToolFailureFeature,

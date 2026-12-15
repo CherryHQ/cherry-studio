@@ -7,6 +7,8 @@ sources:
   - src/main/ai/messages/attachmentWorkerClient.ts
   - src/main/ai/messages/attachmentTextExtraction.ts
   - src/main/ai/messages/fileProcessor.ts
+  - src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts
+  - src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts
   - src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts
   - src/shared/utils/file/fileExtensions.ts
   - src/renderer/utils/file.ts
@@ -50,8 +52,28 @@ Decided per file part in `prepareChatMessages`
 - **Native** → the file part is left in place and materialized as a `data:` URL
   by `materializeNativeFilePart` (`src/main/ai/messages/fileProcessor.ts`), which
   also normalizes the `mediaType` to the on-disk MIME. The provider gets the real
-  file as a user-message part. (The function is named for the boundary: provider
-  File-API upload for large files would slot in behind the same signature.)
+  file as a user-message part. For GPT-6.3 Astra on the OpenAI Responses adapter,
+  audio is sent as native audio. Video is uploaded to the configured provider's
+  Files API and sent as a server video reference with the native `video_read` tool.
+  Uploads reuse the request credentials and transport, are deduplicated within
+  the request, and expire after 24 hours. Local attachments remain unchanged;
+  later turns upload from those attachments again. Upload errors or cancellation
+  stop generation. The adapter inspects materialized parts, including files whose
+  original MIME was generic. A caller-owned `video_read` function causes an
+  explicit invalid-request error before upload; it is never overwritten. A disabled
+  or filtered-out hosted tool also rejects video before upload. Text-only requests
+  do not register the hosted video tool, and `disableTools` is respected.
+  Responses audio is checked against the adapter's supported MIME types and a
+  50 MiB encoded data-URL limit. Unsupported or oversized historical audio becomes
+  a readable omission note. The chat composer restricts Astra audio to MP3, WAV,
+  and OGG and checks base64 growth before accepting a send or new edited attachment.
+  It resolves the provider route even when synced model endpoint metadata is absent.
+  Serving adapters also apply the audio guard when a cross-model retry preserves
+  audio from another primary model.
+  Subscription Codex routes retain text/image input only. OpenRouter Astra keeps
+  audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
+  AiHubMix Astra Responses accepts native audio with the same format and size
+  checks; video remains gated because its Files API cannot host these uploads.
   Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
   15 px attachment compatibility target are padded with opaque white before
   the request bytes leave the main process; stored FileEntry and persisted message
@@ -159,8 +181,8 @@ the feature, keeping processor/handler internals in that domain. Both
 `extractDocumentText` and the OCR path are path-free and cache their result by
 content version (30 min), so the eager every-turn pass over history doesn't
 re-extract or re-OCR the same file. `extractDocumentText` reads bytes through
-`FileManager.read` (PDF via `pdf-parse`, office via
-`officeparser`/`word-extractor`, known text extensions via
+`FileManager.read` (PDF via `pdf-parse`, legacy binary Excel via SheetJS,
+other Office documents via `officeparser`/`word-extractor`, known text extensions via
 `decodeTextWithAutoEncoding`, and files with no extension or an unrecognized
 extension (`FILE_TYPE.OTHER`) via `decodeTextBufferIfText`) and dispatches on
 the `FileEntry` canonical `ext`. The conservative decoder returns `null` when
@@ -178,7 +200,7 @@ existing path.
 ## Capability resolution
 
 `resolveNativeFileSupport`
-(`src/main/ai/messages/nativeFileSupport.ts`) derives the
+(`src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts`) derives the
 "native" column from `(provider, model, resolved endpoint/runtime converter)`:
 image rides on the model capability (`isVision`, `@shared/utils/model`);
 audio/video require both the model capability and support from the selected AI

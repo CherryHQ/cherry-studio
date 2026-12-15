@@ -71,6 +71,30 @@ describe('Agent timeline display', () => {
     expect(next[3]).toBe(rows[3])
     expect(next.at(-1)?.id).toBe(rows.at(-1)?.id)
     expect(next.at(-1)?.partIds).toEqual(['last', 'extra'])
+    expect(next.filter((row) => row.sourceMessageId).every((row) => row.isFilteredSlice === true)).toBe(true)
+  })
+
+  it('leaves isFilteredSlice unset on unsplit assistant rows', () => {
+    const unsplit: CherryUIMessage = {
+      id: 'run-unsplit',
+      role: 'assistant',
+      partIds: ['p1', 'p2'],
+      partPositions: [2, 3],
+      parts: [
+        { type: 'text', text: 'Working', state: 'done' },
+        {
+          type: 'dynamic-tool',
+          toolName: 'Read',
+          toolCallId: 'c1',
+          input: { file_path: '/a.ts' },
+          state: 'output-available',
+          output: 'ok'
+        }
+      ]
+    }
+    const rows = projectAgentTimeline([input('prompt', 1), unsplit], (message) => message)
+    expect(rows).toHaveLength(2)
+    expect(rows[1].isFilteredSlice).toBeUndefined()
   })
 
   it('keeps legacy parts and an already open text part at their original positions', () => {
@@ -175,6 +199,24 @@ it('preserves an existing content segment when a marker and a continuation arriv
   expect(rows[0].partIds).toEqual(before[0].partIds)
   expect(rows.filter((row) => row.showHeader).map((row) => row.id)).toEqual(['run', 'run:part:next'])
   expect(rows.at(-1)?.kind).toBe('interrupted')
+})
+
+it('keeps a standalone compaction in the timeline between the conversation it folded and the follow-up', () => {
+  const marker: CherryUIMessage = {
+    id: 'compact',
+    role: 'system',
+    partIds: ['compact'],
+    parts: [{ type: 'data-compaction-anchor', data: { phase: 'agent-session', status: 'done' } }]
+  }
+
+  const rows = projectAgentTimeline([input('prompt', 1), run, marker, input('follow-up', 8)], (message) => message)
+
+  expect(rows.map(({ id, kind }) => [id, kind])).toEqual([
+    ['prompt', undefined],
+    ['run', 'content'],
+    ['compact', 'marker'],
+    ['follow-up', undefined]
+  ])
 })
 
 it.each([true, false])('places interruption after the latest admitted input of its Run, content=%s', (hasContent) => {

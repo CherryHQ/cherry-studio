@@ -8,8 +8,9 @@
  * session relation.
  */
 
+import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { toDataApiError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, toDataApiError } from '@shared/data/api/errors'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
 import {
   type AgentSessionSchemas,
@@ -17,6 +18,7 @@ import {
   GetAgentSessionQuerySchema,
   LatestAgentSessionQuerySchema,
   ListAgentSessionsQuerySchema,
+  MoveAgentSessionSchema,
   SetAgentSessionWorkspaceSchema,
   UpdateAgentSessionSchema
 } from '@shared/data/api/schemas/agentSessions'
@@ -61,11 +63,31 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     }
   },
 
+  '/agent-sessions/:sessionId/move': {
+    POST: async ({ params, body }) => {
+      agentSessionService.getConversationById(params.sessionId)
+      const parsed = MoveAgentSessionSchema.safeParse(body)
+      if (!parsed.success) throw toDataApiError(parsed.error)
+      return agentSessionService.move(params.sessionId, parsed.data)
+    }
+  },
+
   '/agent-sessions/:sessionId/workspace': {
     PUT: async ({ params, body }) => {
-      agentSessionService.getConversationById(params.sessionId)
+      const current = agentSessionService.getConversationById(params.sessionId)
       const parsed = SetAgentSessionWorkspaceSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
+      if (application.get('TerminalService').hasActiveResources(params.sessionId)) {
+        const unchanged =
+          parsed.data.type === 'system'
+            ? current.workspace.type === 'system'
+            : current.workspaceId === parsed.data.workspaceId
+        if (!unchanged)
+          throw DataApiErrorFactory.invalidOperation(
+            'update session workspace',
+            'close active terminal resources before changing the workspace'
+          )
+      }
       return agentSessionService.setWorkspace(params.sessionId, parsed.data)
     }
   },

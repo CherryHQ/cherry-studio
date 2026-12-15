@@ -1,9 +1,22 @@
 import type { JSONContent, TiptapEditorHTMLElement } from '@tiptap/core'
+import { redoDepth, undoDepth } from '@tiptap/pm/history'
+import { EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, type NodeViewProps } from '@tiptap/react'
 import type { TFunction } from 'i18next'
-import { Check, ChevronRight, CirclePause, LocateFixed, Maximize2, Minimize2, Pencil, Terminal, X } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  CirclePause,
+  Command,
+  LocateFixed,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  ToolCase,
+  X
+} from 'lucide-react'
 import React, {
   startTransition,
   use,
@@ -21,6 +34,7 @@ import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type {
+  QuickPanelContextType,
   QuickPanelInputAdapter,
   QuickPanelInputEvent,
   QuickPanelListItem,
@@ -35,7 +49,8 @@ import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
-import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
+import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
+import { readTextFile } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -49,7 +64,7 @@ import {
   readComposerClipboardFragmentFromSessionCache,
   writeComposerClipboardData
 } from '@renderer/utils/message/composerClipboard'
-import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
+import { type AgentSessionSlashCommand, findAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { SlashCommand } from '@shared/ai/slashCommands'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 
@@ -60,7 +75,9 @@ import {
   appendComposerText,
   buildInsertedInlineContent,
   createComposerInputAdapter,
+  insertKnowledgeBaseTokenAtStart,
   insertComposerTokenAtCursor,
+  refreshComposerTokenLabel,
   updateComposerToken
 } from './composerInputAdapter'
 import {
@@ -70,6 +87,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
+import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import { ComposerToolFooterActionsSync, ComposerToolMenu, useComposerPinnedTools } from './ComposerToolRuntime'
 import type { ComposerInputFilePreviewAction } from './filePreview'
@@ -105,7 +123,12 @@ import {
   hasUnifiedQuickPanelRootContent,
   ROOT_QUICK_PANEL_ALLOWED_PREFIXES
 } from './quickPanel'
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
+import {
+  type ComposerDraftToken,
+  type ComposerSerializedDraft,
+  type ComposerSerializedToken,
+  createComposerSkillCommandToken
+} from './tokens'
 import { FileComposerToken } from './tokenView'
 import type { ComposerToolLauncher } from './toolLauncher'
 import { useCompactComposerPresentation } from './useCompactComposerPresentation'
@@ -131,11 +154,41 @@ const SLASH_SUBCOMMAND_DESCRIPTION_KEYS: Record<string, string> = {
   '/plan off': 'chat.input.slash_commands.subcommands.plan_off'
 }
 type SlashCompletionCommand = SlashCommand & Pick<AgentSessionSlashCommand, 'aliases' | 'builtin'>
+type SlashCompletion = {
+  offset: number
+  items: (Pick<SlashCommand, 'description' | 'skill'> & { value: string })[]
+}
 
-function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: string, t: TFunction) {
+function isExactCommandCompletionPanel(
+  qp: Pick<QuickPanelContextType, 'isVisible' | 'symbol' | 'list' | 'triggerInfo'>,
+  commands: readonly SlashCompletionCommand[] = []
+) {
+  const command = qp.triggerInfo?.originalText
+  return (
+    !!command &&
+    qp.isVisible &&
+    qp.symbol === COMMAND_COMPLETION_PANEL &&
+    qp.list?.length === 1 &&
+    qp.list[0]?.id === command &&
+    !findAgentSlashCommand(commands, command.slice(1), ({ command }) => command.slice(1))?.skill
+  )
+}
+
+function shouldDispatchToExactCommandPanel(event: KeyboardEvent) {
+  return (
+    event.key === 'Escape' ||
+    (event.key === 'Tab' && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey)
+  )
+}
+
+function getSlashCompletion(
+  commands: readonly SlashCompletionCommand[],
+  query: string,
+  t: TFunction
+): SlashCompletion | undefined {
   const [name, partial] = query.split(/\s+/, 2)
   const commandName = `/${name}`
-  const exact = commands.find(({ command, aliases }) => command === commandName || aliases?.includes(name))
+  const exact = findAgentSlashCommand(commands, name, ({ command }) => command.slice(1))
 
   if (partial !== undefined) {
     const argument = /^\S+\s+(\S*)$/.exec(query)
@@ -148,18 +201,19 @@ function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: 
               .filter((value) => value.startsWith(partial))
               .map((label) => {
                 const key = exact.builtin === true && SLASH_SUBCOMMAND_DESCRIPTION_KEYS[`${exact.command} ${label}`]
-                return { label, description: key ? t(key) : undefined }
+                return { value: label, description: key ? t(key) : undefined }
               })
           : []
     }
   }
 
-  if (exact) return { offset: 0, items: [] }
-  const items = commands
-    .filter(
-      ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
-    )
-    .map(({ command: label, description }) => ({ label, description }))
+  if (exact && !exact.skill && exact.command !== commandName) return { offset: 0, items: [] }
+  const candidates = exact
+    ? [exact]
+    : commands.filter(
+        ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
+      )
+  const items = candidates.map(({ command: value, description, skill }) => ({ value, description, skill }))
   return items.length ? { offset: 0, items } : undefined
 }
 
@@ -184,7 +238,7 @@ interface ComposerFocusRestoreSnapshot {
 export interface ComposerSurfaceActions {
   focus: (position?: 'start' | 'end' | 'all' | number | boolean | null) => void
   onTextChange: (updater: string | ((prev: string) => string)) => void
-  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => boolean
+  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => boolean
   appendText: (text: string) => boolean
   toggleExpanded: (nextState?: boolean) => void
   removeToken: (tokenId: string) => void
@@ -233,7 +287,7 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
           aria-controls={contentId}
           title={reasoning.actionLabel}
           onClick={() => setExpanded((value) => !value)}
-          className="text-muted-foreground flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:text-foreground focus-visible:bg-accent/50 focus-visible:outline-none">
+          className="text-muted-foreground flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:text-foreground focus-visible:bg-accent/50">
           <ChevronRight
             aria-hidden="true"
             className={cn('size-3.5 shrink-0 transition-transform', expanded && 'rotate-90')}
@@ -254,7 +308,7 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
             aria-label={reasoning.label}
             disabled={reasoning.disabled}
             rows={6}
-            className="placeholder:text-muted-foreground w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground outline-none focus-visible:border-primary/50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="placeholder:text-muted-foreground w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60"
           />
           <p className="text-muted-foreground mt-1 text-[11px] leading-4">{reasoning.hint}</p>
         </div>
@@ -335,14 +389,16 @@ export interface ComposerSurfaceProps {
     inputAdapter?: QuickPanelInputAdapter,
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
+  renderAboveControls?: (
+    inputAdapter?: QuickPanelInputAdapter,
+    unifiedPanelControl?: ComposerUnifiedPanelControl
+  ) => React.ReactNode
   renderBelowControls?: (
     inputAdapter?: QuickPanelInputAdapter,
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
   /** Custom content pinned above the editor, inside the input frame (e.g. a reference-image strip). */
   topContent?: React.ReactNode
-  /** Custom content pinned to the left of the editor, on the same row (e.g. an add-image button). */
-  leadingContent?: React.ReactNode
   /** Drops the card frame, side gutters, and height controls, for a host whose own surface is the composer. */
   embedded?: boolean
   compactWhenSingleLine?: boolean
@@ -419,9 +475,19 @@ function addMissingToken(
   editor: Editor,
   token: ComposerDraftToken,
   existingTokens: readonly ComposerSerializedToken[]
-) {
-  if (existingTokens.some((existing) => existing.id === token.id)) return
+): boolean {
+  const existing = existingTokens.find((existingToken) => existingToken.id === token.id)
+  if (existing) {
+    // A restored draft can carry an older serialized label for the same token: refresh the display
+    // label in place so the chip picks up wording changes, preserving its stored prompt and position.
+    if (existing.label !== token.label) refreshComposerTokenLabel(editor, token)
+    return true
+  }
+  if (token.kind === 'knowledge') {
+    return insertKnowledgeBaseTokenAtStart(editor, token)
+  }
   insertComposerTokenAtCursor(editor, token)
+  return true
 }
 
 /** Keeps the cached draft current even when replacing content without an update event. */
@@ -676,9 +742,9 @@ export default function ComposerSurfaceRuntime({
   onRootPanelOpen,
   onToolLauncherSelect,
   renderLeftControls,
+  renderAboveControls,
   renderBelowControls,
   topContent,
-  leadingContent,
   embedded = false,
   compactWhenSingleLine = false,
   markdownLivePreview = false,
@@ -894,6 +960,7 @@ export default function ComposerSurfaceRuntime({
     maxHeight: editorMaxHeight,
     minHeight: editorMinHeight,
     resizeHandleValue,
+    resetManualHeight,
     restoreDefaultHeight,
     startResize: startEditorResize,
     toggleExpanded: toggleEditorExpanded
@@ -1004,7 +1071,7 @@ export default function ComposerSurfaceRuntime({
       if (!file || !editor || editor.isDestroyed) return
 
       try {
-        const fileText = await window.api.fs.readText(file.path)
+        const fileText = await readTextFile(file.path, { detectEncoding: true })
         const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
         const content = fileText ? buildInsertedInlineContent(editor, fileText) : []
 
@@ -1063,22 +1130,52 @@ export default function ComposerSurfaceRuntime({
   }, [])
 
   const replaceDraft = useCallback(
-    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => {
+    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => {
       const editor = editorRef.current
       if (!editor || editor.isDestroyed) return false
 
       textRef.current = draft.text
       pendingLocalTextEchoRef.current = null
-      setComposerEditorContent(
-        editor,
-        lastSerializedDraftRef,
-        createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
-        options?.emitUpdate
-      )
+
+      if (options?.resetHistory) {
+        resetManualHeight()
+        if (quickPanelRef.current.isVisible) {
+          quickPanelRef.current.close('external')
+        }
+        const currentDraft = serializeComposerDocument(editor)
+        const bothEmpty =
+          currentDraft.text === '' && currentDraft.tokens.length === 0 && draft.text === '' && draft.tokens.length === 0
+        if (!bothEmpty) {
+          setComposerEditorContent(
+            editor,
+            lastSerializedDraftRef,
+            createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+            options?.emitUpdate
+          )
+        }
+        if (!bothEmpty || undoDepth(editor.state) > 0 || redoDepth(editor.state) > 0) {
+          editor.view.updateState(
+            EditorState.create({
+              doc: editor.state.doc,
+              plugins: editor.state.plugins,
+              selection: editor.state.selection
+            })
+          )
+          lastSerializedDraftRef.current = serializeComposerDocument(editor)
+        }
+      } else {
+        setComposerEditorContent(
+          editor,
+          lastSerializedDraftRef,
+          createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+          options?.emitUpdate
+        )
+      }
+
       trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens)
       return true
     },
-    [markdownLivePreview]
+    [markdownLivePreview, resetManualHeight]
   )
 
   useEffect(() => {
@@ -1164,7 +1261,7 @@ export default function ComposerSurfaceRuntime({
 
   useLayoutEffect(() => {
     refreshSlashCompletionRef.current?.()
-  }, [agentSlashCommands])
+  }, [agentSlashCommands, toolLaunchersVersion])
 
   const createUnifiedPanelOptions = useCallback(
     ({
@@ -1371,7 +1468,7 @@ export default function ComposerSurfaceRuntime({
         onActiveChange: function updateSuggestion({ editor, query, range, text, exit }) {
           if (!suggestionPanelActiveRef.current) return
           refreshSlashCompletionRef.current = undefined
-          const { agentSlashCommands, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
+          const { agentSlashCommands, getToolLaunchers, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
           const { cursorOffset, queryAnchor, textBeforeTrigger, triggerText } = getComposerSuggestionTriggerContext(
             editor,
             {
@@ -1454,7 +1551,7 @@ export default function ComposerSurfaceRuntime({
             }
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query)) {
+          if (completion || /\s/.test(query) || query.includes(char)) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&
@@ -1467,26 +1564,38 @@ export default function ComposerSurfaceRuntime({
             }
 
             const nextNode = editor.state.doc.resolve(range.to).nodeAfter
-            const suffix = nextNode?.isText ? (nextNode.text?.match(/^\S+/)?.[0] ?? '') : ''
+            const nextText = nextNode?.isText ? (nextNode.text ?? '') : ''
+            const suffix = nextText.match(/^\S+/)?.[0] ?? ''
+            const isExactCommand = completion.items.length === 1 && completion.items[0].value === triggerText
+            const appendSpace = isExactCommand && !/^\s/.test(nextText.slice(suffix.length))
+            const launchers = getToolLaunchers?.()
             quickPanel.open({
               title: t('chat.input.slash_commands.title'),
-              list: completion.items.map(({ label, description }) => ({
-                id: label,
-                label,
-                description,
-                icon: <Terminal size={16} />,
-                action: () => {
-                  if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
-                  editor
-                    .chain()
-                    .focus()
-                    .setMeta(COMPOSER_SUPPRESS_SUGGESTION_META, true)
-                    .insertContentAt({ from: range.from + completion.offset, to: range.to + suffix.length }, [
-                      { type: 'text', text: label }
-                    ])
-                    .run()
+              list: completion.items.map(({ value, description, skill }) => {
+                const launcher = launchers?.find(({ id }) => id === `slash-command:${value}`)
+                const token = skill ? createComposerSkillCommandToken(value, description) : undefined
+                return {
+                  id: value,
+                  label: token?.label ?? launcher?.label ?? value.replace(/^\//, ''),
+                  description: launcher?.description ?? description,
+                  icon: token ? <ToolCase size={16} /> : (launcher?.icon ?? <Command size={16} />),
+                  action: () => {
+                    if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
+                    const separator = token && nextText[suffix.length] === ' ' ? 1 : 0
+                    editor
+                      .chain()
+                      .focus()
+                      .setMeta(COMPOSER_SUPPRESS_SUGGESTION_META, true)
+                      .insertContentAt(
+                        { from: range.from + completion.offset, to: range.to + suffix.length + separator },
+                        token
+                          ? [createComposerTokenContent(token), { type: 'text', text: ' ' }]
+                          : [{ type: 'text', text: appendSpace ? `${value} ` : value }]
+                      )
+                      .run()
+                  }
                 }
-              })),
+              }),
               symbol: COMMAND_COMPLETION_PANEL,
               triggerInfo,
               manageListExternally: true,
@@ -1506,7 +1615,13 @@ export default function ComposerSurfaceRuntime({
         },
         onKeyDown: ({ event }) => {
           if (!suggestionPanelActiveRef.current) return false
-          return rootSuggestionStateRef.current.quickPanel.dispatchKeyDown(event) ?? false
+          const { quickPanel, agentSlashCommands } = rootSuggestionStateRef.current
+          if (
+            isExactCommandCompletionPanel(quickPanel, agentSlashCommands) &&
+            !shouldDispatchToExactCommandPanel(event)
+          )
+            return false
+          return quickPanel.dispatchKeyDown(event) ?? false
         },
         onExit: () => {
           if (char === ComposerPanelSymbol.Root) refreshSlashCompletionRef.current = undefined
@@ -1746,7 +1861,9 @@ export default function ComposerSurfaceRuntime({
         const isEnterPressed = (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.isComposing
         const isNewlinePressed = isEnterPressed && matchesComposerShortcut(event, newlineShortcutRef.current)
         const qp = quickPanelRef.current
+        const exactCommandPanel = isExactCommandCompletionPanel(qp, rootSuggestionStateRef.current.agentSlashCommands)
         if (
+          (!exactCommandPanel || shouldDispatchToExactCommandPanel(event)) &&
           ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Tab', 'Enter', 'NumpadEnter', 'Escape'].includes(event.key)
         ) {
           const handled = qp.dispatchKeyDown(event)
@@ -1768,7 +1885,7 @@ export default function ComposerSurfaceRuntime({
           shouldHandleInputHistoryNavigation({
             ...getComposerSelectionState(view, event.key, isInputHistoryActiveRef.current),
             isComposing: event.isComposing,
-            isQuickPanelVisible: qp.isVisible,
+            isQuickPanelVisible: qp.isVisible && !exactCommandPanel,
             key: event.key,
             text: textRef.current
           })
@@ -1776,6 +1893,7 @@ export default function ComposerSurfaceRuntime({
           const direction: InputHistoryDirection = event.key === 'ArrowUp' ? 'up' : 'down'
           const handled = onInputHistoryNavigateRef.current?.(direction) ?? false
           if (handled) {
+            if (exactCommandPanel) qp.close()
             event.preventDefault()
             event.stopPropagation()
             return true
@@ -1829,7 +1947,7 @@ export default function ComposerSurfaceRuntime({
           return true
         }
 
-        if (event.key === 'Tab' && !event.isComposing && !quickPanelRef.current.isVisible) {
+        if (event.key === 'Tab' && !event.isComposing && (!qp.isVisible || (exactCommandPanel && event.shiftKey))) {
           const targetToken = editorRef.current
             ? selectPromptVariableToken(editorRef.current, event.shiftKey ? -1 : 1)
             : null
@@ -1859,7 +1977,10 @@ export default function ComposerSurfaceRuntime({
           const isSteerPressed = !!steerShortcut && matchesComposerShortcut(event, steerShortcut)
           if (isSteerPressed || matchesComposerShortcut(event, sendMessageShortcutRef.current)) {
             // Holding the key must not send twice; holding the newline key still repeats.
-            if (!event.repeat) submitDraft(isSteerPressed)
+            if (!event.repeat) {
+              if (exactCommandPanel) qp.close()
+              submitDraft(isSteerPressed)
+            }
             return true
           }
 
@@ -2005,6 +2126,7 @@ export default function ComposerSurfaceRuntime({
 
       const pasteOptions = {
         inlineLongText: !shouldDelegateLongTextPaste,
+        longTextThreshold: pasteLongTextThreshold,
         literalFencedCode: editor ? hasMarkdownLivePreview(editor.state) : false,
         insertionState: editor?.state,
         promptVariableStartIndex: editor ? getNextPromptVariableIndex(editor) : 0,
@@ -2191,18 +2313,32 @@ export default function ComposerSurfaceRuntime({
     const desiredTokenIds = getTokenIds(tokens)
     isSyncingTokensRef.current = true
 
+    let rejectedManagedToken = false
+
     try {
       for (const token of tokens) {
-        addMissingToken(editor, token, draft.tokens)
+        if (!addMissingToken(editor, token, draft.tokens)) rejectedManagedToken = true
       }
 
-      removeComposerTokens(editor, (token) => managedTokenKindSet.has(token.kind) && !desiredTokenIds.has(token.id))
+      removeComposerTokens(
+        editor,
+        (token) =>
+          managedTokenKindSet.has(token.kind) && !isComposerSkillCommandToken(token) && !desiredTokenIds.has(token.id)
+      )
     } finally {
       isSyncingTokensRef.current = false
     }
 
     trackedTokenSignatureRef.current = getTrackedTokenSignature(serializeComposerDocument(editor).tokens)
-  }, [editor, managedTokenKindSet, tokens])
+
+    // A rejected insertion (a knowledge token that would exceed the input limit) leaves no document
+    // change, so no update event ever reconciles the desynced selection. Feed the actual tokens
+    // through the editor-to-state path so the tools unapply it (the picker unchecks) instead of the
+    // send paths silently dropping that base's retrieval instruction and scope.
+    if (rejectedManagedToken) {
+      onTokensChange(serializeComposerDocument(editor).tokens)
+    }
+  }, [editor, managedTokenKindSet, onTokensChange, tokens])
 
   const inputAdapter = useMemo<QuickPanelInputAdapter | undefined>(() => {
     if (!editor) return undefined
@@ -2510,6 +2646,7 @@ export default function ComposerSurfaceRuntime({
   const quickPanelElement = quickPanelReady && quickPanelEnabled ? <QuickPanelView inputAdapter={inputAdapter} /> : null
   const showPauseButton = isLoading && sendDisabled
   const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl)
+  const aboveControls = renderAboveControls?.(inputAdapter, unifiedPanelControl)
   const belowControls = renderBelowControls?.(inputAdapter, unifiedPanelControl)
   const sendAccessoryElement =
     typeof sendAccessory === 'function' ? sendAccessory(inputAdapter, unifiedPanelControl) : sendAccessory
@@ -2609,6 +2746,7 @@ export default function ComposerSurfaceRuntime({
       )}>
       {!isCompact && !embedded ? (
         <>
+          {/* Keyboard focus traces the frame's top edge into its 20px corners, reaching past left-4/right-4 and the 0.5px border. */}
           <div
             data-composer-resize-handle=""
             data-resizing={isEditorResizing || undefined}
@@ -2621,8 +2759,8 @@ export default function ComposerSurfaceRuntime({
             tabIndex={0}
             onMouseDown={startEditorResize}
             onKeyDown={handleResizeKeyDown}
-            className="group/composer-resize-handle focus-visible:bg-border-strong absolute top-0 right-4 left-4 z-3 h-2 cursor-row-resize [-webkit-app-region:no-drag] focus-visible:outline-none">
-            <div className="group-data-[resizing=true]/composer-resize-handle:bg-border-strong absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-data-[resizing=true]/composer-resize-handle:opacity-100" />
+            className="group/composer-resize-handle absolute top-0 right-4 left-4 z-3 h-2 cursor-row-resize [-webkit-app-region:no-drag] focus-visible:outline-none focus-visible:before:pointer-events-none focus-visible:before:absolute focus-visible:before:-inset-x-[16.5px] focus-visible:before:-top-[0.5px] focus-visible:before:h-5 focus-visible:before:rounded-t-[20px] focus-visible:before:border-t-2 focus-visible:before:border-ring">
+            <div className="group-data-[resizing=true]/composer-resize-handle:bg-border-strong absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-focus-visible/composer-resize-handle:opacity-0 group-data-[resizing=true]/composer-resize-handle:opacity-100" />
           </div>
           {!editingState ? (
             <div data-composer-expand-corner="" className="group/expand-corner absolute top-px right-px z-4 size-8">
@@ -2650,15 +2788,8 @@ export default function ComposerSurfaceRuntime({
       {topContent}
       <div
         data-composer-compact-row={isCompact ? '' : undefined}
-        className={
-          isCompact
-            ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1'
-            : leadingContent
-              ? 'flex items-start'
-              : 'contents'
-        }>
+        className={isCompact ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents'}>
         {isCompact ? <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} /> : null}
-        {leadingContent ? <div className="shrink-0 pt-1.5 pl-3.5">{leadingContent}</div> : null}
         <div
           ref={frameRef}
           data-ui="part:composer-input"
@@ -2696,31 +2827,36 @@ export default function ComposerSurfaceRuntime({
           )}
           <ComposerFocusShortcut focus={focusEditor} editable={editable} />
         </div>
-        {isCompact ? (
-          <div data-ui="part:composer-actions" className="flex shrink-0 flex-row items-center gap-1">
-            {compactControls}
-            {sendAccessoryElement}
-            {sendAction}
-          </div>
-        ) : null}
-      </div>
-
-      {!isCompact ? (
+        {/* Keep the trailing actions container mounted at one child index across compact transitions so
+            stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
         <div
           data-ui="part:composer-actions"
-          data-composer-toolbar=""
-          className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
-          <div className="flex min-w-0 flex-1 items-center overflow-hidden">{leftControls}</div>
-          <div className="flex flex-row items-center gap-1">
-            {sendAccessoryElement}
-            {sendAction}
+          data-composer-toolbar={isCompact ? undefined : ''}
+          className={
+            isCompact
+              ? 'flex shrink-0 flex-row items-center gap-1'
+              : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
+          }>
+          {isCompact ? null : (
+            <div className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">{leftControls}</div>
+          )}
+          <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+            {isCompact ? compactControls : null}
+            <div
+              className={cn(
+                'flex items-center gap-1',
+                isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
+              )}>
+              {sendAccessoryElement}
+            </div>
+            <div className="flex shrink-0 items-center">{sendAction}</div>
           </div>
         </div>
-      ) : null}
+      </div>
     </div>
   )
   const inputbarStack = (
-    <div className="relative">
+    <div className="relative z-1">
       {quickPanelElement}
       {inputbarElement}
     </div>
@@ -2754,11 +2890,16 @@ export default function ComposerSurfaceRuntime({
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}>
+          {aboveControls ? (
+            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+              {aboveControls}
+            </div>
+          ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
               {queueContent}
               {inputbarStack}
-              <div className="min-w-0 overflow-hidden px-2 pt-0.5">{belowControls}</div>
+              <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>

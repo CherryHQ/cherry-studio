@@ -1,23 +1,27 @@
 import dayjs from 'dayjs'
 import { ArrowUpRight, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, Tooltip } from '@cherrystudio/ui'
+import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
+import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { firstLetter, removeLeadingEmoji } from '@renderer/utils/naming'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
+import { useMessageParts } from '../blocks/MessagePartsContext'
 import {
   useMessageListActions,
   useMessageListMeta,
   useMessageListSelection,
   useMessageRenderConfig,
-  useOptionalMessageListActions
+  useOptionalMessageListActions,
+  useOptionalMessageListItemActivityState
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
@@ -59,10 +63,21 @@ export const AgentSessionDeliveryBadge: FC<{
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
+  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
+  const failureLabel = failed ? t('agent.session_delivery.status.failed') : undefined
+  const failureReason = failed ? delivery.error?.message : undefined
+  const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
   const content = (
     <>
       <MousePointerClick aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{senderLabel}</span>
+      {failureLabel && (
+        <Badge
+          variant="outline"
+          className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
+          {failureLabel}
+        </Badge>
+      )}
       {actions?.navigateToRoute ? <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /> : null}
     </>
   )
@@ -73,12 +88,13 @@ export const AgentSessionDeliveryBadge: FC<{
   }
 
   return (
-    <Tooltip content={senderLabel}>
+    <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
       {actions?.navigateToRoute ? (
         <button
           type="button"
-          aria-label={senderLabel}
-          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-none"
+          aria-label={label}
+          aria-description={failureReason}
+          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-hidden"
           onClick={openSenderSession}>
           {content}
         </button>
@@ -90,6 +106,54 @@ export const AgentSessionDeliveryBadge: FC<{
     </Tooltip>
   )
 }
+
+/**
+ * Leaf component that subscribes to live streaming parts and turn activity ONLY
+ * when the assistant message renders a Cherry IP preset avatar.
+ */
+const LiveCherryMessageAvatar: FC<{
+  message: MessageListItem
+  avatar: string
+  fallback: string
+  onErrorCapture: () => void
+}> = memo(({ message, avatar, fallback, onErrorCapture }) => {
+  const liveParts = useMessageParts(message.id)
+  const activityState = useOptionalMessageListItemActivityState(message)
+  const isTurnActive = activityState.isProcessing || activityState.isStreamLive || message.status === 'pending'
+  const prevActiveRef = useRef(isTurnActive)
+  const [justCompleted, setJustCompleted] = useState(false)
+
+  useEffect(() => {
+    const wasActive = prevActiveRef.current
+    prevActiveRef.current = isTurnActive
+    if (wasActive && !isTurnActive && message.status !== 'error' && message.status !== 'paused') {
+      setJustCompleted(true)
+      const timer = setTimeout(() => setJustCompleted(false), 3500)
+      return () => clearTimeout(timer)
+    }
+    if (isTurnActive || message.status === 'error' || message.status === 'paused') {
+      setJustCompleted(false)
+    }
+    return undefined
+  }, [isTurnActive, message.status])
+
+  const cherryState = useMemo(
+    () => deriveCherryIpStateFromMessage(message.status, liveParts, justCompleted, isTurnActive),
+    [message.status, liveParts, justCompleted, isTurnActive]
+  )
+
+  return (
+    <MessageAvatar
+      avatar={avatar}
+      cherryState={cherryState}
+      animated={isTurnActive || justCompleted}
+      fallback={fallback}
+      onErrorCapture={onErrorCapture}
+    />
+  )
+})
+
+LiveCherryMessageAvatar.displayName = 'LiveCherryMessageAvatar'
 
 const MessageHeader: FC<Props> = memo(
   ({
@@ -112,7 +176,6 @@ const MessageHeader: FC<Props> = memo(
     const { t } = useTranslation()
     const messageStyle = renderConfig.messageStyle
     const isBubbleStyle = messageStyle === 'bubble'
-    const userAvatar = meta.userProfile?.avatar ?? ''
 
     const isMultiSelectMode = selection?.isMultiSelectMode ?? false
     const selectedMessageIds = selection?.selectedMessageIds
@@ -159,22 +222,27 @@ const MessageHeader: FC<Props> = memo(
     const username = useMemo(() => removeLeadingEmoji(getUserName()), [getUserName])
     const avatarName = useMemo(() => firstLetter(authorName ?? username ?? '').toUpperCase(), [authorName, username])
 
-    const openUserProfile = useCallback(() => {
-      void actions.openUserProfile?.()
-    }, [actions])
-
-    const canOpenUserProfile = !!actions.openUserProfile
     const hasBodySlot = !!contentSlot || !!footerSlot
-    const toggleAuthorProfile = isAssistantMessage ? actions.toggleAuthorProfile : undefined
+    const openProfile = isAssistantMessage ? actions.toggleAuthorProfile : actions.openUserProfile
 
+    const isPresetAvatar = isAssistantMessage && isCherryIpAvatar(authorAvatar)
     const assistantAvatar = authorIcon ? (
       <MessageAvatarFrame>{authorIcon}</MessageAvatarFrame>
     ) : authorAvatar ? (
-      <MessageAvatar
-        avatar={authorAvatar}
-        fallback={authorSnapshot?.emoji || avatarName}
-        onErrorCapture={() => setFailedAvatarKey(avatarKey)}
-      />
+      isPresetAvatar ? (
+        <LiveCherryMessageAvatar
+          message={message}
+          avatar={authorAvatar}
+          fallback={authorSnapshot?.emoji || avatarName}
+          onErrorCapture={() => setFailedAvatarKey(avatarKey)}
+        />
+      ) : (
+        <MessageAvatar
+          avatar={authorAvatar}
+          fallback={authorSnapshot?.emoji || avatarName}
+          onErrorCapture={() => setFailedAvatarKey(avatarKey)}
+        />
+      )
     ) : ModelIcon ? (
       <MessageAvatarFrame className="bg-background">
         <ModelIcon className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
@@ -189,34 +257,34 @@ const MessageHeader: FC<Props> = memo(
       />
     )
 
+    const avatar = isAssistantMessage ? assistantAvatar : <MessageAvatar avatar={meta.userProfile?.avatar} />
+
     return (
       <div
         className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
         {!showHeader ? (
-          <span aria-hidden className="w-8 shrink-0" />
+          <span aria-hidden className="w-9 shrink-0" />
         ) : message.role === 'system' ? (
           <MessageAvatarFrame className="bg-muted text-muted-foreground">
             <Terminal className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
           </MessageAvatarFrame>
-        ) : toggleAuthorProfile ? (
+        ) : openProfile ? (
           <button
             type="button"
-            aria-label={t('chat.profile_pane.open', { name: authorName || username })}
-            onClick={toggleAuthorProfile}
-            className="shrink-0 cursor-pointer rounded-full outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring">
-            {assistantAvatar}
+            aria-label={t('chat.profile_pane.open', { name: isAssistantMessage ? authorName || username : username })}
+            onClick={() => void openProfile()}
+            className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80">
+            {avatar}
           </button>
-        ) : isAssistantMessage ? (
-          assistantAvatar
         ) : (
-          <MessageAvatar avatar={userAvatar} onClick={canOpenUserProfile ? openUserProfile : undefined} />
+          avatar
         )}
         <div
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
           {showHeader && (
             <div key="identity" className="flex w-full min-w-0 items-center gap-1.5">
               <span
-                className="truncate text-sm leading-5 font-semibold"
+                className="truncate text-[14.5px] leading-5 font-semibold"
                 style={{
                   color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)'
                 }}>

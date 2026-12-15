@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-chat-context-usage-rollback.md
+2026-12-01-chat-context-usage-rollback.md: 663e04959301dcf119528b72ed5968d75e0bb46f
+2026-12-01-chat-context-usage-rollback.zh.md: cfa28092d6e697df7ae2cbe7898790c58a1d9b0b

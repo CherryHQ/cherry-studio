@@ -21,6 +21,7 @@ const {
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
   createBuiltinSupportSession,
+  localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
@@ -36,6 +37,11 @@ const {
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
   createBuiltinSupportSession: vi.fn(),
+  localAgentAuthService: {
+    invalidateAgentSubscriptionUsage: vi.fn(),
+    onLocalAgentEnabled: vi.fn(),
+    onLocalAgentDisabled: vi.fn()
+  },
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
@@ -95,9 +101,13 @@ const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
 const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
+  deleteActiveSessionsPermanently: vi.fn(),
   restoreSession: vi.fn(),
+  reassignSession: vi.fn(),
+  restoreAgent: vi.fn(),
   reuseOrCreateSession: vi.fn(),
   archiveAgent: vi.fn(),
+  deleteActiveAgentPermanently: vi.fn(),
   archiveAgentSessions: vi.fn(),
   deleteWorkspace: vi.fn()
 }
@@ -148,6 +158,8 @@ beforeEach(() => {
         return windowManager
       case 'FileManager':
         return fileManager
+      case 'LocalAgentAuthService':
+        return localAgentAuthService
       case 'IpcApiService':
         return ipcApiService
       default:
@@ -199,12 +211,27 @@ describe('aiHandlers', () => {
   })
 
   it('delegates mixed-effect Session deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveSessions.mockResolvedValue({ deletedIds: ['session-1'] })
+    agentLifecycleService.archiveSessions.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.session.delete']({ sessionIds: ['session-1'] }, ctx)).resolves.toEqual({
       deletedIds: ['session-1']
     })
     expect(agentLifecycleService.archiveSessions).toHaveBeenCalledWith(['session-1'])
+  })
+
+  it('projects internal cleanup details out of permanent Session deletion', async () => {
+    agentLifecycleService.deleteActiveSessionsPermanently.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+
+    await expect(
+      aiHandlers['ai.agent.session.delete_permanently']({ sessionIds: ['session-1'] }, ctx)
+    ).resolves.toEqual({ deletedIds: ['session-1'] })
+    expect(agentLifecycleService.deleteActiveSessionsPermanently).toHaveBeenCalledWith(['session-1'])
   })
 
   it('delegates Session restoration to the delivery owner', async () => {
@@ -215,6 +242,37 @@ describe('aiHandlers', () => {
     expect(agentLifecycleService.restoreSession).toHaveBeenCalledWith('session-1')
   })
 
+  it('reassigns a Session agent through the lifecycle service', async () => {
+    const reassigned = { id: 'session-1', agentId: 'agent-2' }
+    agentLifecycleService.reassignSession.mockResolvedValue(reassigned)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).resolves.toBe(reassigned)
+    expect(agentLifecycleService.reassignSession).toHaveBeenCalledWith('session-1', { agentId: 'agent-2' })
+  })
+
+  it.each([
+    [
+      'a busy Session',
+      DataApiErrorFactory.resourceLocked('Agent session', 'session-1', 'unsettled work'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    [
+      'a disabled local target Agent',
+      DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    ['a missing target Agent', DataApiErrorFactory.notFound('Agent', 'agent-2'), aiErrorCodes.AI_AGENT_NOT_FOUND],
+    ['a missing Session', DataApiErrorFactory.notFound('Session', 'session-1'), aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND]
+  ])('keeps reassignment of %s an expected, branchable rejection', async (_case, error, code) => {
+    agentLifecycleService.reassignSession.mockRejectedValue(error)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).rejects.toMatchObject({ code, message: error.message })
+  })
+
   it('preserves a branchable error when Session restoration loses the lifecycle race', async () => {
     agentLifecycleService.restoreSession.mockRejectedValue(DataApiErrorFactory.notFound('Session', 'session-1'))
 
@@ -223,14 +281,31 @@ describe('aiHandlers', () => {
     })
   })
 
-  it('delegates mixed-effect Agent deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveAgent.mockResolvedValue({ deleted: true, deletedSessionIds: ['session-1'] })
+  it('projects strict output fields on Agent deletion routes', async () => {
+    agentLifecycleService.archiveAgent.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.delete']({ agentId: 'agent-1', deleteSessions: true }, ctx)).resolves.toEqual({
       deleted: true,
       deletedSessionIds: ['session-1']
     })
     expect(agentLifecycleService.archiveAgent).toHaveBeenCalledWith('agent-1', { archiveSessions: true })
+
+    agentLifecycleService.deleteActiveAgentPermanently.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+    await expect(
+      aiHandlers['ai.agent.delete_permanently']({ agentId: 'agent-1', deleteSessions: true }, ctx)
+    ).resolves.toEqual({
+      deleted: true,
+      deletedSessionIds: ['session-1']
+    })
+    expect(agentLifecycleService.deleteActiveAgentPermanently).toHaveBeenCalledWith('agent-1', true)
   })
 
   it('delegates mixed-effect Agent Session deletion to the delivery owner', async () => {
@@ -801,7 +876,12 @@ describe('aiHandlers — agent sessions & tasks', () => {
     createAgent.mockResolvedValue(agent)
 
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
-    expect(createAgent).toHaveBeenCalledWith(request, ctx)
+    expect(createAgent).toHaveBeenCalledWith(request)
+
+    const localAgent = { id: 'agent-local', type: 'local' as const, localRuntime: { enabled: true } }
+    createAgent.mockResolvedValue(localAgent)
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(localAgent)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
   })
 
   // Relative paths reported by a session's tools are resolved against that session's workspace,

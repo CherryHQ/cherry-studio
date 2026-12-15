@@ -5,12 +5,21 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
+import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
+import { buildPiAgentPrompt } from '@main/ai/runtime/piDurable/piPrompt'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 
 import { buildAgentPrompt } from './buildAgentPrompt'
 import { PromptBuilder } from './promptContext'
@@ -60,11 +69,163 @@ describe('Agent prompt onboarding', () => {
     expect(append).toContain(path.join(agentDataPath, 'USER.md'))
   })
 
+  it('names the config tool in the form the runtime can call during bootstrap', async () => {
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, { type: 'pi-durable', name: 'New Agent', model, instructions: undefined })
+    const agent = agentService.getAgent(id)!
+    const { append } = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent,
+      referenceTool: (server, tool) => `\`await tools.mcp__${server.replace(/-/g, '_')}__${tool}({ ... })\``
+    })
+
+    expect(append).toContain('mcp__cherry_tools__config')
+    expect(append).not.toContain('mcp__cherry-tools__config')
+  })
+
+  describe('bootstrap names the config tool through each runtime prompt entry point', () => {
+    const newAgent = async (type: 'claude-code' | 'pi-durable') => {
+      const id = randomUUID()
+      const agentDataPath = await createAgentDataDirectory(root, id)
+      agentService.createAgentWithId(id, { type, name: 'New Agent', model, instructions: undefined })
+      return { agent: agentService.getAgent(id)!, agentDataPath }
+    }
+
+    it('Claude Code uses the direct tool name', async () => {
+      const { agent, agentDataPath } = await newAgent('claude-code')
+      const { append } = await buildClaudeAgentPrompt({ agent, cwd: workspacePath, agentDataPath, disallowedTools: [] })
+
+      expect(append).toContain('`mcp__cherry-tools__config`')
+      expect(append).not.toContain('tools.mcp__cherry_tools__config')
+    })
+
+    it('Pi Durable calls it from a codemode script', async () => {
+      const { agent, agentDataPath } = await newAgent('pi-durable')
+      const { append } = await buildPiAgentPrompt({
+        agent,
+        workspacePath,
+        agentDataPath,
+        channelLinked: false,
+        disabledTools: new Set(),
+        knowledgeBaseScope: []
+      })
+
+      expect(append).toContain('`await tools.mcp__cherry_tools__config({ ... })`')
+      expect(append).not.toContain('mcp__cherry-tools__config')
+    })
+
+    it('Pi Durable uses the deferred tool name once codemode is disabled', async () => {
+      const { agent, agentDataPath } = await newAgent('pi-durable')
+      const { append } = await buildPiAgentPrompt({
+        agent,
+        workspacePath,
+        agentDataPath,
+        channelLinked: false,
+        disabledTools: new Set(['codemode']),
+        knowledgeBaseScope: [],
+        toolSearchLoadsMcp: true
+      })
+
+      expect(append).toContain('`mcp__cherry_tools__config`')
+      expect(append).not.toContain('await tools.mcp__cherry_tools__config')
+      expect(append).not.toContain('mcp__cherry-tools__config')
+    })
+  })
+
+  // Catches a render_ui name the runtime cannot call, or a Pi call routed through codemode, which draws nothing.
+  describe('render_ui guidance through each runtime prompt entry point', () => {
+    const established = (type: 'claude-code' | 'pi-durable') => ({
+      type,
+      name: 'Agent',
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true },
+      modelName: null
+    })
+    const piPrompt = (genUiEnabled: boolean, disabledTools: string[] = []) =>
+      buildPiAgentPrompt({
+        agent: established('pi-durable'),
+        workspacePath,
+        agentDataPath: workspacePath,
+        channelLinked: false,
+        genUiEnabled,
+        disabledTools: new Set(disabledTools),
+        knowledgeBaseScope: []
+      })
+
+    it('Claude Code names the direct tool', async () => {
+      const { append } = await buildClaudeAgentPrompt({
+        agent: established('claude-code'),
+        cwd: workspacePath,
+        agentDataPath: workspacePath,
+        disallowedTools: [],
+        genUiEnabled: true
+      })
+
+      expect(append).toContain('## Inline UI\n`mcp__cherry-tools__render_ui` draws UI')
+      expect(append).toContain('use AskUserQuestion rather than fields and Buttons')
+    })
+
+    it('Pi Durable names the direct tool, which scripts cannot call', async () => {
+      const { append } = await piPrompt(true)
+
+      expect(append).toContain('## Inline UI\n`mcp__cherry_tools__render_ui` draws UI')
+      expect(append).not.toContain('tools.mcp__cherry_tools__render_ui')
+    })
+
+    it('leaves the section out when the switch is off or the tool is disabled', async () => {
+      for (const { blocks } of [await piPrompt(false), await piPrompt(true, ['mcp__cherry_tools__render_ui'])]) {
+        expect(blocks.some(({ key }) => key === 'gen_ui')).toBe(false)
+      }
+    })
+  })
+
+  // Catches Markdown pictures sent to a chat channel as raw text, and guidance the session cannot act on.
+  describe('picture guidance through each runtime prompt entry point', () => {
+    const agent = {
+      name: 'Agent',
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true },
+      modelName: null
+    }
+    const offers = {
+      'claude-code': async ({ channelLinked = false, webTools = true }) =>
+        buildClaudeAgentPrompt({
+          agent: { ...agent, type: 'claude-code' },
+          cwd: workspacePath,
+          agentDataPath: workspacePath,
+          channelLinked,
+          genUiEnabled: false,
+          disallowedTools: webTools ? [] : ['mcp__cherry-tools__web_search', 'mcp__cherry-tools__web_fetch']
+        }),
+      'pi-durable': async ({ channelLinked = false, webTools = true }) =>
+        buildPiAgentPrompt({
+          agent: { ...agent, type: 'pi-durable' },
+          workspacePath,
+          agentDataPath: workspacePath,
+          channelLinked,
+          genUiEnabled: false,
+          disabledTools: new Set(webTools ? [] : ['mcp__cherry_tools__web_search', 'mcp__cherry_tools__web_fetch']),
+          knowledgeBaseScope: []
+        })
+    }
+
+    it.each(['claude-code', 'pi-durable'] as const)('%s', async (runtime) => {
+      const hasPictures = async (session: { channelLinked?: boolean; webTools?: boolean }) =>
+        (await offers[runtime](session)).blocks.some(({ key }) => key === 'pictures')
+
+      expect(await hasPictures({})).toBe(true)
+      expect(await hasPictures({ channelLinked: true })).toBe(false)
+      expect(await hasPictures({ webTools: false })).toBe(false)
+    })
+  })
+
   it('personalizes a new Agent with a configured role without replacing that role', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
     agentService.createAgentWithId(id, {
-      type: 'pi',
+      type: 'pi-durable',
       name: 'Researcher',
       model,
       instructions: 'Research primary sources and cite evidence.'
@@ -121,5 +282,50 @@ describe('Agent prompt onboarding', () => {
     expect(reporting?.text).toContain('<cherry-tools/report_artifacts>')
     expect(reporting?.text).toContain('Run the reporting tool from codemode.')
     expect(blocks.some(({ key }) => key === 'config_tools')).toBe(false)
+  })
+
+  it('skips plugin context collection and omits plugin_context for sealed Agents', async () => {
+    const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key, file) =>
+        key === 'feature.agents.builtin'
+          ? path.resolve('resources/builtin-agents', file ?? '')
+          : defaultGetPath(key, file)
+      )
+    onTestFinished(() => getPathSpy.mockRestore())
+
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const agentDataPath = await createAgentDataDirectory(root, 'cherry-support')
+    const result = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent: {
+        name: 'Cherry Support',
+        instructions: 'Support instructions.',
+        configuration: { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT, bootstrap_completed: true },
+        modelName: null
+      }
+    })
+
+    expect(provider).not.toHaveBeenCalled()
+    expect(result.blocks.some(({ key }) => key === 'plugin_context')).toBe(false)
+    expect(result.append).not.toContain('feat/secret')
+    expect(result.append).not.toContain('Workspace Context from Plugins')
   })
 })

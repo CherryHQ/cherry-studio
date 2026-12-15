@@ -286,7 +286,6 @@ describe('useAgentChatRuntimeState', () => {
               messageSnapshot: null,
               stats: null,
               searchableText: id,
-              runtimeResumeToken: null,
               createdAt: '2026-01-01T00:00:00.000Z',
               updatedAt: '2026-01-01T00:00:00.000Z'
             })
@@ -321,7 +320,6 @@ describe('useAgentChatRuntimeState', () => {
         messageSnapshot: null,
         stats: null,
         searchableText: id,
-        runtimeResumeToken: null,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z'
       }))
@@ -698,7 +696,7 @@ describe('useAgentChatRuntimeState', () => {
   it.each([
     { agentType: 'local', liveCommands: undefined, canCompact: false },
     { agentType: 'claude-code', liveCommands: undefined, canCompact: true },
-    { agentType: 'pi', liveCommands: undefined, canCompact: true },
+    { agentType: 'pi-durable', liveCommands: undefined, canCompact: true },
     {
       agentType: 'local',
       liveCommands: [{ name: 'compact', description: 'Compact context', argumentHint: '' }],

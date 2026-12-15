@@ -3,7 +3,6 @@ import { getToolName, isToolUIPart } from 'ai'
 import { application } from '@application'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { RuntimeForkAnchorSchema } from '@data/services/agentSessionForkContract'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
@@ -29,55 +28,6 @@ function historyToolOutput(output: unknown): unknown {
   return formatToolExcerpt(computeHeadTailExcerpt(text, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS))
 }
 
-function hasNativeMetadata(row: {
-  runtimeResumeToken: string | null
-  inputContextId: string | null
-  data: { nativeSessionId?: string }
-}) {
-  return Boolean(row.runtimeResumeToken || row.data.nativeSessionId || row.inputContextId)
-}
-
-function isDestinationOwnedNativeMetadata(
-  row: {
-    runtimeResumeToken: string | null
-    inputContextId: string | null
-    data: { nativeSessionId?: string; runtimeAnchor?: unknown }
-  },
-  destinationId: string,
-  sessionId: string
-): boolean {
-  const db = application.get('DbService').getDb()
-  const destination = contexts.contextTx(db, destinationId)
-  const destinationKind = contexts.backendTx(db, destination.backendId).locator.kind
-  const checkpoint = RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor).data?.checkpoint
-  if (checkpoint?.runtime === destinationKind) {
-    if (
-      destinationKind === 'pi-durable' &&
-      checkpoint.backendId === destination.backendId &&
-      checkpoint.conversationId === destination.nativeThreadId
-    )
-      return true
-    if (
-      destinationKind !== 'pi-durable' &&
-      checkpoint.runtimeSessionId !== undefined &&
-      checkpoint.runtimeSessionId === destination.nativeThreadId
-    )
-      return true
-  }
-
-  const sameTarget = (candidate: { backendId: string; nativeThreadId: string | null }) =>
-    candidate.backendId === destination.backendId &&
-    candidate.nativeThreadId !== null &&
-    candidate.nativeThreadId === destination.nativeThreadId
-
-  if (row.inputContextId) {
-    const source = contexts.sessionContextsTx(db, sessionId).find((candidate) => candidate.id === row.inputContextId)
-    if (source) return sameTarget(source)
-  }
-
-  return false
-}
-
 /** Reuse product history only before this branch has submitted native input. */
 export async function readSessionHistory(
   sessionId: string,
@@ -89,20 +39,25 @@ export async function readSessionHistory(
   const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
+  const contextRow = contextId ? contexts.context(contextId) : undefined
+  if (contextRow?.handoffStatus === 'delivered') return
+  const hasPendingHandoff = contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
+  const maxEnd = before + Number(includeBoundary)
+  const cutoffIndex = hasPendingHandoff ? path.findIndex((row) => row.id === contextRow.handoffCutoffMessageId!) : -1
+  const sliceEnd = cutoffIndex >= 0 ? Math.min(cutoffIndex + 1, maxEnd) : maxEnd
   let locallyHandled = false
   const boundary = path.findLastIndex(
-    (row, index) => index <= before && row.data.parts?.some((part) => part.type === 'data-clear')
+    (row, index) => index < sliceEnd && row.data.parts?.some((part) => part.type === 'data-clear')
   )
-  const prefix = path.slice(boundary + 1, before + Number(includeBoundary)).filter((row) => {
+  const prefix = path.slice(boundary + 1, sliceEnd).filter((row) => {
     if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
     return !locallyHandled
   })
-  const referenceHistory = contextId && contexts.context(contextId).checkpointMapping?.referenceHistory
-  if (contextId) {
-    if (prefix.some((row) => hasNativeMetadata(row) && isDestinationOwnedNativeMetadata(row, contextId, sessionId)))
-      return
-    if (!referenceHistory && prefix.some(hasNativeMetadata)) return
-  } else if (prefix.some(hasNativeMetadata)) return
+  if (
+    prefix.some((row) => Boolean(row.contextId || row.inputContextId)) &&
+    !(contextRow?.handoffStatus === 'pending' || contextRow?.projectionState?.referenceHistory)
+  )
+    return
   const history: string[] = []
   const files: CherryMessagePart[] = []
   for (const row of prefix) {

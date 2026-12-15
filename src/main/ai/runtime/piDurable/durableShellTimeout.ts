@@ -1,10 +1,10 @@
 import type { createBashTool } from '@earendil-works/pi-durable/tools'
 
-import { PI_SHELL_TIMEOUT_SECONDS } from '../pi/piShellTimeout'
+import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 
 type ShellTool = ReturnType<typeof createBashTool>
 
-export function withDurableShellTimeout(tool: ShellTool): ShellTool {
+export function withDurableShellTimeout<T extends ShellTool>(tool: T): T {
   const properties = tool.parameters.properties as Record<string, object>
   return {
     ...tool,

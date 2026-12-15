@@ -1,3 +1,4 @@
+import { asSchema } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
@@ -97,6 +98,26 @@ describe('GeminiMessageConverter.toUIMessages', () => {
     })
     // The user message held only the absorbed functionResponse → no message emitted.
     expect(msgs).toHaveLength(1)
+  })
+
+  it('pairs an id-less functionCall with a response whose client-generated id matches no call', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [{ functionCall: { name: 'read_file', args: { path: 'a' } } }] },
+          {
+            role: 'user',
+            parts: [{ functionResponse: { id: 'read_file-1', name: 'read_file', response: { content: 'A' } } }]
+          }
+        ]
+      })
+    )
+    expect(msgs[0].parts[0]).toMatchObject({
+      type: 'dynamic-tool',
+      toolName: 'read_file',
+      state: 'output-available',
+      output: JSON.stringify({ content: 'A' })
+    })
   })
 
   it('relocates multimodal functionResponse parts into user file parts and keeps placeholders in the output', () => {
@@ -336,21 +357,6 @@ describe('GeminiMessageConverter.toAiSdkTools', () => {
     expect(tools && Object.keys(tools)).toEqual(['get_weather'])
   })
 
-  it('normalizes Gemini `parameters` (UPPERCASE type) into a usable tool', () => {
-    const tools = converter.toAiSdkTools(
-      request({
-        tools: [
-          {
-            functionDeclarations: [
-              { name: 'lookup', parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } } } }
-            ]
-          }
-        ]
-      })
-    )
-    expect(tools && Object.keys(tools)).toEqual(['lookup'])
-  })
-
   it('skips built-in tools that carry no functionDeclarations', () => {
     const tools = converter.toAiSdkTools(request({ tools: [{}] }))
     expect(tools).toBeUndefined()
@@ -369,7 +375,27 @@ describe('GeminiMessageConverter.extractStreamOptions', () => {
   })
 })
 
-describe('Gemini structured output', () => {
+describe('Gemini schemas', () => {
+  it('converts anyOf branches in tool parameters and structured output', async () => {
+    const branches = [
+      { type: 'STRING', enum: ['AUTO'] },
+      { type: 'ARRAY', items: { type: 'INTEGER' } }
+    ]
+    const schema = { type: 'OBJECT', properties: { value: { anyOf: branches } } }
+    const expectedBranches = [
+      { type: 'string', enum: ['AUTO'] },
+      { type: 'array', items: { type: 'integer' } }
+    ]
+    const expected = { type: 'object', properties: { value: { anyOf: expectedBranches } } }
+    const tools = converter.toAiSdkTools({
+      tools: [{ functionDeclarations: [{ name: 'lookup', parameters: schema }] }]
+    })
+    const { output } = converter.extractStreamOptions({ generationConfig: { responseSchema: schema } })
+
+    expect(await asSchema(tools!.lookup.inputSchema).jsonSchema).toMatchObject(expected)
+    expect(await output?.responseFormat).toMatchObject({ type: 'json', schema: expected })
+  })
+
   it.each([
     { responseMimeType: 'application/json' },
     {

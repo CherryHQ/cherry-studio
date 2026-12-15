@@ -44,8 +44,10 @@ assigning its result to the original model call. `DEFAULT_MAX_BACKGROUND` is
 the default of the host's `Settings.maxBackground()`, and `FORK_PLACEHOLDER_RESULT` and `INTERRUPTED_CALL_RESULT` are
 the texts of the results an adapter gives a child's open tool calls ([Applying a step](#applying-a-step)).
 
-`"."` is the only export. Everything an adapter needs comes from `@cherrystudio/agent-behavior`; a deep import such as
-`@cherrystudio/agent-behavior/core/facts` is a lint error (`barrel/closed`). An adapter depends on the package as
+The package has two exports. `"."` is the production entry: everything an adapter needs at runtime comes from
+`@cherrystudio/agent-behavior`. `"./testing"` holds only the fake and the contract cases (`createFakeHarness`,
+`createScriptedHost`, `harnessContract` and their types), so production code never loads them; only tests import it.
+A deep import such as `@cherrystudio/agent-behavior/core/facts` is a lint error (`barrel/closed`). An adapter depends on the package as
 `workspace:*` and resolves it through its built `dist/`, so build it before the adapter's tests import it:
 `pnpm --filter @cherrystudio/agent-behavior build`.
 
@@ -374,7 +376,9 @@ The host must also:
 - Answer `Settings.attendance`, `Settings.permissionMode` and `Approvals.facts` for a child's thread as for its root
   conversation: the gate asks with the thread of the conversation that made the call, a child's included, and a
   child's calls follow the root conversation's interaction state, permission mode and agent tool policy. Return
-  `'unavailable'` only when nobody can respond: it blocks every call that needs approval.
+  `'unavailable'` only when nobody can respond. Calls requiring approval then block by default.
+  The host can set `ApprovalHostFacts.allowUnattended` for a specific call that passes the `auto` checks
+  and has no non-bypassable restriction.
 - Recompute the views with the exported `subagentViews` when a child's approval state changes (an ask starts or is
   answered): the package emits views only after its own steps, and no step of the parent sees that change.
 
@@ -422,7 +426,7 @@ requires. The adapter supplies an `OpenContractHarness`, which opens a fresh har
 and runs each case:
 
 ```ts
-import { harnessContract, type OpenContractHarness } from '@cherrystudio/agent-behavior'
+import { harnessContract, type OpenContractHarness } from '@cherrystudio/agent-behavior/testing'
 import { describe, it } from 'vitest'
 
 const open: OpenContractHarness = async (install) => createAdapterTestHarness(install)

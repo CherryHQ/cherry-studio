@@ -23,7 +23,7 @@ If you only need a fixed workflow, use a Skill; if you only need to search a Che
 
 Path: **Settings → MCP → MCP Servers → Add**.
 
-The **Add** menu provides Quick Create, Import from JSON, Import DXT Package, Import MCPB Bundle and **Export as JSON**. Export saves every eligible server to `mcp-servers.json`, regardless of the current search or filter; built-in and in-memory servers are excluded. Duplicate eligible server names or the name `__proto__` block the entire export. To import on the destination, open **Import from JSON**, paste the file contents and confirm; names already present on the destination still cause import conflicts.
+The **Add** menu provides Quick Create, Import from JSON, Import DXT Package, Import MCPB Bundle and **Export as JSON**. Export saves every eligible server to `mcp-servers.json`, regardless of the current search or filter; built-in and in-memory servers are excluded. Server names may repeat: servers that share a name are exported under keys such as `name-2`, and the file keeps their original names; the name `__proto__` blocks the entire export. To import on the destination, open **Import from JSON**, paste the file contents and confirm; a server whose name already exists on the destination is added as another server.
 
 Export preserves stored credentials in environment variables, headers, URLs, commands and arguments unchanged, without automatic masking. Review the file and remove sensitive information before sharing. Package and local-path servers still require their files, binaries and usable paths on the destination; JSON does not bundle those dependencies.
 

@@ -5,15 +5,14 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, expect, it } from 'vitest'
 
 import { application } from '@application'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 
+import { prepareDurableBranch } from '../../piDurable/durableContext'
 import { prepareClaudeBranch, reserveClaudeBranchTx, resolveClaudeBranchResumeToken } from '../claudeContext'
 
 const dbh = setupTestDatabase()
@@ -30,25 +29,16 @@ beforeEach(() => {
   dbh.db.insert(agentSessionTable).values({ id: sessionId, workspaceId, name: 'Root', orderKey: 'a0' }).run()
 })
 
-it('reuses a reserved Claude identity only within its captured backend', () => {
+it('reuses a reserved Claude identity only within its captured configDir', () => {
   const context = prepareClaudeBranch(sessionId, '/test/claude')
-  expect(context.bindingState).toBe('pending')
+  expect(context.status).toBe('pending')
   expect(context.nativeThreadId).toBeTruthy()
   expect(prepareClaudeBranch(sessionId, '/test/claude').id).toBe(context.id)
-  // A pending anchor captured under another backend is retargeted in place rather
-  // than rejected: no native history exists to lose yet.
-  const moved = prepareClaudeBranch(sessionId, '/test/another-config')
-  expect(moved.id).toBe(context.id)
-  const movedBackend = contexts.backend(moved.backendId)
-  expect(movedBackend.locator.kind === 'claude-code' && movedBackend.locator.configDir).toBe('/test/another-config')
-  expect(sessionContexts().map((row) => row.id)).toEqual([context.id])
-  expect(
-    dbh.db
-      .select()
-      .from(agentRuntimeBackendTable)
-      .all()
-      .map((row) => row.id)
-  ).toEqual([context.backendId, moved.backendId])
+  const switched = prepareClaudeBranch(sessionId, '/test/another-config')
+  expect(switched.id).not.toBe(context.id)
+  expect(switched.runtimeMeta).toEqual({ configDir: '/test/another-config' })
+  expect(switched.status).toBe('pending')
+  expect(sessionContexts().map((row) => row.id)).toEqual([context.id, switched.id])
 })
 
 it('rolls back an edit binding with its message metadata and then captures the selected branch', () => {
@@ -60,70 +50,67 @@ it('rolls back an edit binding with its message metadata and then captures the s
   const nativeId = randomUUID()
   expect(() =>
     application.get('DbService').withWriteTx((tx) => {
-      reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
-      messages.setEditRuntimeTx(tx, sessionId, edited.id, nativeId)
+      const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
+      messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
       throw new Error('Edit was cancelled')
     })
   ).toThrow('cancelled')
   expect(sessionContexts().map((row) => row.id)).toEqual([original.id])
   expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, edited.id)).get()?.data
-      .nativeSessionId
-  ).toBeUndefined()
+    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, edited.id)).get()?.contextId
+  ).toBeNull()
 
   const branch = application.get('DbService').withWriteTx((tx) => {
     const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
-    messages.setEditRuntimeTx(tx, sessionId, edited.id, nativeId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
     return reserved
   })
   expect(prepareClaudeBranch(sessionId, '/test/claude')).toMatchObject({
     id: branch.id,
-    backendId: original.backendId,
+    runtimeMeta: original.runtimeMeta,
     nativeThreadId: nativeId,
-    bindingState: 'pending'
+    status: 'pending'
   })
   expect(contexts.context(original.id).nativeThreadId).toBe(original.nativeThreadId)
 })
 
-it('uses a fresh Claude identity when the latest native token belongs to a foreign ancestor', () => {
-  const foreign = application.get('DbService').withWriteTx((tx) => {
-    const root = ensureAgentSessionRootTx(tx, sessionId)
-    const backend = contexts.ensureBackendTx(
-      tx,
-      { version: 1, kind: 'pi-durable', fileName: 'foreign.sqlite' },
-      'bound'
-    )
-    return contexts.reserveBranchTx(tx, {
-      sessionId,
-      backendId: backend.id,
-      anchorMessageId: root,
-      nativeThreadId: '1'
-    })
+it('uses a fresh Claude identity when the latest native token belongs to a foreign branch', () => {
+  const initial = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Remember mango' }] } }
   })
-  contexts.bindContext(foreign.id, '1')
+  const foreign = prepareDurableBranch(sessionId, initial.id)
+  const foreignNativeId = randomUUID()
+  contexts.activateContext(foreign.id, foreignNativeId, { supersedeSession: false })
+  application.get('DbService').withWriteTx((tx) => {
+    messages.bindInputContextTx(tx, sessionId, initial.id, foreign.id)
+  })
   const current = messages.saveMessage({
     sessionId,
     message: { role: 'user', data: { parts: [{ type: 'text', text: 'Continue' }] } }
   })
 
-  const context = prepareClaudeBranch(sessionId, '/test/claude', '1', current.id)
+  const resume = resolveClaudeBranchResumeToken(sessionId, '/test/claude', foreignNativeId, current.id)
+  const context = prepareClaudeBranch(sessionId, '/test/claude', resume, current.id)
 
-  expect(contexts.backend(context.backendId).locator.kind).toBe('claude-code')
-  expect(context.nativeThreadId).not.toBe('1')
-  expect(context.nativeThreadId).toMatch(/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i)
-  expect(resolveClaudeBranchResumeToken(sessionId, '/test/claude', '1', current.id)).toBeUndefined()
+  expect(resume).toBeUndefined()
+  expect(context.id).not.toBe(foreign.id)
+  expect(context.runtimeKind).toBe('claude-code')
+  expect(context.nativeThreadId).not.toBe(foreignNativeId)
+  expect(context.handoffStatus).toBe('pending')
+  expect(context.projectionState?.referenceHistory).toBe(true)
 })
 
-it('resolves a resume token only from the bound destination Claude branch', () => {
+it('resolves a resume token only from the active destination Claude branch', () => {
   const context = prepareClaudeBranch(sessionId, '/test/claude')
-  contexts.bindContext(context.id, context.nativeThreadId!)
+  contexts.activateContext(context.id, context.nativeThreadId!, { supersedeSession: false })
 
   expect(resolveClaudeBranchResumeToken(sessionId, '/test/claude')).toBe(context.nativeThreadId)
   expect(resolveClaudeBranchResumeToken(sessionId, '/test/other-claude')).toBeUndefined()
 })
 
 // The first reply owns the native binding and is removed atomically when the user resends an edit.
-it('reuses the original backend after replacing the first reply', () => {
+it('reuses the original configDir after replacing the first reply', () => {
   const original = messages.saveMessage({
     sessionId,
     message: { role: 'user', data: { parts: [{ type: 'text', text: 'First request' }] } }
@@ -137,19 +124,40 @@ it('reuses the original backend after replacing the first reply', () => {
 
   const edited = application.get('DbService').withWriteTx((tx) => {
     const target = messages.readEditSnapshotTx(tx, sessionId, original.id)
-    const sourceBackendId = contexts.branchTx(tx, sessionId, reply.id)?.backendId
+    const sourceConfigDir =
+      contexts.resolveBranchContextTx(tx, sessionId, reply.id).branchContext?.row?.runtimeMeta?.configDir ?? undefined
     messages.replaceEditBranchTx(tx, sessionId, target.plan)
     const edited = messages.saveMessage(
       { sessionId, message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited request' }] } } },
       { db: tx }
     )
-    reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId, sourceBackendId)
+    reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId, sourceConfigDir)
     return edited
   })
 
   expect(prepareClaudeBranch(sessionId, '/test/claude', nativeId, edited.id)).toMatchObject({
-    backendId: root.backendId,
+    runtimeMeta: root.runtimeMeta,
     nativeThreadId: nativeId,
-    anchorMessageId: edited.id
+    handoffCutoffMessageId: edited.id
   })
+})
+
+it('supersedes an incompatible active Claude configDir context even on an empty segment', () => {
+  const original = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'cc-original').id,
+    'cc-original',
+    { supersedeSession: false }
+  ).activated
+  expect(contexts.context(original.id)).toMatchObject({ status: 'active', handoffStatus: 'none' })
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(true)
+
+  const switched = prepareClaudeBranch(sessionId, '/test/another-config')
+  expect(switched.id).not.toBe(original.id)
+  expect(switched.handoffStatus).toBe('none')
+
+  const settled = contexts.confirmNativeAdmission(switched.id)
+  expect(settled?.activated).toMatchObject({ id: switched.id, status: 'active' })
+  expect(settled?.superseded.map((row) => row.id)).toContain(original.id)
+  expect(contexts.context(original.id).status).toBe('reclaimable')
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
 })

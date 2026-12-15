@@ -4,6 +4,8 @@ import * as z from 'zod'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { getClientId } from '@main/utils/systemInfo'
+import { announcementPlainText } from '@shared/utils/announcementMarkdown'
 
 const logger = loggerService.withContext('OfficialAnnouncementService')
 const SCHEDULE_ID = 'official-announcement:poll'
@@ -136,10 +138,12 @@ export class OfficialAnnouncementService extends BaseService {
         language,
         limit: String(PAGE_SIZE)
       }).toString()
+      const headers = { 'Client-Id': getClientId() }
       let offset = 0
       while (!controller.signal.aborted) {
         url.searchParams.set('offset', String(offset))
         const response = await net.fetch(url.toString(), {
+          headers,
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
         })
         if (!response.ok) throw new Error(`Announcement request failed with HTTP ${response.status}`)
@@ -160,7 +164,10 @@ export class OfficialAnnouncementService extends BaseService {
             category: 'official',
             kind: 'announcement',
             title: announcement.title,
-            message: Array.from(announcement.content.replace(/\s+/gu, ' ').trim()).slice(0, 240).join(''),
+            message:
+              Array.from(announcementPlainText(announcement.content).replace(/\s+/gu, ' ').trim())
+                .slice(0, 240)
+                .join('') || announcement.title,
             createdAt,
             target: { kind: 'announcement', content: announcement.content }
           })

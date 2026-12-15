@@ -84,8 +84,8 @@ function requiresApproval(mode: PermissionMode, tool: string, host: ApprovalHost
 /**
  * Disabled tools, protected SQLite and direct mise mutations are blocked in every mode.
  * Ordinary global installs require approval under the root session's mode, with Full Access
- * as the deliberate exception. Plan mode stays read-only; unavailable responders block
- * approval-bound calls. Host rewrites apply in every mode.
+ * as the deliberate exception. Plan mode stays read-only. With no responder,
+ * only an explicit host grant can lift routine approval within auto-mode limits. Host rewrites apply in every mode.
  */
 export function decideApproval(
   call: GateCall,
@@ -116,16 +116,20 @@ export function decideApproval(
   )
     return { kind: 'block', reason: PLAN_BLOCK }
   if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow', ...rewritten }
-  if (autoAllowed || !requiresApproval(mode, call.tool, host)) return { kind: 'allow', ...rewritten }
+  if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, call.tool, host))
+    return { kind: 'allow', ...rewritten }
   if (attendance === 'unavailable') {
+    if (host.allowUnattended && !host.nonBypassable && !requiresApproval('auto', call.tool, host))
+      return { kind: 'allow', ...rewritten }
     return {
       kind: 'block',
       reason:
-        host.globalInstall && !host.nonBypassable
+        host.unattendedReason ??
+        (host.globalInstall && !host.nonBypassable
           ? UNATTENDED
           : host.approvalRequired
             ? UNATTENDED_REQUIRED
-            : UNATTENDED
+            : UNATTENDED)
     }
   }
   return {
@@ -142,7 +146,7 @@ export function answerVerdict(
   args: JsonValue | undefined
 ): { readonly block?: string; readonly args?: JsonValue } {
   if (answer.kind === 'denied') return { block: deniedReason(answer.feedback) }
-  if (answer.kind === 'unavailable') return { block: NOBODY_TO_APPROVE }
+  if (answer.kind === 'unavailable' || answer.kind === 'recheck') return { block: NOBODY_TO_APPROVE }
   const edited = answer.args ?? args
   return edited === undefined ? {} : { args: edited }
 }

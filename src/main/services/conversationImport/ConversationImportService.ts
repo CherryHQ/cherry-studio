@@ -11,9 +11,7 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { queueImportedHistoryTx } from '@data/services/importedSessionHistory'
-import { ensureImportedSessionHistory } from '@main/ai/runtime/pi/importedSessionHistory'
+import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { HistorySource } from '@shared/data/types/conversationImport'
 import type {
@@ -306,60 +304,61 @@ export class ConversationImportService extends BaseService {
           if (end > Date.now()) throw new Error('clock_skew')
           if (end === Date.now()) await delay(1, undefined, { signal: scan.abort.signal })
           scan.abort.signal.throwIfAborted()
-          const result = application.get('DbService').withWriteTx((tx) => {
-            const agent = agentService.getImportTargetTx(tx, preview.targetAgentId)
-            if (end >= Date.now()) throw new Error('clock_skew')
-            const existing = agentSessionService.findImportedTx(tx, session.source, session.originalSessionId)
-            if (existing) {
-              return { sessionId: existing.id, agentId: existing.agentId, existing: true }
+          const result = agentWorkspaceStorageService.runWithAdmittedWorkspace(
+            item.directory,
+            (tx, resolveWorkspaceIdTx) => {
+              const agent = agentService.getImportTargetTx(tx, preview.targetAgentId)
+              if (end >= Date.now()) throw new Error('clock_skew')
+              const existing = agentSessionService.findImportedTx(tx, session.source, session.originalSessionId)
+              if (existing) {
+                return { sessionId: existing.id, agentId: existing.agentId, existing: true }
+              }
+              const sessionId = randomUUID()
+              const workspace = item.directory
+                ? {
+                    type: 'user' as const,
+                    workspaceId: resolveWorkspaceIdTx()
+                  }
+                : { type: 'system' as const }
+              agentSessionService.createTx(
+                tx,
+                sessionId,
+                {
+                  agentId: agent.id,
+                  name: session.title.slice(0, 255),
+                  workspace
+                },
+                'conversation',
+                range.start
+              )
+              agentSessionService.setImportMetadataTx(
+                tx,
+                sessionId,
+                {
+                  source: session.source,
+                  originalSessionId: session.originalSessionId
+                },
+                end
+              )
+              agentSessionMessageService.importMessagesTx(
+                tx,
+                sessionId,
+                session.messages.map((message, index) => ({
+                  id: uuidv7({ msecs: message.timestamp, seq: index }),
+                  role: message.role,
+                  data: message.data,
+                  status: message.status,
+                  modelId: null,
+                  contextId: null,
+                  messageSnapshot: message.messageSnapshot,
+                  provenance: message.provenance,
+                  createdAt: message.timestamp,
+                  updatedAt: message.timestamp
+                }))
+              )
+              return { sessionId, agentId: agent.id, existing: false }
             }
-            const nativeSessionId = agent.type === 'pi' ? randomUUID() : null
-            const sessionId = randomUUID()
-            const workspace = item.directory
-              ? {
-                  type: 'user' as const,
-                  workspaceId: agentWorkspaceService.findOrCreateByPathTx(tx, item.directory).id
-                }
-              : { type: 'system' as const }
-            agentSessionService.createTx(
-              tx,
-              sessionId,
-              {
-                agentId: agent.id,
-                name: session.title.slice(0, 255),
-                workspace
-              },
-              'conversation',
-              range.start
-            )
-            agentSessionService.setImportMetadataTx(
-              tx,
-              sessionId,
-              {
-                source: session.source,
-                originalSessionId: session.originalSessionId
-              },
-              end
-            )
-            agentSessionMessageService.importMessagesTx(
-              tx,
-              sessionId,
-              session.messages.map((message, index) => ({
-                id: uuidv7({ msecs: message.timestamp, seq: index }),
-                role: message.role,
-                data: message.data,
-                status: message.status,
-                modelId: null,
-                messageSnapshot: message.messageSnapshot,
-                provenance: message.provenance,
-                runtimeResumeToken: nativeSessionId,
-                createdAt: message.timestamp,
-                updatedAt: message.timestamp
-              }))
-            )
-            if (nativeSessionId) queueImportedHistoryTx(tx, sessionId, nativeSessionId, session.messages.length)
-            return { sessionId, agentId: agent.id, existing: false, nativeSessionId }
-          })
+          )
           if (result.existing) {
             outcomes.push({ ref, status: 'existing', sessionId: result.sessionId, agentId: result.agentId })
             continue
@@ -372,11 +371,6 @@ export class ConversationImportService extends BaseService {
             sessionId: result.sessionId,
             agentId: result.agentId,
             initialization: 'ready'
-          }
-          try {
-            if (result.nativeSessionId) await ensureImportedSessionHistory(result.sessionId)
-          } catch {
-            outcome.initialization = 'failed'
           }
           outcomes.push(outcome)
         } catch (error) {

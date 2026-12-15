@@ -15,7 +15,6 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
 
@@ -259,8 +258,8 @@ it('reuses persisted text excerpts without cutting their line boundaries a secon
 })
 
 it('keeps history available after warming a fresh native identity and stops rebuilding after native input', async () => {
-  const context = preparePiBranch('session', head)
-  contexts.bindContext(context.id, context.nativeThreadId!)
+  const context = prepareDurableBranch('session', head)
+  contexts.bindContext(context.id, 'durable-thread-1')
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const history = await readSessionHistory('session', current.id, context.id)
   expect(history?.length).toBeGreaterThan(0)
@@ -289,11 +288,6 @@ it('retains history across a local command whose reply owns the fresh context an
     message: { id: local.id, role: local.role, status: local.status, data: local.data }
   })
   expect(messages.getSessionMessage('session', local.id).data).not.toHaveProperty('locallyHandled')
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'local-native-root' })
-    .where(eq(agentSessionMessageTable.id, notice.id))
-    .run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const content = buildAgentUserContent(current, await readSessionHistory('session', current.id, context.id))
   expect(content).toContain('Mango recorded')
@@ -335,117 +329,38 @@ it('retains attachment metadata through the existing runtime input conversion wi
 })
 
 it('preserves native recovery when existing product history has a resume token', async () => {
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({ runtimeResumeToken: 'missing-native-store' })
-    .where(eq(agentSessionMessageTable.id, head))
-    .run()
+  const ctx = prepareDurableBranch('session', head, 'missing-native-store')
+  dbh.db.update(agentSessionMessageTable).set({ contextId: ctx.id }).where(eq(agentSessionMessageTable.id, head)).run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   expect(await readSessionHistory('session', current.id)).toBeUndefined()
 })
 
-it('supplies reference history when prior native metadata belongs to a foreign runtime', async () => {
-  const foreignBackend = dbh.db.transaction((tx) => {
-    const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
-    contexts.reserveBranchTx(tx, {
-      sessionId: 'session',
-      backendId: backend.id,
-      anchorMessageId: head,
-      nativeThreadId: 'foreign-native'
-    })
-    return backend
-  })
-  const historical = dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, head)).get()!
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({
-      runtimeResumeToken: 'foreign-native',
-      data: { ...historical.data, runtimeAnchor: { checkpoint: { runtime: 'pi' } } }
-    })
-    .where(eq(agentSessionMessageTable.id, head))
-    .run()
+it('supplies reference history when a retained foreign branch switches to Claude Code', async () => {
+  const foreign = prepareDurableBranch('session', head)
+  contexts.activateContext(foreign.id, randomUUID(), { supersedeSession: false })
   const current = save('user', [{ type: 'text', text: 'Continue' }])
-  const fresh = prepareDurableBranch('session', current.id)
 
-  expect(contexts.backend(fresh.backendId).locator.kind).toBe('pi-durable')
-  expect(fresh.backendId).not.toBe(foreignBackend.id)
+  const fresh = prepareClaudeBranch('session', '/test/claude', randomUUID(), current.id)
+
+  expect(fresh.runtimeKind).toBe('claude-code')
+  expect(fresh.handoffStatus).toBe('pending')
+  expect(fresh.projectionState?.referenceHistory).toBe(true)
   const history = await readSessionHistory('session', current.id, fresh.id)
   expect(buildAgentUserContent(current, history)).toContain('Mango recorded')
 })
 
-it.each(['pi', 'claude-code'] as const)(
-  'supplies reference history when a retained Durable conversation switches to %s beneath its binding',
-  async (runtime) => {
-    const durable = prepareDurableBranch('session', head)
-    contexts.bindContext(durable.id, '7')
-    const historical = dbh.db
-      .select()
-      .from(agentSessionMessageTable)
-      .where(eq(agentSessionMessageTable.id, head))
-      .get()!
-    dbh.db
-      .update(agentSessionMessageTable)
-      .set({
-        runtimeResumeToken: '7',
-        data: {
-          ...historical.data,
-          runtimeAnchor: {
-            checkpoint: { runtime: 'pi-durable', backendId: durable.backendId, conversationId: '7' }
-          }
-        }
-      })
-      .where(eq(agentSessionMessageTable.id, head))
-      .run()
-    const current = save('user', [{ type: 'text', text: 'Continue' }])
-
-    const fresh =
-      runtime === 'pi'
-        ? preparePiBranch('session', current.id, '7')
-        : prepareClaudeBranch('session', '/test/claude', '7', current.id)
-
-    expect(fresh.nativeThreadId).not.toBe('7')
-    expect(fresh.checkpointMapping?.referenceHistory).toBe(true)
-    const history = await readSessionHistory('session', current.id, fresh.id)
-    expect(buildAgentUserContent(current, history)).toContain('Mango recorded')
-  }
-)
-
-it('withholds reference history when prior native metadata belongs to the destination runtime', async () => {
-  const destination = prepareDurableBranch('session', head)
-  contexts.bindContext(destination.id, '7')
-  const historical = dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, head)).get()!
-  dbh.db
-    .update(agentSessionMessageTable)
-    .set({
-      runtimeResumeToken: '7',
-      data: {
-        ...historical.data,
-        runtimeAnchor: {
-          checkpoint: { runtime: 'pi-durable', backendId: destination.backendId, conversationId: '7' }
-        }
-      }
-    })
-    .where(eq(agentSessionMessageTable.id, head))
-    .run()
-  const current = save('user', [{ type: 'text', text: 'Continue' }])
-
-  expect(await readSessionHistory('session', current.id, destination.id)).toBeUndefined()
-})
-
-it.each(['pi', 'pi-durable', 'claude-code'] as const)(
+it.each(['pi-durable', 'claude-code'] as const)(
   'isolates unbound %s branches without changing their source messages or creating history checkpoints',
   (runtime) => {
     const prepare = (id: string) =>
-      runtime === 'pi'
-        ? preparePiBranch('session', id)
-        : runtime === 'pi-durable'
-          ? prepareDurableBranch('session', id)
-          : prepareClaudeBranch('session', '/test/claude', undefined, id)
+      runtime === 'pi-durable'
+        ? prepareDurableBranch('session', id)
+        : prepareClaudeBranch('session', '/test/claude', undefined, id)
     const selected = prepare(head)
     const other = prepare(sibling)
     expect(selected.id).not.toBe(other.id)
-    expect(selected.anchorMessageId).toBe(head)
-    expect(other.anchorMessageId).toBe(sibling)
+    expect(selected.handoffCutoffMessageId).toBe(head)
+    expect(other.handoffCutoffMessageId).toBe(sibling)
     expect(prepare(head).id).toBe(selected.id)
     expect(prepare(sibling).id).toBe(other.id)
     const historical = dbh.db

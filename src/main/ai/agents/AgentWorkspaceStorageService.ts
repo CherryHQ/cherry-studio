@@ -3,11 +3,23 @@ import { closeSync, existsSync, lstatSync, openSync, realpathSync, unlinkSync } 
 import path from 'node:path'
 
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import {
+  agentWorkspaceEnvironmentService,
+  containsResolvedPath,
+  resolvePathVariantsSafe
+} from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
-import { createPathOverlapCheck, nearestExistingRealPathSync, type PathNameBehavior } from '@main/utils/file'
+import { terminalConversationId } from '@main/services/terminal/contracts'
+import {
+  createPathContainmentCheck,
+  createPathOverlapCheck,
+  nearestExistingRealPathSync,
+  type PathNameBehavior
+} from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -56,19 +68,85 @@ class AgentWorkspaceStorageService {
     this.blockedRelocations.delete(path.resolve(newPath))
   }
 
-  private readonly reservations = new Set<{ paths: readonly string[]; overlaps: (candidate: string) => boolean }>()
+  private readonly reservations = new Set<{
+    paths: readonly string[]
+    overlaps: (candidate: string) => boolean
+    contains: (candidate: string) => boolean
+  }>()
 
-  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
-    if ([...this.reservations].some((reservation) => reservation.overlaps(workspacePath.trim()))) {
+  assertWorkspacePathRegistrable(workspacePath: string): void {
+    const trimmed = workspacePath.trim()
+    if ([...this.reservations].some((reservation) => reservation.contains(trimmed))) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
+    if (trimmed && path.isAbsolute(trimmed)) {
+      const activeEnvPaths = agentWorkspaceEnvironmentService.listActivePaths()
+      if (activeEnvPaths.length > 0) {
+        const candidate = resolvePathVariantsSafe(trimmed)
+        if (activeEnvPaths.some((envPath) => containsResolvedPath(resolvePathVariantsSafe(envPath), candidate))) {
+          throw DataApiErrorFactory.conflict(
+            `Workspace path '${trimmed}' is in use by an active workspace environment`,
+            'Workspace'
+          )
+        }
+      }
+    }
+  }
+
+  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
+    this.assertWorkspacePathRegistrable(workspacePath)
     return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
   }
 
+  /** Runs workspace path admission synchronously outside `withWriteTx`, then enters the write transaction with no await gap. */
+  runWithAdmittedWorkspace<T>(
+    workspacePath: string | null | undefined,
+    run: (tx: DbOrTx, resolveWorkspaceIdTx: () => string) => T
+  ): T {
+    if (workspacePath != null) {
+      this.assertWorkspacePathRegistrable(workspacePath)
+    }
+    return application.get('DbService').withWriteTx((tx) =>
+      run(tx, () => {
+        if (workspacePath == null) {
+          throw DataApiErrorFactory.validation({ path: ['Workspace path is required'] })
+        }
+        return agentWorkspaceService.findOrCreateByPathTx(tx, workspacePath).id
+      })
+    )
+  }
+
+  /** Reserves an environment directory against concurrent workspace registration while releasing. */
+  reserveEnvironmentPath(envPath: string): () => void {
+    const paths = [envPath]
+    const reserved = resolvePathVariantsSafe(envPath)
+    const reservation = {
+      paths,
+      overlaps: (candidate: string) => {
+        const target = resolvePathVariantsSafe(candidate)
+        return containsResolvedPath(reserved, target) || containsResolvedPath(target, reserved)
+      },
+      contains: (candidate: string) => containsResolvedPath(reserved, resolvePathVariantsSafe(candidate))
+    }
+    this.reservations.add(reservation)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.reservations.delete(reservation)
+    }
+  }
+
+  /**
+   * Returns the release function, or why the reservation was denied: 'claimed'
+   * when a registered workspace's storage claim occupies a reserved path
+   * (persists until the claim is removed), 'in-use' when another in-flight
+   * operation holds the reservation (transient — safe to retry).
+   */
   reserveWorkspaceStorage(
     paths: readonly string[],
     ownerPaths: string | readonly string[] = []
-  ): (() => void) | undefined {
+  ): (() => void) | 'claimed' | 'in-use' | undefined {
     const managedRoot = application.getPath('feature.agents.system_workspaces')
     if (!existsSync(managedRoot)) return undefined
     const rootStat = lstatSync(managedRoot)
@@ -79,8 +157,8 @@ class AgentWorkspaceStorageService {
     const claims = agentWorkspaceService
       .listStorageClaims()
       .filter((row) => row.type !== AGENT_WORKSPACE_TYPE.SYSTEM || !owners.includes(path.resolve(row.path)))
-    const exactOverlap = createPathOverlapCheck(paths, new Map())
-    if (claims.some((row) => exactOverlap(row.path))) return undefined
+    const exactContains = createPathContainmentCheck(paths, new Map())
+    if (claims.some((row) => exactContains(row.path))) return 'claimed'
     const behaviors = new Map<string, PathNameBehavior>()
     for (const target of paths) {
       let current = path.resolve(managedRoot)
@@ -125,15 +203,16 @@ class AgentWorkspaceStorageService {
       }
       behaviors.set(path.resolve(path.dirname(target)), behavior)
     }
-    const overlaps = createPathOverlapCheck(paths, behaviors)
+    const contains = createPathContainmentCheck(paths, behaviors)
     for (const row of claims) {
-      if (overlaps(row.path)) return undefined
+      if (contains(row.path)) return 'claimed'
     }
+    const overlaps = createPathOverlapCheck(paths, behaviors)
     if (
       [...this.reservations].some((reservation) => paths.some(reservation.overlaps) || reservation.paths.some(overlaps))
     )
-      return undefined
-    const reservation = { paths, overlaps }
+      return 'in-use'
+    const reservation = { paths, overlaps, contains }
     this.reservations.add(reservation)
     return () => {
       this.reservations.delete(reservation)
@@ -150,7 +229,7 @@ class AgentWorkspaceStorageService {
     orphan = false
   ): Promise<T | undefined> {
     const release = this.reserveWorkspaceStorage(this.workspaceStoragePaths(workspace), orphan ? [] : workspace)
-    if (!release) return undefined
+    if (typeof release !== 'function') return undefined
     try {
       return await operation()
     } finally {
@@ -158,17 +237,39 @@ class AgentWorkspaceStorageService {
     }
   }
 
-  async archiveWorkspace(workspace: Workspace): Promise<void> {
+  /**
+   * Returns why no pack happened when it does not: 'busy' when another
+   * in-flight operation holds the storage reservation (transient — the caller
+   * retries), 'blocked' when a registered workspace's claim overlaps and
+   * packing is refused until that claim is removed. This lets the archive job
+   * handler tell contention apart from a completed pack instead of settling
+   * the task with the directory unpacked.
+   */
+  async archiveWorkspace(
+    workspace: Workspace,
+    isStillArchivable?: () => boolean
+  ): Promise<'archived' | 'busy' | 'blocked' | 'skipped'> {
     if (!existsSync(application.getPath('feature.agents.system_workspaces'))) await this.quiesce(workspace.id)
-    await this.withSystemWorkspaceStorage(workspace.path, async () => {
+    const release = this.reserveWorkspaceStorage(this.workspaceStoragePaths(workspace.path), workspace.path)
+    if (release === undefined) return 'archived' // no managed storage root: nothing to pack
+    if (typeof release !== 'function') return release === 'claimed' ? 'blocked' : 'busy'
+    try {
       await this.quiesce(workspace.id)
+      // The strict close above can wait arbitrarily long; a purge committed
+      // meanwhile must not be packed over. Revalidate the business state under
+      // the reservation, after the close, before any packing starts (issue
+      // #21645).
+      if (isStillArchivable && !isStillArchivable()) return 'skipped'
       const root = application.getPath('feature.agents.system_workspaces')
       const state = await this.inspect(root, workspace)
-      if (!state) return
+      if (!state) return 'archived'
       if (state.record?.operation === 'restore') await this.commitRestore(root, workspace.path, state.record)
       else if (state.record?.operation === 'purge') throw new Error('Workspace deletion is pending')
       await this.archive(root, workspace)
-    })
+      return 'archived'
+    } finally {
+      release()
+    }
   }
 
   async restoreWorkspaces<T>(workspaces: Workspace[], activate: () => T): Promise<T> {
@@ -183,7 +284,12 @@ class AgentWorkspaceStorageService {
       paths.flatMap((workspace) => this.workspaceStoragePaths(workspace)),
       paths
     )
-    if (!release)
+    if (release === 'claimed')
+      throw DataApiErrorFactory.conflict(
+        'Another registered workspace occupies this session storage path; cannot safely restore this session',
+        'Workspace'
+      )
+    if (typeof release !== 'function')
       throw DataApiErrorFactory.conflict('Workspace storage is in use; cannot safely restore this session', 'Workspace')
     try {
       const restored: Array<{ path: string; record: RestoreRecord }> = []
@@ -206,7 +312,20 @@ class AgentWorkspaceStorageService {
     }
   }
 
-  async reconcileWorkspace(workspace: Workspace, lifecycle: 'active' | 'archived'): Promise<void> {
+  /**
+   * `pack` replaces the inline compression of an archived workspace: callers
+   * that must keep packing inside the archive queue's concurrency cap (the
+   * trash sweep, per AC6) pass a callback that enqueues the pack instead of
+   * running it here. The callback fires only after this workspace's storage
+   * reservation is released, so an idle worker never sees the reservation it
+   * would report as contention. Restore-record recovery always stays inline.
+   */
+  async reconcileWorkspace(
+    workspace: Workspace,
+    lifecycle: 'active' | 'archived',
+    options: { pack?: () => Promise<void> } = {}
+  ): Promise<void> {
+    let packNeeded = false
     await this.withSystemWorkspaceStorage(workspace.path, async () => {
       const root = application.getPath('feature.agents.system_workspaces')
       const state = await this.inspect(root, workspace)
@@ -215,13 +334,34 @@ class AgentWorkspaceStorageService {
       if (state.record?.operation === 'restore') {
         const record = await this.restore(root, workspace)
         if (record && lifecycle === 'active') await this.commitRestore(root, workspace.path, record)
-      } else if (lifecycle === 'archived') await this.archive(root, workspace)
+      } else if (lifecycle === 'archived') packNeeded = await this.archive(root, workspace, options.pack !== undefined)
       else throw new Error('Active session has an unfinished workspace storage operation')
     })
+    // Enqueue only after the reservation is released: a worker starting before
+    // release would read it as contention and spend a retry without packing.
+    if (packNeeded && options.pack) await options.pack()
   }
 
-  async purgeWorkspace(workspace: Workspace): Promise<void> {
-    await this.withSystemWorkspaceStorage(workspace.path, () => this.purge(workspace), true)
+  /**
+   * Returns false when the cleanup was deferred: another in-flight operation
+   * (e.g. an archive pack) holds the storage reservation, so the directory is
+   * left for the orphan sweep. Callers that report reclamation success must
+   * propagate this instead of silently claiming the files are gone.
+   */
+  async purgeWorkspace(workspace: Workspace): Promise<boolean> {
+    // Distinguish the two ways no reservation comes back: an absent managed
+    // storage root means no workspace files exist at all — cleanup is COMPLETE,
+    // not deferred (mirrors archiveWorkspace's 'archived' shortcut) — while
+    // 'in-use'/'claimed' means a live conflict the orphan sweep retries.
+    const release = this.reserveWorkspaceStorage(this.workspaceStoragePaths(workspace.path), [])
+    if (release === undefined) return true
+    if (typeof release !== 'function') return false
+    try {
+      await this.purge(workspace)
+      return true
+    } finally {
+      release()
+    }
   }
 
   async reclaimOrphanWorkspace(workspacePath: string, options: OrphanSessionReclaimOptions): Promise<string[]> {
@@ -245,9 +385,14 @@ class AgentWorkspaceStorageService {
   }
 
   private async quiesce(sessionId: string): Promise<void> {
+    const terminals = await application
+      .get('TerminalService')
+      .closeConversation(terminalConversationId.parse(sessionId))
     const runtime = application.get('AgentSessionRuntimeService')
     await runtime.cancelSessionForks(sessionId)
     await runtime.closeSessionForArchive(sessionId)
+    if (terminals.some((state) => state.cleanup !== 'confirmed'))
+      throw new Error('Terminal cleanup remains unconfirmed')
   }
 
   private async inspect(root: string, workspace: Workspace) {
@@ -257,13 +402,22 @@ class AgentWorkspaceStorageService {
     return state
   }
 
-  private async archive(root: string, workspace: Workspace): Promise<void> {
+  /** Returns true when packing was deferred to the caller's queue callback. */
+  private async archive(root: string, workspace: Workspace, deferPack?: boolean): Promise<boolean> {
     const state = await this.inspect(root, workspace)
-    if (!state) return
+    if (!state) return false
     let record = state.record
     if (record && record.operation !== 'archive') throw new Error('Workspace has another pending storage operation')
+    if (deferPack) {
+      // Pack work exists only when an interrupted pack resumes or unpacked
+      // content remains; an already-packed workspace needs nothing enqueued.
+      if (!record && !state.directory && !state.pending) return false
+      if (!record && (state.archive || (state.directory && state.pending)))
+        throw new Error('Workspace storage has unverified copies')
+      return true
+    }
     if (!record) {
-      if (!state.directory && !state.pending) return
+      if (!state.directory && !state.pending) return false
       if (state.archive || (state.directory && state.pending))
         throw new Error('Workspace storage has unverified copies')
       record = {
@@ -280,6 +434,7 @@ class AgentWorkspaceStorageService {
       await storage.writeWorkspaceStorageRecord(workspace.path, record)
     }
     await this.finishArchive(root, workspace.path, record)
+    return false
   }
 
   private async finishArchive(root: string, workspace: string, initial: ArchiveRecord): Promise<void> {

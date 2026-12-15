@@ -1,4 +1,5 @@
 import type { ExportableMessage } from '@renderer/types/messageExport'
+import { readTextFile } from '@renderer/utils/file'
 import { markdownToPlainText } from '@renderer/utils/markdown'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
 import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
@@ -37,24 +38,94 @@ export function getTitleFromString(str: string, length: number = 80): string {
   return title
 }
 
+interface MarkdownSegment {
+  text: string
+  isCode: boolean
+}
+
+const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
+const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+
+/**
+ * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
+ * so nested, empty, and unclosed code fences keep their exact contents untouched.
+ */
+function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
+  const lines = content.match(/[^\n]*\n|[^\n]+$/g)
+  if (!lines) return [{ text: content, isCode: false }]
+
+  const segments: MarkdownSegment[] = []
+  let buffer = ''
+  let openFence: { char: '`' | '~'; length: number } | null = null
+
+  const flush = (isCode: boolean) => {
+    if (!buffer) return
+    segments.push({ text: buffer, isCode })
+    buffer = ''
+  }
+
+  for (const line of lines) {
+    const lineBreakIndex = line.endsWith('\r\n') ? line.length - 2 : line.endsWith('\n') ? line.length - 1 : line.length
+    const lineBody = line.slice(0, lineBreakIndex)
+    const lineBreak = line.slice(lineBreakIndex)
+
+    if (!openFence) {
+      const match = FENCE_OPEN_REGEX.exec(lineBody)
+      if (match) {
+        const [, fence, info] = match
+        const char = fence[0] as '`' | '~'
+        // Backtick fence info strings cannot contain backticks (keeps line-leading inline code intact).
+        if (char === '~' || !info.includes('`')) {
+          flush(false)
+          openFence = { char, length: fence.length }
+          buffer = line
+          continue
+        }
+      }
+      buffer += line
+      continue
+    }
+
+    const closeMatch = FENCE_CLOSE_REGEX.exec(lineBody)
+    if (closeMatch && closeMatch[1][0] === openFence.char && closeMatch[1].length >= openFence.length) {
+      buffer += lineBody
+      flush(true)
+      openFence = null
+      // Keep the trailing line break in prose so adjacent lines normalize unchanged.
+      buffer = lineBreak
+      continue
+    }
+
+    buffer += line
+  }
+
+  flush(openFence !== null)
+  return segments
+}
+
 /**
  * 处理文本中的引用标记
  * @param content 原始文本内容
  * @param mode 处理模式：'remove' 移除引用，'normalize' 标准化为Markdown格式
  * @returns 处理后的文本
  */
-export const processCitations = (content: string, mode: 'remove' | 'normalize' = 'remove'): string => {
-  // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[a-zA-Z]*\n[\s\S]*?\n```)/g
-  const parts = content.split(codeBlockRegex)
-
-  const processedParts = parts.map((part, index) => {
-    // 如果是代码块(奇数索引),则原样返回
-    if (index % 2 === 1) {
+export const processCitations = (
+  content: string,
+  mode: 'remove' | 'normalize' = 'remove',
+  formatFootnoteLabel: (num: string) => string = (num) => num
+): string => {
+  const processedParts = splitMarkdownCodeFences(content).map(({ text: part, isCode }) => {
+    if (isCode) {
       return part
     }
 
-    let result = part
+    const inlineCode: string[] = []
+    let sentinel = '\uE000'
+    while (part.includes(sentinel)) sentinel += '\uE000'
+    let result = part.replace(/(`+)[^\r\n]+?\1/g, (match) => {
+      inlineCode.push(match)
+      return `${sentinel}${inlineCode.length - 1}${sentinel}`
+    })
 
     if (mode === 'remove') {
       // 移除各种形式的引用标记
@@ -67,13 +138,13 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       // 标准化引用格式为Markdown脚注格式
       result = result
         // 将 [<sup data-citation='...'>数字</sup>](链接) 转换为 [^数字]
-        .replace(/\[<sup[^>]*data-citation[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, '[^$1]')
+        .replace(/\[<sup[^>]*data-citation[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将 [<sup>数字</sup>](链接) 转换为 [^数字]
-        .replace(/\[<sup[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, '[^$1]')
+        .replace(/\[<sup[^>]*>(\d+)<\/sup>\]\([^)]*\)/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将独立的 <sup data-citation='...'>数字</sup> 转换为 [^数字]
-        .replace(/<sup[^>]*data-citation[^>]*>(\d+)<\/sup>/g, '[^$1]')
+        .replace(/<sup[^>]*data-citation[^>]*>(\d+)<\/sup>/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
         // 将 [数字] 转换为 [^数字]（但要小心不要转换其他方括号内容）
-        .replace(/\[(\d+)\](?!\()/g, '[^$1]')
+        .replace(/\[(\d+)\](?!\()/g, (_, num) => `[^${formatFootnoteLabel(num)}]`)
     }
 
     // 按行处理，保留Markdown结构
@@ -81,13 +152,15 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
     const processedLines = lines.map((line) => {
       // 如果是引用块或其他特殊格式，不要修改空格
       if (line.match(/^>|^#{1,6}\s|^\s*[-*+]\s|^\s*\d+\.\s|^\s{4,}/)) {
-        return line.replace(/[ ]+/g, ' ').replace(/[ ]+$/g, '')
+        return line.replace(/(?<=\S)[ ]+/g, ' ').replace(/[ ]+$/g, '')
       }
       // 普通文本行，清理多余空格但保留基本格式
       return line.replace(/[ ]+/g, ' ').trim()
     })
 
-    return processedLines.join('\n')
+    const restored = processedLines.join('\n')
+    if (inlineCode.length === 0) return restored
+    return restored.replace(new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'), (_, idx) => inlineCode[Number(idx)])
   })
 
   return processedParts.join('').trim()
@@ -119,7 +192,7 @@ async function readPastedTextFileContents(messages: readonly ExportableMessage[]
     [...candidatesBySourceId].map(async ([sourceId, paths]) => {
       for (const path of paths) {
         try {
-          contents.set(sourceId, await window.api.fs.readText(path))
+          contents.set(sourceId, await readTextFile(path, { detectEncoding: true }))
           return
         } catch {
           // Leave the token's display label as the copy output for this file.

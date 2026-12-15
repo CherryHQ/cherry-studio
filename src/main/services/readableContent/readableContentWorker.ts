@@ -4,6 +4,8 @@ import { Readability } from '@mozilla/readability'
 import { JSDOM } from 'jsdom'
 import TurndownService from 'turndown'
 
+import { applyTableRules } from '../../utils/htmlToMarkdown'
+
 const SAFE_JSDOM_URL = 'http://localhost/'
 
 export type ReadableContentWorkerInput =
@@ -88,7 +90,9 @@ try {
       content = article?.textContent || ''
 
       if (article && input.format === 'markdown') {
-        content = new TurndownService().turndown(article.content || '').trim()
+        content = applyTableRules(new TurndownService())
+          .turndown(article.content || '')
+          .trim()
       }
     } finally {
       dom.window.close()
