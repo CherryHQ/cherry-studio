@@ -38,6 +38,8 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     idle = new Emitter()
     const get = application.getContainer().get.bind(application.getContainer())
     vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'PreferenceService')
+        return { get: (key: string) => key === 'app.computer_use.agent_control.enabled' }
       if (name === 'AutomationReplService')
         return {
           beginRun: () => ({ execute: async () => output, reset: async () => output, finish: async () => {} }),
@@ -69,6 +71,13 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     terminal?.dispose()
     idle?.dispose()
     vi.restoreAllMocks()
+  })
+
+  it('advertises only the enabled surface over MCP before the first tool call', async () => {
+    const tools = await client.listTools()
+    const description = tools.tools.find((tool) => tool.name === 'js')?.description
+    expect(description).toContain('cherry-computer')
+    expect(description).not.toContain('cherry-browser')
   })
 
   it.each([false, true])(

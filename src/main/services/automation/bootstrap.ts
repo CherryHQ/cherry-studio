@@ -2,9 +2,11 @@ export function automationBootstrap(): string {
   return `(() => {
     const call = globalThis.__hostCall, print = globalThis.__print;
     delete globalThis.__hostCall; delete globalThis.__print;
+    const silent = new WeakSet();
     const invoke = async (domain, name, args = {}, target) => {
       const response = JSON.parse(await call(domain, JSON.stringify({name, args, target})));
       if (!response.ok) throw Object.assign(new Error(response.error.message), response.error);
+      if (domain === 'computer' && args.emit === false && response.value && typeof response.value === 'object') silent.add(response.value);
       return response.value;
     };
     const tab = target => Object.freeze({
@@ -28,7 +30,28 @@ export function automationBootstrap(): string {
       find: query => invoke('browser', 'find', query, target),
       handleDialog: options => invoke('browser', 'handleDialog', options, target)
     });
-    const app = target => Object.freeze({
+    const windowHandle = target => Object.freeze({
+      pressKey: key => invoke('computer','windowInput',{type:'pressKey',key},target),
+      typeText: text => invoke('computer','windowInput',{type:'typeText',text},target),
+      scroll: (direction,pages) => invoke('computer','windowInput',{type:'scroll',direction,pages},target),
+      getAXState: (options = {}) => invoke('computer', 'windowAX', options, target),
+      query: (selector, options = {}) => invoke('computer', 'windowQuery', {...options, selector}, target),
+      verify: conditions => invoke('computer', 'windowVerify', {conditions}, target),
+      waitFor: (conditions, options = {}) => invoke('computer', 'windowWait', {...options, conditions}, target),
+      locator: selector => Object.freeze({
+        click: () => invoke('computer', 'locatorAct', {selector, type: 'click'}, target),
+        setValue: value => invoke('computer', 'locatorAct', {selector, type: 'setValue', value}, target),
+        selectText: (text, options = {}) => invoke('computer', 'locatorAct', {...options, selector, type: 'selectText', text}, target),
+        performSecondaryAction: actionId => invoke('computer', 'locatorAct', {selector, type: 'performSecondaryAction', actionId}, target),
+        verify: expect => invoke('computer', 'windowVerify', {conditions: [{selector, expect}]}, target),
+        waitFor: (expect, options = {}) => invoke('computer', 'windowWait', {...options, conditions: [{selector, expect}]}, target)
+      })
+    });
+    const app = ({target, windowSupport}) => Object.freeze({
+      ...(windowSupport ? {
+        getWindows: () => invoke('computer', 'getWindows', {}, target),
+        getWindow: async id => windowHandle((await invoke('computer', 'getWindow', {id}, target)).target)
+      } : {}),
       getAXState: (options = {}) => invoke('computer', 'getAXState', options, target),
       getScreenshot: () => invoke('computer', 'getScreenshot', {}, target),
       getAXStateAndScreenshot: (options = {}) => invoke('computer', 'getAXStateAndScreenshot', options, target),
@@ -48,10 +71,11 @@ export function automationBootstrap(): string {
       documentation: () => invoke('browser', 'documentation')
     });
     globalThis.computer = Object.freeze({
-      getApp: async query => app((await invoke('computer', 'getApp', {query})).target),
+      getApp: async query => app(await invoke('computer', 'getApp', {query})),
       listApps: () => invoke('computer', 'listApps'),
       documentation: () => invoke('computer', 'documentation')
     });
     globalThis.console = Object.freeze({log: (...values) => print(values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' '))});
+    return silent;
   })()`
 }

@@ -25,11 +25,15 @@ await tab.getAXState()
 
 Browser actions do not automatically capture AX state. Explicit observations return bounded full trees, so internal snapshots cannot consume a model-facing diff baseline. Computer refs include an observation generation. Screenshot-only observations do not grant element refs. Computer AX output uses `tree.elements` and byte-bounded pages from one captured snapshot. `getAXState({ cursor })` consumes the next page without native recapture, revalidating the task and app lease. Actions, fresh observations and rebinding invalidate cursors; only delivered nodes receive usable refs. Native `tree.truncated` and output pagination remain separate. The JS return retains its display outline, but model output emits only structured nodes to avoid doubling the budget. Initial binding uses a smaller page to leave room for documentation; read one page per cell. Browser and Computer usage instructions are versioned in [Browser API](../../../../resources/skills/cherry-browser/references/api.md) and [Computer API](../../../../resources/skills/cherry-computer/references/api.md), emitted once per surface and available again through `documentation()`.
 
-The pinned SDK 0.1.6 provides `perform()`, separating execution from observation. AX reads request `includeScreenshot: false`, skipping native capture rather than discarding an image after capture. SDK and native packages must use matching versions; no local checkout dependency is committed. Name resolution works for running apps; background launch is supported on macOS and waits for an accessible window. Unsupported launch on other platforms is explicit.
+The pinned SDK 0.1.11 provides `perform()`, separating execution from observation. AX reads request `includeScreenshot: false`, skipping native capture rather than discarding an image after capture. SDK and native packages must use matching versions; no local checkout dependency is committed. Name resolution works for running apps; background launch is supported on macOS and waits for an accessible window. Unsupported launch on other platforms is explicit.
 
 Observation text and images share an ID. Output retains newer complete image groups within four images / 16 MB of base64, explicitly marking omitted older images. Oversized text is reported as incomplete instead of silently sliced; each explicit Browser observation is independent of prior output. Ordinary JS errors retain bindings, while cancellation/crash/reset clears them. Errors preserve code/effect and do not replay actions.
 
 Ordinary chat exposes `automation_repl` and `automation_repl_reset`. Agent runtimes expose the `automation` server's `js` and `reset` tools through their transport adapters. Browser/Computer individual MCP servers are no longer mounted for Agent sessions; Pi gives the REPL direct exposure.
+
+Computer AX reads support `emit: false` for extracting a subset in JS. A per-kernel WeakSet suppresses completion echoes for those objects. The model still receives pagination, truncation, receipts and errors. Explicit output of selected data is allowed. The host serializes desktop input and launches across owners, checks consent again after queueing and keeps approval prompts outside the queue.
+
+The [window API](../../../../resources/skills/cherry-computer/references/windows.md) requires the window SDK and a runtime advertising both window inventory and selection. Each window belongs to its run and app session. Locator polls and writes pass through the same authorization checks. With the new SDK, macOS, Windows and X11 request a 500 ms input gap with up to 2 s of waiting. Wayland skips the unsupported option. Pointer monitoring remains off.
 
 ## Context feedback
 
@@ -50,6 +54,8 @@ No cross-platform desktop acceptance is implied by kernel or protocol checks. Na
 ## Local SDK development
 
 Build the SDK with `npm run sdk:build` in its workspace and build the matching native app with the platform script. For this checkout only, point the existing `node_modules/@cherrystudio/computer-use` symlink to the SDK package and `.context/computer-use-runtime` to its matching native artifact, preserving both original links under `.context/`. Restart the tracked Electron instance after changing these links. Keep package manifests and lockfiles pinned to published versions; reinstalling dependencies restores the published client. Restore both links together to roll back.
+
+To replay the window contract in QuickJS without replacing the installed dependency, set `CHERRY_TEST_COMPUTER_SDK` to the absolute path of the built SDK's `dist/index.cjs` and run `pnpm test:main src/main/services/automation/__tests__/ComputerAutomationSession.test.ts`. The test substitutes the native transport. Run again without the variable to check the published dependency.
 
 The macOS Dev bundle has a separate permission identity from the release bundle. Grant it Accessibility and Screen Recording before desktop acceptance; a successful native handshake or build does not prove those permissions.
 
