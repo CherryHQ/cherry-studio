@@ -11,6 +11,7 @@ import {
   type ComposerFollowupQueueSnapshot
 } from '@shared/ai/composerFollowups'
 import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
@@ -387,9 +388,9 @@ export class ComposerFollowupQueueService extends BaseService {
   private agentWorkspacePath(topicId: string): AbsoluteFilePath | undefined {
     if (!isAgentSessionTopic(topicId)) return undefined
     try {
-      const workspace = agentSessionService.getById(extractAgentSessionId(topicId)).workspace
-      if (workspace.type !== 'user') return undefined
-      return AbsoluteFilePathSchema.parse(workspace.path)
+      const session = agentSessionService.getById(extractAgentSessionId(topicId))
+      if (session.workspace.type !== 'user') return undefined
+      return AbsoluteFilePathSchema.parse(getSessionWorkingDirectory(session))
     } catch {
       return undefined
     }

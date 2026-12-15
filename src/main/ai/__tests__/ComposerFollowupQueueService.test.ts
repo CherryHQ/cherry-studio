@@ -11,9 +11,10 @@ import type { AbsoluteFilePath } from '@shared/types/file'
 import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
 
 const agentWorkspace = vi.hoisted(() => ({ path: '/workspace', type: 'user' as 'user' | 'system' }))
+const agentEnvironment = vi.hoisted(() => ({ current: null as { path: string } | null }))
 
 vi.mock('@main/data/services/AgentSessionService', () => ({
-  agentSessionService: { getById: vi.fn(() => ({ workspace: agentWorkspace })) }
+  agentSessionService: { getById: vi.fn(() => ({ workspace: agentWorkspace, environment: agentEnvironment.current })) }
 }))
 
 vi.mock('@main/services/file', () => ({
@@ -61,6 +62,7 @@ describe('ComposerFollowupQueueService', () => {
 
   beforeEach(() => {
     agentWorkspace.type = 'user'
+    agentEnvironment.current = null
     BaseService.resetInstances()
     MockMainCacheServiceUtils.resetMocks()
     MockApplicationUtils.resetServices()
@@ -285,6 +287,124 @@ describe('ComposerFollowupQueueService', () => {
     expect(request.userMessageParts.at(-1)).toMatchObject(
       copied ? { filename: 'system.txt' } : { url: 'file:///workspace/system.txt', filename: 'system.txt' }
     )
+  })
+
+  it('uses a direct file reference for files inside the bound workspace environment', async () => {
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '/worktrees/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const envFilePath = '/worktrees/session-env/src/index.ts' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-env',
+            path: envFilePath,
+            name: 'index.ts',
+            origin_name: 'index.ts',
+            ext: '.ts',
+            size: 12,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).not.toHaveBeenCalled()
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject({
+      type: 'file',
+      url: 'file:///worktrees/session-env/src/index.ts',
+      filename: 'index.ts',
+      providerMetadata: {
+        cherry: {
+          fileTokenSourceId: 'source-env',
+          originalPath: envFilePath
+        }
+      }
+    })
+    expect(request.userMessageParts.at(-1)?.providerMetadata?.cherry?.fileEntryId).toBeUndefined()
+  })
+
+  it('internalizes parent-workspace files outside the bound workspace environment', async () => {
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '/worktrees/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const parentFilePath = '/workspace/parent.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-parent',
+            path: parentFilePath,
+            name: 'parent.txt',
+            origin_name: 'parent.txt',
+            ext: '.txt',
+            size: 8,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: parentFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject({
+      type: 'file',
+      url: 'file:///internal/entry-1.txt',
+      filename: 'parent.txt',
+      providerMetadata: {
+        cherry: {
+          fileEntryId: 'entry-1',
+          fileTokenSourceId: 'source-parent',
+          originalPath: parentFilePath
+        }
+      }
+    })
+  })
+
+  it('internalizes files when a system workspace carries an environment path', async () => {
+    agentWorkspace.type = 'system'
+    agentEnvironment.current = { path: '/worktrees/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const envFilePath = '/worktrees/session-env/notes.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-system-env',
+            path: envFilePath,
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: envFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
   })
 
   it('materializes attachment bytes in main when dispatching a queued draft', async () => {
