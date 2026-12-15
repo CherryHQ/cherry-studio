@@ -134,8 +134,9 @@ export interface Observation {
  *
  * The gate reads `permissionMode` and `attendance` with the thread of the conversation that made the call, a child's
  * included; answer a child's as its root conversation's (its permission mode and whether a person attends it).
- * `attendance` is `'unavailable'` only when nobody can respond: a call that needs approval is then blocked, so
- * answering it for a child whose root has a person attending denies every such call the child makes.
+ * `attendance` is `'unavailable'` only when nobody can respond. Approval-bound calls then block by default.
+ * An explicit `allowUnattended` grant can lift routine approval only within auto-mode limits and never
+ * for non-bypassable calls.
  *
  * @harness coding-agent Read from Cherry's preferences at decision time.
  * @harness durable The same reads; nothing is stored in the harness.

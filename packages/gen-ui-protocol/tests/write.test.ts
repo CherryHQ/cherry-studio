@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { findGenUiIssues, type GenUiInput, genUiInputSchema } from '../src'
+import { collectGenUiIssues, formatGenUiIssue, findGenUiIssues, type GenUiInput, genUiInputSchema } from '../src'
 
 function issues(elements: unknown[]): string[] {
   return findGenUiIssues(genUiInputSchema.parse({ elements }))
@@ -168,6 +168,83 @@ describe('structural checks', () => {
     const reported = issues([...usable, ...unusable].map(image))
     expect(reported).toEqual(
       unusable.map((src) => `Image "image:${src}" src must be an http(s) URL or the path of a local image file.`)
+    )
+  })
+
+  it('distinguishes invalid sources from file paths and appends unsupported files in order', () => {
+    const files = ['out/a.png', '/tmp/a.png', 'C:\\out\\a.png']
+    const invalid = [
+      'file:///tmp/a.png',
+      'data:image/png;base64,AAAA',
+      'javascript:alert(1)',
+      '',
+      'https://',
+      '\\\\host\\share\\a.png',
+      '//host/share/a.png'
+    ]
+    const input = genUiInputSchema.parse({
+      elements: [...files, ...invalid, 'HTTP://example.com/a.png', 'https://example.com/a.png'].map((src) => ({
+        id: 'img:' + src,
+        type: 'Image',
+        props: { src, alt: 'A' }
+      }))
+    })
+    const errors = invalid.map((src) => ({ code: 'image_invalid_source', id: 'img:' + src }))
+    expect(collectGenUiIssues(input)).toEqual(errors)
+    expect(collectGenUiIssues(input, { localImages: true })).toEqual(errors)
+    expect(collectGenUiIssues(input, { localImages: false })).toEqual([
+      ...errors,
+      ...files.map((src) => ({ code: 'image_file_path_unsupported', id: 'img:' + src }))
+    ])
+  })
+
+  it('retains the ordered details needed to localize every structural issue', () => {
+    const input = genUiInputSchema.parse({
+      elements: [
+        { id: 'p', type: 'Image', props: { src: 'a.png', alt: 'A' } },
+        { id: 'root', type: 'Stack', props: {}, children: ['ghost', 'p', 'p', 'root'] },
+        { id: 'p', type: 'Divider', props: {} },
+        { id: 'tabs', type: 'Tabs', props: {}, children: ['bad'] },
+        { id: 'bad', type: 'Image', props: { src: 'file:///a', alt: 'B' } },
+        { id: 'tab', type: 'Tab', props: { label: 'T' } },
+        { id: 'x', type: 'Input', props: { name: 'city' } },
+        { id: 'y', type: 'Select', props: { name: 'city', options: ['A'], defaultValue: 'B' } },
+        { id: 'send', type: 'Button', props: { label: 'Go', message: '{date}' } },
+        {
+          id: 'pie',
+          type: 'Chart',
+          props: {
+            type: 'pie',
+            categories: ['A'],
+            series: [
+              { name: 'X', values: [-2, 1] },
+              { name: 'Y', values: [1] }
+            ]
+          }
+        }
+      ]
+    })
+    expect(collectGenUiIssues(input, { localImages: false })).toEqual([
+      { code: 'duplicate_element_id', id: 'p' },
+      { code: 'missing_child', id: 'root', childId: 'ghost' },
+      { code: 'duplicate_child', childId: 'p' },
+      { code: 'tabs_invalid_child', id: 'tabs', childId: 'bad' },
+      { code: 'duplicate_field_name', name: 'city' },
+      { code: 'element_cycle', id: 'root' },
+      { code: 'image_invalid_source', id: 'bad' },
+      { code: 'tab_outside_tabs', id: 'tab' },
+      { code: 'field_default_outside_options', name: 'city', invalidDefaults: ['B'], options: ['A'] },
+      { code: 'button_missing_field', id: 'send', fieldName: 'date' },
+      { code: 'pie_multiple_series', id: 'pie', count: 2 },
+      { code: 'chart_series_length_mismatch', id: 'pie', seriesName: 'X', valueCount: 2, categoryCount: 1 },
+      { code: 'pie_negative_value', id: 'pie', seriesName: 'X', value: -2, category: 'A' },
+      { code: 'image_file_path_unsupported', id: 'p' }
+    ])
+    expect(formatGenUiIssue({ code: 'image_invalid_source', id: 'bad' })).toBe(
+      'Image "bad" src must be an http(s) URL or the path of a local image file.'
+    )
+    expect(formatGenUiIssue({ code: 'image_file_path_unsupported', id: 'p' })).toBe(
+      'Image "p" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.'
     )
   })
 

@@ -26,6 +26,7 @@ export async function startAgentSessionRun(input: {
   userParts: CherryMessagePart[]
   listeners: StreamListener[]
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
   /** Explicit override from a bound channel, scoped to this headless turn. */
   permissionModeOverride?: AgentPermissionMode
   /** Recipients authorized only for this run; [] deliberately disables notify. */
@@ -91,6 +92,7 @@ export async function startAgentSessionRun(input: {
         },
         {
           trustedNotifyChannels: input.trustedNotifyChannels,
+          ...(input.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
           ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
         },
         {

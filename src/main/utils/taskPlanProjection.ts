@@ -412,44 +412,18 @@ export function createTaskPlanProjector() {
 export interface LegacyTaskPlanHistoryItem {
   id: string
   role: string
-  createdAt?: number | string | null
   parts?: CherryMessagePart[]
   partIds?: string[]
   partPositions?: (number | null)[]
 }
 
-function toTimestamp(value: number | string | null | undefined): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
-  if (typeof value === 'string' && value.trim()) {
-    const parsed = Date.parse(value)
-    return Number.isFinite(parsed) ? parsed : undefined
-  }
-  return undefined
-}
-
+/**
+ * Pass items in oldest-to-newest session order. Synthetic data-agent-plan parts
+ * are appended in place without reordering the items.
+ */
 export function synthesizeLegacyHistoryTaskPlans<T extends LegacyTaskPlanHistoryItem>(items: readonly T[]): void {
-  const ordered = items.map((item, index) => ({ item, index }))
-  ordered.sort((left, right) => {
-    const leftTime = toTimestamp(left.item.createdAt)
-    const rightTime = toTimestamp(right.item.createdAt)
-    if (leftTime !== undefined && rightTime !== undefined && leftTime !== rightTime) {
-      return leftTime - rightTime
-    }
-    if (
-      left.item.createdAt !== undefined &&
-      right.item.createdAt !== undefined &&
-      left.item.createdAt !== right.item.createdAt
-    ) {
-      const a = String(left.item.createdAt)
-      const b = String(right.item.createdAt)
-      if (a !== b) return a < b ? -1 : 1
-    }
-    if (left.item.id !== right.item.id) return left.item.id < right.item.id ? -1 : 1
-    return left.index - right.index
-  })
-
   const projector = createTaskPlanProjector()
-  for (const { item } of ordered) {
+  for (const item of items) {
     if (item.role !== 'assistant' || !Array.isArray(item.parts) || item.parts.length === 0) continue
 
     const outcome = projector.applyMessage(item.id, item.parts)
