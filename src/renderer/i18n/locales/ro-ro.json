@@ -1880,7 +1880,6 @@
   "error.originalMessage": "Mesaj original",
   "error.output_token_limit_reached": "Răspunsul a atins limita de tokenuri de ieșire înainte de a se încheia. Raționamentul este inclus în această limită. Măriți limita de ieșire a modelului sau reduceți efortul de raționament, apoi reîncercați.",
   "error.parameter": "Parametru",
-  "error.pasted_text_unreadable": "Textul lipit nu a putut fi citit. Lipește-l din nou și reîncearcă.",
   "error.prompt": "Prompt",
   "error.provider": "Furnizor",
   "error.providerId": "ID furnizor",

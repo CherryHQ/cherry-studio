@@ -1878,7 +1878,6 @@
   "error.originalMessage": "Tin nhắn gốc",
   "error.output_token_limit_reached": "Phản hồi đã đạt giới hạn token đầu ra trước khi hoàn tất. Nội dung suy luận cũng được tính vào giới hạn này. Hãy tăng giới hạn đầu ra của mô hình hoặc giảm mức độ suy luận, rồi thử lại.",
   "error.parameter": "Tham số",
-  "error.pasted_text_unreadable": "Không thể đọc văn bản đã dán. Hãy dán lại văn bản rồi thử lại.",
   "error.prompt": "Lời nhắc",
   "error.provider": "Nhà cung cấp",
   "error.providerId": "ID nhà cung cấp",

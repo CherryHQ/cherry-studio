@@ -1878,7 +1878,6 @@
   "error.originalMessage": "原消息",
   "error.output_token_limit_reached": "响应达到输出 token 上限，未能完成。推理内容也计入该上限。请提高模型的输出上限或降低推理强度后重试。",
   "error.parameter": "参数",
-  "error.pasted_text_unreadable": "无法读取粘贴的文本。请重新粘贴后再试。",
   "error.prompt": "提示词",
   "error.provider": "提供商",
   "error.providerId": "提供商 ID",

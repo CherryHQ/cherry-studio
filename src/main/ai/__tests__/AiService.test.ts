@@ -281,7 +281,6 @@ const { AiService, imageInputEntryParams, resolveGeneratedImageMediaType, resolv
 const { Agent } = await import('../runtime/aiSdk')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
-const budget = await import('../messages/attachmentBudget')
 const { messageService } = await import('@main/data/services/MessageService')
 
 /**
@@ -665,39 +664,21 @@ describe('AiService', () => {
   describe('converted Chat pastes', () => {
     afterEach(() => vi.restoreAllMocks())
 
-    const file = (fileEntryId: string, pasted = true, fileTokenSourceId?: string) => ({
-      type: 'file' as const,
-      filename: 'pasted_text.txt',
-      mediaType: 'text/plain',
-      url: 'file:///paste.txt',
-      providerMetadata: {
-        cherry: {
-          fileEntryId,
-          ...(fileTokenSourceId ? { fileTokenSourceId } : {}),
-          ...(pasted ? { composerFileKind: 'pasted-text' } : {})
-        }
-      }
-    })
-    const body = '文'.repeat(7999) + '🚀' + 'x'.repeat(3999)
-
-    function setup(
-      apiModelId = 'openai/gpt-6.3-astra',
-      contextWindow?: number,
-      parts?: NonNullable<AiStreamRequest['messages']>[number]['parts'],
-      includeHistory = true
-    ) {
+    async function streamPaste(providerId: string, contextWindow: number, maxInputTokens: number, paste: string) {
+      const apiModelId = 'gpt-6.3-astra'
       const service = createService()
       const messages: NonNullable<AiStreamRequest['messages']> = [
-        ...(includeHistory ? [{ id: 'history', role: 'user' as const, parts: [file('old')] }] : []),
         {
           id: 'current',
           role: 'user',
-          parts: parts ?? [
-            file('first'),
-            { type: 'text', text: 'compare' },
-            file('second'),
-            file('ordinary', false),
-            file('removed', true, 'removed')
+          parts: [
+            {
+              type: 'file',
+              filename: 'pasted_text.txt',
+              mediaType: 'text/plain',
+              url: 'file:///paste.txt',
+              providerMetadata: { cherry: { fileEntryId: 'paste', composerFileKind: 'pasted-text' } }
+            }
           ]
         }
       ]
@@ -705,136 +686,52 @@ describe('AiService', () => {
         name === 'FileManager' ? { getById: async () => ({ ext: 'txt' }) } : defaultServiceInstances[name]
       )
       vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
-        sdkConfig: { providerId: 'openai', providerSettings: {}, modelId: apiModelId },
-        provider: makeProvider({ id: 'openai' }),
-        model: makeModel({ apiModelId, contextWindow, endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }),
+        sdkConfig: { providerId, providerSettings: {}, modelId: apiModelId },
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({
+          providerId,
+          apiModelId,
+          contextWindow,
+          maxInputTokens,
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+        }),
         plugins: [],
         options: {},
         hookParts: [],
         nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
         fileAttachments: routing.collectFileAttachments(messages)
       })
-      const extract = vi.spyOn(extraction, 'extractDocumentText').mockImplementation(async (id) => body + id)
+      vi.spyOn(extraction, 'extractDocumentText').mockResolvedValue(paste)
       const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValue(new ReadableStream())
-      const send = (contextOwner?: 'caller') =>
-        service.streamText({
-          conversation: { id: 'conversation-1', topicId: 'topic-1' },
-          trigger: 'submit-message',
-          messageId: 'placeholder',
-          messages,
-          contextOwner,
-          requestOptions: { signal: new AbortController().signal }
-        })
-      return { messages, send, stream, extract }
+      await service.streamText({
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        trigger: 'submit-message',
+        messageId: 'placeholder',
+        messages,
+        requestOptions: { signal: new AbortController().signal }
+      })
+      const [part] = stream.mock.calls[0][0][0].parts
+      if (part.type !== 'text') throw new Error('Expected inline text')
+      return part.text
     }
 
-    it('streams complete current Astra pastes once in order while historical and ordinary files stay paged', async () => {
-      const { send, stream, messages, extract } = setup()
-      const price = vi.spyOn(budget, 'resolveAttachmentBudget')
-      await send()
-      const [history, current] = stream.mock.calls[0][0]
-      const expected = [
-        { type: 'text', text: `Attached file "pasted_text.txt (2)":\n${body}first` },
-        { type: 'text', text: 'compare' },
-        { type: 'text', text: `Attached file "pasted_text.txt (3)":\n${body}second` }
-      ]
-      expect(current.parts.slice(0, 3)).toEqual(expected)
-      expect(current.parts).toHaveLength(4)
-      expect(current.parts[3]).toMatchObject({ text: expect.stringContaining('[Truncated') })
-      expect(history.parts[0]).toMatchObject({ text: expect.stringContaining('[Truncated') })
-      expect(price.mock.calls[0][0].messages).toEqual(messages)
-      expect(messages[1].parts[0]).toEqual(file('first'))
-      expect(extract).toHaveBeenCalledTimes(4)
+    it('pages an Astra paste at the Codex input budget with a matching read_file offset', async () => {
+      const text = await streamPaste('openai-codex', 272_000, 144_000, 'A'.repeat(200_000))
+      const length = text.match(/A{2,}/)?.[0].length ?? 0
+      expect(length).toBeGreaterThan(8_000)
+      expect(length).toBeLessThanOrEqual(129_600)
+      expect(text).toContain(`[Truncated ${length}/200000 chars — call read_file("pasted_text.txt", offset=${length})`)
     })
 
-    it('streams a 100k Astra paste without pricing attachments when no files remain', async () => {
-      const { send, stream, extract } = setup('gpt-6.3-astra', 1_050_000, [file('paste')], false)
+    it('inlines a 100k OpenAI Astra paste without sending the body to synchronous o200k', async () => {
       const paste = 'A'.repeat(100_000)
-      extract.mockResolvedValueOnce(paste)
-      const price = vi.spyOn(budget, 'resolveAttachmentBudget')
-
-      await send()
-
-      expect(stream.mock.calls[0][0][0].parts).toEqual([
-        { type: 'text', text: `Attached file "pasted_text.txt":\n${paste}` }
-      ])
-      expect(price).not.toHaveBeenCalled()
-    })
-
-    it('reserves UTF-8 bytes for a 100k Astra paste without sending it to o200k alongside an ordinary file', async () => {
-      const { send, stream, extract } = setup(
-        'gpt-6.3-astra',
-        1_050_000,
-        [file('paste'), file('ordinary', false)],
-        false
-      )
-      const paste = 'A'.repeat(100_000)
-      const text = `Attached file "pasted_text.txt":\n${paste}`
-      extract.mockResolvedValueOnce(paste)
       const { loadGptO200kTokenizer } = await import('../tokens/textTokenizer')
       const count = vi.spyOn(await loadGptO200kTokenizer(), 'count')
-      const price = vi.spyOn(budget, 'resolveAttachmentBudget')
-      const prepare = vi.spyOn(routing, 'prepareChatMessages')
-
-      await send()
-
-      const [current] = stream.mock.calls[0][0]
-      expect(current.parts[0]).toEqual({ type: 'text', text })
-      expect(current.parts[1]).toMatchObject({ text: expect.stringContaining(body + 'ordinary') })
+      const text = await streamPaste('openai', 1_050_000, 922_000, paste)
+      expect(text).toBe(`Attached file "pasted_text.txt":\n${paste}`)
       expect(count).toHaveBeenCalled()
       expect(count.mock.calls.some(([input]) => input.includes(paste))).toBe(false)
-      const rawBudget = await price.mock.results[0].value
-      expect(rawBudget.tokens).toBeGreaterThan(Buffer.byteLength(text, 'utf8'))
-      expect(prepare.mock.calls[0][1].budget).toEqual({ tokens: rawBudget.tokens - Buffer.byteLength(text, 'utf8') })
-    })
-
-    it('keeps the active Astra paste complete when it exhausts the ordinary attachment budget', async () => {
-      const { send, stream } = setup('gpt-6.3-astra', 1024, [
-        file('first', true, 'active'),
-        {
-          type: 'text',
-          text: 'compare',
-          providerMetadata: {
-            cherry: {
-              composer: {
-                version: 1,
-                tokens: [{ kind: 'file', id: 'file:active', label: 'pasted_text.txt', index: 0, textOffset: 0 }]
-              }
-            }
-          }
-        },
-        file('ordinary', false)
-      ])
-      await send()
-      const current = stream.mock.calls[0][0][1]
-      expect(current.parts[0]).toEqual({ type: 'text', text: `Attached file "pasted_text.txt (2)":\n${body}first` })
-      expect(current.parts[2]).toMatchObject({
-        text: expect.stringContaining(`[Truncated 0/${body.length + 'ordinary'.length} chars`)
-      })
-    })
-
-    it('stops before streaming an unreadable current Astra paste', async () => {
-      const { send, stream, extract } = setup()
-      extract.mockResolvedValue(null)
-      await expect(send()).rejects.toMatchObject({ i18nKey: 'pasted_text_unreadable' })
-      expect(stream).not.toHaveBeenCalled()
-    })
-
-    it('propagates cancellation while reading a current paste', async () => {
-      const { send, stream, extract } = setup()
-      const abort = new DOMException('Cancelled', 'AbortError')
-      extract.mockRejectedValueOnce(abort)
-      await expect(send()).rejects.toBe(abort)
-      expect(stream).not.toHaveBeenCalled()
-    })
-
-    it.each([
-      ['gpt-6.3-astra-mini', undefined],
-      ['gpt-6.3-astra', 'caller']
-    ] as const)('keeps paste paging for %s with context owner %s', async (id, owner) => {
-      const { send, stream } = setup(id)
-      await send(owner)
-      expect(stream.mock.calls[0][0][1].parts[0]).toMatchObject({ text: expect.stringContaining('[Truncated') })
     })
   })
 

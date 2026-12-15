@@ -1902,7 +1902,6 @@
   "error.originalMessage": "Pierwotna wiadomość",
   "error.output_token_limit_reached": "Odpowiedź osiągnęła limit tokenów wyjściowych przed zakończeniem. Rozumowanie również wlicza się do tego limitu. Zwiększ limit wyjściowy modelu lub zmniejsz intensywność rozumowania, a następnie spróbuj ponownie.",
   "error.parameter": "Parametr",
-  "error.pasted_text_unreadable": "Nie udało się odczytać wklejonego tekstu. Wklej go ponownie i spróbuj jeszcze raz.",
   "error.prompt": "Prompt",
   "error.provider": "Dostawca",
   "error.providerId": "ID dostawcy",

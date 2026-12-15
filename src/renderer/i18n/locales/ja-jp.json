@@ -1878,7 +1878,6 @@
   "error.originalMessage": "元のメッセージ",
   "error.output_token_limit_reached": "応答が完了する前に出力トークンの上限に達しました。推論もこの上限に含まれます。モデルの出力上限を増やすか、推論の強度を下げて再試行してください。",
   "error.parameter": "パラメータ",
-  "error.pasted_text_unreadable": "貼り付けたテキストを読み取れませんでした。もう一度貼り付けてから再試行してください。",
   "error.prompt": "プロンプトを表示する",
   "error.provider": "プロバイダー",
   "error.providerId": "プロバイダーID",

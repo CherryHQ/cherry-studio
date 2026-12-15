@@ -1878,7 +1878,6 @@
   "error.originalMessage": "Original Message",
   "error.output_token_limit_reached": "The response reached its output token limit before finishing. Reasoning also counts toward this limit. Increase the model’s output limit or reduce its reasoning effort, then retry.",
   "error.parameter": "Parameter",
-  "error.pasted_text_unreadable": "Could not read the pasted text. Paste it again and retry.",
   "error.prompt": "Prompt",
   "error.provider": "Provider",
   "error.providerId": "Provider ID",

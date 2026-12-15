@@ -1878,7 +1878,6 @@
   "error.originalMessage": "message original",
   "error.output_token_limit_reached": "La réponse a atteint sa limite de tokens de sortie avant de se terminer. Le raisonnement compte aussi dans cette limite. Augmentez la limite de sortie du modèle ou réduisez son effort de raisonnement, puis réessayez.",
   "error.parameter": "paramètre",
-  "error.pasted_text_unreadable": "Impossible de lire le texte collé. Collez-le à nouveau et réessayez.",
   "error.prompt": "mot-clé",
   "error.provider": "fournisseur",
   "error.providerId": "ID du fournisseur",

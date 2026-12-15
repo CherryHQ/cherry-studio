@@ -1878,7 +1878,6 @@
   "error.originalMessage": "Messaggio originale",
   "error.output_token_limit_reached": "La risposta ha raggiunto il limite di token di output prima di terminare. Anche il ragionamento rientra in questo limite. Aumenta il limite di output del modello o riduci lo sforzo di ragionamento, quindi riprova.",
   "error.parameter": "Parametro",
-  "error.pasted_text_unreadable": "Impossibile leggere il testo incollato. Incollalo di nuovo e riprova.",
   "error.prompt": "Prompt",
   "error.provider": "Fornitore",
   "error.providerId": "ID fornitore",

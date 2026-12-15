@@ -1878,7 +1878,6 @@
   "error.originalMessage": "Özgün Mesaj",
   "error.output_token_limit_reached": "Yanıt tamamlanmadan çıktı token sınırına ulaştı. Akıl yürütme de bu sınıra dahildir. Modelin çıktı sınırını artırın veya akıl yürütme düzeyini azaltıp yeniden deneyin.",
   "error.parameter": "Parametre",
-  "error.pasted_text_unreadable": "Yapıştırılan metin okunamadı. Metni yeniden yapıştırıp tekrar deneyin.",
   "error.prompt": "İstem",
   "error.provider": "Sağlayıcı",
   "error.providerId": "Sağlayıcı Kimliği",

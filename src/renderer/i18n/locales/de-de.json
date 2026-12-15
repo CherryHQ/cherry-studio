@@ -1878,7 +1878,6 @@
   "error.originalMessage": "Ursprüngliche Nachricht",
   "error.output_token_limit_reached": "Die Antwort hat vor dem Abschluss ihr Ausgabe-Token-Limit erreicht. Auch Denkschritte zählen zu diesem Limit. Erhöhen Sie das Ausgabelimit des Modells oder verringern Sie den Denkaufwand und versuchen Sie es erneut.",
   "error.parameter": "Parameter",
-  "error.pasted_text_unreadable": "Der eingefügte Text konnte nicht gelesen werden. Fügen Sie ihn erneut ein und versuchen Sie es noch einmal.",
   "error.prompt": "Prompt",
   "error.provider": "Anbieter",
   "error.providerId": "Anbieter-ID",

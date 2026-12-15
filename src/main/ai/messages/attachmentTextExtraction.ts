@@ -67,18 +67,12 @@ async function extract(entryId: FileEntryId, ext: string, signal?: AbortSignal):
  */
 export async function extractDocumentText(
   entryId: FileEntryId,
-  opts: { signal?: AbortSignal; encoding?: 'utf8' } = {}
+  opts: { signal?: AbortSignal } = {}
 ): Promise<string | null> {
   const fileManager = application.get('FileManager')
-  opts.signal?.throwIfAborted()
-  if (opts.encoding === 'utf8') {
-    // Composer pastes have a known encoding. Never reuse or replace an auto-detected result.
-    const { content } = await fileManager.read(entryId, { encoding: 'binary' })
-    opts.signal?.throwIfAborted()
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content)
-  }
-
   const cache = application.get('CacheService')
+
+  opts.signal?.throwIfAborted()
   const version = await fileManager.getVersion(entryId)
   const cacheKey = `doc-extraction:${entryId}:${version.mtime}:${version.size}`
   const cached = cache.get<string | null>(cacheKey)
