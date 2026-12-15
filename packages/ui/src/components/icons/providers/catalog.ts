@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 177
+ * Generated at: 2026-12-14T11:06:01.900Z
+ * Total icons: 178
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -46,6 +46,7 @@ import { ComfyuiIcon } from './comfyui/comfyui'
 import { CommandcodeIcon } from './commandcode/commandcode'
 import { ComposioIcon } from './composio'
 import { CozeIcon } from './coze'
+import { CysuoIcon } from './cysuo/cysuo'
 import { DangbeiIcon } from './dangbei'
 import { DashscopeIcon } from './dashscope'
 import { DatabricksIcon } from './databricks'
@@ -226,6 +227,7 @@ export const PROVIDER_ICON_CATALOG = {
   commandcode: CommandcodeIcon,
   composio: ComposioIcon,
   coze: CozeIcon,
+  cysuo: CysuoIcon,
   dangbei: DangbeiIcon,
   dashscope: DashscopeIcon,
   databricks: DatabricksIcon,

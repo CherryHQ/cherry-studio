@@ -4,6 +4,7 @@
  * can attribute the request without consulting mutable rotation state later.
  */
 
+import { LoadAPIKeyError } from '@ai-sdk/provider'
 import { isEmpty } from 'es-toolkit/compat'
 
 import { application } from '@application'
@@ -427,6 +428,24 @@ export async function resolveProviderAiSdkConfig(
     {
       match: (p) => matchesPreset(p, SystemProviderIds.cherryin),
       build: withSelectedApiKey(buildCherryinConfig)
+    },
+    {
+      match: (p, id) => id === 'anthropic' && matchesPreset(p, 'cysuo'),
+      build: withSelectedApiKey((ctx): ProviderConfig<'anthropic'> => {
+        // Cysuo requires Bearer auth. An empty token makes the SDK fall back to ANTHROPIC_API_KEY.
+        if (!ctx.routeOnly && !ctx.baseConfig.apiKey.trim()) {
+          throw new LoadAPIKeyError({ message: t('code.cli_config.missing_credentials', { tool: 'Cysuo' }) })
+        }
+        return {
+          providerId: 'anthropic',
+          endpoint: ctx.endpoint,
+          providerSettings: {
+            baseURL: ctx.baseConfig.baseURL,
+            authToken: ctx.baseConfig.apiKey,
+            ...buildCommonOptions(ctx)
+          }
+        }
+      })
     },
     { match: (_, id) => id === 'newapi', build: withSelectedApiKey(buildNewApiConfig) },
     { match: (_, id) => id === 'aihubmix', build: withSelectedApiKey(buildAiHubMixConfig) },
