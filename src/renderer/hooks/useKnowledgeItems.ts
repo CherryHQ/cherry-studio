@@ -287,14 +287,16 @@ export const useReindexKnowledgeItem = (baseId: string) => {
         return Promise.reject(new Error('Knowledge base id is required'))
       }
 
+      if (itemIds.length === 0) {
+        return
+      }
+
       setError(undefined)
       setIsReindexing(true)
 
       let reindexError: Error | undefined
       try {
-        for (const batchItemIds of chunkKnowledgeItemIds(itemIds)) {
-          await ipcApi.request('knowledge.reindex_items', { baseId, itemIds: batchItemIds })
-        }
+        await ipcApi.request('knowledge.reindex_items', { baseId, itemIds })
       } catch (error) {
         reindexError = normalizeKnowledgeError(error)
 
