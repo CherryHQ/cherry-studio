@@ -1,0 +1,71 @@
+# Agent Note: Host diff surface, DiffSourceProvider contract, and turn-scoped review
+
+Status: proposed
+
+English | [中文](2026-12-15-host-diff-surface.zh.md)
+
+## Problem
+
+Cherry Studio currently renders diffs through `@pierre/diffs` in inline tool cards ([AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)) while [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) runs its own separate Pierre worker pool and theme sync. Meanwhile, [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md) planned for each domain plugin (`plugins/vcs`, `plugins/code-hosting`) to register an entire standalone right panel (`agentRightPanelSlot`) and bundle `@pierre/diffs` directly.
+
+Leaving diff rendering and the right-panel review shell inside domain plugins causes four concrete problems:
+
+- **Duplicate heavy runtime and fragmented UX**: each plugin would create its own `@pierre/diffs` dependency, highlighting worker lifecycle, and dark-mode synchronization instead of sharing host code-style preferences, keyboard shortcuts, line-comment composer insertion, and AST worker pools.
+- **No non-VCS turn or workspace review**: when a session runs in a plain workspace directory or when VCS plugins are disabled, users have no unified `Changes` panel or message-end turn summary to review all files edited across tools in that turn or session.
+- **Blocking turn completion**: coupling message-end diff summaries to synchronous Git checkpoint capture delays turn completion in large repositories, whereas in-memory aggregation from edited tool calls finishes immediately and lets asynchronous VCS snapshots augment results afterward.
+- **Repeated UI chrome across sources**: local working-tree diffs, turn checkpoints, and remote Pull Request diffs all share the same scope-switching, compacted file tree, lazy diff loading, and line-comment review UX.
+
+This note partially supersedes [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md) for diff rendering, the right-panel diff review container, and `agentDiffSourceSlot` ownership, and builds on [Pierre code surfaces](2026-10-24-pierre-code-surfaces.md) and [module boundaries](2026-12-02-plugin-module-boundaries.md). Backend `VcsProvider`/`CodeHostingProvider` contracts, worktree provisioning, asynchronous background checkpoints, and write/PR workflows remain owned by [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md).
+
+## Proposal
+
+### 1. Strict Host vs. Plugin split
+
+| Concern | Owner | Mechanism |
+| --- | --- | --- |
+| Single `@pierre/diffs` adapter (`StyledDiffView`) & ref-counted `PierreWorkerPoolProvider` | **Host** (`src/renderer/components/diff/`) | Consumes `useCodeStyle()` and `CHERRY_CODE_THEME`; Oxlint blocks direct `@pierre/diffs` imports everywhere else in `plugins/*` and `src/renderer/`. |
+| Host right-panel container `DiffReviewPanel` (`CHANGES_PANE_ID = 'changes'`) | **Host** ([AgentRightPane.tsx](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx)) | Merges built-in session scopes with plugin scopes from `agentDiffSourceSlot`, manages compacted file tree, lazy per-file diff fetching, split/unified & wrap toggles, and composer line comments. |
+| Non-VCS in-memory turn & tool-call diff aggregation | **Host** (`src/renderer/pages/agents/diff/`) | Projects `edit` / `multi_edit` / `write` tool calls per turn along [agentTimeline.ts](../../../../src/renderer/pages/agents/messages/agentTimeline.ts) run boundaries with zero filesystem/CLI I/O. |
+| Domain diff scopes & external VCS/forge operations | **Plugins** (`plugins/*`) | Register via `agentDiffSourceSlot` in `@cherrystudio/plugin-sdk/ui/agent` (`listScopes`, `listFiles`, `loadFileDiff`, optional `loadFileContents`, `subscribe`, and error-isolated `headerActions`/`fileActions`). |
+
+### 2. Domain-neutral protocol and SDK contracts
+
+1. Add zero-runtime, type-only `packages/protocol/src/ui/diff.ts` (`@cherrystudio/protocol/ui/diff`) defining `DiffFileChangeKind`, `DiffScopeKind`, `DiffScopeGroup`, `DiffScopeDescriptor`, `DiffFileSummary`, `DiffFileHunk`, discriminated `DiffFileContent` (`'patch' | 'hunks'`), `DiffFileFullContents`, and `DiffReviewTarget` (`'scope' | 'turn' | 'tool-call'`). Protocol files keep zero VCS/forge-specific names so boundary leak tests continue to enforce domain neutrality.
+2. Extend [plugin-sdk agent UI](../../../../packages/plugin-sdk/src/ui/agent/index.ts) (`@cherrystudio/plugin-sdk/ui/agent`) with `agentDiffSourceSlot` (`AgentDiffSourceContribution`, `AgentDiffSourceContext`, `AgentDiffHeaderActionProps`, `AgentDiffFileActionProps`) and add `openDiffReview(target?: DiffReviewTarget)` to `AgentSessionActions`.
+
+### 3. Unified Pierre foundation & lint enforcement
+
+1. Extract `PierreWorkerPoolProvider` (`src/renderer/components/diff/PierreWorkerPoolProvider.tsx`) owning the shared module worker pool (`@renderer/workers/fileEditor.worker.ts`) and active theme sync, and migrate [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) onto it.
+2. Introduce `StyledDiffView` (`src/renderer/components/diff/StyledDiffView.tsx`) supporting unified patch text, raw `DiffFileHunk[]`, or `FileDiffMetadata` with optional `loadDiffFiles` expansion and inline `FileCommentBox` gutter comments.
+3. Refactor [AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx) onto `StyledDiffView` while preserving dynamic `lazy()` loading behind `AgentFileDiffView.tsx`.
+4. Extend [import-boundaries.mjs](../../../../scripts/lint/import-boundaries.mjs) so `plugins/**/*` and renderer modules outside the approved Pierre adapter allowlist cannot import `@pierre/diffs` directly.
+
+### 4. Built-in turn/tool scopes, message-end summary, and host `Changes` panel
+
+1. Pure model `agentTurnDiffModel.ts` derives per-turn and per-tool-call diffs strictly from completed/running non-failed file edit tool calls without touching disk or external tools, and exposes them via `createBuiltInSessionDiffSource(...)` using the exact same `AgentDiffSourceContribution` interface plugins implement.
+2. Completed assistant run boundaries in `AgentChat` render a compact, non-blocking message-end summary strip (`AgentTurnDiffBar`) listing changed file count, `+additions -deletions`, collapsible file list, and direct **Review** jump to `openDiffReview({ kind: 'turn', turnId })`. Inline edit tools provide an `"Open in diff panel"` trigger scoped to `{ kind: 'tool-call', toolCallId, filePath }`.
+3. `LazyDiffReviewPanel` loads `DiffReviewPanel` on demand inside `AgentRightPane` (`'changes'`). When all diff plugins are disabled, host tool diffs, turn summaries, and the `Changes` panel continue functioning cleanly; when plugins register `agentDiffSourceSlot`, their scopes and error-isolated `headerActions` / `fileActions` compose seamlessly inside the same panel.
+
+## Alternatives considered
+
+- **Keep `@pierre/diffs` and `GitDiffPanel` inside `plugins/vcs` and `plugins/code-hosting`**: rejected because it duplicates heavy diff workers and theme listeners across packages, yields inconsistent diff UX between workspace changes and PRs, and provides no right-panel or turn-scoped diff experience in non-Git workspaces.
+- **Capture message-end turn diffs only from synchronous Git checkpoints**: rejected because synchronous repository indexing delays turn completion on large workspaces and leaves non-Git folders empty; combining immediate in-memory host aggregation with optional background VCS augmentation in later layers avoids blocking turns.
+- **Put VCS/forge-specific scope names inside `@cherrystudio/protocol/ui/diff`**: rejected because protocol must remain domain-neutral so host code and SDK contracts never leak concrete plugin vocabulary.
+
+## Acceptance criteria
+
+- AC1 — Single host Pierre diff foundation (PierreWorkerPoolProvider and StyledDiffView) backs FileEditor, AgentFileDiffRenderer, and the host DiffReviewPanel using shared code theme/style preferences, while Oxlint rejects direct @pierre/diffs imports in plugins/* and unauthorized renderer modules. (verification: unit, lint)
+- AC2 — Type-only @cherrystudio/protocol/ui/diff and @cherrystudio/plugin-sdk/ui/agent (agentDiffSourceSlot and openDiffReview) expose domain-neutral diff source contracts with zero runtime protocol imports and zero VCS/forge token leaks across package boundary tests. (verification: unit)
+- AC3 — In-memory non-Git turn and tool-call diff aggregation derives file summaries, line counts, and hunks directly from canonical edit/multi_edit/write and legacy Edit/MultiEdit/Write tool calls without filesystem or external CLI I/O. (verification: unit)
+- AC4 — Host DiffReviewPanel mounts as a built-in AgentRightPane capability ('changes'), merges built-in turn/tool-call scopes with plugin-contributed diff sources, supports scope switching, compacted file tree navigation, lazy per-file diff loading, split/unified and wrap controls, and line-level review comment insertion into the session composer. (verification: renderer)
+- AC5 — Inline file-edit tool cards and completed run-boundary turn diff summaries open directly into the host DiffReviewPanel scoped to that tool call or turn, working in non-Git workspaces without delaying turn settlement. (verification: renderer)
+- AC6 — Heavy @pierre/diffs rendering stays behind dynamic lazy() boundaries in both inline message tools and the right-panel diff view, preserving toolRenderBoundary.test.ts. (verification: unit)
+- AC7 — Disabling all diff source plugins leaves host inline tool diffs, turn summaries, and the right-panel diff review fully functional with zero errors; registering a mock DiffSourceProvider dynamically surfaces its scopes, diffs, and error-isolated header/file actions in the host panel. (verification: renderer)
+- AC8 — Scoped docs, lint, typecheck, i18n, and unit/renderer tests for the host diff foundation pass cleanly. (verification: docs gate, unit, renderer)
+- AC9 — Downstream built-in plugins (plugins/vcs and plugins/github) migrate off direct @pierre/diffs imports onto agentDiffSourceSlot in follow-up layers, enabling lifecycle transition to implemented. (verification: unit, renderer)
+
+## Risks
+
+- **Nested or multi-instance Pierre worker pools**: `FileEditor` and `DiffReviewPanel` could accidentally spawn redundant pools if mounted together; `PierreWorkerPoolProvider` must detect an existing ancestor pool (`useWorkerPool()`) or share one ref-counted pool per renderer window.
+- **Line-count parity vs. full VCS diffs**: in-memory aggregation covers explicit `edit` / `multi_edit` / `write` tool calls and cannot detect edits made indirectly via arbitrary shell commands; follow-up `plugins/vcs` integration must present asynchronous repository snapshots as supplemental/authoritative VCS scopes without blocking message completion.
+- **Oxlint flat-config rule precedence**: adding a second `no-restricted-imports` override targeting `src/renderer/**/*.{ts,tsx}` can overwrite earlier renderer import restrictions unless merged cleanly with existing `import-boundaries.mjs` rules.

@@ -12,6 +12,8 @@ Putting all Git and GitHub logic directly into [AgentRightPane.tsx](../../../../
 
 This proposal partially supersedes the passive-only worktree restriction in [session worktree indicator](2026-11-13-session-worktree-indicator.md) for Cherry-managed worktree sessions while retaining its canonical Git validation, detached-HEAD handling, external-invalidation detection, and non-destructive session trash guards. Optional GitHub Agent Skills or MCP servers remain decoupled and out of scope for v1.
 
+For UI rendering and right-panel review ownership, [host diff surface](../architecture/2026-12-15-host-diff-surface.md) partially supersedes this proposal: the host owns the shared `@pierre/diffs` adapter, worker pool, generic `Changes` / review diff panel shell, in-memory non-VCS turn/tool diff aggregation, and line-level composer commenting, while `plugins/vcs` and `plugins/code-hosting` supply diff scopes, files, and domain actions through `agentDiffSourceSlot` instead of importing `@pierre/diffs` directly.
+
 ## Proposal
 
 ### 1. Package layout, process boundaries, and IPC transport

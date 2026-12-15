@@ -12,6 +12,8 @@ Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Co
 
 本提案在 Cherry 托管 worktree 会话场景下部分替代 [会话 worktree 指示器](2026-11-13-session-worktree-indicator.md) 的仅被动关联限制，同时完整保留其规范 Git 校验、detached HEAD 兼容、外部失效检测与会话移入回收站不误删 worktree 的安全约束。是否附加 GitHub Skill 或 MCP Server 保持解耦，不纳入 v1 范围。
 
+在 UI 渲染与右侧审阅面板归属上，[Host Diff 渲染底座](../architecture/2026-12-15-host-diff-surface.md)对本提案作出了部分替代：共享的 `@pierre/diffs` 适配层、Worker 池、通用 `Changes` / diff 审阅面板外壳、非 VCS 会话的内存级回合/工具 diff 聚合以及行级评论回写输入框统一归属宿主，而 `plugins/vcs` 与 `plugins/code-hosting` 通过 `agentDiffSourceSlot` 提供 diff 作用域、文件列表与领域操作，不再直接导入 `@pierre/diffs`。
+
 ## Proposal
 
 ### 1. 插件包目录、进程边界与 IPC 传输
