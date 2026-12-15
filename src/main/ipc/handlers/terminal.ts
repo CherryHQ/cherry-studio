@@ -35,10 +35,10 @@ export const terminalHandlers: IpcHandlersFor<typeof terminalRequestSchemas> = {
     owner(senderId)
     return application.get('AgentLifecycleService').retryWorkspaceCleanup(id)
   },
-  'terminal.list': async ({ sessionId, selectedId }, { senderId }) => {
+  'terminal.list': async ({ sessionId, selectedId, call }, { senderId }) => {
     owner(senderId)
     agentSessionService.getById(sessionId)
-    return service().listForView(terminalConversationId.parse(sessionId), selectedId)
+    return service().listForView(terminalConversationId.parse(sessionId), selectedId, call)
   },
   'terminal.create': async ({ sessionId, shell, operationId }, { senderId }) => {
     owner(senderId)

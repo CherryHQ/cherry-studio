@@ -19,9 +19,12 @@ import type { CodeBuddyWebUiStatus, ManagedToolStatusState } from '@shared/types
 import type { SelectionAgentCapsule } from '@shared/types/selection'
 import type { MarketplaceSkillMember, SkillSubscriptionSnapshot } from '@shared/types/skillMarketplace'
 import type { StorageHealth } from '@shared/types/storageMonitor'
+import type { TerminalResourceView } from '@shared/types/terminal'
 
 import type { TopicStatusSnapshotEntry } from '../../ai/transport'
 import type * as CacheValueTypes from './cacheValueTypes'
+
+export type RemoteIdentityFailure = { status: 'retry' } | { status: 'reset'; revision: string; devices: number }
 
 export type RemoteRelayState =
   | { status: 'connected'; endpoint: RelayEndpoint }
@@ -154,6 +157,14 @@ export type UseCacheSchema = {
   // Message-list scroll position memory, keyed per topic / agent session.
   // `null` = follow the latest message (at bottom or never scrolled).
   'chat.scroll_anchor.${topicId}': CacheValueTypes.ChatScrollAnchor | null
+  'agent.resource_tabs.${sessionId}': {
+    order: string[]
+    fileBrowserOpen: boolean
+    terminals: { id: string; title: string; generation?: string }[]
+    closeIntents: Pick<TerminalResourceView, 'id' | 'host'>[]
+    hiddenTerminalIds: string[]
+    selectedTerminalId: string | null
+  }
   // Detached Chat/Agent windows keep pane state within their renderer process. These values are
   // seeded from the matching persisted preference but never sync back to the main window.
   'ui.window.chat.sidebar.width': number
@@ -258,6 +269,14 @@ export const DefaultUseCache: UseCacheSchema = {
   },
   'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
   'chat.scroll_anchor.${topicId}': null,
+  'agent.resource_tabs.${sessionId}': {
+    order: [],
+    fileBrowserOpen: false,
+    terminals: [],
+    closeIntents: [],
+    hiddenTerminalIds: [],
+    selectedTerminalId: null
+  },
   'ui.window.chat.sidebar.width': 275,
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
@@ -364,6 +383,7 @@ export type SharedCacheSchema = {
   // API gateway  runtime running state.
   'feature.api_gateway.running': boolean
   'feature.api_gateway.endpoint': { host: string; port: number } | null
+  'feature.remote_access.identity_failure': RemoteIdentityFailure | null
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
   'feature.remote_access.relay_status': RemoteRelayState
   'feature.api_gateway.lan_running': boolean
@@ -461,6 +481,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.hermes_dashboard.status': { status: 'stopped' },
   'feature.api_gateway.running': false,
   'feature.api_gateway.endpoint': null,
+  'feature.remote_access.identity_failure': null,
   'feature.remote_access.discovery_status': 'inactive',
   'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,

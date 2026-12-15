@@ -16,6 +16,7 @@ export interface ToolCallMcpIdentity {
 
 export interface ToolCallIdentity {
   readonly toolCallId: string
+  readonly toolTaskId?: string
   /** Original AI SDK wire name; never overwritten by canonical display labels. */
   readonly wireName: string
   /** Normalized display name used by headers and built-in aliases. */

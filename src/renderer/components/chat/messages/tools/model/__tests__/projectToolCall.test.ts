@@ -35,6 +35,13 @@ describe('projectToolCall', () => {
     expect(projectToolCall(part, 'p2')).not.toBe(first)
   })
 
+  it('distinguishes Pi executions that reuse a tool call ID across tasks', () => {
+    const execution = (toolTaskId: string) =>
+      projectToolCall(makeToolPart({ toolCallId: 'bash', callProviderMetadata: { pi: { toolTaskId } } }))!.identity
+    expect(execution('first')).toMatchObject({ toolCallId: 'bash', toolTaskId: 'first' })
+    expect(execution('second')).toMatchObject({ toolCallId: 'bash', toolTaskId: 'second' })
+  })
+
   it('keeps wireName separate from canonical displayName and preserves parentToolCallId + mcp identity', () => {
     const part = makeToolPart({
       type: 'tool-mcp__github__search_code',
