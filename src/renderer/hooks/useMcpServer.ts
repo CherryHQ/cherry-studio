@@ -102,6 +102,14 @@ export const useIsToolAutoApproved = (tool: McpTool): boolean => {
   }, [mcpServers, tool])
 }
 
+type ActiveStartupAttempt = {
+  serverId: string
+  removal: Promise<boolean> | null
+}
+
+// A list startup can outlive its card when the user opens the server details.
+const activeStartupAttempts = new Set<ActiveStartupAttempt>()
+
 /**
  * Mutation-only hook for a single MCP server — no query, no N+1.
  * Use when server data is already available from a parent (e.g. from useMcpServers list).
@@ -119,7 +127,15 @@ export const useMcpServerMutations = (id: string) => {
   const invalidateCache = useInvalidateCache()
 
   const removeMcpServer = useCallback(async () => {
-    await ipcApi.request('mcp.server.remove', { serverId: id })
+    const removal = ipcApi.request('mcp.server.remove', { serverId: id })
+    const removalOutcome = removal.then(
+      () => true,
+      () => false
+    )
+    for (const attempt of activeStartupAttempts) {
+      if (attempt.serverId === id) attempt.removal = removalOutcome
+    }
+    await removal
     // The delete is committed once the IPC call returns — a failed cache
     // refresh must not surface as a delete failure.
     await invalidateCache('/mcp-servers').catch((error) =>
@@ -127,5 +143,16 @@ export const useMcpServerMutations = (id: string) => {
     )
   }, [id, invalidateCache])
 
-  return { updateMcpServer, removeMcpServer }
+  const watchServerRemoval = useCallback(() => {
+    const attempt: ActiveStartupAttempt = { serverId: id, removal: null }
+    activeStartupAttempts.add(attempt)
+    return {
+      wasRemoved: async () => attempt.removal ?? false,
+      stop: () => {
+        activeStartupAttempts.delete(attempt)
+      }
+    }
+  }, [id])
+
+  return { updateMcpServer, removeMcpServer, watchServerRemoval }
 }
