@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "Impossibile spostare la base di conoscenza",
   "knowledge.error.failed_to_reorder": "Impossibile salvare l'ordine delle basi di conoscenza",
   "knowledge.error.indexing_interrupted": "L'indicizzazione è stata interrotta dalla chiusura dell'app. Reindicizza questo elemento per completarla.",
+  "knowledge.error.local_ocr_model_not_downloaded": "Il modello OCR locale non è ancora stato scaricato. Scaricalo da Impostazioni → Modelli locali → OCR locale, quindi seleziona «Reindicizza». Le impostazioni della lingua dell’OCR di sistema non influiscono sull’analisi locale dei documenti, che utilizza il modello PaddleOCR.",
   "knowledge.error.missing_embedding_model": "Il modello di embedding usato da questa base di conoscenza non è stato trovato durante la migrazione. Ricostruisci la base di conoscenza e scegli un nuovo modello di embedding.",
   "knowledge.error.missing_vector_store": "Impossibile leggere l'archivio vettoriale di questa base di conoscenza durante la migrazione (mancante, vuoto o bloccato). La base di conoscenza è stata conservata; reindicizzala per ripristinarla.",
   "knowledge.groups.add": "Nuovo gruppo",

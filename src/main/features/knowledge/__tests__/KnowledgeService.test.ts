@@ -5,11 +5,12 @@ import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
-import type {
-  FileProcessingTask,
-  FileProcessingTaskId,
-  SettledFileProcessingTask,
-  StartedFileProcessingTask
+import {
+  LocalOcrModelNotDownloadedError,
+  type FileProcessingTask,
+  type FileProcessingTaskId,
+  type SettledFileProcessingTask,
+  type StartedFileProcessingTask
 } from '@main/features/fileProcessing'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import {
@@ -1115,6 +1116,25 @@ describe('KnowledgeService', () => {
     ])
     expect(enqueueTxMock.mock.calls.map((call) => call[1])).toEqual(['knowledge.delete-subtree'])
     expect(knowledgeItemSetSubtreeStatusTxMock).toHaveBeenCalledWith(expect.anything(), 'kb-1', ['note-1'], 'deleting')
+  })
+
+  it('stores a language-independent missing OCR failure and propagates other scheduling errors', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'local-document' }))
+    knowledgeItemGetByIdMock.mockReturnValue(
+      createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    )
+    const schedule = () => ingestionOf(service).scheduleItem('kb-1', 'file-1')
+    const error = new LocalOcrModelNotDownloadedError('Missing OCR model')
+    fileProcessingStartTaskMock.mockRejectedValueOnce(error)
+    await schedule()
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('file-1', 'failed', {
+      error: 'local_ocr_model_not_downloaded'
+    })
+
+    const other = new Error(error.message)
+    fileProcessingStartTaskMock.mockRejectedValueOnce(other)
+    await expect(schedule()).rejects.toBe(other)
   })
 
   it("checks a copied document's file-processing result once its task settles, without polling", async () => {

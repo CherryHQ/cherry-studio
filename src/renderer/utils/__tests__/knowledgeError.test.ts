@@ -39,6 +39,38 @@ describe('getKnowledgeItemFailureReason', () => {
     expect(getKnowledgeItemFailureReason({ error: diagnostic }, t)).toBe(diagnostic)
   })
 
+  it('translates stored OCR codes and legacy guidance in either language without changing other diagnostics', async () => {
+    const english =
+      'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+    const chinese =
+      '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en-US',
+      fallbackLng: false,
+      keySeparator: false,
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn } }
+    })
+
+    for (const [locale, expected] of [
+      ['zh-CN', chinese],
+      ['en-US', english]
+    ]) {
+      const translate = i18n.getFixedT(locale)
+      for (const error of [
+        english,
+        chinese,
+        'local_ocr_model_not_downloaded',
+        `Failed to schedule reindex after reset: ${english}`
+      ]) {
+        expect(getKnowledgeItemFailureReason({ error }, translate)).toBe(expected)
+      }
+      for (const error of [`Parser error: ${english}`, 'Failed to schedule reindex after reset: unknown']) {
+        expect(getKnowledgeItemFailureReason({ error }, translate)).toBe(error)
+      }
+    }
+  })
+
   it('localizes new and persisted legacy empty-text failures', async () => {
     const i18n = createInstance()
     await i18n.init({

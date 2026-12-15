@@ -3,7 +3,11 @@ import { application } from '@application'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
-import type { FileProcessingTaskId } from '@main/features/fileProcessing'
+import {
+  type FileProcessingTaskId,
+  isLocalOcrModelNotDownloadedError,
+  type StartedFileProcessingTask
+} from '@main/features/fileProcessing'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
@@ -13,6 +17,7 @@ import {
   type CreateKnowledgeItemDto,
   DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
+  KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED,
   type KnowledgeAddConflictStrategy,
   type KnowledgeAddItemInput,
   type KnowledgeAddItemsResult,
@@ -461,13 +466,23 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         await assertKnowledgeFileTargetAvailable(baseId, processedRelativePath)
       }
       const processedPath = getKnowledgeBaseFilePath(baseId, processedRelativePath)
-      const { task, done } = await fileProcessing.startTask({
-        feature: 'document_to_markdown',
-        file: { kind: 'path', path: sourcePath },
-        output: { kind: 'path', path: processedPath },
-        context: { dataId: item.id },
-        processorId
-      })
+      let started: StartedFileProcessingTask
+      try {
+        started = await fileProcessing.startTask({
+          feature: 'document_to_markdown',
+          file: { kind: 'path', path: sourcePath },
+          output: { kind: 'path', path: processedPath },
+          context: { dataId: item.id },
+          processorId
+        })
+      } catch (error) {
+        if (!isLocalOcrModelNotDownloadedError(error)) throw error
+        knowledgeItemService.updateStatus(itemId, 'failed', {
+          error: KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        })
+        return
+      }
+      const { task, done } = started
       this.fileProcessingWaits.add(baseId, itemId, task.id)
       done
         .then(() => {

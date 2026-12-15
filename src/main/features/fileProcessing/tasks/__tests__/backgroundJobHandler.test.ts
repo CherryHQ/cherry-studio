@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobContext } from '@main/core/job/types'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
+import { LocalOcrModelNotDownloadedError } from '../../errors'
 import type { FileProcessingJobPayload } from '../shared'
 
 const {
@@ -135,6 +136,23 @@ beforeEach(() => {
 })
 
 describe('backgroundJobHandler.execute', () => {
+  it('records the missing model code before propagating the original failure', async () => {
+    const ctx = createCtx({
+      input: {
+        feature: 'document_to_markdown',
+        file: { kind: 'entry', entryId: FILE_ENTRY_ID },
+        processorId: 'local-document'
+      }
+    })
+    const error = new LocalOcrModelNotDownloadedError('Missing OCR model')
+    resolveProcessorConfigByFeatureMock.mockImplementationOnce(() => {
+      throw error
+    })
+
+    await expect(backgroundJobHandler.execute(ctx)).rejects.toBe(error)
+    expect(ctx.patchMetadata).toHaveBeenCalledWith({ errorCode: error.code })
+  })
+
   it('runs an auto capability as a remote job under the persisted background type', async () => {
     capabilityHandlerMock.mode = 'auto'
     const startRemote = vi.fn(async () => ({

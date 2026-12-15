@@ -2425,6 +2425,7 @@
   "knowledge.error.failed_to_move": "Nu s-a reușit mutarea bazei de cunoștințe",
   "knowledge.error.failed_to_reorder": "Nu s-a putut salva ordinea bazelor de cunoștințe",
   "knowledge.error.indexing_interrupted": "Indexarea a fost întreruptă deoarece aplicația s-a închis. Reindexează acest element pentru a finaliza.",
+  "knowledge.error.local_ocr_model_not_downloaded": "Modelul OCR local nu a fost încă descărcat. Descarcă-l din Setări → Modele Locale → OCR local, apoi selectează „Reindexare”. Setările de limbă pentru OCR din sistem nu afectează analiza locală a documentelor, care folosește modelul PaddleOCR.",
   "knowledge.error.missing_embedding_model": "Modelul de embedding utilizat de această bază de cunoștințe nu a fost găsit în timpul migrării. Reconstruiește baza de cunoștințe și alege un nou model de embedding.",
   "knowledge.error.missing_vector_store": "Depozitul vectorial al acestei baze de cunoștințe nu a putut fi citit în timpul migrării (lipsește, este gol sau blocat). Baza de cunoștințe a fost păstrată; reindexeaz-o pentru recuperare.",
   "knowledge.groups.add": "Grup nou",

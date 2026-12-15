@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "Không thể di chuyển cơ sở tri thức",
   "knowledge.error.failed_to_reorder": "Không thể lưu thứ tự cơ sở kiến thức",
   "knowledge.error.indexing_interrupted": "Việc lập chỉ mục bị gián đoạn vì ứng dụng đã đóng. Hãy lập chỉ mục lại mục này để hoàn tất.",
+  "knowledge.error.local_ocr_model_not_downloaded": "Mô hình OCR cục bộ chưa được tải xuống. Vào Cài đặt → Mô hình cục bộ → OCR cục bộ để tải mô hình xuống, sau đó chọn “Lập chỉ mục lại”. Cài đặt ngôn ngữ OCR của hệ thống không ảnh hưởng đến quá trình phân tích tài liệu cục bộ vì quá trình này sử dụng mô hình PaddleOCR.",
   "knowledge.error.missing_embedding_model": "Mô hình embedding được sử dụng bởi cơ sở tri thức này không được tìm thấy trong quá trình di chuyển. Hãy xây dựng lại cơ sở tri thức và chọn một mô hình embedding mới.",
   "knowledge.error.missing_vector_store": "Kho kiến thức này không thể đọc được cửa hàng vector trong quá trình di chuyển (thiếu, trống hoặc bị khóa). Kho kiến thức đã được giữ lại; hãy lập chỉ mục lại để khôi phục.",
   "knowledge.groups.add": "Nhóm Mới",

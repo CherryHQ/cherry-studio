@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "ไม่สามารถย้ายฐานความรู้",
   "knowledge.error.failed_to_reorder": "บันทึกลำดับคลังความรู้ไม่สำเร็จ",
   "knowledge.error.indexing_interrupted": "การทำดัชนีถูกขัดจังหวะเนื่องจากแอปปิด ทำดัชนีรายการนี้อีกครั้งเพื่อให้เสร็จ",
+  "knowledge.error.local_ocr_model_not_downloaded": "ยังไม่ได้ดาวน์โหลดโมเดล OCR ในเครื่อง ไปที่ การตั้งค่า → โมเดลในเครื่อง → OCR ในเครื่อง เพื่อดาวน์โหลดโมเดล แล้วเลือก “ทำดัชนีใหม่” การตั้งค่าภาษา OCR ของระบบไม่มีผลต่อการวิเคราะห์เอกสารในเครื่องซึ่งใช้โมเดล PaddleOCR",
   "knowledge.error.missing_embedding_model": "ไม่พบโมเดล Embedding ที่ใช้โดยฐานความรู้ระหว่างการย้าย สร้างฐานความรู้ใหม่และเลือกโมเดล Embedding ใหม่",
   "knowledge.error.missing_vector_store": "ไม่สามารถอ่าน vector store ของฐานความรู้นี้ระหว่างการย้าย (หายไป ว่างเปล่า หรือถูกล็อก) ฐานความรู้ถูกเก็บไว้ ทำดัชนีใหม่เพื่อกู้คืน",
   "knowledge.groups.add": "กลุ่มใหม่",
