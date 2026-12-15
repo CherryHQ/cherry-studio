@@ -14,8 +14,10 @@ import {
   registerPaintingAbortController
 } from '../model/paintingAbortControllerStore'
 import { paintingGenerate } from '../model/paintingPipeline'
+import type { GenerateInput } from '../model/types/generateInput'
 import type { PaintingData } from '../model/types/paintingData'
 import { type PaintingGenerationState, paintingGenerationStateToCache } from '../model/utils/paintingGenerationParams'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { usePaintingProviderRuntime } from './usePaintingProviderRuntime'
 
 function hasOutput(painting: PaintingData) {
@@ -24,10 +26,11 @@ function hasOutput(painting: PaintingData) {
 
 interface UsePaintingGenerationInput {
   painting: PaintingData
+  model?: GenerateInput['model']
   onPaintingChange: Dispatch<SetStateAction<PaintingData>>
 }
 
-export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintingGenerationInput) {
+export function usePaintingGeneration({ painting, model, onPaintingChange }: UsePaintingGenerationInput) {
   const { createPainting, updatePainting, refresh } = usePaintings()
   const currentProviderId = painting.providerId
   const { provider } = usePaintingProviderRuntime(currentProviderId)
@@ -65,6 +68,14 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       const targetPainting: PaintingData = shouldCreate
         ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files, requestedSize: undefined }
         : { ...base, requestedSize: undefined }
+      if (
+        targetPainting.maskDataUrl &&
+        provider.endpointConfigs &&
+        model &&
+        !supportsMaskedEditing(targetPainting.model, provider, model)
+      ) {
+        targetPainting.maskDataUrl = undefined
+      }
 
       try {
         const persisted = shouldCreate
@@ -98,6 +109,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
         const { files, requestedSize } = await paintingGenerate({
           painting: targetPainting,
           provider,
+          model,
           tab: 'default',
           abortController: controller
         })
@@ -134,7 +146,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
         clearPaintingAbortController(targetPainting.id, controller)
       }
     },
-    [applyIfVisible, createPainting, painting, provider, refresh, onPaintingChange, updatePainting]
+    [applyIfVisible, createPainting, model, painting, provider, refresh, onPaintingChange, updatePainting]
   )
 
   const cancel = useCallback((paintingId: string) => {

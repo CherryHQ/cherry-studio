@@ -86,6 +86,7 @@ export async function paintingGenerate(input: GenerateInput): Promise<PaintingGe
   }
 
   const options = {
+    ...(input.model && { model: input.model }),
     ...(requirePrompt !== undefined && { requirePrompt }),
     ...(support !== undefined && { support }),
     ...(effectiveMode !== undefined && { mode: effectiveMode })
