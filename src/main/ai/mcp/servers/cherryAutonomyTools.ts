@@ -86,6 +86,8 @@ export interface AutonomyToolsContext {
   agentId: string
   /** Trusted current Session identity injected by the runtime; never accepted from tool args. */
   sessionId: string
+  /** Trusted Pi Durable root context identity injected by the runtime when present. */
+  contextId?: string
   workspaceSource: AgentSessionWorkspaceSource
   workspacePath: string
   /** Notification recipients authorized for this exact turn, supplied only by the runtime. */
@@ -825,7 +827,22 @@ async function removeJob(ctx: AutonomyToolsContext, id: string | undefined): Pro
   }
 }
 
+function assertCronMutationAuthorized(ctx: AutonomyToolsContext): void {
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
+  const interactive = interaction.currentTurn === 'interactive' && interaction.userResponse !== 'unavailable'
+  const authorizedHeadless =
+    interaction.currentTurn === 'headless' &&
+    interaction.userResponse === 'unavailable' &&
+    interaction.autoApproveHeadlessTools === true
+  if (!interactive && !authorizedHeadless) {
+    throw new Error(
+      'External channel or unauthorized headless turns cannot create, update, or remove scheduled tasks. Ask the user to manage scheduled tasks in Cherry Studio.'
+    )
+  }
+}
+
 async function runCron(ctx: AutonomyToolsContext, args: CronInput): Promise<CallToolResult> {
+  if (args.action !== 'list') assertCronMutationAuthorized(ctx)
   try {
     switch (args.action) {
       case 'add':

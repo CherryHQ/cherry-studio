@@ -243,60 +243,105 @@ describe('main taskPlanProjection', () => {
     })
   })
 
-  it('synthesizes legacy history task plans chronologically even on desc-sorted pages and skips already-persisted replies', () => {
-    const m1 = {
-      id: 'm1',
-      role: 'assistant',
-      createdAt: 100,
-      parts: [
-        toolPart('c1', 'TaskCreate', undefined, 'output-available', { subject: 'First step' }, { task: { id: '1' } })
-      ] as CherryMessagePart[],
-      partIds: ['p1'],
-      partPositions: [1] as (number | null)[]
-    }
-    const m2 = {
-      id: 'm2',
+  it('synthesizes legacy task plans in caller order even when timestamps and IDs disagree', () => {
+    const mCreate = {
+      id: 'm-z-create',
       role: 'assistant',
       createdAt: 200,
       parts: [
-        toolPart('u1', 'TaskUpdate', undefined, 'output-available', { taskId: '1', status: 'completed' })
-      ] as CherryMessagePart[],
-      partIds: ['p2'],
-      partPositions: [2] as (number | null)[]
+        toolPart(
+          'c1',
+          'TaskCreate',
+          undefined,
+          'output-available',
+          { subject: 'Restore full task title' },
+          { task: { id: '24' } }
+        )
+      ],
+      partIds: ['p1'],
+      partPositions: [1]
     }
-    const m3Persisted = {
-      id: 'm3',
+    const mComplete = {
+      id: 'm-a-complete',
       role: 'assistant',
-      createdAt: 300,
+      createdAt: 100,
       parts: [
-        dshToolPart('t3', 'todo_write', 'output-available', {
-          todos: [{ content: 'Already persisted', status: 'completed' }]
-        }),
+        toolPart(
+          'u1',
+          'TaskUpdate',
+          undefined,
+          'output-available',
+          { taskId: '24', status: 'completed' },
+          { success: true }
+        )
+      ],
+      partIds: ['p2'],
+      partPositions: [2]
+    }
+
+    const items = [mCreate, mComplete]
+    synthesizeLegacyHistoryTaskPlans(items)
+
+    expect(items.map((item) => item.id)).toEqual(['m-z-create', 'm-a-complete'])
+    expect(mCreate.parts.at(-1)).toEqual({
+      type: 'data-agent-plan',
+      id: SYNTHETIC_TASK_PLAN_DATA_ID,
+      data: { entries: [{ id: '24', content: 'Restore full task title', status: 'pending' }] }
+    })
+    expect(mCreate.partIds).toEqual(['p1', 'task-plan:m-z-create'])
+    expect(mCreate.partPositions).toEqual([1, null])
+    expect(mComplete.parts.at(-1)).toEqual({
+      type: 'data-agent-plan',
+      id: SYNTHETIC_TASK_PLAN_DATA_ID,
+      data: { entries: [{ id: '24', content: 'Restore full task title', status: 'completed' }] }
+    })
+    expect(mComplete.partIds).toEqual(['p2', 'task-plan:m-a-complete'])
+    expect(mComplete.partPositions).toEqual([2, null])
+  })
+
+  it('replays task creation alongside a persisted plan without duplicating the plan', () => {
+    const persisted = {
+      id: 'm1',
+      role: 'assistant',
+      parts: [
+        toolPart(
+          'c2',
+          'TaskCreate',
+          undefined,
+          'output-available',
+          { subject: 'Persisted step' },
+          { task: { id: '25' } }
+        ),
         {
           type: 'data-agent-plan',
           id: SYNTHETIC_TASK_PLAN_DATA_ID,
-          data: { entries: [{ id: 'todo:0:Already persisted', content: 'Already persisted', status: 'completed' }] }
+          data: { entries: [{ id: '25', content: 'Persisted step', status: 'pending' }] }
         }
-      ] as CherryMessagePart[]
+      ] satisfies CherryMessagePart[]
+    }
+    const update = {
+      id: 'm2',
+      role: 'assistant',
+      parts: [
+        toolPart(
+          'u2',
+          'TaskUpdate',
+          undefined,
+          'output-available',
+          { taskId: '25', status: 'completed' },
+          { success: true }
+        )
+      ]
     }
 
-    const descOrder = [m3Persisted, m2, m1]
-    synthesizeLegacyHistoryTaskPlans(descOrder)
+    synthesizeLegacyHistoryTaskPlans([persisted, update])
 
-    expect(descOrder.map((m) => m.id)).toEqual(['m3', 'm2', 'm1'])
-    expect(m1.parts.at(-1)).toEqual({
+    expect(persisted.parts.filter((part) => part.type === 'data-agent-plan')).toHaveLength(1)
+    expect(update.parts.at(-1)).toEqual({
       type: 'data-agent-plan',
       id: SYNTHETIC_TASK_PLAN_DATA_ID,
-      data: { entries: [{ id: '1', content: 'First step', status: 'pending' }] }
+      data: { entries: [{ id: '25', content: 'Persisted step', status: 'completed' }] }
     })
-    expect(m1.partIds).toEqual(['p1', `${SYNTHETIC_TASK_PLAN_DATA_ID}:m1`])
-    expect(m1.partPositions).toEqual([1, null])
-    expect(m2.parts.at(-1)).toEqual({
-      type: 'data-agent-plan',
-      id: SYNTHETIC_TASK_PLAN_DATA_ID,
-      data: { entries: [{ id: '1', content: 'First step', status: 'completed' }] }
-    })
-    expect(m3Persisted.parts).toHaveLength(2)
   })
 
   it('does not let empty canonical todos with non-empty raw input clobber a native ACP plan, while genuine empty clears work', () => {

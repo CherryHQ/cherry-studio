@@ -294,6 +294,7 @@
   "dialog.select_folder": "Vybrat složku",
   "dialog.word_document": "Dokument Word",
   "file_processing.errors.document_size_limit_exceeded": "Aktuální služba pro zpracování dokumentů vyžaduje soubory menší než {{maxSize}}. Tento soubor zmenšete nebo rozdělte a přidejte jej znovu.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "Lokální model OCR ještě není stažený. Stáhněte ho v části Nastavení → Lokální modely → Lokální model OCR a poté spusťte indexování znovu. Nastavení jazyka systémového OCR nemá vliv na lokální analýzu dokumentů, která používá model PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "Adresa serveru Open MinerU se změnila. Zkuste dokument zpracovat znovu, aby se použil nový server.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU vrátil neplatnou nebo nepodporovanou odpověď.",
   "file_processing.errors.open_mineru_request_failed": "Požadavek na Open MinerU selhal (HTTP {{status}}). Zkontrolujte adresu serveru a klíč API.",

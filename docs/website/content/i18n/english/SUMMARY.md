@@ -167,6 +167,7 @@
   * [Contribute Code](contribution/code.md)
   * [Contribute to Documentation](contribution/docs.md)
 * **About**
+  * [Community vs Enterprise](contact-us/editions-comparison.md)
   * [Business Cooperation](contact-us/questions.md)
 
 ## Mobile
