@@ -58,6 +58,8 @@ export interface UseTranslateOptions {
   rethrowError?: boolean
   /** Optional progressive callback — passed through to {@link translateText}. */
   onResponse?: (text: string, isComplete: boolean) => void
+  /** Return true when the failure is surfaced by the caller to suppress the default toast. */
+  onError?: (error: unknown) => boolean | void
   /** Logger context name. Default: 'useTranslate'. */
   loggerContext?: string
 }
@@ -152,7 +154,8 @@ export function useTranslate(options?: UseTranslateOptions): UseTranslateResult 
         const showErrorToast = opts?.showErrorToast ?? true
         const errorPrefixI18nKey = opts?.errorPrefixI18nKey ?? 'translate.error.failed'
         loggerService.withContext(opts?.loggerContext ?? 'useTranslate').error('Translation failed', error as Error)
-        if (showErrorToast) {
+        const handled = opts?.onError?.(error) === true
+        if (showErrorToast && !handled) {
           toast.error(formatErrorMessageWithPrefix(localizeTranslateError(error, t), t(errorPrefixI18nKey)))
         }
         if (opts?.rethrowError) throw error
