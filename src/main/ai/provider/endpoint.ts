@@ -7,11 +7,23 @@ import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
+import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type AppProviderId, appProviderIds } from '../types'
 import { getBaseUrl } from '../utils/provider'
 import { resolveGatewayRoute } from './gatewayRouting'
+
+export function hasStockLunomiEndpoints(provider: Provider): boolean {
+  const configs = provider.endpointConfigs
+  const api = 'https://api.lunomi.io'
+  return (
+    provider.defaultChatEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    configs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl === api + '/v1' &&
+    configs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.baseUrl === api + '/v1' &&
+    configs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl === api
+  )
+}
 
 export interface ResolvedEndpoint {
   /** `undefined` when neither model nor provider declares an endpoint. */
@@ -60,6 +72,8 @@ export function resolveEffectiveEndpoint(
   const preferred =
     preferredEndpointType &&
     model.endpointTypes?.includes(preferredEndpointType) &&
+    // Imported models outlive host edits. Never send a relay key to a stale preset URL.
+    (!matchesPreset(provider, SystemProviderIds.lunomi) || hasStockLunomiEndpoints(provider)) &&
     provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
       ? preferredEndpointType
       : undefined

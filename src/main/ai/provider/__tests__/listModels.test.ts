@@ -18,7 +18,7 @@ import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@s
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { resolveEffectiveEndpoint } from '../endpoint'
+import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
 import { AIHubMixModelsResponseSchema } from '../listModelsSchemas'
 
@@ -2298,6 +2298,7 @@ describe('listModels — Lunomi routing', () => {
       { id: 'qwen4-35b-a3b-uncensored' },
       { id: 'qwen4-35b-a3b-uncensored-nothink' },
       { id: 'eg2-web3-v2' },
+      { id: 'pplx-web3-v2' },
       { id: 'unknown-model' }
     ]
     aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data } })
@@ -2312,7 +2313,28 @@ describe('listModels — Lunomi routing', () => {
         baseUrl: 'https://api.lunomi.io'
       })
     }
-    for (const other of models.slice(6)) expect(other.endpointTypes).toBeUndefined()
+    const relay = 'https://relay.example/v1'
+    const edited = makeProvider({
+      ...preset,
+      endpointConfigs: { ...preset.endpointConfigs, [chat]: { baseUrl: relay } }
+    })
+    const imported = makeModel({ ...models[0] })
+    for (const preferred of [responses, anthropic]) {
+      expect(resolveEffectiveEndpoint(edited, imported, preferred)).toMatchObject({
+        endpointType: chat,
+        baseUrl: relay
+      })
+    }
+    for (const found of models.slice(6, 8)) {
+      const model = makeModel({ ...found })
+      expect(found.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_EMBEDDINGS])
+      expect(resolveEmbeddingEndpoint(preset, model)).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_EMBEDDINGS,
+        baseUrl
+      })
+      expect(resolveEmbeddingEndpoint(edited, model).baseUrl).toBe(relay)
+    }
+    expect(models[8].endpointTypes).toBeUndefined()
   })
 })
 
