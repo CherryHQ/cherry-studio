@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "El binario de OpenClaw que utiliza Cherry Studio no es compatible con la configuración generada. Actualiza OpenClaw.{{details}}",
   "openclaw.errors.external_config_invalid": "OpenClaw rechazó una configuración fuera de la sección de proveedores gestionada por Cherry Studio. Corrige esa configuración o actualiza OpenClaw.{{details}}",
   "openclaw.errors.more_issues": "y {{count}} problema(s) más",
+  "openclaw.errors.port_change_requires_stop": "Detén la puerta de enlace de OpenClaw en el puerto {{currentPort}} antes de cambiar al puerto {{targetPort}}.",
   "openclaw.errors.preflight_failed": "Cherry Studio no pudo validar la configuración de OpenClaw.",
   "openclaw.errors.preflight_timeout": "OpenClaw no devolvió el esquema de configuración en {{seconds}} segundos. Cherry Studio dejó de esperar. OpenClaw puede tardar más en iniciarse si el disco es lento o el sistema está muy ocupado. Inténtalo de nuevo.",
   "openclaw.errors.schema_check_failed": "OpenClaw (versión detectada: {{version}}) no devolvió su esquema de configuración, por lo que Cherry Studio no pudo preparar una configuración compatible. {{details}}",
