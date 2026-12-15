@@ -1,3 +1,5 @@
+import dayjs from 'dayjs'
+
 export const VOLATILE_PROMPT_VARIABLES = ['{{time}}', '{{datetime}}'] as const
 
 const SUPPORTED_VARIABLES = [
@@ -57,16 +59,13 @@ export async function replacePromptVariables(
   }
 
   if (prompt.includes('{{datetime}}')) {
-    const datetime = now.toLocaleString(undefined, {
-      weekday: 'short',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric'
-    })
-    values.set('{{datetime}}', datetime)
+    // Day.js rounds historical system offsets to 15-minute increments.
+    const offset = -now.getTimezoneOffset()
+    const minutes = Math.abs(offset)
+    const hoursPart = String(Math.floor(minutes / 60)).padStart(2, '0')
+    const minutesPart = String(minutes % 60).padStart(2, '0')
+    const zone = `${offset < 0 ? '-' : '+'}${hoursPart}:${minutesPart}`
+    values.set('{{datetime}}', `${dayjs(now).format('YYYY-MM-DDTHH:mm:ss')}${zone}`)
   }
 
   for (const [variable, source, fallback] of SOURCED_VARIABLES) {

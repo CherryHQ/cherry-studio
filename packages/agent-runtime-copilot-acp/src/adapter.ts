@@ -4,11 +4,14 @@ import { jsonModelField } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
+import { projectCopilotToolCall } from './tools'
+
 export { readCopilotAccount, readCopilotSubscriptionUsage } from './accountUsage'
 
 const copilotMessageCommands = new Set(['blame', 'init', 'research', 'review', 'rubber-duck', 'security-review'])
 
 export const copilotAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectCopilotToolCall,
   bind: () => ({
     describeCommand: ({ name }) => {
       if (name === 'compact' || name === 'fleet') return { argsAsMessage: true }

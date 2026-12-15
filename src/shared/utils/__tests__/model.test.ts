@@ -5,20 +5,26 @@ import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/
 import {
   getRawModelId,
   isAudioModel,
+  isClaude4SeriesModel,
+  isClaude45ReasoningModel,
+  isClaude46SeriesModel,
+  isClaude47SeriesModel,
+  isClaudeFixedSamplingModel,
   isEmbeddingModel,
   isFunctionCallingModel,
-  isClaudeFixedSamplingModel,
   isGatewayRoutableModel,
   isGenerateImageModel,
   isNonChatModel,
   isReasoningModel,
   isRerankModel,
   isSpeechToTextModel,
+  isTemperatureTopPMutuallyExclusiveModel,
   isTextToSpeechModel,
   isVideoModel,
   isVisionModel,
   supportsDynamicallyLoadedTools
 } from '@shared/utils/model'
+import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const createModel = (capabilities: Model['capabilities'] = []): Model => ({
   id: 'openai::gpt-4o',
@@ -38,6 +44,27 @@ describe('shared model capability helpers', () => {
     ['custom-wire-id', 'custom-wire-id']
   ])('resolves a usable wire model id for apiModelId %j', (apiModelId, expected) => {
     expect(getRawModelId({ ...createModel(), apiModelId })).toBe(expected)
+  })
+
+  it('limits Decisions exclusions to known IDs on OpenRouter and its instances', () => {
+    for (const provider of [
+      { id: 'openrouter', presetProviderId: null },
+      { id: 'renamed', presetProviderId: 'openrouter' }
+    ]) {
+      expect(isSupportedOpenRouterChatModel(provider, 'TypeSafe/JEV-1.13')).toBe(false)
+      expect(isSupportedOpenRouterChatModel(provider, '~typesafe/jev-latest')).toBe(false)
+      expect(isSupportedOpenRouterChatModel(provider, 'typesafe/jev-router')).toBe(true)
+    }
+    expect(isSupportedOpenRouterChatModel({ id: 'compatible' }, 'typesafe/jev-1.13')).toBe(true)
+  })
+
+  it('excludes an explicit chat veto from chat and gateway routing', () => {
+    const chat = createModel()
+    const legacy = { ...chat, supportsChat: false }
+    expect(isNonChatModel(chat)).toBe(false)
+    expect(isGatewayRoutableModel(chat)).toBe(true)
+    expect(isNonChatModel(legacy)).toBe(true)
+    expect(isGatewayRoutableModel(legacy)).toBe(false)
   })
 
   it('reads capability state from v2 Model.capabilities', () => {
@@ -208,5 +235,46 @@ describe('isClaudeFixedSamplingModel', () => {
     ['gpt-4o', false]
   ])('classifies %s as %s', (apiModelId, expected) => {
     expect(classify(apiModelId)).toBe(expected)
+  })
+})
+
+describe('Claude series predicates with [1m] context marker', () => {
+  const modelWithId = (apiModelId: string): Model => ({ ...createModel(), apiModelId, name: apiModelId })
+
+  it.each([
+    ['claude-sonnet-4[1m]', true],
+    ['claude-sonnet-4-5 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude4SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude4SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-sonnet-4-5[1m]', true],
+    ['anthropic/claude-opus-4-5 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])(
+    'isClaude45ReasoningModel and isTemperatureTopPMutuallyExclusiveModel classify %s as %s',
+    (apiModelId, expected) => {
+      const model = modelWithId(apiModelId)
+      expect(isClaude45ReasoningModel(model)).toBe(expected)
+      expect(isTemperatureTopPMutuallyExclusiveModel(model)).toBe(expected)
+    }
+  )
+
+  it.each([
+    ['claude-sonnet-4-6[1m]', true],
+    ['claude-opus-4-6 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude46SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude46SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-opus-4-7[1m]', true],
+    ['claude-opus-4-7 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude47SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude47SeriesModel(modelWithId(apiModelId))).toBe(expected)
   })
 })

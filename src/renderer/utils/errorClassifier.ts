@@ -1,8 +1,14 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
-import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  extractProviderRequestStatus,
+  isErrorCategory
+} from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
 
@@ -38,7 +44,7 @@ function navTargetFor(category: ErrorCategory, providerSuffix: string): string |
     case 'proxy':
       return '/settings/general'
     case 'mcp':
-      return '/settings/mcp/servers'
+      return '/app/marketplace/mcp'
     case 'knowledge':
       return '/app/knowledge'
     default:
@@ -102,6 +108,25 @@ function readStructuredStatus(value: unknown): number | undefined {
   const status = record.statusCode ?? record.status
   const parsed = typeof status === 'number' ? status : typeof status === 'string' ? parseInt(status, 10) : undefined
   return typeof parsed === 'number' && !Number.isNaN(parsed) ? parsed : undefined
+}
+
+// A completed provider HTTP 400 rejection can quote a downstream connection reset (#27372).
+function isProviderBadRequest(error: SerializedError): boolean {
+  const status = readStructuredStatus(error)
+  if (status !== undefined) return status === 400
+  return typeof error.message === 'string' && extractProviderRequestStatus(error.message) === 400
+}
+
+function isProviderBadRequestOrRetry(error: SerializedError): boolean {
+  if (isProviderBadRequest(error)) return true
+  if (readStructuredStatus(error) !== undefined || !isSerializedAiSdkRetryError(error)) return false
+  const terminal = error.lastError
+  return (
+    typeof terminal === 'object' &&
+    terminal !== null &&
+    !Array.isArray(terminal) &&
+    isProviderBadRequest(terminal as SerializedError)
+  )
 }
 
 /**
@@ -179,6 +204,8 @@ export function getErrorHttpStatus(error: SerializedError): number | undefined {
   return terminalStatus !== undefined && terminalStatus >= 500 && terminalStatus < 600 ? terminalStatus : undefined
 }
 
+const PROVIDER_AUTH_REQUIRED_PATTERN = /Authentication required for provider "([^"\r\n]+)"\./
+
 export function getProviderAuthenticationFailure(error?: SerializedError): { providerId: string } | null {
   if (!error) return null
   if (error.i18nKey === 'chat.provider_sign_in_required' && typeof error.providerId === 'string') {
@@ -186,8 +213,13 @@ export function getProviderAuthenticationFailure(error?: SerializedError): { pro
   }
   // ACP agents may preserve only the gateway's error text when wrapping an HTTP response.
   const text = getSafeProviderErrorMessage(error)
-  const providerId = /Authentication required for provider "([^"\r\n]+)"\./.exec(text)?.[1]
-  if (providerId) return { providerId }
+  const match = PROVIDER_AUTH_REQUIRED_PATTERN.exec(text)
+  if (match) {
+    const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(text)
+    // A status-less retry can copy a Pi rejection that quotes another provider's sign-in prompt.
+    if (refusal && refusal.index < match.index && isProviderBadRequestOrRetry(error)) return null
+    return { providerId: match[1] }
+  }
   const terminal = unwrapNestedErrors(error)[0]
   return terminal ? getProviderAuthenticationFailure(terminal) : null
 }
@@ -221,9 +253,38 @@ function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
   return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
 }
 
+const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the internal gateway for pi agents/i
+
+function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
+  return (
+    getErrorHttpStatus(error) === undefined &&
+    !isProviderBadRequestOrRetry(error) &&
+    typeof error.message === 'string' &&
+    extractProviderRequestStatus(error.message) === undefined &&
+    PI_GATEWAY_ROUTING_REFUSAL_PATTERN.test(error.message)
+  )
+}
+
+function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
+  const detail = getSafeProviderErrorMessage(error)
+  const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
+  if (!refusal) return false
+
+  // A provider can report its own failure before quoting a previous Pi refusal.
+  if (classifyErrorCategory({ text: detail.slice(0, refusal.index) }) === category) return false
+  const suffix = detail.slice(refusal.index + refusal[0].length)
+  if (category === 'auth' && PROVIDER_AUTH_REQUIRED_PATTERN.test(suffix)) return true
+  const downstream = suffix.search(/\bdownstream\b/i)
+  return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
+}
+
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
   const authentication = getProviderAuthenticationFailure(error)
   if (authentication) {
+    // Managed Cherry providers have no provider-settings page; their sign-in lives in Account settings.
+    if (isManagedCherryProviderId(authentication.providerId)) {
+      return { category: 'auth', i18nKey: 'chat.input.quota_notice.sign_in_required', navTarget: '/settings/profile' }
+    }
     return {
       category: 'auth',
       i18nKey: 'error.chat.provider_sign_in_required',
@@ -237,7 +298,41 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     navTarget: navTargetFor(category, providerSuffix)
   })
 
-  if (!error || error.errorSource === 'local') return classify('unknown')
+  if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
+
+  const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (
+    providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
+    readStructuredStatus(providerError) === 422 &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 422)
+  ) {
+    return {
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.reasoning_off_unsupported',
+      navTarget: navTargetFor('bad_request', providerSuffix)
+    }
+  }
+  if (
+    providerError &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 400) &&
+    isProviderBadRequest(providerError)
+  ) {
+    const detail = getSafeProviderErrorMessage(providerError)
+    if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.document_input_rejected',
+        navTarget: navTargetFor('bad_request', providerSuffix)
+      }
+    }
+    if (/\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(detail)) {
+      return {
+        category: 'model',
+        i18nKey: 'error.diagnosis.image_input_rejected',
+        navTarget: navTargetFor('model', providerSuffix)
+      }
+    }
+  }
 
   if (
     getErrorHttpStatus(error) === undefined &&
@@ -283,9 +378,32 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
+  const nativeProviderPayload = /^400:\s*(\{[\s\S]*\})$/.exec(error.message ?? '')
+  if (isProviderBadRequest(error) && nativeProviderPayload) {
+    try {
+      const payload = JSON.parse(nativeProviderPayload[1]) as { error?: { code?: unknown } } | null
+      if (payload?.error?.code === 'chat_completions_disabled') {
+        return {
+          category: 'bad_request',
+          i18nKey: 'error.diagnosis.chat_completions_disabled',
+          navTarget: `/settings/provider${providerSuffix}`
+        }
+      }
+    } catch {
+      // Only a provider's parsed error code establishes the endpoint mismatch.
+    }
+  }
+
+  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
+    if (!isProviderBadRequest(source)) return category
+    if (category === 'stream') return 'bad_request'
+    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) return 'bad_request'
+    return category
+  }
+
   const errorBag = error as Record<string, unknown>
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
-    return classify(errorBag.providerErrorCategory)
+    return classify(resolveProviderCategory(errorBag.providerErrorCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
@@ -306,11 +424,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
-  const category = classifyErrorCategory({
-    text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
-    status: numStatus,
-    finishReason: String(errorBag.finishReason ?? '')
-  })
+  const category = resolveProviderCategory(
+    classifyErrorCategory({
+      text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+      status: numStatus,
+      finishReason: String(errorBag.finishReason ?? '')
+    })
+  )
   if (
     isSerializedAiSdkRetryError(error) &&
     readStructuredStatus(error) === undefined &&
@@ -322,7 +442,8 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         ? terminal.providerErrorCategory
         : undefined
     // A retry wrapper's copied prose cannot override its terminal attempt's normalized identity.
-    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown') return classify(terminalCategory)
+    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown')
+      return classify(resolveProviderCategory(terminalCategory, terminal as SerializedError))
   }
   if (category !== 'unknown' && category !== 'bad_request') return classify(category)
 

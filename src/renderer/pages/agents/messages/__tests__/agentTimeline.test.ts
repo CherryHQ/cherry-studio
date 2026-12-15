@@ -71,6 +71,30 @@ describe('Agent timeline display', () => {
     expect(next[3]).toBe(rows[3])
     expect(next.at(-1)?.id).toBe(rows.at(-1)?.id)
     expect(next.at(-1)?.partIds).toEqual(['last', 'extra'])
+    expect(next.filter((row) => row.sourceMessageId).every((row) => row.isFilteredSlice === true)).toBe(true)
+  })
+
+  it('leaves isFilteredSlice unset on unsplit assistant rows', () => {
+    const unsplit: CherryUIMessage = {
+      id: 'run-unsplit',
+      role: 'assistant',
+      partIds: ['p1', 'p2'],
+      partPositions: [2, 3],
+      parts: [
+        { type: 'text', text: 'Working', state: 'done' },
+        {
+          type: 'dynamic-tool',
+          toolName: 'Read',
+          toolCallId: 'c1',
+          input: { file_path: '/a.ts' },
+          state: 'output-available',
+          output: 'ok'
+        }
+      ]
+    }
+    const rows = projectAgentTimeline([input('prompt', 1), unsplit], (message) => message)
+    expect(rows).toHaveLength(2)
+    expect(rows[1].isFilteredSlice).toBeUndefined()
   })
 
   it('keeps legacy parts and an already open text part at their original positions', () => {

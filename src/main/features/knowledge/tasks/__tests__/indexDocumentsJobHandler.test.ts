@@ -682,4 +682,51 @@ describe('index-documents job handler', () => {
 
     expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalledWith('note-1', 'failed', expect.anything())
   })
+
+  it('reserves prospective processed markdown paths of in-flight files when capturing a note snapshot', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'mineru' }))
+    const noSnapshotNote = { ...createNoteItem(NOTE_ITEM_ID), data: { source: 'source', content: 'note body' } }
+    knowledgeItemGetByIdMock.mockReturnValue(noSnapshotNote)
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem(FILE_ITEM_ID), noSnapshotNote])
+    captureNoteSnapshotFileMock.mockResolvedValue('source_1.md')
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+
+    const reservedPaths = captureNoteSnapshotFileMock.mock.calls[0]?.[3] as Set<string>
+    expect(reservedPaths.has('source.pdf')).toBe(true)
+    expect(reservedPaths.has('source.md')).toBe(true)
+  })
+
+  it('re-reads fileProcessorId under the lock when reserving paths for a URL snapshot', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeBaseGetByIdMock
+      .mockReturnValueOnce(createBase({ fileProcessorId: null }))
+      .mockReturnValue(createBase({ fileProcessorId: 'mineru' }))
+    const noSnapshotUrl = createUrlItem('url-1')
+    knowledgeItemGetByIdMock.mockReturnValue(noSnapshotUrl)
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem(FILE_ITEM_ID), noSnapshotUrl])
+    captureUrlSnapshotFileMock.mockResolvedValue('source_1.md')
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: 'url-1' }))
+
+    const reservedPaths = captureUrlSnapshotFileMock.mock.calls[0]?.[3] as Set<string>
+    expect(reservedPaths.has('source.pdf')).toBe(true)
+    expect(reservedPaths.has('source.md')).toBe(true)
+  })
+
+  it('does not reserve prospective processed markdown paths when the base has no file processor', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: null }))
+    const noSnapshotNote = { ...createNoteItem(NOTE_ITEM_ID), data: { source: 'source', content: 'note body' } }
+    knowledgeItemGetByIdMock.mockReturnValue(noSnapshotNote)
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([createFileItem(FILE_ITEM_ID), noSnapshotNote])
+    captureNoteSnapshotFileMock.mockResolvedValue('source.md')
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+
+    const reservedPaths = captureNoteSnapshotFileMock.mock.calls[0]?.[3] as Set<string>
+    expect(reservedPaths.has('source.pdf')).toBe(true)
+    expect(reservedPaths.has('source.md')).toBe(false)
+  })
 })

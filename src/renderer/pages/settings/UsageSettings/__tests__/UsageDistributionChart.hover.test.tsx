@@ -1,7 +1,7 @@
 import { createCanvas } from '@napi-rs/canvas'
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { mockUseInfiniteQuery, mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { getInstanceByDom } from 'echarts/core'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -77,6 +77,39 @@ describe('UsageDistributionChart hover legend', () => {
 
   afterAll(() => vi.unstubAllGlobals())
 
+  it('keeps Daily legend filtering across timeline dates without changing the request filter', async () => {
+    MockCacheUtils.setInitialState({
+      persist: [
+        ['settings.usage.chart_type', 'pie'],
+        ['settings.usage.group_by', 'model'],
+        ['settings.usage.rollup', 'daily'],
+        ['settings.usage.chart_metric', 'tokens']
+      ]
+    })
+    render(<UsageSettings />)
+
+    const plot = await screen.findByRole('img', { name: 'Pie' }, { timeout: 5000 })
+    const legend = screen.getByRole('group', { name: 'Chart legend' })
+    const chart = getInstanceByDom(plot)!
+    const dayModel = within(legend).getByRole('button', { name: 'gpt-4o-mini' })
+    const requestsQuery = () =>
+      mockUseInfiniteQuery.mock.calls.findLast(([path]) => path === '/ai-usage-records')?.[1]?.query
+    const unfilteredRequestsQuery = { ...requestsQuery() }
+
+    fireEvent.click(dayModel)
+    expect(dayModel).toHaveAttribute('aria-pressed', 'false')
+    const plotLegend = () =>
+      (chart.getOption().legend as Array<{ show: boolean; selected: Record<string, boolean> }>)[0]
+    await waitFor(() => expect(plotLegend()).toMatchObject({ show: false, selected: { 'gpt-4o-mini': false } }))
+    await act(() => chart.dispatchAction({ type: 'timelineChange', currentIndex: 0 }))
+    expect(dayModel).toHaveAttribute('aria-pressed', 'false')
+    expect(plotLegend().selected['gpt-4o-mini']).toBe(false)
+    expect(requestsQuery()).toEqual(unfilteredRequestsQuery)
+
+    fireEvent.click(dayModel)
+    await waitFor(() => expect(plotLegend().selected['gpt-4o-mini']).toBe(true))
+  })
+
   it.each([
     ['bar', 'Bar', 80],
     ['line', 'Line', 159]
@@ -92,7 +125,15 @@ describe('UsageDistributionChart hover legend', () => {
     render(<UsageSettings />)
 
     const plot = await screen.findByRole('img', { name: label }, { timeout: 5000 })
-    const chart = getInstanceByDom(plot)!
+    // The container renders before the lazy chart's effects create its ECharts instance.
+    const chart = await waitFor(
+      () => {
+        const instance = getInstanceByDom(plot)
+        expect(instance).toBeDefined()
+        return instance!
+      },
+      { timeout: 5000 }
+    )
     chart.resize()
     const renderer = chart.getZr()
     renderer.flush()
