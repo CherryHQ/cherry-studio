@@ -6365,6 +6365,8 @@
   "settings.provider.basic_auth.user_name.label": "Benutzername",
   "settings.provider.basic_auth.user_name.tip": "Leer lassen zum Deaktivieren",
   "settings.provider.billing.add_period": "Zeitraum hinzufügen",
+  "settings.provider.billing.cache_write_one_hour": "1 Stunde",
+  "settings.provider.billing.cache_write_short_term": "Kurzzeitig",
   "settings.provider.billing.cn_weekdays": "Zeiträume Montag bis Freitag anwenden",
   "settings.provider.billing.default_multiplier": "Standardmultiplikator",
   "settings.provider.billing.description": "Lokale Kostenschätzungen für diese Anbietergruppe konfigurieren. Änderungen gelten nur für künftige Aufrufe.",
