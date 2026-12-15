@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import en from '@renderer/i18n/locales/en-us.json'
 import { anyFileExt } from '@renderer/utils/file'
 import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -81,20 +82,38 @@ describe('useComposerFileCapabilities', () => {
   })
 })
 
-it('restricts Astra composer formats and accounts for base64 growth without restricting agent files', () => {
+describe('Astra audio attachments', () => {
+  const maxBytes = 39_321_576
   const astra = {
     ...model('astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
     apiModelId: 'gpt-6.3-astra',
     endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
   }
-  const { result } = renderHook(() => useComposerFileCapabilities({ models: [astra], fallbackModel: undefined }))
-  expect(result.current.supportedExts).not.toContain('.aac')
-  expect(result.current.supportedExts).not.toContain('.flac')
-  expect(result.current.supportedExts).toContain('.wav')
-  expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
-  expect(result.current.acceptsFile({ ext: '.wav', size: 1024 })).toBe(true)
-  const { result: agent } = renderHook(() => useComposerFileCapabilities(astra))
-  expect(agent.current.acceptsFile({ ext: '.flac', size: 40 * 1024 * 1024 })).toBe(true)
+
+  it.each(['.mp3', '.wav', '.ogg'])('enforces the raw size limit for %s files', (ext) => {
+    const { result } = renderHook(() => useComposerFileCapabilities({ models: [astra], fallbackModel: undefined }))
+    expect(result.current.supportedExts).toContain(ext)
+    expect(result.current.acceptsFile({ ext, size: 1024 })).toBe(true)
+    expect(result.current.acceptsFile({ ext, size: maxBytes })).toBe(true)
+    expect(result.current.acceptsFile({ ext, size: 39_321_577 })).toBe(false)
+    expect(result.current.acceptsFile({ ext, size: 39_321_600 })).toBe(false)
+  })
+
+  it('advertises the accepted raw byte maximum in English', () => {
+    expect(en['chat.input.unsupported_audio_file']).toContain(maxBytes.toLocaleString('en-US'))
+  })
+
+  it('restricts chat audio regardless of extension case without restricting agent files', () => {
+    const { result } = renderHook(() => useComposerFileCapabilities({ models: [astra], fallbackModel: undefined }))
+    expect(result.current.supportedExts).not.toContain('.aac')
+    expect(result.current.supportedExts).not.toContain('.flac')
+    expect(result.current.acceptsFile({ ext: '.aac', size: 1024 })).toBe(false)
+    expect(result.current.acceptsFile({ ext: '.flac', size: 1024 })).toBe(false)
+    expect(result.current.acceptsFile({ ext: '.WAV', size: maxBytes })).toBe(true)
+    expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
+    const { result: agent } = renderHook(() => useComposerFileCapabilities(astra))
+    expect(agent.current.acceptsFile({ ext: '.flac', size: 40 * 1024 * 1024 })).toBe(true)
+  })
 })
 
 it.each(['openai', 'aihubmix'])('validates synced %s Astra without endpoint metadata', (providerId) => {

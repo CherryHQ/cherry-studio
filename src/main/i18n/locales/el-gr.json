@@ -294,6 +294,7 @@
   "dialog.select_folder": "Επιλέξτε φάκελο",
   "dialog.word_document": "Έγγραφο Word",
   "file_processing.errors.document_size_limit_exceeded": "Η τρέχουσα υπηρεσία ανάλυσης εγγράφων απαιτεί αρχεία μικρότερα από {{maxSize}}. Συμπιέστε ή χωρίστε αυτό το αρχείο και έπειτα προσθέστε το ξανά.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "Δεν έχει γίνει λήψη του τοπικού μοντέλου OCR. Μεταβείτε στις Ρυθμίσεις → Τοπικά Μοντέλα → Τοπικό OCR για να το κατεβάσετε και έπειτα επιλέξτε «Επανεισαγωγή ευρετηρίου». Οι ρυθμίσεις γλώσσας του OCR του συστήματος δεν επηρεάζουν την τοπική ανάλυση εγγράφων, η οποία χρησιμοποιεί το μοντέλο PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "Η διεύθυνση του διακομιστή Open MinerU άλλαξε. Επαναλάβετε την επεξεργασία του εγγράφου για να χρησιμοποιήσετε τον νέο διακομιστή.",
   "file_processing.errors.open_mineru_invalid_response": "Το Open MinerU επέστρεψε μη έγκυρη ή μη υποστηριζόμενη απόκριση.",
   "file_processing.errors.open_mineru_request_failed": "Το αίτημα προς το Open MinerU απέτυχε (HTTP {{status}}). Ελέγξτε τη διεύθυνση του διακομιστή και το κλειδί API.",

@@ -156,6 +156,9 @@ vi.mock('@main/ai/tools/adapters/claudeCode/agentTools', () => ({
   createClaudeAgentToolPolicySnapshot: mocks.createToolPolicySnapshot
 }))
 
+// Plugin workspace context has its own suite; no plugins are registered here.
+vi.mock('@main/ai/agents/prompt/pluginContext', () => ({ collectAgentPluginContext: async () => undefined }))
+
 vi.mock('@application', async () => {
   const { createMockApplication } = await import('@test-mocks/main/application')
   const paths = createMockApplication().getPath
@@ -2666,7 +2669,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__cherry-tools__kb_read']))
   })
 
-  it('denies interactive no-responder tools at tool fire time for the current headless turn', async () => {
+  it('allows ordinary headless MCP and file calls while enforcing SDK and responder requirements', async () => {
     const getInteractionState = vi.fn(() => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
     mocks.applicationGet.mockImplementation((name: string) => {
       if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
@@ -2680,7 +2683,27 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     }
 
+    mocks.createToolPolicySnapshot.mockResolvedValueOnce({
+      resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
+      isDisabled: vi.fn(() => false),
+      getPermissionMode: vi.fn(() => 'default'),
+      update: vi.fn(),
+      setPermissionMode: vi.fn()
+    })
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const options = { signal: new AbortController().signal, toolUseID: 'headless-tool' }
+    await expect(settings.canUseTool?.('mcp__docs__lookup', {}, options as never)).resolves.toMatchObject({
+      behavior: 'allow'
+    })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/workspace/project/result.txt', content: 'ok' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'allow' })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/outside/result.txt', content: 'no' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(
+      settings.canUseTool?.('mcp__docs__lookup', {}, { ...options, matchedAskRule: 'mcp__docs__lookup' } as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
     const toolsRequiringAResponder = [
       'AskUserQuestion',
       'EnterPlanMode',

@@ -67,7 +67,8 @@ export function buildAgentMcpServers(
   agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  contextId?: string
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -128,6 +129,7 @@ export function buildAgentMcpServers(
         agentId: agent.id,
         agentDataPath,
         sessionId: session.id,
+        contextId,
         workspaceSource,
         workspacePath: workingDirectory,
         trustedNotifyChannels: notificationContext.channels,

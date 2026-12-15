@@ -172,7 +172,8 @@ export interface ReasoningProviderContext {
 function isEmptyPricingEcho(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const pricing = value as Partial<RuntimeModelPricing>
-  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) => tier?.perMillionTokens === null
+  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) =>
+    tier?.perMillionTokens === null && (tier.currency ?? CURRENCY.USD) === CURRENCY.USD
   return (
     isEmptyTier(pricing.input) &&
     isEmptyTier(pricing.output) &&
@@ -212,7 +213,8 @@ function normalizePricingForComparison(pricing: RuntimeModelPricing): RuntimeMod
 }
 
 /**
- * Only unknown token rates are equivalent to an absent registry price.
+ * Unknown token rates in the default currency are equivalent to an absent registry price
+ * only when there is no additional pricing.
  */
 export function matchesModelPricingBaseline(value: unknown, baseline: unknown): boolean {
   if (baseline === undefined && isEmptyPricingEcho(value)) return true
@@ -657,11 +659,25 @@ function mergeReasoningSupport(
   override: ProtoReasoningSupport | undefined
 ): ProtoReasoningSupport | undefined {
   if (!preset && !override) return undefined
+  const presetDerived = preset?.controls ? deriveLegacyReasoningFields(preset.controls) : undefined
+  const overrideDerived = override?.controls ? deriveLegacyReasoningFields(override.controls) : undefined
   return {
     controls: override?.controls ?? preset?.controls,
-    supportedEfforts: override?.supportedEfforts ?? preset?.supportedEfforts,
-    thinkingTokenLimits: override?.thinkingTokenLimits ?? preset?.thinkingTokenLimits,
-    defaultEffort: override?.defaultEffort ?? preset?.defaultEffort,
+    supportedEfforts:
+      override?.supportedEfforts ??
+      overrideDerived?.supportedEfforts ??
+      preset?.supportedEfforts ??
+      presetDerived?.supportedEfforts,
+    thinkingTokenLimits:
+      override?.thinkingTokenLimits ??
+      overrideDerived?.thinkingTokenLimits ??
+      preset?.thinkingTokenLimits ??
+      presetDerived?.thinkingTokenLimits,
+    defaultEffort:
+      override?.defaultEffort ??
+      overrideDerived?.defaultEffort ??
+      preset?.defaultEffort ??
+      presetDerived?.defaultEffort,
     wireDialect: override?.wireDialect ?? preset?.wireDialect
   }
 }
@@ -709,12 +725,13 @@ export function projectRuntimeReasoning(
   reasoning: ProtoReasoningSupport,
   profile: ReasoningWireProfile
 ): RuntimeReasoning {
+  const derived = reasoning.controls ? deriveLegacyReasoningFields(reasoning.controls) : undefined
   return {
     controls: reasoning.controls,
     selectableEfforts: deriveSelectableEfforts(reasoning, profile),
     summaryOptions: deriveSummaryOptions(profile),
-    thinkingTokenLimits: reasoning.thinkingTokenLimits,
-    defaultEffort: reasoning.defaultEffort
+    thinkingTokenLimits: reasoning.thinkingTokenLimits ?? derived?.thinkingTokenLimits,
+    defaultEffort: reasoning.defaultEffort ?? derived?.defaultEffort
   }
 }
 

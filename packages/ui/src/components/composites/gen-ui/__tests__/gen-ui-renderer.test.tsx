@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
 import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
@@ -184,14 +184,59 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' }).disabled).toBe(true)
   })
 
-  it('does not show a missing-field hint when not interactive', () => {
-    renderUi(
-      { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
-      { interactive: false }
-    )
+  it.each([
+    { streaming: true, showHint: false },
+    { streaming: false, showHint: true }
+  ])(
+    'shows a missing-field hint only after input completes (interactive=false, streaming=$streaming)',
+    ({ streaming, showHint }) => {
+      renderUi(
+        { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
+        { interactive: false, streaming }
+      )
 
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
-    expect(screen.queryByText(/a field this button needs is missing/i)).toBeNull()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
+      expect(screen.queryByText(/a field this button needs is missing/i) !== null).toBe(showHint)
+    }
+  )
+
+  it('keeps a missing-field button wrapper at min-content width alongside enabled horizontal actions', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['actions'] },
+        {
+          id: 'actions',
+          type: 'Stack',
+          props: { direction: 'horizontal', gap: 'sm' },
+          children: ['reserve', 'preferences', 'itinerary', 'cancel']
+        },
+        { id: 'reserve', type: 'Button', props: { label: 'Reserve', message: 'Reserve {city}' } },
+        { id: 'preferences', type: 'Button', props: { label: 'Preferences', message: 'Preferences' } },
+        { id: 'itinerary', type: 'Button', props: { label: 'Itinerary', message: 'Itinerary' } },
+        { id: 'cancel', type: 'Button', props: { label: 'Cancel', message: 'Cancel' } }
+      ]
+    })
+
+    const reserve = screen.getByRole<HTMLButtonElement>('button', { name: 'Reserve' })
+    const hint = screen.getByText(/a field this button needs is missing/i, { selector: 'p' })
+    expect(reserve.disabled).toBe(true)
+    expect(reserve.getAttribute('aria-describedby')).toBe(hint.id)
+    fireEvent.click(reserve)
+    expect(onSend).not.toHaveBeenCalled()
+
+    const preferences = screen.getByRole<HTMLButtonElement>('button', { name: 'Preferences' })
+    expect(preferences.disabled).toBe(false)
+    expect(preferences.getAttribute('aria-describedby')).toBeNull()
+    await user.click(preferences)
+    expect(onSend.mock.calls).toEqual([['Preferences']])
+
+    // #27682: Keep Reserve from overlapping Preferences while allowing long hint words to wrap.
+    const wrapper = reserve.closest('div')
+    expect(wrapper).toBe(hint.parentElement)
+    expect.soft(wrapper?.classList).toContain('min-w-min')
+    expect.soft(wrapper?.classList).not.toContain('min-w-0')
+    expect.soft(hint.classList).toContain('wrap-anywhere')
   })
 
   it('restores a draft and reports every change', async () => {
@@ -215,6 +260,43 @@ describe('GenUiRenderer', () => {
   })
 
   describe('Image', () => {
+    const resizeCallbacks = new Set<() => void>()
+    beforeEach(() => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(private callback: () => void) {}
+          observe() {
+            resizeCallbacks.add(this.callback)
+          }
+          unobserve() {
+            resizeCallbacks.delete(this.callback)
+          }
+          disconnect() {
+            this.unobserve()
+          }
+        }
+      )
+    })
+
+    afterEach(() => {
+      resizeCallbacks.clear()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    })
+
+    function measureViewport(viewport: HTMLElement, offsetHeight: number, scrollHeight: number) {
+      Object.defineProperties(viewport, {
+        offsetHeight: { value: offsetHeight },
+        scrollHeight: { value: scrollHeight }
+      })
+      vi.useFakeTimers()
+      act(() => {
+        for (const resize of resizeCallbacks) resize()
+        vi.runAllTimers()
+      })
+    }
+
     const image = (id: string, src: string, alt: string) => ({ id, type: 'Image', props: { src, alt } })
     const sourceOf = (name: string) => screen.getByRole('img', { name }).getAttribute('src')
 
@@ -225,6 +307,41 @@ describe('GenUiRenderer', () => {
       )
       expect(sourceOf('Web')).toBe('https://example.com/a.png')
       expect(sourceOf('File')).toBe('file:///workspace/out/b.png')
+    })
+
+    it('shows alt text in failed thumbnails and keeps other thumbnails loaded', () => {
+      const thumbnail = (id: string, src: string, alt: string) => ({
+        id,
+        type: 'Image',
+        props: { src, alt, size: 'thumbnail', aspect: 'square' }
+      })
+      const expectImage = (alt: string, src: string) => {
+        const img = screen.getByRole('img', { name: alt })
+        expect(img.tagName).toBe('IMG')
+        expect(img.getAttribute('src')).toBe(src)
+        expect(img.getAttribute('alt')).toBe(alt)
+        return img
+      }
+      renderUi({
+        elements: [
+          thumbnail('garden', 'https://example.com/garden.png', 'Garden path'),
+          thumbnail('cafe', 'https://example.com/cafe.png', 'Cafe'),
+          thumbnail('lake', 'ftp://example.com/lake.png', 'Lake')
+        ]
+      })
+
+      const garden = expectImage('Garden path', 'https://example.com/garden.png')
+      expectImage('Cafe', 'https://example.com/cafe.png')
+      fireEvent.error(garden)
+
+      for (const alt of ['Garden path', 'Lake']) {
+        const placeholder = screen.getByRole('img', { name: alt })
+        expect(placeholder.tagName).not.toBe('IMG')
+        expect(placeholder.textContent).toBe(alt)
+        expect(placeholder.getAttribute('aria-label')).toBe(alt)
+        expect(placeholder.getAttribute('title')).toBe(alt)
+      }
+      expectImage('Cafe', 'https://example.com/cafe.png')
     })
 
     // Catches a stored source reaching an img the write checks would have refused, such as a UNC path.
@@ -249,6 +366,47 @@ describe('GenUiRenderer', () => {
       ])
       expect(document.querySelector('img')).toBeNull()
       expect(resolveImagePath).not.toHaveBeenCalled()
+    })
+
+    it.each([true, false])(
+      'shows a scrollbar for a failed full image with overflowing alt text (interactive=%s)',
+      (interactive) => {
+        const alt = 'The trail winds uphill through the forest and crosses a river. '.repeat(12) + 'END-27820'
+        renderUi({ elements: [image('gone', 'https://example.com/gone.png', alt)] }, { interactive })
+        fireEvent.error(screen.getByRole('img', { name: alt }))
+
+        const viewport = screen.getByRole('img', { name: alt })
+        expect(viewport.getAttribute('aria-label')).toBe(alt)
+        expect(viewport.textContent).toBe(alt)
+        // The three-line clamp hid the ending even though the DOM contained the complete description.
+        expect.soft(screen.getByText(alt).closest('.line-clamp-3')).toBeNull()
+        expect(viewport.getAttribute('data-slot')).toBe('scroll-area-viewport')
+        measureViewport(viewport, 122, 160)
+        expect(document.querySelector('[data-slot="scroll-area-scrollbar"][data-state="visible"]')).not.toBeNull()
+      }
+    )
+
+    it('shows fitting alt text without a scrollbar after a full image fails', () => {
+      renderUi({ elements: [image('gone', 'https://example.com/gone.png', 'Trail')] })
+      fireEvent.error(screen.getByRole('img', { name: 'Trail' }))
+
+      const viewport = screen.getByRole('img', { name: 'Trail' })
+      expect(viewport.textContent).toBe('Trail')
+      expect(viewport.getAttribute('data-slot')).toBe('scroll-area-viewport')
+      measureViewport(viewport, 16, 16)
+      expect(document.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
+    })
+
+    it('shows alt text in a failed thumbnail without a scroll area', () => {
+      const thumbnail = image('thumb', 'https://example.com/thumb.png', 'Trail')
+      renderUi({ elements: [{ ...thumbnail, props: { ...thumbnail.props, size: 'thumbnail' } }] })
+      fireEvent.error(screen.getByRole('img', { name: 'Trail' }))
+
+      const placeholder = screen.getByRole('img', { name: 'Trail' })
+      expect(placeholder.getAttribute('aria-label')).toBe('Trail')
+      expect(placeholder.title).toBe('Trail')
+      expect(placeholder.textContent).toBe('Trail')
+      expect(document.querySelector('[data-slot="scroll-area"]')).toBeNull()
     })
 
     it('shows the alt text for a file path when the host has no files', () => {
