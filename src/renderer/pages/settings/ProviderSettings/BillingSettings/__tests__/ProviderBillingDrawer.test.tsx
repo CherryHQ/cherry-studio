@@ -7,7 +7,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
-import { BillingPreview } from '../BillingPreview'
 import ProviderBillingDrawer from '../ProviderBillingDrawer'
 
 vi.unmock('@cherrystudio/ui')
@@ -403,9 +402,12 @@ describe('provider billing draft', () => {
         }
       ]
     }
-    render(<BillingPreview billing={billing} provider={cherryIn} models={[kimi]} useDefaults={false} />)
+    MockUseDataApiUtils.mockQueryData('/models', [kimi])
+    render(<ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing } }} onClose={() => {}} />)
     const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
-    expect(preview.getByRole('row', { name: `09:00–12:00 2 6 1 ${expected}` })).toBeVisible()
+    const period = preview.getByRole('row', { name: /09:00–12:00/ })
+    expect(period).not.toHaveTextContent(/Short-term|1 hour/)
+    expect(period).toHaveAccessibleName(`09:00–12:00 2 6 1 ${expected}`)
   })
 
   it('keeps edits private until Save and discards Cancel', async () => {
