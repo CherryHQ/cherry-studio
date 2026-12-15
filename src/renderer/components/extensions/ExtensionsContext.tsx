@@ -42,8 +42,12 @@ export interface RecentExtensionItem {
   timestamp: number
 }
 
+export type PluginsCatalogStatus = 'loading' | 'ready' | 'error'
+
 export interface ExtensionsContextValue {
   pluginsCatalog: readonly PluginCatalogItem[]
+  pluginsCatalogStatus: PluginsCatalogStatus
+  pluginsCatalogError: Error | null
   truePluginIds: ReadonlySet<string>
   standaloneSkillWrapperIds: ReadonlySet<string>
   refreshPluginsCatalog: () => Promise<void>
@@ -71,7 +75,10 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const { mcpServers, addMcpServer } = useMcpServers()
 
   const [pluginsCatalog, setPluginsCatalog] = useState<readonly PluginCatalogItem[]>([])
+  const [pluginsCatalogStatus, setPluginsCatalogStatus] = useState<PluginsCatalogStatus>('loading')
+  const [pluginsCatalogError, setPluginsCatalogError] = useState<Error | null>(null)
   const knownPluginIdsRef = useRef<Set<string>>(new Set())
+  const catalogRequestIdRef = useRef(0)
 
   const [installDialogOpen, setInstallDialogOpen] = useState(false)
   const [installDialogOpts, setInstallDialogOpts] = useState<ExtensionsInstallPackageOptions>({})
@@ -83,14 +90,23 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const [addSourceOpen, setAddSourceOpen] = useState(false)
 
   const refreshPluginsCatalog = useCallback(async () => {
+    const requestId = ++catalogRequestIdRef.current
+    setPluginsCatalogError(null)
+    setPluginsCatalogStatus((prev) => (prev === 'error' ? 'loading' : prev))
     try {
       const list = await ipcApi.request('plugin.catalog')
+      if (requestId !== catalogRequestIdRef.current) return
       const next = Array.isArray(list) ? list : []
       knownPluginIdsRef.current = new Set(next.map((item) => item.id))
       setPluginsCatalog(next)
-    } catch {
+      setPluginsCatalogError(null)
+      setPluginsCatalogStatus('ready')
+    } catch (error) {
+      if (requestId !== catalogRequestIdRef.current) return
       knownPluginIdsRef.current = new Set()
       setPluginsCatalog([])
+      setPluginsCatalogError(error instanceof Error ? error : new Error(String(error)))
+      setPluginsCatalogStatus('error')
     }
   }, [])
 
@@ -236,6 +252,8 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const value = useMemo<ExtensionsContextValue>(
     () => ({
       pluginsCatalog,
+      pluginsCatalogStatus,
+      pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
       refreshPluginsCatalog,
@@ -250,6 +268,8 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }),
     [
       pluginsCatalog,
+      pluginsCatalogStatus,
+      pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
       refreshPluginsCatalog,

@@ -1,17 +1,32 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import type { PluginsCatalogStatus } from '@renderer/components/extensions/ExtensionsContext'
 import { ipcApi } from '@renderer/ipc'
+import type { InstalledSkill } from '@shared/data/api/schemas/skills'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 import { MarketplaceSkillDialog } from '../MarketplaceSkillDialog'
 import { MarketplaceSkills } from '../MarketplaceSkills'
-import type { useMarketplace } from '../useMarketplace'
+import { useMarketplace } from '../useMarketplace'
+
+const extensionsContextState = vi.hoisted(() => ({
+  pluginsCatalog: [] as readonly PluginCatalogItem[],
+  pluginsCatalogStatus: 'ready' as PluginsCatalogStatus,
+  pluginsCatalogError: null as Error | null,
+  refreshPluginsCatalog: vi.fn().mockResolvedValue(undefined)
+}))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => extensionsContextState
+}))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
 
 const skill: MarketplaceSkill = {
@@ -38,6 +53,12 @@ const skill: MarketplaceSkill = {
 
 beforeEach(async () => {
   await i18next.changeLanguage('en-us')
+  MockUseCacheUtils.resetMocks()
+  MockUseDataApiUtils.resetMocks()
+  extensionsContextState.pluginsCatalog = []
+  extensionsContextState.pluginsCatalogStatus = 'ready'
+  extensionsContextState.pluginsCatalogError = null
+  extensionsContextState.refreshPluginsCatalog.mockReset().mockResolvedValue(undefined)
   vi.mocked(ipcApi.request).mockReset()
 })
 afterEach(cleanup)
@@ -89,7 +110,16 @@ it('can uninstall local members while the refreshed remote ZIP manifest is unkno
   await user.click(screen.getByRole('button', { name: 'Uninstall: Writing' }))
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Uninstall' }))
 
-  await waitFor(() => expect(mutateSkill).toHaveBeenCalledWith(subscribed, 'uninstall'))
+  await waitFor(() =>
+    expect(mutateSkill).toHaveBeenCalledWith(
+      subscribed,
+      'uninstall',
+      expect.objectContaining({
+        standaloneSkills: [expect.objectContaining({ skillId: 'installed-writing' })],
+        ownershipUnresolved: false
+      })
+    )
+  )
 })
 
 it('previews and confirms or cancels GitHub plugin packages through PluginInstallReviewDialog and shows 0-skill installed state', async () => {
@@ -250,7 +280,15 @@ it('shows plugin-specific uninstall confirmation mentioning MCP servers and priv
     installedMembers: () => [],
     isGithubPluginPackage: () => true,
     isInstalled: () => true,
-    uninstallPlugin: () => matchedPlugin,
+    getUninstallPlan: () => ({
+      fingerprint: '["corp-mcp-pkg"]',
+      pluginIds: ['corp-mcp-pkg'],
+      resolvedPlugins: [matchedPlugin],
+      truePlugins: [matchedPlugin],
+      standaloneSkills: [],
+      unresolvedPluginIds: [],
+      ownershipUnresolved: false
+    }),
     mutating: new Set<string>(),
     failures: {},
     skipped: 0,
@@ -267,7 +305,244 @@ it('shows plugin-specific uninstall confirmation mentioning MCP servers and priv
   expect(within(dialog).getByText('corp-db')).toBeVisible()
 
   await user.click(within(dialog).getByRole('button', { name: 'Uninstall' }))
-  await waitFor(() => expect(mutateSkill).toHaveBeenCalledWith(entry, 'uninstall'))
+  await waitFor(() =>
+    expect(mutateSkill).toHaveBeenCalledWith(
+      entry,
+      'uninstall',
+      expect.objectContaining({ pluginIds: ['corp-mcp-pkg'], ownershipUnresolved: false })
+    )
+  )
+})
+
+function RealMarketplaceSkillsHarness({ sourceId = 'sub' }: { sourceId?: string; tick?: number }) {
+  const market = useMarketplace(sourceId, true)
+  return <MarketplaceSkills market={market} query="" active />
+}
+
+it('confirms and removes all plugins sharing a repository URL through real useMarketplace state', async () => {
+  const user = userEvent.setup()
+  const sharedUrl = 'https://github.com/acme/shared-suite'
+  const entry: MarketplaceSkill = {
+    ...skill,
+    id: 'sub:shared-suite',
+    name: { en: 'Shared Suite', zh: null },
+    isCollection: false,
+    membersKnown: true,
+    members: [{ path: '', name: 'Shared Helper' }],
+    subscription: { sourceId: 'sub', kind: 'github', url: sharedUrl }
+  }
+  const pluginAlpha: PluginCatalogItem = {
+    id: 'plugin-alpha',
+    version: '1.0.0',
+    builtin: false,
+    installState: 'installed-enabled',
+    runtimeState: 'active',
+    generation: 1,
+    source: 'remote',
+    sourceUrl: sharedUrl,
+    manifestSource: 'plugin.json',
+    display: { displayName: 'Plugin Alpha' },
+    skills: [{ id: 'skill-alpha', name: 'Shared Helper', relativeDir: '' }],
+    mcpServers: [
+      { key: 'alpha-mcp', name: 'alpha-mcp', type: 'stdio', command: 'node', args: ['a.js'], sourceFile: 'mcp.json' }
+    ]
+  }
+  const pluginBeta: PluginCatalogItem = {
+    id: 'plugin-beta',
+    version: '2.0.0',
+    builtin: false,
+    installState: 'installed-enabled',
+    runtimeState: 'active',
+    generation: 1,
+    source: 'remote',
+    sourceUrl: sharedUrl,
+    manifestSource: 'plugin.json',
+    display: { displayName: 'Plugin Beta' },
+    skills: [],
+    mcpServers: [
+      { key: 'beta-mcp', name: 'beta-mcp', type: 'stdio', command: 'node', args: ['b.js'], sourceFile: 'mcp.json' }
+    ]
+  }
+  MockUseDataApiUtils.mockQueryData('/skills', [
+    {
+      id: 'skill-alpha',
+      name: 'Shared Helper',
+      description: null,
+      folderName: 'plugin-alpha--helper',
+      source: 'plugin',
+      sourceUrl: sharedUrl,
+      sourcePluginId: 'plugin-alpha',
+      namespace: null,
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'ha',
+      isGlobalEnabled: false,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    } satisfies InstalledSkill
+  ])
+  extensionsContextState.pluginsCatalog = [pluginAlpha, pluginBeta]
+  vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'skill.subscription.list' || route === 'skill.subscription.refresh') {
+      return { items: [entry], skipped: 0 }
+    }
+    return undefined
+  })
+
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <RealMarketplaceSkillsHarness />
+    </SWRConfig>
+  )
+
+  const uninstallBtn = await screen.findByRole('button', { name: 'Uninstall: Shared Suite' })
+  await user.click(uninstallBtn)
+
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText('Uninstall Plugin Alpha, Plugin Beta?')).toBeVisible()
+  expect(within(dialog).getByText('plugin-alpha')).toBeVisible()
+  expect(within(dialog).getByText('alpha-mcp')).toBeVisible()
+  expect(within(dialog).getByText('plugin-beta')).toBeVisible()
+  expect(within(dialog).getByText('beta-mcp')).toBeVisible()
+
+  await user.click(within(dialog).getByRole('button', { name: 'Uninstall' }))
+  await waitFor(() => {
+    expect(vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'plugin.uninstall')).toEqual([
+      ['plugin.uninstall', { pluginId: 'plugin-alpha' }],
+      ['plugin.uninstall', { pluginId: 'plugin-beta' }]
+    ])
+  })
+  expect(ipcApi.request).not.toHaveBeenCalledWith('skill.uninstall', expect.anything())
+})
+
+it('blocks uninstall when plugin catalog is loading or errored and refreshes confirmation if another plugin appears mid-dialog', async () => {
+  const user = userEvent.setup()
+  const sharedUrl = 'https://github.com/acme/shared-suite'
+  const entry: MarketplaceSkill = {
+    ...skill,
+    id: 'sub:shared-suite',
+    name: { en: 'Shared Suite', zh: null },
+    isCollection: false,
+    membersKnown: true,
+    members: [{ path: '', name: 'Shared Helper' }],
+    subscription: { sourceId: 'sub', kind: 'github', url: sharedUrl }
+  }
+  const pluginAlpha: PluginCatalogItem = {
+    id: 'plugin-alpha',
+    version: '1.0.0',
+    builtin: false,
+    installState: 'installed-enabled',
+    runtimeState: 'active',
+    generation: 1,
+    source: 'remote',
+    sourceUrl: sharedUrl,
+    manifestSource: 'plugin.json',
+    display: { displayName: 'Plugin Alpha' },
+    skills: [{ id: 'skill-alpha', name: 'Shared Helper', relativeDir: '' }],
+    mcpServers: [
+      { key: 'alpha-mcp', name: 'alpha-mcp', type: 'stdio', command: 'node', args: ['a.js'], sourceFile: 'mcp.json' }
+    ]
+  }
+  const pluginBeta: PluginCatalogItem = {
+    id: 'plugin-beta',
+    version: '2.0.0',
+    builtin: false,
+    installState: 'installed-enabled',
+    runtimeState: 'active',
+    generation: 1,
+    source: 'remote',
+    sourceUrl: sharedUrl,
+    manifestSource: 'plugin.json',
+    display: { displayName: 'Plugin Beta' },
+    skills: [],
+    mcpServers: [
+      { key: 'beta-mcp', name: 'beta-mcp', type: 'stdio', command: 'node', args: ['b.js'], sourceFile: 'mcp.json' }
+    ]
+  }
+  MockUseDataApiUtils.mockQueryData('/skills', [
+    {
+      id: 'skill-alpha',
+      name: 'Shared Helper',
+      description: null,
+      folderName: 'plugin-alpha--helper',
+      source: 'plugin',
+      sourceUrl: sharedUrl,
+      sourcePluginId: 'plugin-alpha',
+      namespace: null,
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'ha',
+      isGlobalEnabled: false,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    } satisfies InstalledSkill
+  ])
+  vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'skill.subscription.list' || route === 'skill.subscription.refresh') {
+      return { items: [entry], skipped: 0 }
+    }
+    return undefined
+  })
+
+  extensionsContextState.pluginsCatalogStatus = 'loading'
+  extensionsContextState.pluginsCatalog = []
+  const swrCache = new Map()
+  const renderUi = (tick: number) => (
+    <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>
+      <RealMarketplaceSkillsHarness tick={tick} />
+    </SWRConfig>
+  )
+  const view = render(renderUi(0))
+  const loadingUninstall = await screen.findByRole('button', { name: 'Uninstall: Shared Suite' })
+  expect(loadingUninstall).toBeDisabled()
+
+  extensionsContextState.pluginsCatalogStatus = 'error'
+  extensionsContextState.pluginsCatalogError = new Error('Catalog unavailable')
+  view.rerender(renderUi(1))
+  expect(screen.getByRole('button', { name: 'Uninstall: Shared Suite' })).toBeDisabled()
+  const errorAlert = screen.getByRole('alert')
+  expect(errorAlert).toBeVisible()
+  await user.click(within(errorAlert).getByRole('button', { name: /retry/i }))
+  expect(extensionsContextState.refreshPluginsCatalog).toHaveBeenCalledTimes(1)
+
+  extensionsContextState.pluginsCatalogStatus = 'ready'
+  extensionsContextState.pluginsCatalogError = null
+  extensionsContextState.pluginsCatalog = [pluginAlpha]
+  view.rerender(renderUi(2))
+
+  const readyUninstall = screen.getByRole('button', { name: 'Uninstall: Shared Suite' })
+  expect(readyUninstall).toBeEnabled()
+  await user.click(readyUninstall)
+
+  const initialDialog = await screen.findByRole('dialog')
+  expect(within(initialDialog).getByText('Uninstall Plugin Alpha?')).toBeVisible()
+  expect(within(initialDialog).queryByText('Plugin Beta')).toBeNull()
+
+  // Simulate another matching package appearing before user clicks Uninstall.
+  extensionsContextState.pluginsCatalog = [pluginAlpha, pluginBeta]
+  view.rerender(renderUi(3))
+
+  await user.click(within(initialDialog).getByRole('button', { name: 'Uninstall' }))
+  expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.uninstall', expect.anything())
+  expect(ipcApi.request).not.toHaveBeenCalledWith('skill.uninstall', expect.anything())
+
+  const updatedDialog = await screen.findByRole('dialog')
+  expect(within(updatedDialog).getByText('Uninstall Plugin Alpha, Plugin Beta?')).toBeVisible()
+  expect(within(updatedDialog).getByText('beta-mcp')).toBeVisible()
+
+  await user.click(within(updatedDialog).getByRole('button', { name: 'Uninstall' }))
+  await waitFor(() => {
+    expect(vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'plugin.uninstall')).toEqual([
+      ['plugin.uninstall', { pluginId: 'plugin-alpha' }],
+      ['plugin.uninstall', { pluginId: 'plugin-beta' }]
+    ])
+  })
 })
 
 it('prevents concurrent plugin previews from replacing an active review dialog', async () => {
@@ -340,4 +615,7 @@ it('prevents concurrent plugin previews from replacing an active review dialog',
   fireEvent.click(installB)
   expect(ipcApi.request).toHaveBeenCalledTimes(1)
   expect(within(screen.getByTestId('plugin-install-review-dialog')).getByText('Plugin A')).toBeVisible()
+
+  await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByTestId('plugin-install-review-dialog')).not.toBeInTheDocument())
 })

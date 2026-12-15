@@ -6,7 +6,7 @@ import { ConfirmDialog, ScrollArea } from '@cherrystudio/ui'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
+import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
@@ -14,7 +14,7 @@ import { MarketplaceCard, MarketplaceCardAction, MarketplaceGrid, MarketplaceLoa
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
-import type { useMarketplace } from './useMarketplace'
+import type { MarketplaceUninstallPlan, useMarketplace } from './useMarketplace'
 
 export function MarketplaceSkills({
   market,
@@ -37,7 +37,9 @@ export function MarketplaceSkills({
     installedMembers,
     isGithubPluginPackage,
     isInstalled,
-    uninstallPlugin,
+    getUninstallPlan,
+    pluginsCatalogError,
+    refreshPluginsCatalog,
     mutating,
     failures,
     mutateSkill,
@@ -48,7 +50,7 @@ export function MarketplaceSkills({
   const [detailOpen, setDetailOpen] = useState(false)
   const [uninstallTarget, setUninstallTarget] = useState<{
     skill: MarketplaceSkill
-    plugin: PluginCatalogItem | null
+    plan: MarketplaceUninstallPlan
   } | null>(null)
   const [pendingPluginReview, setPendingPluginReview] = useState<{
     skill: MarketplaceSkill
@@ -191,12 +193,40 @@ export function MarketplaceSkills({
     }
     return [...grouped]
   }, [filtered, preview])
+  const resolveUninstallPlan = useCallback(
+    (skill: MarketplaceSkill): MarketplaceUninstallPlan => {
+      if (getUninstallPlan) return getUninstallPlan(skill)
+      const standaloneSkills = installedMembers(skill).map((member) => ({
+        skillId: member.skillId,
+        path: member.path,
+        name: member.name
+      }))
+      return {
+        fingerprint: JSON.stringify({
+          pluginIds: [],
+          standaloneSkillIds: standaloneSkills.map((member) => member.skillId),
+          unresolvedPluginIds: [],
+          ownershipUnresolved: false
+        }),
+        pluginIds: [],
+        resolvedPlugins: [],
+        truePlugins: [],
+        standaloneSkills,
+        unresolvedPluginIds: [],
+        ownershipUnresolved: false
+      }
+    },
+    [getUninstallPlan, installedMembers]
+  )
   const installedUnavailable = installed.loading || Boolean(installed.error)
   const uninstallBusy = uninstallTarget ? mutating.has(uninstallTarget.skill.id) : false
-  const uninstallPluginTarget = uninstallTarget?.plugin ?? null
-  const uninstallPluginName = uninstallPluginTarget
-    ? uninstallPluginTarget.display?.displayName || uninstallPluginTarget.id
-    : null
+  const uninstallPlugins =
+    uninstallTarget && uninstallTarget.plan.truePlugins.length > 0 ? uninstallTarget.plan.resolvedPlugins : []
+  const uninstallPluginSummary =
+    uninstallPlugins.length > 0
+      ? uninstallPlugins.map((plugin) => plugin.display?.displayName || plugin.id).join(', ')
+      : null
+  const uninstallStandaloneSkills = uninstallTarget?.plan.standaloneSkills ?? []
   const pluginReviewBusy = previewingSkillId !== null || pendingPluginReview !== null || confirmingPluginReview
 
   return (
@@ -209,6 +239,14 @@ export function MarketplaceSkills({
       />
       {installed.error ? (
         <MarketplaceLoadState error={installed.error} empty={false} retry={() => installed.refresh().catch(() => {})} />
+      ) : pluginsCatalogError ? (
+        <MarketplaceLoadState
+          error={pluginsCatalogError}
+          empty={false}
+          retry={() => {
+            void refreshPluginsCatalog?.()
+          }}
+        />
       ) : null}
       {skipped > 0 ? (
         <p role="status" className="text-muted-foreground mb-3 text-xs">
@@ -229,6 +267,8 @@ export function MarketplaceSkills({
               const complete = isInstalled
                 ? isInstalled(skill)
                 : skill.members.length > 0 && count === skill.members.length
+              const uninstallPlan = complete || count > 0 ? resolveUninstallPlan(skill) : null
+              const uninstallBlocked = Boolean(uninstallPlan?.ownershipUnresolved)
               const isGithubPackage = Boolean(isGithubPluginPackage?.(skill))
               const busy =
                 mutating.has(skill.id) ||
@@ -254,12 +294,17 @@ export function MarketplaceSkills({
                         disabled={
                           busy ||
                           installedUnavailable ||
-                          (!complete && (!skill.hasPackage || (isGithubPackage && pluginReviewBusy)))
+                          (complete ? uninstallBlocked : !skill.hasPackage || (isGithubPackage && pluginReviewBusy))
                         }
                         aria-busy={busy}
                         onClick={() => {
-                          if (complete) setUninstallTarget({ skill, plugin: uninstallPlugin?.(skill) ?? null })
-                          else void handleInstall(skill)
+                          if (complete) {
+                            if (uninstallPlan && !uninstallPlan.ownershipUnresolved) {
+                              setUninstallTarget({ skill, plan: uninstallPlan })
+                            }
+                          } else {
+                            void handleInstall(skill)
+                          }
                         }}>
                         {busy ? (
                           <Loader2 className="size-4 animate-spin" />
@@ -274,8 +319,12 @@ export function MarketplaceSkills({
                           className="hover:bg-destructive/10 hover:text-destructive"
                           aria-label={t('library.action.uninstall') + ': ' + name}
                           title={t('library.action.uninstall')}
-                          disabled={busy || installedUnavailable}
-                          onClick={() => setUninstallTarget({ skill, plugin: uninstallPlugin?.(skill) ?? null })}>
+                          disabled={busy || installedUnavailable || uninstallBlocked}
+                          onClick={() => {
+                            if (uninstallPlan && !uninstallPlan.ownershipUnresolved) {
+                              setUninstallTarget({ skill, plan: uninstallPlan })
+                            }
+                          }}>
                           <Trash2 className="size-4" />
                         </MarketplaceCardAction>
                       ) : null}
@@ -326,46 +375,63 @@ export function MarketplaceSkills({
           if (!open && !uninstallBusy) setUninstallTarget(null)
         }}
         title={
-          uninstallPluginName
-            ? t('settings.plugins.uninstallConfirmTitle', { name: uninstallPluginName })
+          uninstallPluginSummary
+            ? t('settings.plugins.uninstallConfirmTitle', { name: uninstallPluginSummary })
             : t('library.delete.skill.title')
         }
         description={
-          uninstallPluginName
-            ? t('settings.plugins.uninstallConfirmDescription', { name: uninstallPluginName })
+          uninstallPluginSummary
+            ? t('settings.plugins.uninstallConfirmDescription', { name: uninstallPluginSummary })
             : t('marketplace.uninstall_confirm')
         }
         content={
           uninstallTarget ? (
             <ScrollArea className="max-h-60" contentProps={{ className: 'space-y-3 text-sm' }}>
-              {uninstallPluginTarget && uninstallPluginName ? (
+              {uninstallPlugins.length > 0 ? (
                 <>
-                  <div>
-                    <p className="font-medium">{uninstallPluginName}</p>
-                    {uninstallPluginTarget.id !== uninstallPluginName ? (
-                      <p className="font-mono text-xs text-muted-foreground">{uninstallPluginTarget.id}</p>
-                    ) : null}
-                  </div>
-                  {uninstallPluginTarget.mcpServers.length > 0 ? (
+                  {uninstallPlugins.map((plugin) => {
+                    const pluginName = plugin.display?.displayName || plugin.id
+                    return (
+                      <div key={plugin.id} className="space-y-2">
+                        <div>
+                          <p className="font-medium">{pluginName}</p>
+                          {plugin.id !== pluginName ? (
+                            <p className="font-mono text-xs text-muted-foreground">{plugin.id}</p>
+                          ) : null}
+                        </div>
+                        {plugin.mcpServers.length > 0 ? (
+                          <div className="text-muted-foreground">
+                            <p>
+                              {t('settings.plugins.mcpServersSection', {
+                                count: plugin.mcpServers.length
+                              })}
+                            </p>
+                            <ul className="mt-1 list-inside list-disc">
+                              {plugin.mcpServers.map((server) => (
+                                <li key={server.key}>{server.name}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        {plugin.skills.length > 0 ? (
+                          <div className="text-muted-foreground">
+                            <p>{t('settings.plugins.skillsSection', { count: plugin.skills.length })}</p>
+                            <ul className="mt-1 list-inside list-disc">
+                              {plugin.skills.map((member) => (
+                                <li key={member.id}>{member.name}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                  {uninstallStandaloneSkills.length > 0 ? (
                     <div className="text-muted-foreground">
-                      <p>
-                        {t('settings.plugins.mcpServersSection', {
-                          count: uninstallPluginTarget.mcpServers.length
-                        })}
-                      </p>
+                      <p>{t('marketplace.included_skills', { total: uninstallStandaloneSkills.length })}</p>
                       <ul className="mt-1 list-inside list-disc">
-                        {uninstallPluginTarget.mcpServers.map((server) => (
-                          <li key={server.key}>{server.name}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {uninstallPluginTarget.skills.length > 0 ? (
-                    <div className="text-muted-foreground">
-                      <p>{t('settings.plugins.skillsSection', { count: uninstallPluginTarget.skills.length })}</p>
-                      <ul className="mt-1 list-inside list-disc">
-                        {uninstallPluginTarget.skills.map((member) => (
-                          <li key={member.id}>{member.name}</li>
+                        {uninstallStandaloneSkills.map((member) => (
+                          <li key={member.skillId}>{member.name}</li>
                         ))}
                       </ul>
                     </div>
@@ -394,20 +460,20 @@ export function MarketplaceSkills({
             </ScrollArea>
           ) : null
         }
-        confirmText={uninstallPluginName ? t('settings.plugins.uninstall') : t('library.action.uninstall')}
+        confirmText={uninstallPluginSummary ? t('settings.plugins.uninstall') : t('library.action.uninstall')}
         cancelText={t('common.cancel')}
         destructive
         confirmLoading={uninstallBusy}
-        confirmDisabled={installedUnavailable}
+        confirmDisabled={installedUnavailable || Boolean(uninstallTarget?.plan.ownershipUnresolved)}
         cancelDisabled={uninstallBusy}
         onConfirm={() => {
           if (!uninstallTarget) return false
-          const currentPlugin = uninstallPlugin?.(uninstallTarget.skill) ?? null
-          if ((currentPlugin?.id ?? null) !== (uninstallTarget.plugin?.id ?? null)) {
-            setUninstallTarget({ skill: uninstallTarget.skill, plugin: currentPlugin })
+          const currentPlan = getUninstallPlan ? getUninstallPlan(uninstallTarget.skill) : uninstallTarget.plan
+          if (currentPlan.ownershipUnresolved || currentPlan.fingerprint !== uninstallTarget.plan.fingerprint) {
+            setUninstallTarget({ skill: uninstallTarget.skill, plan: currentPlan })
             return false
           }
-          return mutateSkill(uninstallTarget.skill, 'uninstall')
+          return mutateSkill(uninstallTarget.skill, 'uninstall', uninstallTarget.plan)
         }}
       />
       <PluginInstallReviewDialog
