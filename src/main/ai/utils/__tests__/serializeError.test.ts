@@ -8,15 +8,35 @@ import { createLocalError } from '@shared/utils/localError'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents: '
+
   it.each([0, 24])('keeps HTTP 400 for plain Pi refusals with %i fallback routes', (count) => {
-    const message =
-      'Provider "deepseek" cannot be routed through the internal gateway for pi agents: ' +
-      'fallback route via gateway, '.repeat(count) +
-      'downstream rate limit exceeded'
+    const message = piRefusal + 'fallback route via gateway, '.repeat(count) + 'downstream rate limit exceeded'
     expect(serializeError({ statusCode: 400, message })).toMatchObject({
       providerErrorCategory: 'bad_request',
       message: count ? message.slice(0, 500) + '…' : message
     })
+  })
+
+  it.each([0, 18])('keeps HTTP 400 for mixed Pi diagnostics with %i fallback routes', (count) => {
+    const message =
+      piRefusal +
+      'downstream rate limit exceeded, ' +
+      'fallback route via gateway, '.repeat(count) +
+      'downstream invalid api key'
+    const result = serializeError({ code: 400, message })
+    expect(result.message).toBe(count ? message.slice(0, 500) + '…' : message)
+    expect(result.providerErrorCategory).toBe('bad_request')
+  })
+
+  it('recognizes a plain provider authentication error beyond the preview', () => {
+    const message = 'fallback route via gateway, '.repeat(18) + 'invalid api key'
+    expect(serializeError({ code: 400, message }).providerErrorCategory).toBe('auth')
+  })
+
+  it('preserves the provider authentication type on a plain Pi refusal', () => {
+    const message = piRefusal + 'downstream invalid api key'
+    expect(serializeError({ code: 400, type: 'invalid_api_key', message }).providerErrorCategory).toBe('auth')
   })
 
   it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {

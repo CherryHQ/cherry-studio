@@ -177,16 +177,13 @@ export function serializeError(error: unknown): SerializedError {
           typeof record.type === 'string' && record.type.length <= MAX_PROVIDER_ERROR_TYPE_LENGTH
             ? record.type.trim()
             : ''
+        const safeDetail = getSafeProviderErrorDetail({ data: error })
         category = classifyErrorCategory({
-          text: [safeMessage, errorType].filter(Boolean).join('\n'),
+          text: [safeDetail, errorType].filter(Boolean).join('\n'),
           status: statusCode
         })
         if (statusCode === 400) {
-          category = resolveHttp400PiGatewayRelayCategory(
-            category,
-            [getSafeProviderErrorDetail({ data: error })],
-            [errorType]
-          )
+          category = resolveHttp400PiGatewayRelayCategory(category, [safeDetail], [errorType])
         }
       }
     }
