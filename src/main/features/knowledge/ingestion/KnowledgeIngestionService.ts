@@ -39,7 +39,7 @@ import {
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
-import { assertReindexDirectorySafe } from '../tasks/utils/directoryRebuildSafety'
+import { assertReindexDirectorySafe, DirectoryRebuildBlockedError } from '../tasks/utils/directoryRebuildSafety'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -288,11 +288,19 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       const subtreeItems = knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
       this.assertSubtreesSettled(subtreeItems)
       const roots = new Set(rootItemIds)
+      let firstBlocked: DirectoryRebuildBlockedError | undefined
       for (const item of subtreeItems) {
-        if (item.type === 'directory' && roots.has(item.id)) {
+        if (item.type !== 'directory' || !roots.has(item.id)) continue
+        try {
           assertReindexDirectorySafe(item, knowledgeItemService.getSubtreeItems(baseId, [item.id]))
+        } catch (error) {
+          if (!(error instanceof DirectoryRebuildBlockedError)) throw error
+          // Let every protected root publish its reason before rejecting the whole batch.
+          firstBlocked ??= error
         }
       }
+      if (firstBlocked) throw firstBlocked
+
       // One job per root: a delete or replace cancels every job touching its subtree, so roots
       // sharing a job would all be interrupted with it.
       const cacheService = application.get('CacheService')

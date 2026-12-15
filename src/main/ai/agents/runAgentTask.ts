@@ -359,6 +359,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
         userParts: [{ type: 'text', text: effectivePrompt }],
         listeners: [sentinel, ...channelListeners],
         headless: true,
+        autoApproveHeadlessTools: true,
         trustedNotifyChannels,
         requireIdle: { expectedAgentId: agentId }
       })
