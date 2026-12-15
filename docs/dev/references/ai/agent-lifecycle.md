@@ -172,19 +172,19 @@ new commands use the new binding, while existing shells retain their cwd, enviro
 program and input control. Pending preparations recheck their captured workspace revision.
 Idle runtime connections reconcile or rebuild on the next fresh turn.
 
-`AgentWorkspaceStorageService` is a lifecycle service below the terminal and runtime
-owners. It persists bounded usage records in `workspace-usage.json` under the Agent data
-root, outside reclaimable system workspaces. Registration precedes storage use; confirmed
-scope/context cleanup releases it. A restart loads unresolved records before reclaim and
-keeps them protected without restoring processes. Preparation-only records expire on restart
-because their filesystem work ran in the old process. Native launches have separate records.
-Claude warm queries acquire a runtime record before preparation and keep it until CLI exit
-or handoff to an already protected connection. SDK disposal alone does not confirm exit. A failed close keeps its record available
-for retry. Runtime records use the effective working directory, including plugin environments.
-Missing PIDs and an unreadable journal
-cannot authorize reclaim. Automatic system-workspace reclaim waits while any profile
-execution/context remains preparing, active or cleanup-unconfirmed, including shells
-that started elsewhere and later entered a managed directory.
+`AgentWorkspaceStorageService` holds independent in-memory registrations for each
+preparation, terminal and runtime working directory, including plugin environments.
+The owner releases its ID after confirmed cleanup or cancellation before use. A Claude
+warm query keeps protection until CLI exit or handoff to a protected connection.
+Failed cleanup stays retryable by its owner. A shell's last reported working directory
+supplements its launch path.
+
+Automatic reclaim reserves each candidate and its artifacts against overlapping
+admissions. Other workspaces remain usable. Each eligible sweep also checks a snapshot
+of same-user process working directories on macOS and Linux, including after restart.
+A failed probe defers deletion. Windows relies on managed terminal Job Object cleanup
+and live registrations. No usage journal or process replay is required. Releasing a
+registration does not schedule deletion or bypass existing claims and freshness rules.
 
 Explicit archive, restore and purge reserve storage while `AgentLifecycleService` drains
 the relevant owners, then hand the reservation to the storage operation without an

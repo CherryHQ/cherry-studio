@@ -1,4 +1,5 @@
-import { EventEmitter } from 'node:events'
+import { spawn } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
 import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -115,6 +116,27 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
       )
     ).rejects.toMatchObject({ code: 'AI_AGENT_WORKSPACE_NOT_FOUND' })
   })
+  it('protects a surviving job with no in-memory terminal record until its cwd is free', async () => {
+    const orphan = path.join(application.getPath('feature.agents.system_workspaces'), '2026-10-14', 'orphan')
+    const cwd = path.join(orphan, 'nested')
+    mkdirSync(cwd, { recursive: true })
+    const child = spawn(process.execPath, ['-e', 'console.log("ready");setInterval(()=>{},1000)'], { cwd })
+    const sweep = () =>
+      application
+        .get('AgentWorkspaceStorageService')
+        .reclaimOrphanWorkspace(orphan, { now: Date.now() + 60000, freshnessGateMs: 0 })
+    try {
+      await once(child.stdout, 'data')
+      expect(await sweep()).toEqual([])
+      expect(existsSync(cwd)).toBe(true)
+    } finally {
+      const exited = once(child, 'exit')
+      child.kill()
+      await exited
+    }
+    expect(await sweep()).toContain(orphan)
+  })
+
   it('switches workspace while preserving the old terminal and protecting both resource scopes', async () => {
     expect(existsSync(session.workspace.path)).toBe(false)
     const terminal = await open()

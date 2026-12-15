@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -28,29 +27,6 @@ describe(`workspace storage protocol (${process.platform})`, () => {
   const record = () => readFile(`${workspace.path}.storage.json`, 'utf8').then(JSON.parse)
   const output = (suffix = '') => readFile(path.join(`${workspace.path}${suffix}`, 'result.txt'), 'utf8')
 
-  it.each(['count', 'bytes'])(
-    'admits the exact journal %s limit and leaves the file intact on overflow',
-    async (limit) => {
-      const file = path.join(root, 'workspace-usage.json')
-      const input = { sessionId: 'session', cwd: root, owner: { kind: 'runtime' as const, contextId: 'context' } }
-      const record = () => ({ id: randomUUID(), ...input, createdAt: Date.now() })
-      const seed = Array.from({ length: limit === 'count' ? 4095 : 1 }, record)
-      if (limit === 'bytes') {
-        const remaining = 16 * 1024 * 1024 - Buffer.byteLength(JSON.stringify([...seed, record()]))
-        seed[0].cwd += 'x'.repeat(remaining)
-      }
-      await writeFile(file, JSON.stringify(seed))
-      const id = await service.acquireUsage(input)
-      const full = await readFile(file, 'utf8')
-      if (limit === 'bytes') expect(Buffer.byteLength(full)).toBe(16 * 1024 * 1024)
-      else expect(JSON.parse(full)).toHaveLength(4096)
-      await expect(service.acquireUsage(input)).rejects.toThrow(/capacity/)
-      expect(await readFile(file, 'utf8')).toBe(full)
-      await service.releaseUsage(id)
-      expect(await readFile(file, 'utf8')).toBe(JSON.stringify(seed))
-    }
-  )
-
   it('keeps the reservation during shutdown and rechecks eligibility before packing', async () => {
     let archived = true
     const result = await service.archiveWorkspace(
@@ -65,51 +41,51 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     expect(await output()).toBe('recoverable output')
   })
 
-  it('defers reclaim for a resource launched elsewhere, then reclaims only after cleanup', async () => {
-    const id = await service.acquireUsage({
-      sessionId: 'session',
-      cwd: root,
-      owner: { kind: 'runtime', contextId: 'retained-in-user-workspace' }
-    })
-    const sweep = () => service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
+  const sweep = () => service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
+  const hold = (cwd: string) =>
+    service.acquireUsage({ sessionId: workspace.id, cwd, owner: { kind: 'runtime', contextId: 'test' } })
+
+  it('reclaims an unrelated sibling even with an unconfirmed owner and a stale journal', async () => {
+    await writeFile(path.join(root, 'workspace-usage.json'), '{truncated')
+    const id = await hold(workspace.path + '-other')
+    service.markUsageUnconfirmed(id)
+    expect(await sweep()).toContain(workspace.path)
+    expect(service.listUnconfirmedUsage()).toMatchObject([{ id }])
+  })
+
+  it('protects independent owners through a directory alias until the last cleanup', async () => {
+    const alias = path.join(root, 'alias')
+    await symlink(workspace.path, alias, 'junction')
+    const first = await hold(workspace.path)
+    const second = await hold(path.join(alias, 'empty'))
+    service.markUsageUnconfirmed(second)
+    service.releaseUsage(first)
+    service.releaseUsage(first)
     expect(await sweep()).toEqual([])
     expect(await output()).toBe('recoverable output')
-    await service.releaseUsage(id)
+    service.releaseUsage(second)
     expect(await sweep()).toContain(workspace.path)
-    expect(existsSync(workspace.path)).toBe(false)
+    expect(existsSync(path.join(root, 'workspace-usage.json'))).toBe(false)
   })
 
-  it('keeps orphan protection after restart and refuses release without the original cleanup owner', async () => {
-    const id = await service.acquireUsage({
-      sessionId: workspace.id,
-      cwd: workspace.path,
-      owner: { kind: 'terminal', resourceId: crypto.randomUUID(), generation: crypto.randomUUID() }
-    })
-    await service.acquireUsage({
-      sessionId: workspace.id,
-      cwd: workspace.path,
-      owner: { kind: 'preparation', operationId: 'prepare' }
-    })
-    BaseService.resetInstances()
-    const restarted = new AgentWorkspaceStorageService()
-    const recovered = await restarted.listUnconfirmedUsage(workspace.id)
-    expect(recovered).toMatchObject([{ id, cwd: workspace.path }])
-    await restarted.releaseUsage(id)
+  it('keeps both launch and observed shell directories protected, including during the process check', async () => {
+    const id = await hold(root)
+    const probe = async () => {
+      service.observeUsageCwd(id, workspace.path)
+      return []
+    }
     expect(
-      await restarted.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
+      await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60000, freshnessGateMs: 0 }, probe)
     ).toEqual([])
     expect(await output()).toBe('recoverable output')
-  })
-
-  it('disables admission and reclaim when recovery records are unreadable', async () => {
-    await writeFile(path.join(root, 'workspace-usage.json'), '{truncated')
+    service.releaseUsage(id)
     await expect(
-      service.acquireUsage({ sessionId: workspace.id, cwd: root, owner: { kind: 'runtime', contextId: 'new' } })
-    ).rejects.toThrow('recovery requires verification')
-    expect(
-      await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
-    ).toEqual([])
+      service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60000, freshnessGateMs: 0 }, async () => {
+        throw new Error('probe failed')
+      })
+    ).rejects.toThrow('probe failed')
     expect(await output()).toBe('recoverable output')
+    expect(await sweep()).toContain(workspace.path)
   })
 
   it('refuses new storage use while destructive reclaim is underway', async () => {
@@ -124,111 +100,25 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     const sweep = service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
     await entered.promise
     const recovery = service.acquireUsage(
-      { sessionId: workspace.id, cwd: root, owner: { kind: 'runtime', contextId: 'recovery' } },
+      { sessionId: workspace.id, cwd: workspace.path, owner: { kind: 'runtime', contextId: 'recovery' } },
       { waitForReclaim: true }
     )
     try {
+      service.releaseUsage(await hold(workspace.path + '-other'))
       await expect(
-        service.acquireUsage({ sessionId: workspace.id, cwd: root, owner: { kind: 'runtime', contextId: 'new' } })
+        service.acquireUsage({
+          sessionId: workspace.id,
+          cwd: workspace.path,
+          owner: { kind: 'runtime', contextId: 'new' }
+        })
       ).rejects.toThrow('reclaim is in progress')
     } finally {
       finish.resolve()
     }
     await sweep
     deletion.mockRestore()
-    await service.releaseUsage(await recovery)
+    service.releaseUsage(await recovery)
     expect(existsSync(workspace.path)).toBe(false)
-  })
-
-  it('does not grant a queued acquisition after a failed release rolls back', async () => {
-    const input = { sessionId: workspace.id, cwd: root, owner: { kind: 'runtime' as const, contextId: 'first' } }
-    const id = await service.acquireUsage(input)
-    const entered = Promise.withResolvers<void>()
-    const sync = Promise.withResolvers<void>()
-    vi.spyOn(storage, 'syncWorkspaceStorageDirectory').mockImplementationOnce(() => {
-      entered.resolve()
-      return sync.promise
-    })
-    const release = service.releaseUsage(id)
-    await entered.promise
-    const next = service.acquireUsage(input)
-    sync.reject(new Error('disk full'))
-    await expect(release).rejects.toThrow('disk full')
-    await expect(next).rejects.toThrow('verification')
-    expect(await service.retryUsageJournal(id)).toBe(true)
-  })
-
-  it('retries only the journal after confirmed cleanup and allows admission again', async () => {
-    const input = { sessionId: workspace.id, cwd: root, owner: { kind: 'runtime' as const, contextId: 'released' } }
-    const id = await service.acquireUsage(input)
-    vi.spyOn(storage, 'syncWorkspaceStorageDirectory').mockRejectedValueOnce(new Error('disk full'))
-    await expect(service.releaseUsage(id)).rejects.toThrow('disk full')
-    await expect(service.acquireUsage(input)).rejects.toThrow('verification')
-    expect(await service.retryUsageJournal(id)).toBe(true)
-    expect(await service.listUnconfirmedUsage()).toEqual([])
-    const live = await service.acquireUsage(input)
-    expect(await service.retryUsageJournal(live)).toBe(false)
-    await service.releaseUsage(live)
-  })
-
-  it('retains exclusion when persistence cannot confirm directory durability', async () => {
-    vi.spyOn(storage, 'syncWorkspaceStorageDirectory').mockRejectedValueOnce(new Error('storage unavailable'))
-    await expect(
-      service.acquireUsage({ sessionId: workspace.id, cwd: root, owner: { kind: 'runtime', contextId: 'new' } })
-    ).rejects.toThrow('storage unavailable')
-    expect(
-      await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
-    ).toEqual([])
-    expect(await output()).toBe('recoverable output')
-  })
-
-  it('can retry a failed checkpoint only when admission never granted storage access', async () => {
-    vi.spyOn(storage, 'syncWorkspaceStorageDirectory').mockRejectedValueOnce(new Error('disk full'))
-    await expect(
-      service.acquireUsage({ sessionId: workspace.id, cwd: root, owner: { kind: 'runtime', contextId: 'rejected' } })
-    ).rejects.toThrow('disk full')
-    const [record] = await service.listUnconfirmedUsage(workspace.id)
-    expect(await service.cleanupStatus()).toEqual({ count: 1, recoveryFailed: true })
-    expect(await service.retryUsageJournal(record.id)).toBe(true)
-    expect(await service.cleanupStatus()).toEqual({ count: 0, recoveryFailed: false })
-    const admitted = await service.acquireUsage({
-      sessionId: workspace.id,
-      cwd: root,
-      owner: { kind: 'runtime', contextId: 'retry' }
-    })
-    await service.releaseUsage(admitted)
-    expect(
-      await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
-    ).toContain(workspace.path)
-  })
-
-  it('keeps repeated cleanup waits pending until the same durable release completes', async () => {
-    const id = await service.acquireUsage({
-      sessionId: workspace.id,
-      cwd: root,
-      owner: { kind: 'runtime', contextId: 'live' }
-    })
-    const entered = Promise.withResolvers<void>()
-    const finish = Promise.withResolvers<void>()
-    const sync = storage.syncWorkspaceStorageDirectory
-    vi.spyOn(storage, 'syncWorkspaceStorageDirectory').mockImplementationOnce(async (directory) => {
-      entered.resolve()
-      await finish.promise
-      await sync(directory)
-    })
-    const first = service.releaseUsage(id)
-    await entered.promise
-    let settled = false
-    const second = service.releaseUsage(id).then(() => {
-      settled = true
-    })
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    expect(settled).toBe(false)
-    finish.resolve()
-    await Promise.all([first, second])
-    expect(
-      await service.reclaimOrphanWorkspace(workspace.path, { now: Date.now() + 60_000, freshnessGateMs: 0 })
-    ).toContain(workspace.path)
   })
 
   beforeEach(async () => {

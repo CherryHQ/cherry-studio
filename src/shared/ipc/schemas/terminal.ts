@@ -81,11 +81,11 @@ export const terminalViewAction = z.discriminatedUnion('kind', [
 export const terminalRequestSchemas = {
   'terminal.cleanup.status': defineRoute({
     input: z.object({}).strict(),
-    output: z.object({ count: revision, recoveryFailed: z.boolean() })
+    output: z.object({ count: revision })
   }),
   'terminal.cleanup.list': defineRoute({
     input: z.object({}).strict(),
-    output: z.array(workspaceUsageRecordSchema).max(4096)
+    output: z.array(workspaceUsageRecordSchema)
   }),
   'terminal.cleanup.retry': defineRoute({
     input: z.object({ id: z.uuid() }).strict(),

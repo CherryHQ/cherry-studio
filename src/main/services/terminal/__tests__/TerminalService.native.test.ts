@@ -1,13 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import * as workspaceStorage from '@main/ai/agents/agentWorkspaceStorage'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import * as shellEnv from '@main/utils/shellEnv'
@@ -40,7 +37,6 @@ const launch = (script: string): TerminalLaunch => ({
 })
 let service: InstanceType<typeof TerminalService>
 let storage: AgentWorkspaceStorageService
-let storageRoot: string
 let created: TerminalHost[]
 let starting: Promise<void> | undefined
 let stopping: Promise<void> | undefined
@@ -57,7 +53,6 @@ beforeAll(() => {
 beforeEach(async () => {
   BaseService.resetInstances()
   MockApplicationUtils.resetServices()
-  storageRoot = await mkdtemp(path.join(tmpdir(), 'terminal-workspace-usage-'))
   storage = new AgentWorkspaceStorageService()
   MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
   created = []
@@ -69,16 +64,12 @@ beforeEach(async () => {
   loseStart = false
   stopRequests = 0
   faults = new Map()
-  vi.mocked(application.getPath).mockImplementation((key, filename) =>
-    key === 'feature.agents.data'
-      ? filename
-        ? path.join(storageRoot, filename)
-        : storageRoot
-      : key.endsWith('ghostty')
-        ? path.join(root, 'resources/terminal/ghostty')
-        : key.endsWith('integration')
-          ? path.join(root, 'resources/terminal/shellIntegration')
-          : path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope')
+  vi.mocked(application.getPath).mockImplementation((key) =>
+    key.endsWith('ghostty')
+      ? path.join(root, 'resources/terminal/ghostty')
+      : key.endsWith('integration')
+        ? path.join(root, 'resources/terminal/shellIntegration')
+        : path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope')
   )
   MockApplicationUtils.setService('UtilityProcessManager', {
     register() {},
@@ -204,7 +195,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await service._doStop()
   await storage._doStop()
-  await rm(storageRoot, { recursive: true, force: true })
 })
 
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
@@ -322,26 +312,11 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(created).toEqual([])
   })
 
-  it('keeps the launch receipt when only the preparation journal release fails', async () => {
-    const sync = workspaceStorage.syncWorkspaceStorageDirectory
-    const checkpoint = vi
-      .spyOn(workspaceStorage, 'syncWorkspaceStorageDirectory')
-      .mockImplementation(async (directory) => {
-        const records = JSON.parse(await readFile(path.join(storageRoot, 'workspace-usage.json'), 'utf8'))
-        if (records.length === 1 && records[0].owner.kind === 'terminal') throw new Error('disk full')
-        await sync(directory)
-      })
-    try {
-      const receipt = await service.createUserTerminal('receipt', root, 'bash', 'launch', 0, async () => {})
-      expect(receipt).toMatchObject({ kind: 'resource', resource: { control: { kind: 'user' } } })
-      const [pending] = await storage.listUnconfirmedUsage('receipt')
-      expect(pending.owner.kind).toBe('preparation')
-      checkpoint.mockRestore()
-      expect(await storage.retryUsageJournal(pending.id)).toBe(true)
-      expect(service.list(terminalConversationId.parse('receipt'))).toHaveLength(1)
-    } finally {
-      checkpoint.mockRestore()
-    }
+  it('returns the launch receipt without leaving preparation cleanup pending', async () => {
+    const receipt = await service.createUserTerminal('receipt', root, 'bash', 'launch', 0, async () => {})
+    expect(receipt).toMatchObject({ kind: 'resource', resource: { control: { kind: 'user' } } })
+    expect(storage.listUnconfirmedUsage('receipt')).toEqual([])
+    expect(service.list(terminalConversationId.parse('receipt'))).toHaveLength(1)
   })
 
   it('starts the configured default shell rather than forcing Bash', async () => {
@@ -425,7 +400,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     const receipt = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') })
     expect(receipt).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
     const [lost] = service.list(lease.conversationId)
-    expect(await storage.listUnconfirmedUsage(lease.conversationId)).toMatchObject([
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toMatchObject([
       { owner: { kind: 'terminal', resourceId: lost.id, generation: lost.host.generation } }
     ])
     expect(service.list(lease.conversationId)).toMatchObject([{ cleanup: 'unconfirmed' }])
@@ -635,9 +610,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(state.control).toEqual({ kind: 'unassigned' })
     withholdFrames = true
     expect((await service.closeConversation(lease.conversationId))[0].cleanup).toBe('confirmed')
-    await vi.waitFor(async () =>
-      expect(JSON.parse(await readFile(path.join(storageRoot, 'workspace-usage.json'), 'utf8'))).toEqual([])
-    )
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toEqual([])
     expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
   })
 

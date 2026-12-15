@@ -210,14 +210,14 @@ describe('sweepAgentOrphans', () => {
     makeStale(orphan)
     const usageId = await storage.acquireUsage({
       sessionId: 'session-purged',
-      cwd: root,
+      cwd: orphan,
       owner: { kind: 'runtime', contextId: 'retained' }
     })
     closeSessionForArchive.mockRejectedValue(new Error('GC must not close a conversation'))
     await sweepAgentOrphans()
     expect(existsSync(path.join(orphan, 'output.txt'))).toBe(true)
     expect(closeSessionForArchive).not.toHaveBeenCalled()
-    await storage.releaseUsage(usageId)
+    storage.releaseUsage(usageId)
     await sweepAgentOrphans()
     expect(existsSync(orphan)).toBe(false)
     expect(existsSync(`${orphan}.storage.json`)).toBe(false)

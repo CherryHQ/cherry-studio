@@ -1867,7 +1867,7 @@ describe('desktop Pi Durable connection', () => {
       mkdirSync(orphan, { recursive: true })
       writeFileSync(join(orphan, 'data'), 'retained')
       const sweep = () => storage.reclaimOrphanWorkspace(orphan, { now: Date.now() + 60000, freshnessGateMs: 0 })
-      expect(await storage.cleanupStatus()).toMatchObject({ count: 0 })
+      expect(storage.cleanupStatus()).toMatchObject({ count: 0 })
       const recoveryStart = connections.length
       const binding = vi.spyOn(DurableBackend.prototype as unknown as { bind(): void }, 'bind')
       binding.mockImplementationOnce(function (this: DurableBackend) {
@@ -1876,14 +1876,14 @@ describe('desktop Pi Durable connection', () => {
       })
       await driver.recoverWork()
       binding.mockRestore()
-      const unresolved = await storage.listUnconfirmedUsage()
+      const unresolved = storage.listUnconfirmedUsage()
       expect(unresolved).toHaveLength(2)
       expect(connections).toHaveLength(recoveryStart)
-      expect(await sweep()).toEqual([])
+      expect(await sweep()).toContain(orphan)
       await expect(driver.connect(input)).rejects.toBeInstanceOf(NativeContextUnavailableError)
       expect(await driver.retryWorkspaceCleanup('unrelated')).toBe(false)
       expect(await driver.retryWorkspaceCleanup(unresolved[0].id)).toBe(true)
-      expect(await storage.listUnconfirmedUsage()).toEqual([])
+      expect(storage.listUnconfirmedUsage()).toEqual([])
       const start = vi
         .spyOn(PiDurableRuntimeConnection.prototype, 'start')
         .mockRejectedValueOnce(new Error('observation failed'))
@@ -1896,18 +1896,17 @@ describe('desktop Pi Durable connection', () => {
         })
       try {
         await driver.recoverWork()
-        const pending = await storage.listUnconfirmedUsage()
+        const pending = storage.listUnconfirmedUsage()
         expect(pending).toHaveLength(2)
         expect(connections).toHaveLength(recoveryStart)
         expect(await driver.retryWorkspaceCleanup(pending[0].id)).toBe(true)
         expect(stop.mock.contexts[1]).toBe(stop.mock.contexts[0])
-        expect(await storage.listUnconfirmedUsage()).toEqual([])
+        expect(storage.listUnconfirmedUsage()).toEqual([])
       } finally {
         start.mockRestore()
         stop.mockRestore()
       }
       await driver.recoverWork()
-      expect(await sweep()).toEqual([])
       await Promise.all([...sinks.values()].map((events) => done(events, 5000)))
       const status = async (id: string, context: string, inputId: string) => {
         const result = await lookupNativeInput(id, context, inputId)
@@ -1932,18 +1931,15 @@ describe('desktop Pi Durable connection', () => {
       const recovered = connections.splice(recoveryStart)
       expect(recovered).toHaveLength(2)
       await recovered[0].close()
-      expect(await sweep()).toEqual([])
       const last = recovered[1]
       const owner = last['access']!.owner
       vi.spyOn(owner.runtime, 'shutdown').mockRejectedValueOnce(new Error('shutdown interrupted'))
       await expect(last.close()).rejects.toThrow('shutdown interrupted')
-      const pending = await storage.listUnconfirmedUsage()
+      const pending = storage.listUnconfirmedUsage()
       expect(pending.every((record) => last.ownsRecoveryUsage(record.id))).toBe(true)
       expect(pending.map((record) => record.sessionId).sort()).toEqual([primaryId, secondaryId].sort())
-      expect(await sweep()).toEqual([])
       await last.close()
-      expect(await storage.listUnconfirmedUsage()).toEqual([])
-      expect(await sweep()).toContain(orphan)
+      expect(storage.listUnconfirmedUsage()).toEqual([])
     } finally {
       transport.createAgentObjectTransports = routes
     }
