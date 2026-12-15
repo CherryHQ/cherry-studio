@@ -61,7 +61,6 @@ export class PluginInstallationService {
           version: row.version ?? null,
           digest: row.digest,
           installState: row.installState ?? 'installed-enabled',
-          ...(row.installMode !== undefined ? { installMode: row.installMode } : {}),
           ...(validatedGrants !== undefined ? { grantsJson: validatedGrants } : {}),
           updatedAt: Date.now()
         }

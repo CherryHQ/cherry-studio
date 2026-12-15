@@ -197,18 +197,18 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(installed).toMatchObject({
         name: 'writer',
         source: 'plugin',
-        sourcePluginSkillPath: '.',
         sourceUrl,
         contentHash: expectedHash,
         version: '1.0.0'
       })
       expect(installed.sourcePluginId).toBeTruthy()
       const pluginId = installed.sourcePluginId!
+      expect(installed.sourcePluginSkillPath).toBe(`skills/${pluginId}`)
       expect(fs.existsSync(path.join(tempRoot, 'skills')) ? fs.readdirSync(path.join(tempRoot, 'skills')) : []).toEqual(
         []
       )
       expect(fs.realpathSync(skillService.getInstalledSkillDirectory(installed))).toBe(
-        fs.realpathSync(application.getPath('feature.plugins.packages', pluginId))
+        fs.realpathSync(application.getPath('feature.plugins.packages', path.join(pluginId, 'skills', pluginId)))
       )
       expect(pluginInstallationService.getById(pluginId)).toMatchObject({
         id: pluginId,
@@ -459,16 +459,25 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(installed.sourcePluginId).toBeTruthy()
       expect(installed.sourcePluginId).not.toBe('stray-plugin')
       expect(installed.name).toBe('stray-tolerant')
-      expect(installed.sourcePluginSkillPath).toBe('.')
+      expect(installed.sourcePluginSkillPath).toBe(`skills/${installed.sourcePluginId}`)
 
-      // Cold restart catalog reconstruction preserves skills-only view and hydrated ID
+      // Cold restart reconstructs canonical wrapped package without leaking stray plugin.json inside skills/<id>/
       BaseService.resetInstances()
       const coldManager = new PluginManagerService()
       const catalog = await coldManager.listCatalog()
       const entry = catalog.find((item) => item.id === installed.sourcePluginId)
-      expect(entry?.manifestSource).toBe('SKILL.md')
+      expect(entry?.manifestSource).toBe('plugin.json')
+      expect(entry?.mcpServers).toEqual([])
       expect(entry?.skills).toHaveLength(1)
       expect(entry?.skills[0]?.installedSkillId).toBe(installed.id)
+      expect(
+        fs.existsSync(
+          application.getPath(
+            'feature.plugins.packages',
+            path.join(installed.sourcePluginId!, 'skills', installed.sourcePluginId!, 'plugin.json')
+          )
+        )
+      ).toBe(true)
     })
 
     it('rolls back without committing plugin_installation if fewer than minProjectedSkills are projected', async () => {
@@ -517,7 +526,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(installed).toMatchObject({
         name: 'Large Skill',
         source: 'plugin',
-        sourcePluginSkillPath: '.',
+        sourcePluginSkillPath: `skills/${installed.sourcePluginId}`,
         sourceUrl: pathToFileURL(await fs.promises.realpath(codexSkill)).href,
         namespace: 'codex',
         version: '1.0.0',
@@ -528,7 +537,12 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         []
       )
       expect(fs.realpathSync(skillService.getInstalledSkillDirectory(installed))).toBe(
-        fs.realpathSync(application.getPath('feature.plugins.packages', installed.sourcePluginId!))
+        fs.realpathSync(
+          application.getPath(
+            'feature.plugins.packages',
+            path.join(installed.sourcePluginId!, 'skills', installed.sourcePluginId!)
+          )
+        )
       )
       expect(pluginInstallationService.getById(installed.sourcePluginId!)).toMatchObject({ source: 'local' })
       expect(await dbh.db.select().from(agentSkillTable)).toEqual([])
@@ -751,7 +765,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       const oneRow = allProjected.find((s) => s.name === 'one')!
       expect(oneRow.id).toBe(survivingId)
       expect(oneRow.folderName).toBe(resolvePluginSkillFolderName(pluginId, 'one'))
-      expect(oneRow.sourcePluginSkillPath).toBe('one')
+      expect(oneRow.sourcePluginSkillPath).toBe('skills/one')
       expect(agentGlobalSkillService.listJoinByAgent(AGENT_ID)).toEqual([{ skillId: survivingId, isEnabled: true }])
       await expect(
         fs.promises.lstat(application.getPath('feature.agents.claude.skills', pluginId))

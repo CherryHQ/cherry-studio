@@ -52,11 +52,44 @@ import { fetchRemoteSkill } from './skillRemoteSource'
 
 const logger = loggerService.withContext('PluginSkillDistribution')
 
-async function stageSingleSkillTree(sourceDir: string, stagingRoot: string): Promise<string> {
-  const pkgDir = path.join(stagingRoot, 'package')
-  await copyDirectoryRecursive(sourceDir, pkgDir)
-  await sanitizeStagedPackageTree(pkgDir)
-  return pkgDir
+async function stageWrappedSkillPackage(
+  stagingRoot: string,
+  options: {
+    readonly pluginId: string
+    readonly displayName: string
+    readonly version?: string
+    readonly description?: string
+    readonly author?: string
+    readonly keywords?: readonly string[]
+    readonly members: ReadonlyArray<{ readonly dirName: string; readonly sourceDir: string }>
+  }
+): Promise<string> {
+  const packageRoot = path.join(stagingRoot, 'package')
+  const skillsRoot = path.join(packageRoot, 'skills')
+  await fs.promises.mkdir(skillsRoot, { recursive: true })
+
+  for (const member of options.members) {
+    const destDir = path.join(skillsRoot, member.dirName)
+    await copyDirectoryRecursive(member.sourceDir, destDir)
+    await sanitizeStagedPackageTree(destDir)
+  }
+
+  // Write a canonical skill-only wrapper manifest so stray files inside user skill trees stay isolated under skills/.
+  const manifest = {
+    name: options.pluginId,
+    version: options.version || '0.0.0',
+    ...(options.description ? { description: options.description } : {}),
+    ...(options.author ? { author: { name: options.author } } : {}),
+    ...(options.keywords && options.keywords.length > 0 ? { keywords: [...options.keywords] } : {}),
+    skills: './skills',
+    extensions: {
+      'com.cherryai.studio': {
+        displayName: options.displayName
+      }
+    }
+  }
+  await fs.promises.writeFile(path.join(packageRoot, 'plugin.json'), JSON.stringify(manifest, null, 2), 'utf-8')
+  return packageRoot
 }
 
 async function assertNotInManagedStorage(canonicalPath: string): Promise<void> {
@@ -83,7 +116,15 @@ export async function installRemoteSkill(
   try {
     const meta = await parseSkillMetadata(fetched.skillDir, path.basename(fetched.skillDir), 'skills')
     const pluginId = deriveDeterministicPluginId('skill', fetched.sourceUrl, meta.name)
-    const packageRoot = await stageSingleSkillTree(fetched.skillDir, stagingRoot)
+    const packageRoot = await stageWrappedSkillPackage(stagingRoot, {
+      pluginId,
+      displayName: meta.name,
+      version: meta.version,
+      description: meta.description,
+      author: meta.author,
+      keywords: meta.tags,
+      members: [{ dirName: pluginId, sourceDir: fetched.skillDir }]
+    })
     const { projectedSkills } = await manager.installStagedDirectoryDirect({
       fetched: {
         sourceKind: 'remote',
@@ -94,7 +135,6 @@ export async function installRemoteSkill(
       },
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
-      parseMode: 'skills-only',
       minProjectedSkills: 1
     })
     const installed = projectedSkills[0]
@@ -128,7 +168,15 @@ export async function installSkillFromZip(
     await assertSkillDirectoryWithinLimits(skillDir)
     const meta = await parseSkillMetadata(skillDir, path.basename(skillDir), 'skills')
     const pluginId = deriveDeterministicPluginId('skill-zip', canonicalZipPath, meta.name)
-    const packageRoot = await stageSingleSkillTree(skillDir, stagingRoot)
+    const packageRoot = await stageWrappedSkillPackage(stagingRoot, {
+      pluginId,
+      displayName: meta.name,
+      version: meta.version,
+      description: meta.description,
+      author: meta.author,
+      keywords: meta.tags,
+      members: [{ dirName: pluginId, sourceDir: skillDir }]
+    })
 
     const { projectedSkills } = await manager.installStagedDirectoryDirect({
       fetched: {
@@ -140,7 +188,6 @@ export async function installSkillFromZip(
       },
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
-      parseMode: 'skills-only',
       minProjectedSkills: 1
     })
     const installed = projectedSkills[0]
@@ -173,8 +220,16 @@ export async function installSkillFromDirectory(
 
   const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `local-skill-${randomUUID()}`)
   try {
-    const packageRoot = await stageSingleSkillTree(canonicalPath, stagingRoot)
     const pluginId = deriveDeterministicPluginId('skill-local', canonicalPath, meta.name)
+    const packageRoot = await stageWrappedSkillPackage(stagingRoot, {
+      pluginId,
+      displayName: meta.name,
+      version: meta.version,
+      description: meta.description,
+      author: meta.author,
+      keywords: meta.tags,
+      members: [{ dirName: pluginId, sourceDir: canonicalPath }]
+    })
     const { projectedSkills } = await manager.installStagedDirectoryDirect({
       fetched: {
         sourceKind: 'local',
@@ -185,7 +240,6 @@ export async function installSkillFromDirectory(
       },
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
-      parseMode: 'skills-only',
       minProjectedSkills: 1
     })
     const installed = projectedSkills[0]
@@ -217,11 +271,15 @@ export async function importSystemSkill(
 
   const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `system-skill-${randomUUID()}`)
   try {
-    const packageRoot = await stageSingleSkillTree(canonicalPath, stagingRoot)
     const pluginId = deriveDeterministicPluginId('skill-system', canonicalPath, candidate.filename)
+    const packageRoot = await stageWrappedSkillPackage(stagingRoot, {
+      pluginId,
+      displayName: candidate.name,
+      members: [{ dirName: pluginId, sourceDir: canonicalPath }]
+    })
     const sourceUrl = pathToFileURL(canonicalPath).href
     const namespace = candidate.placements[0]?.sourceId ?? null
-    const overrides = new Map<string, PluginSkillProjectionOverride>([['.', { sourceUrl, namespace }]])
+    const overrides = new Map<string, PluginSkillProjectionOverride>([[`skills/${pluginId}`, { sourceUrl, namespace }]])
 
     const { projectedSkills } = await manager.installStagedDirectoryDirect({
       fetched: {
@@ -234,7 +292,6 @@ export async function importSystemSkill(
       pluginIdOverride: pluginId,
       displayNameOverride: candidate.name,
       skillOverrides: overrides,
-      parseMode: 'skills-only',
       minProjectedSkills: 1
     })
     const installed = projectedSkills[0]
@@ -386,15 +443,14 @@ async function installCollectionPackage(params: {
 
   const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `collection-${randomUUID()}`)
   try {
-    const packageRoot = path.join(stagingRoot, 'package')
     const skillOverrides = new Map<string, PluginSkillProjectionOverride>()
+    const wrappedMembers: Array<{ readonly dirName: string; readonly sourceDir: string }> = []
 
     if (membersToCommit.length === 1) {
       const only = membersToCommit[0]
       const sourceDir = only.existing ? skillService.getInstalledSkillDirectory(only.existing) : only.skillDir
-      await copyDirectoryRecursive(sourceDir, packageRoot)
-      await sanitizeStagedPackageTree(packageRoot)
-      skillOverrides.set('.', {
+      wrappedMembers.push({ dirName: params.pluginId, sourceDir })
+      skillOverrides.set(`skills/${params.pluginId}`, {
         sourceUrl: only.sourceUrl,
         namespace: only.namespace,
         ...(only.existing?.sourcePluginId === params.pluginId ? { existingSkillId: only.existing.id } : {}),
@@ -404,14 +460,12 @@ async function installCollectionPackage(params: {
       const usedDirs = new Set<string>()
       for (const member of membersToCommit) {
         const relDir = buildCollectionMemberDirName(member, usedDirs)
-        const destDir = path.join(packageRoot, relDir)
         const sourceDir =
           member.existing && fs.existsSync(skillService.getInstalledSkillDirectory(member.existing))
             ? skillService.getInstalledSkillDirectory(member.existing)
             : member.skillDir
-        await copyDirectoryRecursive(sourceDir, destDir)
-        await sanitizeStagedPackageTree(destDir)
-        skillOverrides.set(relDir, {
+        wrappedMembers.push({ dirName: relDir, sourceDir })
+        skillOverrides.set(`skills/${relDir}`, {
           sourceUrl: member.sourceUrl,
           namespace: member.namespace,
           ...(member.existing?.sourcePluginId === params.pluginId ? { existingSkillId: member.existing.id } : {}),
@@ -419,6 +473,12 @@ async function installCollectionPackage(params: {
         })
       }
     }
+
+    const packageRoot = await stageWrappedSkillPackage(stagingRoot, {
+      pluginId: params.pluginId,
+      displayName: params.displayName,
+      members: wrappedMembers
+    })
 
     const { projectedSkills } = await params.manager.installStagedDirectoryDirect({
       fetched: {
@@ -431,7 +491,6 @@ async function installCollectionPackage(params: {
       pluginIdOverride: params.pluginId,
       displayNameOverride: params.displayName,
       skillOverrides,
-      parseMode: 'skills-only',
       minProjectedSkills: membersToCommit.length
     })
 

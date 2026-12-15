@@ -678,14 +678,12 @@ export class PluginManagerService extends BaseService {
     readonly pluginIdOverride?: string
     readonly displayNameOverride?: string
     readonly skillOverrides?: ReadonlyMap<string, PluginSkillProjectionOverride>
-    readonly parseMode?: 'auto' | 'skills-only'
     readonly minProjectedSkills?: number
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const parsed = await parsePluginPackage(options.fetched.packageRoot, {
       fallbackName: options.fetched.fallbackName,
       pluginIdOverride: options.pluginIdOverride,
-      displayNameOverride: options.displayNameOverride,
-      parseMode: options.parseMode
+      displayNameOverride: options.displayNameOverride
     })
     if (options.minProjectedSkills !== undefined && parsed.skills.length < options.minProjectedSkills) {
       throw new IpcError(
@@ -702,7 +700,6 @@ export class PluginManagerService extends BaseService {
       pluginIdOverride: options.pluginIdOverride,
       displayNameOverride: options.displayNameOverride,
       skillOverrides: options.skillOverrides,
-      parseMode: options.parseMode,
       minProjectedSkills: options.minProjectedSkills
     })
   }
@@ -714,7 +711,6 @@ export class PluginManagerService extends BaseService {
     readonly pluginIdOverride?: string
     readonly displayNameOverride?: string
     readonly skillOverrides?: ReadonlyMap<string, PluginSkillProjectionOverride>
-    readonly parseMode?: 'auto' | 'skills-only'
     readonly minProjectedSkills?: number
     readonly verifyStagedDigest?: boolean
     readonly isUpgrade?: boolean
@@ -786,8 +782,7 @@ export class PluginManagerService extends BaseService {
           pluginDataDir: finalDataDir,
           fallbackName: params.fetched.fallbackName,
           pluginIdOverride: params.pluginIdOverride,
-          displayNameOverride: params.displayNameOverride,
-          parseMode: params.parseMode
+          displayNameOverride: params.displayNameOverride
         })
 
         const invalidServerDiag = finalParsed.diagnostics.find((d) => d.code === 'SERVER_ENTRY_INVALID')
@@ -907,7 +902,6 @@ export class PluginManagerService extends BaseService {
             version: finalParsed.version,
             digest: params.digest,
             installState: enabled ? 'installed-enabled' : 'installed-disabled',
-            installMode: params.parseMode === 'skills-only' ? 'skills-only' : 'auto',
             grantsJson: resolvedGrants.grants
           })
           pluginComponentService.syncKindTx(tx, pluginId, 'skill', preparedSkills!.componentEntries)
@@ -1333,25 +1327,13 @@ export class PluginManagerService extends BaseService {
     pluginId: string,
     packageDir: string,
     dataDir: string,
-    row?: Pick<PluginInstallationRow, 'installMode' | 'grantsJson'> | null
+    row?: Pick<PluginInstallationRow, 'grantsJson'> | null
   ): Promise<ParsedPluginPackage> {
     const effectiveRow = row !== undefined ? row : pluginInstallationService.getById(pluginId)
-    if (effectiveRow?.installMode === 'skills-only') {
-      return parsePluginPackage(packageDir, {
-        pluginDataDir: dataDir,
-        fallbackName: pluginId,
-        pluginIdOverride: pluginId,
-        parseMode: 'skills-only'
-      })
-    }
-
+    const isLegacyPreServerRow = effectiveRow != null && effectiveRow.grantsJson == null
     const projectedSkillComponents = pluginComponentService.listByPluginAndKind(pluginId, 'skill')
     const projectedSkillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
     const hasProjectedSkills = projectedSkillComponents.length > 0 || projectedSkillRows.length > 0
-    // Legacy rows predating `install_mode` and `grants_json` must never silently activate a server runtime.
-    const isLegacyPreServerRow =
-      effectiveRow != null && effectiveRow.installMode == null && effectiveRow.grantsJson == null
-
     const projectedSkillKeys = new Set(projectedSkillComponents.map((component) => component.componentKey))
 
     try {
@@ -1360,6 +1342,10 @@ export class PluginManagerService extends BaseService {
         fallbackName: pluginId,
         pluginIdOverride: pluginId
       })
+      if (!isLegacyPreServerRow) {
+        return parsed
+      }
+
       const parsedSkillIds = new Set(parsed.skills.map((skill) => skill.id))
       const parsedSkillFolderKeys = new Set(
         parsed.skills.map((skill) => normalizeFolderKey(resolvePluginSkillFolderName(pluginId, skill.id)))
@@ -1374,8 +1360,8 @@ export class PluginManagerService extends BaseService {
                 parsedSkillFolderKeys.has(normalizeFolderKey(skillRow.folderName))
               )))
 
-      if (matchesProjectedSkills || effectiveRow?.installMode === 'auto') {
-        if (isLegacyPreServerRow && parsed.serverRuntime) {
+      if (matchesProjectedSkills) {
+        if (parsed.serverRuntime) {
           const withoutServer = { ...parsed }
           delete (withoutServer as { serverRuntime?: unknown }).serverRuntime
           return withoutServer
@@ -1383,11 +1369,12 @@ export class PluginManagerService extends BaseService {
         return parsed
       }
     } catch (error) {
-      if (!hasProjectedSkills || effectiveRow?.installMode === 'auto') {
+      if (!isLegacyPreServerRow || !hasProjectedSkills) {
         throw error
       }
     }
 
+    // Legacy pre-wrapper #27290 skill installs left un-wrapped SKILL.md alongside stray manifests.
     return parsePluginPackage(packageDir, {
       pluginDataDir: dataDir,
       fallbackName: pluginId,

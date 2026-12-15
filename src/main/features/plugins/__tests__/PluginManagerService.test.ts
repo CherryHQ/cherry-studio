@@ -1803,35 +1803,35 @@ export default defineSandboxedServerPlugin({
     expect(agentGlobalSkillService.listBySourcePluginId(installed.id)).toHaveLength(0)
   })
 
-  it('reloads skills-only plugin packages with stray empty plugin.json: {} on cold start without failing listCatalog', async () => {
+  it('wraps skills with stray empty plugin.json: {} cleanly and keeps legacy pre-wrapper cold-start compatibility', async () => {
     const dir = path.join(tempRoot, 'stray-empty-plugin-json')
     writeFile(dir, 'plugin.json', '{}')
-    writeFile(dir, 'SKILL.md', '---\nname: Stray Skill\ndescription: Cold-start fallback test\n---\n# Stray\n')
+    writeFile(dir, 'SKILL.md', '---\nname: Stray Skill\ndescription: Cold-start wrapper test\n---\n# Stray\n')
 
-    const { catalogItem: installed, projectedSkills } = await manager.installStagedDirectoryDirect({
-      fetched: {
-        sourceKind: 'local',
-        sourceUrl: dir,
-        commitSha: null,
-        packageRoot: dir,
-        fallbackName: 'Stray Empty Skill'
-      },
-      pluginIdOverride: 'stray-empty-skill-plugin',
-      displayNameOverride: 'Stray Empty Skill',
-      parseMode: 'skills-only',
-      minProjectedSkills: 1
-    })
-    expect(installed.manifestSource).toBe('SKILL.md')
-    expect(installed.skills).toHaveLength(1)
-    expect(projectedSkills).toHaveLength(1)
+    const installedSkill = await manager.installSkillFromDirectory({ directoryPath: dir })
+    const pluginId = installedSkill.sourcePluginId!
+    const pkgRoot = application.getPath('feature.plugins.packages', pluginId)
+    expect(fs.existsSync(path.join(pkgRoot, 'plugin.json'))).toBe(true)
+    expect(fs.existsSync(path.join(pkgRoot, 'skills', pluginId, 'plugin.json'))).toBe(true)
 
     BaseService.resetInstances()
     const coldManager = new PluginManagerService()
     const coldCatalog = await coldManager.listCatalog()
-    const reloaded = coldCatalog.find((entry) => entry.id === 'stray-empty-skill-plugin')
-    expect(reloaded?.manifestSource).toBe('SKILL.md')
+    const reloaded = coldCatalog.find((entry) => entry.id === pluginId)
+    expect(reloaded?.manifestSource).toBe('plugin.json')
+    expect(reloaded?.mcpServers).toEqual([])
     expect(reloaded?.skills).toHaveLength(1)
-    expect(reloaded?.skills[0]?.installedSkillId).toBe(projectedSkills[0]?.id)
+    expect(reloaded?.skills[0]?.installedSkillId).toBe(installedSkill.id)
+
+    // Legacy pre-wrapper #27290 disk layout (root SKILL.md + root stray {}) also survives cold restart.
+    fs.rmSync(pkgRoot, { recursive: true, force: true })
+    fs.cpSync(dir, pkgRoot, { recursive: true })
+    BaseService.resetInstances()
+    const legacyManager = new PluginManagerService()
+    const legacyReloaded = (await legacyManager.listCatalog()).find((entry) => entry.id === pluginId)
+    expect(legacyReloaded?.manifestSource).toBe('SKILL.md')
+    expect(legacyReloaded?.skills).toHaveLength(1)
+    expect(legacyReloaded?.skills[0]?.installedSkillId).toBe(installedSkill.id)
   })
 
   it('installs standalone mcp.json without plugin.json, hydrates via plugin_component, and uninstalls cleanly', async () => {
@@ -1990,7 +1990,7 @@ export default defineSandboxedServerPlugin({
     expect(agentSkillIds()).toContain(skillC.id)
   })
 
-  it('preserves skills-only provenance across cold restart via DB install_mode and legacy fallback even with matching manifest ID', async () => {
+  it('wraps skill installs into canonical self-describing packages and preserves legacy pre-wrapper cold-start fallback', async () => {
     const dir = path.join(tempRoot, 'skill-dir-with-incidental-plugin')
     writeFile(dir, 'SKILL.md', '---\nname: Pure Skill\ndescription: Skill-only directory\n---\n# Pure\n')
     writeFile(
@@ -2022,10 +2022,8 @@ export default defineSandboxedServerPlugin({
     expect(installed.sourcePluginId).toBeTruthy()
     const pluginId = installed.sourcePluginId!
     expect(registry.hasPlugin(pluginId)).toBe(false)
-    expect(pluginInstallationService.getById(pluginId)?.installMode).toBe('skills-only')
-    expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages'), '.cherry-skills-only'))).toBe(false)
 
-    // Cold restart with persisted `install_mode = 'skills-only'` preserves root SKILL.md without registering server.
+    // Cold restart reads canonical root wrapper plugin.json without activating server.mjs nested under skills/<id>/.
     const restartCold = async () => {
       await manager._doStop()
       await registry._doStop()
@@ -2047,7 +2045,7 @@ export default defineSandboxedServerPlugin({
     const firstCold = await restartCold()
     expect(firstCold.coldRegistry.hasPlugin(pluginId)).toBe(false)
     const item = (await firstCold.coldManager.listCatalog()).find((entry) => entry.id === pluginId)
-    expect(item?.manifestSource).toBe('SKILL.md')
+    expect(item?.manifestSource).toBe('plugin.json')
     expect(item?.skills).toHaveLength(1)
     expect(item?.skills[0]?.installedSkillId).toBe(installed.id)
     expect(item?.grants).toBeUndefined()
@@ -2055,9 +2053,11 @@ export default defineSandboxedServerPlugin({
       code: 'VALIDATION_FAILED'
     })
 
-    // Simulate a legacy markerless row (`install_mode = NULL, grants_json = NULL`) whose incidental
+    // Simulate a legacy un-wrapped pre-server directory on disk (`grants_json = NULL`) whose incidental
     // `plugin.json` derives to the exact matching `pluginId` AND declares a discoverable nested skill.
     const installedPkgDir = application.getPath('feature.plugins.packages', pluginId)
+    fs.rmSync(installedPkgDir, { recursive: true, force: true })
+    fs.cpSync(dir, installedPkgDir, { recursive: true })
     writeFile(
       installedPkgDir,
       'plugin.json',
@@ -2072,7 +2072,7 @@ export default defineSandboxedServerPlugin({
         }
       })
     )
-    dbh.db.run(sql`UPDATE plugin_installation SET install_mode = NULL, grants_json = NULL WHERE id = ${pluginId}`)
+    dbh.db.run(sql`UPDATE plugin_installation SET grants_json = NULL WHERE id = ${pluginId}`)
     manager = firstCold.coldManager
     registry = firstCold.coldRegistry
 
@@ -2832,9 +2832,7 @@ export default defineServerPlugin({
         installState: 'installed-enabled'
       })
     })
-    dbh.db.run(
-      sql`UPDATE plugin_installation SET install_mode = NULL, grants_json = NULL WHERE id = 'legacy-canonical'`
-    )
+    dbh.db.run(sql`UPDATE plugin_installation SET grants_json = NULL WHERE id = 'legacy-canonical'`)
 
     const catalog = await manager.listCatalog()
     const entry = catalog.find((item) => item.id === 'legacy-canonical')
