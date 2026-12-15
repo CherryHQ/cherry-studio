@@ -131,7 +131,7 @@ Keep the launch directory and last observed shell directory protected through st
 
 Reserve each orphan and its storage artifacts independently. Check database claims, directory aliases, descendants, active registrations and freshness. While deleting, reject matching admissions or let recovery wait and recheck. Unrelated directories remain available. Only a later eligible sweep may reclaim released storage. A sweep never closes a session by directory name. Explicit archive and deletion still quiesce owners through `AgentLifecycleService`.
 
-After restart, rebuild registrations through normal owner startup. Do not persist a profile-wide usage file, restore PTYs or replay commands. For each sweep with eligible candidates, sample same-user process working directories on macOS and Linux. Skip occupied directories and defer deletion on probe failure. Windows relies on managed terminal Job Object teardown and current registrations. The probe never authorizes signalling a PID.
+After restart, rebuild registrations through normal owner startup. Do not persist a profile-wide usage file, restore PTYs or replay commands. For each sweep with eligible candidates, sample visible same-user process working directories on macOS and Linux. Linux skips individual processes that exit or deny access. Their unobserved directories rely on existing registrations. Failure to observe the scanning process itself invalidates the Linux snapshot. Skip occupied directories and defer deletion on probe failure. Windows relies on managed terminal Job Object teardown and current registrations. The probe never authorizes signalling a PID.
 
 ### Module placement and transport
 
