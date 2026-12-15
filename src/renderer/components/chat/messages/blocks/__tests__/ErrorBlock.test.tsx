@@ -214,6 +214,34 @@ describe('ErrorBlock', () => {
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
+  it.each([
+    'Input token count exceeds the maximum of 4096 tokens',
+    'Maximum context length is 8192 tokens. You requested 9000 tokens.',
+    'Prompt is too long'
+  ])('shows the provider restriction without HTTP 400 reset advice for %s', (detail) => {
+    mocks.translations.set('error.diagnosis.context_length', enUS['error.diagnosis.context_length'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://example.com/v1/responses',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+
+    expect(
+      screen.getByText(
+        'The provider rejected this request because it exceeds the input or context limit. Shorten the input or start a new chat.'
+      )
+    ).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+  })
+
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
 
   it.each([

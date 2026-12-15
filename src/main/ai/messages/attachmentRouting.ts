@@ -39,6 +39,7 @@ import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { FILE_TYPE, type FileType } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
+import { createLocalError } from '@shared/utils/localError'
 
 import type { AttachmentBudget } from './attachmentBudget'
 import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtraction'
@@ -119,6 +120,45 @@ export function collectFileAttachments(messages: UIMessage[] | undefined): FileA
     }
   }
   return refs
+}
+
+function attachmentText(handle: string, body: string) {
+  return { type: 'text' as const, text: `Attached file "${handle}":\n${body}` }
+}
+
+export async function materializeCurrentPastedText(
+  messages: UIMessage[],
+  attachments: readonly FileAttachmentRef[],
+  signal: AbortSignal
+): Promise<UIMessage[]> {
+  // Served Chat history ends at the submitted user row. The request ID belongs to its assistant reply.
+  const current = messages.at(-1)
+  if (current?.role !== 'user') return messages
+
+  const tokenIds = collectComposerFileTokenIds(current)
+  const parts = current.parts.slice()
+  for (const [index, part] of parts.entries()) {
+    if (part.type !== 'file') continue
+    const meta = readCherryMeta(part)
+    if (meta?.composerFileKind !== 'pasted-text' || !meta.fileEntryId) continue
+    if (!isActiveManagedFilePart(part, tokenIds)) continue
+
+    const handle = attachments.find((ref) => ref.fileEntryId === meta.fileEntryId)?.handle ?? part.filename ?? 'file'
+    let body: string | null
+    try {
+      body = await extractDocumentText(meta.fileEntryId, { signal, encoding: 'utf8' })
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) throw error
+      body = null
+    }
+    if (!body) {
+      throw Object.assign(createLocalError('Could not read the pasted text. Paste it again and retry.'), {
+        i18nKey: 'pasted_text_unreadable'
+      })
+    }
+    parts[index] = attachmentText(handle, body)
+  }
+  return [...messages.slice(0, -1), { ...current, parts }]
 }
 
 export interface PrepareChatContext {
@@ -389,6 +429,6 @@ async function applyInlineCaps(pending: PendingInline[], ctx: PrepareChatContext
 
   pending.forEach((entry, index) => {
     const capped = capInlineText(entry.handle, entry.body, ctx.isToolCapable, caps[index])
-    entry.parts[entry.index] = { type: 'text', text: `Attached file "${entry.handle}":\n${capped}` }
+    entry.parts[entry.index] = attachmentText(entry.handle, capped)
   })
 }

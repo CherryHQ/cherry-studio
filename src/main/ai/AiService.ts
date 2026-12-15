@@ -25,7 +25,7 @@ import {
   type RuntimeProviderCallHandler
 } from '@cherrystudio/ai-core'
 import type { TokenUsageSource } from '@cherrystudio/analytics-client'
-import { endpointImpliedCapability, type ParamValues } from '@cherrystudio/provider-registry'
+import { endpointImpliedCapability, normalizeModelId, type ParamValues } from '@cherrystudio/provider-registry'
 import {
   type AiUsageCaptureContext,
   aiUsageRecordService,
@@ -82,7 +82,7 @@ import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@sh
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
-import { prepareChatMessages } from './messages/attachmentRouting'
+import { materializeCurrentPastedText, prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
@@ -896,27 +896,33 @@ export class AiService extends BaseService {
 
     const mediaCapabilities = resolveMediaCapabilities(model)
 
+    // Current Astra pastes are prompt text. Price them before dividing the remaining space among files.
+    let messages = request.messages ?? []
+    const budgetAttachments = fileAttachments.length > 0 && request.contextOwner !== 'caller'
+    if (budgetAttachments && normalizeModelId(getRawModelId(model)) === 'gpt-6-3-astra') {
+      messages = await materializeCurrentPastedText(messages, fileAttachments, signal)
+    }
+
     // Route attachments: native files stay inline, non-native become capped text
     // (always visible — never gated on the model calling read_file). The cap is
     // one shared pool, priced against what the rest of the request already spends.
-    const preparedMessages = await prepareChatMessages(request.messages ?? [], {
+    const preparedMessages = await prepareChatMessages(messages, {
       attachments: fileAttachments,
       nativeSupport: nativeFileSupport,
       isToolCapable: isFunctionCallingModel(model),
       // A caller that owns its context (the gateway) manages its own window;
       // reshaping its attachments against ours would be guesswork.
-      budget:
-        fileAttachments.length && request.contextOwner !== 'caller'
-          ? ((await resolveAttachmentBudget({
-              provider,
-              model,
-              system,
-              tools,
-              maxOutputTokens: options.maxOutputTokens,
-              messages: request.messages ?? [],
-              mediaCapabilities
-            })) ?? undefined)
-          : undefined,
+      budget: budgetAttachments
+        ? ((await resolveAttachmentBudget({
+            provider,
+            model,
+            system,
+            tools,
+            maxOutputTokens: options.maxOutputTokens,
+            messages,
+            mediaCapabilities
+          })) ?? undefined)
+        : undefined,
       signal
     })
 

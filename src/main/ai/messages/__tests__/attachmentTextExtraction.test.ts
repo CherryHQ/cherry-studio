@@ -48,6 +48,7 @@ vi.mock('word-extractor', () => ({
 const { extractPdfTextMock } = vi.hoisted(() => ({ extractPdfTextMock: vi.fn<() => Promise<string>>() }))
 vi.mock('@main/utils/pdf', () => ({ extractPdfText: extractPdfTextMock }))
 
+import { materializeCurrentPastedText } from '../attachmentRouting'
 import { extractDocumentText } from '../attachmentTextExtraction'
 
 const LRMX_UTF8 = `<?xml version="1.0" encoding="UTF-8"?>
@@ -72,6 +73,34 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
     getVersionMock.mockResolvedValue({ mtime: 1, size: 2 })
     cacheGet.mockReturnValue(undefined)
     readMock.mockResolvedValue({ content: BYTES })
+  })
+
+  it('preserves UTF-8 current pastes even when auto-detection guesses Windows-1252', async () => {
+    const text = 'This is a long story. '.repeat(400).slice(0, 7999) + '文🚀'
+    getByIdMock.mockResolvedValue({ ext: 'txt' })
+    readMock.mockResolvedValue({ content: Buffer.from(text) })
+    const paste = {
+      type: 'file' as const,
+      mediaType: 'text/plain',
+      url: 'file:///paste.txt',
+      filename: 'paste.txt',
+      providerMetadata: { cherry: { fileEntryId: 'paste', composerFileKind: 'pasted-text' } }
+    }
+    const readPaste = async () => {
+      const [message] = await materializeCurrentPastedText(
+        [{ id: 'current', role: 'user', parts: [paste] }],
+        [],
+        new AbortController().signal
+      )
+      return message.parts[0]
+    }
+    const expected = { type: 'text', text: `Attached file "paste.txt":\n${text}` }
+    expect(await readPaste()).toEqual(expected)
+    cacheGet.mockReturnValue('previous auto-detected text')
+    expect(await readPaste()).toEqual(expected)
+    expect(cacheSet).not.toHaveBeenCalled()
+    readMock.mockResolvedValueOnce({ content: Uint8Array.of(0xff) })
+    await expect(readPaste()).rejects.toMatchObject({ i18nKey: 'pasted_text_unreadable' })
   })
 
   it('extracts PDF via extractPdfText on the raw bytes (no physical path)', async () => {
