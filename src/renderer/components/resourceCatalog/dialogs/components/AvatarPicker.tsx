@@ -409,7 +409,7 @@ export function AvatarPicker({
                             'size-6.5 cursor-pointer rounded-full transition-transform hover:scale-110',
                             isColorSelected
                               ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
-                              : 'border border-foreground/40'
+                              : 'border border-foreground/40 focus-visible:border-ring'
                           )}
                         />
                       </Tooltip>

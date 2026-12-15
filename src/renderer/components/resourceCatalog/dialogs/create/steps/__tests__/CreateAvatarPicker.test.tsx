@@ -119,7 +119,8 @@ describe('CreateAvatarPicker', () => {
     const unselectedSwatch = screen.getByRole('button', {
       name: 'library.config.dialogs.create.avatar_colors.ink'
     })
-    expect(unselectedSwatch.className).toContain('border-foreground/40')
+    expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
+    expect(unselectedSwatch).toHaveClass('border', 'border-foreground/40', 'focus-visible:border-ring')
   })
 
   it('keeps the emoji and reports why when the image cannot be prepared', async () => {
