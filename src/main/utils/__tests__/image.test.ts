@@ -1,10 +1,15 @@
+import { randomBytes } from 'node:crypto'
+
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
 import {
   clampImageForModel,
+  clampImageToByteBudget,
   compactHistoricalImage,
   cropPng,
+  ImageByteBudgetExceededError,
+  MODEL_IMAGE_MAX_BYTES,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
   transcodeToEntityWebp
@@ -67,6 +72,76 @@ describe('clampImageForModel', () => {
 
   it('throws on undecodable input', async () => {
     await expect(clampImageForModel(new Uint8Array([1, 2, 3]))).rejects.toThrow()
+  })
+})
+
+describe('clampImageToByteBudget', () => {
+  /** Incompressible pixels: random bytes defeat PNG/zlib so the file exceeds the byte cap within the edge cap. */
+  async function makeNoisyPng(edge: number): Promise<Buffer> {
+    const raw = randomBytes(edge * edge * 3)
+    return sharp(raw, { raw: { width: edge, height: edge, channels: 3 } })
+      .png()
+      .toBuffer()
+  }
+
+  it('returns null when edge and bytes already fit', async () => {
+    await expect(clampImageToByteBudget(new Uint8Array(PNG_1X1))).resolves.toBeNull()
+  })
+
+  it('enforces the edge cap even when bytes already fit', async () => {
+    const tall = await sharp({ create: { width: 100, height: 3000, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    expect(tall.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
+
+    const out = await clampImageToByteBudget(tall)
+
+    expect(out).not.toBeNull()
+    const meta = await sharp(out!).metadata()
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBe(2000)
+    expect(out!.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
+  })
+
+  it('downscales an image over the per-image byte cap but within the edge cap', async () => {
+    const noisy = await makeNoisyPng(2000)
+    // Guard the fixture: the regression only exists when the input exceeds the
+    // provider per-image byte cap while fitting the 2000px edge cap.
+    expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
+    const before = await sharp(noisy).metadata()
+    expect(Math.max(before.width ?? 0, before.height ?? 0)).toBeLessThanOrEqual(2000)
+
+    const out = await clampImageToByteBudget(noisy)
+
+    expect(out).not.toBeNull()
+    expect(out!.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
+    const after = await sharp(out!).metadata()
+    expect(after.format).toBe('png')
+    expect(Math.max(after.width ?? 0, after.height ?? 0)).toBeLessThanOrEqual(2000)
+    expect(Math.max(after.width ?? 0, after.height ?? 0)).toBeLessThan(2000)
+  })
+
+  it('preserves animation frames when downscaling an animated image', async () => {
+    const frame = (value: number): Buffer => Buffer.alloc(500 * 500 * 3, value)
+    const animated = await sharp(Buffer.concat([frame(40), frame(200)]), {
+      raw: { width: 500, height: 1000, channels: 3, pageHeight: 500 }
+    })
+      .gif()
+      .toBuffer()
+    // Force a resize via a byte budget just under the original size.
+    const out = await clampImageToByteBudget(animated, animated.length - 1, 2000)
+    expect(out).not.toBeNull()
+    expect(out!.length).toBeLessThanOrEqual(animated.length - 1)
+    const meta = await sharp(out!, { animated: true }).metadata()
+    expect(meta.pages).toBe(2)
+  })
+
+  it('throws when the floor still exceeds the byte cap', async () => {
+    const noisy = await makeNoisyPng(500)
+    await expect(clampImageToByteBudget(noisy, 5_000)).rejects.toBeInstanceOf(ImageByteBudgetExceededError)
+  })
+
+  it('throws on undecodable input', async () => {
+    await expect(clampImageToByteBudget(new Uint8Array([1, 2, 3]))).rejects.toThrow()
   })
 })
 

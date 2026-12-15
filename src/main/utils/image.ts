@@ -7,7 +7,16 @@ const MAX_ENTITY_INPUT_PIXELS = 100_000_000
 /** Longest edge for model-bound images. Every vision provider downscales below this on its own
  *  (Anthropic 1568, DeepSeek ~1300-equivalent), but an 8192+ edge is a hard provider reject.
  *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
-const MODEL_IMAGE_MAX_EDGE = 2000
+export const MODEL_IMAGE_MAX_EDGE = 2000
+/** Single-image byte cap. Providers reject a turn when one image exceeds it
+ *  (observed: `Image at index N exceeds the single image size limit of 10485760 bytes`).
+ *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
+export const MODEL_IMAGE_MAX_BYTES = 10_485_760
+/** Decode-work bound for model-bound resizes: a small file can still declare huge dimensions (bomb). */
+const MAX_MODEL_INPUT_PIXELS = 100_000_000
+/** Floor for byte-budget downscales. 256² random pixels cannot approach the byte cap,
+ *  so reaching it still over-budget means the input is pathological. */
+const MIN_BYTE_BUDGET_EDGE = 256
 
 /**
  * Normalize arbitrary image bytes to a 128×128 cover-cropped WebP buffer — the
@@ -56,6 +65,75 @@ export async function clampImageForModel(
   if (!width || !height) throw new Error('could not read image dimensions')
   if (width <= maxEdge && height <= maxEdge) return null
   return image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).toBuffer()
+}
+
+/** Thrown when an image still exceeds the per-image byte cap after downscaling to the floor. */
+export class ImageByteBudgetExceededError extends Error {
+  readonly originalBytes: number
+  readonly maxBytes: number
+  constructor(originalBytes: number, maxBytes: number = MODEL_IMAGE_MAX_BYTES) {
+    super(`Image exceeds the per-image byte limit (${originalBytes} > ${maxBytes} bytes)`)
+    this.name = 'ImageByteBudgetExceededError'
+    this.originalBytes = originalBytes
+    this.maxBytes = maxBytes
+  }
+}
+
+/**
+ * Shrink an image until both the model-bound edge cap and the per-image byte
+ * cap hold, preserving format and (for GIF/WebP) animation. Returns resized
+ * bytes, or `null` when the input already satisfies both. Throws
+ * {@link ImageByteBudgetExceededError} when the floor still exceeds the cap,
+ * and throws on undecodable input (caller decides how to degrade).
+ */
+export async function clampImageToByteBudget(
+  bytes: Uint8Array,
+  maxBytes: number = MODEL_IMAGE_MAX_BYTES,
+  maxEdge: number = MODEL_IMAGE_MAX_EDGE
+): Promise<Uint8Array | null> {
+  const sharp = (await import('sharp')).default
+  const probe = await sharp(bytes, {
+    failOn: 'none',
+    limitInputPixels: MAX_MODEL_INPUT_PIXELS,
+    animated: true
+  }).metadata()
+  const width = probe.width
+  const height = probe.pageHeight ?? probe.height
+  if (!width || !height) throw new Error('could not read image dimensions')
+  const animated = (probe.pages ?? 1) > 1
+  const fitsEdge = width <= maxEdge && height <= maxEdge
+  if (bytes.length <= maxBytes && fitsEdge) return null
+  if (bytes.length <= maxBytes && !animated) {
+    // Fast path for still images: only an oversized edge still needs work.
+    // Reuse the edge clamp so the dimension contract stays in one place.
+    return clampImageForModel(bytes, maxEdge)
+  }
+
+  let targetEdge = Math.min(Math.max(width, height), maxEdge)
+  // Resize from the original each pass to avoid compounding quality loss.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const resized = await sharp(bytes, {
+      failOn: 'none',
+      limitInputPixels: MAX_MODEL_INPUT_PIXELS,
+      animated
+    })
+      .resize(targetEdge, targetEdge, { fit: 'inside', withoutEnlargement: true })
+      .toBuffer()
+    if (resized.length <= maxBytes) return resized
+    if (targetEdge <= MIN_BYTE_BUDGET_EDGE) {
+      throw new ImageByteBudgetExceededError(bytes.length, maxBytes)
+    }
+    targetEdge = Math.max(MIN_BYTE_BUDGET_EDGE, Math.floor(targetEdge * 0.8))
+  }
+  const finalBytes = await sharp(bytes, {
+    failOn: 'none',
+    limitInputPixels: MAX_MODEL_INPUT_PIXELS,
+    animated
+  })
+    .resize(targetEdge, targetEdge, { fit: 'inside', withoutEnlargement: true })
+    .toBuffer()
+  if (finalBytes.length <= maxBytes) return finalBytes
+  throw new ImageByteBudgetExceededError(bytes.length, maxBytes)
 }
 
 /**

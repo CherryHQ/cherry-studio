@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -36,7 +37,14 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-import { CompressedImageCache, compressImagePayload, materializeNativeFilePart } from '../fileProcessor'
+import { MODEL_IMAGE_MAX_BYTES } from '@main/utils/image'
+
+import {
+  AttachmentImageTooLargeError,
+  CompressedImageCache,
+  compressImagePayload,
+  materializeNativeFilePart
+} from '../fileProcessor'
 
 const filePart = (p: Partial<FileUIPart>): FileUIPart => ({
   type: 'file',
@@ -582,5 +590,57 @@ describe('compressImagePayload — CherryIN image compression', () => {
     } finally {
       jpegSpy.mockRestore()
     }
+  })
+})
+
+describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
+  async function makeNoisyPng(edge: number): Promise<Buffer> {
+    const raw = randomBytes(edge * edge * 3)
+    return sharp(raw, { raw: { width: edge, height: edge, channels: 3 } })
+      .png()
+      .toBuffer()
+  }
+
+  it('downscales an image over the byte cap but within the edge cap, preserving type and filename', async () => {
+    const noisy = await makeNoisyPng(2000)
+    expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
+
+    const part = filePart({
+      url: `data:image/png;base64,${noisy.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'photo.png'
+    })
+    const out = await materializeNativeFilePart(part)
+
+    expect(out).not.toBeNull()
+    expect(out?.mediaType).toBe('image/png')
+    expect(out?.filename).toBe('photo.png')
+    const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
+    expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
+    const meta = await sharp(bytes).metadata()
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(2000)
+  })
+
+  it('enforces the edge cap even when bytes already fit', async () => {
+    const tall = await sharp({ create: { width: 100, height: 3000, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    expect(tall.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
+
+    const out = await materializeNativeFilePart(
+      filePart({ url: `data:image/png;base64,${tall.toString('base64')}`, mediaType: 'image/png' })
+    )
+
+    expect(out).not.toBeNull()
+    const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
+    expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
+    await expect(sharp(bytes).metadata()).resolves.toMatchObject({ height: 2000 })
+  })
+
+  it('names the file and the limit when the image cannot be shrunk to fit', async () => {
+    const error = new AttachmentImageTooLargeError('big-photo.png', 19_948_980)
+    expect(error.message).toContain('big-photo.png')
+    expect(error.message).toContain('MiB')
+    expect(error.maxBytes).toBe(MODEL_IMAGE_MAX_BYTES)
   })
 })

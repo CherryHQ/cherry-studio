@@ -22,6 +22,7 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
+import { clampImageToByteBudget, ImageByteBudgetExceededError, MODEL_IMAGE_MAX_BYTES } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -134,6 +135,23 @@ export class CompressedImageCache {
 
 const compressedImages = new CompressedImageCache()
 
+/** Thrown when an attachment still exceeds the per-image byte cap after downscaling. */
+export class AttachmentImageTooLargeError extends Error {
+  readonly filename?: string
+  readonly originalBytes: number
+  readonly maxBytes: number
+  constructor(filename: string | undefined, originalBytes: number, maxBytes: number = MODEL_IMAGE_MAX_BYTES) {
+    super(
+      `Image attachment "${filename ?? 'file'}" is ${(originalBytes / 1024 / 1024).toFixed(1)} MiB, ` +
+        `exceeding the ${(maxBytes / 1024 / 1024).toFixed(0)} MiB per-image limit`
+    )
+    this.name = 'AttachmentImageTooLargeError'
+    this.filename = filename
+    this.originalBytes = originalBytes
+    this.maxBytes = maxBytes
+  }
+}
+
 // `type/subtype`, per RFC 6838; `*` in the subtype allows the `image/*`
 // placeholder the ai-sdk gateway converters emit for remote images with no
 // discoverable mime. Anything else (a bare extension like `.png`, a token
@@ -220,6 +238,11 @@ function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
  * Materialize a native file part into a provider-compatible representation,
  * returning the rewritten part (or `null` if the bytes are unreadable, so the
  * caller can degrade to a note).
+ *
+ * Oversized images are downscaled to the model-bound edge and per-image byte
+ * caps; when downscaling cannot fit the byte cap it throws
+ * {@link AttachmentImageTooLargeError} so callers can name the file and the
+ * limit instead of sending a provider-rejected turn.
  *
  * Today the only strategy is **inline base64 `data:` URL**. The boundary is
  * named for what it will become: when provider File-API upload lands (Gemini
@@ -434,6 +457,36 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       // Metadata alone accepts truncated pixel data. Decode before passing through.
       await image.stats()
     }
+    // Enforce the model-bound edge cap and the provider per-image byte cap
+    // before the tiny-image pad below (the pad only grows sub-15px images,
+    // which are far under the byte cap). A shrunk image replaces the prepared
+    // URL so history caching stores the sendable bytes.
+    try {
+      const originalBytes = bytes.length
+      const clamped = await clampImageToByteBudget(bytes)
+      if (clamped) {
+        bytes = Buffer.from(clamped)
+        prepared = {
+          ...prepared,
+          url: `data:${prepared.mediaType};base64,${bytes.toString('base64')}`
+        }
+        logger.debug('Downscaled oversized image attachment', {
+          filename: normalized.filename,
+          originalBytes,
+          finalBytes: bytes.length
+        })
+      }
+    } catch (error) {
+      if (error instanceof ImageByteBudgetExceededError) {
+        throw new AttachmentImageTooLargeError(normalized.filename, error.originalBytes, error.maxBytes)
+      }
+      // Edge/byte clamping is best-effort: a failure here (e.g. decoder
+      // quirk) falls through to the original bytes and the pad attempt below.
+      logger.warn('Failed to clamp oversized image attachment; using original bytes', {
+        filename: normalized.filename,
+        reason: error instanceof Error ? error.message : String(error)
+      })
+    }
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
       const metadata = await sharp(bytes, {
@@ -472,7 +525,8 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       })
       return prepared
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof AttachmentImageTooLargeError) throw error
     logger.warn('Unreadable image attachment; using the existing file failure note', {
       filename: normalized.filename,
       mediaType: normalized.mediaType
