@@ -180,6 +180,80 @@ export function unwrapPiMcpToolResult(raw: unknown): unknown {
   return raw
 }
 
+type PiParsedDiffHunk = {
+  oldString: string
+  newString: string
+  oldStartLine?: number
+  newStartLine?: number
+}
+
+const PI_PATCH_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/
+const PI_PATCH_HEADER_RE = new RegExp(PI_PATCH_HUNK_LINE_RE.source, 'm')
+
+function buildPiDiffHunk(current: {
+  oldLines: string[]
+  newLines: string[]
+  oldStartLine?: number
+  newStartLine?: number
+}): PiParsedDiffHunk {
+  return {
+    oldString: current.oldLines.join('\n'),
+    newString: current.newLines.join('\n'),
+    ...(current.oldStartLine !== undefined && { oldStartLine: current.oldStartLine }),
+    ...(current.newStartLine !== undefined && { newStartLine: current.newStartLine })
+  }
+}
+
+function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
+  if (!PI_PATCH_HEADER_RE.test(patchText)) return null
+  const lines = patchText.split(/\r?\n/)
+  const hunks: PiParsedDiffHunk[] = []
+  let current: { oldLines: string[]; newLines: string[]; oldStartLine?: number; newStartLine?: number } | null = null
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const headerMatch = PI_PATCH_HUNK_LINE_RE.exec(line)
+    if (headerMatch) {
+      if (current) hunks.push(buildPiDiffHunk(current))
+      const oldStart = Number.parseInt(headerMatch[1], 10)
+      const newStart = Number.parseInt(headerMatch[2], 10)
+      current = {
+        oldLines: [],
+        newLines: [],
+        ...(oldStart >= 1 && { oldStartLine: oldStart }),
+        ...(newStart >= 1 && { newStartLine: newStart })
+      }
+      continue
+    }
+    if (!current) continue
+    if (i === lines.length - 1 && line === '') continue
+    if (
+      line.startsWith('Index: ') ||
+      /^=+$/.test(line) ||
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ') ||
+      line === '\\ No newline at end of file'
+    ) {
+      continue
+    }
+    if (line.startsWith('-')) {
+      current.oldLines.push(line.slice(1))
+    } else if (line.startsWith('+')) {
+      current.newLines.push(line.slice(1))
+    } else if (line.startsWith(' ')) {
+      const text = line.slice(1)
+      current.oldLines.push(text)
+      current.newLines.push(text)
+    } else {
+      current.oldLines.push(line)
+      current.newLines.push(line)
+    }
+  }
+
+  if (current) hunks.push(buildPiDiffHunk(current))
+  return hunks.length > 0 ? hunks : null
+}
+
 function genericFallback(
   name: string,
   title: string,
@@ -230,6 +304,48 @@ export function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalTool
     case 'edit': {
       const legacy = call.input as Record<string, unknown>
       const filePath = nonEmptyString(call.input.path ?? legacy.file_path)
+      const isErrorOutput = isPlainRecord(output) && output.isError === true
+      if (!isErrorOutput && isPlainRecord(output)) {
+        const details = isPlainRecord(output.details) ? output.details : output
+        const patch = asString(details.patch)
+        const parsedHunks = patch ? parsePiUnifiedPatch(patch) : null
+        if (parsedHunks && parsedHunks.length > 0) {
+          if (Array.isArray(call.input.edits) || parsedHunks.length > 1) {
+            const inputEdits = Array.isArray(call.input.edits) ? call.input.edits : []
+            return {
+              kind: 'multi_edit',
+              rawName: call.name,
+              ...(filePath && { filePath }),
+              edits: parsedHunks.map((hunk, index) => {
+                const candidate = inputEdits.length === parsedHunks.length ? inputEdits[index] : undefined
+                const rawEntry: Record<string, unknown> | undefined = isPlainRecord(candidate) ? candidate : undefined
+                const replaceAll = rawEntry ? asBoolean(rawEntry.replaceAll ?? rawEntry.replace_all) : undefined
+                return {
+                  oldString: hunk.oldString,
+                  newString: hunk.newString,
+                  ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
+                  ...(hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine }),
+                  ...(replaceAll !== undefined && { replaceAll })
+                }
+              }),
+              ...(output !== undefined && { output })
+            }
+          }
+          const only = parsedHunks[0]
+          const replaceAll = asBoolean(legacy.replaceAll ?? legacy.replace_all)
+          return {
+            kind: 'edit',
+            rawName: call.name,
+            ...(filePath && { filePath }),
+            oldString: only.oldString,
+            newString: only.newString,
+            ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+            ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+            ...(replaceAll !== undefined && { replaceAll }),
+            ...(output !== undefined && { output })
+          }
+        }
+      }
       if (Array.isArray(call.input.edits)) {
         const edits = call.input.edits.flatMap((entry) => {
           if (!isPlainRecord(entry)) return []

@@ -16,9 +16,12 @@ import {
   type TerminalCommand,
   type TerminalResourceState
 } from '../../contracts'
+import { ShellIntegration } from '../ShellIntegration'
 import { TerminalHost } from '../TerminalHost'
 
 const root = process.cwd()
+const powershell = process.env.CHERRY_TEST_PWSH
+const waitForHost = (check: () => unknown) => vi.waitFor(check, { timeout: 5000 })
 const context = { contextId: 'native-root', bindingId: 'connection', revision: 0 }
 function create() {
   const host = new TerminalHost(
@@ -64,6 +67,111 @@ function create() {
   }
   return { host, states, mutation, run, dispose }
 }
+
+it.skipIf(process.platform === 'win32')(
+  'redraws a full-width zsh prompt and draft on resize without duplicating them or erasing output',
+  { tags: ['native/macos'] },
+  async () => {
+    execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root })
+    const home = await mkdtemp(path.join(tmpdir(), 'cherry-terminal-resize-'))
+    await writeFile(
+      path.join(home, '.zshrc'),
+      "setopt PROMPT_SUBST\nPROMPT='RESIZE_PROMPT ${(l:$((COLUMNS - 14))::.:)}\n> '\nprintf 'SAVED_OUTPUT\\n'\n"
+    )
+    const item = create()
+    const id = terminalResourceId.parse(randomUUID())
+    const draft = `echo RESIZE_DRAFT ${'中文🙂'.repeat(30)}`
+    try {
+      await item.run({ kind: 'bind', context })
+      await item.run({
+        kind: 'start',
+        id,
+        context,
+        retention: { kind: 'session' },
+        launch: {
+          kind: 'pty',
+          shell: 'zsh',
+          file: '/bin/zsh',
+          args: [],
+          cwd: root,
+          env: {
+            HOME: home,
+            PATH: '/usr/bin:/bin',
+            LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
+            skip_global_compinit: '1'
+          },
+          cols: 80,
+          rows: 24
+        }
+      })
+      const state = () => item.states.get(id)!
+      const text = () => {
+        const frame = item.host.view({
+          host: item.host.init.host,
+          id,
+          viewId: 'resize',
+          rowStart: 0,
+          offset: 0,
+          revision: null
+        })
+        return decodeTerminalRows(frame.snapshot.rowData, frame.styles)
+          .map((row) => row.text)
+          .join('\n')
+      }
+      await waitForHost(() => expect(text()).toContain('RESIZE_PROMPT'))
+      expect(
+        await item.run({
+          kind: 'control',
+          id,
+          actor: { kind: 'user' },
+          controlRevision: state().controlRevision,
+          target: { kind: 'user' }
+        })
+      ).toMatchObject({ kind: 'resource' })
+      expect(
+        await item.run({
+          kind: 'paste',
+          id,
+          actor: { kind: 'user' },
+          controlRevision: state().controlRevision,
+          geometryEpoch: state().geometryEpoch!,
+          data: draft
+        })
+      ).toMatchObject({ kind: 'resource' })
+      await waitForHost(() => expect(text().replaceAll('\n', '')).toContain(draft))
+      for (const cols of [100, 80, 100, 80]) {
+        const previous = state().outputCursor
+        expect(
+          await item.run({
+            kind: 'resize',
+            id,
+            actor: { kind: 'user' },
+            controlRevision: state().controlRevision,
+            geometryEpoch: state().geometryEpoch!,
+            cols,
+            rows: 24,
+            cellWidth: 8,
+            cellHeight: 16
+          })
+        ).toMatchObject({ kind: 'resource' })
+        await waitForHost(() => expect(state().outputCursor).toBeGreaterThan(previous))
+        await waitForHost(() => {
+          const visible = text().replaceAll('\n', '')
+          expect(visible).toContain(`RESIZE_PROMPT ${'.'.repeat(cols - 14)}`)
+          expect(visible.split('RESIZE_PROMPT')).toHaveLength(2)
+          expect(visible.split('RESIZE_DRAFT')).toHaveLength(2)
+          expect(visible).toContain(draft)
+          expect(visible).toContain('SAVED_OUTPUT')
+          expect(state().editor?.kind).toBe('dirty')
+        })
+      }
+    } finally {
+      await item.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  }
+)
+
 describe.skipIf(process.platform === 'win32').each([
   { shell: 'bash', customZdotdir: false },
   { shell: 'zsh', customZdotdir: false },
@@ -84,206 +192,547 @@ describe.skipIf(process.platform === 'win32').each([
     await rm(home, { recursive: true, force: true })
     if (customZdotdir) await rm(profiles, { recursive: true, force: true })
   })
-  const testShell = it.skipIf(shell === 'powershell' && !process.env.CHERRY_TEST_PWSH)
-  testShell('preserves shell state and isolates block input across completion and takeover', async () => {
-    const item = create()
-    const id = terminalResourceId.parse(randomUUID())
-    const actor = { kind: 'agent' as const, context }
+  it.skipIf(shell !== 'bash')('keeps an interactive prompt when accept-line is unbound under errexit', async () => {
+    const rc = path.join(home, '.bashrc')
+    await writeFile(rc, `bind -u accept-line\nbind '"\\C-m": operate-and-get-next'\nset -e\n`)
     try {
-      await item.run({ kind: 'bind', context })
-      await item.run({
-        kind: 'start',
-        id,
-        context,
-        retention: { kind: 'session' },
-        launch: {
-          kind: 'pty',
-          shell,
-          file: shell === 'powershell' ? process.env.CHERRY_TEST_PWSH! : `/bin/${shell}`,
-          args: [],
-          cwd: root,
-          env: {
-            PATH: '/usr/bin:/bin',
-            HOME: home,
-            // Keep Ubuntu's global completion cache out of the shared integration directory.
-            ...(shell === 'zsh' ? { skip_global_compinit: '1' } : {}),
-            ...(customZdotdir ? { ZDOTDIR: profiles } : {})
-          },
-          cols: 80,
-          rows: 24
+      const output = execFileSync(
+        '/bin/bash',
+        ['--noprofile', '--rcfile', path.join(root, 'resources/terminal/shellIntegration/bash.bash'), '-i'],
+        {
+          input: 'exit\r',
+          encoding: 'utf8',
+          timeout: 5000,
+          env: { ...process.env, HOME: home, CHERRY_TERMINAL_USER_SHELL: '1', CHERRY_TERMINAL_TOKEN: 'check' }
         }
-      })
-      const state = () => item.states.get(id)!
-      await vi.waitFor(() => expect(state()?.shellFacts?.kind).toBe('prompt'), { timeout: 10000 })
-      const command = async (data: string, commandId: string) => {
-        const facts = state().shellFacts
-        if (facts?.kind !== 'prompt') throw new Error('Shell did not reach its prompt')
-        return item.run({
-          kind: 'shell-command',
+      )
+      expect(output).toContain('633;Cherry;check;1;P;')
+      expect(output).not.toContain(';accept-line')
+    } finally {
+      await rm(rc)
+    }
+  })
+  it.skipIf(shell === 'powershell' && !powershell)(
+    'preserves shell state, records real command failure, refuses busy commands and rejects stale REPL stdin after takeover',
+    async () => {
+      const item = create()
+      const id = terminalResourceId.parse(randomUUID())
+      const actor = { kind: 'agent' as const, context }
+      try {
+        await item.run({ kind: 'bind', context })
+        await item.run({
+          kind: 'start',
           id,
-          actor,
-          controlRevision: state().controlRevision,
-          promptRevision: facts.revision,
-          commandId,
-          data
+          context,
+          retention: { kind: 'session' },
+          launch: {
+            kind: 'pty',
+            shell,
+            file: shell === 'powershell' ? powershell! : `/bin/${shell}`,
+            args: [],
+            cwd: root,
+            env: {
+              PATH: '/usr/bin:/bin',
+              HOME: home,
+              ...(shell === 'bash' ? { LC_ALL: 'C' } : {}),
+              ...(shell === 'zsh' ? { skip_global_compinit: '1' } : {}),
+              ...(customZdotdir ? { ZDOTDIR: profiles } : {})
+            },
+            cols: 80,
+            rows: 24
+          }
         })
-      }
-      await command(
-        shell === 'powershell'
-          ? "$env:CHERRY_TERMINAL_TEST='persisted'; Set-Location /; & /usr/bin/false"
-          : 'export CHERRY_TERMINAL_TEST=persisted; cd /; false',
-        'first'
-      )
-      await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'first', status: 'completed', exitCode: 1 }))
-      expect(state().shellFacts).toMatchObject({ kind: 'prompt', cwd: '/' })
-      await command(
-        shell === 'powershell'
-          ? '[Console]::WriteLine("STATE:$env:CHERRY_TERMINAL_TEST")'
-          : 'printf "STATE:%s\\n" "$CHERRY_TERMINAL_TEST"',
-        'second'
-      )
-      await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'second', status: 'completed', exitCode: 0 }))
-      const output = () => Buffer.from(item.host.read(item.host.init.host, id, 0, 60 * 1024).data).toString()
-      expect(output()).toContain('STATE:persisted')
-      if (shell === 'bash' || shell === 'powershell') {
-        const send = (data: string) => {
+        const state = () => item.states.get(id)!
+        const output = () => Buffer.from(item.host.read(item.host.init.host, id, 0, 60 * 1024).data).toString()
+        await vi.waitFor(() => expect(state()?.shellFacts?.kind).toBe('prompt'), { timeout: 10_000 })
+        const initial = item.host.view({
+          host: item.host.init.host,
+          id,
+          viewId: 'initial',
+          rowStart: 0,
+          offset: 0,
+          revision: null
+        })
+        expect(initial.sourceContentEnd).toBeLessThan(initial.sourceTotal!)
+        item.host.detachView(item.host.init.host, id, 'initial')
+        const command = async (data: string, commandId: string) => {
+          await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
           const facts = state().shellFacts
-          if (facts?.kind !== 'program') throw new Error('No running block')
+          if (facts?.kind !== 'prompt') throw new Error('Shell did not reach its prompt')
           return item.run({
+            kind: 'shell-command',
+            id,
+            actor,
+            controlRevision: state().controlRevision,
+            promptRevision: facts.revision,
+            draftRevision: state().editor!.revision,
+            commandId,
+            data
+          })
+        }
+        await command(
+          shell === 'powershell'
+            ? "$env:CHERRY_TERMINAL_TEST='persisted'; Set-Location /; & /usr/bin/false"
+            : 'export CHERRY_TERMINAL_TEST=persisted; cd /; false',
+          'first'
+        )
+        await waitForHost(() =>
+          expect(state().command, output()).toMatchObject({ id: 'first', status: 'completed', exitCode: 1 })
+        )
+        expect(state().shellFacts).toMatchObject({ kind: 'prompt', cwd: '/' })
+        await command(
+          shell === 'powershell'
+            ? '[Console]::WriteLine("STATE:$env:CHERRY_TERMINAL_TEST")'
+            : 'printf "STATE:%s\\n" "$CHERRY_TERMINAL_TEST"',
+          'second'
+        )
+        await waitForHost(() =>
+          expect(state().command).toMatchObject({ id: 'second', status: 'completed', exitCode: 0 })
+        )
+        if (shell === 'powershell') {
+          await command('& /usr/bin/true; Write-Error failed', 'cmdlet-failure')
+          await waitForHost(() =>
+            expect(state().command).toMatchObject({ id: 'cmdlet-failure', status: 'completed', exitCode: 1 })
+          )
+        }
+        expect(output()).toContain('STATE:persisted')
+        if (shell === 'bash' || shell === 'powershell') {
+          const send = (data: string) => {
+            const facts = state().shellFacts
+            if (facts?.kind !== 'program') throw new Error('No running block')
+            return item.run({
+              kind: 'input',
+              id,
+              actor,
+              controlRevision: state().controlRevision,
+              commandId: facts.commandId,
+              programRevision: facts.programRevision,
+              data
+            })
+          }
+          if (shell === 'powershell') {
+            await command(
+              '[Console]::Write("ready:reader"); $answer = [Console]::ReadLine(); [Console]::WriteLine("answer:$answer")',
+              'single'
+            )
+            await waitForHost(() => expect(output()).toContain('ready:reader'))
+            expect(await send("yes\r$env:CHERRY_LEFTOVER='unexpected'\r")).toMatchObject({ kind: 'resource' })
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            expect(output()).toContain('answer:yes')
+            await command('[Console]::WriteLine("leftover:" + [bool]$env:CHERRY_LEFTOVER)', 'check')
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            expect(output()).toContain('leftover:False')
+          } else {
+            if (shell === 'bash') {
+              // Deliver the query and the shell's drain challenge in one PTY read.
+              const push = ShellIntegration.prototype.push
+              let pending = Buffer.alloc(0)
+              const grouped = vi
+                .spyOn(ShellIntegration.prototype, 'push')
+                .mockImplementation(function (this: ShellIntegration, data, output) {
+                  pending = Buffer.concat([pending, data])
+                  if (!pending.includes(';D;') || pending.at(-1) !== 7) return
+                  grouped.mockRestore()
+                  push.call(this, pending, output)
+                })
+              try {
+                await command("printf '\\033[5n'", 'grouped-query')
+                await waitForHost(() =>
+                  expect(state().command).toMatchObject({ id: 'grouped-query', status: 'completed' })
+                )
+                expect(state().editor?.kind).toBe('empty')
+              } finally {
+                grouped.mockRestore()
+              }
+            }
+            await command("printf '\\033[5n'; sleep 0.4", 'status-query')
+            await waitForHost(() => expect(state().command).toMatchObject({ id: 'status-query', status: 'completed' }))
+            expect(state().editor?.kind).toBe('empty')
+            await command('printf "ready:%s" reader; read -r answer', 'single')
+            await waitForHost(() => expect(output()).toContain('ready:reader'))
+            await send('yes\nexport CHERRY_LEFTOVER=unexpected\n')
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            await command('printf "leftover:%s" "${CHERRY_LEFTOVER-none}"', 'check')
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+            expect(output()).toContain('leftover:none')
+            await command(
+              'printf "ready:%s" cat; cat; printf "ready:%s" second; read -r second; printf "got:%s" "$second"',
+              'compound'
+            )
+            await waitForHost(() => expect(output()).toContain('ready:cat'))
+            await send('\x04')
+            await waitForHost(() => expect(output()).toContain('ready:second'))
+            await send('still-active\n')
+            await waitForHost(() => expect(output()).toContain('got:still-active'))
+            await waitForHost(() => expect(state().command?.status).toBe('completed'))
+          }
+        }
+        if (shell === 'bash') {
+          const multiline = ["printf '%s\\n' '中文🙂' \"quote'kept\" 'back\\slash'", 'false', '', ''].join('\n')
+          await command(multiline, 'multiline-unicode')
+          await waitForHost(() =>
+            expect(state().command, output()).toMatchObject({
+              id: 'multiline-unicode',
+              status: 'completed',
+              exitCode: 1
+            })
+          )
+          expect(output()).toContain("中文🙂\r\nquote'kept\r\nback\\slash\r\n")
+          expect(await command(`printf '%s' '${'🙂'.repeat(5000)}'`, 'encoded-capacity')).toEqual({
+            kind: 'rejected',
+            reason: 'capacity_exceeded'
+          })
+          expect(state().editor?.kind).toBe('empty')
+          expect(state().command?.id).toBe('multiline-unicode')
+        }
+        if (shell === 'zsh') {
+          await command('printf "PROFILE:%s:%s\\n" "$CHERRY_PROFILE_ORDER" "${ZDOTDIR-unset}"', 'profile')
+          await waitForHost(() =>
+            expect(state().command).toMatchObject({ id: 'profile', status: 'completed', exitCode: 0 })
+          )
+          expect(output()).toContain(
+            `PROFILE:.zshenv,.zprofile,.zshrc,.zlogin,:${customZdotdir ? profiles : 'unset'}\r\n`
+          )
+        }
+        expect(output()).not.toContain(']633;Cherry;')
+        const replCommand = `${shell === 'powershell' ? '& ' : ''}${JSON.stringify(process.execPath)} -e 'process.stdout.write("REPL_READY"); process.stdin.once("data",d=>{process.stdout.write("RECEIVED:"+d);process.exit(0)})'`
+        await command(replCommand, 'repl')
+        await waitForHost(() => expect(state().shellFacts?.kind).toBe('program'))
+        await waitForHost(() => expect(output()).toContain('REPL_READY'))
+        const facts = state().shellFacts
+        expect(facts?.kind).toBe('program')
+        if (facts?.kind !== 'program') throw new Error('No program identity')
+        expect(facts.command).toBe(replCommand)
+        expect(
+          await item.run({
+            kind: 'shell-command',
+            id,
+            actor,
+            controlRevision: state().controlRevision,
+            promptRevision: 0,
+            draftRevision: 0,
+            commandId: 'busy',
+            data: 'echo WRONG'
+          })
+        ).toEqual({ kind: 'rejected', reason: 'busy' })
+        expect(
+          await item.run({
             kind: 'input',
             id,
             actor,
             controlRevision: state().controlRevision,
-            commandId: facts.commandId,
-            programRevision: facts.programRevision,
-            data
+            commandId: 'repl',
+            programRevision: facts.programRevision - 1,
+            data: 'WRONG\n'
           })
-        }
-        if (shell === 'powershell') {
-          await command(
-            '[Console]::Write("ready:reader"); $answer = [Console]::ReadLine(); [Console]::WriteLine("answer:$answer")',
-            'single'
-          )
-          await vi.waitFor(() => expect(output()).toContain('ready:reader'))
-          expect(await send("yes\r$env:CHERRY_LEFTOVER='unexpected'\r")).toMatchObject({ kind: 'resource' })
-          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
-          expect(output()).toContain('answer:yes')
-          await command('[Console]::WriteLine("leftover:" + [bool]$env:CHERRY_LEFTOVER)', 'check')
-          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
-          expect(output()).toContain('leftover:False')
-        } else {
-          await command('printf "ready:%s" reader; read -r answer', 'single')
-          await vi.waitFor(() => expect(output()).toContain('ready:reader'))
-          await send('yes\nexport CHERRY_LEFTOVER=unexpected\n')
-          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
-          await command('printf "leftover:%s" "${CHERRY_LEFTOVER-none}"', 'check')
-          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
-          expect(output()).toContain('leftover:none')
-          await command(
-            'printf "ready:%s" cat; cat; printf "ready:%s" second; read -r second; printf "got:%s" "$second"',
-            'compound'
-          )
-          await vi.waitFor(() => expect(output()).toContain('ready:cat'))
-          await send('\x04')
-          await vi.waitFor(() => expect(output()).toContain('ready:second'))
-          await send('still-active\n')
-          await vi.waitFor(() => expect(output()).toContain('got:still-active'))
-          await vi.waitFor(() => expect(state().command?.status).toBe('completed'))
-        }
-      }
-      if (shell === 'zsh') {
-        await command('printf "PROFILE:%s:%s\\n" "$CHERRY_PROFILE_ORDER" "${ZDOTDIR-unset}"', 'profile')
-        await vi.waitFor(() =>
-          expect(state().command).toMatchObject({ id: 'profile', status: 'completed', exitCode: 0 })
-        )
-        expect(output()).toContain(
-          `PROFILE:.zshenv,.zprofile,.zshrc,.zlogin,:${customZdotdir ? profiles : 'unset'}\r\n`
-        )
-      }
-      expect(output()).not.toContain(']633;Cherry;')
-      await command(
-        `${shell === 'powershell' ? '& ' : ''}${JSON.stringify(process.execPath)} -e 'process.stdout.write("REPL_READY"); process.stdin.once("data",d=>{process.stdout.write("RECEIVED:"+d);process.exit(0)})'`,
-        'repl'
-      )
-      await vi.waitFor(() => expect(output()).toContain('REPL_READY'))
-      const facts = state().shellFacts
-      expect(facts?.kind).toBe('program')
-      if (facts?.kind !== 'program') throw new Error('No program identity')
-      expect(
-        await item.run({
-          kind: 'shell-command',
-          id,
-          actor,
-          controlRevision: state().controlRevision,
-          promptRevision: 0,
-          commandId: 'busy',
-          data: 'echo WRONG'
-        })
-      ).toEqual({ kind: 'rejected', reason: 'busy' })
-      expect(
-        await item.run({
+        ).toEqual({ kind: 'rejected', reason: 'stale_control' })
+        const request = item.mutation({
           kind: 'input',
           id,
           actor,
           controlRevision: state().controlRevision,
           commandId: 'repl',
-          programRevision: facts.programRevision - 1,
-          data: 'WRONG\n'
+          programRevision: facts.programRevision,
+          data: '你'
         })
-      ).toEqual({ kind: 'rejected', reason: 'stale_control' })
-      const request = item.mutation({
-        kind: 'input',
-        id,
-        actor,
-        controlRevision: state().controlRevision,
-        commandId: 'repl',
-        programRevision: facts.programRevision,
-        data: '你'
-      })
-      expect(
-        await item.host.mutate({
-          ...request,
-          host: { ...request.host, generation: terminalGeneration.parse(randomUUID()) }
+        expect(
+          await item.host.mutate({
+            ...request,
+            host: { ...request.host, generation: terminalGeneration.parse(randomUUID()) }
+          })
+        ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
+        expect(await item.host.mutate(request)).toMatchObject({ kind: 'resource' })
+        const control = (target: typeof actor | { kind: 'user' }) =>
+          item.run({ kind: 'control', target, id, actor: { kind: 'user' }, controlRevision: state().controlRevision })
+        await control({ kind: 'user' })
+        expect(await item.run(request.command)).toEqual({ kind: 'rejected', reason: 'stale_control' })
+        const userInput = item.mutation({
+          kind: 'input',
+          id,
+          actor: { kind: 'user' },
+          controlRevision: state().controlRevision,
+          data: '好\n'
         })
-      ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
-      expect(await item.host.mutate(request)).toMatchObject({ kind: 'resource' })
-      const control = (target: typeof actor | { kind: 'user' }) =>
-        item.run({ kind: 'control', target, id, actor: { kind: 'user' }, controlRevision: state().controlRevision })
-      await control({ kind: 'user' })
-      expect(await item.run(request.command)).toEqual({ kind: 'rejected', reason: 'stale_control' })
-      const userInput = item.mutation({
-        kind: 'input',
-        id,
-        actor: { kind: 'user' },
-        controlRevision: state().controlRevision,
-        data: '好\n'
-      })
-      await Promise.all([item.host.mutate(userInput), item.host.mutate(userInput)])
-      await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'repl', status: 'completed', exitCode: 0 }))
-      expect(output()).toContain('RECEIVED:你好')
-      expect(output()).not.toContain('RECEIVED:WRONG')
-      const frame = item.host.view({
-        host: item.host.init.host,
-        id,
-        viewId: 'viewer',
-        rowStart: 0,
-        offset: 0,
-        revision: null
-      })
-      expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThan(64 * 1024)
-      expect(
-        decodeTerminalRows(frame.snapshot.rowData, frame.styles).some((row) => row.text.includes('RECEIVED:你好'))
-      ).toBe(true)
-      item.host.detachView(item.host.init.host, id, 'viewer')
-      await control(actor)
-      await command(shell === 'powershell' ? '[Console]::WriteLine("REOPENED")' : 'printf REOPENED', 'last')
-      await vi.waitFor(() => expect(state().command).toMatchObject({ id: 'last', status: 'completed', exitCode: 0 }))
-      expect(
-        item.host.view({ host: item.host.init.host, id, viewId: 'new-view', rowStart: 0, offset: 0, revision: null })
-          .resource.id
-      ).toBe(id)
-    } finally {
-      await item.dispose()
+        await Promise.all([item.host.mutate(userInput), item.host.mutate(userInput)])
+
+        await waitForHost(() => expect(state().command).toMatchObject({ id: 'repl', status: 'completed', exitCode: 0 }))
+        expect(output()).toContain('RECEIVED:你好')
+        expect(output()).not.toContain('RECEIVED:WRONG')
+        const frame = item.host.view({
+          host: item.host.init.host,
+          id,
+          viewId: 'viewer',
+          rowStart: 0,
+          offset: 0,
+          revision: null
+        })
+        expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThan(64 * 1024)
+        expect(
+          decodeTerminalRows(frame.snapshot.rowData, frame.styles).some((row) => row.text.includes('RECEIVED:你好'))
+        ).toBe(true)
+        item.host.detachView(item.host.init.host, id, 'viewer')
+        if (shell === 'bash') {
+          // A fresh submission can establish readiness again, even when typed one key at a time.
+          expect(state().editor?.kind).toBe('unknown')
+          for (const data of [':', '\r'])
+            await item.run({
+              kind: 'input',
+              id,
+              actor: { kind: 'user' },
+              controlRevision: state().controlRevision,
+              data
+            })
+          await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
+        }
+        await control(actor)
+        const lastCommand =
+          shell === 'powershell'
+            ? "[Console]::WriteLine('REOPENED 中文🙂')\n[Console]::WriteLine('SECOND')"
+            : 'printf REOPENED'
+        const ref = { host: item.host.init.host, id, viewId: 'new-view' }
+        if (shell === 'bash') {
+          await command("printf 'https://%s\\n' example.org", 'link')
+          await waitForHost(() => expect(state().command).toMatchObject({ id: 'link', status: 'completed' }))
+          const current = item.host.view({ ...ref, rowStart: 0, offset: 0, revision: null })
+          const y = decodeTerminalRows(current.snapshot.rowData, current.styles).findIndex((row) =>
+            row.text.startsWith('https://example.org')
+          )
+          expect(y).toBeGreaterThanOrEqual(0)
+          const layout = {
+            revision: 1,
+            sourceRevision: current.nativeRevision!,
+            geometryEpoch: current.geometryEpoch,
+            spans: [{ sourceStart: current.sourceTotal! - current.snapshot.rows + y, targetStart: 0, count: 1 }]
+          }
+          const painted = item.host.view({ ...ref, rowStart: 0, offset: 0, revision: current.revision, layout })
+          item.host.view({
+            ...ref,
+            rowStart: 0,
+            offset: 0,
+            revision: painted.revision,
+            layout: { ...layout, revision: 2 }
+          })
+          expect(
+            item.host.link({ ...ref, revision: painted.revision, geometryEpoch: painted.geometryEpoch, x: 2, y: 0 })
+          ).toBe('https://example.org')
+        }
+        await command(lastCommand, 'last')
+        await waitForHost(() =>
+          expect(state().command, output()).toMatchObject({ id: 'last', status: 'completed', exitCode: 0 })
+        )
+        expect(
+          item.host.view({ host: item.host.init.host, id, viewId: 'new-view', rowStart: 0, offset: 0, revision: null })
+            .resource.id
+        ).toBe(id)
+        const list = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+        expect(list.kind).toBe('blocks')
+        if (list.kind !== 'blocks') throw new Error('No blocks')
+        const previous = list.blocks.at(-1)!
+        expect(
+          item.host.readBlock({ ...ref, blockId: previous.id, part: 'command', consistency: { kind: 'latest' } })
+        ).toMatchObject({ kind: 'content', text: lastCommand })
+        const firstQuery = item.host.setSearch({
+          ...ref,
+          queryRevision: 1,
+          scope: { kind: 'terminal' },
+          needle: 'REOPENED'
+        })
+        await waitForHost(() => {
+          const frame = item.host.view({ ...ref, rowStart: 0, offset: 0, revision: null })
+          expect(frame.search?.count).toBeGreaterThan(0)
+        })
+        item.host.setSearch({
+          ...ref,
+          queryRevision: 2,
+          scope: { kind: 'block', blockId: previous.id },
+          needle: 'printf'
+        })
+        item.host.closeSearch({ ...ref, queryRevision: firstQuery.queryRevision })
+        await waitForHost(() =>
+          expect(item.host.view({ ...ref, rowStart: 0, offset: 0, revision: null }).search?.queryRevision).toBe(2)
+        )
+        const emptyQuery = { ...ref, queryRevision: 3, scope: { kind: 'terminal' as const }, needle: '' }
+        expect(item.host.setSearch(emptyQuery).status).toBe('unavailable')
+        expect(item.host.setSearch(emptyQuery).status).toBe('unavailable')
+        item.host.closeSearch({ ...ref, queryRevision: 4 })
+        expect(() => item.host.setSearch({ ...emptyQuery, queryRevision: 4, needle: 'REOPENED' })).toThrow(
+          'Stale terminal search'
+        )
+        const currentQuery = { ...emptyQuery, queryRevision: 5, needle: 'REOPENED' }
+        item.host.setSearch(currentQuery)
+        item.host.closeSearch({ ...ref, queryRevision: 5 })
+        expect(item.host.setSearch(currentQuery)).toMatchObject({
+          status: 'unavailable',
+          count: 0,
+          selected: null,
+          matches: []
+        })
+        await item.run({
+          kind: 'control',
+          id,
+          actor: { kind: 'user' },
+          controlRevision: state().controlRevision,
+          target: { kind: 'user' }
+        })
+        await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
+        const prompt = state().shellFacts
+        if (prompt?.kind !== 'prompt' || !state().editor) throw new Error('No empty prompt')
+        const repeat = item.mutation({
+          kind: 'rerun',
+          id,
+          actor: { kind: 'user' },
+          controlRevision: state().controlRevision,
+          blockId: previous.id,
+          contentRevision: previous.contentRevision,
+          promptRevision: prompt.revision,
+          draftRevision: state().editor!.revision
+        })
+        await Promise.all([item.host.mutate(repeat), item.host.mutate(repeat)])
+        await waitForHost(() =>
+          expect(state().command).toMatchObject({ id: `repeat:${repeat.operation.id}`, status: 'completed' })
+        )
+        const after = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+        expect(after.kind === 'blocks' && after.blocks.length).toBe(list.blocks.length + 1)
+        if (shell === 'bash') {
+          await item.run({
+            kind: 'input',
+            id,
+            actor: { kind: 'user' },
+            controlRevision: state().controlRevision,
+            data: "printf '\\033[5n'; sleep 0.4\r"
+          })
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('program'))
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('prompt'))
+          expect(state().editor?.kind).toBe('unknown')
+          await item.run({
+            kind: 'input',
+            id,
+            actor: { kind: 'user' },
+            controlRevision: state().controlRevision,
+            data: '\x15sleep 1\nx'
+          })
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('program'))
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('prompt'))
+          const facts = state().shellFacts
+          if (facts?.kind !== 'prompt' || repeat.command.kind !== 'rerun') throw new Error('Missing prompt')
+          expect(
+            await item.run({
+              ...repeat.command,
+              promptRevision: facts.revision,
+              draftRevision: state().editor!.revision
+            })
+          ).toEqual({ kind: 'rejected', reason: 'busy' })
+          const typeLine = async (data: string) => {
+            const before = state().shellFacts
+            if (before?.kind !== 'prompt') throw new Error('Missing Bash prompt')
+            await item.run({
+              kind: 'input',
+              id,
+              actor: { kind: 'user' },
+              controlRevision: state().controlRevision,
+              data
+            })
+            await waitForHost(() => {
+              const next = state().shellFacts
+              expect(next?.kind === 'prompt' && next.revision > before.revision).toBe(true)
+            })
+          }
+          const expectRecallBlocked = async (expected: string) => {
+            const recalled = state().shellFacts
+            if (recalled?.kind !== 'prompt' || repeat.command.kind !== 'rerun')
+              throw new Error('Missing recalled prompt')
+            expect(output()).toContain(expected + '\r\n')
+            expect(
+              await item.run({
+                ...repeat.command,
+                promptRevision: recalled.revision,
+                draftRevision: state().editor!.revision
+              })
+            ).toEqual({ kind: 'rejected', reason: 'busy' })
+          }
+          await typeLine(
+            "\x15bind '\"Z\": previous-history'; bind '\"X\\C-m\": operate-and-get-next'; history -s 'echo BOUND'; history -s 'echo SECOND'\r"
+          )
+          await typeLine('ZZX\r')
+          await expectRecallBlocked('BOUND')
+          await typeLine("\x15bind -r '\\130\\C-m'; bind '\"\\132\": self-insert'; bind '\"\\130\": self-insert'\r")
+          await typeLine(':\r')
+          expect(state().editor?.kind).toBe('empty')
+          await typeLine(
+            "bind '\"XX\": previous-history'; bind '\"Y\\C-m\": operate-and-get-next'; history -s 'echo PREFIX'; history -s 'echo SECOND'\r"
+          )
+          await typeLine('XXXXY\r')
+          await expectRecallBlocked('PREFIX')
+          await typeLine(
+            "\x15bind -r '\\130\\130'; bind -r '\\131\\C-m'; bind '\"\\131\": self-insert'; bind '\"\\130\": self-insert'\r"
+          )
+          await typeLine(':\r')
+          expect(state().editor?.kind).toBe('empty')
+          await typeLine(
+            "\x15bind '\"q\\C-m\":\"\\C-p\\C-p\\C-o\"'; history -s 'echo FIRST'; history -s 'echo SECOND'\r"
+          )
+          await typeLine('q\r')
+          await expectRecallBlocked('FIRST')
+        }
+        if (shell === 'zsh') {
+          await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
+          const type = (data: string) =>
+            item.run({ kind: 'input', id, actor: { kind: 'user' }, controlRevision: state().controlRevision, data })
+          await type("printf 'first\\nsecond'; sleep 1\r")
+          await waitForHost(() => expect(output()).toContain('first\r\nsecond'))
+          const running = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+          if (running.kind !== 'blocks') throw new Error('No running block')
+          const blockId = running.blocks.at(-1)!.id
+          const content = item.host.readBlock({ ...ref, blockId, part: 'output', consistency: { kind: 'latest' } })
+          expect(content).toMatchObject({ kind: 'content', text: 'first\nsecond' })
+          if (content.kind === 'content') expect(content.mapping.length).toBeGreaterThan(0)
+          await type('x')
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('prompt'))
+          const facts = state().shellFacts
+          if (facts?.kind !== 'prompt' || repeat.command.kind !== 'rerun') throw new Error('Missing prompt')
+          expect(
+            await item.run({
+              ...repeat.command,
+              promptRevision: facts.revision,
+              draftRevision: state().editor!.revision
+            })
+          ).toEqual({ kind: 'rejected', reason: 'busy' })
+        }
+        if (shell === 'powershell') {
+          const interactive = "[Console]::WriteLine('INTERACTIVE 中文🙂')"
+          await item.run({
+            kind: 'input',
+            id,
+            actor: { kind: 'user' },
+            controlRevision: state().controlRevision,
+            data: `${interactive}\r`
+          })
+          await waitForHost(() => {
+            const blocks = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+            expect(blocks.kind === 'blocks' && blocks.blocks.at(-1)).toMatchObject({
+              command: interactive,
+              status: 'completed',
+              exitCode: 0
+            })
+          })
+        }
+        await item.run({
+          kind: 'paste',
+          id,
+          actor: { kind: 'user' },
+          controlRevision: state().controlRevision,
+          geometryEpoch: state().geometryEpoch!,
+          data: 'unfinished'
+        })
+        expect(state().editor?.kind).toBe('dirty')
+        if (repeat.command.kind !== 'rerun') throw new Error('No repeat command')
+        expect(await item.run({ ...repeat.command, controlRevision: state().controlRevision })).toEqual({
+          kind: 'rejected',
+          reason: 'busy'
+        })
+      } finally {
+        await item.dispose()
+      }
     }
-  })
+  )
 })

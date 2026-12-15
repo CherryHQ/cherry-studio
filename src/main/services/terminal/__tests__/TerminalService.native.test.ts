@@ -1,10 +1,14 @@
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import * as shellEnv from '@main/utils/shellEnv'
 
@@ -35,10 +39,14 @@ const launch = (script: string): TerminalLaunch => ({
   stdin: ''
 })
 let service: InstanceType<typeof TerminalService>
+let home: string
+let storage: AgentWorkspaceStorageService
 let created: TerminalHost[]
 let starting: Promise<void> | undefined
 let stopping: Promise<void> | undefined
+let rejectNextAdmissionBarrier: boolean
 let binding: Promise<void> | undefined
+let withholdFrames = false
 let loseStart = false
 let stopRequests: number
 let faults: Map<string, () => void>
@@ -49,14 +57,21 @@ beforeAll(() => {
 beforeEach(async () => {
   BaseService.resetInstances()
   MockApplicationUtils.resetServices()
+  home = await mkdtemp(path.join(tmpdir(), 'terminal-home-'))
+  storage = new AgentWorkspaceStorageService()
+  MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
+  const window = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+  MockApplicationUtils.setService('WindowManager', { getWindow: () => window })
   created = []
   starting = undefined
   stopping = undefined
+  rejectNextAdmissionBarrier = false
   binding = undefined
+  withholdFrames = false
   loseStart = false
   stopRequests = 0
   faults = new Map()
-  vi.mocked(application.getPath).mockImplementation((key: string) =>
+  vi.mocked(application.getPath).mockImplementation((key) =>
     key.endsWith('ghostty')
       ? path.join(root, 'resources/terminal/ghostty')
       : key.endsWith('integration')
@@ -111,6 +126,14 @@ beforeEach(async () => {
               const value = input as TerminalHostContract['methods']['release']['input']
               return host.release(value.host, value.id)
             }
+            case 'advanceAdmission': {
+              if (rejectNextAdmissionBarrier) {
+                rejectNextAdmissionBarrier = false
+                throw new Error('Injected admission transport failure')
+              }
+              const value = input as TerminalHostContract['methods']['advanceAdmission']['input']
+              return host.advanceAdmission(value.host, value.admissionRevision)
+            }
             case 'seal': {
               const value = input as TerminalHostContract['methods']['seal']['input']
               return host.seal(value.host, value.admissionRevision)
@@ -133,6 +156,7 @@ beforeEach(async () => {
               logger,
               input: (async function* () {})(),
               write: async (frame) => {
+                if (withholdFrames) return
                 queue.push(frame)
                 changed.resolve()
               }
@@ -177,19 +201,153 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await service._doStop()
+  await storage._doStop()
+  await rm(home, { force: true, recursive: true })
 })
 
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
-  it('starts the configured default shell rather than forcing Bash', async () => {
-    const environment = vi.spyOn(shellEnv, 'getShellEnv').mockResolvedValue({
+  it('does not consume terminal capacity for workspace-only conversations', async () => {
+    for (let i = 0; i <= 1024; i++) {
+      expect(await service.changeWorkspace('unused-' + i, () => i)).toBe(i)
+    }
+  })
+
+  it('fences an old launch after a workspace change without stopping retained work', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'workspace', contextId: 'agent', bindingId: 'binding' })
+    const running = await service.start({
+      lease,
+      replayKey: 'retained',
+      turnId: 'turn',
+      background: true,
+      launch: launch('sleep 60')
+    })
+    if (running.kind !== 'resource') throw new Error('No retained execution')
+    const host = running.resource.host
+    await service.changeWorkspace('workspace', () => 'new-workspace')
+    expect(service.list(terminalConversationId.parse('workspace'))[0]).toMatchObject({
+      id: running.resource.id,
+      host,
+      retention: { kind: 'session' },
+      process: { kind: 'running' }
+    })
+    await expect(
+      service.start({ lease, replayKey: 'stale', turnId: 'turn', launch: launch('printf STALE') })
+    ).resolves.toEqual({ kind: 'rejected', reason: 'stale_context' })
+    const fresh = await service.attachRuntime({
+      conversationId: 'workspace',
+      contextId: 'fresh',
+      bindingId: 'new-binding'
+    })
+    const next = await service.start({
+      lease: fresh,
+      replayKey: 'fresh',
+      turnId: 'next',
+      launch: launch('printf FRESH')
+    })
+    if (next.kind !== 'resource') throw new Error('No new execution')
+    expect(next.resource.host).toEqual(host)
+    await service.wait({ host, id: next.resource.id }, {})
+    expect(service.readText({ host, id: next.resource.id }).output).toBe('FRESH')
+    expect(
+      service.list(terminalConversationId.parse('workspace')).find((item) => item.id === running.resource.id)?.process
+        .kind
+    ).toBe('running')
+  })
+
+  it('keeps the original workspace admission usable after a failed binding transaction', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'rollback', contextId: 'agent', bindingId: 'binding' })
+    const first = await service.start({ lease, replayKey: 'before', turnId: 'turn', launch: launch('printf BEFORE') })
+    if (first.kind !== 'resource') throw new Error('No execution')
+    await expect(
+      service.changeWorkspace('rollback', () => {
+        throw new Error('database rollback')
+      })
+    ).rejects.toThrow('database rollback')
+    const next = await service.start({ lease, replayKey: 'after', turnId: 'turn', launch: launch('printf AFTER') })
+    if (next.kind !== 'resource') throw new Error('Original admission was lost')
+    await service.wait({ host: next.resource.host, id: next.resource.id }, {})
+    expect(service.readText({ host: next.resource.host, id: next.resource.id }).output).toBe('AFTER')
+  })
+
+  it('resynchronizes admission after a workspace barrier transport failure', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'barrier-failure',
+      contextId: 'agent',
+      bindingId: 'binding'
+    })
+    const retained = await service.start({
+      lease,
+      replayKey: 'retained',
+      turnId: 'turn',
+      background: true,
+      launch: launch('sleep 60')
+    })
+    if (retained.kind !== 'resource') throw new Error('No retained execution')
+    rejectNextAdmissionBarrier = true
+    await expect(service.changeWorkspace('barrier-failure', () => 'B')).rejects.toThrow('transport failure')
+    const next = await service.start({
+      lease,
+      replayKey: 'after-failure',
+      turnId: 'turn',
+      launch: launch('printf ORIGINAL')
+    })
+    if (next.kind !== 'resource') throw new Error('Original admission was not restored')
+    await service.wait({ host: next.resource.host, id: next.resource.id }, {})
+    expect(service.readText({ host: next.resource.host, id: next.resource.id }).output).toBe('ORIGINAL')
+    expect(service.list(lease.conversationId).find((item) => item.id === retained.resource.id)?.process.kind).toBe(
+      'running'
+    )
+  })
+
+  it('waits for admitted filesystem preparation before confirming conversation cleanup', async () => {
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const pending = service.createUserTerminal('preparing', root, 'bash', 'preparing', 0, async () => {
+      entered.resolve()
+      await finish.promise
+    })
+    await entered.promise
+    let closed = false
+    const closing = service.closeConversation(terminalConversationId.parse('preparing')).then(() => {
+      closed = true
+    })
+    await Promise.resolve()
+    expect(closed).toBe(false)
+    finish.resolve()
+    await expect(pending).resolves.toEqual({ kind: 'rejected', reason: 'closing' })
+    await closing
+    expect(service.hasActiveResources('preparing')).toBe(false)
+    expect(created).toEqual([])
+  })
+
+  it('returns the launch receipt without leaving preparation cleanup pending', async () => {
+    const receipt = await service.createUserTerminal('receipt', root, 'bash', 'launch', 0, async () => {})
+    expect(receipt).toMatchObject({ kind: 'resource', resource: { control: { kind: 'user' } } })
+    expect(storage.listUnconfirmedUsage('receipt')).toEqual([])
+    expect(service.list(terminalConversationId.parse('receipt'))).toHaveLength(1)
+  })
+
+  it('preserves the configured user shell and toolchain environment', async () => {
+    const userEnv = {
       PATH: '/usr/bin:/bin',
       HOME: path.join(root, '.context/terminal-test-home'),
-      // Ubuntu's global compinit writes a shared cache into the integration directory.
       skip_global_compinit: '1',
-      SHELL: '/bin/zsh'
-    })
+      SHELL: '/bin/zsh',
+      MISE_DATA_DIR: '/user/toolchain'
+    }
+    const environment = vi.spyOn(shellEnv, 'getRawShellEnv').mockResolvedValue(userEnv)
+    const managedEnvironment = vi
+      .spyOn(shellEnv, 'getShellEnv')
+      .mockResolvedValue({ ...userEnv, MISE_DATA_DIR: '/managed/toolchain' })
     try {
-      const receipt = await service.createUserTerminal('user-default', root, 'default', 'user-default-shell')
+      const receipt = await service.createUserTerminal(
+        'user-default',
+        root,
+        'default',
+        'user-default-shell',
+        0,
+        async () => {}
+      )
       if (receipt.kind !== 'resource') throw new Error('No user terminal')
       expect(receipt.resource.shell).toBe('zsh')
       const ref = { host: receipt.resource.host, id: receipt.resource.id }
@@ -199,13 +357,185 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
         id: ref.id,
         actor: { kind: 'user' },
         controlRevision: receipt.resource.controlRevision,
-        data: 'printf "USER_ZSH:%s\\n" "$ZSH_VERSION"\n'
+        data: 'printf "USER_ZSH:%s USER_TOOLCHAIN:%s\\n" "$ZSH_VERSION" "$MISE_DATA_DIR"\n'
       })
-      await expect.poll(() => Buffer.from(service.read(ref).data).toString()).toMatch(/USER_ZSH:[0-9]+\.[0-9.]+\r\n/)
+      await expect
+        .poll(() => Buffer.from(service.read(ref).data).toString())
+        .toMatch(/USER_ZSH:[0-9]+\.[0-9.]+ USER_TOOLCHAIN:\/user\/toolchain\r\n/)
     } finally {
       environment.mockRestore()
+      managedEnvironment.mockRestore()
     }
   })
+
+  it('reconnects user input without handing an ordinary terminal to a nonexistent Agent or stealing another view', async () => {
+    const receipt = await service.createUserTerminal('user-view', root, 'bash', 'user-view', 0, async () => {})
+    if (receipt.kind !== 'resource') throw new Error('No user terminal')
+    const ref = { host: receipt.resource.host, id: receipt.resource.id }
+    const first = service.openView(ref, 'window')
+    expect(await service.viewFrame(first, 'window', 0, 0, null)).toMatchObject({
+      controlling: true,
+      agentConnected: false
+    })
+    expect(
+      await service.userAction(first, 'window', 1, receipt.resource.controlRevision, {
+        kind: 'return-control'
+      })
+    ).toEqual({ kind: 'rejected', reason: 'stale_context' })
+    const observer = service.openView(ref, 'window')
+    expect((await service.viewFrame(observer, 'window', 0, 0, null)).controlling).toBe(false)
+    await service.closeView(first, 'window')
+    expect((await service.viewFrame(observer, 'window', 0, 0, null)).controlling).toBe(true)
+    await service.closeView(observer, 'window')
+    const reopened = service.openView(ref, 'window')
+    const frame = await service.viewFrame(reopened, 'window', 0, 0, null)
+    expect(frame).toMatchObject({ controlling: true, agentConnected: false })
+    expect(frame.resource.controlRevision).toBe(receipt.resource.controlRevision)
+    const sent = await service.userAction(reopened, 'window', 1, frame.resource.controlRevision, {
+      kind: 'key',
+      geometryEpoch: frame.geometryEpoch,
+      event: {
+        key: 0,
+        mods: 0,
+        consumedMods: 0,
+        composing: false,
+        unshiftedCodepoint: 0,
+        text: "printf 'RECONNECTED_%s\\n' INPUT\r",
+        repeat: false
+      }
+    })
+    expect(sent.kind).toBe('resource')
+    await expect.poll(() => service.readText(ref).output).toContain('RECONNECTED_INPUT\r\n')
+    await service.closeView(reopened, 'window')
+  })
+
+  it.each([false, true])('restores user input after Agent release (previous takeover: %s)', async (takeover) => {
+    const lease = await service.attachRuntime({ conversationId: 'agent-view', contextId: 'native', bindingId: 'one' })
+    const receipt = await service.start({
+      lease,
+      replayKey: 'agent-shell',
+      turnId: 'turn',
+      launch: {
+        kind: 'pty',
+        shell: 'bash',
+        file: '/bin/bash',
+        args: ['--noprofile', '--norc'],
+        cwd: root,
+        env: { PATH: '/usr/bin:/bin' },
+        cols: 80,
+        rows: 24
+      }
+    })
+    if (receipt.kind !== 'resource') throw new Error('No Agent terminal')
+    const ref = { host: receipt.resource.host, id: receipt.resource.id }
+    const view = service.openView(ref, 'window')
+    expect(await service.viewFrame(view, 'window', 0, 0, null)).toMatchObject({
+      controlling: false,
+      agentConnected: true
+    })
+    if (takeover) {
+      const taken = await service.userAction(view, 'window', 1, receipt.resource.controlRevision, {
+        kind: 'take-control'
+      })
+      if (taken.kind !== 'resource') throw new Error('Takeover failed')
+    }
+    await service.releaseRuntime(lease)
+    const frame = await service.viewFrame(view, 'window', 0, 0, null)
+    expect(frame).toMatchObject({
+      controlling: true,
+      agentConnected: false,
+      resource: { control: { kind: 'user' }, process: { kind: 'running' } }
+    })
+    expect(
+      await service.userAction(view, 'window', 2, frame.resource.controlRevision, {
+        kind: 'return-control'
+      })
+    ).toEqual({ kind: 'rejected', reason: 'stale_context' })
+    await service.closeView(view, 'window')
+  })
+  it('returns a reclaimed PTY only to its last explicitly associated binding', async () => {
+    const input = { conversationId: 'reclaim', contextId: 'agent' }
+    const lease = await service.attachRuntime({ ...input, bindingId: 'one' })
+    const receipt = await service.start({
+      lease,
+      replayKey: 'shell',
+      turnId: 'one',
+      launch: {
+        kind: 'pty',
+        shell: 'bash',
+        file: '/bin/bash',
+        args: [],
+        cwd: root,
+        env: { PATH: '/usr/bin:/bin', HOME: home },
+        cols: 80,
+        rows: 24
+      }
+    })
+    if (receipt.kind !== 'resource') throw new Error('No PTY')
+    const ref = { id: receipt.resource.id, host: receipt.resource.host }
+    const replacement = await service.attachRuntime({ ...input, bindingId: 'two' })
+    const current = () => service.list(lease.conversationId)[0]
+    await expect.poll(() => current().shellFacts?.kind).toBe('prompt')
+    const facts = current().shellFacts
+    if (facts?.kind !== 'prompt') throw new Error('No prompt')
+    const editor = current().editor
+    if (editor?.kind !== 'empty') throw new Error('Expected an empty prompt')
+    const claimed = await service.mutate(ref, {
+      id: ref.id,
+      actor: { kind: 'agent', context: replacement.context },
+      kind: 'shell-command',
+      commandId: 'reclaimed',
+      data: 'true',
+      promptRevision: facts.revision,
+      draftRevision: editor.revision,
+      controlRevision: current().controlRevision
+    })
+    expect(claimed).toMatchObject({
+      kind: 'resource',
+      resource: { control: { kind: 'agent', context: replacement.context } }
+    })
+    const view = service.openView(ref, 'window')
+    const take = await service.userAction(view, 'window', 1, current().controlRevision, { kind: 'take-control' })
+    expect(take.kind).toBe('resource')
+    expect(await service.viewFrame(view, 'window', 0, 0, null)).toMatchObject({
+      agentConnected: true,
+      controlling: true
+    })
+    expect(
+      await service.userAction(view, 'window', 2, current().controlRevision, { kind: 'return-control' })
+    ).toMatchObject({ kind: 'resource', resource: { control: { kind: 'unassigned' } } })
+    await service.attachRuntime({ ...input, bindingId: 'three' })
+    expect(await service.viewFrame(view, 'window', 0, 0, null)).toMatchObject({ agentConnected: false })
+    expect(
+      await service.userAction(view, 'window', 3, current().controlRevision, { kind: 'return-control' })
+    ).toMatchObject({ kind: 'rejected', reason: 'stale_context' })
+    await service.closeView(view, 'window')
+  })
+
+  it('finds retained output by task and by tab after 33 executions', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'history', contextId: 'agent', bindingId: 'binding' })
+    for (let i = 0; i < 33; i++) {
+      const receipt = await service.start({
+        lease,
+        replayKey: String(i),
+        turnId: 'turn',
+        background: true,
+        toolCallId: 'same',
+        toolTaskId: String(i),
+        launch: launch('echo ok')
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      await service.wait({ host: receipt.resource.host, id: receipt.resource.id }, {})
+    }
+    const first = service.list(lease.conversationId)[0]
+    const page = service.listForView(lease.conversationId)
+    expect(page.truncated).toBe(true)
+    expect(page.resources.some((item) => item.id === first.id)).toBe(false)
+    expect(service.listForView(lease.conversationId, first.id).resources[0].id).toBe(first.id)
+    expect(
+      service.listForView(lease.conversationId, undefined, { toolCallId: 'same', toolTaskId: '0' }).resources
+    ).toMatchObject([{ id: first.id }])
+  }, 30000)
 
   it('reclaims empty records without reviving a lease after a restart', async () => {
     const input = { conversationId: 'reuse', contextId: 'runtime', bindingId: 'connection' }
@@ -253,6 +583,10 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     const lease = await service.attachRuntime({ conversationId: 'lost', contextId: 'runtime', bindingId: 'connection' })
     const receipt = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') })
     expect(receipt).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
+    const [lost] = service.list(lease.conversationId)
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toMatchObject([
+      { owner: { kind: 'terminal', resourceId: lost.id, generation: lost.host.generation } }
+    ])
     expect(service.list(lease.conversationId)).toMatchObject([{ cleanup: 'unconfirmed' }])
   })
 
@@ -302,6 +636,41 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     await expect.poll(() => stopRequests).toBe(1)
     expect(await service.start(first)).toEqual(a)
     expect(created.length).toBe(1)
+  })
+
+  it('reports unavailable semantic reads after Host retirement without recreating execution or bypassing view ownership', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'retired-read',
+      contextId: 'runtime',
+      bindingId: 'one'
+    })
+    const receipt = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('printf RETIRED') })
+    if (receipt.kind !== 'resource') throw new Error('No terminal receipt')
+    await expect.poll(() => service.list(lease.conversationId)[0]?.cleanup).toBe('confirmed')
+    await expect.poll(() => stopRequests).toBe(1)
+    const view = service.openView({ host: receipt.resource.host, id: receipt.resource.id }, 'window')
+    expect(
+      await service.listBlocks(view, 'window', { cursor: null, expectedIndexRevision: null, limit: 32 })
+    ).toMatchObject({
+      kind: 'blocks',
+      blocks: [],
+      cursor: null
+    })
+    expect(
+      await service.readBlock(view, 'window', { blockId: 'old', part: 'output', consistency: { kind: 'latest' } })
+    ).toEqual({ kind: 'unavailable' })
+    expect(
+      await service.setSearch(view, 'window', { queryRevision: 1, scope: { kind: 'terminal' }, needle: 'RETIRED' })
+    ).toMatchObject({ status: 'unavailable', count: 0, matches: [] })
+    expect(
+      await service.navigateSearch(view, 'window', { queryRevision: 1, resultRevision: 0, direction: 'next' })
+    ).toBeNull()
+    await service.closeSearch(view, 'window', 1)
+    await expect(
+      service.readBlock(view, 'other-window', { blockId: 'old', part: 'output', consistency: { kind: 'latest' } })
+    ).rejects.toThrow()
+    expect(created.length).toBe(1)
+    await service.closeView(view, 'window')
   })
 
   it('waits for confirmed old Host exit before admitting its replacement', async () => {
@@ -458,7 +827,9 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(state.retention).toEqual({ kind: 'session' })
     expect(state.process.kind).toBe('running')
     expect(state.control).toEqual({ kind: 'unassigned' })
+    withholdFrames = true
     expect((await service.closeConversation(lease.conversationId))[0].cleanup).toBe('confirmed')
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toEqual([])
     expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
   })
 

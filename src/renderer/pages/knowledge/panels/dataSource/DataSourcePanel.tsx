@@ -354,7 +354,7 @@ const DataSourcePanelContent = ({
     <KnowledgePanelShell
       headerClassName="shrink-0 px-3"
       header={
-        <div className="flex h-11 items-center border-border border-b">
+        <div className="flex h-11 items-center border-border border-b-[0.5px]">
           <DataSourcePanelHeader
             total={total}
             loadedCount={items.length}

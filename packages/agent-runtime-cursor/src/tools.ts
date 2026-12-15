@@ -5,10 +5,96 @@ import {
   type GenericToolCall,
   nonEmptyString,
   type ToolCallStatus,
+  type ToolDiffHunk,
   type ToolTodoItem
 } from '@cherrystudio/agent-runtime/tools'
 
 export type { CursorToolCall, CursorToolType }
+
+const CURSOR_DIFF_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/
+const CURSOR_DIFF_HEADER_RE = new RegExp(CURSOR_DIFF_HUNK_LINE_RE.source, 'm')
+
+function buildCursorDiffHunk(current: {
+  oldLines: string[]
+  newLines: string[]
+  oldStartLine?: number
+  newStartLine?: number
+}): ToolDiffHunk {
+  return {
+    oldString: current.oldLines.join('\n'),
+    newString: current.newLines.join('\n'),
+    ...(current.oldStartLine !== undefined && { oldStartLine: current.oldStartLine }),
+    ...(current.newStartLine !== undefined && { newStartLine: current.newStartLine })
+  }
+}
+
+function parseCursorDiffString(diffString: string): ToolDiffHunk[] | null {
+  if (!CURSOR_DIFF_HEADER_RE.test(diffString)) return null
+  const lines = diffString.split(/\r?\n/)
+  const hunks: ToolDiffHunk[] = []
+  let current: {
+    oldLines: string[]
+    newLines: string[]
+    oldRemaining: number
+    newRemaining: number
+    oldStartLine?: number
+    newStartLine?: number
+  } | null = null
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const headerMatch = CURSOR_DIFF_HUNK_LINE_RE.exec(line)
+    if (headerMatch) {
+      if (current) hunks.push(buildCursorDiffHunk(current))
+      const oldStart = Number.parseInt(headerMatch[1], 10)
+      const oldCount = headerMatch[2] !== undefined ? Number.parseInt(headerMatch[2], 10) : 1
+      const newStart = Number.parseInt(headerMatch[3], 10)
+      const newCount = headerMatch[4] !== undefined ? Number.parseInt(headerMatch[4], 10) : 1
+      current = {
+        oldLines: [],
+        newLines: [],
+        oldRemaining: oldCount,
+        newRemaining: newCount,
+        ...(oldStart >= 1 && { oldStartLine: oldStart }),
+        ...(newStart >= 1 && { newStartLine: newStart })
+      }
+      continue
+    }
+    if (!current) continue
+    if (i === lines.length - 1 && line === '') continue
+    if (line === '\\ No newline at end of file') continue
+    // End the active hunk at a new file header without dropping deleted `-- ` or added `++ ` lines inside a hunk.
+    if (
+      line.startsWith('diff --git ') ||
+      line.startsWith('Index: ') ||
+      (current.oldRemaining === 0 &&
+        current.newRemaining === 0 &&
+        line.startsWith('--- ') &&
+        lines[i + 1]?.startsWith('+++ ') &&
+        CURSOR_DIFF_HUNK_LINE_RE.test(lines[i + 2] ?? ''))
+    ) {
+      hunks.push(buildCursorDiffHunk(current))
+      current = null
+      continue
+    }
+    if (line.startsWith('-')) {
+      current.oldLines.push(line.slice(1))
+      if (current.oldRemaining > 0) current.oldRemaining--
+    } else if (line.startsWith('+')) {
+      current.newLines.push(line.slice(1))
+      if (current.newRemaining > 0) current.newRemaining--
+    } else {
+      const text = line.startsWith(' ') ? line.slice(1) : line
+      current.oldLines.push(text)
+      current.newLines.push(text)
+      if (current.oldRemaining > 0) current.oldRemaining--
+      if (current.newRemaining > 0) current.newRemaining--
+    }
+  }
+
+  if (current) hunks.push(buildCursorDiffHunk(current))
+  return hunks.length > 0 ? hunks : null
+}
 
 function extractCursorToolResult(result: CursorToolCall['result']): { status?: ToolCallStatus; output?: unknown } {
   if (!result) return {}
@@ -75,6 +161,36 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
     case 'edit': {
       const filePath = nonEmptyString(toolCall.args.path)
       const diffString = toolCall.result?.status === 'success' ? toolCall.result.value.diffString : undefined
+      const parsedHunks = diffString !== undefined ? parseCursorDiffString(diffString) : null
+      if (parsedHunks && parsedHunks.length > 1) {
+        return {
+          kind: 'multi_edit',
+          rawName,
+          ...(status && { status }),
+          ...(filePath && { filePath }),
+          edits: parsedHunks.map((hunk) => ({
+            oldString: hunk.oldString ?? '',
+            newString: hunk.newString,
+            ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
+            ...(hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine })
+          })),
+          ...(output !== undefined && { output })
+        }
+      }
+      if (parsedHunks && parsedHunks.length === 1) {
+        const only = parsedHunks[0]
+        return {
+          kind: 'edit',
+          rawName,
+          ...(status && { status }),
+          ...(filePath && { filePath }),
+          oldString: only.oldString ?? '',
+          newString: only.newString,
+          ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+          ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+          ...(output !== undefined && { output })
+        }
+      }
       return {
         kind: 'edit',
         rawName,

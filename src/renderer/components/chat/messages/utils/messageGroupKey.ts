@@ -70,7 +70,15 @@ export function groupMessageListItems(messages: MessageListItem[]): Record<strin
 }
 
 export function getLatestAssistantGroupKey(messages: MessageListItem[]): string | undefined {
-  const latestAssistantMessage = [...messages].reverse().find((message) => message.role === 'assistant')
+  // Agent actions belong to the final visible segment. A pending segment still needs its live mount.
+  const latestAssistantMessage = messages.findLast(
+    (message) =>
+      message.role === 'assistant' &&
+      !message.isContextBoundary &&
+      message.presentation !== 'marker' &&
+      message.presentation !== 'interrupted' &&
+      (message.isRunBoundary !== false || message.status === 'pending')
+  )
 
   return latestAssistantMessage ? getMessageGroupKey(latestAssistantMessage) : undefined
 }

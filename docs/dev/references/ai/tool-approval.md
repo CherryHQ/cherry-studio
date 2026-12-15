@@ -7,7 +7,7 @@ sources:
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
-  - src/renderer/pages/settings/McpSettings/McpSettings.tsx
+  - src/renderer/pages/extensions/mcp/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/sandboxSettings.ts
   - src/main/ai/toolApproval/sandboxPolicy.ts
@@ -328,7 +328,7 @@ even when the channel uses Full Access.
 
 MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
 Users toggle them in MCP Settings
-(`src/renderer/pages/settings/McpSettings/McpSettings.tsx`), which persists the server's
+(`src/renderer/pages/extensions/mcp/McpSettings.tsx`), which persists the server's
 `disabledAutoApproveTools` list, while chat message leaves read that setting through
 `useMessageLeafCapabilities`
 (`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
@@ -496,5 +496,5 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 - IpcApi route: `src/main/ipc/handlers/ai.ts` (`ai.tool.respond_approval`)
 - Main decision owner: `src/main/ai/AiService.ts` (`respondToolApproval`)
 - Renderer bridge: `src/renderer/pages/home/hooks/useToolApprovalBridge.ts`
-- Persistent decisions: `src/renderer/pages/settings/McpSettings/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
+- Persistent decisions: `src/renderer/pages/extensions/mcp/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
 - Status broadcast: [Stream Manager](./stream-manager.md)

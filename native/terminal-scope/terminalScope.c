@@ -206,6 +206,17 @@ int main(int argc, char **argv) {
     if (exited && session_members(getpid(), root) == 0) {
       event("empty", 0, 0);
       waitpid(root, NULL, 0);
+      // A stop request can race the final events. Closing with unread data resets TCP and can discard "empty".
+      if (shutdown(control, SHUT_WR) == 0) {
+        struct timespec start;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        struct pollfd peer = { .fd = control, .events = POLLIN };
+        char pending[64];
+        long remaining;
+        while ((remaining = 1000 - elapsed_ms(&start)) > 0 && poll(&peer, 1, (int)remaining) > 0) {
+          if (recv(control, pending, sizeof(pending), MSG_DONTWAIT) <= 0) break;
+        }
+      }
       close(control);
       return 0;
     }

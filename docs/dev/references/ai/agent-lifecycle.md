@@ -163,6 +163,35 @@ with residual archive markers follow the same restore rules. The initial DB-only
 pass runs during service readiness, before JobManager's deferred startup recovery.
 Retention disabled does not disable reconciliation or make archived rows orphans.
 
+## Default workspace changes
+
+`AgentLifecycleService.setSessionWorkspace()` handles the `ai.agent.session.workspace.set` IPC
+command for empty conversations. Active Agent work must finish or stop first. Retained terminal resources
+alone do not prevent a change. A Host admission barrier precedes the database commit;
+new commands use the new binding, while existing shells retain their cwd, environment,
+program and input control. Pending preparations recheck their captured workspace revision.
+Idle runtime connections reconcile or rebuild on the next fresh turn.
+
+`AgentWorkspaceStorageService` holds independent in-memory registrations for each
+preparation, terminal and runtime working directory, including plugin environments.
+The owner releases its ID after confirmed cleanup or cancellation before use. A Claude
+warm query keeps protection until CLI exit or handoff to a protected connection.
+Failed cleanup stays retryable by its owner. A shell's last reported working directory
+supplements its launch path.
+
+Automatic reclaim reserves each candidate and its artifacts against overlapping
+admissions. Other workspaces remain usable. Each eligible sweep also checks a snapshot
+of visible same-user process working directories on macOS and Linux, including after restart.
+Linux skips individual processes that exit or deny access. Their directories remain
+protected by any active registrations. If the scan cannot read its own working directory
+or encounters an unexpected I/O error, deletion is deferred. Windows relies on managed terminal Job Object cleanup
+and live registrations. No usage journal or process replay is required. Releasing a
+registration does not schedule deletion or bypass existing claims and freshness rules.
+
+Explicit archive, restore and purge reserve storage while `AgentLifecycleService` drains
+the relevant owners, then hand the reservation to the storage operation without an
+admission gap. Storage conversion and orphan reclaim do not close conversations.
+
 ## Purge and artifact ownership
 
 Explicit purge and retention cleanup use the same lifecycle owner. Candidates are

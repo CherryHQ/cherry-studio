@@ -11,6 +11,9 @@ vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
   get isMac() {
     return platform.value === 'darwin'
   },
+  get isWin() {
+    return platform.value === 'win32'
+  },
   get isLinux() {
     return platform.value === 'linux'
   }
