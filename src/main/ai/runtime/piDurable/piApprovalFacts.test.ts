@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -262,6 +263,88 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     event.input.command = 'rm other-data'
     toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
     await expect(pending).resolves.toMatchObject({ block: true })
+  })
+
+  it('uses the verified terminal cwd for SQLite protection and refuses user-controlled input', async () => {
+    const terminal = {
+      id: 'terminal',
+      kind: 'pty',
+      controlRevision: 4,
+      control: { kind: 'unassigned' },
+      shellFacts: { kind: 'prompt', cwd: join(userData, 'Data') }
+    }
+    MockApplicationUtils.setService('TerminalService', { list: () => [terminal] })
+    const { handler, emitted } = buildGate({ getPermissionMode: () => 'bypassPermissions' })
+    await expect(
+      handler(
+        toolEvent('terminal_send', {
+          terminal_id: 'terminal',
+          control_revision: 4,
+          kind: 'command',
+          data: 'sqlite3 cherrystudio.sqlite "DELETE FROM agent"'
+        }),
+        extCtx
+      )
+    ).resolves.toMatchObject({ block: true })
+    terminal.control.kind = 'user'
+    await expect(
+      handler(
+        toolEvent('terminal_send', { terminal_id: 'terminal', control_revision: 4, kind: 'input', data: 'yes\n' }),
+        extCtx
+      )
+    ).resolves.toMatchObject({ block: true })
+    expect(emitted).toEqual([])
+  })
+
+  it('rejects unbound stdin and requests separate approval for matching block input', async () => {
+    MockApplicationUtils.setService('TerminalService', {
+      list: () => [
+        {
+          id: 'terminal',
+          kind: 'pty',
+          controlRevision: 4,
+          control: { kind: 'unassigned' },
+          shellFacts: { kind: 'program', commandId: 'repl', programRevision: 1 }
+        }
+      ]
+    })
+    const { handler, emitted } = buildGate()
+    const event = toolEvent('terminal_send', {
+      terminal_id: 'terminal',
+      control_revision: 4,
+      kind: 'input',
+      data: 'git status\n'
+    })
+    await expect(handler(event, extCtx)).resolves.toMatchObject({ block: true })
+    expect(emitted).toHaveLength(0)
+    const input = { ...event.input, command_id: 'repl', program_revision: 1 }
+    const pending = handler(toolEvent('terminal_send', input), extCtx)
+    await flush()
+    expect(emitted[0]?.request).toMatchObject({ toolName: 'terminal_send', input })
+    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+    await pending
+  })
+
+  it('checks persistent PowerShell submissions with the PowerShell policy', async () => {
+    MockApplicationUtils.setService('TerminalService', {
+      list: () => [
+        { id: 'terminal', kind: 'pty', shell: 'powershell', controlRevision: 4, control: { kind: 'unassigned' } }
+      ]
+    })
+    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'acceptEdits' })
+    void handler(
+      toolEvent('terminal_send', {
+        terminal_id: 'terminal',
+        control_revision: 4,
+        kind: 'command',
+        data: 'g`h issue create'
+      }),
+      extCtx
+    )
+    await flush()
+    expect(emitted[0]?.request.providerMetadata).toMatchObject({
+      cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
+    })
   })
 
   it('asks before PowerShell deletion in auto mode', async () => {
