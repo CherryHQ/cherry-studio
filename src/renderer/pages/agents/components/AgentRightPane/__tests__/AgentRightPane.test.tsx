@@ -36,7 +36,13 @@ import type { EventPayload } from '@shared/ipc/types'
 import type { AbsoluteFilePath, PhysicalFileMetadata } from '@shared/types/file'
 import { TreeDirRoot } from '@shared/utils/file'
 
+import type * as ResourceTabsModule from '../AgentResourceTabs'
 import type * as AgentRightPaneProjection from '../agentRightPaneProjection'
+
+vi.mock('../AgentResourceTabs', async (importActual) => ({
+  ...(await importActual<typeof ResourceTabsModule>()),
+  AgentResourceTabs: () => null
+}))
 
 const {
   desktopState,
@@ -248,7 +254,14 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
 
 vi.mock('@renderer/ipc', async (importActual) => ({
   ...(await importActual<typeof RendererIpc>()),
-  ipcApi: { ...(await importActual<typeof RendererIpc>()).ipcApi, request: ipcRequestMock }
+  ipcApi: {
+    ...(await importActual<typeof RendererIpc>()).ipcApi,
+    request: (route: string, ...args: unknown[]) => {
+      if (route === 'terminal.list') return Promise.resolve({ resources: [], truncated: false })
+      if (route === 'terminal.cleanup.status') return Promise.resolve({ count: 0 })
+      return ipcRequestMock(route, ...args)
+    }
+  }
 }))
 
 vi.mock('@renderer/services/toast', () => ({
@@ -279,7 +292,7 @@ vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
     editMode?: 'preview' | 'edit'
     fileTabs?: Array<{ workspacePath: string; filePath: string }>
     onActivateFileTab?: (tab: { workspacePath: string; filePath: string }) => void
-    onCloseFileTab?: (tab: { workspacePath: string; filePath: string }) => void
+    onCloseFileTab?: (tab: { workspacePath: string; filePath: string }) => Promise<boolean>
     onRetainFileTab?: (tab: { workspacePath: string; filePath: string } | null) => void
     onEditModeChange?: (mode: 'preview' | 'edit') => void
     onPreviewClose?: () => void
@@ -324,6 +337,14 @@ vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
                 </button>
               </span>
             ))}
+            <button
+              type="button"
+              aria-label="close sequentially"
+              onClick={async () => {
+                for (const tab of fileTabs ?? []) await onCloseFileTab?.(tab)
+              }}>
+              batch
+            </button>
             <button type="button" aria-label="close all" onClick={() => onRetainFileTab?.(null)}>
               a
             </button>
@@ -2383,6 +2404,32 @@ describe('AgentRightPane', () => {
     expect(tabNames()).toEqual(['README.md', 'DESIGN.md', 'src/deep.ts'])
   })
 
+  it('does not restore inactive files when a close batch reaches the active file before React commits', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'close sequentially' }))
+    })
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', '')
+  })
+
   it('closes the other tabs or all tabs from the tab menu', async () => {
     resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
       workspacePath: '/workspace',
@@ -2976,7 +3023,7 @@ describe('AgentRightPane', () => {
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
-  it('renders local Workflow progress separately without offering a root FlowTab fallback', () => {
+  it('renders local Workflow progress separately without offering a root FlowTab fallback', async () => {
     const parts = [
       {
         type: 'data-agent-task-event',
@@ -3018,7 +3065,7 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.workflows/ }))
     expect(screen.getByText('review-pr')).toBeInTheDocument()
     expect(screen.getByText('Reviewing renderer files')).toBeInTheDocument()
-    expect(screen.getByText('Checking citation rendering')).toBeInTheDocument()
+    expect(await screen.findByText('Checking citation rendering', {}, { timeout: 2500 })).toBeInTheDocument()
   })
 
   it('opens declared artifacts from task details', () => {

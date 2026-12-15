@@ -132,7 +132,7 @@ vi.mock('@data/services/AgentSessionService', async (importOriginal) => {
   const actual = await importOriginal<typeof SessionModule>()
   return {
     agentSessionService: Object.assign(Object.create(actual.agentSessionService), {
-      getById: mocks.getSessionById,
+      getById: (id: string) => ({ workspace: { path: '/workspace' }, ...mocks.getSessionById(id) }),
       ensureTraceId: mocks.ensureTraceId
     })
   }
@@ -665,6 +665,12 @@ describe('AgentSessionRuntimeService', () => {
     // the deleted-model path override it with `{ model: null }`.
     mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
     mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'AgentWorkspaceStorageService')
+        return {
+          acquireUsage: async () => crypto.randomUUID(),
+          releaseUsage: async () => {},
+          markUsageUnconfirmed() {}
+        }
       if (name === 'AiStreamManager') {
         return {
           startRuntimeTurn: mocks.startRuntimeTurn,
@@ -5005,6 +5011,74 @@ describe('AgentSessionRuntimeService', () => {
     expect(() => service.beginTurn(baseTurnInput)).toThrow('busy')
   })
 
+  it('releases local workspace protection when a disconnected directory prevents launch', async () => {
+    const { assertAgentSessionWorkspaceDirectory } = await import('../../runtime/agentSessionWorkspace')
+    const missing = path.join(tmpdir(), randomUUID())
+    const releaseUsage = vi.fn(async () => {})
+    const get = mocks.applicationGet.getMockImplementation()!
+    mocks.applicationGet.mockImplementation((name) =>
+      name === 'AgentWorkspaceStorageService'
+        ? {
+            isRelocationBlocked: () => false,
+            acquireUsage: async () => 'local-attempt',
+            releaseUsage,
+            markUsageUnconfirmed: vi.fn()
+          }
+        : get(name)
+    )
+    runtimeDriverRegistry.register({
+      type: 'local',
+      validateSession: vi.fn(),
+      connect: async () => {
+        await assertAgentSessionWorkspaceDirectory('session-1', missing)
+        throw new Error('unexpected launch')
+      }
+    })
+    const service = new AgentSessionRuntimeService()
+    const handle = service.beginTurn({ ...baseTurnInput, agentType: 'local' })
+    const reader = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: handle.turnId,
+      signal: new AbortController().signal
+    }).getReader()
+    await reader.read()
+    await expect(reader.read()).rejects.toThrow()
+    expect(releaseUsage).toHaveBeenCalledWith('local-attempt')
+  })
+
+  it('finishes an adopted entry after workspace cleanup retries its failed archive close', async () => {
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const connection = {
+      ...createAsyncQueue<AgentRuntimeEvent>(),
+      send: vi.fn(),
+      ownsRecoveryUsage: (id: string) => id === 'adopted'
+    }
+    getEntry(service).connection = connection
+    connection.close.mockRejectedValueOnce(new Error('release failed'))
+    await expect(service.closeSessionForArchive('session-1')).rejects.toThrow('close_failed')
+    expect(await service.retryWorkspaceCleanup('adopted')).toBe(true)
+    await vi.waitFor(() => expect(() => service.assertSessionEditable('session-1')).not.toThrow())
+    expect(service.beginTurn({ ...baseTurnInput, assistantMessageId: 'next' }).turnId).toBeTruthy()
+    await service.closeSession('session-1')
+  })
+
+  it('routes a recovered root cleanup retry to the last connection of its backend', async () => {
+    const service = new AgentSessionRuntimeService()
+    const connection = {
+      ...createAsyncQueue<AgentRuntimeEvent>(),
+      send: vi.fn(),
+      reconcile: vi.fn(),
+      ownsRecoveryUsage: (id: string) => id === 'other-root'
+    }
+    connection.close.mockRejectedValueOnce(new Error('shutdown interrupted'))
+    await service['closeRuntimeConnection'](connection, 'session-1')
+    expect(await service.retryWorkspaceCleanup('unrelated')).toBe(false)
+    expect(await service.retryWorkspaceCleanup('other-root')).toBe(true)
+    expect(connection.close).toHaveBeenCalledTimes(2)
+    expect(await service.retryWorkspaceCleanup('other-root')).toBe(false)
+  })
+
   // Catches a reconnect whose driver retried the failed close while the session stayed close_failed.
   it('clears a failed idle close once the next connect retries it', async () => {
     const first = { ...createAsyncQueue<any>(), send: vi.fn() }
@@ -6067,6 +6141,36 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('on-demand session command catalog', () => {
+    it('closes a late catalog connection after the conversation disappears during archive', async () => {
+      const connection = {
+        ...createAsyncQueue<AgentRuntimeEvent>(),
+        send: vi.fn(),
+        reconcile: vi.fn(),
+        getSupportedCommands: vi.fn()
+      }
+      const pending = createDeferred<typeof connection>()
+      const connect = vi.fn(() => pending.promise)
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect,
+        validateSession: vi.fn()
+      })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      const service = new AgentSessionRuntimeService()
+      const refreshing = service.refreshSessionCommands('session-1')
+      await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+      mocks.getSessionById.mockImplementation(() => {
+        throw new Error('archived')
+      })
+      const closing = service.closeSessionForArchive('session-1')
+      pending.resolve(connection)
+      await Promise.allSettled([refreshing, closing])
+      expect(connection.close).toHaveBeenCalledOnce()
+      expect(connection.getSupportedCommands).not.toHaveBeenCalled()
+    })
+
     it('opens the connection without a turn and caches the slash-command catalog', async () => {
       const commands = [{ name: 'clear', description: 'Clear conversation' }]
       const events = createAsyncQueue<any>()
@@ -6531,6 +6635,7 @@ describe('AgentSessionRuntimeService', () => {
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
         retryClose: expect.any(Function),
+        onStartupReleased: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),
@@ -6649,6 +6754,7 @@ describe('AgentSessionRuntimeService', () => {
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
         retryClose: expect.any(Function),
+        onStartupReleased: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),

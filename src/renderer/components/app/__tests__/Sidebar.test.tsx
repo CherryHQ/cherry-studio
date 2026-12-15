@@ -50,7 +50,9 @@ vi.mock('@data/hooks/useCache', () => ({
 }))
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => ['User', vi.fn()] }))
 vi.mock('@renderer/hooks/useAvatar', () => ({ default: () => null }))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({
+  openSettingsTab: mocks.openSettingsTab
+}))
 vi.mock('@renderer/hooks/useMiniAppPopup', () => ({ useMiniAppPopup: () => ({ openSmartMiniApp: vi.fn() }) }))
 vi.mock('@renderer/hooks/useOpenReleaseNotes', () => ({ useOpenReleaseNotes: () => vi.fn() }))
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
@@ -108,6 +110,7 @@ vi.mock('../../Sidebar', async () => {
       width?: number
       entries: Array<{
         key: string
+        dataUi?: string
         label: string
         disabled?: boolean
         onOpen: () => void
@@ -143,6 +146,7 @@ vi.mock('../../Sidebar', async () => {
               <li key={entry.key} aria-label={entry.label}>
                 <button
                   type="button"
+                  data-ui={entry.dataUi}
                   aria-disabled={entry.disabled || undefined}
                   onClick={() => !entry.disabled && entry.onOpen()}>
                   {entry.label}
@@ -188,6 +192,7 @@ describe('app Sidebar', () => {
     mocks.sidebarWidth = 170
     mocks.subscribePromptSeen = true
     mocks.registryResolve.mockReturnValue({ activate: mocks.activate })
+    mocks.activate.mockResolvedValue(undefined)
     mocks.reorder.mockResolvedValue(undefined)
   })
 
@@ -514,5 +519,44 @@ describe('app Sidebar', () => {
 
     expect(renderedShortcutLabels()).toEqual(['Two', 'One'])
     await waitFor(() => expect(renderedShortcutLabels()).toEqual(['One', 'Two']))
+  })
+
+  it('exposes data-ui="sidebar.extensions" on the core.app:marketplace list entry and not in the footer', () => {
+    const agents = shortcut('core.app', 'agents')
+    const marketplace = shortcut('core.app', 'marketplace')
+    mocks.shortcuts = [agents, marketplace]
+    mocks.resolutions = [
+      {
+        status: 'resolved',
+        shortcut: agents,
+        resource: { label: 'title.work', renderIcon: () => null, supportsNewTab: true }
+      },
+      {
+        status: 'resolved',
+        shortcut: marketplace,
+        resource: { label: 'extensions.title', renderIcon: () => null, supportsNewTab: true }
+      }
+    ]
+
+    render(<Sidebar />)
+
+    expect(
+      within(screen.getByTestId('sidebar-footer-user')).queryByRole('button', { name: 'extensions.title' })
+    ).not.toBeInTheDocument()
+
+    const list = screen.getByRole('list', { name: 'shortcuts' })
+    const agentsButton = within(list).getByRole('button', { name: 'title.work' })
+    const extensionsButton = within(list).getByRole('button', { name: 'extensions.title' })
+
+    expect(agentsButton).not.toHaveAttribute('data-ui')
+    expect(extensionsButton).toHaveAttribute('data-ui', 'sidebar.extensions')
+
+    fireEvent.click(extensionsButton)
+    expect(mocks.activate).toHaveBeenCalledWith(
+      expect.anything(),
+      marketplace.target,
+      mocks.resolutions[1].resource,
+      false
+    )
   })
 })

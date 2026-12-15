@@ -272,6 +272,7 @@ export class TerminalHost {
     if (command.kind === 'control') {
       if (resource.writes) return rejected('busy')
       if (command.target.kind === 'agent' && !this.current(command.target.context)) return rejected('stale_context')
+      if (command.target.kind === 'agent') resource.state.claimedContext = { ...command.target.context }
       resource.state.control = snapshotTerminalControl(command.target)
       resource.state.controlRevision++
       this.changed(resource)
@@ -287,6 +288,7 @@ export class TerminalHost {
     if (unassigned && resource.writes) return rejected('busy')
     const claim = () => {
       if (unassigned && command.actor.kind === 'agent') {
+        resource.state.claimedContext = { ...command.actor.context }
         resource.state.control = { kind: 'agent', context: { ...command.actor.context } }
         resource.state.controlRevision++
       }
@@ -719,6 +721,7 @@ export class TerminalHost {
     const encoded = encodeTerminalRows(rows)
     return {
       controlling: false,
+      agentConnected: false,
       scrollOffset: view.offset,
       viewId: input.viewId,
       resource: snapshotTerminalResource(resource.state),
@@ -838,6 +841,11 @@ export class TerminalHost {
     this.resources.release(id, resource)
     this.version++
     return true
+  }
+
+  advanceAdmission(host: TerminalHostIdentity, admissionRevision: number): void {
+    if (!this.matches(host) || this.resources.sealed) throw new Error('Terminal admission is unavailable')
+    this.admissionRevision = Math.max(this.admissionRevision, admissionRevision)
   }
 
   async seal(host: TerminalHostIdentity, admissionRevision: number): Promise<TerminalResourceState[]> {

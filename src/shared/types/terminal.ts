@@ -35,6 +35,7 @@ export interface TerminalResourceState {
   kind: 'pipe' | 'pty'
   shell: 'bash' | 'powershell' | 'zsh' | 'other'
   context: TerminalContext
+  claimedContext?: TerminalContext
   process: TerminalProcessState
   cleanup: TerminalCleanup
   retention: TerminalRetention
@@ -48,6 +49,11 @@ export interface TerminalResourceState {
   shellFacts?: TerminalShellFacts
   command?: TerminalShellCommand
   stopReason?: TerminalStopReason
+}
+
+export interface TerminalResourceView extends TerminalResourceState {
+  toolCallId?: string
+  toolTaskId?: string
 }
 
 export interface TerminalCaptureRead {
@@ -64,6 +70,7 @@ export type TerminalRejection =
   | 'stale_control'
   | 'closing'
   | 'capacity_exceeded'
+  | 'admission_unavailable'
   | 'identity_conflict'
   | 'outcome_unknown'
   | 'unsupported'
@@ -198,6 +205,7 @@ export interface GhosttyKeyInput {
 
 export interface TerminalViewFrame {
   controlling: boolean
+  agentConnected: boolean
   scrollOffset: number
   viewId: string
   resource: TerminalResourceState
