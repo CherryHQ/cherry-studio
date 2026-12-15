@@ -19,9 +19,10 @@ import {
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
 
-const { navigateMock, listeners } = vi.hoisted(() => ({
+const { navigateMock, listeners, refetchSkillsMock } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
-  listeners: new Map<string, Set<(payload: unknown) => void>>()
+  listeners: new Map<string, Set<(payload: unknown) => void>>(),
+  refetchSkillsMock: vi.fn()
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -41,7 +42,7 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
-  useQuery: () => ({ data: [], refetch: vi.fn() }),
+  useQuery: () => ({ data: [], refetch: refetchSkillsMock }),
   useDataChange: vi.fn(),
   useInvalidateCache: () => vi.fn()
 }))
@@ -108,6 +109,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     listeners.clear()
+    refetchSkillsMock.mockReset()
     cacheService.setPersist('plugin.ui_persist_cache', {})
     await i18n.changeLanguage('en-US')
   })
@@ -147,9 +149,11 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     try {
       const { unmount } = render(
-        <CherryPluginUiHostProvider>
-          <div>host</div>
-        </CherryPluginUiHostProvider>
+        <ExtensionsProvider>
+          <CherryPluginUiHostProvider>
+            <div>host</div>
+          </CherryPluginUiHostProvider>
+        </ExtensionsProvider>
       )
 
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(true)
@@ -165,6 +169,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         } satisfies PluginDescriptorSummary)
       })
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(false)
+      expect(refetchSkillsMock).toHaveBeenCalledTimes(1)
 
       act(() => {
         emitIpcEvent('plugin.state_changed', {

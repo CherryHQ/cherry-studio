@@ -115,6 +115,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   }, [refreshPluginsCatalog])
 
   useIpcOn('plugin.state_changed', (summary) => {
+    void refetchSkills()
     if (summary.installState === 'uninstalled') {
       knownPluginIdsRef.current.delete(summary.id)
       setPluginsCatalog((prev) => prev.filter((item) => item.id !== summary.id))
