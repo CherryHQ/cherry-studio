@@ -54,6 +54,11 @@ const test = base.extend<{ stickyProfile: string }>({
 
 // #22368 covers adjacent sticky headers in the shared search results.
 // The provider rail also needs to show the selected group's pinned header and models.
+
+// #22368 asked that an outgoing sticky header never covers the incoming one. Since #27155 the
+// selector groups models behind a provider rail, so switching providers is a rail change instead
+// of one long scroll: each open group's header must stay pinned while its models scroll, and the
+// rail must swap which group's models and header are rendered.
 test('ModelSelector keeps each provider group header pinned while its models scroll', async ({
   mainWindow: page
 }, info) => {

@@ -13,6 +13,52 @@ interface InspectorTarget {
 
 const MAIN_WINDOW_PATH = '/windows/main/index.html'
 
+const OWNED_APPLICATION_EXPRESSION = `(() => {
+  const modules = Object.values(process.mainModule.require('node:module')._cache)
+  const isApplication = candidate =>
+    typeof candidate?.getPath === 'function' && typeof candidate?.get === 'function'
+  const namedApplication = modules.map(module => module.exports?.application).find(isApplication)
+  if (namedApplication) return namedApplication
+
+  // Production builds rename internal exports, and some launchers leave
+  // process.mainModule pointing outside the app's own module directory, so a
+  // directory match cannot be required. Collect every candidate instead.
+  const matches = []
+  for (const module of modules) {
+    let values
+    try {
+      values = Object.values(module.exports ?? {})
+    } catch {
+      continue
+    }
+    const application = values.find(isApplication)
+    if (application) matches.push({ module, application })
+  }
+  if (matches.length > 0) {
+    const sameDirectory = matches.find(match => match.module.path === process.mainModule.path)
+    if (sameDirectory) return sameDirectory.application
+    const applicationChunk = matches.find(match => String(match.module.filename).includes('Application'))
+    if (applicationChunk) return applicationChunk.application
+    return matches[0].application
+  }
+
+  const applicationModule = modules.find(module => String(module.filename).includes('Application'))
+  throw new Error(
+    'Owned Cherry Studio application singleton is unavailable; ' +
+      JSON.stringify({
+        modules: modules.length,
+        mainModulePath: process.mainModule && process.mainModule.path,
+        applicationModule: applicationModule
+          ? {
+              path: applicationModule.path,
+              filename: String(applicationModule.filename).split('/').pop(),
+              exportKeys: Object.keys(applicationModule.exports ?? {})
+            }
+          : null
+      })
+  )
+})()`
+
 export const CHERRYIN_CALLBACK = 'http://127.0.0.1:29873/oauth/callback'
 
 async function ownedMainInspectorUrl(record: AppRecord): Promise<string> {
@@ -209,8 +255,7 @@ export async function requestOwnedAppQuit(record: AppRecord): Promise<void> {
     await ownedMainInspectorUrl(record),
     `(() => {
       const { app } = process.mainModule.require('electron')
-      const application = Object.values(process.mainModule.require('node:module')._cache)
-        .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+      const application = ${OWNED_APPLICATION_EXPRESSION}
       const activity = application.get('RuntimeActivityService')
       const deadline = Date.now() + 30000
       const quitWhenIdle = () => {
@@ -228,8 +273,7 @@ export async function hasOwnedAppActiveTasks(record: AppRecord): Promise<boolean
   return evaluateCdpExpression(
     await ownedMainInspectorUrl(record),
     `(() => {
-      const application = Object.values(process.mainModule.require('node:module')._cache)
-        .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+      const application = ${OWNED_APPLICATION_EXPRESSION}
       return application.get('RuntimeActivityService').hasActiveTasks()
     })()`
   )
@@ -240,8 +284,7 @@ export async function assertOwnedAppIsolation(record: AppRecord, homeDirectory: 
   const directories = await evaluateCdpExpression<Record<string, string | undefined>>(
     await ownedMainInspectorUrl(record),
     `(() => {
-      const application = Object.values(process.mainModule.require('node:module')._cache)
-        .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+      const application = ${OWNED_APPLICATION_EXPRESSION}
       return {
         home: application.getPath('sys.home'), temp: application.getPath('sys.temp'),
         appData: application.getPath('sys.appdata'),
