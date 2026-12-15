@@ -1,4 +1,5 @@
 import { fromMarkdown } from 'mdast-util-from-markdown'
+import type { Extension, State } from 'micromark-util-types'
 import { visit } from 'unist-util-visit'
 
 import type { ExportableMessage } from '@renderer/types/messageExport'
@@ -46,6 +47,33 @@ interface MarkdownSegment {
   isCode: boolean
 }
 
+// Keep explicit fences at any indentation while limiting HTML block
+// openers to three columns relative to their Markdown container.
+const fenceParseExtension: Extension = {
+  disable: { null: ['codeIndented'] },
+  flow: {
+    60: {
+      tokenize(effects, ok, nok) {
+        const tail = this.events.at(-1)
+        const indent = tail?.[1].type === 'linePrefix' ? tail[2].sliceSerialize(tail[1], true).length : 0
+        if (this.interrupt || indent < 4) return nok
+
+        const consumeLine: State = (code) => {
+          if (code === null || code < -2) {
+            effects.exit('lineSuffix')
+            return ok(code)
+          }
+          effects.consume(code)
+          return consumeLine
+        }
+
+        effects.enter('lineSuffix')
+        return consumeLine
+      }
+    }
+  }
+}
+
 /**
  * Splits Markdown into fenced-code and prose segments using CommonMark block parsing
  * so fences inside lists (including unclosed or same-line marker fences) end with their container.
@@ -55,10 +83,8 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
     return [{ text: content, isCode: false }]
   }
 
-  // Keep explicit fences at any indentation while preserving existing
-  // citation handling for ordinary indented code.
   const tree = fromMarkdown(content, {
-    extensions: [{ disable: { null: ['codeIndented'] } }]
+    extensions: [fenceParseExtension]
   })
   const segments: MarkdownSegment[] = []
   let cursor = 0

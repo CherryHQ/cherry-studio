@@ -765,6 +765,60 @@ Final paragraph [^8].`
     expect.soft(processCitations(input, 'remove')).toBe(`Intro\n\n${code}\n\n    Code\n\nTop .`)
   })
 
+  test('keeps a top-level fence after an indented HTML line', () => {
+    const fence = '~~~js\nconst value = items[2]\n~~~'
+    const input = `Intro\n\n    <div>example</div>\n${fence}\nTop [3].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`Intro\n\n    <div>example</div>\n${fence}\nTop [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`Intro\n\n    <div>example</div>\n${fence}\nTop .`)
+  })
+
+  test.each([
+    {
+      name: 'a div immediately after a paragraph',
+      prefix: 'Intro [1]\n    <div>example</div>',
+      normalized: 'Intro [^1]\n    <div>example</div>',
+      removed: 'Intro\n    <div>example</div>',
+      marker: '~~~'
+    },
+    {
+      name: 'a tab-indented div',
+      prefix: 'Intro\n\n\t<div>example</div>',
+      normalized: 'Intro\n\n<div>example</div>',
+      removed: 'Intro\n\n<div>example</div>',
+      marker: '~~~'
+    },
+    {
+      name: 'an indented pre tag',
+      prefix: 'Intro\n\n    <pre>example',
+      normalized: 'Intro\n\n    <pre>example',
+      removed: 'Intro\n\n    <pre>example',
+      marker: '```'
+    }
+  ])('protects a top-level fence after $name', ({ prefix, normalized, removed, marker }) => {
+    const fence = `${marker}js\nconst value = items[2]\n${marker}`
+    const input = `${prefix}\n${fence}\nTop [3].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`${normalized}\n${fence}\nTop [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`${removed}\n${fence}\nTop .`)
+  })
+
+  test('keeps a three-space HTML block from opening a literal fence', () => {
+    const input = 'Intro\n\n   <pre>\n~~~\n</pre>\n\nTop [3].'
+
+    expect.soft(processCitations(input, 'normalize')).toBe('Intro\n\n<pre>\n~~~\n</pre>\n\nTop [^3].')
+    expect.soft(processCitations(input, 'remove')).toBe('Intro\n\n<pre>\n~~~\n</pre>\n\nTop .')
+  })
+
+  test('preserves a fence after inline HTML with an indented child in a paragraph', () => {
+    const html = '<button>\n    <span>Hello</span>\n</button>'
+    const fence = '~~~js\nitems[2]\n~~~'
+    const input = `Example [1]:\n${html}\n${fence}\nTop [3].\n`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`Example [^1]:\n${html}\n${fence}\nTop [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`Example :\n${html}\n${fence}\nTop .`)
+  })
+
   test('should handle complex nested HTML-like citation formats', () => {
     const input = `Text with [<sup data-citation='{"source": "test", "page": 1}'>1</sup>](http://example.com) citation.`
     const expectedRemove = 'Text with citation.'
