@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -159,8 +159,8 @@ describe('MessageMcpTool', () => {
       }
       expect(mockHighlightCode).not.toHaveBeenCalled()
       const heading = screen.getByText('message.tools.sections.response')
-      expect(heading.nextElementSibling).toBeVisible()
-      expect(heading.nextElementSibling?.textContent).toBe(text)
+      const section = heading.parentElement!
+      expect(within(section).getByText((_, node) => node?.textContent === text)).toBeVisible()
       expect(screen.queryByText('Original error')).not.toBeInTheDocument()
       expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
       fireEvent.click(screen.getByRole('button', { name: 'common.copy' }))

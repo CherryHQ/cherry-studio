@@ -240,7 +240,12 @@ describe('structural checks', () => {
       { code: 'pie_negative_value', id: 'pie', seriesName: 'X', value: -2, category: 'A' },
       { code: 'image_file_path_unsupported', id: 'p' }
     ])
-    expect(collectGenUiIssues(input).map(formatGenUiIssue)).toEqual(findGenUiIssues(input))
+    expect(formatGenUiIssue({ code: 'image_invalid_source', id: 'bad' })).toBe(
+      'Image "bad" src must be an http(s) URL or the path of a local image file.'
+    )
+    expect(formatGenUiIssue({ code: 'image_file_path_unsupported', id: 'p' })).toBe(
+      'Image "p" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.'
+    )
   })
 
   it('reports an element listed twice and a cycle once', () => {

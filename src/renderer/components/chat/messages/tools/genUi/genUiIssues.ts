@@ -2,16 +2,25 @@ import type { TFunction } from 'i18next'
 
 import { collectGenUiIssues, GEN_UI_TOOL_NAME, genUiInputSchema, type GenUiIssue } from '@cherrystudio/gen-ui-protocol'
 import { GEN_UI_ISSUES_HEADER } from '@shared/ai/genUi'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { getToolCallErrorText, type ToolCallView } from '../model/toolCallView'
 import { isGenUiToolResponse } from './genUiToolParts'
+
+// Pi Durable strips `intent` before execution but preserves it in the stored transcript.
+function stripToolIntent(input: unknown): unknown {
+  if (!isPlainRecord(input) || !('intent' in input)) return input
+  const rest = { ...input }
+  delete rest.intent
+  return rest
+}
 
 export function resolveGenUiStructuralIssues(view: ToolCallView): GenUiIssue[] | null {
   if (!isGenUiToolResponse(view) || view.execution.phase !== 'error') return null
   // Deferred Agent errors keep only the start of the feedback.
   const errorText = getToolCallErrorText(view)
   if (!errorText || !errorText.trimStart().startsWith(`${GEN_UI_ISSUES_HEADER}\n`)) return null
-  const parsed = genUiInputSchema.safeParse(view.input)
+  const parsed = genUiInputSchema.safeParse(stripToolIntent(view.input))
   if (!parsed.success) return null
   const localImages = view.identity.mcp !== undefined || view.identity.wireName !== GEN_UI_TOOL_NAME
   const issues = collectGenUiIssues(parsed.data, { localImages })

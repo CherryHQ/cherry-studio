@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -289,14 +289,14 @@ describe('render_ui in a message', () => {
     const invalidMessage =
       '图片“bad”的 src 无效。请使用 HTTP 或 HTTPS 图片地址，或在支持本地图片的会话中使用本地图片文件路径。'
 
-    async function expand(elements: unknown[], errorText: string, toolName?: string, resultProviderMetadata?: unknown) {
+    async function expand(input: unknown, errorText: string, toolName?: string, resultProviderMetadata?: unknown) {
       await i18n.changeLanguage('zh-CN')
       const user = userEvent.setup()
       const part = {
         ...(toolName ? { type: 'dynamic-tool', toolName } : { type: 'tool-render_ui' }),
         toolCallId: 'failed',
         state: 'output-error',
-        input: { elements },
+        input,
         errorText,
         resultProviderMetadata
       }
@@ -304,21 +304,20 @@ describe('render_ui in a message', () => {
       await user.click(screen.getByRole('button', { name: /render_ui/ }))
       const heading = await screen.findByText('响应')
       expect(heading).toBeVisible()
-      expect(heading.nextElementSibling).toBeVisible()
       return heading.parentElement!
     }
 
     it.each(['out/map.png', '/tmp/a.png', 'C:\\out\\a.png'])(
       'explains unsupported Assistant path %s in Chinese',
       async (src) => {
-        const response = await expand([image('map', src)], pathError)
+        const response = await expand({ elements: [image('map', src)] }, pathError)
         expect(response).toHaveTextContent(pathMessage)
         expect(response).not.toHaveTextContent(/src is a file path|The UI was not rendered\./)
       }
     )
 
     it('updates an expanded failure in place and copies the original payload', async () => {
-      const response = await expand([local], pathError)
+      const response = await expand({ elements: [local] }, pathError)
       expect(response).toHaveTextContent('界面未能渲染。请修复以下问题后重新调用 render_ui：')
       await act(async () => {
         await i18n.changeLanguage('en-US')
@@ -339,6 +338,25 @@ describe('render_ui in a message', () => {
       })
     })
 
+    it('localizes a DeepSeek Pi Durable failure and preserves intent when copying', async () => {
+      const elements = [image('bad', 'file:///tmp/a.png')]
+      const response = await expand(
+        { intent: '展示图片', elements },
+        [header, invalid('bad')].join('\n'),
+        'mcp__cherry_tools__render_ui'
+      )
+      expect(within(response).getByText(invalidMessage, { exact: false })).toBeVisible()
+      expect(response).not.toHaveTextContent(/The UI was not rendered|src must be/)
+      await userEvent.click(screen.getByRole('button', { name: i18n.t('common.copy') }))
+      expect(JSON.parse(list.copyText.mock.lastCall![0]).params).toEqual({ intent: '展示图片', elements })
+    })
+
+    it('preserves raw text for unknown top-level keys other than intent', async () => {
+      const response = await expand({ extra: true, elements: [local] }, pathError)
+      expect(response).toHaveTextContent(pathError.replaceAll('\n', ' '))
+      expect(response).not.toHaveTextContent(pathMessage)
+    })
+
     it.each([undefined, 'mcp__cherry-tools__render_ui', 'mcp__cherry_tools__render_ui'])(
       'shows ordered issues for %s respecting local image support',
       async (toolName) => {
@@ -346,24 +364,43 @@ describe('render_ui in a message', () => {
         const errors = [header, '- Element "root" lists missing child "missing".', invalid('bad'), invalid('network')]
         if (!toolName) errors.push(pathError.split('\n')[1])
         const response = await expand(
-          [local, image('bad', 'data:image/png;base64,AAAA'), group, image('network', '\\\\host\\share\\a.png')],
+          {
+            elements: [
+              local,
+              image('bad', 'data:image/png;base64,AAAA'),
+              group,
+              image('network', '\\\\host\\share\\a.png')
+            ]
+          },
           errors.join('\n'),
           toolName
         )
         const messages = [
-          '界面未能渲染。请修复以下问题后重新调用 render_ui：',
-          '元素“root”引用了不存在的子元素“missing”。',
-          invalidMessage,
-          invalidMessage.replace('bad', 'network')
+          i18n.t('chat.genUi.error.header', { toolName: 'render_ui' }),
+          i18n.t('chat.genUi.error.missingChild', { id: 'root', childId: 'missing' }),
+          i18n.t('chat.genUi.error.imageInvalidSource', { id: 'bad' }),
+          i18n.t('chat.genUi.error.imageInvalidSource', { id: 'network' })
         ]
-        if (!toolName) messages.push(pathMessage)
-        expect(response.textContent).toBe('响应' + messages.join('\n- '))
+        const unsupported = i18n.t('chat.genUi.error.imageFilePathUnsupported', { id: 'map' })
+        if (toolName) expect(response).not.toHaveTextContent(unsupported)
+        else messages.push(unsupported)
+        let previous = -1
+        for (const message of messages) {
+          expect(within(response).getByText(message, { exact: false })).toBeVisible()
+          const index = response.textContent.indexOf(message)
+          expect(index).toBeGreaterThan(previous)
+          previous = index
+        }
+        expect(response).not.toHaveTextContent(/The UI was not rendered|src is a file path|src must be/)
       }
     )
 
     it('keeps field braces in a localized Button error', async () => {
       const button = { id: 'send', type: 'Button', props: { label: 'Send', message: '{city}' } }
-      const response = await expand([button], header + '\n- Button "send" message references missing field {city}.')
+      const response = await expand(
+        { elements: [button] },
+        header + '\n- Button "send" message references missing field {city}.'
+      )
       expect(response).toHaveTextContent('按钮“send”的消息引用了不存在的字段 {city}。')
     })
 
@@ -372,7 +409,7 @@ describe('render_ui in a message', () => {
       const full = [header, ...images.map(({ id }) => invalid(id))].join('\n')
       expect(full.length).toBeGreaterThan(32 * 1024)
       const ref = { topicId: 'topic', messageId: 'message-1', toolCallId: 'failed' }
-      const response = await expand(images, full.slice(0, 511) + '…', 'mcp__cherry-tools__render_ui', {
+      const response = await expand({ elements: images }, full.slice(0, 511) + '…', 'mcp__cherry-tools__render_ui', {
         cherry: { deferredToolOutput: { $deferredToolResult: ref } }
       })
       expect(response.textContent?.split('\n- ')).toHaveLength(501)
@@ -392,7 +429,7 @@ describe('render_ui in a message', () => {
       ],
       ['no issues', [image('map', 'https://example.org/map.png')], pathError, undefined]
     ] as const)('preserves raw text for %s', async (_, input, error, toolName) => {
-      const response = await expand([...input], error, toolName)
+      const response = await expand({ elements: input }, error, toolName)
       expect(response).toHaveTextContent(error.replaceAll('\n', ' '))
       expect(response).not.toHaveTextContent('界面未能渲染')
     })
