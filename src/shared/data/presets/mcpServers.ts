@@ -24,13 +24,14 @@ const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerP
       if (preset.env) Object.freeze(preset.env)
       if (preset.headers) Object.freeze(preset.headers)
       if (preset.args) Object.freeze(preset.args)
+      if (preset.disabledAutoApproveTools) Object.freeze(preset.disabledAutoApproveTools)
       return Object.freeze(preset)
     })
   )
 
 const filesystemManualApprovalTools = ['write', 'edit', 'delete'] as const
 
-// Generation consumes Kling credits. Keep read-only tools such as query_tasks available for polling.
+// Require confirmation before spending Kling credits or deleting assets. Keep read-only tools such as query_tasks available for polling.
 const klingManualApprovalTools = [
   'text_to_image',
   'image_to_image',
@@ -39,7 +40,10 @@ const klingManualApprovalTools = [
   'omni_ref_video',
   'motion_control',
   'text_to_audio',
-  'audio_edit'
+  'audio_edit',
+  'draft_to_final_video',
+  'element_delete',
+  'voice_delete'
 ] as const
 
 export const PRESET_MCP_SERVERS = freezePresets([
