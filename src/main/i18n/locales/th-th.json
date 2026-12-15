@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "ไบนารี OpenClaw ที่ Cherry Studio ใช้เข้ากันไม่ได้กับคอนฟิกที่สร้างขึ้น โปรดอัปเกรด OpenClaw{{details}}",
   "openclaw.errors.external_config_invalid": "OpenClaw ปฏิเสธคอนฟิกภายนอกส่วนที่ไม่ได้อยู่ในส่วนผู้ให้บริการที่ Cherry Studio จัดการ โปรดแก้ไขคอนฟิกนั้นหรืออัปเกรด OpenClaw{{details}}",
   "openclaw.errors.more_issues": "และอีก {{count}} ปัญหา",
+  "openclaw.errors.port_change_requires_stop": "หยุดเกตเวย์ OpenClaw ที่ทำงานบนพอร์ต {{currentPort}} ก่อนเปลี่ยนไปใช้พอร์ต {{targetPort}}",
   "openclaw.errors.preflight_failed": "Cherry Studio ไม่สามารถตรวจสอบความถูกต้องของคอนฟิก OpenClaw ได้",
   "openclaw.errors.preflight_timeout": "OpenClaw ไม่ส่ง schema ของการตั้งค่ากลับภายใน {{seconds}} วินาที Cherry Studio จึงหยุดรอ OpenClaw อาจเริ่มช้าบนดิสก์ช้าหรือโหลดหนัก ลองอีกครั้ง",
   "openclaw.errors.schema_check_failed": "OpenClaw (เวอร์ชันที่ตรวจพบ: {{version}}) ไม่ได้ส่งคืนสคีมาการกำหนดค่า ทำให้ Cherry Studio ไม่สามารถเตรียมการกำหนดค่าที่เข้ากันได้ {{details}}",

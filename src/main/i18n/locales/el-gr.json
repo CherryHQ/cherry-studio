@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "Το εκτελέσιμο αρχείο OpenClaw που χρησιμοποιεί το Cherry Studio δεν είναι συμβατό με τη διαμόρφωση που δημιουργήθηκε. Αναβαθμίστε το OpenClaw.{{details}}",
   "openclaw.errors.external_config_invalid": "Το OpenClaw απέρριψε διαμόρφωση εκτός της ενότητας παρόχων που διαχειρίζεται το Cherry Studio. Διορθώστε αυτή τη διαμόρφωση ή αναβαθμίστε το OpenClaw.{{details}}",
   "openclaw.errors.more_issues": "και {{count}} ακόμη ζητήματα",
+  "openclaw.errors.port_change_requires_stop": "Σταματήστε την πύλη OpenClaw στη θύρα {{currentPort}} πριν μεταβείτε στη θύρα {{targetPort}}.",
   "openclaw.errors.preflight_failed": "Το Cherry Studio δεν μπόρεσε να επικυρώσει τη διαμόρφωση του OpenClaw.",
   "openclaw.errors.preflight_timeout": "Το OpenClaw δεν επέστρεψε το σχήμα διαμόρφωσης μέσα σε {{seconds}} δευτερόλεπτα. Το Cherry Studio σταμάτησε να περιμένει. Σε αργό δίσκο ή με υψηλό φόρτο, η εκκίνηση του OpenClaw μπορεί να καθυστερήσει. Δοκιμάστε ξανά.",
   "openclaw.errors.schema_check_failed": "Το OpenClaw (εντοπισμένη έκδοση: {{version}}) δεν επέστρεψε το σχήμα ρυθμίσεών του, οπότε το Cherry Studio δεν μπόρεσε να προετοιμάσει συμβατή ρύθμιση. {{details}}",

@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "Cherry Studio が使用している OpenClaw バイナリは、生成された設定と互換性がありません。OpenClaw をアップグレードしてください。{{details}}",
   "openclaw.errors.external_config_invalid": "OpenClaw は、Cherry Studio の管理対象プロバイダーセクション外の設定を拒否しました。その設定を修正するか、OpenClaw をアップグレードしてください。{{details}}",
   "openclaw.errors.more_issues": "ほか {{count}} 件の問題",
+  "openclaw.errors.port_change_requires_stop": "ポート {{targetPort}} に切り替える前に、ポート {{currentPort}} で実行中の OpenClaw ゲートウェイを停止してください。",
   "openclaw.errors.preflight_failed": "Cherry Studio は OpenClaw の設定を検証できませんでした。",
   "openclaw.errors.preflight_timeout": "OpenClaw が {{seconds}} 秒以内に設定スキーマを返さなかったため、Cherry Studio は待機を終了しました。ディスクが遅い場合や負荷が高い場合、OpenClaw の起動に時間がかかることがあります。もう一度お試しください。",
   "openclaw.errors.schema_check_failed": "OpenClaw（検出されたバージョン：{{version}}）が設定スキーマを返さなかったため、Cherry Studio は互換性のある設定を準備できませんでした。{{details}}",

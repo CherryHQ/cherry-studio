@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "Cherry Studio tarafından kullanılan OpenClaw ikili dosyası, oluşturulan yapılandırmayla uyumlu değil. OpenClaw'u yükseltin.{{details}}",
   "openclaw.errors.external_config_invalid": "OpenClaw, Cherry Studio'nun yönettiği sağlayıcı bölümü dışındaki yapılandırmayı reddetti. Bu yapılandırmayı düzeltin veya OpenClaw'u yükseltin.{{details}}",
   "openclaw.errors.more_issues": "ve {{count}} sorun daha",
+  "openclaw.errors.port_change_requires_stop": "{{targetPort}} numaralı bağlantı noktasına geçmeden önce {{currentPort}} numaralı bağlantı noktasındaki OpenClaw ağ geçidini durdurun.",
   "openclaw.errors.preflight_failed": "Cherry Studio, OpenClaw yapılandırmasını doğrulayamadı.",
   "openclaw.errors.preflight_timeout": "OpenClaw yapılandırma şemasını {{seconds}} saniye içinde döndürmedi. Cherry Studio beklemeyi durdurdu. Yavaş bir diskte veya yüksek yük altında OpenClaw daha geç başlayabilir. Tekrar deneyin.",
   "openclaw.errors.schema_check_failed": "OpenClaw (algılanan sürüm: {{version}}) yapılandırma şemasını döndürmediğinden Cherry Studio uyumlu bir yapılandırma hazırlayamadı. {{details}}",

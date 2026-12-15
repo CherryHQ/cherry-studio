@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "Исполняемый файл OpenClaw, используемый Cherry Studio, несовместим со сгенерированной конфигурацией. Обновите OpenClaw.{{details}}",
   "openclaw.errors.external_config_invalid": "OpenClaw отклонил конфигурацию за пределами раздела провайдеров, управляемого Cherry Studio. Исправьте эту конфигурацию или обновите OpenClaw.{{details}}",
   "openclaw.errors.more_issues": "и ещё проблем: {{count}}",
+  "openclaw.errors.port_change_requires_stop": "Перед переключением на порт {{targetPort}} остановите шлюз OpenClaw на порту {{currentPort}}.",
   "openclaw.errors.preflight_failed": "Cherry Studio не смогла проверить конфигурацию OpenClaw.",
   "openclaw.errors.preflight_timeout": "OpenClaw не вернул схему конфигурации за {{seconds}} секунд. Cherry Studio прекратила ожидание. На медленном диске или при высокой нагрузке запуск OpenClaw может занять больше времени. Повторите попытку.",
   "openclaw.errors.schema_check_failed": "OpenClaw (обнаруженная версия: {{version}}) не вернул схему конфигурации, поэтому Cherry Studio не удалось подготовить совместимую конфигурацию. {{details}}",

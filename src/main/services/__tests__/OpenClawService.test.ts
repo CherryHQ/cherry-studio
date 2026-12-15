@@ -1822,6 +1822,9 @@ describe('OpenClawService gateway status state machine', () => {
       terminateProcessTreeMock.mockImplementation(async (owned) => {
         if (owned !== child) throw new Error('An unrelated process handle was selected')
         listeners.delete(owned.pid)
+        owned.signalCode = 'SIGKILL'
+        owned.emit('exit', null, 'SIGKILL')
+        owned.emit('close', null, 'SIGKILL')
       })
 
       const started = service.startGateway()
@@ -1838,7 +1841,7 @@ describe('OpenClawService gateway status state machine', () => {
 
       await expect(stopped).resolves.toMatchObject({ success: true })
       expect([...listeners]).toEqual(
-        state === 'active'
+        state !== 'exited'
           ? [[12342, 18790]]
           : [
               [12342, 18790],
@@ -2075,6 +2078,16 @@ describe('OpenClawService gateway status state machine', () => {
   })
 
   describe('gateway port preference sync', () => {
+    it('defers preference changes through preflight and adopts them after a failed start', async () => {
+      findBinarySpy.mockRejectedValueOnce(new Error('unavailable'))
+      const start = service.startGateway(19123)
+      preferenceGetMock.mockImplementation((key) => (key === 'feature.openclaw.gateway_port' ? 19234 : 'en-US'))
+      ;(service as any).onGatewayPortPreferenceChanged()
+      expect(service.gatewayUrl).toBe('ws://127.0.0.1:19123/ws')
+      await expect(start).resolves.toMatchObject({ success: false })
+      expect(service.gatewayUrl).toBe('ws://127.0.0.1:19234/ws')
+    })
+
     it('adopts the persisted custom gateway port at readiness', () => {
       preferenceGetMock.mockImplementation((key: string) =>
         key === 'feature.openclaw.gateway_port' ? 18888 : undefined
@@ -2821,6 +2834,152 @@ describe('OpenClawService gateway status state machine', () => {
       // What OpenClaw's own config.patch does to the file it was started with.
       const editThroughOpenClaw = (index: number, edit: Record<string, unknown>) =>
         fs.writeFileSync(spawned[index].configPath, JSON.stringify({ ...privateConfigOf(index), ...edit }, null, 2))
+
+      describe('port changes with a managed gateway', () => {
+        const model = 'openai::gpt-4o'
+        const a = 19123
+        const b = 19234
+
+        function prefer(port: number, language = 'en-US') {
+          preferenceGetMock.mockImplementation((key) => (key === 'feature.openclaw.gateway_port' ? port : language))
+          ;(service as any).onGatewayPortPreferenceChanged()
+        }
+
+        async function start(port = a) {
+          prefer(port)
+          await expect(service.syncConfig(model, port, true)).resolves.toEqual({ success: true })
+          await expect(service.startGateway(port)).resolves.toEqual({ success: true })
+          return spawned.at(-1)!.child
+        }
+
+        it('keeps WebUI on the original gateway until Stop and reuses it after restoring the preference', async () => {
+          const child = await start()
+          const edited = readJson(formalPath())
+          edited.gateway.port = b
+          fs.writeFileSync(formalPath(), JSON.stringify(edited))
+          prefer(b)
+          checkHealthSpy.mockResolvedValue({ status: 'healthy', gatewayPort: a })
+          const spawn = vi.spyOn(processManager, 'spawn')
+          const result = await service.startGateway(b)
+          expect(result).toEqual({ success: false, message: expect.stringMatching(/stop.*19123.*19234/i) })
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'running')
+          await expect(service.getStatus()).resolves.toEqual({ status: 'running', port: a })
+          expect(child.exitCode).toBeNull()
+          expect(spawn).not.toHaveBeenCalled()
+          prefer(a)
+          await expect(service.startGateway(a)).resolves.toEqual({ success: true })
+          expect(spawned).toHaveLength(1)
+          await expect(service.stopGateway()).resolves.toEqual({ success: true })
+          expect(child.exitCode).toBe(0)
+        })
+
+        it('rejects conflicting sync without overwriting independent edits', async () => {
+          await start()
+          prefer(b, 'zh-CN')
+          const edit = JSON.stringify({ ...readJson(formalPath()), hooks: { enabled: true } })
+          fs.writeFileSync(formalPath(), edit)
+          await expect(service.syncConfig(model, b, true)).resolves.toEqual({
+            success: false,
+            message: expect.stringMatching(/停止.*19123.*19234/)
+          })
+          expect(fs.readFileSync(formalPath(), 'utf8')).toBe(edit)
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+        })
+
+        it.each([
+          [1, 65535],
+          [65535, 1]
+        ])('rejects switching from %i to %i and stops the original child', async (current, target) => {
+          const child = await start(current)
+          prefer(target)
+          const result = await service.startGateway(target)
+          const stopped = await service.stopGateway()
+          expect(result).toEqual({ success: false, message: expect.stringMatching(/stop/i) })
+          expect(stopped).toEqual({ success: true })
+          expect(child.exitCode).toBe(0)
+          expect(processManager.get('openclaw-gateway')).toBeUndefined()
+        })
+
+        it.each([false, true])(
+          'stops only A even with an external listener on B (requirePortFree: %s)',
+          async (requirePortFree) => {
+            const child = await start()
+            prefer(b)
+            checkPortOpenSpy
+              .mockClear()
+              .mockImplementation(async (port: number) => port === b || child.exitCode === null)
+            if (requirePortFree) {
+              await expect(service.startGateway(b)).resolves.toMatchObject({
+                success: false,
+                message: expect.stringMatching(/stop/i)
+              })
+            }
+            await expect(service.stopGateway({ requirePortFree })).resolves.toEqual({ success: true })
+            expect(child.exitCode).toBe(0)
+            expect(checkPortOpenSpy).toHaveBeenCalledWith(a)
+            expect(checkPortOpenSpy).not.toHaveBeenCalledWith(b)
+            expect(cacheSetSharedMock).toHaveBeenCalledWith('feature.openclaw.gateway_owned', false)
+            expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'stopped')
+            expect(readJson(formalPath()).gateway.port).toBe(a)
+            expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${b}/ws`)
+          }
+        )
+
+        it('defers the latest preference after a failed health probe until the child exits', async () => {
+          const child = await start()
+          prefer(b)
+          checkHealthSpy.mockResolvedValue({ status: 'unhealthy', gatewayPort: a })
+          await expect(service.getStatus()).resolves.toEqual({ status: 'stopped', port: a })
+          prefer(20001)
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+          child.exitCode = 0
+          child.emit('exit', 0, null)
+          expect(service.gatewayUrl).toBe('ws://127.0.0.1:20001/ws')
+        })
+
+        it.each(['timeout', 'throw', 'occupied'])(
+          'reports stop failure on %s and allows retry for a live child',
+          async (failure) => {
+            const child = await start()
+            prefer(b)
+            vi.useFakeTimers()
+            if (failure === 'timeout') terminateProcessTreeMock.mockResolvedValueOnce(undefined)
+            if (failure === 'throw') terminateProcessTreeMock.mockRejectedValueOnce(new Error('termination failed'))
+            if (failure === 'occupied') checkPortOpenSpy.mockImplementation(async (port: number) => port === a)
+            const stopped = service.stopGateway()
+            await vi.runAllTimersAsync()
+            await expect(stopped).resolves.toMatchObject({ success: false })
+            expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'error')
+            if (failure !== 'occupied') {
+              expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+              expect(processManager.get('openclaw-gateway')).toBeDefined()
+              await expect(service.stopGateway()).resolves.toEqual({ success: true })
+              expect(child.exitCode).toBe(0)
+            }
+          }
+        )
+
+        it('waits for delayed exit after TCP closure before immediately starting on B', async () => {
+          prefer(a)
+          await expect(service.startGateway(a)).resolves.toEqual({ success: true })
+          const child = spawned[0].child
+          prefer(b)
+          vi.useFakeTimers()
+          terminateProcessTreeMock.mockResolvedValueOnce(undefined)
+          const done = vi.fn()
+          const stopped = service.stopGateway().then(done)
+          await vi.advanceTimersByTimeAsync(500)
+          expect(done).not.toHaveBeenCalled()
+          child.exitCode = 0
+          child.emit('exit', 0, null)
+          await stopped
+          expect(done).toHaveBeenCalledWith({ success: true })
+          expect(processManager.get('openclaw-gateway')).toBeUndefined()
+          vi.useRealTimers()
+          await start(b)
+          expect(privateConfigOf(1).gateway.port).toBe(b)
+        })
+      })
 
       it('keeps the gateway provider and credential out of the user config', async () => {
         fs.writeFileSync(

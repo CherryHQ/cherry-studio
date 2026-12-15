@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "The OpenClaw binary used by Cherry Studio is incompatible with the generated configuration. Upgrade OpenClaw.{{details}}",
   "openclaw.errors.external_config_invalid": "OpenClaw rejected configuration outside Cherry Studio's managed provider section. Fix that configuration or upgrade OpenClaw.{{details}}",
   "openclaw.errors.more_issues": "and {{count}} more issue(s)",
+  "openclaw.errors.port_change_requires_stop": "Stop the OpenClaw gateway on port {{currentPort}} before switching to port {{targetPort}}.",
   "openclaw.errors.preflight_failed": "Cherry Studio could not validate the OpenClaw configuration.",
   "openclaw.errors.preflight_timeout": "OpenClaw did not return its configuration schema within {{seconds}} seconds. Cherry Studio stopped waiting. OpenClaw may start slowly on a slow disk or under high load. Try again.",
   "openclaw.errors.schema_check_failed": "OpenClaw (detected version: {{version}}) did not return its configuration schema, so Cherry Studio could not prepare a compatible configuration. {{details}}",

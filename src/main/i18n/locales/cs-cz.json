@@ -349,6 +349,7 @@
   "openclaw.errors.binary_incompatible": "Binární soubor OpenClaw, který Cherry Studio používá, není kompatibilní s vygenerovanou konfigurací. Upgradujte OpenClaw.{{details}}",
   "openclaw.errors.external_config_invalid": "OpenClaw odmítl konfiguraci mimo spravovanou sekci poskytovatele Cherry Studio. Opravte tuto konfiguraci nebo upgradujte OpenClaw.{{details}}",
   "openclaw.errors.more_issues": "a dalších {{count}} problémů",
+  "openclaw.errors.port_change_requires_stop": "Před přepnutím na port {{targetPort}} zastavte bránu OpenClaw na portu {{currentPort}}.",
   "openclaw.errors.preflight_failed": "Cherry Studio nemohl ověřit konfiguraci OpenClaw.",
   "openclaw.errors.preflight_timeout": "OpenClaw do {{seconds}} sekund nevrátil schéma konfigurace. Cherry Studio přestal čekat. Na pomalém disku nebo při vysokém zatížení systému se OpenClaw může spouštět déle. Zkuste to znovu.",
   "openclaw.errors.schema_check_failed": "OpenClaw (zjištěná verze: {{version}}) nevrátil schéma konfigurace, proto Cherry Studio nemohl připravit kompatibilní konfiguraci. {{details}}",
