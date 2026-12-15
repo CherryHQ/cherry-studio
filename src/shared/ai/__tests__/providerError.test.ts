@@ -613,6 +613,20 @@ describe('status-prefixed provider JSON messages (#25526)', () => {
     expect(getSafeProviderErrorMessage({ message })).toBe('Illegal API invocation from an unapproved channel')
   })
 
+  it('keeps a status-less 400 JSON stream error classified as bad_request', () => {
+    const refusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+    const error = new APICallError({
+      message: `400: ${JSON.stringify({ error: { message: refusal, type: 'invalid_request_error' } })}`,
+      url: 'https://example.invalid'
+    })
+
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      message: refusal,
+      providerErrorCategory: 'bad_request',
+      statusCode: null
+    })
+  })
+
   it('keeps plain status-prefixed text intact and drops container-only payloads without leaking fields', () => {
     expect(getSafeProviderErrorMessage({ message: 'API Error: 400 Provider returned error' })).toBe(
       'API Error: 400 Provider returned error'
