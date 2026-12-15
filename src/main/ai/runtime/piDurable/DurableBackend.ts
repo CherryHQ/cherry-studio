@@ -117,7 +117,11 @@ export class DurableBackend {
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
     const owner = new DurableBackend(createRegistry())
-    const root = await prepareDurableRoot(context.id)
+    // Store preparation precedes all workspace access by the runtime.
+    const root = await prepareDurableRoot(context.id).catch((error: unknown) => {
+      input.onStartupReleased?.()
+      throw error
+    })
     if ('status' in root) return root
     const closeFailedOpen = async () => {
       try {
