@@ -607,16 +607,19 @@ describe('headless Ghostty engine', () => {
     expect(core.encodePaste('中文🙂')).toBe('中文🙂')
   })
 
-  it.each(['ghostty_search_tick', 'ghostty_search_select_next', 'ghostty_search_select_prev'])(
-    'rejects a missing %s before creating a terminal',
-    async (name) => {
-      const wasm = Buffer.from(assets.wasm)
-      const offset = wasm.indexOf(Buffer.from(name))
-      expect(offset).toBeGreaterThan(0)
-      wasm[offset] = 120
-      await expect(GhosttyRuntime.create({ ...assets, wasm: Uint8Array.from(wasm) })).rejects.toThrow(name)
-    }
-  )
+  it.each([
+    'ghostty_grid_ref_cell',
+    'ghostty_cell_get',
+    'ghostty_search_tick',
+    'ghostty_search_select_next',
+    'ghostty_search_select_prev'
+  ])('rejects a missing %s before creating a terminal', async (name) => {
+    const wasm = Buffer.from(assets.wasm)
+    const offset = wasm.indexOf(Buffer.from(name))
+    expect(offset).toBeGreaterThan(0)
+    wasm[offset] = 120
+    await expect(GhosttyRuntime.create({ ...assets, wasm: Uint8Array.from(wasm) })).rejects.toThrow(name)
+  })
 
   function finishSearch(core: GhosttyTerminalCore) {
     let result = core.advanceSearch('find', true)
@@ -625,6 +628,28 @@ describe('headless Ghostty engine', () => {
     expect(result.status).toBe('complete')
     return result
   }
+
+  it('keeps navigation available when collecting native viewport matches exhausts the budget', () => {
+    const core = terminal()
+    core.resize(80, 24, 8, 16)
+    core.write('a'.repeat(12500))
+    core.openSearch('find', 'a')
+    expect(finishSearch(core)).toMatchObject({ count: 12500, highlightsLimited: true })
+    expect(core.navigateSearch('find', 'next').selected?.index).toBe(0)
+    expect(core.navigateSearch('find', 'next').selected?.index).toBe(1)
+  })
+
+  it.each([
+    ['alternate origin', '\x1b[?1049h\x1b[Ha', 'a', 0, 0],
+    ['wide glyph', '1中2', '中', 1, 2]
+  ] as const)('counts and selects the full %s match', (_, text, needle, start, end) => {
+    const core = terminal()
+    core.write(text)
+    core.openSearch('find', needle)
+    const range = { start: { x: start, y: 0 }, end: { x: end, y: 0 } }
+    expect(finishSearch(core)).toMatchObject({ count: 1, matches: [range] })
+    expect(core.navigateSearch('find', 'next').selected).toEqual({ index: 0, range })
+  })
 
   it('counts and navigates a literal split across the active and history pages', () => {
     const core = terminal()

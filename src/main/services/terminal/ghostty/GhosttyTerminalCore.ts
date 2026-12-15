@@ -99,6 +99,13 @@ export interface GhosttyTerminalOptions {
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 const encoder = new TextEncoder()
 
+interface NativeSearch {
+  handle: number
+  slot: number
+  budget: GhosttyAllocationBudget
+  viewportFailed: boolean
+}
+
 export interface GhosttySearchProjection {
   status: 'running' | 'feed-required' | 'complete'
   count: number
@@ -165,7 +172,7 @@ export class GhosttyTerminalCore {
   private disposed = false
   revision = 0
   private readonly anchors = new Map<string, number>()
-  private readonly searches = new Map<string, { handle: number; slot: number; budget: GhosttyAllocationBudget }>()
+  private readonly searches = new Map<string, NativeSearch>()
 
   private constructor(runtime: GhosttyRuntime) {
     this.runtime = runtime
@@ -1080,7 +1087,7 @@ export class GhosttyTerminalCore {
     const budget = this.runtime.createBudget(4 * 1024 * 1024)
     try {
       this.runtime.reserveBudget(budget, 512 * 1024)
-      this.searches.set(id, { handle: 0, slot: 0, budget })
+      this.searches.set(id, { handle: 0, slot: 0, budget, viewportFailed: false })
     } catch (error) {
       this.runtime.releaseBudget(budget)
       throw error
@@ -1122,7 +1129,7 @@ export class GhosttyTerminalCore {
         this.runtime.call('ghostty_search_set', handle, this.runtime.enumValue('GhosttySearchOption', 'NEEDLE'), value),
         budget
       )
-      this.searches.set(id, { handle, slot, budget })
+      this.searches.set(id, { handle, slot, budget, viewportFailed: false })
       accepted = true
     } finally {
       this.runtime.freeBudget(budget, value)
@@ -1139,7 +1146,10 @@ export class GhosttyTerminalCore {
     const search = this.searches.get(id)
     if (!search) throw new Error('Terminal search is unavailable')
     try {
-      if (feed) this.searchResult(this.runtime.call('ghostty_search_feed', search.handle), search.budget)
+      if (feed) {
+        this.searchResult(this.runtime.call('ghostty_search_feed', search.handle), search.budget)
+        search.viewportFailed = false
+      }
       for (let tick = 0; tick < 4; tick++) {
         this.searchResult(this.runtime.call('ghostty_search_tick', search.handle, this.scratch), search.budget)
         if (this.runtime.view(this.scratch, 4).getInt32(0, true) !== 0) break
@@ -1182,7 +1192,7 @@ export class GhosttyTerminalCore {
     this.assertSuccess('ghostty_search', result)
   }
 
-  private searchProjection(search: { handle: number; budget: GhosttyAllocationBudget }): GhosttySearchProjection {
+  private searchProjection(search: NativeSearch): GhosttySearchProjection {
     const { handle, budget } = search
     const get = (key: string, pointer: number) =>
       this.runtime.call('ghostty_search_get', handle, this.runtime.enumValue('GhosttySearchData', key), pointer)
@@ -1209,10 +1219,16 @@ export class GhosttyTerminalCore {
         highlightsLimited: true
       }
       const bufferLayout = this.runtime.layout('GhosttySelectionBuffer')
-      if (bufferLayout.size > this.runtime.remainingBudget(budget)) return projection
+      if (search.viewportFailed || bufferLayout.size > this.runtime.remainingBudget(budget)) return projection
       const buffer = this.runtime.allocBudget(budget, bufferLayout.size)
       try {
         const result = get('VIEWPORT_MATCHES', buffer)
+        // The getter clones optional highlights before reporting length. Ghostty discards a failed cache until feed.
+        if (result === -1 && budget.exhausted) {
+          budget.exhausted = false
+          search.viewportFailed = true
+          return projection
+        }
         if (result !== GHOSTTY_OUT_OF_SPACE) this.searchResult(result, budget)
         const length = this.runtime.view(buffer, bufferLayout.size).getUint32(bufferLayout.fields.len.offset, true)
         if (length > 2000 || length * selectionSize > this.runtime.remainingBudget(budget)) return projection
@@ -1243,8 +1259,22 @@ export class GhosttyTerminalCore {
   private selectionCoordinates(pointer: number): GhosttySelectionRange['screen'] | null {
     const fields = this.runtime.layout('GhosttySelection').fields
     const start = this.pointFromGridRef(pointer + fields.start.offset, 2)
-    const end = this.pointFromGridRef(pointer + fields.end.offset, 2)
-    return start && end ? { start, end } : null
+    const ref = pointer + fields.end.offset
+    const end = this.pointFromGridRef(ref, 2)
+    if (!start || !end) return null
+    this.assertSuccess('ghostty_grid_ref_cell', this.runtime.call('ghostty_grid_ref_cell', ref, this.scratch))
+    if (this.readCellWidth() === GHOSTTY_CELL_WIDE.wide) end.x++
+    return { start, end }
+  }
+
+  private readCellWidth(): number {
+    const rawCell = this.runtime.memoryDataView().getBigUint64(this.scratch, true)
+    this.runtime.memoryDataView().setUint32(this.scratch + 8, 0, true)
+    this.assertSuccess(
+      'ghostty_cell_get(wide)',
+      this.runtime.call('ghostty_cell_get', rawCell, RAW_CELL_DATA.wide, this.scratch + 8)
+    )
+    return this.runtime.memoryDataView().getUint32(this.scratch + 8, true)
   }
 
   viewportPointToScreen(col: number, row: number): { x: number; y: number } | null {
@@ -1405,13 +1435,7 @@ export class GhosttyTerminalCore {
           'ghostty_render_state_row_cells_get(raw)',
           this.runtime.call('ghostty_render_state_row_cells_get', cellsIterator, CELL_DATA.raw, this.scratch)
         )
-        const rawCell = this.runtime.memoryDataView().getBigUint64(this.scratch, true)
-        this.runtime.memoryDataView().setUint32(this.scratch + 8, 0, true)
-        this.assertSuccess(
-          'ghostty_cell_get(wide)',
-          this.runtime.call('ghostty_cell_get', rawCell, RAW_CELL_DATA.wide, this.scratch + 8)
-        )
-        wide = this.runtime.memoryDataView().getUint32(this.scratch + 8, true)
+        wide = this.readCellWidth()
       }
       // Read the style after allocation and ABI calls, which can grow WASM memory.
       const styleView = this.runtime.memoryDataView()
