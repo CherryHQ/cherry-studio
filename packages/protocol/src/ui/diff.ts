@@ -1,14 +1,6 @@
 export type DiffFileChangeKind = 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'type-changed' | 'untracked'
 
-export type DiffScopeKind =
-  | 'turn'
-  | 'tool-call'
-  | 'working-tree'
-  | 'staged'
-  | 'unstaged'
-  | 'branch-range'
-  | 'revision'
-  | 'external'
+export type DiffScopeKind = 'turn' | 'tool-call' | 'workspace' | 'comparison' | 'snapshot' | 'external'
 
 export type DiffScopeGroup = 'session' | 'workspace' | 'history' | 'external'
 
@@ -35,6 +27,8 @@ export interface DiffFileSummary {
 export interface DiffFileHunk {
   readonly oldString?: string
   readonly newString?: string
+  readonly oldStartLine?: number
+  readonly newStartLine?: number
 }
 
 export type DiffFileContent =

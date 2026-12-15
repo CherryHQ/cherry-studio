@@ -77,7 +77,8 @@ describe('@cherrystudio/protocol package boundary', () => {
   })
 
   it('stays free of concrete plugin or domain-specific SPI leaks', () => {
-    const forbidden = /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i
+    const forbidden =
+      /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest|working-tree|staged|unstaged|branch-range|merge-base|commit|pull-request)\b/i
     for (const entry of [
       '../../src/domain/agentSession.ts',
       '../../src/domain/entity.ts',

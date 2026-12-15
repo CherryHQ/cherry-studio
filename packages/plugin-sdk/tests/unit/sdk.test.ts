@@ -537,7 +537,7 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
     const makeSource = (id: string, order: number): AgentDiffSourceContribution => ({
       id,
       order,
-      listScopes: () => [{ id: `${id}:workspace`, kind: 'working-tree', label: `${id} changes` }],
+      listScopes: () => [{ id: `${id}:workspace`, kind: 'workspace', label: `${id} changes` }],
       listFiles: async () => [sampleFile],
       loadFileDiff: async () => ({
         format: 'hunks',
