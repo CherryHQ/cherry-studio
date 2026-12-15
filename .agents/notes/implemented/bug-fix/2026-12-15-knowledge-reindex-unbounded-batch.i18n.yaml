@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-knowledge-reindex-unbounded-batch.md
-2026-12-15-knowledge-reindex-unbounded-batch.md: cd583de823f13be207b855af24283b6b154784b4
-2026-12-15-knowledge-reindex-unbounded-batch.zh.md: 208bc1b8bd663ccba38f3370a309f51992f81688
+2026-12-15-knowledge-reindex-unbounded-batch.md: 34b21748aaf7931438467311861618b58da33866
+2026-12-15-knowledge-reindex-unbounded-batch.zh.md: 57c0e583cce3b9f8b6b86de3832841787d2b0813
