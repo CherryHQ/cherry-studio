@@ -14,7 +14,7 @@ import { DEV_PROFILE_ROOT } from '@main/core/paths/constants'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
-import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -256,7 +256,7 @@ export class ProtocolService extends BaseService {
     const requestId = randomUUID()
     this.pendingMcpInstallRequests.push({ requestId, servers })
     logger.debug('Prepared MCP protocol install preview', { count: servers.length })
-    openSettingsInMainWindow(`/settings/mcp/servers?protocolInstallRequestId=${requestId}`)
+    openRouteInMainWindow(`/app/marketplace/mcp?protocolInstallRequestId=${requestId}`)
   }
 
   private handleArgvForUrl(args: string[]) {

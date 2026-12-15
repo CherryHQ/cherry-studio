@@ -5,6 +5,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import * as shellEnv from '@main/utils/shellEnv'
 
@@ -35,10 +36,13 @@ const launch = (script: string): TerminalLaunch => ({
   stdin: ''
 })
 let service: InstanceType<typeof TerminalService>
+let storage: AgentWorkspaceStorageService
 let created: TerminalHost[]
 let starting: Promise<void> | undefined
 let stopping: Promise<void> | undefined
+let rejectNextAdmissionBarrier: boolean
 let binding: Promise<void> | undefined
+let withholdFrames = false
 let loseStart = false
 let stopRequests: number
 let faults: Map<string, () => void>
@@ -49,14 +53,18 @@ beforeAll(() => {
 beforeEach(async () => {
   BaseService.resetInstances()
   MockApplicationUtils.resetServices()
+  storage = new AgentWorkspaceStorageService()
+  MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
   created = []
   starting = undefined
   stopping = undefined
+  rejectNextAdmissionBarrier = false
   binding = undefined
+  withholdFrames = false
   loseStart = false
   stopRequests = 0
   faults = new Map()
-  vi.mocked(application.getPath).mockImplementation((key: string) =>
+  vi.mocked(application.getPath).mockImplementation((key) =>
     key.endsWith('ghostty')
       ? path.join(root, 'resources/terminal/ghostty')
       : key.endsWith('integration')
@@ -111,6 +119,14 @@ beforeEach(async () => {
               const value = input as TerminalHostContract['methods']['release']['input']
               return host.release(value.host, value.id)
             }
+            case 'advanceAdmission': {
+              if (rejectNextAdmissionBarrier) {
+                rejectNextAdmissionBarrier = false
+                throw new Error('Injected admission transport failure')
+              }
+              const value = input as TerminalHostContract['methods']['advanceAdmission']['input']
+              return host.advanceAdmission(value.host, value.admissionRevision)
+            }
             case 'seal': {
               const value = input as TerminalHostContract['methods']['seal']['input']
               return host.seal(value.host, value.admissionRevision)
@@ -133,6 +149,7 @@ beforeEach(async () => {
               logger,
               input: (async function* () {})(),
               write: async (frame) => {
+                if (withholdFrames) return
                 queue.push(frame)
                 changed.resolve()
               }
@@ -177,9 +194,131 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await service._doStop()
+  await storage._doStop()
 })
 
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
+  it('does not consume terminal capacity for workspace-only conversations', async () => {
+    for (let i = 0; i <= 1024; i++) {
+      expect(await service.changeWorkspace('unused-' + i, () => i)).toBe(i)
+    }
+  })
+
+  it('fences an old launch after a workspace change without stopping retained work', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'workspace', contextId: 'agent', bindingId: 'binding' })
+    const running = await service.start({
+      lease,
+      replayKey: 'retained',
+      turnId: 'turn',
+      background: true,
+      launch: launch('sleep 60')
+    })
+    if (running.kind !== 'resource') throw new Error('No retained execution')
+    const host = running.resource.host
+    await service.changeWorkspace('workspace', () => 'new-workspace')
+    expect(service.list(terminalConversationId.parse('workspace'))[0]).toMatchObject({
+      id: running.resource.id,
+      host,
+      retention: { kind: 'session' },
+      process: { kind: 'running' }
+    })
+    await expect(
+      service.start({ lease, replayKey: 'stale', turnId: 'turn', launch: launch('printf STALE') })
+    ).resolves.toEqual({ kind: 'rejected', reason: 'stale_context' })
+    const fresh = await service.attachRuntime({
+      conversationId: 'workspace',
+      contextId: 'fresh',
+      bindingId: 'new-binding'
+    })
+    const next = await service.start({
+      lease: fresh,
+      replayKey: 'fresh',
+      turnId: 'next',
+      launch: launch('printf FRESH')
+    })
+    if (next.kind !== 'resource') throw new Error('No new execution')
+    expect(next.resource.host).toEqual(host)
+    await service.wait({ host, id: next.resource.id }, {})
+    expect(service.readText({ host, id: next.resource.id }).output).toBe('FRESH')
+    expect(
+      service.list(terminalConversationId.parse('workspace')).find((item) => item.id === running.resource.id)?.process
+        .kind
+    ).toBe('running')
+  })
+
+  it('keeps the original workspace admission usable after a failed binding transaction', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'rollback', contextId: 'agent', bindingId: 'binding' })
+    const first = await service.start({ lease, replayKey: 'before', turnId: 'turn', launch: launch('printf BEFORE') })
+    if (first.kind !== 'resource') throw new Error('No execution')
+    await expect(
+      service.changeWorkspace('rollback', () => {
+        throw new Error('database rollback')
+      })
+    ).rejects.toThrow('database rollback')
+    const next = await service.start({ lease, replayKey: 'after', turnId: 'turn', launch: launch('printf AFTER') })
+    if (next.kind !== 'resource') throw new Error('Original admission was lost')
+    await service.wait({ host: next.resource.host, id: next.resource.id }, {})
+    expect(service.readText({ host: next.resource.host, id: next.resource.id }).output).toBe('AFTER')
+  })
+
+  it('resynchronizes admission after a workspace barrier transport failure', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'barrier-failure',
+      contextId: 'agent',
+      bindingId: 'binding'
+    })
+    const retained = await service.start({
+      lease,
+      replayKey: 'retained',
+      turnId: 'turn',
+      background: true,
+      launch: launch('sleep 60')
+    })
+    if (retained.kind !== 'resource') throw new Error('No retained execution')
+    rejectNextAdmissionBarrier = true
+    await expect(service.changeWorkspace('barrier-failure', () => 'B')).rejects.toThrow('transport failure')
+    const next = await service.start({
+      lease,
+      replayKey: 'after-failure',
+      turnId: 'turn',
+      launch: launch('printf ORIGINAL')
+    })
+    if (next.kind !== 'resource') throw new Error('Original admission was not restored')
+    await service.wait({ host: next.resource.host, id: next.resource.id }, {})
+    expect(service.readText({ host: next.resource.host, id: next.resource.id }).output).toBe('ORIGINAL')
+    expect(service.list(lease.conversationId).find((item) => item.id === retained.resource.id)?.process.kind).toBe(
+      'running'
+    )
+  })
+
+  it('waits for admitted filesystem preparation before confirming conversation cleanup', async () => {
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const pending = service.createUserTerminal('preparing', root, 'bash', 'preparing', 0, async () => {
+      entered.resolve()
+      await finish.promise
+    })
+    await entered.promise
+    let closed = false
+    const closing = service.closeConversation(terminalConversationId.parse('preparing')).then(() => {
+      closed = true
+    })
+    await Promise.resolve()
+    expect(closed).toBe(false)
+    finish.resolve()
+    await expect(pending).resolves.toEqual({ kind: 'rejected', reason: 'closing' })
+    await closing
+    expect(service.hasActiveResources('preparing')).toBe(false)
+    expect(created).toEqual([])
+  })
+
+  it('returns the launch receipt without leaving preparation cleanup pending', async () => {
+    const receipt = await service.createUserTerminal('receipt', root, 'bash', 'launch', 0, async () => {})
+    expect(receipt).toMatchObject({ kind: 'resource', resource: { control: { kind: 'user' } } })
+    expect(storage.listUnconfirmedUsage('receipt')).toEqual([])
+    expect(service.list(terminalConversationId.parse('receipt'))).toHaveLength(1)
+  })
+
   it('starts the configured default shell rather than forcing Bash', async () => {
     const environment = vi.spyOn(shellEnv, 'getShellEnv').mockResolvedValue({
       PATH: '/usr/bin:/bin',
@@ -189,7 +328,14 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       SHELL: '/bin/zsh'
     })
     try {
-      const receipt = await service.createUserTerminal('user-default', root, 'default', 'user-default-shell')
+      const receipt = await service.createUserTerminal(
+        'user-default',
+        root,
+        'default',
+        'user-default-shell',
+        0,
+        async () => {}
+      )
       if (receipt.kind !== 'resource') throw new Error('No user terminal')
       expect(receipt.resource.shell).toBe('zsh')
       const ref = { host: receipt.resource.host, id: receipt.resource.id }
@@ -253,6 +399,10 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     const lease = await service.attachRuntime({ conversationId: 'lost', contextId: 'runtime', bindingId: 'connection' })
     const receipt = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') })
     expect(receipt).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
+    const [lost] = service.list(lease.conversationId)
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toMatchObject([
+      { owner: { kind: 'terminal', resourceId: lost.id, generation: lost.host.generation } }
+    ])
     expect(service.list(lease.conversationId)).toMatchObject([{ cleanup: 'unconfirmed' }])
   })
 
@@ -458,7 +608,9 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(state.retention).toEqual({ kind: 'session' })
     expect(state.process.kind).toBe('running')
     expect(state.control).toEqual({ kind: 'unassigned' })
+    withholdFrames = true
     expect((await service.closeConversation(lease.conversationId))[0].cleanup).toBe('confirmed')
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toEqual([])
     expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
   })
 

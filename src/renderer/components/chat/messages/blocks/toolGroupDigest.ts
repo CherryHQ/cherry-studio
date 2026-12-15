@@ -515,8 +515,9 @@ export function formatToolGroupDigest(
     digest.errorCount > 0 ? t('message.tools.digest.failedCount', { count: digest.errorCount }) : undefined
 
   if (digest.visibleCount === 0) {
+    const hasEffectivePlanUpdate = digest.planCount > 0 && digest.errorCount + digest.cancelledCount < digest.planCount
     return {
-      summary: digest.planCount > 0 ? t('message.tools.digest.updatedPlan') : undefined,
+      summary: hasEffectivePlanUpdate ? t('message.tools.digest.updatedPlan') : undefined,
       errorLabel
     }
   }

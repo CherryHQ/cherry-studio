@@ -130,8 +130,8 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '../../../../src/shared/ipc/schemas/plugin.ts',
       '../../../../src/renderer/services/plugins/uiPluginRegistry.ts',
       '../../../../src/renderer/components/plugins/CherryPluginUiHostProvider.tsx',
-      '../../../../src/renderer/pages/settings/PluginsSettings/PluginsSettings.tsx',
-      '../../../../src/renderer/pages/settings/PluginsSettings/PluginSettingsDetail.tsx'
+      '../../../../src/renderer/pages/extensions/plugins/PluginsSettings.tsx',
+      '../../../../src/renderer/pages/extensions/plugins/PluginSettingsDetail.tsx'
     ]
     const forbiddenCoreTokens =
       /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i

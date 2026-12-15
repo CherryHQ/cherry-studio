@@ -422,6 +422,11 @@
           "id": "sidebar-shortcut:core.app:knowledge",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "knowledge" } },
           "type": "shortcut"
+        },
+        {
+          "id": "sidebar-shortcut:core.app:marketplace",
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
+          "type": "shortcut"
         }
       ],
       "status": "classified",
