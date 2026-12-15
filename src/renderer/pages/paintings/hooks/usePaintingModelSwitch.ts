@@ -9,7 +9,11 @@ import { presentPaintingGenerateError } from '../errors/paintingGenerateError'
 import { createDefaultPainting } from '../model/paintingPipeline'
 import type { PaintingData } from '../model/types/paintingData'
 import type { ModelOption } from '../model/types/paintingModel'
-import { computeModelFieldReset, resolvePaintingModeForModel } from '../utils/computeModelFieldReset'
+import {
+  computeModelFieldReset,
+  resolveCompatiblePaintingSize,
+  resolvePaintingModeForModel
+} from '../utils/computeModelFieldReset'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 
 const logger = loggerService.withContext('paintings/usePaintingModelSwitch')
@@ -126,6 +130,8 @@ export function usePaintingModelSwitch({
       }
 
       const targetPainting = createDefaultPainting({ providerId })
+      const size = await resolveCompatiblePaintingSize(providerId, modelId, painting.params?.size)
+      if (size !== undefined) targetPainting.params = { size }
 
       onPaintingChange({
         ...targetPainting,

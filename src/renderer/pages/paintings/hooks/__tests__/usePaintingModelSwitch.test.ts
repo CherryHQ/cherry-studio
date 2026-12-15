@@ -1,13 +1,23 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { FileEntry } from '@shared/data/types/file'
+import { type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 import { MODALITY, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
+import { presentPaintingGenerateError } from '../../errors/paintingGenerateError'
+import { paintingGenerate } from '../../model/paintingPipeline'
 import type { PaintingData } from '../../model/types/paintingData'
 import type { ModelOption } from '../../model/types/paintingModel'
 import { usePaintingModelSwitch } from '../usePaintingModelSwitch'
+
+const ipcRequestMock = vi.fn()
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, ...args: unknown[]) =>
+      route === 'file.get_physical_path' ? Promise.resolve('/generated.png') : ipcRequestMock(route, ...args)
+  }
+}))
 
 const prefetchMock = vi.fn<(path: string, options?: unknown) => Promise<ImageGenerationSupport | null>>()
 vi.mock('@data/hooks/useDataApi', () => ({
@@ -185,28 +195,182 @@ describe('usePaintingModelSwitch cross-provider same model', () => {
     expect(patch.params).toEqual({ size: '1024x1024' })
     expect(patch).not.toHaveProperty('mode')
   })
+})
 
-  it('still fully resets when the model actually differs across providers', async () => {
+describe('usePaintingModelSwitch different provider and model', () => {
+  const landscape = '1536x1024'
+  const square = '1024x1024'
+  const fixed = sizeSupport([square, landscape], square)
+  const automatic = sizeSupport(['auto', square, landscape], 'auto')
+
+  function setup(
+    painting: PaintingData,
+    supports: Record<string, ImageGenerationSupport | null>,
+    ensureProviderCatalog: (providerId: string) => Promise<ModelOption[]> = async () => []
+  ) {
     mockUseModels.mockReturnValue({ models: [] })
-
-    const onPaintingChange = vi.fn()
-    const { result } = renderHook(() =>
-      usePaintingModelSwitch({
-        painting: basePainting(),
-        onPaintingChange,
-        ensureProviderCatalog: async () => [makeOption('aggregator', 'other-model', false)]
-      })
+    prefetchMock.mockImplementation(async (_path, options) => {
+      const { providerId, modelId } = (options as { params: { providerId: string; modelId: string } }).params
+      return supports[`${providerId}::${modelId}`] ?? null
+    })
+    const onPaintingChange = (patch: Partial<PaintingData>) => {
+      painting = { ...painting, ...patch }
+    }
+    const { result, rerender } = renderHook(
+      (current) => usePaintingModelSwitch({ painting: current, onPaintingChange, ensureProviderCatalog }),
+      { initialProps: painting }
     )
+    return async (providerId: string, modelId: string) => {
+      await result.current({ providerId, modelId })
+      rerender(painting)
+      return painting
+    }
+  }
 
-    await result.current({ providerId: 'aggregator', modelId: 'other-model' })
+  it('resets the form and preserves draft identity and outputs when target support is unknown', async () => {
+    const initial = basePainting({ maskDataUrl: 'data:image/png;base64,TUFTSw==', requestTimeoutMs: 30000 })
+    const switchTo = setup(initial, { 'B::other-model': null })
+    const draft = await switchTo('B', 'other-model')
+    expect(draft).toStrictEqual({
+      ...initial,
+      providerId: 'B',
+      model: 'other-model',
+      mode: 'generate',
+      params: {},
+      inputFiles: [],
+      maskDataUrl: undefined
+    })
+    expect(draft.files).toBe(initial.files)
+  })
 
-    const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
-    expect(patch.model).toBe('other-model')
-    expect(patch.providerId).toBe('aggregator')
-    expect(patch.mode).toBe('generate')
-    expect(patch.params).toEqual({})
-    expect(patch.inputFiles).toEqual([])
-    expect(prefetchMock).not.toHaveBeenCalled()
+  it('submits the selected size after A/GPT Image 2 → A/GPT Image 1 → B/GPT Image 2', async () => {
+    const initial = basePainting({
+      providerId: 'A',
+      model: 'gpt-image-2',
+      mode: 'generate',
+      inputFiles: [],
+      params: { size: landscape }
+    })
+    const switchTo = setup(initial, {
+      'A::gpt-image-2': automatic,
+      'A::gpt-image-1': fixed,
+      'B::gpt-image-2': automatic
+    })
+    expect((await switchTo('A', 'gpt-image-1')).params?.size).toBe(landscape)
+    const painting = await switchTo('B', 'gpt-image-2')
+    expect(painting.params?.size).toBe(landscape)
+
+    const image = FileEntrySchema.parse({
+      id: '00000000-0000-4000-8000-000000000001',
+      cleanupPolicy: 'manual',
+      origin: 'internal',
+      name: 'generated',
+      ext: 'png',
+      size: 3,
+      contentHash: null,
+      createdAt: 0,
+      updatedAt: 0
+    })
+    ipcRequestMock.mockReset().mockResolvedValue({ files: [image] })
+    await paintingGenerate({
+      painting,
+      provider: {
+        id: painting.providerId,
+        name: 'B',
+        apiHost: 'https://example.com',
+        isEnabled: true,
+        getApiKey: async () => 'api-key'
+      },
+      tab: 'default',
+      abortController: new AbortController()
+    })
+    const payload = ipcRequestMock.mock.calls.find(([route]) => route === 'ai.image.generate')?.[1]?.payload
+    expect(payload).toMatchObject({
+      uniqueModelId: 'B::gpt-image-2',
+      prompt: initial.prompt,
+      paramValues: { size: landscape }
+    })
+  })
+
+  it('drops an unsupported size without storing the target default', async () => {
+    const switchTo = setup(basePainting({ params: { size: '1536x864' } }), { 'B::gpt-image-1': fixed })
+    expect((await switchTo('B', 'gpt-image-1')).params).toStrictEqual({})
+  })
+
+  it('uses the target provider’s options for the target model', async () => {
+    const switchTo = setup(basePainting({ providerId: 'A', model: 'source' }), {
+      'A::target': fixed,
+      'B::target': sizeSupport([landscape], landscape)
+    })
+    expect((await switchTo('B', 'target')).params).toStrictEqual({})
+  })
+
+  it('uses generate even when edit comes first and accepts the old size', async () => {
+    const switchTo = setup(basePainting(), {
+      'B::target': { modes: { edit: fixed.modes.edit, generate: sizeSupport([landscape], landscape).modes.generate } }
+    })
+    expect((await switchTo('B', 'target')).params).toStrictEqual({})
+  })
+
+  it('falls back to the only edit mode while resetting the draft to generate', async () => {
+    const switchTo = setup(basePainting(), { 'B::qwen-image-edit-max': { modes: { edit: fixed.modes.edit } } })
+    const draft = await switchTo('B', 'qwen-image-edit-max')
+    expect(draft.params).toStrictEqual({ size: square })
+    expect(draft.mode).toBe('generate')
+    expect(draft.inputFiles).toEqual([])
+  })
+
+  it('keeps untouched size implicit through fixed and Auto defaults', async () => {
+    const switchTo = setup(basePainting({ params: {} }), { 'A::fixed': fixed, 'B::automatic': automatic })
+    expect((await switchTo('A', 'fixed')).params).toStrictEqual({})
+    expect((await switchTo('B', 'automatic')).params).toStrictEqual({})
+  })
+
+  it.each([undefined, null, '', 1024, 'custom'])('drops an invalid size (%s)', async (size) => {
+    const switchTo = setup(basePainting({ params: { size } }), {
+      'B::target': sizeSupport([square, 'custom', '1024'], square)
+    })
+    expect((await switchTo('B', 'target')).params).toStrictEqual({})
+  })
+
+  it.each(['rejected lookup', 'text size', 'absent size'])(
+    'completes the switch with implicit size for %s',
+    async (reason) => {
+      const switchTo = setup(basePainting(), {
+        'B::target': { modes: { generate: { supports: reason === 'text size' ? { size: { type: 'text' } } : {} } } }
+      })
+      if (reason === 'rejected lookup') prefetchMock.mockRejectedValueOnce(new Error('offline'))
+      const draft = await switchTo('B', 'target')
+      expect(draft).toMatchObject({ providerId: 'B', model: 'target' })
+      expect(draft.params).toStrictEqual({})
+    }
+  )
+
+  it('retains only size even when quality and image count are compatible', async () => {
+    const switchTo = setup(basePainting({ params: { size: landscape, quality: 'high', numImages: 3 } }), {
+      'B::target': {
+        modes: {
+          generate: {
+            supports: {
+              size: { type: 'enum', options: [square, landscape] },
+              quality: { type: 'enum', options: ['high', 'low'] },
+              numImages: { type: 'range', min: 1, max: 4 }
+            }
+          }
+        }
+      }
+    })
+    expect((await switchTo('B', 'target')).params).toStrictEqual({ size: landscape })
+  })
+
+  it('reports catalog failure and leaves the draft unchanged', async () => {
+    const initial = basePainting()
+    const error = new Error('catalog unavailable')
+    const switchTo = setup(initial, {}, async () => {
+      throw error
+    })
+    expect(await switchTo('B', 'target')).toBe(initial)
+    expect(presentPaintingGenerateError).toHaveBeenCalledWith(error)
   })
 })
 

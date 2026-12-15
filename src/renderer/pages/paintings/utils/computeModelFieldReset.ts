@@ -31,9 +31,8 @@ const logger = loggerService.withContext('paintings/modelFieldReset')
  * user-named models without an `imageGeneration` entry) — no info, no
  * patch. Same-provider switches (including the first model selection, where
  * `oldModelId` is undefined) and cross-provider switches to the same
- * `apiModelId` diff through here; cross-provider switches to a *different*
- * model still go through `createDefaultPainting`, which starts from a clean
- * slate.
+ * `apiModelId` diff through here. Switching both provider and model starts
+ * from `createDefaultPainting` and retains only a compatible explicit size.
  */
 export async function computeModelFieldReset(input: {
   /** Legacy single-provider shorthand; prefer oldProviderId/newProviderId. */
@@ -99,6 +98,20 @@ export async function computeModelFieldReset(input: {
   }
 
   return reconcileFieldValues(newItems, currentValues, patch)
+}
+
+export async function resolveCompatiblePaintingSize(
+  providerId: string,
+  modelId: string,
+  size: unknown
+): Promise<string | undefined> {
+  if (typeof size !== 'string' || !size || size === 'custom') return undefined
+
+  const modes = (await fetchSupport(providerId, modelId))?.modes
+  if (!modes) return undefined
+  const mode = modes.generate ?? Object.values(modes)[0]
+  const control = mode?.supports.size
+  return control?.type === 'enum' && control.options.includes(size) ? size : undefined
 }
 
 async function fetchSupport(providerId: string, modelId: string): Promise<ImageGenerationSupport | undefined> {
