@@ -1,11 +1,23 @@
 import * as i18nModule from '@main/i18n'
-import type { LocalizableMessage } from '@shared/types/binary'
 
 // Namespace import + destructure: this module re-renders stored message keys by
 // design, so its `t()` call cannot use a literal key for the static i18n catalog
 // guard (scripts/i18n-check.ts). Catalog membership is still enforced — every
-// key enters a LocalizableMessage as a literal at the failure site.
+// key enters a LocalizableMessage as a literal at the failure site, and the
+// construction sites' `key:` properties are collected as catalog-required keys
+// (scripts/i18n-main-keys.ts).
 const { t } = i18nModule
+
+/**
+ * A message stored as its catalog key and interpolation params instead of the
+ * rendered text, so consumers can render it in the language current at read
+ * time. A param value may itself be localizable (e.g. a reason nested inside a
+ * template).
+ */
+export interface LocalizableMessage {
+  key: string
+  params?: Record<string, string | LocalizableMessage>
+}
 
 /**
  * Renders a stored {@link LocalizableMessage} in the language current at read

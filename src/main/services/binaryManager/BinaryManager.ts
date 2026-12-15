@@ -47,18 +47,16 @@ import type {
   BinaryAvailability,
   BinaryInstallByNameRequest,
   BinaryOperation,
-  BinaryOperations,
   BinaryRemoveRequest,
   BinaryRemoveResult,
   BinaryToolInstalledSizes,
-  BinaryToolSnapshot,
-  LocalizableMessage
+  BinaryToolSnapshot
 } from '@shared/types/binary'
 import { Semaphore } from '@shared/utils/async'
 
 import { claudeNpmRegistries, resolveClaudeNpmPackage } from './claudeNpm'
 import { sanitizedCommandError } from './commandError'
-import { LocalizableError, renderLocalizableMessage } from './localizableMessage'
+import { LocalizableError, renderLocalizableMessage, type LocalizableMessage } from './localizableMessage'
 import { installToolDependencies } from './pipDependencies'
 import { provideManagedPython } from './pythonRuntime'
 import { SYSTEM_TOOL_LOCATIONS } from './systemToolLocations'
@@ -138,6 +136,13 @@ const windows64BitAssetPattern = (arch: 'x64' | 'arm64') =>
 // snapshots, so this belongs to CacheService's internal tier rather than its
 // cross-window shared mirror.
 const BINARY_OPERATIONS_CACHE_KEY = 'feature.binary.install_states'
+
+/**
+ * The operation record main stores, which may carry the structured failure
+ * detail for later re-rendering. The shared snapshot type never exposes the
+ * detail: every read renders it into plain text before leaving main.
+ */
+type StoredBinaryOperation = BinaryOperation & { errorDetail?: LocalizableMessage }
 const INSTALLED_SIZES_CACHE_KEY = 'feature.binary.installed_sizes'
 const INSTALLED_SIZE_TTL_MS = 300_000
 const INSTALLED_SIZE_NULL_TTL_MS = 30_000
@@ -592,7 +597,8 @@ export class BinaryManager extends BaseService {
   public async getToolSnapshots(requestedNames: string[]): Promise<Record<string, BinaryToolSnapshot>> {
     const definitions = this.getCustomDefinitions()
     const customDefinitions = definitions.filter((definition) => !FIXED_CATALOG.has(definition.name))
-    const operations = application.get('CacheService').get<BinaryOperations>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
+    const operations =
+      application.get('CacheService').get<Record<string, StoredBinaryOperation>>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
     const definitionsByName = new Map(customDefinitions.map((definition) => [definition.name, definition]))
     const candidates = new Map<string, string>()
     const addCandidate = (name: string, tool: string) => {
@@ -934,7 +940,8 @@ export class BinaryManager extends BaseService {
       ...FIXED_CATALOG,
       ...customDefinitions.map((definition) => [definition.name, definition] as const)
     ])
-    const operations = application.get('CacheService').get<BinaryOperations>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
+    const operations =
+      application.get('CacheService').get<Record<string, StoredBinaryOperation>>(BINARY_OPERATIONS_CACHE_KEY) ?? {}
     const installed: Record<string, MiseInstallEntry[]> = {}
     let queryFailed = false
     if (this.miseBin) {
@@ -2011,9 +2018,9 @@ export class BinaryManager extends BaseService {
   }
 
   /** Main-owned session operation state; every transition triggers a renderer refresh. */
-  private setOperation(name: string, operation: BinaryOperation | null) {
+  private setOperation(name: string, operation: StoredBinaryOperation | null) {
     const cacheService = application.get('CacheService')
-    const operations = { ...cacheService.get<BinaryOperations>(BINARY_OPERATIONS_CACHE_KEY) }
+    const operations = { ...cacheService.get<Record<string, StoredBinaryOperation>>(BINARY_OPERATIONS_CACHE_KEY) }
     if (operation) {
       operations[name] = operation
     } else {
@@ -2035,7 +2042,7 @@ export class BinaryManager extends BaseService {
    * The structured detail stays internal to the stored record — the snapshot
    * keeps reporting the plain rendered text.
    */
-  private renderOperation(operation: BinaryOperation): BinaryOperation {
+  private renderOperation(operation: StoredBinaryOperation): BinaryOperation {
     if (operation.status !== 'failed' || !operation.errorDetail) return operation
     const { errorDetail, ...rest } = operation
     return { ...rest, error: renderLocalizableMessage(errorDetail) }

@@ -2673,6 +2673,40 @@ describe('BinaryManager', () => {
       }
     )
 
+    it('re-renders a failure recorded in one language when it is later read in another', async () => {
+      const service = makeService()
+      const getPreference = mockPreferenceService.get.getMockImplementation()!
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'zh-CN' : getPreference(key)
+      )
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
+        if (args[0] === 'ls' && args.length === 2) return { stdout: '{}', stderr: '' }
+        if (args[0] === 'ls')
+          return { stdout: JSON.stringify({ fd: [{ version: '10.0.0', active: true }] }), stderr: '' }
+        if (args[0] === 'which') return { stdout: '', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      // The failure happens under zh-CN: the thrown text is captured in that
+      // language, and the record must carry the structured detail alongside it.
+      await expect(service.installByName({ name: 'fd' })).rejects.toThrow(
+        '工具已安装但无法运行：fd。无法将任何可执行垫片解析为可运行的目标'
+      )
+
+      // Reading afterwards under en-US shows the record's re-render instead of
+      // the captured wording — so the production install path (not a test-crafted
+      // cache entry) is what stored the structured detail.
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'en-US' : getPreference(key)
+      )
+      expect((await service.getToolSnapshots(['fd']))['fd']?.operation).toEqual({
+        status: 'failed',
+        action: 'install',
+        error: 'Tool installed but not runnable: fd. No executable shim could be resolved to a runnable target'
+      })
+    })
+
     it('converges as a no-op when a mid-session system install appears in the refreshed env', async () => {
       const service = makeService()
       // The boot-time capture saw no fd; the user then installs one in another
