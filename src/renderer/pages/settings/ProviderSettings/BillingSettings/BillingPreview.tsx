@@ -22,6 +22,7 @@ import {
 import { type Model, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { billingTimeMinutes, type ProviderBilling } from '@shared/data/types/providerBilling'
+import { getRawModelId } from '@shared/utils/model'
 import { resolveProviderBilling } from '@shared/utils/providerBilling'
 import { getCherryInPublishedPricing, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 import { createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
@@ -94,6 +95,13 @@ export function BillingPreview({
     ranges.shift()
   }
   const currency = ranges.find((range) => range.snapshot)?.snapshot?.currency
+
+  const nameCounts = new Map<string, number>()
+  for (const item of models) {
+    const name = item.name.trim()
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+  }
+
   return (
     <PageSidePanelSection
       role="region"
@@ -106,15 +114,26 @@ export function BillingPreview({
         onChange={(event) => setDate(event.target.value)}
       />
       <Select value={model?.id ?? ''} onValueChange={setModelId}>
-        <SelectTrigger aria-label={t('settings.provider.billing.model')}>
+        <SelectTrigger className="w-full min-w-0" aria-label={t('settings.provider.billing.model')}>
           <SelectValue placeholder={t('settings.provider.billing.model')} />
         </SelectTrigger>
         <SelectContent>
-          {models.map((item) => (
-            <SelectItem key={item.id} value={item.id}>
-              {item.name}
-            </SelectItem>
-          ))}
+          {models.map((item) => {
+            const trimmedName = item.name.trim()
+            const rawId = getRawModelId(item)
+            const duplicate = (nameCounts.get(trimmedName) ?? 0) > 1
+            let label = item.name
+            if (!trimmedName) {
+              label = rawId
+            } else if (duplicate && rawId !== trimmedName) {
+              label = `${trimmedName} (${rawId})`
+            }
+            return (
+              <SelectItem key={item.id} value={item.id}>
+                {label}
+              </SelectItem>
+            )
+          })}
         </SelectContent>
       </Select>
       <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
