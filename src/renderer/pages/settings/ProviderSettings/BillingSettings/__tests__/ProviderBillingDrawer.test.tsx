@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ModelSchema } from '@shared/data/types/model'
+import { ModelSchema, type RuntimeModelPricing } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
 import ProviderBillingDrawer from '../ProviderBillingDrawer'
@@ -84,6 +84,20 @@ const catalogModel = (apiModelId: string) => ({
 })
 const haiku = catalogModel('anthropic/claude-haiku-5.5')
 const kimi = catalogModel('moonshotai/kimi-k3.1-pro')
+const explicitBilling = (rates: RuntimeModelPricing) => ({
+  ...savedBilling(1),
+  scheduleEnabled: true,
+  periods: [
+    {
+      id: 'peak',
+      name: 'Peak',
+      start: '09:00',
+      end: '12:00',
+      mode: 'prices' as const,
+      models: [{ modelId: kimi.apiModelId, pricing: rates }]
+    }
+  ]
+})
 const patch = vi.fn().mockResolvedValue(provider)
 
 describe('provider billing draft', () => {
@@ -385,29 +399,48 @@ describe('provider billing draft', () => {
   })
 
   it.each([
-    [7, '7'],
-    [null, 'Unable to estimate']
-  ] as const)('preserves a scheduled cache write override of %s', (write, expected) => {
-    const billing = {
-      ...savedBilling(1),
-      scheduleEnabled: true,
-      periods: [
-        {
-          id: 'peak',
-          name: 'Peak',
-          start: '09:00',
-          end: '12:00',
-          mode: 'prices' as const,
-          models: [{ modelId: kimi.apiModelId, pricing: pricing(2, 6, 1, write) }]
-        }
-      ]
-    }
+    [2, 7, '2 6 1 7'],
+    [2, null, '2 6 1 2'],
+    [null, null, 'Unable to estimate 6 1 Unable to estimate']
+  ] as const)('previews explicit input %s and cache write %s without duration labels', (input, write, expected) => {
+    const billing = explicitBilling(pricing(input, 6, 1, write))
     MockUseDataApiUtils.mockQueryData('/models', [kimi])
     render(<ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing } }} onClose={() => {}} />)
     const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
-    const period = preview.getByRole('row', { name: /09:00–12:00/ })
-    expect(period).not.toHaveTextContent(/Short-term|1 hour/)
-    expect(period).toHaveAccessibleName(`09:00–12:00 2 6 1 ${expected}`)
+    expect(preview.getByRole('row', { name: /09:00–12:00/ })).toHaveAccessibleName(`09:00–12:00 ${expected}`)
+  })
+
+  it('keeps an untouched explicit period after Save and reopen', async () => {
+    const user = userEvent.setup()
+    const billing = explicitBilling(pricing(2, 6, 1, 7))
+    MockUseDataApiUtils.mockQueryData('/models', [kimi])
+    const onClose = vi.fn()
+    const view = render(<ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing } }} onClose={onClose} />)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    view.unmount()
+    const saved = ProviderSchema.parse({ ...cherryIn, settings: patch.mock.calls[0][0].body.providerSettings })
+    render(<ProviderBillingDrawer provider={saved} onClose={() => {}} />)
+    expect(screen.getByRole('row', { name: /09:00–12:00/ })).toHaveAccessibleName('09:00–12:00 2 6 1 7')
+    expect(saved.settings.billing?.periods).toEqual(billing.periods)
+  })
+
+  it('labels a CNY explicit period and surrounding USD defaults with their own units', () => {
+    const cny = (perMillionTokens: number) => ({ currency: 'CNY' as const, perMillionTokens })
+    const billing = explicitBilling({
+      input: cny(2),
+      output: cny(6),
+      cacheRead: cny(1),
+      cacheWrite: cny(7),
+      inputTokenTiers: []
+    })
+    MockUseDataApiUtils.mockQueryData('/models', [kimi])
+    render(<ProviderBillingDrawer provider={{ ...cherryIn, settings: { billing } }} onClose={() => {}} />)
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: /09:00–12:00/ })).toHaveAccessibleName('09:00–12:00 CNY / M Tokens 2 6 1 7')
+    expect(preview.getByRole('row', { name: /12:00–09:00/ })).toHaveAccessibleName(
+      '12:00–09:00 USD / M Tokens 2 10 0.2 Short-term 2 1 hour 4'
+    )
   })
 
   it('keeps edits private until Save and discards Cancel', async () => {

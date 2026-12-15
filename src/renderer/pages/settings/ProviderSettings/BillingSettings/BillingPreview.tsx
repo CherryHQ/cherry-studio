@@ -79,15 +79,15 @@ export function BillingPreview({
       day.add(start, 'minute').toDate(),
       defaultBilling
     )
+    const cherryInMultiplier = resolved.billing?.mode === 'multiplier' && resolved.billing.source === 'cherryin'
     return {
       start,
+      cherryInMultiplier,
       end: boundaries[index + 1],
       periodId: resolved.billing?.periodId,
       snapshot: createAiUsagePricingSnapshot(resolved.pricing),
       cacheWriteOneHourMultiplier:
-        resolved.billing?.mode === 'multiplier' &&
-        publishedOneHourMultiplier !== undefined &&
-        publishedOneHourMultiplier !== 1
+        cherryInMultiplier && publishedOneHourMultiplier !== undefined && publishedOneHourMultiplier !== 1
           ? publishedOneHourMultiplier
           : undefined
     }
@@ -104,8 +104,9 @@ export function BillingPreview({
     last.end = first.end
     ranges.shift()
   }
-  const currency = ranges.find((range) => range.snapshot)?.snapshot?.currency
-  const periods = ranges.map(({ start, end, snapshot, cacheWriteOneHourMultiplier }) => {
+  const currencies = new Set(ranges.flatMap(({ snapshot }) => (snapshot ? [snapshot.currency] : [])))
+  const currency = currencies.size === 1 ? currencies.values().next().value : undefined
+  const periods = ranges.map(({ start, end, snapshot, cherryInMultiplier, cacheWriteOneHourMultiplier }) => {
     const current =
       (!date || date === today) &&
       (end > start ? currentMinute >= start && currentMinute < end : currentMinute >= start || currentMinute < end)
@@ -115,13 +116,12 @@ export function BillingPreview({
         input: tier.inputPerMillionTokens,
         output: tier.outputPerMillionTokens,
         cacheRead: tier.cacheReadPerMillionTokens ?? tier.inputPerMillionTokens,
-        cacheWrite:
-          tier.cacheWritePerMillionTokens ??
-          (defaultBilling?.source === 'cherryin' ? undefined : tier.inputPerMillionTokens)
+        cacheWrite: tier.cacheWritePerMillionTokens ?? (cherryInMultiplier ? undefined : tier.inputPerMillionTokens)
       }
     }))
     return {
       start,
+      rowCurrency: currencies.size > 1 ? snapshot?.currency : undefined,
       label: `${formatTime(start)}–${formatTime(end)}`,
       rowProps: {
         title: current ? t('common.current') : undefined,
@@ -179,11 +179,14 @@ export function BillingPreview({
             </TableRow>
           </TableHeader>
           <TableBody aria-live="polite">
-            {periods.flatMap(({ start, label, rowProps, tiers, cacheWriteOneHourMultiplier }) =>
+            {periods.flatMap(({ start, label, rowCurrency, rowProps, tiers, cacheWriteOneHourMultiplier }) =>
               tiers.map(({ minInputTokens, rates }) => (
                 <TableRow key={`${start}:${minInputTokens}`} {...rowProps}>
                   <TableCell>
                     <span className="whitespace-nowrap tabular-nums">{label}</span>
+                    {rowCurrency && (
+                      <p className="text-xs text-muted-foreground">{`${rowCurrency} / ${t('models.price.million_tokens')}`}</p>
+                    )}
                     {tiers.length > 1 && (
                       <p className="text-xs text-muted-foreground">
                         {t('models.price.tier_from', { boundary: minInputTokens })}
@@ -220,7 +223,7 @@ export function BillingPreview({
       )}
       {showImages && (
         <>
-          {showTokens && <div className="text-right text-xs text-muted-foreground">{imageUnit}</div>}
+          {showTokens && imageUnit && <div className="text-right text-xs text-muted-foreground">{imageUnit}</div>}
           <Table>
             <TableHeader>
               <TableRow>
@@ -229,9 +232,14 @@ export function BillingPreview({
               </TableRow>
             </TableHeader>
             <TableBody aria-live="polite">
-              {periods.map(({ start, label, rowProps, imagePrice }) => (
+              {periods.map(({ start, label, rowCurrency, rowProps, imagePrice }) => (
                 <TableRow key={start} {...rowProps}>
-                  <TableCell className="whitespace-nowrap tabular-nums">{label}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">
+                    {label}
+                    {rowCurrency && (
+                      <p className="text-xs text-muted-foreground">{`${rowCurrency} / ${t('models.price.image')}`}</p>
+                    )}
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">{formatRate(imagePrice)}</TableCell>
                 </TableRow>
               ))}
