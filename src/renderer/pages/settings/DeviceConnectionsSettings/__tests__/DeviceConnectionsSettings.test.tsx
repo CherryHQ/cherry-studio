@@ -1,5 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render as renderReact, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -1307,6 +1307,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUseDataApiUtils.mockMutationWithTrigger('DELETE', '/api-gateway/paired-devices/:id', trigger)
     const user = userEvent.setup()
     render(<DeviceConnectionsSettings />)
+    expect(mockUseQuery).toHaveBeenCalledWith('/api-gateway/paired-devices', { query: { includeRetired: true } })
     expect(screen.queryByRole('button', { name: enUS['deviceConnections.devices.revoke'] })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: enUS['common.delete'] }))
     const dialog = await screen.findByRole('dialog', { name: enUS['common.delete'] })

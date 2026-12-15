@@ -21,7 +21,12 @@ export async function moveIdentityFile(from: string, to: string): Promise<void> 
     return
   }
   await rename(from, to)
-  const directory = await open(dirname(to), 'r')
+  await syncIdentityDirectory(to)
+}
+
+export async function syncIdentityDirectory(file: string): Promise<void> {
+  if (windows) return
+  const directory = await open(dirname(file), 'r')
   try {
     await directory.sync()
   } finally {

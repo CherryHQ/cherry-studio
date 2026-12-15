@@ -2,6 +2,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
+import { apiGatewayPairedDeviceHandlers } from '@data/api/handlers/apiGatewayPairedDevices'
 import { apiGatewayPairedDeviceTable } from '@data/db/schemas/apiGatewayPairedDevice'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
@@ -64,21 +65,25 @@ describe('ApiGatewayPairedDeviceService', () => {
     for (const grant of fresh.authorization.grants) expect(authorization.grants).not.toContainEqual(grant)
   })
 
-  it('lets the user delete retired receipts without deleting a newly reapproved peer', () => {
+  it('forwards retired-device filters through DataApi without deleting a reapproved peer', async () => {
+    const list = apiGatewayPairedDeviceHandlers['/api-gateway/paired-devices'].GET
+    const remove = apiGatewayPairedDeviceHandlers['/api-gateway/paired-devices/:id'].DELETE
     const input = { name: 'Phone', platform: 'ios', peerIdentity: 'phone', capabilities: ['agent' as const] }
     const { device, authorization } = apiGatewayPairedDeviceService.approveRemote(input)
     const key = { deviceId: device.id, grantId: authorization.grants[0].grantId, commandId: 'command' }
     remoteCommandService.admit(key, { method: 'agent.messages.send', identityDigest: 'digest' })
     apiGatewayPairedDeviceService.revokeAllRemoteGrants()
-    expect(apiGatewayPairedDeviceService.list({ includeRetired: true })).toEqual([
+    await expect(list({})).resolves.toEqual([])
+    await expect(list({ query: { includeRetired: true } })).resolves.toEqual([
       expect.objectContaining({ id: device.id, remoteAccess: { capabilities: [] } })
     ])
     const fresh = apiGatewayPairedDeviceService.approveRemote(input)
-    expect(() => apiGatewayPairedDeviceService.delete(device.id, { retiredOnly: true })).toThrow()
+    const cleanup = { params: { id: device.id }, query: { retiredOnly: true } }
+    await expect(remove(cleanup)).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
     expect(apiGatewayPairedDeviceService.getRemoteAuthorization(device.id, 'phone')).toEqual(fresh.authorization)
     apiGatewayPairedDeviceService.revokeAllRemoteGrants()
     expect(remoteCommandService.get(key)).toBeDefined()
-    apiGatewayPairedDeviceService.delete(device.id, { retiredOnly: true })
+    await remove(cleanup)
     expect(remoteCommandService.get(key)).toBeUndefined()
   })
 

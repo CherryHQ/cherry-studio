@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -6,13 +6,16 @@ import { setupTestDatabase } from '@test-helpers/db'
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('node:fs/promises', { spy: true })
 const fault = vi.hoisted(() => ({ target: '' }))
 vi.mock(import('../identityFiles'), async (original) => {
-  const { moveIdentityFile } = await original()
+  const files = await original()
   return {
+    ...files,
     moveIdentityFile: async (from: string, to: string) => {
       if (to === fault.target) throw new Error('Injected rename failure')
-      await moveIdentityFile(from, to)
+      if (to + '.open' === fault.target) vi.mocked(open).mockRejectedValueOnce(new Error('Directory unavailable'))
+      await files.moveIdentityFile(from, to)
       if (to + '.flush' === fault.target) throw new Error('Injected flush failure')
     }
   }
@@ -76,6 +79,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   fault.target = ''
+  vi.mocked(open).mockReset()
   await rm(dir, { recursive: true, force: true })
   vi.restoreAllMocks()
   expect(storage.isEncryptionAvailable).toHaveBeenCalledTimes(expectedSyncProbeCalls)
@@ -164,6 +168,35 @@ describe('loadDesktopIdentity', () => {
     fault.target = ''
     expect(deviceIdentityId(await loadDesktopIdentity())).toBe(expected)
     expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+  })
+
+  it.skipIf(windows)('keeps recovery closed until the journal retirement is durable on retry', async () => {
+    const { device } = approve()
+    const confirmed = await offer()
+    const journal = path.join(dir, 'feature.remote_access.identity_reset_file')
+    fault.target = journal + '.tmp.open'
+    await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow('Directory unavailable')
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+    await expect(stat(journal)).rejects.toMatchObject({ code: 'ENOENT' })
+    const expected = await readFile(journal + '.tmp', 'utf8')
+
+    vi.mocked(open).mockRejectedValueOnce(new Error('Directory still unavailable'))
+    await expect(loadDesktopIdentity()).rejects.toThrow('Directory still unavailable')
+    expect(await readFile(journal + '.tmp', 'utf8')).toBe(expected)
+
+    expect(deviceIdentityId(await loadDesktopIdentity())).toBe(expected)
+    await expect(stat(journal + '.tmp')).rejects.toMatchObject({ code: 'ENOENT' })
+    const fresh = approve()
+    expect(deviceIdentityId(await loadDesktopIdentity())).toBe(expected)
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(fresh.authorization)
+  })
+
+  it('never treats an unpublished temporary journal as authority to revoke grants', async () => {
+    const original = deviceIdentityId(await loadDesktopIdentity())
+    const { device, authorization } = approve()
+    await writeFile(path.join(dir, 'feature.remote_access.identity_reset_file.tmp'), original)
+    expect(deviceIdentityId(await loadDesktopIdentity())).toBe(original)
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
   })
 
   it.each(['database', 'replacement', 'cleanup'])('finishes the same reset after interrupted %s', async (phase) => {
@@ -270,11 +303,28 @@ describe('loadDesktopIdentity', () => {
     expect(storage.encryptStringAsync).toHaveBeenCalledTimes(0)
   })
 
+  it('keeps missing-key recovery retry-only until async Linux encryption is protected', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    expectedSyncProbeCalls = 3
+    const { device, authorization } = approve()
+    const onResetAvailable = vi.fn()
+    storage.encryptStringAsync.mockImplementation(async (value) => Buffer.from('v10' + value))
+    for (let i = 0; i < 2; i++) {
+      await expect(loadDesktopIdentity({ onResetAvailable })).rejects.toThrow()
+      expect(onResetAvailable).not.toHaveBeenCalled()
+    }
+    storage.encryptStringAsync.mockImplementation(async (value) => Buffer.from('v11' + value))
+    expect((await offer()).devices).toBe(1)
+    expect(await files()).toEqual({})
+    expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
+  })
+
   it('refuses a round-trippable Linux fallback before staging or revoking access', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
     expectedSyncProbeCalls = 3
     const { device, authorization } = approve()
     await writeFile(path.join(dir, 'remote-identity.enc'), 'damaged')
+    storage.encryptStringAsync.mockImplementation(async (value) => Buffer.from('v11' + value))
     const confirmed = await offer()
     storage.decryptStringAsync.mockImplementation(async (value) => ({
       result: value.toString().replace(/^v1[01]/, ''),
@@ -284,7 +334,6 @@ describe('loadDesktopIdentity', () => {
     await expect(loadDesktopIdentity({ confirmed })).rejects.toThrow(/protected/)
     expect(await files()).toEqual({ 'remote-identity.enc': 'damaged' })
     expect(devices.getRemoteAuthorization(device.id, 'phone')).toEqual(authorization)
-    storage.encryptStringAsync.mockImplementationOnce(async (value) => Buffer.from('v11' + value))
     await loadDesktopIdentity({ confirmed })
     expect(devices.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
   })

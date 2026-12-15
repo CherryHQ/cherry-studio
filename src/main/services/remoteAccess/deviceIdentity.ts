@@ -9,7 +9,7 @@ import { createDeviceIdentity, deviceIdentityId } from '@cherrystudio/remote-tra
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { loggerService } from '@logger'
 
-import { moveIdentityFile } from './identityFiles'
+import { moveIdentityFile, syncIdentityDirectory } from './identityFiles'
 
 const logger = loggerService.withContext('RemoteDeviceIdentity')
 
@@ -155,6 +155,13 @@ export async function loadDesktopIdentity({ confirmed, onResetAvailable }: LoadO
     return finishReset(paths, journal.toString())
   }
 
+  // Retirement can fail after rename. A leftover temp may also predate publication, so never replay it.
+  const temp = paths.journal + '.tmp'
+  if (mayExist(temp)) {
+    await syncIdentityDirectory(temp)
+    await rm(temp, { force: true })
+  }
+
   const sealed = await readIfExists(paths.sealed)
   const plain = sealed ? undefined : await readIfExists(paths.plain)
   let base64 = plain?.toString()
@@ -183,7 +190,11 @@ export async function loadDesktopIdentity({ confirmed, onResetAvailable }: LoadO
   const secure = !!sealed || (await hasOsProtectedKeyStore(process.platform))
   if (sealed || plain || current.devices || confirmed) {
     if (secure && confirmed?.digest === current.digest) return replaceIdentity(paths, confirmed, sealed)
-    if (secure) onResetAvailable?.(current)
+    if (secure && onResetAvailable) {
+      // Check the async provider with non-secret data before offering a Linux reset.
+      if (process.platform === 'linux') requireProtectedCiphertext(await safeStorage.encryptStringAsync('probe'))
+      onResetAvailable(current)
+    }
     throw new Error('Desktop identity is unreadable or missing')
   }
 
