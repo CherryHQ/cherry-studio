@@ -192,6 +192,13 @@ describe('ai.agent.session.delete IPC schema', () => {
   })
 })
 
+it('requires a valid workspace source and session for workspace switching', () => {
+  const schema = aiRequestSchemas['ai.agent.session.workspace.set'].input
+  expect(schema.safeParse({ sessionId: 'session', workspace: { type: 'system' } }).success).toBe(true)
+  expect(schema.safeParse({ sessionId: 'session', workspace: { type: 'user' } }).success).toBe(false)
+  expect(schema.safeParse({ sessionId: '', workspace: { type: 'system' } }).success).toBe(false)
+})
+
 describe('ai.agent.session.restore IPC schema', () => {
   const restoreSession = aiRequestSchemas['ai.agent.session.restore'].input
 

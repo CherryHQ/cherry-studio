@@ -116,6 +116,24 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     expect(existsSync(workspace.path)).toBe(false)
   })
 
+  it('does not grant a queued acquisition after a failed release rolls back', async () => {
+    const input = { sessionId: workspace.id, cwd: root, owner: { kind: 'runtime' as const, contextId: 'first' } }
+    const id = await service.acquireUsage(input)
+    const entered = Promise.withResolvers<void>()
+    const sync = Promise.withResolvers<void>()
+    vi.spyOn(storage, 'syncWorkspaceStorageDirectory').mockImplementationOnce(() => {
+      entered.resolve()
+      return sync.promise
+    })
+    const release = service.releaseUsage(id)
+    await entered.promise
+    const next = service.acquireUsage(input)
+    sync.reject(new Error('disk full'))
+    await expect(release).rejects.toThrow('disk full')
+    await expect(next).rejects.toThrow('verification')
+    expect(await service.retryUsageJournal(id)).toBe(true)
+  })
+
   it('retries only the journal after confirmed cleanup and allows admission again', async () => {
     const input = { sessionId: workspace.id, cwd: root, owner: { kind: 'runtime' as const, contextId: 'released' } }
     const id = await service.acquireUsage(input)

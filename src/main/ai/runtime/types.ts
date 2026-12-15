@@ -122,6 +122,8 @@ export interface AgentRuntimeConnectInput {
    * the later `steer-boundary` confirms placement without creating another execution.
    */
   onSteerInjected?: (inputIds: readonly string[]) => void
+  /** The failed attempt launched nothing or confirmed that its partial connection closed. */
+  onStartupReleased?: () => void
   /**
    * Host-owned retry of another connection's failed close that blocks this connect, so the host's close
    * bookkeeping for `sessionId` and its close deadline apply.

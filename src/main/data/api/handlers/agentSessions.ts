@@ -8,7 +8,6 @@
  * session relation.
  */
 
-import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toDataApiError } from '@shared/data/api/errors'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
@@ -19,7 +18,6 @@ import {
   LatestAgentSessionQuerySchema,
   ListAgentSessionsQuerySchema,
   MoveAgentSessionSchema,
-  SetAgentSessionWorkspaceSchema,
   UpdateAgentSessionSchema
 } from '@shared/data/api/schemas/agentSessions'
 import type { HandlersFor } from '@shared/data/api/types'
@@ -69,15 +67,6 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
       const parsed = MoveAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
       return agentSessionService.move(params.sessionId, parsed.data)
-    }
-  },
-
-  '/agent-sessions/:sessionId/workspace': {
-    PUT: async ({ params, body }) => {
-      agentSessionService.getConversationById(params.sessionId)
-      const parsed = SetAgentSessionWorkspaceSchema.safeParse(body)
-      if (!parsed.success) throw toDataApiError(parsed.error)
-      return application.get('AgentLifecycleService').setSessionWorkspace(params.sessionId, parsed.data)
     }
   },
 

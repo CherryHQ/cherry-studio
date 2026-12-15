@@ -123,7 +123,14 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
     for (const [storeId, slot] of this.backends) {
       const owner = slot.owner
-      if (slot.connections.size || !owner?.ownsRecoveryUsage(usageId)) continue
+      if (!owner?.ownsRecoveryUsage(usageId)) continue
+      // Failed pre-adoption cleanup leaves the original connection in the slot. Its close queues on this store.
+      const closing = [...slot.connections.values()].find((connection) => connection.isClosing)
+      if (closing) {
+        await closing.close()
+        return true
+      }
+      if (slot.connections.size) continue
       return this.operations.queue(storeId, async () => {
         if (this.backends.get(storeId) !== slot || slot.owner !== owner || slot.connections.size) return false
         await owner.shutdown()
@@ -416,7 +423,13 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       }
       return requested
     } catch (error) {
-      for (const connection of preparing) await connection.close()
+      for (const connection of preparing) {
+        try {
+          await connection.close()
+        } catch (cause) {
+          logger.warn('Durable preparation cleanup requires retry', { cause, storeId })
+        }
+      }
       throw error
     } finally {
       inPreparation = false

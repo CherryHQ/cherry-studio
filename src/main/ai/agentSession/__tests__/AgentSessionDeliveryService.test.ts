@@ -897,6 +897,7 @@ describe('AgentSessionDeliveryService', () => {
       deletedIds: ['target']
     })
 
+    expect(order).toEqual(expect.arrayContaining(['forks-cancelled', 'runtime-closed']))
     expect(order.at(-1)).toBe('workspace-removed')
     expect(order.indexOf('forks-cancelled')).toBeLessThan(order.indexOf('workspace-removed'))
     expect(order.indexOf('runtime-closed')).toBeLessThan(order.indexOf('workspace-removed'))

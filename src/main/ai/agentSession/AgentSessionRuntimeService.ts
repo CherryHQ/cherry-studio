@@ -2962,15 +2962,22 @@ export class AgentSessionRuntimeService extends BaseService {
       ...this.inputCallbacks(entry, attemptId),
       retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
     }
-    const workspace = agentSessionService.getById(entry.sessionId).workspace
+    const session = agentSessionService.getById(entry.sessionId)
+    const workspace = session.workspace
+    const cwd = getSessionWorkingDirectory(session)
     const storage = application.get('AgentWorkspaceStorageService')
     const usageId = await storage.acquireUsage({
       sessionId: entry.sessionId,
-      cwd: workspace.path,
+      cwd,
       owner: { kind: 'runtime', contextId: attemptId }
     })
+    let released = false
+    request.onStartupReleased = () => {
+      released = true
+    }
     const connection = await driver.connect(request).catch(async (error: unknown) => {
       if (
+        released ||
         error instanceof NativeContextUnavailableError ||
         (driver.type === 'local' && isAgentSessionWorkspaceError(error))
       ) {
@@ -2991,29 +2998,20 @@ export class AgentSessionRuntimeService extends BaseService {
       if (this.isCurrentEntry(entry)) throw new AgentSessionEditError('busy')
       return false
     }
-    let staleLocal = false
-    if (connection.localRuntime) {
-      try {
-        staleLocal = (await connection.reconcile(target)) !== 'current'
-      } catch (error) {
-        await this.closeRuntimeConnection(connection, entry, false, interrupt)
-        throw error
-      }
-    }
-    const currentWorkspace = agentSessionService.getById(entry.sessionId).workspace
-    if (
-      currentWorkspace.id !== workspace.id ||
-      currentWorkspace.path !== workspace.path ||
-      staleLocal ||
-      !this.isCurrentGeneration(entry, attemptId) ||
-      entry.closing ||
-      !this.connectionTargetEquals(entry, target)
-    ) {
-      await this.closeRuntimeConnection(connection, entry, false, interrupt)
-      return false
-    }
-
+    const stale = () =>
+      !this.isCurrentGeneration(entry, attemptId) || entry.closing || !this.connectionTargetEquals(entry, target)
     try {
+      const staleLocal = connection.localRuntime && !stale() && (await connection.reconcile(target)) !== 'current'
+      const current = staleLocal || stale() ? undefined : agentSessionService.getById(entry.sessionId)
+      if (
+        !current ||
+        current.workspace.id !== workspace.id ||
+        current.workspace.path !== workspace.path ||
+        getSessionWorkingDirectory(current) !== cwd
+      ) {
+        await this.closeRuntimeConnection(connection, entry, false, interrupt)
+        return false
+      }
       if (localOverrides && !(await this.restoreLocalSessionOverrides(entry, connection, attemptId, localOverrides))) {
         await this.closeRuntimeConnection(connection, entry, false, interrupt)
         return false
@@ -5768,6 +5766,8 @@ export class AgentSessionRuntimeService extends BaseService {
         })
       ])
     } catch (error) {
+      const usageId = this.workspaceUsage.get(connection)
+      if (usageId) application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(usageId)
       const failed = this.failedClosures.get(sessionId) ?? new Set<AgentRuntimeConnection>()
       failed.add(connection)
       if (resumeToken) this.failedClosureResumeTokens.set(connection, resumeToken)

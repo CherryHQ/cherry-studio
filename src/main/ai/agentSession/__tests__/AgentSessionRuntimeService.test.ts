@@ -6141,6 +6141,36 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('on-demand session command catalog', () => {
+    it('closes a late catalog connection after the conversation disappears during archive', async () => {
+      const connection = {
+        ...createAsyncQueue<AgentRuntimeEvent>(),
+        send: vi.fn(),
+        reconcile: vi.fn(),
+        getSupportedCommands: vi.fn()
+      }
+      const pending = createDeferred<typeof connection>()
+      const connect = vi.fn(() => pending.promise)
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect,
+        validateSession: vi.fn()
+      })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      const service = new AgentSessionRuntimeService()
+      const refreshing = service.refreshSessionCommands('session-1')
+      await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+      mocks.getSessionById.mockImplementation(() => {
+        throw new Error('archived')
+      })
+      const closing = service.closeSessionForArchive('session-1')
+      pending.resolve(connection)
+      await Promise.allSettled([refreshing, closing])
+      expect(connection.close).toHaveBeenCalledOnce()
+      expect(connection.getSupportedCommands).not.toHaveBeenCalled()
+    })
+
     it('opens the connection without a turn and caches the slash-command catalog', async () => {
       const commands = [{ name: 'clear', description: 'Clear conversation' }]
       const events = createAsyncQueue<any>()
@@ -6605,6 +6635,7 @@ describe('AgentSessionRuntimeService', () => {
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
         retryClose: expect.any(Function),
+        onStartupReleased: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),
@@ -6723,6 +6754,7 @@ describe('AgentSessionRuntimeService', () => {
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
         retryClose: expect.any(Function),
+        onStartupReleased: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),
