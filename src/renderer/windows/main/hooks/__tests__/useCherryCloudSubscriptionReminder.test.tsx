@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
 import { toast } from '@renderer/services/toast'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type {
@@ -194,6 +195,9 @@ describe('useCherryCloudSubscriptionReminder', () => {
     request.mockImplementation(async (route, input) =>
       route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: adopted } : fallback(route, input)
     )
+    vi.mocked(dataApiService.get).mockImplementation(async (path: string) =>
+      path === '/models/cherryai-subscription::auto' ? { name: 'Auto Router' } : undefined
+    )
     renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
     await waitFor(() =>
       expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
@@ -205,10 +209,9 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
     expect(request).toHaveBeenCalledWith('cherry_cloud.default_model.adopt', { modelId: 'cherryai-subscription::auto' })
   }
-  // The server names the catalog default 默认, so the notice must not repeat the name.
-  it('announces the switch to the default model when main reports that a default changed', async () => {
+  it('names the adopted model when main reports that a default changed', async () => {
     await activateWithAdoption(true)
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('已切换为默认模型'))
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router'))
   })
   it('shows no model notice when main reports that no default changed', async () => {
     await activateWithAdoption(false)

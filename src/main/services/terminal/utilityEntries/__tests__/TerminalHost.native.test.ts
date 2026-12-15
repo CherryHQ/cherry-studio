@@ -79,6 +79,58 @@ function createHost(outputDelayMs = 0) {
 describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { tags: ['native/macos'] }, () => {
   beforeAll(() => execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root }))
 
+  it('preserves legacy mouse coordinates through PTY writes and wheel repetition', async () => {
+    const item = createHost()
+    const id = terminalResourceId.parse(randomUUID())
+    try {
+      await item.run({ kind: 'bind', context })
+      await item.run({
+        kind: 'start',
+        id,
+        context,
+        retention: { kind: 'session' },
+        launch: {
+          kind: 'pty',
+          shell: 'bash',
+          file: '/bin/bash',
+          args: [
+            '--noprofile',
+            '--norc',
+            '-c',
+            "stty raw -echo; printf '\\033[?1000hREADY'; dd bs=1 count=18 2>/dev/null | od -An -tx1 | tr -d '[:space:]'"
+          ],
+          cwd: root,
+          env: { PATH: '/usr/bin:/bin' },
+          cols: 128,
+          rows: 24
+        }
+      })
+      const output = () => Buffer.from(item.host.read(item.host.init.host, id, 0, 1024).data).toString()
+      await expect.poll(output).toContain('READY')
+      await item.run({ kind: 'control', id, actor: { kind: 'user' }, controlRevision: 0, target: { kind: 'user' } })
+      const control = { id, actor: { kind: 'user' }, controlRevision: 1, geometryEpoch: 0 } as const
+      const event = {
+        mods: 0,
+        x: 761,
+        y: 17,
+        screenWidth: 1024,
+        screenHeight: 384,
+        cellWidth: 8,
+        cellHeight: 16,
+        paddingLeft: 0,
+        paddingRight: 0,
+        paddingTop: 0,
+        paddingBottom: 0,
+        anyButtonPressed: false
+      }
+      await item.run({ ...control, kind: 'mouse', event: { ...event, action: 'press', button: 1 } })
+      await item.run({ ...control, kind: 'wheel', rows: -2, event: { ...event, x: 769, action: 'press', button: 4 } })
+      await expect.poll(output).toContain('1b5b4d2080221b5b4d6081221b5b4d608122')
+    } finally {
+      await item.dispose()
+    }
+  })
+
   it('answers a burst of terminal queries without closing the PTY', async () => {
     const item = createHost()
     const id = terminalResourceId.parse(randomUUID())

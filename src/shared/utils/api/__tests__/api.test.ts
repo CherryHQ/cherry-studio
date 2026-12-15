@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import {
   formatApiHost,
@@ -307,7 +307,9 @@ describe('api', () => {
 
   describe('withoutTrailingSharp', () => {
     it('removes trailing # from URL', () => {
-      expect(withoutTrailingSharp('https://api.example.com#')).toBe('https://api.example.com')
+      const result = withoutTrailingSharp('https://api.example.com#')
+      expectTypeOf(result).toEqualTypeOf<string>()
+      expect(result).toBe('https://api.example.com')
       expect(withoutTrailingSharp('http://localhost:3000#')).toBe('http://localhost:3000')
     })
 

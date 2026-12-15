@@ -201,6 +201,12 @@ vi.mock('@application', () => ({
   application: {
     getPath: mocks.getPath,
     get: (name: string) => {
+      if (name === 'TerminalService')
+        return {
+          closeConversation: async () => [],
+          prepareReopenConversation: async () => {},
+          reopenConversation: async () => {}
+        }
       if (name === 'AgentSessionRuntimeService') return runtime
       if (name === 'AiStreamManager') return manager
       if (name === 'DbService') return dbService
@@ -425,6 +431,9 @@ describe('AgentSessionDeliveryService', () => {
       model: 'provider::model',
       type: 'claude-code'
     })
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
     expect(mocks.send).toHaveBeenCalledOnce()
