@@ -362,7 +362,7 @@ describe('GenUiRenderer', () => {
       expect(document.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
     })
 
-    it('keeps a failed thumbnail named and titled without visible text or a scroll area', () => {
+    it('shows alt text in a failed thumbnail without a scroll area', () => {
       const thumbnail = image('thumb', 'https://example.com/thumb.png', 'Trail')
       renderUi({ elements: [{ ...thumbnail, props: { ...thumbnail.props, size: 'thumbnail' } }] })
       fireEvent.error(screen.getByRole('img', { name: 'Trail' }))
@@ -370,7 +370,7 @@ describe('GenUiRenderer', () => {
       const placeholder = screen.getByRole('img', { name: 'Trail' })
       expect(placeholder.getAttribute('aria-label')).toBe('Trail')
       expect(placeholder.title).toBe('Trail')
-      expect(placeholder.textContent).toBe('')
+      expect(placeholder.textContent).toBe('Trail')
       expect(document.querySelector('[data-slot="scroll-area"]')).toBeNull()
     })
 
