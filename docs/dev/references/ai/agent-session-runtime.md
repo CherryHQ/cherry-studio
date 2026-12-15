@@ -184,8 +184,12 @@ records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
 
 The bound conversation is the Agent's conversation chosen in the task form
-(`reuseSessionId`), or the conversation where the Agent created the task with
-`cron add` and `reuse_session`. Without one, the first run creates and binds it.
+(`reuseSessionId`), or one the Agent binds through the `cron` tool. `add` binds the
+calling conversation unless `reuse_session` is false, `update` with `reuse_session`
+binds it, and `session_id` names another conversation of the same Agent instead.
+When the calling conversation already serves another task, the task stays where it
+was and the tool result tells the Agent where its results go. Without a bound
+conversation, the first run creates and binds it.
 A conversation serves at most one task, and a task bound to a chosen
 conversation uses that conversation's workspace.
 
@@ -195,8 +199,10 @@ that checks for a running record whose job still runs. The job output stays
 `skipped` with reason code `run-in-progress` for older readers.
 
 A run ends with a JSON result, `{summary, report}` (`taskRunResult.ts`). The summary
-is one sentence for the user and is stored in the audit row; the report is text for
-the Agent in the receiving conversation, or null. A run session's runtime enforces
+is one sentence for the user that states the result, and is stored in the audit row;
+the report is text for the Agent in the receiving conversation, or null. The run
+prompt (`scheduledTriggerFraming.ts`) tells a manual or catch-up run that it does not
+start at the scheduled time. A run session's runtime enforces
 the schema: Claude Code through `outputFormat`, Codex through `outputSchema` on
 prompt turns, and Pi Durable through a root-only `onYield` hook that asks once more.
 A final reply that is still not a valid result keeps its text as the report and

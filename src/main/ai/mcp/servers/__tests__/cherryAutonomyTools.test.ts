@@ -80,7 +80,9 @@ vi.mock('@data/services/AgentSessionService', () => ({
     getById: mockGetSession,
     getLatestActive: mockGetLatestActive,
     listAddressableByCursor: mockListSessions,
-    searchWithMetadataEvidence: mockSearchSessions
+    searchWithMetadataEvidence: mockSearchSessions,
+    // No calling conversation is bindable here; binding is covered by cherryCron.integration.test.ts.
+    getTaskBindingFactsTx: () => null
   }
 }))
 
@@ -889,7 +891,8 @@ describe('cherry-tools autonomy tools', () => {
         trigger: { kind: 'cron', expr: '0 9 * * 1-5' },
         workspace: WORKSPACE_SOURCE,
         timeoutMinutes: undefined,
-        channelIds: undefined
+        channelIds: undefined,
+        reuseSession: true
       })
     })
 
@@ -911,7 +914,8 @@ describe('cherry-tools autonomy tools', () => {
         trigger: { kind: 'interval', ms: 30 * 60_000 },
         workspace: WORKSPACE_SOURCE,
         timeoutMinutes: undefined,
-        channelIds: undefined
+        channelIds: undefined,
+        reuseSession: true
       })
     })
 
