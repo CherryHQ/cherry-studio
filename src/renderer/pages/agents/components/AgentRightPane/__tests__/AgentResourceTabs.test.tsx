@@ -55,7 +55,7 @@ const original: TerminalResourceView = {
 }
 let resources: TerminalResourceView[]
 let requests: string[]
-let recovered: boolean
+let pendingCleanup: boolean
 let bashRunning: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
@@ -70,8 +70,7 @@ const record = {
   id: '33333333-3333-4333-8333-333333333333',
   sessionId: 'purged-conversation',
   cwd: '/retained/old-workspace',
-  owner: { kind: 'terminal', resourceId: original.id, generation: '44444444-4444-4444-8444-444444444444' },
-  createdAt: 1
+  owner: { kind: 'terminal', resourceId: original.id, generation: '44444444-4444-4444-8444-444444444444' }
 }
 beforeEach(() => {
   resetPopupMocks()
@@ -79,7 +78,7 @@ beforeEach(() => {
   resources = [{ ...original }]
   requests = []
   bashRunning = false
-  recovered = false
+  pendingCleanup = false
   creation = undefined
   limited = false
   rejectCreation = false
@@ -121,9 +120,8 @@ beforeEach(() => {
         : resources
       return { ok: true, data: { resources: items, truncated: limited } }
     }
-    if (route === 'terminal.cleanup.status')
-      return { ok: true, data: { count: recovered ? 1 : 0, recoveryFailed: false } }
-    if (route === 'terminal.cleanup.list') return { ok: true, data: recovered ? [record] : [] }
+    if (route === 'terminal.cleanup.status') return { ok: true, data: { count: pendingCleanup ? 1 : 0 } }
+    if (route === 'terminal.cleanup.list') return { ok: true, data: pendingCleanup ? [record] : [] }
     if (route === 'terminal.cleanup.retry') {
       expect(payload).toEqual({ id: record.id })
       return { ok: true, data: { status: 'unavailable' } }
@@ -576,9 +574,9 @@ it('promotes a pending Bash call without opening a tab or re-executing the comma
   expect(requests).not.toContain('terminal.create')
 })
 
-it('keeps recovered cleanup discoverable after its conversation was purged and retry is unavailable', async () => {
+it('keeps unconfirmed cleanup discoverable after its conversation was purged and retry is unavailable', async () => {
   resources = []
-  recovered = true
+  pendingCleanup = true
   const user = userEvent.setup()
   mount()
   await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
@@ -849,7 +847,7 @@ it('observes lost Host cleanup with the terminal pane hidden', async () => {
   })
   render(<App open={false} />)
   await waitFor(() => expect(screen.getByLabelText('Cleanup count')).toHaveTextContent('0'))
-  recovered = true
+  pendingCleanup = true
   act(() => notify())
   await waitFor(() => expect(screen.getByLabelText('Cleanup count')).toHaveTextContent('1'))
 })
