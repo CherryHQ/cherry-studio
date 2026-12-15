@@ -607,6 +607,7 @@ export class TerminalHost {
         launch,
         onOutput: (data, source) => {
           const output = (chunk: Uint8Array) => {
+            if (!chunk.byteLength) return
             const start = capture.cursor
             capture.append(chunk)
             const last = resource.sources.at(-1)
@@ -1280,10 +1281,14 @@ export class TerminalHost {
         if (previous.cursor < resource.capture.cursor) {
           let output = resource.capture.read(previous.cursor, 60 * 1024)
           const source = resource.sources.find((item) => item.end > output.start)
+          let frameSource: 'stdout' | 'stderr' | 'terminal' = 'terminal'
           if (source) {
-            const start = Math.max(output.start, source.start)
-            output = resource.capture.read(start, Math.min(60 * 1024, source.end - start))
-            output.truncated ||= start > previous.cursor
+            // Preserve bytes still in capture when the 4,096-entry source ring evicts older tags.
+            const untagged = source.start > output.start
+            const limit = Math.min(60 * 1024, (untagged ? source.start : source.end) - output.start)
+            output = resource.capture.read(output.start, limit)
+            output.truncated ||= output.start > previous.cursor
+            if (!untagged) frameSource = source.source
           }
           await context.write({
             metadata: {
@@ -1293,7 +1298,7 @@ export class TerminalHost {
               next: output.next,
               end: output.end,
               truncated: output.truncated,
-              source: source?.source ?? 'terminal'
+              source: frameSource
             },
             payload: output.data
           })

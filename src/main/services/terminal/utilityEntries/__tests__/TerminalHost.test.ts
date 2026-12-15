@@ -1,0 +1,286 @@
+import { randomUUID } from 'node:crypto'
+import path from 'node:path'
+
+import { describe, expect, it, vi } from 'vitest'
+
+import {
+  terminalConversationId,
+  terminalGeneration,
+  terminalOperationId,
+  terminalResourceId,
+  type TerminalCleanup,
+  type TerminalCommand,
+  type TerminalContext,
+  type TerminalLaunch,
+  type TerminalMutation
+} from '../../contracts'
+import type { ManagedProcessOptions } from '../ManagedProcess'
+
+const { processes, FakeManagedProcess } = vi.hoisted(() => {
+  const processes = new Map<string, FakeManagedProcess>()
+  class FakeManagedProcess {
+    constructor(readonly options: ManagedProcessOptions) {
+      processes.set(options.id, this)
+    }
+
+    start = vi.fn(async () => {})
+    write = vi.fn(async () => {})
+    resize = vi.fn()
+    close = vi.fn(async (): Promise<TerminalCleanup> => {
+      this.options.onClosed('confirmed')
+      return 'confirmed'
+    })
+
+    emitOutput(data: Uint8Array, source: 'stdout' | 'stderr' | 'terminal') {
+      this.options.onOutput(data, source)
+    }
+  }
+  return { processes, FakeManagedProcess }
+})
+
+vi.mock('../ManagedProcess', () => ({ ManagedProcess: FakeManagedProcess }))
+
+import { TerminalHost } from '../TerminalHost'
+
+type OutputFrame = {
+  start: number
+  next: number
+  end: number
+  truncated: boolean
+  source: 'stdout' | 'stderr' | 'terminal'
+  data: Buffer
+}
+
+const context: TerminalContext = { contextId: 'runtime', bindingId: 'connection', revision: 0 }
+const root = process.cwd()
+const pipeLaunch: Extract<TerminalLaunch, { kind: 'pipe' }> = {
+  kind: 'pipe',
+  shell: 'bash',
+  file: '/bin/bash',
+  args: ['--noprofile', '--norc', '-c', 'true'],
+  cwd: root,
+  env: { PATH: '/usr/bin:/bin' },
+  stdin: ''
+}
+const logger = { debug() {}, info() {}, warn() {}, error() {} }
+
+async function createHarness() {
+  const host = new TerminalHost(
+    {
+      host: {
+        conversationId: terminalConversationId.parse(randomUUID()),
+        generation: terminalGeneration.parse(randomUUID())
+      },
+      helperFile: path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope'),
+      ghosttyDirectory: path.join(root, 'resources/terminal/ghostty')
+    },
+    logger
+  )
+  let sequence = 0
+  const run = (command: TerminalCommand) => {
+    sequence++
+    const mutation: TerminalMutation = {
+      host: host.init.host,
+      admissionRevision: 0,
+      operation: { id: terminalOperationId.parse(`${host.init.host.generation}:${sequence}`), sequence },
+      command
+    }
+    return host.mutate(mutation)
+  }
+
+  await run({ kind: 'bind', context })
+  const id = terminalResourceId.parse(randomUUID())
+  const receipt = await run({
+    kind: 'start',
+    id,
+    context,
+    retention: { kind: 'turn', turnId: 'turn-1' },
+    launch: pipeLaunch
+  })
+  expect(receipt.kind).toBe('resource')
+
+  const proc = processes.get(id)
+  if (!proc) throw new Error(`Missing FakeManagedProcess for ${id}`)
+
+  const observeUntil = async (expectedEnd: number): Promise<OutputFrame[]> => {
+    const frames: OutputFrame[] = []
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    try {
+      await host.observe(host.init.host, {
+        signal: controller.signal,
+        input: (async function* () {})(),
+        logger,
+        write: async (frame) => {
+          if (frame.metadata.kind !== 'output') return
+          frames.push({
+            start: Number(frame.metadata.start),
+            next: Number(frame.metadata.next),
+            end: Number(frame.metadata.end),
+            truncated: Boolean(frame.metadata.truncated),
+            source: frame.metadata.source as 'stdout' | 'stderr' | 'terminal',
+            data: frame.payload ? Buffer.from(frame.payload) : Buffer.alloc(0)
+          })
+          if (Number(frame.metadata.next) >= expectedEnd) controller.abort()
+        }
+      })
+    } finally {
+      clearTimeout(timer)
+      controller.abort()
+    }
+    expect(frames.at(-1)?.next ?? 0).toBe(expectedEnd)
+    return frames
+  }
+
+  const dispose = async () => {
+    processes.delete(id)
+    await host.seal(host.init.host, 1)
+  }
+
+  return { proc, observeUntil, dispose }
+}
+
+function assertContiguousBytes(
+  frames: OutputFrame[],
+  expectedStart: number,
+  expectedData: Buffer,
+  firstTruncated: boolean
+) {
+  expect(frames[0]?.start).toBe(expectedStart)
+  expect(frames[0]?.truncated).toBe(firstTruncated)
+  let cursor = expectedStart
+  for (const [index, frame] of frames.entries()) {
+    expect(frame.start).toBe(cursor)
+    expect(frame.next).toBe(frame.start + frame.data.length)
+    expect(frame.data.length).toBeGreaterThan(0)
+    expect(frame.data.length).toBeLessThanOrEqual(60 * 1024)
+    if (index > 0) expect(frame.truncated).toBe(false)
+    cursor = frame.next
+  }
+  expect(Buffer.concat(frames.map((frame) => frame.data))).toEqual(expectedData)
+}
+
+describe('TerminalHost.observe source metadata handling', () => {
+  it('preserves retained capture bytes without false truncation when >4,096 source runs roll', async () => {
+    const harness = await createHarness()
+    try {
+      const totalRuns = 4200
+      const chunkBytes = 4
+      const chunks: Buffer[] = []
+      for (let i = 0; i < totalRuns; i++) {
+        const buf = Buffer.from(String(i).padStart(chunkBytes, '0'))
+        chunks.push(buf)
+        harness.proc.emitOutput(buf, i % 2 === 0 ? 'stdout' : 'stderr')
+      }
+      const expected = Buffer.concat(chunks)
+      const frames = await harness.observeUntil(expected.length)
+
+      assertContiguousBytes(frames, 0, expected, false)
+
+      // The oldest 104 alternating runs [0, 416) roll out of the 4,096-entry source ring.
+      const evictedRuns = totalRuns - 4096
+      const evictedBytes = evictedRuns * chunkBytes
+      expect(frames[0]).toMatchObject({ start: 0, next: evictedBytes, source: 'terminal', truncated: false })
+      for (let i = evictedRuns; i < totalRuns; i++) {
+        const frame = frames[i - evictedRuns + 1]
+        expect(frame).toMatchObject({
+          start: i * chunkBytes,
+          next: (i + 1) * chunkBytes,
+          source: i % 2 === 0 ? 'stdout' : 'stderr',
+          truncated: false
+        })
+      }
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('bounds untagged evicted-source prefixes to 60 KiB frames without dropping bytes', async () => {
+    const harness = await createHarness()
+    try {
+      const chunks: Buffer[] = []
+      const prefixChunk = 20 * 1024
+      for (let i = 0; i < 4; i++) {
+        const buf = Buffer.alloc(prefixChunk, 65 + i)
+        chunks.push(buf)
+        harness.proc.emitOutput(buf, i % 2 === 0 ? 'stdout' : 'stderr')
+      }
+      for (let i = 0; i < 4096; i++) {
+        const buf = Buffer.from([97 + (i % 26)])
+        chunks.push(buf)
+        harness.proc.emitOutput(buf, i % 2 === 0 ? 'stdout' : 'stderr')
+      }
+      const expected = Buffer.concat(chunks)
+      const frames = await harness.observeUntil(expected.length)
+
+      assertContiguousBytes(frames, 0, expected, false)
+      expect(frames[0]).toMatchObject({ start: 0, next: 60 * 1024, source: 'terminal', truncated: false })
+      expect(frames[1]).toMatchObject({ start: 60 * 1024, next: 80 * 1024, source: 'terminal', truncated: false })
+      expect(frames[2]).toMatchObject({ start: 80 * 1024, next: 80 * 1024 + 1, source: 'stdout', truncated: false })
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('reports genuine 2 MiB capture overflow truncation for both single-source and rolled-source tails', async () => {
+    const cap = 2 * 1024 * 1024
+
+    // Positive control: single-source overflow where source metadata still covers the retained start.
+    const singleHarness = await createHarness()
+    try {
+      const overflowChunk = Buffer.alloc(cap + 100 * 1024, 87)
+      singleHarness.proc.emitOutput(overflowChunk, 'stdout')
+      const frames = await singleHarness.observeUntil(overflowChunk.length)
+      assertContiguousBytes(frames, 100 * 1024, overflowChunk.subarray(100 * 1024), true)
+      expect(frames.every((frame) => frame.source === 'stdout')).toBe(true)
+    } finally {
+      await singleHarness.dispose()
+    }
+
+    // Overflow followed by >4,096 alternating chunks so sources[0].start exceeds capture's retained start.
+    const rolledHarness = await createHarness()
+    try {
+      const overflowChunk = Buffer.alloc(cap + 100 * 1024, 88)
+      rolledHarness.proc.emitOutput(overflowChunk, 'stdout')
+
+      const tailChunks: Buffer[] = []
+      for (let i = 0; i < 4100; i++) {
+        const buf = Buffer.from(String(i).padStart(4, '0'))
+        tailChunks.push(buf)
+        rolledHarness.proc.emitOutput(buf, i % 2 === 0 ? 'stdout' : 'stderr')
+      }
+      const all = Buffer.concat([overflowChunk, ...tailChunks])
+      const expectedStart = all.length - cap
+      const expectedRetained = all.subarray(expectedStart)
+
+      const frames = await rolledHarness.observeUntil(all.length)
+      assertContiguousBytes(frames, expectedStart, expectedRetained, true)
+    } finally {
+      await rolledHarness.dispose()
+    }
+  })
+
+  it('ignores empty chunks so zero-length source spans do not crash observe()', async () => {
+    const harness = await createHarness()
+    try {
+      const first = Buffer.from('0000')
+      harness.proc.emitOutput(first, 'stdout')
+      harness.proc.emitOutput(new Uint8Array(0), 'stderr')
+
+      const tail: Buffer[] = [first]
+      for (let i = 1; i <= 4095; i++) {
+        const buf = Buffer.from(String(i).padStart(4, '0'))
+        tail.push(buf)
+        harness.proc.emitOutput(buf, i % 2 === 1 ? 'stdout' : 'stderr')
+      }
+      const expected = Buffer.concat(tail)
+      const frames = await harness.observeUntil(expected.length)
+
+      assertContiguousBytes(frames, 0, expected, false)
+      // Ignoring the empty stderr chunk lets the first stdout run coalesce with run 1, keeping all 4,096 runs tagged.
+      expect(frames[0]).toMatchObject({ start: 0, next: 8, source: 'stdout', truncated: false })
+    } finally {
+      await harness.dispose()
+    }
+  })
+})
