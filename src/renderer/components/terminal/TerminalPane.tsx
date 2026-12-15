@@ -37,11 +37,6 @@ export function TerminalPane({
           {terminal.error}
         </p>
       )}
-      {terminal.cleanup.data?.recoveryFailed && (
-        <p role="alert" className="px-3 py-2 text-xs text-warning">
-          {t('terminal.cleanup.protected')}
-        </p>
-      )}
       {cleanup ? (
         <CleanupRecord key={cleanup.id} record={cleanup} />
       ) : resource ? (

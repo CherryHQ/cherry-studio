@@ -159,7 +159,8 @@ export const defaultServiceInstances = {
     restoreWorkspaces: vi.fn(async (_workspaces: unknown[], activate: () => unknown) => activate()),
     isRelocationBlocked: vi.fn(() => false),
     acquireUsage: vi.fn(async () => crypto.randomUUID()),
-    releaseUsage: vi.fn(async () => {}),
+    releaseUsage: vi.fn(),
+    observeUsageCwd: vi.fn(),
     markUsageUnconfirmed: vi.fn()
   },
   TerminalService: {

@@ -65,6 +65,7 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
   const options: OrphanSessionReclaimOptions = { freshnessGateMs: FRESHNESS_GATE_MS, now: Date.now() }
   const agentsRoot = application.getPath('feature.agents.data')
   const workspacesRoot = application.getPath('feature.agents.system_workspaces')
+  const reclaimWorkspace = application.get('AgentWorkspaceStorageService').createOrphanSweep(options)
 
   const agentIds = new Set(
     db
@@ -112,9 +113,7 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
     for (const workspace of candidates) {
       signal?.throwIfAborted()
       try {
-        const artifacts = await application
-          .get('AgentWorkspaceStorageService')
-          .reclaimOrphanWorkspace(workspace, options)
+        const artifacts = await reclaimWorkspace(workspace)
         removed.push(...artifacts)
         if (artifacts.length) workspaceDirs++
       } catch (error) {

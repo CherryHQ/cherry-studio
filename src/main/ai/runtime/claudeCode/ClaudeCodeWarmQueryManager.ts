@@ -215,17 +215,8 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     } catch (error) {
       logger.warn('Failed to prewarm agent session', { sessionId, error })
     } finally {
-      if (usageId) await this.releaseUsage(usageId)
+      if (usageId) application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
     }
-  }
-
-  private async releaseUsage(id: string): Promise<void> {
-    await application
-      .get('AgentWorkspaceStorageService')
-      .releaseUsage(id)
-      .catch((error) => {
-        logger.warn('Warm query journal release requires retry', { id, error })
-      })
   }
 
   async retryWorkspaceCleanup(id: string): Promise<boolean> {
@@ -294,7 +285,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       initializeTimeoutMs: request.initializeTimeoutMs
     }).catch(async (error) => {
       await processDiagnostics.exited
-      if (usageId) await this.releaseUsage(usageId)
+      if (usageId) application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
       if (this.entries.get(request.key)?.promise === promise) {
         this.entries.delete(request.key)
       }
@@ -337,7 +328,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     const warmQuery = await entry.promise
     if (!warmQuery) return undefined
     // The consuming connection acquired its own hold before calling the driver.
-    if (entry.usageId) await this.releaseUsage(entry.usageId)
+    if (entry.usageId) application.get('AgentWorkspaceStorageService').releaseUsage(entry.usageId)
     return { warmQuery, usageCapture: entry.usageCapture, processDiagnostics: entry.processDiagnostics }
   }
 
@@ -397,7 +388,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       .then(async (warmQuery) => {
         await warmQuery?.[Symbol.asyncDispose]()
         await entry.processDiagnostics.exited
-        if (warmQuery && entry.usageId) await this.releaseUsage(entry.usageId)
+        if (warmQuery && entry.usageId) application.get('AgentWorkspaceStorageService').releaseUsage(entry.usageId)
         const failed = this.failedClosures.get(key)
         failed?.delete(entry)
         if (failed?.size === 0) this.failedClosures.delete(key)
