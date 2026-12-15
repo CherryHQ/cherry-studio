@@ -376,20 +376,32 @@ describe('findKeybindingConflicts', () => {
     ])
   })
 
-  it('keeps combined conversation cycling user-assignable without replacing topic arrow defaults', () => {
-    expect(getCommandDefaultShortcutPreference('chat.conversation.next', 'darwin')?.binding).toEqual([])
-    expect(getCommandDefaultShortcutPreference('chat.conversation.prev', 'darwin')?.binding).toEqual([])
-    expect(getCommandDefaultShortcutPreference('topic.next', 'darwin')?.binding).toEqual([
-      'CommandOrControl',
-      'Alt',
-      'Down'
-    ])
-    expect(getCommandDefaultShortcutPreference('topic.prev', 'darwin')?.binding).toEqual([
-      'CommandOrControl',
-      'Alt',
-      'Up'
-    ])
-  })
+  it.each(['darwin', 'win32', 'linux'] as const)(
+    'keeps conversation and topic defaults separate on %s and honors explicit overrides',
+    (platform) => {
+      for (const [command, key] of [
+        ['chat.conversation.next', 'N'],
+        ['chat.conversation.prev', 'P']
+      ] as const) {
+        const fallback = getCommandDefaultShortcutPreference(command, platform)!
+        expect(fallback.binding).toEqual(['CommandOrControl', 'Alt', key])
+        expect(findKeybindingConflicts({ command, platform, preference: fallback })).toEqual([])
+        expect(resolveCommandShortcutPreference(command, { binding: [], enabled: true }, platform)?.binding).toEqual([])
+        const rebind = { binding: ['CommandOrControl', 'Shift', key] as const, enabled: false }
+        expect(resolveCommandShortcutPreference(command, rebind, platform)).toEqual(rebind)
+      }
+      expect(getCommandDefaultShortcutPreference('topic.next', platform)?.binding).toEqual([
+        'CommandOrControl',
+        'Alt',
+        'Down'
+      ])
+      expect(getCommandDefaultShortcutPreference('topic.prev', platform)?.binding).toEqual([
+        'CommandOrControl',
+        'Alt',
+        'Up'
+      ])
+    }
+  )
 
   it('keeps default registered keybindings free of hard conflicts', () => {
     for (const rule of REGISTERED_KEYBINDINGS) {

@@ -921,7 +921,7 @@
       "targetKey": "shortcut.chat.conversation.next",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
-        "binding": [],
+        "binding": ["CommandOrControl", "Alt", "N"],
         "enabled": true
       },
       "status": "classified",
@@ -931,7 +931,7 @@
       "targetKey": "shortcut.chat.conversation.prev",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
-        "binding": [],
+        "binding": ["CommandOrControl", "Alt", "P"],
         "enabled": true
       },
       "status": "classified",

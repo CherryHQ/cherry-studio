@@ -84,6 +84,50 @@ describe('CommandProvider', () => {
     expect(preventDefault).toHaveBeenCalledOnce()
   })
 
+  it('cycles conversations on default shortcuts outside the composer without consuming them inside it', () => {
+    const next = vi.fn()
+    const prev = vi.fn()
+    renderProvider(
+      <>
+        <RegisteredCommand command="chat.conversation.next" onExecute={next} />
+        <RegisteredCommand command="chat.conversation.prev" onExecute={prev} />
+        <div contentEditable="true" data-testid="composer" />
+      </>
+    )
+    const nextKey = { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true, cancelable: true }
+    const prevKey = { ...nextKey, key: 'p', code: 'KeyP' }
+
+    expect(fireEvent.keyDown(screen.getByTestId('composer'), nextKey)).toBe(true)
+    expect(fireEvent.keyDown(screen.getByTestId('composer'), prevKey)).toBe(true)
+    expect(next).not.toHaveBeenCalled()
+    expect(prev).not.toHaveBeenCalled()
+
+    expect(dispatchShortcut(nextKey)).toHaveBeenCalledOnce()
+    expect(dispatchShortcut(prevKey)).toHaveBeenCalledOnce()
+    expect(next).toHaveBeenCalledOnce()
+    expect(prev).toHaveBeenCalledOnce()
+  })
+
+  it('dispatches a saved conversation rebind and never restores an explicitly cleared default', () => {
+    preferenceValues['chat.conversation.next'] = { binding: ['CommandOrControl', 'Shift', 'N'], enabled: true }
+    preferenceValues['chat.conversation.prev'] = { binding: [], enabled: true }
+    const next = vi.fn()
+    const prev = vi.fn()
+    renderProvider(
+      <>
+        <RegisteredCommand command="chat.conversation.next" onExecute={next} />
+        <RegisteredCommand command="chat.conversation.prev" onExecute={prev} />
+      </>
+    )
+
+    expect(dispatchShortcut({ altKey: true })).not.toHaveBeenCalled()
+    expect(dispatchShortcut({ key: 'p', code: 'KeyP', altKey: true })).not.toHaveBeenCalled()
+    expect(next).not.toHaveBeenCalled()
+    expect(prev).not.toHaveBeenCalled()
+    expect(dispatchShortcut({ shiftKey: true })).toHaveBeenCalledOnce()
+    expect(next).toHaveBeenCalledOnce()
+  })
+
   it('does not intercept command shortcuts without an active handler', () => {
     renderProvider(null)
 

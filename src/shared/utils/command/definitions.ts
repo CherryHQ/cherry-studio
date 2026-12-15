@@ -257,9 +257,9 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.chat',
     scope: 'renderer',
     keybinding: {
-      // Main already uses Ctrl/Cmd+Alt+arrows for scoped topic navigation.
-      // Keep the cross-conversation command available without stealing its binding.
-      defaultBinding: []
+      // Ctrl/Cmd+Alt+arrows remain available to the topic navigation commands.
+      defaultBinding: ['CommandOrControl', 'Alt', 'N'],
+      when: '!input.focused'
     }
   }),
   defineCommand({
@@ -268,7 +268,8 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.chat',
     scope: 'renderer',
     keybinding: {
-      defaultBinding: []
+      defaultBinding: ['CommandOrControl', 'Alt', 'P'],
+      when: '!input.focused'
     }
   }),
   defineCommand({
