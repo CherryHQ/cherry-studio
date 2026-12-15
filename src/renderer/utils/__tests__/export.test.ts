@@ -793,4 +793,12 @@ const arr = [3, 4, 5];
     expect(processCitations(input, 'remove')).toBe('```values[1]``` .')
     expect(processCitations(input, 'normalize')).toBe('```values[1]``` [^2].')
   })
+
+  test('processes prose citations after an HTML pre block containing a tilde fence', () => {
+    const pre = ['<pre>', '~~~', 'const value = items[1]', '~~~', '</pre>'].join('\n')
+    const input = `${pre}\nBody reference [3].`
+
+    expect(processCitations(input, 'remove')).toBe(`${pre}\nBody reference .`)
+    expect(processCitations(input, 'normalize')).toBe(`${pre}\nBody reference [^3].`)
+  })
 })

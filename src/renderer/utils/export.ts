@@ -45,6 +45,8 @@ interface MarkdownSegment {
 
 const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
 const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+const HTML_PRE_OPEN_REGEX = /<pre\b[^>]*>/i
+const HTML_PRE_CLOSE_REGEX = /<\/pre\s*>/i
 
 /**
  * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
@@ -57,6 +59,7 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
   const segments: MarkdownSegment[] = []
   let buffer = ''
   let openFence: { char: '`' | '~'; length: number } | null = null
+  let openHtmlPre = false
 
   const flush = (isCode: boolean) => {
     if (!buffer) return
@@ -69,7 +72,26 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
     const lineBody = line.slice(0, lineBreakIndex)
     const lineBreak = line.slice(lineBreakIndex)
 
+    if (openHtmlPre) {
+      buffer += line
+      if (HTML_PRE_CLOSE_REGEX.test(lineBody)) {
+        flush(true)
+        openHtmlPre = false
+      }
+      continue
+    }
+
     if (!openFence) {
+      if (HTML_PRE_OPEN_REGEX.test(lineBody)) {
+        flush(false)
+        openHtmlPre = true
+        buffer = line
+        if (HTML_PRE_CLOSE_REGEX.test(lineBody)) {
+          flush(true)
+          openHtmlPre = false
+        }
+        continue
+      }
       const match = FENCE_OPEN_REGEX.exec(lineBody)
       if (match) {
         const [, fence, info] = match
@@ -99,7 +121,7 @@ function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
     buffer += line
   }
 
-  flush(openFence !== null)
+  flush(openFence !== null || openHtmlPre)
   return segments
 }
 
