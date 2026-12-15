@@ -5762,6 +5762,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Επιλέξτε αρχείο MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Αντιγράψτε το JSON διαμόρφωσης από τη σελίδα εισαγωγής του MCP Servers (προτιμήστε\n διαμορφώσεις NPX ή UVX) και επικολλήστε το στο πεδίο εισαγωγής",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "Αυτό το αρχείο ταιριάζει με το εγκατεστημένο πρόσθετο {{name}} ({{pluginId}}). Η ενημέρωση από την v{{existingVersion}} στην v{{version}} θα αντικαταστήσει τα αρχεία πακέτου και τους αντιστοιχισμένους διακομιστές MCP, διατηρώντας τα αποθηκευμένα δεδομένα του πρόσθετου.",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "Το {{name}} δεν ενημερώθηκε στην v{{version}}, επειδή το παράθυρο έκλεισε πριν επιβεβαιωθεί η ενημέρωση. Εισαγάγετε ξανά το πακέτο για να το ενημερώσετε.",
   "settings.mcp.addSuccess": "Ο διακομιστής προστέθηκε επιτυχώς",
   "settings.mcp.args": "Παράμετροι",
   "settings.mcp.argsTooltip": "Κάθε παράμετρος σε μια γραμμή",

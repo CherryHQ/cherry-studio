@@ -76,6 +76,11 @@ interface CachedPackageMetadata {
   readonly metadata: ResolvedPackageMetadata
 }
 
+interface InFlightPreview {
+  readonly senderId: WindowId | null
+  readonly controller: AbortController
+}
+
 interface PendingPreview {
   readonly previewId: string
   readonly senderId: WindowId | null
@@ -243,6 +248,7 @@ function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageM
 export class PluginManagerService extends BaseService {
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
+  private readonly inFlightPreviews = new Map<string, InFlightPreview>()
   private readonly metadataCache = new Map<string, CachedPackageMetadata>()
   private readonly marketplaceInstalls = new Map<string, Promise<MarketplaceInstallResult>>()
 
@@ -254,6 +260,8 @@ export class PluginManagerService extends BaseService {
 
   protected async onDestroy(): Promise<void> {
     this.metadataCache.clear()
+    for (const entry of this.inFlightPreviews.values()) entry.controller.abort()
+    this.inFlightPreviews.clear()
     const entries = [...this.pendingPreviews.values()]
     this.pendingPreviews.clear()
     await Promise.allSettled(entries.map((entry) => fs.promises.rm(entry.stagingDir, { recursive: true, force: true })))
@@ -287,17 +295,27 @@ export class PluginManagerService extends BaseService {
     return [...builtins, ...installed]
   }
 
-  async previewInstall(input: PluginInstallSourceRequest, senderId: WindowId | null): Promise<PluginInstallPreview> {
-    const previewId = randomUUID()
+  async previewInstall(
+    input: PluginInstallSourceRequest,
+    senderId: WindowId | null,
+    previewId: string = randomUUID()
+  ): Promise<PluginInstallPreview> {
+    if (this.inFlightPreviews.has(previewId) || this.pendingPreviews.has(previewId)) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Install preview id is already in use')
+    }
+    const controller = new AbortController()
+    this.inFlightPreviews.set(previewId, { senderId, controller })
     const stagingDir = path.join(application.getPath('feature.plugins.staging'), previewId)
 
     try {
-      const fetched = await fetchPluginSource(input, stagingDir)
-      return await this.buildPreviewFromFetched(previewId, stagingDir, fetched, senderId)
+      const fetched = await fetchPluginSource(input, stagingDir, controller.signal)
+      return await this.buildPreviewFromFetched(previewId, stagingDir, fetched, senderId, controller.signal)
     } catch (error) {
       await fs.promises.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
       if (error instanceof IpcError) throw error
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, error instanceof Error ? error.message : String(error))
+    } finally {
+      this.inFlightPreviews.delete(previewId)
     }
   }
 
@@ -323,7 +341,8 @@ export class PluginManagerService extends BaseService {
     previewId: string,
     stagingDir: string,
     fetched: FetchedPluginSource,
-    senderId: WindowId | null
+    senderId: WindowId | null,
+    signal?: AbortSignal
   ): Promise<PluginInstallPreview> {
     const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
 
@@ -344,6 +363,7 @@ export class PluginManagerService extends BaseService {
     const isUpgrade = existing !== null
     const existingVersion = existing?.version ?? null
 
+    signal?.throwIfAborted()
     const pending: PendingPreview = {
       previewId,
       senderId,
@@ -377,6 +397,14 @@ export class PluginManagerService extends BaseService {
   }
 
   async cancelInstall(previewId: string, senderId: WindowId | null): Promise<void> {
+    const inFlight = this.inFlightPreviews.get(previewId)
+    if (inFlight) {
+      if (inFlight.senderId !== null && senderId !== null && inFlight.senderId !== senderId) {
+        throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER, 'Install preview belongs to a different window')
+      }
+      inFlight.controller.abort(new Error('Install preview was cancelled'))
+      return
+    }
     const entry = this.pendingPreviews.get(previewId)
     if (!entry) return
     if (entry.senderId !== null && senderId !== null && entry.senderId !== senderId) {

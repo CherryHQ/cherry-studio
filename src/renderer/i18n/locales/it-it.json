@@ -5762,6 +5762,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Seleziona file MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Copia la configurazione JSON (preferibilmente\n una configurazione NPX o UVX) dalla pagina di presentazione dei server MCP e incollala nel campo di testo.",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "Questo archivio corrisponde al plugin installato {{name}} ({{pluginId}}). L'aggiornamento dalla v{{existingVersion}} alla v{{version}} sostituirà i file del pacchetto e i server MCP proiettati mantenendo i dati salvati del plugin.",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "{{name}} non è stato aggiornato alla v{{version}} perché la finestra è stata chiusa prima di confermare l'aggiornamento. Importa di nuovo il pacchetto per aggiornarlo.",
   "settings.mcp.addSuccess": "Server aggiunto",
   "settings.mcp.args": "Argomenti",
   "settings.mcp.argsTooltip": "Un argomento per riga",

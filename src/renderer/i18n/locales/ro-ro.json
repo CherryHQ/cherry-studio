@@ -5766,6 +5766,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Selectează fișierul MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Te rugăm să copiezi JSON-ul de configurare (prioritizând configurațiile\n NPX sau UVX) din pagina de introducere a serverelor MCP și să-l lipești în caseta de intrare.",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "Această arhivă corespunde pluginului instalat {{name}} ({{pluginId}}). Actualizarea de la v{{existingVersion}} la v{{version}} va înlocui fișierele pachetului și serverele MCP proiectate, păstrând datele salvate ale pluginului.",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "{{name}} nu a fost actualizat la v{{version}}, deoarece fereastra a fost închisă înainte de confirmarea actualizării. Importă din nou pachetul pentru a-l actualiza.",
   "settings.mcp.addSuccess": "Server adăugat cu succes",
   "settings.mcp.args": "Argumente",
   "settings.mcp.argsTooltip": "Fiecare argument pe o linie nouă",
