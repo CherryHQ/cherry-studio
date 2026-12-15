@@ -8,7 +8,7 @@ import {
   SERVER_TOOL
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isFreeModel } from '@shared/utils/model'
+import { isFreeModel, isRealtimeModel } from '@shared/utils/model'
 import { isBuiltinWebSearchAvailable } from '@shared/utils/provider'
 
 export type ModelDisplayTagSource = Pick<Model, 'id' | 'name' | 'providerId' | 'capabilities' | 'inputModalities'>
@@ -17,6 +17,7 @@ export const MODEL_DISPLAY_CAPABILITY_TAGS = [
   // Input modalities
   MODEL_CAPABILITY.IMAGE_RECOGNITION,
   MODEL_CAPABILITY.AUDIO_RECOGNITION,
+  MODEL_CAPABILITY.REALTIME,
   MODEL_CAPABILITY.VIDEO_RECOGNITION,
   // Capabilities
   MODEL_CAPABILITY.REASONING,
@@ -85,6 +86,7 @@ function modelMatchesDisplayCapabilityTag(
   model: Pick<Model, 'capabilities' | 'inputModalities'>,
   tag: ModelDisplayCapabilityTag
 ) {
+  if (tag === MODEL_CAPABILITY.REALTIME) return isRealtimeModel(model)
   const inputModality = INPUT_MODALITY_BY_DISPLAY_TAG[tag]
   return model.capabilities.includes(tag) || Boolean(inputModality && model.inputModalities?.includes(inputModality))
 }

@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
@@ -8,11 +8,16 @@ import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
+import { RealtimeVoiceDock } from '@renderer/components/voice/RealtimeVoiceDock'
+import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
+import { useActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { realtimeVoiceService } from '@renderer/services/voice'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -197,6 +202,20 @@ function AgentComposerSlot({
     ) : (
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />
     )
+  const sessionTopicId = buildAgentSessionTopicId(sessionId)
+  const activeRealtimeVoice = useActiveRealtimeVoice(sessionTopicId)
+  const tabs = useOptionalTabsContext()
+  const currentTabId = useCurrentTabId()
+  const isActiveTab = useIsActiveTab()
+  const activeRealtimeVoiceId = activeRealtimeVoice?.id
+  const voiceSessionVisible = Boolean(
+    activeRealtimeVoiceId && !isMultiSelectMode && (tabs && currentTabId ? isActiveTab : true)
+  )
+
+  useEffect(() => {
+    if (!activeRealtimeVoiceId || !voiceSessionVisible) return
+    return realtimeVoiceService.registerSessionVisible(activeRealtimeVoiceId)
+  }, [activeRealtimeVoiceId, voiceSessionVisible])
   const context: ComposerContextValue = {
     ...composerContext,
     overrides: [
@@ -212,7 +231,15 @@ function AgentComposerSlot({
       {!isMultiSelectMode && binary.blocked && (
         <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} />
       )}
-      <ConversationComposerSlot composerContext={context} fallback={!isMultiSelectMode && renderComposer()} />
+      <ConversationComposerSlot
+        composerContext={context}
+        dock={
+          !isMultiSelectMode && activeRealtimeVoice && !activeRealtimeVoice.minimized ? (
+            <RealtimeVoiceDock key={activeRealtimeVoice.id} call={activeRealtimeVoice} />
+          ) : undefined
+        }
+        fallback={!isMultiSelectMode && renderComposer()}
+      />
     </>
   )
 }

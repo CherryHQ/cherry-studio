@@ -1,7 +1,9 @@
 import { getToolName, isToolUIPart } from 'ai'
 
+import { isValidVoiceTranscript } from '@renderer/components/voice/VoiceTranscriptCard'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 
@@ -47,8 +49,18 @@ export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
   return Boolean(plan.markdown?.content.trim())
 }
 
+export function isVoiceTranscriptTextPart(part: CherryMessagePart): boolean {
+  if (part.type !== 'text') return false
+  const transcript = readCherryMeta(part)?.voiceTranscript
+  return Boolean(transcript && isValidVoiceTranscript(part.text, transcript))
+}
+
 export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
-  return part.type === 'data-compaction-anchor' && part.data.phase !== 'in-loop'
+  return (
+    (part.type === 'data-compaction-anchor' && part.data.phase !== 'in-loop') ||
+    part.type === 'data-voice-session' ||
+    isVoiceTranscriptTextPart(part)
+  )
 }
 
 export function isHiddenPart(part: CherryMessagePart): boolean {

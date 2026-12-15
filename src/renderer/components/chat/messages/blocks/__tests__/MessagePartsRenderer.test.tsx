@@ -120,7 +120,7 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
 
 vi.mock('react-i18next', () => {
   const translation = {
-    t: (key: string, params?: Record<string, number>) => {
+    t: (key: string, params?: Record<string, string | number>) => {
       const count = Number(params?.count ?? 0)
       if (key === 'message.tools.groupHeader') return `${count} tool calls`
       if (key === 'message.tools.digest.editedFiles') return count === 1 ? 'Edited 1 file' : `Edited ${count} files`
@@ -138,6 +138,14 @@ vi.mock('react-i18next', () => {
       if (key === 'message.tools.digest.waitingApproval') return 'Waiting for approval'
       if (key === 'message.tools.digest.waitingApprovalCount') return `Waiting for approval (${count})`
       if (key === 'message.tools.digest.separator') return ', '
+      if (key === 'voice.realtime.call') return 'Voice call'
+      if (key === 'voice.realtime.started_at') return `Started voice chat · ${params?.time ?? ''}`
+      if (key === 'voice.realtime.stopped_at') return `Stopped voice chat · ${params?.duration ?? ''}`
+      if (key === 'voice.realtime.transcript_title') return 'Voice transcript'
+      if (key === 'voice.realtime.speaker.user') return 'You'
+      if (key === 'voice.realtime.speaker.assistant') return 'Assistant'
+      if (key === 'common.open') return 'Open'
+      if (key === 'voice.realtime.phase.interrupted') return 'Interrupted'
       if (key === 'message.processing') return 'Processing'
       if (key === 'agent_session_fork.continue_in_source') return 'Continue in the original chat'
       if (key === 'message.tools.processed') return 'Processed'
@@ -555,6 +563,56 @@ describe('MessagePartsRenderer', () => {
   })
 
   describe('leaf rendering', () => {
+    it('renders voice start dividers and stopped transcript cards that open the full transcript dialog', async () => {
+      const user = userEvent.setup()
+      const startedAt = new Date(2026, 11, 15, 17, 31).getTime()
+      const { unmount } = renderParts([{ type: 'data-voice-session', data: { status: 'started', startedAt } }])
+      expect(screen.getByRole('separator', { name: 'Started voice chat · 17:31' })).toBeVisible()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      unmount()
+
+      renderParts([
+        {
+          type: 'data-voice-session',
+          data: {
+            status: 'stopped',
+            startedAt,
+            endedAt: startedAt + 122_000,
+            durationMs: 122_000,
+            summary: 'Reviewed the Voxlet engine for optimization.',
+            modelName: 'Gemini Live',
+            turns: [
+              { role: 'user', text: 'Hi 👋' },
+              { role: 'assistant', text: 'Hello', interrupted: true },
+              { role: 'user', text: 'Later' }
+            ]
+          }
+        }
+      ])
+      expect(screen.getByRole('separator', { name: 'Stopped voice chat · 2m 02s' })).toBeVisible()
+      expect(screen.getByText('Voice transcript')).toBeVisible()
+      expect(screen.getByText('17:31 · 2m 02s')).toBeVisible()
+      expect(screen.getByText('Reviewed the Voxlet engine for optimization.')).toBeVisible()
+      expect(screen.queryByText('Later')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Open' }))
+      expect(await screen.findByText('Hi 👋')).toBeVisible()
+      expect(screen.getByText('Hello')).toBeVisible()
+      expect(screen.getByText('Later')).toBeVisible()
+      expect(screen.getByText('Interrupted')).toBeVisible()
+    })
+
+    it.each([
+      { text: '<details>Legacy call</details>', turns: undefined },
+      { text: 'Empty call', turns: [] },
+      { text: 'Out of bounds', turns: [{ role: 'user', start: 0, end: 42 }] },
+      { text: '👋 Hello', turns: [{ role: 'assistant', start: 1, end: 4 }] }
+    ])('keeps the original text for $text when there are no usable turns', ({ text, turns }) => {
+      const cherry = turns ? { voiceTranscript: { turns, durationMs: 5000 } } : {}
+      renderParts([{ type: 'text', text, providerMetadata: { cherry } }])
+      expect(screen.getByText(text)).toBeVisible()
+    })
+
     it('does not rerender unrelated message content when another message becomes active', () => {
       const firstMessage = msg({ id: 'msg-1' })
       const secondMessage = msg({ id: 'msg-2' })

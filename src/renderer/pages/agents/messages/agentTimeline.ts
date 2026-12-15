@@ -1,4 +1,8 @@
-import { isHiddenPart, isTimelineMarkerPart } from '@renderer/components/chat/messages/blocks/messagePartPresentation'
+import {
+  isHiddenPart,
+  isTimelineMarkerPart,
+  isVoiceTranscriptTextPart
+} from '@renderer/components/chat/messages/blocks/messagePartPresentation'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 export interface AgentTimelineRow {
@@ -45,7 +49,22 @@ export function projectAgentTimeline(
       return
     }
     if (message.role !== 'assistant' || message.metadata?.provenance || !ids || ids.length !== current.parts.length) {
-      rows.push({ row: { id: message.id, message, parts: current.parts, partIds: ids }, anchor: index, order: -1 })
+      const isVoiceMarker =
+        message.role === 'assistant' &&
+        !message.metadata?.provenance &&
+        current.parts.length === 1 &&
+        isVoiceTranscriptTextPart(current.parts[0])
+      rows.push({
+        row: {
+          id: message.id,
+          ...(isVoiceMarker && { kind: 'marker' as const }),
+          message,
+          parts: current.parts,
+          partIds: ids
+        },
+        anchor: index,
+        order: -1
+      })
       return
     }
     const groups: { anchor: number; kind: 'content' | 'marker'; parts: CherryMessagePart[]; ids: string[] }[] = []

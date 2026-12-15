@@ -452,6 +452,55 @@ describe('VoiceSettings', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.auto_read.enabled')).toBe(true)
   })
 
+  it('prompts for a replacement when a saved Gemini model still exists but is retired', async () => {
+    const retired = providerModel('gemini', 'gemini-live-2.5-flash-preview', 'Old Live', [MODEL_CAPABILITY.REALTIME])
+    const live = providerModel('gemini', 'gemini-3.8-live', 'Gemini Live', [MODEL_CAPABILITY.REALTIME])
+    setProviderCatalog([provider('gemini', 'Google')], [retired, live])
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.realtime.model_id', retired.id)
+    const user = userEvent.setup()
+    render(<VoiceSettings />)
+    const model = screen.getByRole('combobox', { name: 'Realtime model' })
+    expect(model).toHaveTextContent('Cloud model unavailable')
+    expect(screen.getByRole('combobox', { name: 'Realtime voice' })).toBeDisabled()
+    await user.click(model)
+    expect(screen.queryByRole('option', { name: 'Old Live (Google)' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'Gemini Live (Google)' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.model_id')).toBe(live.id)
+  })
+
+  it('saves realtime language and turn detection independently of dictation', async () => {
+    const live = providerModel('gemini', 'gemini-3.8-live', 'Gemini Live', [MODEL_CAPABILITY.REALTIME])
+    const doubao = providerModel('volcengine-speech', 'doubao-realtime', 'Doubao', [MODEL_CAPABILITY.REALTIME])
+    setProviderCatalog(
+      [openai, provider('gemini', 'Google'), provider('volcengine-speech', 'Volcengine')],
+      [realtime, live, doubao]
+    )
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.realtime.model_id', realtime.id)
+    const user = userEvent.setup()
+    const { rerender } = render(<VoiceSettings />)
+    await user.click(screen.getByRole('combobox', { name: 'Call language' }))
+    await user.click(screen.getByRole('option', { name: 'Japanese' }))
+    await user.click(screen.getByRole('combobox', { name: 'Voice activity sensitivity' }))
+    await user.click(screen.getByRole('option', { name: 'High' }))
+    const selectModel = async (name: string) => {
+      await user.click(screen.getByRole('combobox', { name: 'Realtime model' }))
+      await user.click(screen.getByRole('option', { name }))
+      rerender(<VoiceSettings />)
+    }
+    await user.click(screen.getByRole('combobox', { name: 'Noise reduction' }))
+    await user.click(screen.getByRole('option', { name: 'Far field' }))
+    await selectModel('Gemini Live (Google)')
+    expect(screen.getByRole('combobox', { name: 'Call language' })).toHaveTextContent('Japanese')
+    expect(screen.queryByRole('combobox', { name: 'Voice activity sensitivity' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Noise reduction' })).toBeNull()
+    await selectModel('Doubao (Volcengine)')
+    expect(screen.queryByRole('combobox', { name: 'Call language' })).toBeNull()
+    await selectModel('GPT Realtime (OpenAI)')
+    expect(screen.getByRole('combobox', { name: 'Noise reduction' })).toHaveTextContent('Far field')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.language')).toBe('ja')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.realtime.vad_eagerness')).toBe('high')
+  })
+
   it('saves realtime model, voice and audio output choices, excludes unsupported realtime relays, and opens Provider Settings', async () => {
     const otherRealtime = providerModel('openai', 'gpt-realtime-mini', 'GPT Realtime Mini', [MODEL_CAPABILITY.REALTIME])
     const unsupportedRelay = provider('relay', 'Relay')

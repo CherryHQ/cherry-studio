@@ -326,6 +326,7 @@ export function useAgentMessageListProviderValue({
     () =>
       timeline.rows.filter(({ message, parts }) => {
         if (!parts.length) return true
+        if (message.role === 'system' && parts.every((part) => isHiddenPart(part))) return false
         if (
           message.role === 'system' &&
           message.metadata?.provenance?.source === 'workbuddy' &&

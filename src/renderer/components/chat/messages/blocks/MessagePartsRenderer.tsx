@@ -21,6 +21,11 @@ import { loggerService } from '@logger'
 import type { ChatTokenView } from '@renderer/components/composer/chatTokenView'
 import type { ReadOnlyComposerFileTokenPreview } from '@renderer/components/composer/tokenView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import {
+  isValidVoiceTranscript,
+  VoiceSessionMarker,
+  VoiceTranscriptCard
+} from '@renderer/components/voice/VoiceTranscriptCard'
 import { ProjectionLayoutContext } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { ProjectionPartContext, useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import { messageProjectionService } from '@renderer/services/aiTransport'
@@ -926,6 +931,9 @@ function renderPart(
     case 'data-agent-session-fork':
       return <AgentSessionForkBlock key={partId} sourceSessionId={part.data.sourceSessionId} />
 
+    case 'data-voice-session':
+      return <VoiceSessionMarker key={partId} data={part.data} createdAt={message.createdAt} />
+
     case 'data-translation': {
       const translationData = (part as { data: { content: string } }).data
       return (
@@ -941,6 +949,12 @@ function renderPart(
 
     case 'text': {
       const cherryMeta = getCherryMeta(part)
+      const transcript = cherryMeta?.voiceTranscript
+      if (transcript && isValidVoiceTranscript(part.text, transcript)) {
+        return (
+          <VoiceTranscriptCard key={partId} text={part.text} transcript={transcript} createdAt={message.createdAt} />
+        )
+      }
       const references = cherryMeta?.references as ContentReference[] | undefined
       let converted = references ? referenceCitationsCache.get(references) : undefined
       if (references && !converted) {

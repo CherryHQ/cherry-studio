@@ -1,9 +1,11 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from 'i18next'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
+import { RealtimeVoiceFloatingPill } from '@renderer/components/voice/RealtimeVoiceFloatingPill'
+import { realtimeVoiceService, voiceService, RealtimeVoiceController } from '@renderer/services/voice'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
@@ -19,10 +21,25 @@ vi.mock('@renderer/components/chat/panes/Shell', () => ({
   useRightPanelPresentationMaximized: () => rightPanelPresentationMock.maximized
 }))
 
-vi.mock('@renderer/components/composer/ConversationComposerSlot', () => ({
-  default: ({ composerContext, fallback }: { composerContext?: ComposerContextValue; fallback?: ReactNode }) =>
-    composerContext?.overrides?.[0]?.render({}) ?? fallback
-}))
+vi.unmock('@cherrystudio/ui')
+
+async function openCall() {
+  const controller = new RealtimeVoiceController()
+  const snapshot = { ...controller.getSnapshot(), phase: 'listening' as const }
+  vi.spyOn(controller, 'getSnapshot').mockReturnValue(snapshot)
+  vi.spyOn(controller, 'start').mockResolvedValue(undefined)
+  vi.spyOn(voiceService, 'getMicrophoneStatus').mockResolvedValueOnce('granted')
+  await realtimeVoiceService.openCall(
+    {
+      topicId: 'agent-session:session-1',
+      modelName: 'GPT Realtime',
+      providerName: 'OpenAI',
+      vendorId: 'openai',
+      options: { modelId: 'openai::gpt-realtime' }
+    },
+    () => controller
+  )
+}
 
 vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
   default: (props: any) => {
@@ -66,9 +83,58 @@ const baseProps = {
 }
 
 describe('AgentComposerSlot', () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage('en-US')
+  })
+
   beforeEach(() => {
+    realtimeVoiceService.resetForTest()
     agentComposerPropsMock.last = undefined
     rightPanelPresentationMock.maximized = false
+  })
+
+  it('keeps the normal composer interactive below the call card and preserves call controls during permission or question overrides', async () => {
+    await openCall()
+    const { rerender } = render(<AgentComposerSlot {...baseProps} />)
+    expect(screen.getByTestId('agent-composer')).toBeVisible()
+    const hangUp = screen.getByRole('button', { name: 'End conversation' })
+    for (const id of ['permission', 'question']) {
+      const composerContext: ComposerContextValue = {
+        overrides: [{ id, priority: 100, render: () => <button type="button">{id}</button> }]
+      }
+      rerender(<AgentComposerSlot {...baseProps} composerContext={composerContext} />)
+      expect(screen.getByRole('button', { name: id })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'End conversation' })).toBe(hangUp)
+    }
+  })
+
+  it('keeps the normal composer interactive while streaming during an active call without a duplicate stop pill', async () => {
+    await openCall()
+    render(<AgentComposerSlot {...baseProps} isStreaming />)
+    expect(screen.getByTestId('agent-composer')).toBeVisible()
+    expect(agentComposerPropsMock.last.isStreaming).toBe(true)
+    expect(
+      screen.queryByRole('button', { name: 'Stop the active run and cancel queued tasks' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'End conversation' })).toBeInTheDocument()
+  })
+
+  it('keeps mute and hang-up accessible in the floating window during multi-select', async () => {
+    await openCall()
+    const view = (multi: boolean) => (
+      <>
+        <AgentComposerSlot {...baseProps} isMultiSelectMode={multi} />
+        <RealtimeVoiceFloatingPill />
+      </>
+    )
+    const { rerender } = render(view(false))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible())
+    rerender(view(true))
+    expect(screen.getAllByRole('button', { name: 'Return to voice session' }).length).toBeGreaterThan(0)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible())
+    expect(screen.getByRole('button', { name: /^Mute microphone/i })).toBeVisible()
+    rerender(view(false))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible())
   })
 
   it('lets an unlinked session select an active agent', async () => {

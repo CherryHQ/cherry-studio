@@ -241,3 +241,27 @@ it.each([true, false])('places interruption after the latest admitted input of i
     'other'
   ])
 })
+
+it('projects voice session start markers and legacy voice transcript rows as timeline markers without assistant chrome', () => {
+  const voiceStart: CherryUIMessage = {
+    id: 'voice-start-1',
+    role: 'system',
+    partIds: ['vs-1'],
+    parts: [{ type: 'data-voice-session', data: { status: 'started', startedAt: 1_700_000_000_000 } }]
+  }
+  const voiceTranscript = {
+    durationMs: 44_000,
+    modelName: 'GPT Realtime',
+    turns: [{ role: 'user' as const, start: 5, end: 10 }]
+  }
+  const voiceCall: CherryUIMessage = {
+    id: 'voice-call-1',
+    role: 'assistant',
+    partIds: ['vp-1'],
+    parts: [{ type: 'text', text: 'You: Hello', providerMetadata: { cherry: { voiceTranscript } } }]
+  }
+  const rows = projectAgentTimeline([voiceStart, voiceCall], (message) => message)
+  expect(rows).toHaveLength(2)
+  expect(rows.map((row) => row.kind)).toEqual(['marker', 'marker'])
+  expect(rows.every((row) => !row.showHeader && !row.isRunBoundary)).toBe(true)
+})

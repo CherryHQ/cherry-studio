@@ -6,12 +6,18 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
+import {
+  isValidVoiceTranscript,
+  VoiceSessionMarker,
+  VoiceTranscriptCard
+} from '@renderer/components/voice/VoiceTranscriptCard'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { classNames, cn } from '@renderer/utils/style'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
 import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
@@ -224,16 +230,25 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       <MessageContent message={message} />
     </MessageErrorBoundary>
   )
-  if (message.presentation === 'marker' || message.presentation === 'interrupted')
+  if (message.presentation === 'marker' || message.presentation === 'interrupted') {
+    const markerPart = messageParts[0]
+    const voiceTranscript = markerPart?.type === 'text' ? readCherryMeta(markerPart)?.voiceTranscript : undefined
     return (
       <div data-message-id={message.id} className="message-timeline-marker w-full" style={messageContentStyle}>
         {message.presentation === 'interrupted' ? (
           <MessageTimelineMarker>{t('message.chat.completion.interrupted')}</MessageTimelineMarker>
-        ) : messageParts[0]?.type === 'data-compaction-anchor' ? (
-          <CompactionAnchorBlock partId={message.partIds?.[0]} data={messageParts[0].data} />
+        ) : markerPart?.type === 'data-compaction-anchor' ? (
+          <CompactionAnchorBlock partId={message.partIds?.[0]} data={markerPart.data} />
+        ) : markerPart?.type === 'data-voice-session' ? (
+          <VoiceSessionMarker data={markerPart.data} createdAt={message.createdAt} />
+        ) : markerPart?.type === 'text' &&
+          voiceTranscript &&
+          isValidVoiceTranscript(markerPart.text, voiceTranscript) ? (
+          <VoiceTranscriptCard text={markerPart.text} transcript={voiceTranscript} createdAt={message.createdAt} />
         ) : null}
       </div>
     )
+  }
 
   const plainMessageContent = (
     <>
