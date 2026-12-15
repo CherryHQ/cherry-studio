@@ -13,6 +13,7 @@ const providerState = vi.hoisted(() => ({
   actions: {} as {
     navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void
     selectMessage?: (messageId: string, selected: boolean) => void
+    openUserProfile?: () => void
     toggleAuthorProfile?: () => void
   },
   selection: undefined as { isMultiSelectMode: boolean; selectedMessageIds: string[] } | undefined,
@@ -109,6 +110,23 @@ describe('MessageHeader', () => {
     providerState.actions = {}
     providerState.selection = undefined
     providerState.meta = {}
+  })
+
+  it('shows the user avatar and opens only the user profile when available', async () => {
+    const user = userEvent.setup()
+    const openUserProfile = vi.fn()
+    const toggleAuthorProfile = vi.fn()
+    providerState.meta = { userProfile: { avatar: '🐱' } }
+    providerState.actions = { toggleAuthorProfile }
+    const { rerender } = render(<MessageHeader message={createMessage('user')} />)
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+    expect(screen.queryByRole('button')).toBeNull()
+
+    providerState.actions = { openUserProfile, toggleAuthorProfile }
+    rerender(<MessageHeader message={createMessage('user')} />)
+    await user.click(screen.getByRole('button', { name: 'chat.profile_pane.open' }))
+    expect(openUserProfile).toHaveBeenCalledOnce()
+    expect(toggleAuthorProfile).not.toHaveBeenCalled()
   })
 
   it('attributes historical system records to the system instead of the user', () => {

@@ -1,20 +1,31 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import i18n from '@renderer/i18n/resolver'
 
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
 vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
-vi.mock('@renderer/i18n/resolver', () => ({
-  default: { t: (key: string) => enUS[key as keyof typeof enUS] ?? key }
-}))
+vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18next')).createInstance() }))
 
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
 import { toast } from '../toast'
 
-afterEach(() => toast.closeAll())
+beforeAll(async () => {
+  await i18n.init({
+    lng: 'en',
+    resources: { en: { translation: enUS }, zh: { translation: zhCN } },
+    keySeparator: false
+  })
+})
+
+afterEach(async () => {
+  toast.closeAll()
+  await i18n.changeLanguage('en')
+})
 
 describe('provider entitlement toasts', () => {
   it('shows permission without a billing action and preserves real quota recovery', () => {
@@ -108,12 +119,22 @@ describe('provider sign-in toasts', () => {
 
   beforeEach(() => vi.mocked(openSettingsTab).mockClear())
 
-  it('sends a Cherry AI sign-in refusal to Account settings', async () => {
-    const key = toast.errorFromException(signInRefusal('cherryai'), { provider: { id: 'cherryai', name: 'CherryAI' } })
+  it.each(['cherryai', 'cherryai-subscription'])('sends a %s sign-in refusal to Account settings', async (id) => {
+    const key = toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' } })
 
     const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
     expect(shown.title).toBe(enUS['chat.input.quota_notice.sign_in_required'])
-    expect(shown.action?.label).toBe(enUS['toast.error.configure'])
+    expect(shown.action?.label).toBe(enUS['toast.error.account'])
+    await shown.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it('localizes the Account settings action in Simplified Chinese', async () => {
+    await i18n.changeLanguage('zh')
+    const key = toast.errorFromException(signInRefusal('cherryai'), { provider: { id: 'cherryai', name: 'CherryAI' } })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.action?.label).toBe(zhCN['toast.error.account'])
     await shown.action!.onClick()
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })
@@ -121,10 +142,9 @@ describe('provider sign-in toasts', () => {
   it('keeps another provider sign-in refusal on its provider settings page', async () => {
     const key = toast.errorFromException(signInRefusal('openai'), { provider: { id: 'openai', name: 'OpenAI' } })
 
-    await toast
-      .getToastQueue()
-      .toasts.find((item) => item.key === key)!
-      .action!.onClick()
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.action?.label).toBe(enUS['toast.error.configure'])
+    await shown.action!.onClick()
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
   })
 })

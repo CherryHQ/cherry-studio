@@ -5,14 +5,21 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
 import { buildPiAgentPrompt } from '@main/ai/runtime/piDurable/piPrompt'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 
 import { buildAgentPrompt } from './buildAgentPrompt'
 import { PromptBuilder } from './promptContext'
@@ -275,5 +282,50 @@ describe('Agent prompt onboarding', () => {
     expect(reporting?.text).toContain('<cherry-tools/report_artifacts>')
     expect(reporting?.text).toContain('Run the reporting tool from codemode.')
     expect(blocks.some(({ key }) => key === 'config_tools')).toBe(false)
+  })
+
+  it('skips plugin context collection and omits plugin_context for sealed Agents', async () => {
+    const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key, file) =>
+        key === 'feature.agents.builtin'
+          ? path.resolve('resources/builtin-agents', file ?? '')
+          : defaultGetPath(key, file)
+      )
+    onTestFinished(() => getPathSpy.mockRestore())
+
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const agentDataPath = await createAgentDataDirectory(root, 'cherry-support')
+    const result = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent: {
+        name: 'Cherry Support',
+        instructions: 'Support instructions.',
+        configuration: { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT, bootstrap_completed: true },
+        modelName: null
+      }
+    })
+
+    expect(provider).not.toHaveBeenCalled()
+    expect(result.blocks.some(({ key }) => key === 'plugin_context')).toBe(false)
+    expect(result.append).not.toContain('feat/secret')
+    expect(result.append).not.toContain('Workspace Context from Plugins')
   })
 })

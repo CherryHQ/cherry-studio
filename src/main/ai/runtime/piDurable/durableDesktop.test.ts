@@ -152,6 +152,28 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
       }
       expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
+      const authorizedFacts = (name: string) =>
+        readPiApprovalFacts(
+          {
+            ...desktop.approval,
+            getInteractionState: () => ({
+              currentTurn: 'headless',
+              userResponse: 'unavailable',
+              autoApproveHeadlessTools: true
+            })
+          },
+          name,
+          {}
+        )
+      const safe = await authorizedFacts(safePiName)
+      expect(safe).toMatchObject({ allowUnattended: true, approvalRequired: false, autoApproved: false })
+      expect(safe).not.toHaveProperty('unattendedReason')
+      const dangerous = await authorizedFacts(dangerousPiName)
+      expect(dangerous).toMatchObject(restrictedFacts)
+      expect(dangerous).not.toHaveProperty('allowUnattended')
+      for (const name of ['mcp__cherry_tools__kb_manage', 'mcp__cherry_tools__web_search', 'bash', 'x']) {
+        expect(await authorizedFacts(name)).not.toHaveProperty('allowUnattended')
+      }
       const initialSafe = await facts(safePiName)
       expect(initialSafe).toMatchObject({ approvalRequired: false })
       expect(initialSafe).not.toHaveProperty('unattendedReason')
@@ -477,7 +499,8 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         'project_context',
         'skills',
         'mcp_instructions',
-        'cwd'
+        'cwd',
+        'plugin_context'
       ])
       expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
       expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')
