@@ -1259,8 +1259,8 @@ describe('buildAgentParams standard model parameters', () => {
     }
   )
 
-  it.each(['{}', '{"budget_tokens":1024}'])(
-    'omits DeepSeek custom thinking without a type: %s (#23328)',
+  it.each(['{}', '{"budget_tokens":1024}', 'null', null])(
+    'omits unset or typeless DeepSeek custom thinking %j (#23328, #27848)',
     async (value) => {
       const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'thinking', type: 'json', value }])
       expect(body).not.toHaveProperty('thinking')
