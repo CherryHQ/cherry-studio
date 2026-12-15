@@ -59,7 +59,7 @@ const CitationsPanel = ({ open, onClose, citations, openBrowserUrl }: Props) => 
       onClose={onClose}
       header={<span className="text-sm font-medium">{t('message.citations')}</span>}
       closeLabel={t('common.close')}
-      bodyClassName="flex min-h-0 flex-col space-y-0 overflow-hidden p-0 pb-2">
+      bodyClassName="flex h-full min-h-0 flex-col space-y-0 overflow-hidden p-0 pb-2">
       <CitationsPanelContent citations={citations} actions={{ openPath, openBrowserUrl, copyText, notifyError }} />
     </PageSidePanel>
   )
