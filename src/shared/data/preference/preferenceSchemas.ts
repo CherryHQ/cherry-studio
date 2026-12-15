@@ -390,6 +390,8 @@ export interface PreferenceSchemas {
     'data.export.menus.markdown': boolean
     // redux/settings/exportMenuOptions.markdown_reason
     'data.export.menus.markdown_reason': boolean
+    // redux/settings/exportMenuOptions.markdown_full
+    'data.export.menus.markdown_full': boolean
     // redux/settings/exportMenuOptions.notion
     'data.export.menus.notion': boolean
     // redux/settings/exportMenuOptions.obsidian
@@ -963,6 +965,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'data.export.menus.joplin': true,
     'data.export.menus.markdown': true,
     'data.export.menus.markdown_reason': true,
+    'data.export.menus.markdown_full': true,
     'data.export.menus.notion': true,
     'data.export.menus.obsidian': true,
     'data.export.menus.plain_text': true,
