@@ -101,9 +101,10 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
-import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
+import { isVisionModel } from '@shared/utils/model'
 
 import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -147,6 +148,7 @@ import {
   writeAgentDraftCache
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
+import { AgentNonVisionImageNotice } from './agent/AgentNonVisionImageNotice'
 import { useAgentPromptSuggestion } from './agent/useAgentPromptSuggestion'
 import { createAttachmentFromPath, useAgentResourceMentionSource } from './agent/useAgentResourceMentionSource'
 import {
@@ -910,6 +912,15 @@ const AgentComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
+
+  const showNonVisionImageNotice =
+    agent?.type === 'pi-durable' &&
+    model != null &&
+    !isVisionModel(model) &&
+    files.some((file) => file.type === FILE_TYPE.IMAGE)
+  const handleRemoveImageAttachments = useCallback(() => {
+    setFiles((prev) => prev.filter((file) => file.type !== FILE_TYPE.IMAGE))
+  }, [setFiles])
 
   const fileCapabilities = useComposerFileCapabilities(model)
   const canAddImageFile = agent?.type === 'local' ? true : fileCapabilities.canAddImageFile
@@ -2411,6 +2422,12 @@ const AgentComposerInner = ({
           queueContent={
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
+              {showNonVisionImageNotice ? (
+                <AgentNonVisionImageNotice
+                  canChangeModel={canChangeModel}
+                  onRemoveImages={handleRemoveImageAttachments}
+                />
+              ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />

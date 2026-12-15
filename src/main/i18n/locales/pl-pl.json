@@ -294,6 +294,7 @@
   "dialog.select_folder": "Wybierz folder",
   "dialog.word_document": "Dokument programu Word",
   "file_processing.errors.document_size_limit_exceeded": "Bieżąca usługa analizy dokumentów wymaga plików mniejszych niż {{maxSize}}. Skompresuj lub podziel ten plik, a następnie dodaj go ponownie.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "Lokalny model OCR nie został jeszcze pobrany. Pobierz go w sekcji Ustawienia → Modele lokalne → Lokalny OCR, a następnie wybierz „Zindeksuj ponownie”. Ustawienia języka systemowego OCR nie wpływają na lokalną analizę dokumentów, która korzysta z modelu PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "Adres serwera Open MinerU uległ zmianie. Przetwórz dokument ponownie, aby użyć nowego serwera.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU zwrócił nieprawidłową lub nieobsługiwaną odpowiedź.",
   "file_processing.errors.open_mineru_request_failed": "Żądanie do Open MinerU nie powiodło się (HTTP {{status}}). Sprawdź adres serwera i klucz API.",
