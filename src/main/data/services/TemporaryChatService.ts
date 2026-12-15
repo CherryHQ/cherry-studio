@@ -16,15 +16,18 @@ import { v4 as uuidv4, v7 as uuidv7 } from 'uuid'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import type { Disposable } from '@main/core/lifecycle'
+import {
+  type AppendTemporaryMessageInput,
+  type CreateTemporaryTopicInput,
+  type TemporaryMessage,
+  type TemporaryTopic
+} from '@shared/ai/temporaryChat'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { CreateMessageDto } from '@shared/data/api/schemas/messages'
-import type { CreateTopicDto } from '@shared/data/api/schemas/topics'
 import type { FileEntryId } from '@shared/data/types/file'
-import type { Message, MessageRole, MessageRuntimeStatsInput, MessageStatus } from '@shared/data/types/message'
-import type { Topic } from '@shared/data/types/topic'
+import type { MessageRole, MessageRuntimeStatsInput, MessageStatus } from '@shared/data/types/message'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
-import { aiUsageRecordService, mergeMessageUsageProjection } from './AiUsageRecordService'
+import { mergeMessageUsageProjection } from './AiUsageRecordService'
 import { isConversationActivityRole } from './utils/activityTime'
 
 const logger = loggerService.withContext('TemporaryChatService')
@@ -33,22 +36,22 @@ const VALID_ROLES: readonly MessageRole[] = ['user', 'assistant', 'system']
 const ACCEPTED_STATUSES: readonly MessageStatus[] = ['success', 'error', 'paused']
 
 /**
- * Internal row types — timestamps stored as millisecond numbers to match the
- * DB's `integer()` column type. Converted to ISO strings at the service
- * boundary so callers see `Topic` / `Message` contract unchanged.
+ * Internal row types — timestamps stored as millisecond numbers. Converted to
+ * ISO strings at the service boundary so callers see `TemporaryTopic` /
+ * `TemporaryMessage` contracts consistently.
  */
-type TemporaryTopicRow = Omit<Topic, 'createdAt' | 'lastActivityAt' | 'updatedAt'> & {
+type TemporaryTopicRow = Omit<TemporaryTopic, 'createdAt' | 'lastActivityAt' | 'updatedAt'> & {
   createdAt: number
   lastActivityAt: number
   updatedAt: number
 }
 
-type TemporaryMessageRow = Omit<Message, 'createdAt' | 'updatedAt'> & {
+type TemporaryMessageRow = Omit<TemporaryMessage, 'createdAt' | 'updatedAt'> & {
   createdAt: number
   updatedAt: number
 }
 
-function rowToTopic(row: TemporaryTopicRow): Topic {
+function rowToTopic(row: TemporaryTopicRow): TemporaryTopic {
   return {
     ...row,
     lastActivityAt: new Date(row.lastActivityAt).toISOString(),
@@ -57,7 +60,7 @@ function rowToTopic(row: TemporaryTopicRow): Topic {
   }
 }
 
-function rowToMessage(row: TemporaryMessageRow): Message {
+function rowToMessage(row: TemporaryMessageRow): TemporaryMessage {
   return {
     ...row,
     createdAt: new Date(row.createdAt).toISOString(),
@@ -86,17 +89,12 @@ export class TemporaryChatService {
     this.avatarRetentions.delete(topicId)
   }
 
-  createTopic(dto: CreateTopicDto): Topic {
+  createTopic(dto: CreateTemporaryTopicInput): TemporaryTopic {
     const now = Date.now()
     const row: TemporaryTopicRow = {
       id: uuidv4(),
       name: dto.name ?? '',
-      isNameManuallyEdited: false,
-      assistantId: dto.assistantId,
-      activeNodeId: undefined,
-      // In-memory store has no real ordering — temp topics are scoped per
-      // session and never reordered or paginated like persistent ones.
-      orderKey: '',
+      ...(dto.agentId !== undefined ? { agentId: dto.agentId } : {}),
       lastActivityAt: now,
       createdAt: now,
       updatedAt: now
@@ -117,27 +115,27 @@ export class TemporaryChatService {
     logger.info('Deleted temporary topic', { id })
   }
 
-  appendMessage(topicId: string, dto: CreateMessageDto, messageId?: string): Message {
+  appendMessage(topicId: string, dto: AppendTemporaryMessageInput, messageId?: string): TemporaryMessage {
     return this.appendMessageWithStats(topicId, dto, undefined, messageId)
   }
 
   appendAssistantMessage(
     topicId: string,
-    dto: Omit<CreateMessageDto, 'role'> & { role: 'assistant' },
+    dto: Omit<AppendTemporaryMessageInput, 'role'> & { role: 'assistant' },
     runtimeStats: MessageRuntimeStatsInput | undefined,
     messageId: string
-  ): Message {
-    const projection = aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })
-    const stats = mergeMessageUsageProjection(runtimeStats, projection)
+  ): TemporaryMessage {
+    // Ephemeral Pi Durable runs with `recordUsage: false`, so no SQLite usage rows exist.
+    const stats = mergeMessageUsageProjection(runtimeStats, {})
     return this.appendMessageWithStats(topicId, dto, stats, messageId)
   }
 
   private appendMessageWithStats(
     topicId: string,
-    dto: CreateMessageDto,
-    stats: Message['stats'] | undefined,
+    dto: AppendTemporaryMessageInput,
+    stats: TemporaryMessage['stats'] | undefined,
     messageId?: string
-  ): Message {
+  ): TemporaryMessage {
     if (!this.topics.has(topicId)) {
       throw DataApiErrorFactory.notFound('TemporaryTopic', topicId)
     }
@@ -147,16 +145,11 @@ export class TemporaryChatService {
     const row: TemporaryMessageRow = {
       id: messageId ?? uuidv7(),
       topicId,
-      parentId: null,
       role: dto.role,
       data: dto.data,
-      searchableText: '',
-      // Default 'success' diverges from persistent MessageService.create which
-      // defaults to 'pending'. Intentional: pending placeholders are rejected
-      // at the temp boundary (see assertAcceptableAppendDto), so callers must
-      // only post completed messages — defaulting to 'success' matches that.
+      // Default 'success' diverges from persistent stores that create pending
+      // placeholders; temp chats only accept completed messages at append time.
       status: dto.status ?? 'success',
-      siblingsGroupId: 0,
       modelId: dto.modelId ?? null,
       messageSnapshot: dto.messageSnapshot ?? null,
       stats: stats ?? null,
@@ -189,13 +182,13 @@ export class TemporaryChatService {
     return this.topics.has(topicId)
   }
 
-  /** Main-process internal API — read-only topic accessor (returns ISO-timestamp Topic). */
-  getTopic(topicId: string): Topic | null {
+  /** Main-process internal API — read-only topic accessor (returns ISO-timestamp TemporaryTopic). */
+  getTopic(topicId: string): TemporaryTopic | null {
     const row = this.topics.get(topicId)
     return row ? rowToTopic(row) : null
   }
 
-  listMessages(topicId: string, maxMessages: number | null = null): Message[] {
+  listMessages(topicId: string, maxMessages: number | null = null): TemporaryMessage[] {
     if (!this.topics.has(topicId)) {
       throw DataApiErrorFactory.notFound('TemporaryTopic', topicId)
     }
@@ -205,18 +198,9 @@ export class TemporaryChatService {
     return structuredClone(applyMaxMessagesWindow(rows, maxMessages)).map(rowToMessage)
   }
 
-  private assertAcceptableAppendDto(dto: CreateMessageDto): void {
+  private assertAcceptableAppendDto(dto: AppendTemporaryMessageInput): void {
     const errors: Record<string, string[]> = {}
 
-    if (dto.parentId != null) {
-      errors.parentId = ['parentId is not supported in temporary chats (no branching)']
-    }
-    if (dto.siblingsGroupId != null && dto.siblingsGroupId !== 0) {
-      errors.siblingsGroupId = ['non-zero siblingsGroupId is not supported in temporary chats']
-    }
-    if (dto.setAsActive != null) {
-      errors.setAsActive = ['setAsActive is not supported in temporary chats (no activeNode)']
-    }
     if (dto.status === 'pending') {
       errors.status = ['status=pending is not supported; post completed messages only']
     }

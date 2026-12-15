@@ -73,7 +73,7 @@ describe('TemporaryChatContextProvider', () => {
 
     // sensible defaults
     hasTopicMock.mockReturnValue(true)
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-1' })
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-1' })
     getAgentMock.mockReturnValue({
       id: 'agent-1',
       name: 'Agent',
@@ -130,16 +130,16 @@ describe('TemporaryChatContextProvider', () => {
     )
   })
 
-  it('throws when topic.assistantId does not match any unified agent', async () => {
-    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: 'missing-agent' })
+  it('throws when topic.agentId does not match any unified agent', async () => {
+    getTopicMock.mockReturnValueOnce({ id: '1', agentId: 'missing-agent' })
     getAgentMock.mockReturnValueOnce(null)
     await expect(provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })).rejects.toThrow(
       /Agent not found for temporary topic: missing-agent/
     )
   })
 
-  it('uses the default model preference when topic has no assistantId', async () => {
-    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: null })
+  it('uses the default model preference when topic has no agentId', async () => {
+    getTopicMock.mockReturnValueOnce({ id: '1', agentId: undefined })
 
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
 
@@ -148,8 +148,8 @@ describe('TemporaryChatContextProvider', () => {
     expect(prepared.models[0].request.assistantId).toBeUndefined()
   })
 
-  it('uses the default model preference when topic.assistantId is undefined', async () => {
-    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: undefined })
+  it('uses the default model preference when topic omits agentId', async () => {
+    getTopicMock.mockReturnValueOnce({ id: '1' })
 
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
 
@@ -159,7 +159,7 @@ describe('TemporaryChatContextProvider', () => {
   })
 
   it('honours a single mentionedModelId — pins that model instead of the default preference', async () => {
-    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: undefined })
+    getTopicMock.mockReturnValueOnce({ id: '1', agentId: undefined })
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', null)
     getByKeyMock.mockReset()
     getByKeyMock.mockImplementation((providerId: string, modelId: string) => ({
@@ -211,21 +211,6 @@ describe('TemporaryChatContextProvider', () => {
     expect(request.messages![0].role).toBe('user')
   })
 
-  it('reads the knowledge scope from the submitted user-message parts', async () => {
-    const prepared = await provider.prepareDispatch(
-      makeSubscriber(),
-      openReq({
-        userMessageParts: [
-          { type: 'text', text: 'search this' },
-          { type: 'data-knowledge-scope', data: { baseIds: ['kb-1', 'kb-1', 'kb-2'] } }
-        ]
-      }),
-      { hasLiveStream: false }
-    )
-
-    expect(prepared.models[0].request.knowledgeBaseIds).toEqual(['kb-1', 'kb-2'])
-  })
-
   it('passes a one-shot window on to the request, so it is not offered inline UI', async () => {
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
       hasLiveStream: false
@@ -269,11 +254,10 @@ describe('TemporaryChatContextProvider', () => {
     expect(retainAvatarMock).not.toHaveBeenCalled()
   })
 
-  it('routes tool-free oneShot and non-GenUI temporary chats through ephemeral-pi-durable, while keeping KB/GenUI chats on default path', async () => {
-    getTopicMock.mockReturnValue({ id: '1', assistantId: null })
+  it('unconditionally routes all temporary chats through ephemeral-pi-durable regardless of GenUI, oneShot, or knowledge-scope parts', async () => {
+    getTopicMock.mockReturnValue({ id: '1', agentId: undefined })
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
 
-    // oneShot without agent or KB -> ephemeral-pi-durable
     const oneShotPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
       hasLiveStream: false
     })
@@ -281,19 +265,17 @@ describe('TemporaryChatContextProvider', () => {
       kind: 'ephemeral-pi-durable'
     })
 
-    // Non-oneShot with GenUI disabled and no agent/KB -> ephemeral-pi-durable
+    const genUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
+    expect(genUiPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
+
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', false)
     const noGenUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
     expect(noGenUiPrepared.models[0].request.runtime).toEqual({
       kind: 'ephemeral-pi-durable'
     })
 
-    // Non-oneShot with GenUI enabled stays on default streamSdkText path
-    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
-    const genUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
-    expect(genUiPrepared.models[0].request.runtime).toBeUndefined()
-
-    // KB-scoped temporary chat stays on default path even when oneShot
     const kbPrepared = await provider.prepareDispatch(
       makeSubscriber(),
       openReq({
@@ -305,12 +287,14 @@ describe('TemporaryChatContextProvider', () => {
       }),
       { hasLiveStream: false }
     )
-    expect(kbPrepared.models[0].request.runtime).toBeUndefined()
+    expect(kbPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
   })
 
   it('wires unified agent snapshot, context window, and ephemeral-pi-durable', async () => {
     const fileId = '019606a0-0000-7000-8000-00000000aa99'
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-1' })
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-1' })
     getAgentMock.mockReturnValue({
       id: 'agent-1',
       name: 'Unified Writer',
@@ -359,7 +343,7 @@ describe('TemporaryChatContextProvider', () => {
   })
 
   it('falls back to chat.default_model_id when a unified agent has model: null', async () => {
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-no-model' })
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-no-model' })
     getAgentMock.mockReturnValue({
       id: 'agent-no-model',
       name: 'Defaulted Agent',
@@ -377,8 +361,8 @@ describe('TemporaryChatContextProvider', () => {
     expect(prepared.models[0].request.runtime).toMatchObject({ kind: 'ephemeral-pi-durable' })
   })
 
-  it('disables ephemeral-pi-durable and forwards mcpToolIds, knowledgeBaseIds, and callOverrides when an agent has tools/KB/mcp_mode=auto', async () => {
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-tooled' })
+  it('keeps ephemeral-pi-durable active and omits legacy mcpToolIds/callOverrides even when an agent configures tools/KB/mcp_mode=auto', async () => {
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-tooled' })
     getAgentMock.mockReturnValue({
       id: 'agent-tooled',
       name: 'Tooled Agent',
@@ -396,16 +380,18 @@ describe('TemporaryChatContextProvider', () => {
       }
     })
 
-    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: false }), {
       hasLiveStream: false
     })
 
-    expect(prepared.models[0].request.runtime).toBeUndefined()
-    expect(prepared.models[0].request.mcpToolIds).toEqual(['mcp-1'])
-    expect(prepared.models[0].request.knowledgeBaseIds).toEqual(['kb-agent-1'])
-    expect(prepared.models[0].request.callOverrides).toEqual({
+    expect(prepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable',
       temperature: 0.2,
-      topP: 0.9
+      topP: 0.9,
+      reasoningSummary: 'detailed'
     })
+    expect(prepared.models[0].request.mcpToolIds).toBeUndefined()
+    expect(prepared.models[0].request.knowledgeBaseIds).toBeUndefined()
+    expect(prepared.models[0].request.callOverrides).toBeUndefined()
   })
 })

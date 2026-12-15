@@ -32,11 +32,11 @@ describe('useTemporaryTopic', () => {
   })
 
   it('leases a temporary topic for an agent on mount and deletes it on unmount', async () => {
-    const { result, unmount } = renderHook(() => useTemporaryTopic({ assistantId: 'agent-1' }))
+    const { result, unmount } = renderHook(() => useTemporaryTopic({ agentId: 'agent-1' }))
 
     await waitFor(() => expect(result.current.ready).toBe(true))
     expect(result.current.topicId).toBe('temp-topic-1')
-    expect(ipcApi.request).toHaveBeenCalledWith('ai.temporary_topic.create', { assistantId: 'agent-1' })
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.temporary_topic.create', { agentId: 'agent-1' })
 
     unmount()
     expect(ipcApi.request).toHaveBeenCalledWith('ai.temporary_topic.delete', { id: 'temp-topic-1' })

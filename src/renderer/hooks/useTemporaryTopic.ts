@@ -7,7 +7,7 @@
  *
  * Lifecycle:
  *   - On mount (with `enabled: true`): `ai.temporary_topic.create`
- *   - On unmount / when `enabled` flips false / when `assistantId` changes:
+ *   - On unmount / when `enabled` flips false / when `agentId` changes:
  *     `ai.temporary_topic.delete`
  *   - Consumers can call `reset()` to drop the current topic and lease a
  *     fresh one (used by "new conversation" actions in the mini window).
@@ -30,7 +30,7 @@ const logger = loggerService.withContext('useTemporaryTopic')
 export interface UseTemporaryTopicOptions {
   /**
    * When falsy, no temp topic is leased and `topicId` stays `null`.
-   * When truthy, a temp topic is leased. Default: `true` when `assistantId`
+   * When truthy, a temp topic is leased. Default: `true` when `agentId`
    * is provided, `false` otherwise — callers wanting to lease a temp topic
    * *without* an agent must pass `enabled: true` explicitly.
    */
@@ -40,7 +40,7 @@ export interface UseTemporaryTopicOptions {
    * means the topic has no associated agent — main composes capabilities from
    * the default model preference.
    */
-  assistantId?: string
+  agentId?: string
 }
 
 export interface UseTemporaryTopicResult {
@@ -53,7 +53,7 @@ export interface UseTemporaryTopicResult {
 }
 
 export function useTemporaryTopic(options: UseTemporaryTopicOptions = {}): UseTemporaryTopicResult {
-  const { assistantId, enabled = assistantId !== undefined } = options
+  const { agentId, enabled = agentId !== undefined } = options
   const [topicId, setTopicId] = useState<string | null>(null)
   /** Bumped by `reset()` to force the effect to re-run and allocate a new topic. */
   const [epoch, setEpoch] = useState(0)
@@ -67,7 +67,7 @@ export function useTemporaryTopic(options: UseTemporaryTopicOptions = {}): UseTe
 
     let cancelled = false
 
-    const body = assistantId ? { assistantId } : {}
+    const body = agentId ? { agentId } : {}
 
     void ipcApi
       .request('ai.temporary_topic.create', body)
@@ -80,7 +80,7 @@ export function useTemporaryTopic(options: UseTemporaryTopicOptions = {}): UseTe
           return
         }
         setTopicId(topic.id)
-        logger.debug('Leased temporary topic', { topicId: topic.id, assistantId, epoch })
+        logger.debug('Leased temporary topic', { topicId: topic.id, agentId, epoch })
       })
       .catch((err) => {
         logger.error('Failed to create temporary topic', err as Error)
@@ -97,7 +97,7 @@ export function useTemporaryTopic(options: UseTemporaryTopicOptions = {}): UseTe
         })
       }
     }
-  }, [enabled, assistantId, epoch])
+  }, [enabled, agentId, epoch])
 
   const reset = useCallback(() => {
     setEpoch((n) => n + 1)

@@ -838,33 +838,37 @@ export class AiService extends BaseService {
     }
 
     if (request.runtime?.kind === 'ephemeral-pi-durable') {
-      const converted = convertUiMessagesForEphemeralPi(request.messages ?? [])
-      if (converted && request.uniqueModelId) {
-        const parsed = parseUniqueModelId(request.uniqueModelId)
-        const provider = providerService.getByProviderId(parsed.providerId)
-        const model = modelService.getByKey(parsed.providerId, parsed.modelId)
-        if (isGatewayRoutableModel(model, provider)) {
-          return createEphemeralPiDurableStreamSource({
-            sessionId: request.conversation.topicId,
-            messageId: request.messageId,
-            provider,
-            model,
-            instructions: request.runtime.instructions,
-            effectiveLanguage: request.runtime.effectiveLanguage,
-            temperature: request.runtime.temperature,
-            topP: request.runtime.topP,
-            maxOutputTokens: request.runtime.maxOutputTokens,
-            reasoningSummary: request.runtime.reasoningSummary,
-            seedMessages: converted.seedMessages,
-            prompt: converted.prompt,
-            reasoningEffort: request.reasoningEffort,
-            serviceTier: request.serviceTier,
-            fastMode: request.fastMode,
-            signal
-          })
-        }
+      if (!request.uniqueModelId) {
+        throw new Error('Ephemeral Pi Durable runtime requires a uniqueModelId')
       }
-      // Fall through to streamSdkText for non-Pi models or unsupported attachment/tool history.
+      const parsed = parseUniqueModelId(request.uniqueModelId)
+      const provider = providerService.getByProviderId(parsed.providerId)
+      const model = modelService.getByKey(parsed.providerId, parsed.modelId)
+      if (!isGatewayRoutableModel(model, provider)) {
+        throw new Error(`Model "${request.uniqueModelId}" is not supported by ephemeral Pi Durable runtime`)
+      }
+      const converted = convertUiMessagesForEphemeralPi(request.messages ?? [])
+      if (!converted) {
+        throw new Error('Temporary chat messages could not be converted for ephemeral Pi Durable runtime')
+      }
+      return createEphemeralPiDurableStreamSource({
+        sessionId: request.conversation.topicId,
+        messageId: request.messageId,
+        provider,
+        model,
+        instructions: request.runtime.instructions,
+        effectiveLanguage: request.runtime.effectiveLanguage,
+        temperature: request.runtime.temperature,
+        topP: request.runtime.topP,
+        maxOutputTokens: request.runtime.maxOutputTokens,
+        reasoningSummary: request.runtime.reasoningSummary,
+        seedMessages: converted.seedMessages,
+        prompt: converted.prompt,
+        reasoningEffort: request.reasoningEffort,
+        serviceTier: request.serviceTier,
+        fastMode: request.fastMode,
+        signal
+      })
     }
 
     if (isAgentSessionTopic(request.conversation.topicId)) {

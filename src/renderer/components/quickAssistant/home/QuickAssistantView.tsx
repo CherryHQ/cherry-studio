@@ -123,7 +123,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     topicId: temporaryTopicId,
     ready: isTopicReady,
     reset: resetTemporaryTopic
-  } = useTemporaryTopic({ enabled: true, assistantId: chosenAssistant?.id })
+  } = useTemporaryTopic({ enabled: true, agentId: chosenAssistant?.id })
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()

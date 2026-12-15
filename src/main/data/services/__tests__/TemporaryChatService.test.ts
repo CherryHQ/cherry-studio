@@ -52,40 +52,6 @@ describe('TemporaryChatService', () => {
       topicId = topic.id
     })
 
-    it('rejects parentId', () => {
-      let err: unknown
-      try {
-        service.appendMessage(topicId, { role: 'user', data: mainText('hi'), parentId: 'some-msg' })
-      } catch (e) {
-        err = e
-      }
-      expect(fieldsOf(err).parentId).toBeDefined()
-    })
-
-    it('rejects non-zero siblingsGroupId', () => {
-      let err: unknown
-      try {
-        service.appendMessage(topicId, { role: 'user', data: mainText('hi'), siblingsGroupId: 1 })
-      } catch (e) {
-        err = e
-      }
-      expect(fieldsOf(err).siblingsGroupId).toBeDefined()
-    })
-
-    it('accepts siblingsGroupId === 0', () => {
-      expect(service.appendMessage(topicId, { role: 'user', data: mainText('hi'), siblingsGroupId: 0 })).toBeDefined()
-    })
-
-    it('rejects setAsActive', () => {
-      let err: unknown
-      try {
-        service.appendMessage(topicId, { role: 'user', data: mainText('hi'), setAsActive: true })
-      } catch (e) {
-        err = e
-      }
-      expect(fieldsOf(err).setAsActive).toBeDefined()
-    })
-
     it('rejects status=pending', () => {
       let err: unknown
       try {
@@ -122,13 +88,11 @@ describe('TemporaryChatService', () => {
   })
 
   describe('return shape', () => {
-    it('createTopic returns Topic with activeNodeId=null and ISO timestamps', async () => {
-      // Note: we do NOT set assistantId here because FK enforcement is ON
-      // and the assistant table starts empty.
-      const topic = service.createTopic({ name: 'hello' })
+    it('createTopic returns TemporaryTopic with optional agentId and ISO timestamps', async () => {
+      const topic = service.createTopic({ name: 'hello', agentId: 'agent-1' })
       expect(topic.id).toMatch(/^[0-9a-f-]{36}$/)
       expect(topic.name).toBe('hello')
-      expect(topic.activeNodeId).toBeUndefined()
+      expect(topic.agentId).toBe('agent-1')
 
       expect(typeof topic.createdAt).toBe('string')
       expect(new Date(topic.createdAt).getTime()).toBeGreaterThan(0)
@@ -148,14 +112,26 @@ describe('TemporaryChatService', () => {
         modelId: 'mdl-1',
         messageSnapshot: snapshot
       })
-      expect(msg.parentId).toBeNull()
-      expect(msg.siblingsGroupId).toBe(0)
 
       expect(msg.topicId).toBe(topic.id)
       expect(msg.modelId).toBe('mdl-1')
       expect(msg.messageSnapshot).toEqual(snapshot)
 
       expect(typeof msg.createdAt).toBe('string')
+    })
+
+    it('appendAssistantMessage stores runtimeTiming stats without DB queries', () => {
+      const topic = service.createTopic({ name: 'T' })
+      const runtimeTiming = { startedAt: 100, completedAt: 250, spans: [] }
+      const msg = service.appendAssistantMessage(
+        topic.id,
+        { role: 'assistant', data: mainText('reply'), status: 'success', modelId: 'openai::gpt-4o' },
+        { runtimeTiming },
+        'assistant-msg-1'
+      )
+
+      expect(msg.id).toBe('assistant-msg-1')
+      expect(msg.stats).toEqual({ runtimeTiming })
     })
 
     it('uses a caller-provided stable message id', () => {
