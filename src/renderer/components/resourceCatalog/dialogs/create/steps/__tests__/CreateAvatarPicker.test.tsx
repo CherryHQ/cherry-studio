@@ -44,7 +44,7 @@ const file = new File(['image'], 'avatar.png', { type: 'image/png' })
 const bytes = new Uint8Array([1, 2, 3])
 const framed = { x: 10, y: 20, width: 64, height: 64 }
 
-function Harness() {
+function Harness({ showQuickPresets = false }: { showQuickPresets?: boolean }) {
   const form = useForm<ResourceCreateWizardFormValues>({
     defaultValues: { avatar: '✨', avatarImage: null }
   })
@@ -52,7 +52,7 @@ function Harness() {
   const { dirtyFields } = useFormState({ control: form.control })
   return (
     <>
-      <CreateAvatarPicker form={form} fallbackAvatar="✨" portalContainer={null} />
+      <CreateAvatarPicker form={form} fallbackAvatar="✨" portalContainer={null} showQuickPresets={showQuickPresets} />
       <output data-testid="avatar">{avatar}</output>
       <output data-testid="image-bytes">{avatarImage ? Array.from(avatarImage.data).join(',') : 'none'}</output>
       <output data-testid="image-dirty">{String(Boolean(dirtyFields.avatarImage))}</output>
@@ -78,6 +78,14 @@ afterEach(() => {
 })
 
 describe('CreateAvatarPicker', () => {
+  it('keeps the unselected Ink quick-preset swatch visible with a border', () => {
+    render(<Harness showQuickPresets />)
+
+    const inkSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.ink' })
+    expect(inkSwatch).toHaveAttribute('aria-pressed', 'false')
+    expect(inkSwatch.className).toContain('border-foreground/30')
+  })
+
   it('keeps a prepared upload as a dirty draft and shows it on the avatar', async () => {
     const user = userEvent.setup()
     render(<Harness />)
