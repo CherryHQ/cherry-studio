@@ -63,8 +63,9 @@ export const RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS =
 export const RESOURCE_LIST_TEXT_START_PADDING_CLASS = 'pl-10'
 
 // EmojiIcon sizes its glyph from the content box. Inset it by 2px to clear the corners of square emoji.
+// Cap image height as well as width so the slot cannot turn a round avatar into an oval.
 export const RESOURCE_LIST_LEADING_SLOT_BASE_CLASS =
-  'me-0.5 flex size-6.5 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:size-full! [&_[data-slot=emoji-icon]]:rounded-full! [&_[data-slot=emoji-icon]]:p-0.5'
+  'me-0.5 flex size-6.5 shrink-0 items-center justify-center [&>img]:max-h-full [&>img]:max-w-full [&_[data-slot=emoji-icon]]:size-full! [&_[data-slot=emoji-icon]]:rounded-full! [&_[data-slot=emoji-icon]]:p-0.5'
 
 export const RESOURCE_LIST_ITEM_LEADING_SLOT_CLASS = `rounded-lg text-muted-foreground ${RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS} [&_.lucide]:size-4 [&_.lucide]:shrink-0`
 
