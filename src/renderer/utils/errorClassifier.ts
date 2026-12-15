@@ -234,12 +234,27 @@ function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
   return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
 }
 
+const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the internal gateway for pi agents/i
+
 function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
     typeof error.message === 'string' &&
-    /cannot be routed through the internal gateway for pi agents/i.test(error.message)
+    extractProviderRequestStatus(error.message) === undefined &&
+    PI_GATEWAY_ROUTING_REFUSAL_PATTERN.test(error.message)
   )
+}
+
+function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
+  const detail = getSafeProviderErrorMessage(error)
+  const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
+  if (!refusal) return false
+
+  // A provider can report its own failure before quoting a previous Pi refusal.
+  if (classifyErrorCategory({ text: detail.slice(0, refusal.index) }) === category) return false
+  const suffix = detail.slice(refusal.index + refusal[0].length)
+  const downstream = suffix.search(/\bdownstream\b/i)
+  return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
 
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
@@ -263,6 +278,40 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   })
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
+
+  const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (
+    providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
+    readStructuredStatus(providerError) === 422 &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 422)
+  ) {
+    return {
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.reasoning_off_unsupported',
+      navTarget: navTargetFor('bad_request', providerSuffix)
+    }
+  }
+  if (
+    providerError &&
+    (readStructuredStatus(error) === undefined || readStructuredStatus(error) === 400) &&
+    isProviderBadRequest(providerError)
+  ) {
+    const detail = getSafeProviderErrorMessage(providerError)
+    if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.document_input_rejected',
+        navTarget: navTargetFor('bad_request', providerSuffix)
+      }
+    }
+    if (/\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(detail)) {
+      return {
+        category: 'model',
+        i18nKey: 'error.diagnosis.image_input_rejected',
+        navTarget: navTargetFor('model', providerSuffix)
+      }
+    }
+  }
 
   if (
     getErrorHttpStatus(error) === undefined &&
@@ -308,8 +357,28 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
-  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory =>
-    category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category
+  const nativeProviderPayload = /^400:\s*(\{[\s\S]*\})$/.exec(error.message ?? '')
+  if (isProviderBadRequest(error) && nativeProviderPayload) {
+    try {
+      const payload = JSON.parse(nativeProviderPayload[1]) as { error?: { code?: unknown } } | null
+      if (payload?.error?.code === 'chat_completions_disabled') {
+        return {
+          category: 'bad_request',
+          i18nKey: 'error.diagnosis.chat_completions_disabled',
+          navTarget: `/settings/provider${providerSuffix}`
+        }
+      }
+    } catch {
+      // Only a provider's parsed error code establishes the endpoint mismatch.
+    }
+  }
+
+  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
+    if (!isProviderBadRequest(source)) return category
+    if (category === 'stream') return 'bad_request'
+    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) return 'bad_request'
+    return category
+  }
 
   const errorBag = error as Record<string, unknown>
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {

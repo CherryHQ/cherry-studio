@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { AssistantIdSchema } from '@shared/data/types/assistant'
 
 import { defineRoute } from '../define'
-import { ImageBytesSchema } from './entityImage'
+import { CherryIpColorIdSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
 
 export const assistantRequestSchemas = {
   'assistant.toggle_default_mcp': defineRoute({
@@ -16,6 +16,11 @@ export const assistantRequestSchemas = {
       avatar: z.discriminatedUnion('kind', [
         z.strictObject({ kind: z.literal('image'), data: ImageBytesSchema }),
         z.strictObject({ kind: z.literal('emoji'), emoji: z.emoji() }),
+        z.strictObject({
+          kind: z.literal('preset'),
+          preset: CherryIpOutfitIdSchema,
+          color: CherryIpColorIdSchema.optional()
+        }),
         z.strictObject({ kind: z.literal('default') })
       ])
     }),

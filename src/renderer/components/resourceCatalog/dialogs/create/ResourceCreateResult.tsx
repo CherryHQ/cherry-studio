@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, EmojiAvatar } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChannelQrLoginDialog } from '@renderer/components/channel/ChannelQrLoginDialog'
+import { letters, StreamText } from '@renderer/components/StreamText'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import type { AutoConfigProgressView } from '@renderer/hooks/resourceCatalog'
@@ -197,7 +198,7 @@ export function ResourceCreateWorkingView({
     ? t('library.config.dialogs.create.result.agent_fallback_name')
     : t('library.config.dialogs.create.result.assistant_fallback_name')
   const prompt = progress?.prompt ?? ''
-  const promptLines = prompt.split('\n').filter((line) => line.trim())
+
   const promptDone = progress?.promptDone ?? false
   const toolsDone = progress?.tools.done ?? false
   const skillsDone = progress?.skills.done ?? false
@@ -234,14 +235,19 @@ export function ResourceCreateWorkingView({
               ? t('library.config.dialogs.create.result.working.prompt_chars', { count: prompt.length })
               : undefined
           }>
-          {!promptDone && promptLines.length > 0 ? (
+          {!promptDone && !!prompt ? (
             // The newest lines of the prompt as it is written; older ones scroll away above.
             <div className="mb-1 ml-[26px] flex h-15 flex-col justify-end overflow-hidden rounded-md bg-muted/50 px-2.5 py-1.5 text-muted-foreground text-xs leading-5">
-              {promptLines.slice(-3).map((line, index) => (
-                <div key={`${promptLines.length}-${index}`} className="truncate">
-                  {line}
-                </div>
-              ))}
+              <StreamText source={prompt} live settings={letters}>
+                {(shown) => {
+                  const promptLines = shown.split('\n').filter((line) => line.trim())
+                  return promptLines.slice(-3).map((line, index) => (
+                    <div key={Math.max(0, promptLines.length - 3) + index} className="truncate">
+                      {line}
+                    </div>
+                  ))
+                }}
+              </StreamText>
             </div>
           ) : null}
         </WorkingStep>

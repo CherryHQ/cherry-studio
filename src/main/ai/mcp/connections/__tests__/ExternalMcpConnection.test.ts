@@ -1251,4 +1251,48 @@ describe('ExternalMcpConnection OAuth + fallback composition', () => {
       await fs.rm(pluginDataRoot, { recursive: true, force: true })
     }
   })
+
+  it('aborts stdio launch resolution before creating plugin directories when signal is aborted', async () => {
+    const pluginDataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'plugin-stdio-abort-test-'))
+    const missingSubdir = path.join(pluginDataRoot, 'acme-tools', 'work')
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key: string, filename?: string) =>
+        key === 'feature.plugins.data'
+          ? path.resolve(pluginDataRoot, filename ?? '')
+          : path.resolve('/mock', key, filename ?? '')
+      )
+
+    const controller = new AbortController()
+    const abortError = new Error('Connect cancelled before stdio launch')
+    controller.abort(abortError)
+
+    try {
+      await expect(
+        createExternalMcpConnection({
+          server: {
+            id: 'plugin-stdio-abort-1',
+            name: 'Plugin Stdio Abort',
+            type: 'stdio',
+            installSource: 'plugin',
+            sourcePluginId: 'acme-tools',
+            command: process.execPath,
+            args: ['-e', 'process.exit(0)'],
+            cwd: missingSubdir,
+            isActive: true
+          },
+          appVersion: '0.0.0-test',
+          events,
+          log: createLog(),
+          connectTimeoutMs: 5_000,
+          signal: controller.signal
+        })
+      ).rejects.toBe(abortError)
+
+      await expect(fs.stat(missingSubdir)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      getPathSpy.mockRestore()
+      await fs.rm(pluginDataRoot, { recursive: true, force: true })
+    }
+  })
 })

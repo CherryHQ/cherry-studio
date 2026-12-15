@@ -19,7 +19,6 @@ import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import type { AutoConfigDraft } from '@renderer/utils/resourceCatalog'
-import { DEFAULT_AGENT_CREATE_AVATAR } from '@shared/ai/agentCreateCommand'
 import {
   DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
   DEFAULT_HEARTBEAT_ENABLED,
@@ -29,6 +28,7 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import {
   resourceDialogCloseButtonClassName,
@@ -90,7 +90,7 @@ const AUTO_CREATE_TIMEOUT_MS = 60_000
 
 /** The avatar a brand-new resource starts with — exported so callers can preview what they'd create. */
 export function getResourceCreateDefaultAvatar(kind: ResourceCreateWizardKind) {
-  return kind === 'assistant' ? DEFAULT_ASSISTANT_CREATE_AVATAR : DEFAULT_AGENT_CREATE_AVATAR
+  return kind === 'assistant' ? DEFAULT_ASSISTANT_CREATE_AVATAR : tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT)
 }
 
 function getDefaultValues(
@@ -657,7 +657,7 @@ export function ResourceCreateWizard({
       await form.handleSubmit(async (current) => {
         const merged = {
           ...current,
-          ...applyAutoConfigDraft(current, generated, current.avatar !== form.formState.defaultValues?.avatar)
+          ...applyAutoConfigDraft(current, generated, form.getFieldState('avatar').isTouched)
         }
         // Featured MCP servers install before the resource is created, so a failed install creates no resource;
         // servers installed before the failure stay installed for reuse.

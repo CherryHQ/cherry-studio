@@ -31,6 +31,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { getTerminalModelError } from '../../../utils/retryError'
+import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
 import { insufficientCreditRetry } from './insufficientCreditRetry'
@@ -178,7 +179,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...(options.retryPolicy.enabled ? [retryTransient] : [])
   ]
   const canSwitchModel = error(
-    (_cause, { current }) => !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
+    (cause, { current }) =>
+      !isCloudGenerationConflict(getTerminalModelError(cause)) &&
+      !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
   )
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {

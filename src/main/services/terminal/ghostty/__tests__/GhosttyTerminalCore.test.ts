@@ -101,6 +101,23 @@ describe('headless Ghostty engine', () => {
     expect(core.encodePaste('中文\nx')).toBe('\x1b[200~中文\nx\x1b[201~')
   })
 
+  it('updates cursor defaults live and restores them after an application resets its cursor', () => {
+    const core = terminal()
+    expect(core.snapshot()).toMatchObject({ cursorStyle: 1, cursorBlinking: true })
+    core.setTheme({ ...theme, cursorStyle: 'bar', cursorBlink: false })
+    expect(core.snapshot()).toMatchObject({ cursorStyle: 0, cursorBlinking: false })
+    core.write('\x1b[3 q')
+    expect(core.snapshot()).toMatchObject({ cursorStyle: 2, cursorBlinking: true })
+    core.setTheme({ ...theme, cursorStyle: 'block', cursorBlink: false })
+    expect(core.snapshot()).toMatchObject({ cursorStyle: 2, cursorBlinking: true })
+    core.write('\x1b[0 q')
+    expect(core.snapshot()).toMatchObject({ cursorStyle: 1, cursorBlinking: false })
+    core.setTheme({ ...theme, cursorStyle: 'underline', cursorBlink: true })
+    expect(core.snapshot()).toMatchObject({ cursorStyle: 2, cursorBlinking: true })
+    core.write('\x1b[?12l')
+    expect(core.snapshot()).toMatchObject({ cursorStyle: 2, cursorBlinking: false })
+  })
+
   it('preserves the primary screen across alternate-screen programs and resizing', () => {
     const core = terminal()
     core.write('primary\x1b[?1049h\x1b[HALT')
@@ -179,6 +196,13 @@ describe('headless Ghostty engine', () => {
     expect(core.encodeMouse(input).toString()).toBe('')
     core.write('\x1b[?1000h\x1b[?1006h')
     expect(core.encodeMouse(input).toString()).toBe('\x1b[<0;2;2M')
+    core.resize(100, 4, 8.4, 16.4)
+    const fractional = { ...input, x: 8.4 * 78 + 1, y: 16.4 + 1, cellWidth: 8.4, cellHeight: 16.4, screenWidth: 840 }
+    expect(core.encodeMouse(fractional).toString()).toBe('\x1b[<0;79;2M')
+    core.write('\x1b[?1016h')
+    expect(core.encodeMouse(fractional).toString()).toBe(
+      `\x1b[<0;${Math.floor(fractional.x)};${Math.floor(fractional.y)}M`
+    )
     core.write('\x1b[?1016l\x1b[?1003h\x1b[?1006h')
     const move = (x: number) => core.encodeMouse({ ...input, action: 'motion', x, anyButtonPressed: true }).toString()
     expect([move(24), move(25), move(32)]).toEqual(['\x1b[<32;4;2M', '', '\x1b[<32;5;2M'])
@@ -206,5 +230,60 @@ describe('headless Ghostty engine', () => {
     expect(rowText(second.snapshot(), 0)).toBe('other')
     expect(second.encodeKey(arrowUp)).toBe('\x1b[A')
     expect(first.encodeKey(arrowUp)).toBe('\x1bOA')
+  })
+
+  it('observes synchronized-output ends opened and reopened within a single write', () => {
+    const core = terminal()
+    const frames: Array<{ text: string; synchronized: boolean }> = []
+    const recordFrame = () => {
+      frames.push({
+        text: rowText(core.snapshot(), 0),
+        synchronized: core.isSynchronizedOutput()
+      })
+    }
+
+    core.write('\x1b[?2026hframe1\x1b[?2026l\x1b[?2026h\rframe2', recordFrame)
+    expect(frames).toEqual([{ text: 'frame1', synchronized: false }])
+    expect(core.isSynchronizedOutput()).toBe(true)
+    expect(rowText(core.snapshot(), 0)).toBe('frame2')
+
+    core.write('\x1b[?2026l\x1b[?2026h\rframe3\x1b[?2026l\x1b[?2026h\rframe4', recordFrame)
+    expect(frames).toEqual([
+      { text: 'frame1', synchronized: false },
+      { text: 'frame2', synchronized: false },
+      { text: 'frame3', synchronized: false }
+    ])
+    expect(core.isSynchronizedOutput()).toBe(true)
+    expect(rowText(core.snapshot(), 0)).toBe('frame4')
+
+    core.write('\x1b[?2026l', recordFrame)
+    expect(frames).toEqual([
+      { text: 'frame1', synchronized: false },
+      { text: 'frame2', synchronized: false },
+      { text: 'frame3', synchronized: false },
+      { text: 'frame4', synchronized: false }
+    ])
+    expect(core.isSynchronizedOutput()).toBe(false)
+  })
+
+  it('observes synchronized-output ends after a split enable sequence and guards disposal in callback', () => {
+    const core = terminal()
+    const frames: string[] = []
+
+    core.write('\x1b[?2026', () => frames.push(rowText(core.snapshot(), 0)))
+    expect(frames).toEqual([])
+    expect(core.isSynchronizedOutput()).toBe(false)
+
+    core.write('hsplit1\x1b[?2026l\x1b[?2026h\rsplit2', () => frames.push(rowText(core.snapshot(), 0)))
+    expect(frames).toEqual(['split1'])
+    expect(core.isSynchronizedOutput()).toBe(true)
+
+    const disposing = terminal()
+    disposing.write('\x1b[?2026hdone\x1b[?2026l', () => disposing.dispose())
+
+    const disposingMidChunk = terminal()
+    expect(() =>
+      disposingMidChunk.write('\x1b[?2026hfirst\x1b[?2026l\x1b[?2026hsecond', () => disposingMidChunk.dispose())
+    ).toThrow('disposed')
   })
 })

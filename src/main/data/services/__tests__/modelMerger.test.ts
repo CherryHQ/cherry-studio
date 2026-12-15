@@ -9,6 +9,7 @@ import {
   applyCapabilityOverride,
   createCustomModel,
   mergePresetModel,
+  projectRuntimeReasoning,
   resolveReasoningProfileFromRegistry
 } from '@data/services/ProviderRegistryService'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
@@ -515,6 +516,43 @@ describe('mergePresetModel — reasoning', () => {
 
     expect(resolved.wire).toBe(contractWire)
   })
+
+  it('derives thinkingTokenLimits from contract budget controls when preset has no reasoning', () => {
+    const preset = {
+      id: 'qwen3-vl-235b-a22b',
+      name: 'Qwen3 VL 235B A22B Instruct',
+      capabilities: ['function-call', 'image-recognition']
+    } as any
+    const support = {
+      controls: [{ kind: 'budget' as const, min: 1024, max: 38_912 }]
+    }
+
+    const model = mergePresetModel(preset, null, 'silicon', undefined, support)
+
+    expect(model.reasoning?.controls).toEqual(support.controls)
+    expect(model.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
+    expect(model.reasoning?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+  })
+
+  it('derives thinkingTokenLimits and defaultEffort in projectRuntimeReasoning when omitted from controls-only support', () => {
+    const budgetOnly = projectRuntimeReasoning({ controls: [{ kind: 'budget', min: 1024, max: 38_912 }] }, {})
+    expect(budgetOnly.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+
+    const effortWithDefault = projectRuntimeReasoning(
+      { controls: [{ kind: 'effort', values: ['low', 'high'], default: 'high' }] },
+      { effort: { operations: [{ target: 'reasoning_effort', value: { source: 'effort' } }] } }
+    )
+    expect(effortWithDefault.defaultEffort).toBe('high')
+
+    const explicitLimits = projectRuntimeReasoning(
+      {
+        controls: [{ kind: 'budget', min: 1024, max: 38_912 }],
+        thinkingTokenLimits: { min: 2048, max: 16_384 }
+      },
+      {}
+    )
+    expect(explicitLimits.thinkingTokenLimits).toEqual({ min: 2048, max: 16_384 })
+  })
 })
 
 // ---------- mergePresetModel: edge cases ----------
@@ -538,4 +576,18 @@ describe('mergePresetModel — edge cases', () => {
     const model = mergePresetModel(preset, override, 'openai')
     expect(model.replaceWith).toContain('gpt-4o')
   })
+})
+
+it.each([
+  ['openrouter', true],
+  ['gateway', false]
+] as const)('keeps Astra media within the published %s route capabilities', (providerId, audio) => {
+  const preset = registryLoader.findModel('gpt-6-3-astra')!
+  const override = registryLoader.findOverride(providerId, 'openai/gpt-6.3-astra')!
+  expect(override).toBeTruthy()
+  const merged = mergePresetModel(preset, override, providerId)
+  expect(merged.capabilities).not.toContain('video-recognition')
+  expect(merged.inputModalities).not.toContain('video')
+  expect(merged.capabilities?.includes('audio-recognition')).toBe(audio)
+  expect(merged.inputModalities?.includes('audio')).toBe(audio)
 })
