@@ -280,6 +280,29 @@ describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
   })
 })
 
+describe('structured provider error categories', () => {
+  it.each([
+    [{ responseBody: JSON.stringify({ error: { code: 'invalid_api_key' } }) }, 'auth'],
+    [{ data: { detail: { error: { type: 'rate_limit_exceeded' } } } }, 'rate_limit'],
+    [{ message: '400: {"code":"invalid_api_key"}' }, 'auth'],
+    [{ data: { type: 'invalid_request_error' } }, undefined],
+    [{}, undefined]
+  ] as const)('redacts %j while retaining only recovery categories', (source, category) => {
+    const error = serializeNestedProviderError(
+      new APICallError({
+        message: 'Invalid API key',
+        url: 'https://provider.invalid',
+        requestBodyValues: {},
+        statusCode: 400,
+        ...source
+      })
+    )
+    expect(error).toMatchObject({ responseBody: null, data: null })
+    if (category) expect(error).toHaveProperty('providerErrorCodeCategory', category)
+    else expect(error).not.toHaveProperty('providerErrorCodeCategory')
+  })
+})
+
 describe('Groq service-tier serialization', () => {
   it('freshly classifies actual API and retry errors as permission', () => {
     const body =

@@ -1,6 +1,6 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { classifyProviderErrorCodes, getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
@@ -265,6 +265,12 @@ function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   )
 }
 
+function getStructuredProviderErrorCategory(error: SerializedError): ErrorCategory | undefined {
+  if (isErrorCategory(error.providerErrorCodeCategory)) return error.providerErrorCodeCategory
+  const category = classifyProviderErrorCodes(error)
+  return category === 'unknown' ? undefined : category
+}
+
 function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
   const detail = getSafeProviderErrorMessage(error)
   const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
@@ -397,7 +403,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
     if (!isProviderBadRequest(source)) return category
     if (category === 'stream') return 'bad_request'
-    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) return 'bad_request'
+    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) {
+      const structuredCodeCategory = getStructuredProviderErrorCategory(source)
+      return structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
+        ? structuredCodeCategory
+        : 'bad_request'
+    }
     return category
   }
 
