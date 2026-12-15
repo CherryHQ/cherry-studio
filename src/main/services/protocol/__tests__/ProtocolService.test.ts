@@ -506,6 +506,28 @@ describe('ProtocolService', () => {
       expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
     })
 
+    it('opens the main window on readiness if a tray launch dismissed the upgrade panel after relaunch', async () => {
+      await (service as any).onInit()
+      let focused = false
+      profileMock.startupWindow = {
+        isMinimized: () => false,
+        restore: () => {},
+        show: () => {},
+        focus: () => {
+          focused = true
+        }
+      }
+
+      getSecondInstanceHandler()({}, [])
+      expect(focused).toBe(true)
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+
+      // Tray launch dismisses the completed upgrade panel in WhenReady before onAllReady runs.
+      profileMock.startupWindow = undefined
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+    })
+
     it('queues a plain relaunch until the main window is ready on a hidden startup', async () => {
       await (service as any).onInit()
       getSecondInstanceHandler()({}, [])

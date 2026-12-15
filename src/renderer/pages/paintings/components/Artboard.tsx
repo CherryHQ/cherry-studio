@@ -149,7 +149,7 @@ const ArtboardPromptBar: FC<{
 
   return (
     <div className="mb-2 flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-      <div className="max-w-xs min-w-0 flex-1 overflow-hidden">
+      <div className="max-w-xs min-w-0 flex-1">
         {prompt && (
           <Popover
             open={isPromptPopoverOpen}
@@ -177,7 +177,7 @@ const ArtboardPromptBar: FC<{
                   event.stopPropagation()
                   openPromptPopover('keyboard')
                 }}
-                className="flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm text-left text-inherit outline-none focus-visible:bg-accent focus-visible:text-foreground">
+                className="flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm text-left text-inherit focus-visible:bg-accent focus-visible:text-foreground">
                 <Palette className="size-3.5 shrink-0" aria-hidden />
                 {/* CSS `truncate` clips to the available width responsively — the full
                   prompt stays in the DOM (and in the popover) instead of a fixed-length
@@ -218,7 +218,7 @@ const ArtboardPromptBar: FC<{
                   size={14}
                   color="inherit"
                   hoverColor="inherit"
-                  className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 focus-visible:outline-none [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
+                  className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
                 />
                 <span className="break-words whitespace-pre-wrap select-text">{prompt}</span>
               </div>
@@ -275,6 +275,8 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const displayedImageIndex = painting.files.length > 0 ? Math.min(currentImageIndex, painting.files.length - 1) : 0
   const currentFile = painting.files[displayedImageIndex]
   const { sizeLabel } = usePaintingSizeInfo(painting)
+  const showDraftSize =
+    !outputModel || (outputModel.providerId === painting.providerId && outputModel.model === painting.model)
   // TODO(#15353): swap for `cherrystudio://file/internal/${id}.${ext}` once the
   // custom-protocol handler is registered and paintings consume `FileEntry` directly.
   const currentImageUrl = usePaintingFileDisplayUrl(currentFile)
@@ -585,7 +587,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     painting.prompt || outputModel?.model || displayedNaturalSize ? (
       <ArtboardPromptBar
         prompt={painting.prompt}
-        sizeLabel={sizeLabel}
+        sizeLabel={showDraftSize ? sizeLabel : undefined}
         outputModel={outputModel}
         outputSize={displayedNaturalSize}
       />
@@ -623,7 +625,8 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
                 ...(displayedImageBoxSize ? { width: displayedImageBoxSize.width } : undefined)
               }}>
               {promptBar && (
-                <div ref={setPromptBarRef} data-testid="artboard-prompt-bar-measure">
+                // The padding keeps the prompt chip's halo inside the viewer's overflow clip.
+                <div ref={setPromptBarRef} data-testid="artboard-prompt-bar-measure" className="px-[3px] pt-[3px]">
                   {promptBar}
                 </div>
               )}

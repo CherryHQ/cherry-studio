@@ -1851,7 +1851,7 @@ describe('AgentSessionRuntimeService', () => {
       expect(service.getInteractionState('session-1').currentTurn).toBe('headless')
     })
 
-    it('rebinds the entry model from the session override only for interactive enqueues', () => {
+    it('uses the session override for interactive and headless delivery enqueues', () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
       const entry = getEntry(service)
@@ -1862,6 +1862,11 @@ describe('AgentSessionRuntimeService', () => {
         // Headless enqueues run on the agent default, so they must not rebind the entry's model to
         // the session override — a mid-turn rebind is observable by the live turn's error reporting.
         expect(entry.modelId).toBe(baseTurnInput.modelId)
+
+        const delivered = userMessage('user-delivery')
+        delivered.delivery = { status: 'accepted', senderSessionId: 'sender-session' }
+        service.enqueueUserMessage('session-1', delivered, { headless: true })
+        expect(entry.modelId).toBe(override)
 
         service.enqueueUserMessage('session-1', userMessage('user-interactive'))
         expect(entry.modelId).toBe(override)
@@ -1889,12 +1894,23 @@ describe('AgentSessionRuntimeService', () => {
       service.beginTurn(baseTurnInput)
       service.enqueueUserMessage('session-1', userMessage('user-task'), {
         headless: true,
+        autoApproveHeadlessTools: true,
         trustedNotifyChannels: recipients
       })
       service.markTurnTerminal('session-1', 'success')
       await new Promise((resolve) => setTimeout(resolve, 0))
 
       expect(service.getTurnTrustedNotifyChannels('session-1')).toEqual(recipients)
+      expect(service.getInteractionState('session-1')).toEqual({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
+      expect(service.getInteractionState('session-1', 'stale')).toEqual({
+        currentTurn: 'none',
+        userResponse: 'unavailable'
+      })
+      expect((service as any).connectionTarget(getEntry(service))).not.toHaveProperty('autoApproveHeadlessTools')
 
       service.enqueueUserMessage('session-1', userMessage('user-ordinary'))
       service.markTurnTerminal('session-1', 'success')
@@ -1902,6 +1918,8 @@ describe('AgentSessionRuntimeService', () => {
 
       const entry = getEntry(service)
       expect(entry.currentTurn.userMessage.id).toBe('user-ordinary')
+      expect(service.getInteractionState('session-1').currentTurn).toBe('interactive')
+      expect(service.getInteractionState('session-1')).not.toHaveProperty('autoApproveHeadlessTools')
       expect(service.getTurnTrustedNotifyChannels('session-1')).toBeUndefined()
       expect((service as any).connectionTarget(entry).trustedNotifyChannels).toBeUndefined()
     })
@@ -2016,6 +2034,45 @@ describe('AgentSessionRuntimeService', () => {
       expect(getEntry(service).currentTurn.headless).toBe(true)
       expect(service.getInteractionState('session-1').currentTurn).toBe('headless')
     })
+
+    it.each([false, true])(
+      'keeps headless delivery=%s model policy across connection creation and reconcile',
+      async (delivery) => {
+        const events = createAsyncQueue<AgentRuntimeEvent>()
+        const connection = {
+          events: events.iterable,
+          send: vi.fn(),
+          close: vi.fn(async () => events.end()),
+          reconcile: vi.fn().mockResolvedValue('current')
+        }
+        const connect = vi.fn().mockResolvedValue(connection)
+        runtimeDriverRegistry.register({ type: 'test-runtime', connect, validateSession: vi.fn() })
+        const service = new AgentSessionRuntimeService()
+        const message = userMessage('user-1')
+        if (delivery) message.delivery = { status: 'delivering', senderSessionId: 'sender-session' }
+        service.beginTurn({ ...baseTurnInput, userMessage: message, headless: true })
+        const entry = getEntry(service)
+        const target = (service as any).connectionTarget(entry)
+        expect(target).toMatchObject({ headless: true, useAgentDefaultModel: !delivery })
+        expect(service.getInteractionState('session-1')).toMatchObject({
+          currentTurn: 'headless',
+          userResponse: 'unavailable'
+        })
+        expect((service as any).connectionTargetEquals(entry, target)).toBe(true)
+        expect((service as any).connectionTargetEquals(entry, { ...target, useAgentDefaultModel: delivery })).toBe(
+          false
+        )
+        await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+        expect(connect).toHaveBeenCalledWith(
+          expect.objectContaining({ headless: true, useAgentDefaultModel: !delivery })
+        )
+        await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+        expect(connection.reconcile).toHaveBeenCalledWith(
+          expect.objectContaining({ headless: true, useAgentDefaultModel: !delivery })
+        )
+        await service.closeSession('session-1')
+      }
+    )
 
     it.each([true, false])(
       'preserves the active run interaction mode across placed steer (headless: %s)',
@@ -2287,13 +2344,19 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   it('reconnects an idle runtime when the agent model changes before the next turn', async () => {
+    const firstEvents = createAsyncQueue<any>()
+    const secondEvents = createAsyncQueue<any>()
+    const firstClose = createDeferred<void>()
     const firstConnection = {
-      ...createAsyncQueue<any>(),
-      send: vi.fn()
+      events: firstEvents.iterable,
+      send: vi.fn(),
+      close: vi.fn(() => firstClose.promise),
+      reconcile: vi.fn().mockResolvedValue('rebuild')
     }
     const secondConnection = {
-      ...createAsyncQueue<any>(),
-      send: vi.fn()
+      events: secondEvents.iterable,
+      send: vi.fn(),
+      close: vi.fn()
     }
     const connect = vi.fn().mockResolvedValueOnce(firstConnection).mockResolvedValueOnce(secondConnection)
     runtimeDriverRegistry.register({
@@ -2311,6 +2374,19 @@ describe('AgentSessionRuntimeService', () => {
     const firstReader = firstStream.getReader()
     await expect(firstReader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
     await vi.waitFor(() => expect(firstConnection.send).toHaveBeenCalled())
+    firstEvents.push({ type: 'resume-token', token: 'resume-with-tool-history' })
+    firstEvents.push({
+      type: 'tool-input-available',
+      toolCallId: 'tool-1',
+      toolName: 'Bash',
+      input: { command: 'pwd' }
+    })
+    await vi.waitFor(() =>
+      expect(service.inspect('session-1')).toMatchObject({
+        resumeToken: 'resume-with-tool-history',
+        activeToolCount: 1
+      })
+    )
 
     void terminalListener(first).onDone({ status: 'success', isTopicDone: true })
     await (service as any).handleAgentUpdated(
@@ -2318,6 +2394,7 @@ describe('AgentSessionRuntimeService', () => {
       { model: switchedModelId },
       { id: 'agent-1', model: switchedModelId }
     )
+    expect(firstConnection.reconcile).toHaveBeenCalledWith(expect.objectContaining({ modelId: switchedModelId }))
 
     const second = service.beginTurn({
       ...baseTurnInput,
@@ -2333,13 +2410,22 @@ describe('AgentSessionRuntimeService', () => {
     const secondReader = secondStream.getReader()
 
     await expect(secondReader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(connect).toHaveBeenCalledOnce()
+    expect(secondConnection.send).not.toHaveBeenCalled()
+
+    firstClose.resolve()
+
     await vi.waitFor(() =>
       expect(secondConnection.send).toHaveBeenCalledWith({ message: userMessage('user-2'), systemReminder: false })
     )
 
     expect(firstConnection.close).toHaveBeenCalled()
     expect(connect).toHaveBeenNthCalledWith(1, expect.objectContaining({ modelId: baseTurnInput.modelId }))
-    expect(connect).toHaveBeenNthCalledWith(2, expect.objectContaining({ modelId: switchedModelId }))
+    expect(connect).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ modelId: switchedModelId, resumeToken: 'resume-with-tool-history' })
+    )
     expect(firstConnection.send).toHaveBeenCalledTimes(1)
 
     await firstReader.cancel().catch(() => undefined)
@@ -2606,7 +2692,8 @@ describe('AgentSessionRuntimeService', () => {
       serviceTier: 'standard',
       knowledgeBaseIds: [],
       fastMode: false,
-      headless: false
+      headless: false,
+      useAgentDefaultModel: false
     })
     expect(connection.close).not.toHaveBeenCalled()
   })
@@ -3111,7 +3198,8 @@ describe('AgentSessionRuntimeService', () => {
         serviceTier: 'standard',
         knowledgeBaseIds: [],
         fastMode: false,
-        headless: false
+        headless: false,
+        useAgentDefaultModel: false
       })
       expect(firstConnection.close).toHaveBeenCalledOnce()
       expect(connect).toHaveBeenCalledTimes(1)
@@ -3162,7 +3250,8 @@ describe('AgentSessionRuntimeService', () => {
           serviceTier: 'standard',
           knowledgeBaseIds: [],
           fastMode: false,
-          headless: false
+          headless: false,
+          useAgentDefaultModel: false
         })
       )
 
@@ -4168,27 +4257,40 @@ describe('AgentSessionRuntimeService', () => {
       await reader.cancel().catch(() => undefined)
     })
 
-    it('keeps a receive-only wake headless when the background work started without a responder', async () => {
-      const service = new AgentSessionRuntimeService()
-      service.beginTurn({ ...baseTurnInput, headless: true })
-      const entry = getEntry(service)
-      ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
-      service.markTurnTerminal('session-1', 'success')
-
-      ;(service as any).handleRuntimeEvent(entry, {
-        type: 'autonomous-turn-state',
-        state: 'started',
-        origin: { kind: 'goal-round', round: 1 }
-      })
-      await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledTimes(1))
-
-      expect(entry.currentTurn).toMatchObject({ headless: true })
-      expect(entry.runtimeState.execution).toMatchObject({
-        kind: 'autonomous-turn',
-        reply: { turn: entry.currentTurn }
-      })
-      void service.closeSession('session-1')
-    })
+    it.each([undefined, true])(
+      'keeps a receive-only wake headless without inheriting task authority (%s)',
+      async (autoApproveHeadlessTools) => {
+        const service = new AgentSessionRuntimeService()
+        service.beginTurn({ ...baseTurnInput, headless: true, autoApproveHeadlessTools })
+        const entry = getEntry(service)
+        const active = {
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          ...(autoApproveHeadlessTools ? { autoApproveHeadlessTools } : {})
+        }
+        expect(service.getInteractionState('session-1')).toEqual(active)
+        ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+        expect(service.getInteractionState('session-1')).toEqual(active)
+        service.markTurnTerminal('session-1', 'success')
+        expect(service.getInteractionState('session-1')).not.toHaveProperty('autoApproveHeadlessTools')
+        ;(service as any).handleRuntimeEvent(entry, {
+          type: 'autonomous-turn-state',
+          state: 'started',
+          origin: { kind: 'goal-round', round: 1 }
+        })
+        await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledTimes(1))
+        expect(service.getInteractionState('session-1')).toEqual({
+          currentTurn: 'headless',
+          userResponse: 'unavailable'
+        })
+        expect(entry.currentTurn).toMatchObject({ headless: true })
+        expect(entry.runtimeState.execution).toMatchObject({
+          kind: 'autonomous-turn',
+          reply: { turn: entry.currentTurn }
+        })
+        void service.closeSession('session-1')
+      }
+    )
 
     it('replays an autonomous terminal that arrives before the receive-only turn is created', async () => {
       const service = new AgentSessionRuntimeService()
@@ -5323,6 +5425,7 @@ describe('AgentSessionRuntimeService', () => {
     await vi.waitFor(() =>
       expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
         modelId: baseTurnInput.modelId,
+        sessionId: 'session-1',
         result: usage
       })
     )
@@ -5364,6 +5467,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() =>
         expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
           modelId: entry.modelId,
+          sessionId: 'session-1',
           result: reading
         })
       )
@@ -5395,6 +5499,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() =>
         expect(mocks.cacheSetShared).toHaveBeenLastCalledWith('agent.session.context_usage.session-1', {
           modelId: baseTurnInput.modelId,
+          sessionId: 'session-1',
           result: latestUsage
         })
       )
@@ -5450,6 +5555,7 @@ describe('AgentSessionRuntimeService', () => {
       await vi.waitFor(() => expect(entry.contextUsageRefresh).toBeUndefined())
       expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
         modelId: baseTurnInput.modelId,
+        sessionId: 'session-1',
         result: unavailable
       })
     })
@@ -6166,6 +6272,7 @@ describe('AgentSessionRuntimeService', () => {
 
     expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
       modelId: baseTurnInput.modelId,
+      sessionId: 'session-1',
       result: usage
     })
   })
@@ -6252,6 +6359,7 @@ describe('AgentSessionRuntimeService', () => {
     await vi.waitFor(() =>
       expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
         modelId: baseTurnInput.modelId,
+        sessionId: 'session-1',
         result: usage
       })
     )
@@ -6308,6 +6416,76 @@ describe('AgentSessionRuntimeService', () => {
     })
   })
 
+  it('waits for a failed runtime connection to close before starting its replacement', async () => {
+    const runtimeFailure = createDeferred<void>()
+    const firstClose = createDeferred<void>()
+    const firstConnection = {
+      events: {
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'resume-token', token: 'resume-after-runtime-failure' }
+          await runtimeFailure.promise
+          throw new Error('runtime loop failed')
+        }
+      },
+      send: vi.fn(),
+      close: vi.fn(() => firstClose.promise)
+    }
+    const secondConnection = {
+      events: createAsyncQueue<any>().iterable,
+      send: vi.fn(),
+      close: vi.fn()
+    }
+    const connect = vi.fn().mockResolvedValueOnce(firstConnection).mockResolvedValueOnce(secondConnection)
+    runtimeDriverRegistry.register({
+      type: 'test-runtime',
+      connect,
+      validateSession: vi.fn()
+    })
+    const service = new AgentSessionRuntimeService()
+    const first = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+    const firstReader = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: first.turnId,
+      signal: new AbortController().signal
+    }).getReader()
+
+    await expect(firstReader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await vi.waitFor(() => expect(firstConnection.send).toHaveBeenCalledOnce())
+    await vi.waitFor(() =>
+      expect(service.inspect('session-1')).toMatchObject({ resumeToken: 'resume-after-runtime-failure' })
+    )
+
+    runtimeFailure.resolve()
+    await expect(firstReader.read()).rejects.toThrow('runtime loop failed')
+    await vi.waitFor(() => expect(firstConnection.close).toHaveBeenCalledOnce())
+    terminalListener(first).onError({ status: 'error', isTopicDone: true })
+
+    const second = service.beginTurn({
+      ...baseTurnInput,
+      assistantMessageId: 'assistant-2',
+      userMessage: userMessage('user-2')
+    })
+    const secondReader = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: second.turnId,
+      signal: new AbortController().signal
+    }).getReader()
+
+    await expect(secondReader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(connect).toHaveBeenCalledOnce()
+    expect(secondConnection.send).not.toHaveBeenCalled()
+
+    firstClose.resolve()
+
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2))
+    expect(connect).toHaveBeenLastCalledWith(expect.objectContaining({ resumeToken: 'resume-after-runtime-failure' }))
+    await vi.waitFor(() => expect(secondConnection.send).toHaveBeenCalledOnce())
+    void service.closeSession('session-1')
+    await firstReader.cancel().catch(() => undefined)
+    await secondReader.cancel().catch(() => undefined)
+  })
+
   it('passes trace context to the runtime driver and keeps the connection warm across turns', async () => {
     const events = createAsyncQueue<any>()
     const connection = {
@@ -6347,6 +6525,7 @@ describe('AgentSessionRuntimeService', () => {
         knowledgeBaseIds: [],
         fastMode: false,
         headless: false,
+        useAgentDefaultModel: false,
         resumeToken: undefined,
         nativeSessionId: undefined,
         branchHead: 'assistant-1',
@@ -6464,6 +6643,7 @@ describe('AgentSessionRuntimeService', () => {
         knowledgeBaseIds: [],
         fastMode: false,
         headless: false,
+        useAgentDefaultModel: false,
         resumeToken: 'resume-db',
         nativeSessionId: undefined,
         branchHead: 'assistant-1',
@@ -8232,22 +8412,30 @@ describe('AgentSessionRuntimeService', () => {
     expect(getEntry(service).sessionTraceId).toBe('a'.repeat(32))
   })
 
-  it.each([false, true])('resolves queued headless=%s against the proper current model', async (headless) => {
-    const service = new AgentSessionRuntimeService()
-    service.beginTurn(baseTurnInput)
-    const entry = getEntry(service)
-    service.markTurnTerminal('session-1', 'success')
-    entry.pendingTurns.push({ message: userMessage('user-2'), reasoningEffort: 'default', fastMode: false, headless })
-    mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
-    mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: switchedModelId })
-    mocks.saveMessage.mockClear()
-    mocks.startRuntimeTurn.mockClear()
-    await (service as any).startNextTurn(entry)
-    const expectedModel = headless ? baseTurnInput.modelId : switchedModelId
-    expect(mocks.saveMessage.mock.lastCall?.[0]).toMatchObject({ message: { modelId: expectedModel } })
-    expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(expect.objectContaining({ modelId: expectedModel }))
-    mocks.getSessionById.mockReturnValue(undefined)
-  })
+  it.each([
+    { headless: false, delivery: false, expectedModel: switchedModelId },
+    { headless: true, delivery: false, expectedModel: baseTurnInput.modelId },
+    { headless: true, delivery: true, expectedModel: switchedModelId }
+  ])(
+    'resolves queued headless=$headless delivery=$delivery against the proper current model',
+    async ({ headless, delivery, expectedModel }) => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      service.markTurnTerminal('session-1', 'success')
+      const message = userMessage('user-2')
+      if (delivery) message.delivery = { status: 'accepted', senderSessionId: 'sender-session' }
+      entry.pendingTurns.push({ message, reasoningEffort: 'default', fastMode: false, headless })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: switchedModelId })
+      mocks.saveMessage.mockClear()
+      mocks.startRuntimeTurn.mockClear()
+      await (service as any).startNextTurn(entry)
+      expect(mocks.saveMessage.mock.lastCall?.[0]).toMatchObject({ message: { modelId: expectedModel } })
+      expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(expect.objectContaining({ modelId: expectedModel }))
+      mocks.getSessionById.mockReturnValue(undefined)
+    }
+  )
 
   it('starts queued turns with the latest agent model after a model edit', async () => {
     const service = new AgentSessionRuntimeService()

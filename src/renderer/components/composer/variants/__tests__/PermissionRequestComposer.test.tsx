@@ -1,13 +1,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
+import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { toast } from '@renderer/services/toast'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import PermissionRequestComposer, { type PermissionRequestComposerRequest } from '../PermissionRequestComposer'
+
+vi.unmock('@data/hooks/useDataApi')
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
@@ -18,6 +23,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
       const template =
         {
           'agent.toolPermission.error.sendFailed': 'Failed to send your decision. Please try again.',
+          'agent.toolPermission.knowledge.unresolved': 'Unresolved target: folder is invalid or unavailable',
+          'agent.toolPermission.knowledge.unresolvedNotFound': 'Unresolved target: folder does not exist',
+          'agent.toolPermission.knowledge.unresolvedWrongBase':
+            'Unresolved target: folder does not belong to this knowledge base',
           'agent.toolPermission.reasonLabel': 'Reason for rejection (optional)',
           'agent.toolPermission.reasonPlaceholder': 'Tell the Agent what to do instead',
           'agent.toolPermission.risk.title': 'What this does',
@@ -36,7 +45,6 @@ vi.mock('react-i18next', async (importOriginal) => ({
           'local_agents.deny_always_host': '始终拒绝主机：{{host}}',
           'agent.toolPermission.button.allowOnce': 'Allow this invocation',
           'agent.toolPermission.workingDirectory': 'Working directory',
-          'agent.toolPermission.policyEvidence': 'Matching command details',
           'agent.toolPermission.button.deny': 'Deny',
           'agent.toolPermission.button.run': 'Run',
           'agent.toolPermission.waiting': 'Waiting for tool permission decision...',
@@ -77,25 +85,41 @@ const part = {
   approval: { id: 'approval-1' }
 } as unknown as CherryMessagePart
 
-function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}): PermissionRequestComposerRequest {
-  const toolResponse: NormalToolResponse = {
-    id: 'call-1',
-    toolCallId: 'call-1',
-    status: 'pending',
-    arguments: { command: 'pnpm test' },
-    tool: {
-      id: 'call-1',
-      name: 'CustomTool',
-      type: 'builtin'
-    }
+function makeToolCall(
+  overrides: {
+    id?: string
+    name?: string
+    toolType?: 'builtin' | 'mcp' | 'provider'
+    input?: unknown
+    canonical?: ToolCallView['canonical']
+    mcp?: ToolCallView['identity']['mcp']
+  } = {}
+): ToolCallView {
+  const toolCallId = overrides.id ?? 'call-1'
+  const name = overrides.name ?? 'CustomTool'
+  return {
+    id: toolCallId,
+    identity: {
+      toolCallId,
+      wireName: name,
+      displayName: name,
+      toolType: overrides.mcp ? 'mcp' : (overrides.toolType ?? 'builtin'),
+      ...(overrides.mcp ? { mcp: overrides.mcp } : {})
+    },
+    ...(overrides.canonical ? { canonical: overrides.canonical } : {}),
+    input: overrides.input ?? { command: 'pnpm test' },
+    execution: { phase: 'awaiting-approval', approvalId: 'approval-1' },
+    turnEnded: false
   }
+}
 
+function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}): PermissionRequestComposerRequest {
   return {
     messageId: 'message-1',
     toolCallId: 'call-1',
     approvalId: 'approval-1',
     title: 'CustomTool',
-    toolResponse,
+    toolCall: makeToolCall(),
     match: {
       part,
       state: 'approval-requested',
@@ -111,13 +135,12 @@ function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}):
 describe('PermissionRequestComposer', () => {
   it('returns the original scoped native permission option', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'native-session-grant', decision: 'acceptForSession', name: 'Allow during this session' },
         { optionId: 'native-deny', decision: 'decline', name: 'Reject this operation' }
       ]
-    }
+    })
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Allow during this session' }))
@@ -135,9 +158,8 @@ describe('PermissionRequestComposer', () => {
     { label: 'allow_session' as const, expectedText: '本次会话内允许' }
   ])('translates explicit $label option labels and shows option warnings', async ({ label, expectedText }) => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         {
           optionId: 'allow_scoped',
           decision: label === 'allow_always' ? 'acceptAlways' : 'acceptForSession',
@@ -148,7 +170,7 @@ describe('PermissionRequestComposer', () => {
         { optionId: 'custom', decision: 'acceptAlways', name: 'Allow only /tmp/project' },
         { optionId: 'reject', decision: 'decline', label: 'deny', name: 'Reject' }
       ]
-    }
+    })
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.getByTestId('permission-option-warnings')).toHaveTextContent(
       'Runs shell commands without further prompts'
@@ -165,29 +187,38 @@ describe('PermissionRequestComposer', () => {
     )
   })
 
-  it('strips localPermissionOptions from generic tool previews outside native ACP payloads', () => {
+  it('keeps clean raw tool previews with approvalOptions carried out-of-band', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      command: 'pnpm build',
-      localPermissionOptions: [{ optionId: 'session', decision: 'acceptForSession', name: 'Allow for session' }]
-    }
+    const request = makeRequest({
+      toolCall: makeToolCall({ input: { command: 'pnpm build' } }),
+      approvalOptions: [{ optionId: 'session', decision: 'acceptForSession', name: 'Allow for session' }]
+    })
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.getByText(/pnpm build/)).toBeVisible()
     expect(screen.queryByText(/localPermissionOptions/)).not.toBeInTheDocument()
   })
 
-  it('shows the native ACP operation without its protocol envelope and returns the original grant ID', async () => {
+  it('shows the canonical tool operation without protocol envelope and returns the original grant ID', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localAcpTool: { title: 'Write report', rawInput: { file_path: '/tmp/report.txt', content: 'report body' } },
-      tool: { toolCallId: 'call-1' },
-      localPermissionOptions: [{ optionId: 'once', decision: 'accept', label: 'allow_once', name: 'Allow once' }]
-    }
+    const request = makeRequest({
+      toolCall: makeToolCall({
+        input: {
+          file_path: '/tmp/report.txt',
+          content: 'report body'
+        },
+        canonical: {
+          kind: 'write',
+          title: 'Write report',
+          filePath: '/tmp/report.txt',
+          content: 'report body',
+          status: 'pending'
+        }
+      }),
+      approvalOptions: [{ optionId: 'once', decision: 'accept', label: 'allow_once', name: 'Allow once' }]
+    })
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.getByText('/tmp/report.txt')).toBeVisible()
-    expect(screen.getByText('report body')).toBeVisible()
+    expect(await screen.findByText('report body')).toBeVisible()
     expect(screen.queryByText('localAcpTool')).not.toBeInTheDocument()
     expect(screen.queryByText('localPermissionOptions')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '允许一次' }))
@@ -200,14 +231,13 @@ describe('PermissionRequestComposer', () => {
 
   it('supports Enter/Esc shortcuts and emphasizes only the primary allow option for local options', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'allow-once', decision: 'accept', label: 'allow_once', name: 'Allow once' },
         { optionId: 'allow-session', decision: 'acceptAlways', label: 'allow_always', name: 'Always allow' },
         { optionId: 'deny-once', decision: 'decline', label: 'deny', name: 'Reject' }
       ]
-    }
+    })
     const { rerender } = render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
 
     const primaryAllow = screen.getByRole('button', { name: '允许一次' })
@@ -232,9 +262,10 @@ describe('PermissionRequestComposer', () => {
 
     const nextRequest = makeRequest({
       approvalId: 'approval-2',
+      toolCall: request.toolCall,
+      approvalOptions: request.approvalOptions,
       match: { ...makeRequest().match, approvalId: 'approval-2' }
     })
-    nextRequest.toolResponse.arguments = request.toolResponse.arguments
     rerender(<PermissionRequestComposer request={nextRequest} onRespond={onRespond} />)
 
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -247,28 +278,84 @@ describe('PermissionRequestComposer', () => {
     )
   })
 
-  // Catch evidence disclosure accidentally granting permission through the global Enter shortcut.
-  it('shows execution facts and lets the user inspect evidence before granting one invocation', async () => {
+  function makeShellRequest(command: string, commandPolicy: PermissionRequestComposerRequest['commandPolicy']) {
+    return makeRequest({
+      title: 'Bash',
+      commandPolicy,
+      toolCall: makeToolCall({ id: 'bash-call-1', name: 'Bash', input: { command } })
+    })
+  }
+
+  // Catch the card dropping the guard reason, a matched rule, the segment that matched, or the cwd.
+  it('shows the guard reason, each matched rule with its segment, and the cwd before granting one invocation', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn()
-    const request = makeRequest({
-      commandPolicy: {
-        cwd: '/workspace/project',
-        revision: '1',
-        reason: 'May discard working-tree changes.',
-        rules: [{ ruleId: 'git-risk', reasonCode: 'git-discard-worktree', evidence: 'git reset --hard' }]
-      }
+    const request = makeShellRequest('cd repo && git reset --hard', {
+      cwd: '/workspace/project',
+      revision: '1',
+      reason: 'Runs outside the sandbox.',
+      rules: [
+        {
+          ruleId: 'git-discard-worktree',
+          reasonCode: 'git-discard-worktree',
+          evidence: 'git reset --hard',
+          label: 'Discard local Git changes'
+        }
+      ]
     })
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
-    expect(screen.getByText('May discard working-tree changes.')).toBeVisible()
-    expect(screen.getByText('/workspace/project')).toBeVisible()
-    const disclosure = screen.getByRole('button', { name: 'Matching command details' })
-    disclosure.focus()
-    await user.keyboard('{Enter}')
-    expect(screen.getByText('git reset --hard')).toBeVisible()
-    expect(onRespond).not.toHaveBeenCalled()
+
+    const summary = screen.getByTestId('command-policy-summary')
+    expect(within(summary).getByText('Runs outside the sandbox.')).toBeVisible()
+    expect(within(summary).getByText('Discard local Git changes')).toBeVisible()
+    expect(within(summary).getByText('git reset --hard')).toBeVisible()
+    expect(within(screen.getByTestId('permission-preview')).getByTitle('/workspace/project')).toBeVisible()
+
     await user.click(screen.getByRole('button', { name: /Allow this invocation/ }))
     expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
+  })
+
+  // Catch the rule name shown twice (reason sentence + tag) or the whole command repeated as its segment.
+  it('shows a rules-only reason once and omits a segment that is the whole command', () => {
+    render(
+      <PermissionRequestComposer
+        request={makeShellRequest('git reset --hard', {
+          revision: '1',
+          reason: 'Discard local Git changes',
+          rules: [
+            {
+              ruleId: 'git-discard-worktree',
+              reasonCode: 'git-discard-worktree',
+              evidence: 'git reset --hard',
+              label: 'Discard local Git changes'
+            }
+          ]
+        })}
+        onRespond={vi.fn()}
+      />
+    )
+
+    const summary = screen.getByTestId('command-policy-summary')
+    expect(within(summary).getAllByText('Discard local Git changes')).toHaveLength(1)
+    expect(summary).not.toHaveTextContent('git reset --hard')
+  })
+
+  // Catch approvals persisted before rule labels existed rendering empty tags.
+  it('falls back to the matched segment for rules persisted without a label', () => {
+    render(
+      <PermissionRequestComposer
+        request={makeShellRequest('git reset --hard', {
+          revision: '1',
+          reason: 'May discard working-tree changes.',
+          rules: [{ ruleId: 'git-discard-worktree', reasonCode: 'git-discard-worktree', evidence: 'git reset --hard' }]
+        })}
+        onRespond={vi.fn()}
+      />
+    )
+
+    const summary = screen.getByTestId('command-policy-summary')
+    expect(within(summary).getByText('May discard working-tree changes.')).toBeVisible()
+    expect(within(summary).getByText('git reset --hard')).toBeVisible()
   })
 
   it('opens the requesting subagent without deciding its approval', async () => {
@@ -340,21 +427,18 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer
         request={makeRequest({
           title: 'lookup_docs',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'mcp-call-1',
-            toolCallId: 'mcp-call-1',
-            status: 'pending',
-            arguments: { query: 'composer' },
-            tool: {
-              id: 'docs-server__lookup_docs',
-              name: 'lookup_docs',
-              description: 'Search project documentation.',
-              type: 'mcp',
+            name: 'lookup_docs',
+            toolType: 'mcp',
+            input: { query: 'composer' },
+            mcp: {
               serverId: 'docs-server',
               serverName: 'Docs',
-              inputSchema: { type: 'object', properties: {}, required: [] }
+              toolName: 'lookup_docs',
+              description: 'Search project documentation.'
             }
-          }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -366,18 +450,188 @@ describe('PermissionRequestComposer', () => {
     expect(screen.getByText('composer')).toBeInTheDocument()
   })
 
+  it.each([
+    { toolName: 'mcp__cherry_tools__kb_manage', batch: true, root: false },
+    { toolName: 'kb_manage', batch: false, root: false },
+    { toolName: 'mcp__cherry-tools__kb_manage', batch: false, root: true }
+  ])('shows the effective destination for a $toolName knowledge write', async ({ toolName, batch, root }) => {
+    const folderA = '019a4000-0000-7000-8000-000000000001'
+    const folderB = '019a4000-0000-7000-8000-000000000002'
+    const baseId = 'knowledge-base'
+    const get = vi.spyOn(dataApiService, 'get')
+    get.mockImplementation(async (path: string) => {
+      if (path === `/knowledge-items/${folderA}`) {
+        return { id: folderA, baseId, type: 'directory', data: { source: '/fixture/Folder A' } }
+      }
+      if (path === `/knowledge-items/${folderB}`) {
+        return {
+          id: folderB,
+          baseId,
+          type: 'directory',
+          data: { source: '/fixture/Folder B', relativePath: 'Shared/Folder B' }
+        }
+      }
+      throw new Error(`Unexpected lookup: ${path}`)
+    })
+    const input = {
+      action: 'add',
+      baseId,
+      ...(!root && { groupId: folderA }),
+      ...(batch
+        ? {
+            items: [
+              { type: 'note', content: 'First note' },
+              { type: 'note', content: 'Second note', groupId: folderB }
+            ]
+          }
+        : { type: 'note', content: 'First note' })
+    }
+    const toolCall = projectToolCall({
+      type: `tool-${toolName}`,
+      toolCallId: 'call-kb',
+      state: 'approval-requested',
+      input,
+      approval: { id: 'approval-kb' }
+    })
+    if (!toolCall) throw new Error('Expected a pending tool call')
+
+    try {
+      render(<PermissionRequestComposer request={makeRequest({ toolCall })} onRespond={vi.fn()} />)
+      const destinations = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
+      await waitFor(() => {
+        expect(
+          within(destinations)
+            .getAllByRole('listitem')
+            .map((item) => item.textContent)
+        ).toEqual(batch ? ['Folder A', 'Shared/Folder B'] : [root ? 'agent.toolPermission.knowledge.root' : 'Folder A'])
+      })
+    } finally {
+      get.mockRestore()
+    }
+  })
+
+  describe('knowledge write destinations', () => {
+    const baseId = 'knowledge-base'
+    const foreignFolder = {
+      baseId: 'other-base',
+      type: 'directory',
+      data: { source: '/fixture/Foreign Folder', relativePath: 'Foreign/Folder' }
+    }
+
+    function spyOnLookup() {
+      const get = vi.spyOn(dataApiService, 'get')
+      onTestFinished(() => {
+        get.mockRestore()
+      })
+      return get
+    }
+
+    async function checkDestinations(groupId: string, expected: string[], overrides: string[] = []) {
+      const note = { type: 'note', content: 'First note' }
+      const toolCall = projectToolCall({
+        type: 'tool-kb_manage',
+        toolCallId: 'call-kb',
+        state: 'approval-requested',
+        input: {
+          action: 'add',
+          baseId,
+          groupId,
+          ...(overrides.length ? { items: [note, ...overrides.map((id) => ({ ...note, groupId: id }))] } : note)
+        },
+        approval: { id: 'approval-kb' }
+      })
+      if (!toolCall) throw new Error('Expected a pending tool call')
+      const request = makeRequest({ toolCall })
+      const onRespond = vi.fn().mockResolvedValue(undefined)
+
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+      const destinations = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
+      await waitFor(() => {
+        expect(
+          within(destinations)
+            .getAllByRole('listitem')
+            .map((item) => item.textContent)
+        ).toEqual(expected)
+      })
+      return { request, onRespond }
+    }
+
+    it('explains a missing directory and still accepts approval', async () => {
+      const missingId = '019a4000-0000-7000-8000-000000000003'
+      spyOnLookup().mockRejectedValue(DataApiErrorFactory.notFound('KnowledgeItem', missingId))
+      const { request, onRespond } = await checkDestinations(missingId, ['Unresolved target: folder does not exist'])
+      const allow = screen.getByRole('button', { name: 'Allow' })
+      expect(allow).toBeEnabled()
+      fireEvent.click(allow)
+      await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
+      expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
+    })
+
+    it('explains a foreign directory without exposing its name or path', async () => {
+      const foreignId = '019a4000-0000-7000-8000-000000000004'
+      spyOnLookup().mockResolvedValue({ id: foreignId, ...foreignFolder })
+      await checkDestinations(foreignId, ['Unresolved target: folder does not belong to this knowledge base'])
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled()
+    })
+
+    it('keeps inherited and overridden destinations in order and distinguishes lookup failures', async () => {
+      const valid = '019a4000-0000-7000-8000-000000000005'
+      const missing = '019a4000-0000-7000-8000-000000000006'
+      const foreign = '019a4000-0000-7000-8000-000000000007'
+      const file = '019a4000-0000-7000-8000-000000000008'
+      const failed = '019a4000-0000-7000-8000-000000000009'
+      spyOnLookup().mockImplementation(async (path: string) => {
+        switch (path) {
+          case `/knowledge-items/${valid}`:
+            return { id: valid, baseId, type: 'directory', data: { source: '/fixture/Inherited' } }
+          case `/knowledge-items/${missing}`:
+            throw DataApiErrorFactory.notFound('KnowledgeItem', missing)
+          case `/knowledge-items/${foreign}`:
+            return { id: foreign, ...foreignFolder }
+          case `/knowledge-items/${file}`:
+            return { id: file, baseId, type: 'file', data: { source: '/fixture/file.txt' } }
+          case `/knowledge-items/${failed}`:
+            throw DataApiErrorFactory.notFound('Handler', failed)
+          default:
+            throw new Error(`Unexpected lookup: ${path}`)
+        }
+      })
+      await checkDestinations(
+        valid,
+        [
+          'Inherited',
+          'Unresolved target: folder does not exist',
+          'Unresolved target: folder does not belong to this knowledge base',
+          'Unresolved target: folder is invalid or unavailable',
+          'Unresolved target: folder is invalid or unavailable'
+        ],
+        [missing, foreign, file, failed]
+      )
+    })
+
+    it('keeps the name of a same-base directory being deleted', async () => {
+      const id = '019a4000-0000-7000-8000-000000000010'
+      spyOnLookup().mockResolvedValue({
+        id,
+        baseId,
+        type: 'directory',
+        status: 'deleting',
+        data: { source: '/fixture/Archive' }
+      })
+      await checkDestinations(id, ['Archive'])
+    })
+  })
+
   it('renders the ExitPlanMode plan in the approval preview', () => {
     render(
       <PermissionRequestComposer
         request={makeRequest({
           title: 'ExitPlanMode',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'exit-plan-call-1',
-            toolCallId: 'exit-plan-call-1',
-            status: 'pending',
-            arguments: { plan: '# Release plan\n\n1. Run the focused tests' },
-            tool: { id: 'ExitPlanMode', name: 'ExitPlanMode', type: 'builtin' }
-          }
+            name: 'ExitPlanMode',
+            input: { plan: '# Release plan\n\n1. Run the focused tests' }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -393,17 +647,11 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer
         request={makeRequest({
           title: 'Clean up the old build output',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'bash-call-1',
-            toolCallId: 'bash-call-1',
-            status: 'pending',
-            arguments: { command: 'rm -rf ./dist' },
-            tool: {
-              id: 'Bash',
-              name: 'Bash',
-              type: 'builtin'
-            }
-          }
+            name: 'Bash',
+            input: { command: 'rm -rf ./dist' }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -423,17 +671,11 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer
         request={makeRequest({
           title: 'Run the focused tests',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'bash-call-1',
-            toolCallId: 'bash-call-1',
-            status: 'pending',
-            arguments: { command: 'pnpm test' },
-            tool: {
-              id: 'Bash',
-              name: 'Bash',
-              type: 'builtin'
-            }
-          }
+            name: 'Bash',
+            input: { command: 'pnpm test' }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -620,20 +862,17 @@ describe('PermissionRequestComposer', () => {
       return makeRequest({
         approvalId,
         title: name,
-        toolResponse: {
+        toolCall: makeToolCall({
           id: 'call-1',
-          toolCallId: 'call-1',
-          status: 'pending',
-          arguments: args,
-          tool: {
-            id: `${serverId}__${name}`,
-            name,
-            type: 'mcp',
+          name,
+          toolType: 'mcp',
+          input: args,
+          mcp: {
             serverId,
             serverName: serverId,
-            inputSchema: { type: 'object', properties: {}, required: [] }
+            toolName: name
           }
-        }
+        })
       })
     }
 
@@ -752,36 +991,22 @@ describe('PermissionRequestComposer', () => {
     })
   })
 
-  it('renders ACP text content previews outside MessageListProvider without crashing', async () => {
+  it('renders canonical markdown text content previews outside MessageListProvider without crashing', async () => {
     render(
       <PermissionRequestComposer
         request={makeRequest({
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'acp-write-1',
-            toolCallId: 'acp-write-1',
-            status: 'pending',
-            arguments: {
-              localAcpTool: {
-                title: 'Write',
-                kind: 'edit',
-                status: 'pending',
-                content: [
-                  {
-                    type: 'content',
-                    content: {
-                      type: 'text',
-                      text: 'Requesting approval to write **tool_kimi.txt**'
-                    }
-                  }
-                ]
-              }
-            },
-            tool: {
-              id: 'ACP: WriteFile',
-              name: 'ACP: WriteFile',
-              type: 'builtin'
+            name: 'WriteFile',
+            toolType: 'provider',
+            input: {},
+            canonical: {
+              kind: 'generic',
+              title: 'Write',
+              status: 'pending',
+              blocks: [{ type: 'markdown', text: 'Requesting approval to write **tool_kimi.txt**' }]
             }
-          }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -792,26 +1017,24 @@ describe('PermissionRequestComposer', () => {
 
   it('deduplicates repeated option warnings and falls back Enter/Esc shortcuts to session/cancel decisions', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
-        {
-          optionId: 'session-1',
-          decision: 'acceptForSession',
-          label: 'allow_session',
-          name: 'Session',
-          warning: 'Repeated security warning'
-        },
-        {
-          optionId: 'always-1',
-          decision: 'acceptAlways',
-          label: 'allow_always',
-          name: 'Always',
-          warning: 'Repeated security warning'
-        },
-        { optionId: 'cancel-1', decision: 'cancel', label: 'cancel', name: 'Cancel' }
-      ]
-    }
+    const approvalOptions = [
+      {
+        optionId: 'session-1',
+        decision: 'acceptForSession' as const,
+        label: 'allow_session' as const,
+        name: 'Session',
+        warning: 'Repeated security warning'
+      },
+      {
+        optionId: 'always-1',
+        decision: 'acceptAlways' as const,
+        label: 'allow_always' as const,
+        name: 'Always',
+        warning: 'Repeated security warning'
+      },
+      { optionId: 'cancel-1', decision: 'cancel' as const, label: 'cancel' as const, name: 'Cancel' }
+    ]
+    const request = makeRequest({ approvalOptions })
     const { rerender } = render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.getAllByText('Repeated security warning')).toHaveLength(1)
     fireEvent.keyDown(document, { key: 'Enter' })
@@ -825,9 +1048,9 @@ describe('PermissionRequestComposer', () => {
 
     const nextRequest = makeRequest({
       approvalId: 'approval-cancel',
+      approvalOptions,
       match: { ...makeRequest().match, approvalId: 'approval-cancel' }
     })
-    nextRequest.toolResponse.arguments = request.toolResponse.arguments
     rerender(<PermissionRequestComposer request={nextRequest} onRespond={onRespond} />)
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() =>
@@ -839,15 +1062,31 @@ describe('PermissionRequestComposer', () => {
     )
   })
 
-  it('previews host-delegated ACP terminal commands without disclosing environment values', () => {
-    const request = makeRequest()
-    request.toolResponse.tool.name = 'ACP: Terminal'
-    request.toolResponse.arguments = {
-      command: '/bin/bash',
-      args: ['-c', 'git status'],
-      cwd: '/workspace',
-      env: [{ name: 'GATEWAY_TOKEN', value: 'private-value' }]
-    }
+  it('previews host-delegated terminal commands without disclosing environment values', () => {
+    const request = makeRequest({
+      toolCall: makeToolCall({
+        name: 'terminal/create',
+        input: {
+          command: '/bin/bash',
+          args: ['-c', 'git status'],
+          cwd: '/workspace',
+          env: ['GATEWAY_TOKEN']
+        },
+        canonical: {
+          kind: 'generic',
+          name: 'terminal/create',
+          category: 'shell',
+          title: '/bin/bash -c git status',
+          status: 'pending',
+          args: {
+            command: '/bin/bash',
+            args: ['-c', 'git status'],
+            cwd: '/workspace',
+            env: ['GATEWAY_TOKEN']
+          }
+        }
+      })
+    })
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
     const preview = screen.getByTestId('permission-preview')
@@ -858,11 +1097,10 @@ describe('PermissionRequestComposer', () => {
     expect(preview).not.toHaveTextContent('private-value')
   })
 
-  it('requires explicit activation when ACP offers only persistent permission choices', async () => {
+  it('requires explicit activation when approval offers only persistent permission choices', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'persistent-allow', decision: 'acceptAlways', name: 'Allow every workspace check' },
         {
           optionId: 'persistent-deny',
@@ -871,7 +1109,7 @@ describe('PermissionRequestComposer', () => {
           name: 'Reject every workspace check'
         }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     fireEvent.keyDown(document, { key: 'Enter' })
@@ -887,14 +1125,13 @@ describe('PermissionRequestComposer', () => {
   })
 
   it('orders compact local permission options from deny to allow (matching built-in agents)', () => {
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'allow-once', name: 'Allow once', label: 'allow_once', decision: 'accept' },
         { optionId: 'allow-session', name: 'Allow for session', label: 'allow_session', decision: 'acceptForSession' },
         { optionId: 'reject-once', name: 'Reject', label: 'deny', decision: 'decline' }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
@@ -908,9 +1145,8 @@ describe('PermissionRequestComposer', () => {
 
   it('stacks long Grok-style permission options vertically with primary allow first and dispatches clicked optionId', () => {
     const onRespond = vi.fn()
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         {
           optionId: 'allow-always-domain',
           name: 'Yes, always allow github.com for this project',
@@ -932,7 +1168,7 @@ describe('PermissionRequestComposer', () => {
           decision: 'cancel'
         }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
 
@@ -956,9 +1192,8 @@ describe('PermissionRequestComposer', () => {
 
   it('binds Esc to explicit deny instead of a preceding persistent deny amendment (Codex / ACP)', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
         {
           optionId: 'always-deny-host',
@@ -968,7 +1203,7 @@ describe('PermissionRequestComposer', () => {
         { optionId: 'decline', decision: 'decline', label: 'deny', name: 'Deny' },
         { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
 
@@ -990,14 +1225,13 @@ describe('PermissionRequestComposer', () => {
   })
 
   it('stacks CJK ACP permission options when wide characters exceed compact visual width', () => {
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'allow-once', decision: 'accept', label: 'allow_once', name: 'Allow once' },
         { optionId: 'allow-domain', decision: 'acceptAlways', name: '始终允许当前项目访问此域名' },
         { optionId: 'reject-once', decision: 'decline', label: 'deny', name: 'Deny' }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
@@ -1006,24 +1240,21 @@ describe('PermissionRequestComposer', () => {
   })
 
   it('stacks four medium-width options that would wrap while keeping Codex compact four-option layout inline', () => {
-    const mediumRequest = makeRequest()
-    mediumRequest.toolResponse.arguments = {
-      localPermissionOptions: [
+    const mediumRequest = makeRequest({
+      approvalOptions: [
         { optionId: 'allow-once', decision: 'accept', name: 'Yes, allow once' },
         { optionId: 'allow-always', decision: 'acceptAlways', name: 'Yes, always allow' },
         { optionId: 'reject-once', decision: 'decline', name: 'No, deny once' },
         { optionId: 'reject-always', decision: 'cancel', name: 'No, never allow' }
       ]
-    }
+    })
     const { rerender } = render(<PermissionRequestComposer request={mediumRequest} onRespond={vi.fn()} />)
     expect(screen.getByTestId('permission-actions')).toHaveAttribute('data-layout', 'stacked')
 
     const codexCompactRequest = makeRequest({
       approvalId: 'approval-codex-compact',
-      match: { ...makeRequest().match, approvalId: 'approval-codex-compact' }
-    })
-    codexCompactRequest.toolResponse.arguments = {
-      localPermissionOptions: [
+      match: { ...makeRequest().match, approvalId: 'approval-codex-compact' },
+      approvalOptions: [
         { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
         {
           optionId: 'acceptForSession',
@@ -1034,7 +1265,7 @@ describe('PermissionRequestComposer', () => {
         { optionId: 'decline', decision: 'decline', label: 'deny', name: 'Deny' },
         { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
       ]
-    }
+    })
     rerender(<PermissionRequestComposer request={codexCompactRequest} onRespond={vi.fn()} />)
 
     const actions = screen.getByTestId('permission-actions')
@@ -1047,9 +1278,8 @@ describe('PermissionRequestComposer', () => {
   })
 
   it('localizes Codex command/host amendments instead of mixing English labels with Chinese UI', () => {
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
         {
           optionId: 'execpolicy-1',
@@ -1067,7 +1297,7 @@ describe('PermissionRequestComposer', () => {
         },
         { optionId: 'decline', decision: 'decline', label: 'deny', name: 'Deny' }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
@@ -1083,9 +1313,8 @@ describe('PermissionRequestComposer', () => {
   it('stacks and contains huge unbroken Codex command amendments without horizontal overflow', () => {
     const hugeCommand =
       'prlctl exec Windows11 powershell -NoProfile -Command Get-Process explorer; Get-Command node,electron -ErrorAction SilentlyContinue; Get-ChildItem C:\\ProgramFiles\\VeryLongUnbrokenDirectoryNameForOverflowTest\\SubFolder'
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
         {
           optionId: 'execpolicy-huge',
@@ -1096,7 +1325,7 @@ describe('PermissionRequestComposer', () => {
         },
         { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
@@ -1111,9 +1340,8 @@ describe('PermissionRequestComposer', () => {
   })
 
   it('always stacks parameterized rules even when target text is short (ls)', () => {
-    const request = makeRequest()
-    request.toolResponse.arguments = {
-      localPermissionOptions: [
+    const request = makeRequest({
+      approvalOptions: [
         { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
         {
           optionId: 'execpolicy-short',
@@ -1124,7 +1352,7 @@ describe('PermissionRequestComposer', () => {
         },
         { optionId: 'decline', decision: 'decline', label: 'deny', name: 'Deny' }
       ]
-    }
+    })
 
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
@@ -1157,9 +1385,8 @@ describe('PermissionRequestComposer', () => {
 
     vi.stubGlobal('ResizeObserver', MockResizeObserver)
     try {
-      const request = makeRequest()
-      request.toolResponse.arguments = {
-        localPermissionOptions: [
+      const request = makeRequest({
+        approvalOptions: [
           { optionId: 'accept', decision: 'accept', label: 'allow', name: 'Allow' },
           {
             optionId: 'acceptForSession',
@@ -1170,7 +1397,7 @@ describe('PermissionRequestComposer', () => {
           { optionId: 'decline', decision: 'decline', label: 'deny', name: 'Deny' },
           { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
         ]
-      }
+      })
 
       render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
       const actions = screen.getByTestId('permission-actions')
@@ -1185,5 +1412,33 @@ describe('PermissionRequestComposer', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('renders full ACP terminal argv and cwd in ShellCommandPreview', () => {
+    const request = makeRequest({
+      toolCall: makeToolCall({
+        name: 'Bash',
+        toolType: 'provider',
+        input: {
+          command: 'git',
+          args: ['commit', '-m', 'hello world'],
+          cwd: '/workspace/repo',
+          env: []
+        },
+        canonical: {
+          kind: 'shell',
+          rawName: 'Terminal',
+          title: 'Terminal',
+          command: "git commit -m 'hello world'",
+          cwd: '/workspace/repo'
+        }
+      })
+    })
+
+    render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
+    const preview = screen.getByTestId('permission-preview')
+    expect(preview).toHaveTextContent('/workspace/')
+    expect(preview).toHaveTextContent('repo')
+    expect(preview).toHaveTextContent("git commit -m 'hello world'")
   })
 })

@@ -125,7 +125,7 @@ describe('UserProfileEditor', () => {
     const input = screen.getByRole('textbox', { name: 'settings.general.user_name.label' })
     await user.clear(input)
     await user.type(input, '  Sora  ')
-    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await user.keyboard('{Enter}')
 
     await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: 'settings.general.user_name.label' })).not.toBeInTheDocument()
@@ -143,23 +143,26 @@ describe('UserProfileEditor', () => {
     const input = screen.getByRole('textbox', { name: 'settings.general.user_name.label' })
     await user.clear(input)
     await user.type(input, 'Sora')
-    await user.click(screen.getByRole('button', { name: 'common.cancel' }))
+    await user.keyboard('{Escape}')
 
     expect(MockUsePreferenceUtils.getPreferenceValue('app.user.name')).toBe('Yinsen')
     expect(screen.queryByRole('textbox', { name: 'settings.general.user_name.label' })).not.toBeInTheDocument()
     expect(screen.getByText('Yinsen')).toBeVisible()
   })
 
-  it('cancels nickname editing on Escape', async () => {
+  it('saves the nickname when focus leaves the inline editor', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.user.name', 'Yinsen')
     render(<UserProfileEditor />)
 
     await user.click(screen.getByRole('button', { name: 'settings.general.user_name.label' }))
-    await user.keyboard('{Escape}')
+    const input = screen.getByRole('textbox', { name: 'settings.general.user_name.label' })
+    await user.clear(input)
+    await user.type(input, 'Sora')
+    await user.tab()
 
-    expect(screen.queryByRole('textbox', { name: 'settings.general.user_name.label' })).not.toBeInTheDocument()
-    expect(screen.getByText('Yinsen')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument())
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.user.name')).toBe('Sora')
   })
 
   it('accepts and uploads a WebP avatar as raw bytes via profile.set_avatar', async () => {

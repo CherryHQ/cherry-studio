@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
+import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
 import { webSearchOutputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import { PI_TRANSPORT, PiMessageMetadata } from './PiMessageMetadata'
 
@@ -193,4 +194,28 @@ it('preserves native nested metadata without duplicating an already projected ar
       cherry: { tool: { type: 'mcp', serverName: 'cherry-tools', name: 'report_artifacts' } }
     }
   })
+})
+
+it('does not duplicate 64 KiB Read output inside canonicalTool metadata across decoration and renderer projection', () => {
+  const payload = { content: [{ type: 'text', text: 'p'.repeat(64 * 1024) }] }
+  const rawPart: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+    type: 'dynamic-tool',
+    toolCallId: 'pi-read-64k',
+    toolName: 'read',
+    state: 'output-available',
+    input: { path: '/repo/large.log' },
+    output: payload
+  }
+  const decorated = new PiMessageMetadata().decorateTool(rawPart)
+
+  const callCanonical = (decorated.callProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  const resultCanonical = (decorated.resultProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  expect(callCanonical).toMatchObject({ kind: 'read', filePath: '/repo/large.log' })
+  expect(callCanonical).not.toHaveProperty('output')
+  expect(resultCanonical).not.toHaveProperty('output')
+
+  const projected = projectMessagePartForRenderer(decorated, 'agent-session:sess-1', 'msg-1', undefined, 'part-1')
+  expect(JSON.stringify(projected).length).toBeLessThan(2048)
 })

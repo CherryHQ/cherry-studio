@@ -1,3 +1,5 @@
+import dayjs from 'dayjs'
+
 export const VOLATILE_PROMPT_VARIABLES = ['{{time}}', '{{datetime}}'] as const
 
 const SUPPORTED_VARIABLES = [
@@ -32,22 +34,6 @@ const SOURCED_VARIABLES = [
 export const containsSupportedVariables = (prompt: string): boolean =>
   SUPPORTED_VARIABLES.some((variable) => prompt.includes(variable))
 
-const pad2 = (value: number): string => String(value).padStart(2, '0')
-
-/**
- * Local date and time as `Tue 2026-12-08 14:05:09 +11:00`: year-first with a two-digit month and day, so a
- * model cannot read 08/12 as August 12th, whatever the user's locale. The weekday is always English.
- */
-function formatUnambiguousDateTime(now: Date): string {
-  const weekday = now.toLocaleDateString('en-US', { weekday: 'short' })
-  const date = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`
-  const time = `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`
-  const offsetMinutes = -now.getTimezoneOffset()
-  const sign = offsetMinutes < 0 ? '-' : '+'
-  const absolute = Math.abs(offsetMinutes)
-  return `${weekday} ${date} ${time} ${sign}${pad2(Math.floor(absolute / 60))}:${pad2(absolute % 60)}`
-}
-
 export async function replacePromptVariables(
   prompt: string,
   modelName: string | undefined,
@@ -73,7 +59,13 @@ export async function replacePromptVariables(
   }
 
   if (prompt.includes('{{datetime}}')) {
-    values.set('{{datetime}}', formatUnambiguousDateTime(now))
+    // Day.js rounds historical system offsets to 15-minute increments.
+    const offset = -now.getTimezoneOffset()
+    const minutes = Math.abs(offset)
+    const hoursPart = String(Math.floor(minutes / 60)).padStart(2, '0')
+    const minutesPart = String(minutes % 60).padStart(2, '0')
+    const zone = `${offset < 0 ? '-' : '+'}${hoursPart}:${minutesPart}`
+    values.set('{{datetime}}', `${dayjs(now).format('YYYY-MM-DDTHH:mm:ss')}${zone}`)
   }
 
   for (const [variable, source, fallback] of SOURCED_VARIABLES) {

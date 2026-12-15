@@ -896,3 +896,203 @@ it('routes output deltas and completion for detached commandExecution items afte
     peer.close()
   }
 })
+
+it('re-hydrates a completed subagent when completion arrives while an earlier thread/read is still in flight', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-race')
+
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-race',
+        item: {
+          type: 'subAgentActivity',
+          id: 'call_race_1',
+          kind: 'started',
+          agentThreadId: 'child-race-1',
+          agentPath: '/root/worker'
+        }
+      }
+    })
+    const firstRead = await peer.read()
+    expect(firstRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-race-1', includeTurns: true }
+    })
+
+    // Completion arrives while the initial thread/read is still in flight and stops polling.
+    peer.send({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-race',
+        item: {
+          type: 'subAgentActivity',
+          id: 'subagent-done-1',
+          kind: 'completed',
+          agentThreadId: 'child-race-1',
+          agentPath: '/root/worker'
+        }
+      }
+    })
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-update',
+          threadId: 'child-race-1',
+          status: 'completed'
+        })
+      )
+    })
+
+    peer.send({
+      id: firstRead.id,
+      result: { thread: { id: 'child-race-1', turns: [] } }
+    })
+
+    const finalRead = await peer.read()
+    expect(finalRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-race-1', includeTurns: true }
+    })
+    peer.send({
+      id: finalRead.id,
+      result: {
+        thread: {
+          id: 'child-race-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'commandExecution',
+                  id: 'child-cmd-1',
+                  command: ['/bin/zsh', '-lc', 'pwd'],
+                  status: 'completed'
+                },
+                {
+                  type: 'agentMessage',
+                  id: 'child-msg-1',
+                  text: 'Final summary'
+                }
+              ]
+            }
+          ]
+        }
+      }
+    })
+
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-item',
+          threadId: 'child-race-1',
+          complete: true,
+          item: expect.objectContaining({ id: 'child-cmd-1', type: 'commandExecution' })
+        })
+      )
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-item',
+          threadId: 'child-race-1',
+          complete: true,
+          item: expect.objectContaining({ id: 'child-msg-1', type: 'agentMessage', text: 'Final summary' })
+        })
+      )
+    })
+
+    complete('turn-race')
+  } finally {
+    peer.close()
+  }
+})
+
+it('re-hydrates a child thread on turn/completed after a failed in-flight thread/read', async () => {
+  const { peer, events, start, complete } = await openSession()
+  try {
+    await start('turn-err')
+
+    peer.send({
+      method: 'item/started',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn-err',
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'call_spawn_err',
+          tool: 'spawnAgent',
+          status: 'inProgress',
+          receiverThreadIds: ['child-err-1']
+        }
+      }
+    })
+    const firstRead = await peer.read()
+    expect(firstRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-err-1', includeTurns: true }
+    })
+
+    peer.send({
+      method: 'turn/completed',
+      params: {
+        threadId: 'child-err-1',
+        turn: { id: 'child-turn-1', status: 'completed' }
+      }
+    })
+    // Completing the parent turn stops the polling interval so only the queued hydration can recover.
+    complete('turn-err')
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'finished')).toBe(true))
+
+    peer.send({
+      id: firstRead.id,
+      error: { code: -32000, message: 'rollout not ready' }
+    })
+
+    const retryRead = await peer.read()
+    expect(retryRead).toMatchObject({
+      method: 'thread/read',
+      params: { threadId: 'child-err-1', includeTurns: true }
+    })
+    peer.send({
+      id: retryRead.id,
+      result: {
+        thread: {
+          id: 'child-err-1',
+          turns: [
+            {
+              id: 'child-turn-1',
+              status: 'completed',
+              items: [
+                {
+                  type: 'agentMessage',
+                  id: 'child-err-msg',
+                  text: 'Recovered after rollout error'
+                }
+              ]
+            }
+          ]
+        }
+      }
+    })
+
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'subagent-item',
+          threadId: 'child-err-1',
+          complete: true,
+          item: expect.objectContaining({
+            id: 'child-err-msg',
+            type: 'agentMessage',
+            text: 'Recovered after rollout error'
+          })
+        })
+      )
+    })
+  } finally {
+    peer.close()
+  }
+})

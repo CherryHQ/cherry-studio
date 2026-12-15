@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   containsSupportedVariables,
@@ -15,20 +15,36 @@ const sources = (overrides: Partial<PromptVariableSources> = {}): PromptVariable
 })
 
 describe('replacePromptVariables', () => {
-  afterEach(() => {
-    vi.useRealTimers()
+  it('writes the local datetime in year-month-day order with an explicit offset', async () => {
+    const localTime = new Date(2026, 11, 8, 5, 6, 7)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(localTime)
+      const timestamp = await replacePromptVariables('{{datetime}}', undefined, sources())
+
+      expect(timestamp).toMatch(/^2026-12-08T05:06:07[+-][0-9]{2}:[0-9]{2}$/)
+      expect(Date.parse(timestamp)).toBe(localTime.getTime())
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('writes {{datetime}} year-first with a numeric offset so day and month cannot be swapped', async () => {
+  it.each([
+    [new Date(1960, 0, 15, 12, 20), -740, '1960-01-15T12:20:00+12:20', Date.UTC(1960, 0, 15)],
+    [new Date(1985, 0, 15, 5, 30), -330, '1985-01-15T05:30:00+05:30', Date.UTC(1985, 0, 15)]
+  ])('preserves the system offset of %s (%i minutes)', async (wallTime, offset, expected, instant) => {
     vi.useFakeTimers()
-    // 8 December: day 08 is below 13, the case a model misreads as August 12th in MM/DD order.
-    vi.setSystemTime(new Date(2026, 11, 8, 14, 5, 9))
-    const offsetMinutes = -new Date(2026, 11, 8, 14, 5, 9).getTimezoneOffset()
-    const offset = `${offsetMinutes < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, '0')}:${String(Math.abs(offsetMinutes) % 60).padStart(2, '0')}`
+    vi.setSystemTime(wallTime)
+    const systemOffset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(offset)
+    try {
+      const timestamp = await replacePromptVariables('{{datetime}}', undefined, sources())
 
-    const result = await replacePromptVariables('It is currently {{datetime}}.', undefined, sources())
-
-    expect(result).toBe(`It is currently Tue 2026-12-08 14:05:09 ${offset}.`)
+      expect(timestamp).toBe(expected)
+      expect(Date.parse(timestamp)).toBe(instant)
+    } finally {
+      systemOffset.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('fills every sourced variable and the model name', async () => {

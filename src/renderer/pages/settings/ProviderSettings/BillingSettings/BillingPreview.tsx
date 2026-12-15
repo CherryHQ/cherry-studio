@@ -23,7 +23,7 @@ import { type Model, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { billingTimeMinutes, type ProviderBilling } from '@shared/data/types/providerBilling'
 import { resolveProviderBilling } from '@shared/utils/providerBilling'
-import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { getCherryInPublishedPricing, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 import { createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
 dayjs.extend(utc)
@@ -35,16 +35,19 @@ const formatTime = (minutes: number) =>
 export function BillingPreview({
   billing,
   models,
-  defaultProvider
+  provider,
+  useDefaults
 }: {
   billing: ProviderBilling
   models: readonly Model[]
-  defaultProvider?: Provider
+  provider: Provider
+  useDefaults: boolean
 }) {
   const { t } = useTranslation()
   const [modelId, setModelId] = useState<string>(models[0]?.id ?? '')
   const model = models.find((item) => item.id === modelId) ?? models[0]
-  const effectiveBilling = defaultProvider && model ? getDefaultProviderBilling(defaultProvider, model) : billing
+  const defaultBilling = model ? getDefaultProviderBilling(provider, model) : undefined
+  const effectiveBilling = useDefaults ? defaultBilling : billing
   const [date, setDate] = useState('')
   const boundaries = [
     ...new Set([
@@ -64,7 +67,9 @@ export function BillingPreview({
   const day = dayjs.tz(date || today, billing.timeZone).startOf('day')
   const ranges = boundaries.slice(0, -1).map((start, index) => {
     const resolved = resolveProviderBilling(
-      model?.pricing,
+      (defaultBilling?.source === 'cherryin' && model
+        ? getCherryInPublishedPricing(model.apiModelId ?? parseUniqueModelId(model.id).modelId)
+        : undefined) ?? model?.pricing,
       effectiveBilling,
       model ? parseUniqueModelId(model.id).modelId : '',
       day.add(start, 'minute').toDate()
@@ -89,6 +94,40 @@ export function BillingPreview({
     ranges.shift()
   }
   const currency = ranges.find((range) => range.snapshot)?.snapshot?.currency
+  const periods = ranges.map(({ start, end, snapshot }) => {
+    const current =
+      (!date || date === today) &&
+      (end > start ? currentMinute >= start && currentMinute < end : currentMinute >= start || currentMinute < end)
+    const tiers = [{ ...snapshot, minInputTokens: 0 }, ...(snapshot?.inputTokenTiers ?? [])].map((tier) => ({
+      minInputTokens: tier.minInputTokens,
+      rates: {
+        input: tier.inputPerMillionTokens,
+        output: tier.outputPerMillionTokens,
+        cacheRead: tier.cacheReadPerMillionTokens ?? tier.inputPerMillionTokens,
+        cacheWrite:
+          tier.cacheWritePerMillionTokens ??
+          (defaultBilling?.source === 'cherryin' ? undefined : tier.inputPerMillionTokens)
+      }
+    }))
+    return {
+      start,
+      label: `${formatTime(start)}–${formatTime(end)}`,
+      rowProps: {
+        title: current ? t('common.current') : undefined,
+        'aria-current': current ? ('time' as const) : undefined,
+        className: current ? 'bg-background-subtle' : undefined
+      },
+      tiers,
+      imagePrice: snapshot?.perImage?.unit === 'image' ? snapshot.perImage.price : undefined
+    }
+  })
+  const showImages = periods.some(({ imagePrice }) => imagePrice != null)
+  const showTokens =
+    !showImages ||
+    periods.some(({ tiers }) => tiers.some(({ rates }) => Object.values(rates).some((rate) => rate != null)))
+  const formatRate = (rate: number | undefined) =>
+    rate == null ? t('settings.provider.billing.unpriced') : Number(rate.toPrecision(12))
+  const imageUnit = currency && `${currency} / ${t('models.price.image')}`
   return (
     <PageSidePanelSection
       role="region"
@@ -114,58 +153,63 @@ export function BillingPreview({
       </Select>
       <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
         <span>{`UTC${billing.timeZone}`}</span>
-        {currency && <span>{`${currency} / ${t('models.price.million_tokens')}`}</span>}
+        {currency && <span>{showTokens ? `${currency} / ${t('models.price.million_tokens')}` : imageUnit}</span>}
       </div>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t('settings.provider.billing.period')}</TableHead>
-            <TableHead className="text-right">{t('models.price.input')}</TableHead>
-            <TableHead className="text-right">{t('models.price.output')}</TableHead>
-            <TableHead className="text-right">{t('models.price.cache_read')}</TableHead>
-            <TableHead className="text-right">{t('models.price.cache_write')}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody aria-live="polite">
-          {ranges.flatMap(({ start, end, snapshot }) => {
-            const current =
-              (!date || date === today) &&
-              (end > start
-                ? currentMinute >= start && currentMinute < end
-                : currentMinute >= start || currentMinute < end)
-            const tiers = [{ ...snapshot, minInputTokens: 0 }, ...(snapshot?.inputTokenTiers ?? [])]
-            return tiers.map((tier) => {
-              const rates = {
-                input: tier.inputPerMillionTokens,
-                output: tier.outputPerMillionTokens,
-                cacheRead: tier.cacheReadPerMillionTokens ?? tier.inputPerMillionTokens,
-                cacheWrite: tier.cacheWritePerMillionTokens ?? tier.inputPerMillionTokens
-              }
-              return (
-                <TableRow
-                  key={`${start}:${tier.minInputTokens}`}
-                  title={current ? t('common.current') : undefined}
-                  aria-current={current ? 'time' : undefined}
-                  className={current ? 'bg-background-subtle' : undefined}>
+      {showTokens && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('settings.provider.billing.period')}</TableHead>
+              <TableHead className="text-right">{t('models.price.input')}</TableHead>
+              <TableHead className="text-right">{t('models.price.output')}</TableHead>
+              <TableHead className="text-right">{t('models.price.cache_read')}</TableHead>
+              <TableHead className="text-right">{t('models.price.cache_write')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody aria-live="polite">
+            {periods.flatMap(({ start, label, rowProps, tiers }) =>
+              tiers.map(({ minInputTokens, rates }) => (
+                <TableRow key={`${start}:${minInputTokens}`} {...rowProps}>
                   <TableCell>
-                    <span className="whitespace-nowrap tabular-nums">{`${formatTime(start)}–${formatTime(end)}`}</span>
+                    <span className="whitespace-nowrap tabular-nums">{label}</span>
                     {tiers.length > 1 && (
                       <p className="text-xs text-muted-foreground">
-                        {t('models.price.tier_from', { boundary: tier.minInputTokens })}
+                        {t('models.price.tier_from', { boundary: minInputTokens })}
                       </p>
                     )}
                   </TableCell>
                   {Object.entries(rates).map(([key, rate]) => (
                     <TableCell key={key} className="text-right tabular-nums">
-                      {rate == null ? t('settings.provider.billing.unpriced') : Number(rate.toPrecision(12))}
+                      {formatRate(rate)}
                     </TableCell>
                   ))}
                 </TableRow>
-              )
-            })
-          })}
-        </TableBody>
-      </Table>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      )}
+      {showImages && (
+        <>
+          {showTokens && <div className="text-right text-xs text-muted-foreground">{imageUnit}</div>}
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('settings.provider.billing.period')}</TableHead>
+                <TableHead className="text-right">{t('models.price.per_image')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody aria-live="polite">
+              {periods.map(({ start, label, rowProps, imagePrice }) => (
+                <TableRow key={start} {...rowProps}>
+                  <TableCell className="whitespace-nowrap tabular-nums">{label}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatRate(imagePrice)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </>
+      )}
     </PageSidePanelSection>
   )
 }
