@@ -23,6 +23,7 @@ import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
+  AgentTaskRunListItem,
   ListTasksQuery,
   ScheduledTaskEntity,
   ScheduledTaskListItem,
@@ -30,7 +31,7 @@ import type {
   TaskRunSummary
 } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity, ListAgentSessionsQuery } from '@shared/data/api/schemas/agentSessions'
-import type { AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
+import type { AgentTaskRunFilter, AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import {
   AGENT_WORKSPACE_TYPE,
   type AgentSessionWorkspaceSource,
@@ -348,7 +349,7 @@ export class AgentTaskService {
     ])
   }
 
-  /** Publish task and run-log projections together: membership on enqueue, projection on state changes. */
+  /** Publish task and run-list projections together: membership on enqueue, projection on state changes. */
   notifyRunChange(taskId: string, jobId: string, kind: 'membership' | 'projection'): void {
     agentTaskRunService.notifyRunChange(taskId, jobId, kind)
   }
@@ -518,6 +519,17 @@ export class AgentTaskService {
     )
   }
 
+  listAllRuns(options: { filter?: AgentTaskRunFilter; limit: number; offset?: number }): {
+    runs: AgentTaskRunListItem[]
+    total: number
+  } {
+    const { runs, total } = agentTaskRunService.listAll(options)
+    return {
+      runs: runs.map((run) => ({ ...this.toTaskRunLogEntity(run), taskName: run.taskName, agentId: run.agentId })),
+      total
+    }
+  }
+
   getTaskLogs(taskId: string, options: ListOptions = {}): { logs: TaskRunLogEntity[]; total: number } {
     const { runs, total } = agentTaskRunService.listByTask(taskId, options)
     return { logs: runs.map((run) => this.toTaskRunLogEntity(run)), total }
@@ -652,7 +664,10 @@ export class AgentTaskService {
       reasonCode: run.reasonCode,
       missedCount: run.missedCount,
       result: run.summary ?? (status === 'skipped' || status === 'coalesced' ? run.reason : null),
-      error: settledWithoutResult ? run.reason : null
+      error: settledWithoutResult ? run.reason : null,
+      report: run.report,
+      reportSessionId: run.reportSessionId,
+      reportMessageId: run.reportMessageId
     }
   }
 }
