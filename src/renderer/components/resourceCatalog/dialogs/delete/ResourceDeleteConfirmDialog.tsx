@@ -15,7 +15,6 @@ import { restoreRecycleBinUndoGroup, showRecycleBinUndo } from '@renderer/servic
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { isAgentNotFoundError, isAgentSessionNotFoundError } from '@shared/ipc/errors/ai'
-import { isTrashTopicBusyError } from '@shared/ipc/errors/trash'
 
 const logger = loggerService.withContext('ResourceDeleteConfirmDialog')
 
@@ -193,8 +192,7 @@ const ConversationOwnerDeleteDialogContent: FC<{
         completedRef.current = true
         onClose()
       } catch (error) {
-        if (isTrashTopicBusyError(error)) toast.info(t('recycle_bin.move.blocked_generation'))
-        else toast.error(error instanceof Error ? error.message : t('common.delete_failed'))
+        toast.error(error instanceof Error ? error.message : t('common.delete_failed'))
         throw error
       } finally {
         setPending(false)

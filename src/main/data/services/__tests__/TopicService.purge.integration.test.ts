@@ -16,9 +16,6 @@ import { topicTable } from '@data/db/schemas/topic'
 import { assistantDataService } from '@data/services/AssistantService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
-import { BaseService } from '@main/core/lifecycle/BaseService'
-import { TrashService } from '@main/services/trash/TrashService'
 import { ErrorCode } from '@shared/data/api/errors'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { IpcChannel } from '@shared/IpcChannel'
@@ -157,26 +154,6 @@ describe('TopicService permanent purge integration', () => {
     expect(result.deleted).toBe(true)
     assertPurged(ids, result.deletedTopicIds ?? [])
     expect(dbh.db.select().from(assistantTable).all()).toEqual([])
-  }, 60000)
-
-  it('purges mixed assistant topics through real TrashService and dispatch locks', async () => {
-    const ids = seed(variableLimit() + 1, 1)
-    BaseService.resetInstances()
-    const manager = new AiStreamManager()
-    const service = new TrashService()
-    const container = application.getContainer()
-    const get = container.get.bind(container)
-    const lookup = vi
-      .spyOn(container, 'get')
-      .mockImplementation((name) => (name === 'AiStreamManager' ? manager : get(name)))
-    try {
-      const result = await service.deleteActiveAssistantPermanently('owner', true)
-      assertPurged(ids, result.deletedTopicIds ?? [])
-      expect(result.deleted).toBe(true)
-      expect(dbh.db.select().from(assistantTable).all()).toEqual([])
-    } finally {
-      lookup.mockRestore()
-    }
   }, 60000)
 
   it.each(['missing', 'wrong-state'])('validates a late %s ID before any purge writes', (invalid) => {

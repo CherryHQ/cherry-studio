@@ -1,17 +1,41 @@
-import '@data/services/MessageService'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
-import { topicTable } from '@data/db/schemas/topic'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { runStartupRecovery } from '@main/core/job/runtime/recovery'
 import type { JobContext, JobHandler } from '@main/core/job/types'
 
-import { trashPurgeJobHandler } from '../trashPurgeJobHandler'
+vi.mock('@application', async () => {
+  const { createMockApplication } = await import('@test-mocks/main/application')
+  const application = createMockApplication()
+  const container = application.getContainer()
+  application.get.mockImplementation((name: string) => {
+    if (name === 'AgentLifecycleService') {
+      return {
+        purgeExpiredSessions: async (cutoffMs: number, limit: number) => {
+          const ids = agentSessionService.listExpiredTrashIds(cutoffMs, limit)
+          const dbService = application.get('DbService') as {
+            withWriteTx: <T>(fn: (tx: Parameters<typeof agentSessionService.purgeExpiredByIdsTx>[0]) => T) => T
+          }
+          const purgedIds = dbService.withWriteTx((tx) => agentSessionService.purgeExpiredByIdsTx(tx, ids, cutoffMs))
+          return { purgedIds, hasMore: ids.length === limit, deferredWorkspacePaths: [] }
+        },
+        purgeExpiredAgents: async () => ({ purgedIds: [], hasMore: false, deferredWorkspacePaths: [] })
+      }
+    }
+    return container.get(name)
+  })
+  return { application, serviceList: [] }
+})
+
+const { trashPurgeJobHandler } = await import('../trashPurgeJobHandler')
 
 const purgeInputSchema = z.object({ emptyAll: z.boolean().optional() })
 
@@ -21,6 +45,10 @@ describe('trash purge startup recovery', () => {
   it('retains an interrupted empty-all request when a newer scheduled purge is queued', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('data.trash.retention_days', 30)
     const now = Date.now()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', type: 'user', name: 'Workspace', path: '/tmp/recovery', orderKey: 'a0' })
+      .run()
     const [manual, scheduled] = dbh.db
       .insert(jobTable)
       .values([
@@ -43,12 +71,18 @@ describe('trash purge startup recovery', () => {
       ])
       .returning()
       .all()
-    const laterTopicId = 'trashed-after-empty-request'
+    const laterSessionId = 'trashed-after-empty-request'
     dbh.db
-      .insert(topicTable)
+      .insert(agentSessionTable)
       .values([
-        { id: 'trashed-before-empty-request', name: 'before', orderKey: 'a0', deletedAt: now - 3000 },
-        { id: laterTopicId, name: 'after', orderKey: 'a1', deletedAt: now - 1000 }
+        {
+          id: 'trashed-before-empty-request',
+          workspaceId: 'ws-1',
+          name: 'before',
+          orderKey: 'a0',
+          deletedAt: now - 3000
+        },
+        { id: laterSessionId, workspaceId: 'ws-1', name: 'after', orderKey: 'a1', deletedAt: now - 1000 }
       ])
       .run()
 
@@ -68,22 +102,22 @@ describe('trash purge startup recovery', () => {
         signal: controller.signal,
         metadata: {},
         patchMetadata: vi.fn(async () => undefined),
-        // The topic phase proves the deletion scope; later domain/runtime sweeps are outside this reproduction.
-        reportProgress: () => controller.abort(new Error('topic phase checked')),
+        // The session phase proves the deletion scope; later domain/runtime sweeps are outside this reproduction.
+        reportProgress: () => controller.abort(new Error('session phase checked')),
         logger: loggerService
       }
-      await expect(trashPurgeJobHandler.execute(context)).rejects.toThrow('topic phase checked')
+      await expect(trashPurgeJobHandler.execute(context)).rejects.toThrow('session phase checked')
     }
 
-    const remainingTopicIds = dbh.db
-      .select({ id: topicTable.id })
-      .from(topicTable)
+    const remainingSessionIds = dbh.db
+      .select({ id: agentSessionTable.id })
+      .from(agentSessionTable)
       .all()
       .map((row) => row.id)
     const recoveryState = {
       manualStatus: jobService.getById(manual.id)?.status,
       scheduledStatus: jobService.getById(scheduled.id)?.status
     }
-    expect(remainingTopicIds, JSON.stringify(recoveryState)).toEqual([laterTopicId])
+    expect(remainingSessionIds, JSON.stringify(recoveryState)).toEqual([laterSessionId])
   })
 })

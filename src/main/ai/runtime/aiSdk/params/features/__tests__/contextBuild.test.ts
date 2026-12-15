@@ -14,50 +14,21 @@ import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createContextMiddleware, type VFSStorageAdapter } from '@cherrystudio/ai-core'
+import { createContextMiddleware } from '@cherrystudio/ai-core'
 import { MIN_IN_FLIGHT_TRUNCATE_THRESHOLD } from '@main/ai/constants'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 
-const { getByIdMock, adapterFactoryMock } = vi.hoisted(() => ({
-  getByIdMock: vi.fn(),
-  adapterFactoryMock: vi.fn()
-}))
-vi.mock('@data/services/MessageService', () => ({ messageService: { getById: getByIdMock } }))
-vi.mock('@main/ai/contextBuild/persistedOutputAdapter', () => ({
-  createFileManagerStorageAdapter: adapterFactoryMock
-}))
-
 import type { RequestScope } from '../../scope'
-import {
-  buildContextOptions,
-  contextBuildFeature,
-  hasAnchorRow,
-  resolveInFlightTruncateThreshold
-} from '../contextBuild'
+import { buildContextOptions, contextBuildFeature, resolveInFlightTruncateThreshold } from '../contextBuild'
 
 const CACHE_MARK = { anthropic: { cacheControl: { type: 'ephemeral' } } }
 const BIG = 150_000
 
 let tmpDir: string
 
-/** Stand-in for the FileManager-backed adapter: same interface, tmpdir-backed. */
-function tmpDirAdapter(dir: string): VFSStorageAdapter {
-  return {
-    write: (f, c) => fs.writeFileSync(path.join(dir, f), c, 'utf8'),
-    read: (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : null),
-    exists: (f) => fs.existsSync(path.join(dir, f)),
-    getPhysicalPath: (f) => path.join(dir, f)
-  }
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'context-build-'))
-  // Anchored by default: the request id resolves to a message row, so the
-  // truncate layer gets storage (as in a normal chat turn).
-  getByIdMock.mockReturnValue({ id: 'anchor-1' })
-  adapterFactoryMock.mockImplementation(() => tmpDirAdapter(tmpDir))
 })
 
 afterEach(() => {
@@ -155,15 +126,13 @@ function toolOutput(prompt: LanguageModelV3Prompt): { value: string; providerOpt
 }
 
 describe('buildContextOptions → createMiddleware', () => {
-  it('persists oversized tool results and points the marker at the file', async () => {
-    const out = await runTransform(makePrompt('mcp__srv__dump', BIG), makeScope())
+  it('truncates oversized tool results inline and preserves sibling json and exemptions', async () => {
+    const out = await runTransform(makePrompt('mcp__srv__dump', BIG), makeScope({ canOffloadToolOutputs: false }))
     const { value } = toolOutput(out)
-    const files = fs.readdirSync(tmpDir)
-    expect(files).toHaveLength(1)
-    expect(value).toContain('<persisted-output>')
-    expect(value).toContain(path.join(tmpDir, files[0]))
     expect(value.length).toBeLessThan(10_000)
-    expect(fs.readFileSync(path.join(tmpDir, files[0]), 'utf8')).toBe('x'.repeat(BIG))
+    expect(value).toContain('--- truncated')
+    expect(value).not.toContain('<persisted-output>')
+    expect(fs.readdirSync(tmpDir)).toHaveLength(0)
     // The sibling json result in the same tool message is under threshold —
     // it must survive untouched, still typed `json`.
     const toolMsg = out.find((m) => m.role === 'tool') as Extract<LanguageModelV3Prompt[number], { role: 'tool' }>
@@ -211,45 +180,9 @@ describe('buildContextOptions → createMiddleware', () => {
 })
 
 describe('buildContextOptions — storage routing', () => {
-  it('no message row (temp chat / one-shot streamPrompt) → no storage', () => {
+  it('omits FileManager storage since legacy chat message rows are retired', () => {
     const opts = buildContextOptions(makeScope({ canOffloadToolOutputs: false }))!
     expect(opts.truncate?.storage).toBeUndefined()
-    expect(adapterFactoryMock).not.toHaveBeenCalled()
-    // The row was resolved upstream; storage routing must not query it again.
-    expect(getByIdMock).not.toHaveBeenCalled()
-  })
-
-  it('non-anchored oversized results still truncate inline (no files, no marker path)', async () => {
-    const out = await runTransform(makePrompt('mcp__srv__dump', BIG), makeScope({ canOffloadToolOutputs: false }))
-    const { value } = toolOutput(out)
-    expect(value.length).toBeLessThan(10_000)
-    expect(value).toContain('--- truncated')
-    expect(value).not.toContain('<persisted-output>')
-    expect(fs.readdirSync(tmpDir)).toHaveLength(0)
-  })
-})
-
-// The lookup moved out of resolveTruncateStorage so it can gate fs_read's
-// admission too, and now runs once per request in buildAgentParams.
-describe('hasAnchorRow', () => {
-  it('treats a missing row as non-anchored (temp chat / one-shot streamPrompt)', () => {
-    // Real MessageService.getById throws NOT_FOUND for missing rows — it never returns null.
-    getByIdMock.mockImplementation(() => {
-      throw DataApiErrorFactory.notFound('Message', 'anchor-1')
-    })
-    expect(hasAnchorRow('anchor-1')).toBe(false)
-  })
-
-  it('skips the lookup entirely when the request carries no message id', () => {
-    expect(hasAnchorRow(undefined)).toBe(false)
-    expect(getByIdMock).not.toHaveBeenCalled()
-  })
-
-  it('rethrows anything that is not a missing row', () => {
-    getByIdMock.mockImplementation(() => {
-      throw new Error('db is on fire')
-    })
-    expect(() => hasAnchorRow('anchor-1')).toThrow('db is on fire')
   })
 })
 
@@ -263,8 +196,6 @@ describe('contextBuildFeature', () => {
     const ctx = { middlewares: undefined as LanguageModelMiddleware[] | undefined }
     await (plugins[0] as { configureContext: (c: unknown) => void | Promise<void> }).configureContext(ctx)
     expect(ctx.middlewares).toBeUndefined()
-    expect(getByIdMock).not.toHaveBeenCalled()
-    expect(adapterFactoryMock).not.toHaveBeenCalled()
   })
 })
 

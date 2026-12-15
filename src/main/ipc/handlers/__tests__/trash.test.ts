@@ -1,18 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TopicArchiveBusyError } from '@main/services/trash'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { trashErrorCodes } from '@shared/ipc/errors/trash'
-
 const { appGetMock } = vi.hoisted(() => ({ appGetMock: vi.fn() }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 
 import { trashHandlers } from '../trash'
 
 const trashService = {
-  archiveAssistant: vi.fn(),
-  archiveAssistantTopics: vi.fn(),
-  archiveTopics: vi.fn(),
   purgeNow: vi.fn()
 }
 
@@ -29,25 +22,6 @@ beforeEach(() => {
 const ctx = { senderId: 'w1' }
 
 describe('trashHandlers', () => {
-  it('maps a busy Topic archive to a branchable IPC error', async () => {
-    trashService.archiveTopics.mockRejectedValue(new TopicArchiveBusyError(['topic-b']))
-
-    await expect(trashHandlers['trash.topic.archive']({ topicIds: ['topic-a', 'topic-b'] }, ctx)).rejects.toMatchObject(
-      {
-        code: trashErrorCodes.TRASH_TOPIC_BUSY,
-        data: { topicIds: ['topic-b'] }
-      }
-    )
-  })
-
-  it('maps an archive target lost to another window to a branchable IPC error', async () => {
-    trashService.archiveAssistant.mockRejectedValue(DataApiErrorFactory.notFound('Assistant', 'assistant-a'))
-
-    await expect(
-      trashHandlers['trash.assistant.archive']({ assistantId: 'assistant-a', deleteTopics: false }, ctx)
-    ).rejects.toMatchObject({ code: trashErrorCodes.TRASH_TARGET_NOT_FOUND })
-  })
-
   it('purge_now delegates to TrashService and returns the terminal status', async () => {
     trashService.purgeNow.mockResolvedValue({
       status: 'completed',

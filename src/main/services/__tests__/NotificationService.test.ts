@@ -63,8 +63,7 @@ const mocks = vi.hoisted(() => ({
   setBadgeCount: vi.fn(() => true),
   showMainWindow: vi.fn(),
   streamApprovalListener: undefined as ((event: ApprovalRequestedEvent) => void) | undefined,
-  subscribeMultipleChanges: vi.fn(),
-  topicGetById: vi.fn()
+  subscribeMultipleChanges: vi.fn()
 }))
 
 vi.mock('@application', async () => {
@@ -74,10 +73,6 @@ vi.mock('@application', async () => {
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: mocks.agentSessionGetById }
 }))
-vi.mock('@data/services/TopicService', async (importOriginal) => {
-  await importOriginal()
-  return { topicService: { getById: mocks.topicGetById } }
-})
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({ error: mocks.loggerError, warn: mocks.loggerWarn, info: vi.fn(), debug: vi.fn() })
@@ -226,8 +221,9 @@ describe('NotificationService', () => {
       if (keys.includes('app.notification.assistant.enabled')) notificationPrefListener = listener
       return vi.fn()
     })
-    mocks.topicGetById.mockReturnValue({ name: 'Research notes' })
-    mocks.agentSessionGetById.mockReturnValue({ name: 'Refactor project' })
+    mocks.agentSessionGetById.mockImplementation((id: string) =>
+      id === 'topic-1' ? { name: 'Research notes' } : { name: 'Refactor project' }
+    )
     const originalGet = application.getContainer().get.bind(application.getContainer())
     vi.spyOn(application, 'get').mockImplementation(((name: string) => {
       if (name === 'NotificationService') return service
@@ -1187,9 +1183,6 @@ describe('NotificationService', () => {
   it('marks a deleted target read but never opens a replacement conversation', async () => {
     emitCompletion()
     const [record] = notificationRecordService.list({}).items
-    mocks.topicGetById.mockImplementation(() => {
-      throw new Error('Missing topic')
-    })
     mocks.agentSessionGetById.mockImplementation(() => {
       throw new Error('Missing session')
     })
@@ -1719,7 +1712,6 @@ describe('NotificationService', () => {
     ['topic-1', 'Assistant response complete'],
     ['agent-session:session-1', 'Agent task complete']
   ])('uses a generic completion title when %s has no name', (topicId, title) => {
-    mocks.topicGetById.mockReturnValue({ name: '  ' })
     mocks.agentSessionGetById.mockReturnValue({ name: '' })
     emitCompletion({ topicId })
     expect(mocks.electronNotifications[0].options).toEqual({ title, body: 'Here is the final answer.' })
@@ -1770,7 +1762,7 @@ describe('NotificationService', () => {
 
     mocks.electronNotifications[0].click?.()
     expect(mocks.focusOrOpen).toHaveBeenCalledWith(
-      { conversationType: 'assistant', conversationId: 'topic-1' },
+      { conversationType: 'agent', conversationId: 'topic-1' },
       'Research notes',
       null,
       undefined,
@@ -1804,7 +1796,7 @@ describe('NotificationService', () => {
 
     await vi.waitFor(() => expect(notificationRecordService.unreadCount()).toBe(0))
     expect(mocks.focusOrOpen).toHaveBeenCalledWith(
-      { conversationType: 'assistant', conversationId: 'topic-1' },
+      { conversationType: 'agent', conversationId: 'topic-1' },
       'Research notes',
       null,
       undefined,

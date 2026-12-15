@@ -15,7 +15,6 @@ sources:
   - src/shared/data/types/model.ts
   - src/main/ai/constants.ts
   - src/main/ai/contextBuild
-  - src/main/ai/streamManager/context/PersistentChatContextProvider.ts
   - src/main/ai/runtime/aiSdk/params/features/contextBuild.ts
   - src/main/ai/runtime/aiSdk/params/features/inLoopCompaction.ts
   - src/main/ai/runtime/aiSdk/params/features/contextOverflowRecovery.ts
@@ -165,8 +164,7 @@ An assistant-level `compress.modelId` of `null` inherits the global selection in
 
 ### Budget with a declared window
 
-With a valid model `contextWindow`, `resolveInputRoom.ts` and
-`PersistentChatContextProvider.ts` use token budgets:
+With a valid model `contextWindow`, `resolveInputRoom.ts` uses token budgets:
 
 ```text
 inputRoom = max(contextWindow - outputReservation, floor(contextWindow * 0.2))
@@ -271,10 +269,10 @@ persisting, or while history is loading. The general clear-context action
 removes the marker when the active node is already a boundary, rather than adding
 a second marker. The error-toast handler refuses to run on an existing boundary.
 
-**After establishing the boundary, send the question again.** Retrying the failed
-assistant message does not pick up the new boundary: `PersistentChatContextProvider.ts`
-rebuilds history from that message's parent anchor, so the retry re-sends the
-pre-boundary history (settings resolution and compaction do run again for it). This
+**After establishing the boundary, send the question again.** Retrying a failed
+assistant message does not pick up a newly inserted boundary because its context
+rebuilds from that message's parent anchor, so retry re-sends the pre-boundary
+history (settings resolution and compaction still run again for it). This
 manual recovery path does not itself perform an automatic retry or compaction.
 
 ## Documents

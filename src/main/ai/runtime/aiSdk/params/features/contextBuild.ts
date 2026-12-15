@@ -22,21 +22,18 @@
  * Ordering invariant: registered before anthropicCacheFeature so truncation
  * happens before cache markers are placed (see internalFeatures.ts).
  */
-import type { ContextMiddlewareOptions, TruncateOptions, VFSStorageAdapter } from '@cherrystudio/ai-core'
+import type { ContextMiddlewareOptions, TruncateOptions } from '@cherrystudio/ai-core'
 import { createContextMiddleware, definePlugin, fromAISDK, groupIntoTurns, toAISDK } from '@cherrystudio/ai-core'
-import { messageService } from '@data/services/MessageService'
 import { loggerService } from '@logger'
 import {
   APPROX_CHARS_PER_TOKEN,
   IN_FLIGHT_TOOL_OUTPUT_WINDOW_RATIO,
   MIN_IN_FLIGHT_TRUNCATE_THRESHOLD
 } from '@main/ai/constants'
-import { createFileManagerStorageAdapter } from '@main/ai/contextBuild/persistedOutputAdapter'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
-import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
 import type { RequestFeature } from '../feature'
 import type { RequestScope } from '../scope'
@@ -116,7 +113,6 @@ export function buildContextOptions(scope: RequestScope): ContextMiddlewareOptio
       ),
       headChars: HEAD_CHARS,
       tailChars: TAIL_CHARS,
-      storage: resolveTruncateStorage(scope),
       // Lane rules per entry: `truncatable: false` → bare-string preserve
       // (unconditional — fs_read's loop protection, even if a codec exists);
       // codec-bearing entries → entity-level trimming via the codec closure;
@@ -151,45 +147,6 @@ export function buildContextOptions(scope: RequestScope): ContextMiddlewareOptio
   }
 
   return options
-}
-
-/**
- * Whether the request's id maps to a real `message` row — the chat path's
- * assistant placeholder, committed before dispatch, that a provisional
- * `tool_output` ref can target. Temporary chats carry a synthetic uuid with no
- * row and one-shot `streamPrompt` calls (translate / naming / probes) carry a
- * random one; for those the truncator falls back to plain inline head/tail
- * truncation, so no `<persisted-output>` marker can ever be produced.
- *
- * Resolved ONCE per request at param-build time and carried on the scope
- * (`canOffloadToolOutputs`), because it gates two things: the storage adapter
- * below and fs_read's admission (a request that cannot mint a marker has no
- * use for the tool that reads one back).
- */
-export function hasAnchorRow(messageId: string | undefined): boolean {
-  if (messageId === undefined) return false
-  try {
-    messageService.getById(messageId)
-    return true
-  } catch (error) {
-    // getById throws NOT_FOUND for missing rows (it never returns null) —
-    // that's the expected non-anchored case. Anything else is a real failure.
-    if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return false
-    throw error
-  }
-}
-
-/**
- * Storage for the truncate layer. `canOffloadToolOutputs` already folds in the
- * anchor lookup (plus the enablement and context-owner checks this function's
- * caller has re-verified), so this never re-queries the row.
- */
-function resolveTruncateStorage(scope: RequestScope): VFSStorageAdapter | undefined {
-  if (!scope.canOffloadToolOutputs) return undefined
-  return createFileManagerStorageAdapter({
-    messageId: scope.requestContext.requestId,
-    persistedOutputPaths: scope.requestContext.persistedOutputPaths
-  })
 }
 
 /**

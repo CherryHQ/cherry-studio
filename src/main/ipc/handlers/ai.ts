@@ -292,9 +292,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
 
   // ── Tool calls — deferred output lookup + approval decisions. ──
   'ai.tool.get_result': readToolResult,
-  // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
-  'ai.tool.respond_approval': (payload, { senderId }) =>
-    application.get('AiService').respondToolApproval(payload, senderWebContents(senderId)),
+  'ai.tool.respond_approval': (payload) => application.get('AiService').respondToolApproval(payload),
 
   // ── Agent creation + session warm-connection lifecycle. ──
   'ai.local_agents.select_session_model': ({ sessionId, modelId }) =>
