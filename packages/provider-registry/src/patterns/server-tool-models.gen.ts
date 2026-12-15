@@ -641,7 +641,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
   deepseek: {
     'web-search': [
       {
-        ids: ['deepseek-flash', 'deepseek-flash-latest', 'deepseek-v4-pro'],
+        ids: ['deepseek-v4-pro'],
         endpointTypes: ['openai-responses']
       }
     ]

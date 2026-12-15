@@ -50,6 +50,7 @@ import {
   routeToEndpoint
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
+import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
@@ -443,14 +444,13 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
-  // Default every provider to the proxy-aware net.fetch base so the app proxy
-  // (ProxyService → session.setProxy) applies to provider HTTP traffic. Builders
-  // that install their own fetch wrapper (e.g. CherryAI request signing) compose
-  // on top of customFetch; `??=` preserves them rather than clobbering them.
-  // The outer wrap retries once without reasoning parameters when an
-  // OpenAI-compatible endpoint 400s on them (#24593); it is a pass-through for
-  // every other request and response.
-  config.providerSettings.fetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
+  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
+  const baseFetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
+  // Other adapters can silently finish empty streams after removing heartbeats.
+  const isOpenAICompatibleChat =
+    config.providerId === 'openai-compatible' &&
+    (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
+  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
 
   return {
     config,

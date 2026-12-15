@@ -940,6 +940,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         }
 
         if (sourceNode.children && findNode(sourceNode.children, targetNodeId)) {
+          toast.warning(t('notes.move_into_subtree_rejected'))
           return
         }
 

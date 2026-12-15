@@ -172,7 +172,8 @@ export interface ReasoningProviderContext {
 function isEmptyPricingEcho(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const pricing = value as Partial<RuntimeModelPricing>
-  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) => tier?.perMillionTokens === null
+  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) =>
+    tier?.perMillionTokens === null && (tier.currency ?? CURRENCY.USD) === CURRENCY.USD
   return (
     isEmptyTier(pricing.input) &&
     isEmptyTier(pricing.output) &&
@@ -212,7 +213,8 @@ function normalizePricingForComparison(pricing: RuntimeModelPricing): RuntimeMod
 }
 
 /**
- * Only unknown token rates are equivalent to an absent registry price.
+ * Unknown token rates in the default currency are equivalent to an absent registry price
+ * only when there is no additional pricing.
  */
 export function matchesModelPricingBaseline(value: unknown, baseline: unknown): boolean {
   if (baseline === undefined && isEmptyPricingEcho(value)) return true

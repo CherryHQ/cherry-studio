@@ -157,6 +157,11 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git remote get-url -n origin'],
       ['Bash', 'git remote update'],
       ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'export GIT_EXTERNAL_DIFF="sh -c touch"; git diff'],
+      ['Bash', 'declare -x GIT_PAGER="sh -c touch"; git log'],
+      ['Bash', 'PATH=/tmp/evil; ls'],
+      ['Bash', 'PATH+=":/tmp/evil"; ls'],
+      ['Bash', 'PATH=(/tmp/evil); ls'],
       ['Bash', 'git grep -Osh foo'],
       ['Bash', 'git grep -iOsh foo'],
       ['Bash', 'git grep --open-files-in-pager=sh foo'],
@@ -240,6 +245,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', "sed -n -e '1p' --expression=3p README.md"],
       ['Bash', 'uniq input.txt'],
       ['Bash', 'date'],
+      ['Bash', 'LC_ALL=C git status'],
       ['PowerShell', "Select-String 'a=b' README.md"],
       ['PowerShell', 'Get-ChildItem -Path .'],
       ['PowerShell', 'Get-Content ./README.md | Select-String plan']
@@ -753,6 +759,19 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
 
   describe('support-diagnostic-draft', () => {
     const toolName = 'mcp__assistant__prepare_diagnostic_report'
+
+    it('keeps the diagnostic guard on a scheduled Support turn', async () => {
+      await expect(
+        evaluate(
+          makeCtx({
+            builtinRole: 'support',
+            toolName,
+            permissionMode: 'default',
+            interaction: { ...HEADLESS, autoApproveHeadlessTools: true }
+          })
+        )
+      ).resolves.toMatchObject({ effect: 'deny', ruleId: 'support-diagnostic-draft' })
+    })
 
     it('denies the UI-backed draft tool on headless Support turns in every mode', async () => {
       for (const permissionMode of ['default', 'bypassPermissions'] as const) {

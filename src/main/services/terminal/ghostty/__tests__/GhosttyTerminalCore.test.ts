@@ -207,4 +207,59 @@ describe('headless Ghostty engine', () => {
     expect(second.encodeKey(arrowUp)).toBe('\x1b[A')
     expect(first.encodeKey(arrowUp)).toBe('\x1bOA')
   })
+
+  it('observes synchronized-output ends opened and reopened within a single write', () => {
+    const core = terminal()
+    const frames: Array<{ text: string; synchronized: boolean }> = []
+    const recordFrame = () => {
+      frames.push({
+        text: rowText(core.snapshot(), 0),
+        synchronized: core.isSynchronizedOutput()
+      })
+    }
+
+    core.write('\x1b[?2026hframe1\x1b[?2026l\x1b[?2026h\rframe2', recordFrame)
+    expect(frames).toEqual([{ text: 'frame1', synchronized: false }])
+    expect(core.isSynchronizedOutput()).toBe(true)
+    expect(rowText(core.snapshot(), 0)).toBe('frame2')
+
+    core.write('\x1b[?2026l\x1b[?2026h\rframe3\x1b[?2026l\x1b[?2026h\rframe4', recordFrame)
+    expect(frames).toEqual([
+      { text: 'frame1', synchronized: false },
+      { text: 'frame2', synchronized: false },
+      { text: 'frame3', synchronized: false }
+    ])
+    expect(core.isSynchronizedOutput()).toBe(true)
+    expect(rowText(core.snapshot(), 0)).toBe('frame4')
+
+    core.write('\x1b[?2026l', recordFrame)
+    expect(frames).toEqual([
+      { text: 'frame1', synchronized: false },
+      { text: 'frame2', synchronized: false },
+      { text: 'frame3', synchronized: false },
+      { text: 'frame4', synchronized: false }
+    ])
+    expect(core.isSynchronizedOutput()).toBe(false)
+  })
+
+  it('observes synchronized-output ends after a split enable sequence and guards disposal in callback', () => {
+    const core = terminal()
+    const frames: string[] = []
+
+    core.write('\x1b[?2026', () => frames.push(rowText(core.snapshot(), 0)))
+    expect(frames).toEqual([])
+    expect(core.isSynchronizedOutput()).toBe(false)
+
+    core.write('hsplit1\x1b[?2026l\x1b[?2026h\rsplit2', () => frames.push(rowText(core.snapshot(), 0)))
+    expect(frames).toEqual(['split1'])
+    expect(core.isSynchronizedOutput()).toBe(true)
+
+    const disposing = terminal()
+    disposing.write('\x1b[?2026hdone\x1b[?2026l', () => disposing.dispose())
+
+    const disposingMidChunk = terminal()
+    expect(() =>
+      disposingMidChunk.write('\x1b[?2026hfirst\x1b[?2026l\x1b[?2026hsecond', () => disposingMidChunk.dispose())
+    ).toThrow('disposed')
+  })
 })

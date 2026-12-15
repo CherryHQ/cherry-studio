@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -184,14 +184,59 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' }).disabled).toBe(true)
   })
 
-  it('does not show a missing-field hint when not interactive', () => {
-    renderUi(
-      { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
-      { interactive: false }
-    )
+  it.each([
+    { streaming: true, showHint: false },
+    { streaming: false, showHint: true }
+  ])(
+    'shows a missing-field hint only after input completes (interactive=false, streaming=$streaming)',
+    ({ streaming, showHint }) => {
+      renderUi(
+        { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
+        { interactive: false, streaming }
+      )
 
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
-    expect(screen.queryByText(/a field this button needs is missing/i)).toBeNull()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
+      expect(screen.queryByText(/a field this button needs is missing/i) !== null).toBe(showHint)
+    }
+  )
+
+  it('keeps a missing-field button wrapper at min-content width alongside enabled horizontal actions', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['actions'] },
+        {
+          id: 'actions',
+          type: 'Stack',
+          props: { direction: 'horizontal', gap: 'sm' },
+          children: ['reserve', 'preferences', 'itinerary', 'cancel']
+        },
+        { id: 'reserve', type: 'Button', props: { label: 'Reserve', message: 'Reserve {city}' } },
+        { id: 'preferences', type: 'Button', props: { label: 'Preferences', message: 'Preferences' } },
+        { id: 'itinerary', type: 'Button', props: { label: 'Itinerary', message: 'Itinerary' } },
+        { id: 'cancel', type: 'Button', props: { label: 'Cancel', message: 'Cancel' } }
+      ]
+    })
+
+    const reserve = screen.getByRole<HTMLButtonElement>('button', { name: 'Reserve' })
+    const hint = screen.getByText(/a field this button needs is missing/i, { selector: 'p' })
+    expect(reserve.disabled).toBe(true)
+    expect(reserve.getAttribute('aria-describedby')).toBe(hint.id)
+    fireEvent.click(reserve)
+    expect(onSend).not.toHaveBeenCalled()
+
+    const preferences = screen.getByRole<HTMLButtonElement>('button', { name: 'Preferences' })
+    expect(preferences.disabled).toBe(false)
+    expect(preferences.getAttribute('aria-describedby')).toBeNull()
+    await user.click(preferences)
+    expect(onSend.mock.calls).toEqual([['Preferences']])
+
+    // #27682: Keep Reserve from overlapping Preferences while allowing long hint words to wrap.
+    const wrapper = reserve.closest('div')
+    expect(wrapper).toBe(hint.parentElement)
+    expect.soft(wrapper?.classList).toContain('min-w-min')
+    expect.soft(wrapper?.classList).not.toContain('min-w-0')
+    expect.soft(hint.classList).toContain('wrap-anywhere')
   })
 
   it('restores a draft and reports every change', async () => {
@@ -212,6 +257,63 @@ describe('GenUiRenderer', () => {
       elements: [{ id: 'm', type: 'Metric', props: { label: 'Cost', value: '$9', delta: '+3%', trend, tone } }]
     })
     expect(screen.getByText('+3%').className).toContain(className)
+  })
+
+  describe('Image', () => {
+    const image = (id: string, src: string, alt: string) => ({ id, type: 'Image', props: { src, alt } })
+    const sourceOf = (name: string) => screen.getByRole('img', { name }).getAttribute('src')
+
+    it('loads URLs as written and file paths through the host', () => {
+      renderUi(
+        { elements: [image('web', 'https://example.com/a.png', 'Web'), image('file', 'out/b.png', 'File')] },
+        { resolveImagePath: (path) => `file:///workspace/${path}` }
+      )
+      expect(sourceOf('Web')).toBe('https://example.com/a.png')
+      expect(sourceOf('File')).toBe('file:///workspace/out/b.png')
+    })
+
+    // Catches a stored source reaching an img the write checks would have refused, such as a UNC path.
+    it('shows the alt text for a source it may not or cannot load', () => {
+      const resolveImagePath = vi.fn((path: string) => path)
+      renderUi(
+        {
+          elements: [
+            image('unc', '\\\\host\\share\\a.png', 'Network share'),
+            image('data', 'data:image/png;base64,AAAA', 'Inline data'),
+            image('gone', 'https://example.com/gone.png', 'Gone')
+          ]
+        },
+        { resolveImagePath }
+      )
+      fireEvent.error(screen.getByRole('img', { name: 'Gone' }))
+
+      expect(screen.getAllByRole('img').map((node) => node.textContent)).toEqual([
+        'Network share',
+        'Inline data',
+        'Gone'
+      ])
+      expect(document.querySelector('img')).toBeNull()
+      expect(resolveImagePath).not.toHaveBeenCalled()
+    })
+
+    it('shows the alt text for a file path when the host has no files', () => {
+      renderUi({ elements: [image('file', 'out/b.png', 'File')] })
+      expect(screen.getByRole('img', { name: 'File' }).textContent).toBe('File')
+    })
+
+    // Catches a request for every prefix of an address while the model is still writing it.
+    it('requests a streaming picture only once its address is complete', () => {
+      const first = image('a', 'https://example.com/a.png', 'First')
+      const draw = (elements: unknown[], streaming: boolean) => (
+        <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+      )
+      const { rerender } = render(draw([first, image('b', 'https://exam', 'Second')], true))
+      expect(sourceOf('First')).toBe('https://example.com/a.png')
+      expect(document.querySelectorAll('img')).toHaveLength(1)
+
+      rerender(draw([first, image('b', 'https://example.com/b.png', 'Second')], false))
+      expect(sourceOf('Second')).toBe('https://example.com/b.png')
+    })
   })
 
   it('draws an Icon in its tone and hides it from assistive technology', () => {

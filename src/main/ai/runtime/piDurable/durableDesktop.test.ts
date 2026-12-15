@@ -10,12 +10,13 @@ import {
   fauxToolCall,
   getSystemMessageText
 } from '@earendil-works/pi-ai'
-import { Harness } from '@earendil-works/pi-durable'
+import { Harness, type ToolExecutionResult } from '@earendil-works/pi-durable'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -34,6 +35,7 @@ import type { McpTool } from '@shared/types/mcp'
 
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
+import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
 import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, readPiApprovalFacts } from './piApprovalFacts'
 import { buildPiMcpToolName } from './piMcpExtension'
 
@@ -150,6 +152,28 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
       }
       expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
+      const authorizedFacts = (name: string) =>
+        readPiApprovalFacts(
+          {
+            ...desktop.approval,
+            getInteractionState: () => ({
+              currentTurn: 'headless',
+              userResponse: 'unavailable',
+              autoApproveHeadlessTools: true
+            })
+          },
+          name,
+          {}
+        )
+      const safe = await authorizedFacts(safePiName)
+      expect(safe).toMatchObject({ allowUnattended: true, approvalRequired: false, autoApproved: false })
+      expect(safe).not.toHaveProperty('unattendedReason')
+      const dangerous = await authorizedFacts(dangerousPiName)
+      expect(dangerous).toMatchObject(restrictedFacts)
+      expect(dangerous).not.toHaveProperty('allowUnattended')
+      for (const name of ['mcp__cherry_tools__kb_manage', 'mcp__cherry_tools__web_search', 'bash', 'x']) {
+        expect(await authorizedFacts(name)).not.toHaveProperty('allowUnattended')
+      }
       const initialSafe = await facts(safePiName)
       expect(initialSafe).toMatchObject({ approvalRequired: false })
       expect(initialSafe).not.toHaveProperty('unattendedReason')
@@ -242,6 +266,66 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       }
       expect(desktop.agentConfig.tools).not.toMatchObject(removesRenderUi)
       expect(desktop.childAgentConfig.tools).toMatchObject(removesRenderUi)
+    } finally {
+      await desktop.close()
+    }
+  })
+
+  it('keeps the pixel geometry of tool screenshots that click coordinates refer to', async () => {
+    const agent = agentService.createAgentWithId('image-agent', {
+      type: 'pi-durable',
+      name: 'Image agent',
+      model: MODEL
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    try {
+      // A window capture inside the 2000 px edge but above `read`'s 1.5 MiB cap; a byte fitter would shrink it.
+      const png = await sharp({
+        create: {
+          width: 1600,
+          height: 1600,
+          channels: 3,
+          background: '#000',
+          noise: { type: 'gaussian', mean: 128, sigma: 60 }
+        }
+      })
+        .png()
+        .toBuffer()
+      const data = png.toString('base64')
+      expect(data.length).toBeGreaterThan(PI_TOOL_IMAGE_RESIZE.maxBytes)
+      type AfterTool = (
+        call: object,
+        result: ToolExecutionResult,
+        api: object,
+        context: unknown
+      ) => Promise<ToolExecutionResult | undefined>
+      const afterTools = desktop.registry
+        .snapshot()
+        .installed()
+        .flatMap((extension) => extension.hooks ?? [])
+        .flatMap((hook) => {
+          const afterTool = (hook.handlers as { afterTool?: AfterTool }).afterTool
+          return afterTool ? [afterTool] : []
+        })
+      const api = {
+        conversationId: 'conversation',
+        snapshot: async () => ({ model: { provider: 'wire', modelId: 'default-model' } }),
+        models: {
+          getModel: () => ({ input: ['text', 'image'], inputLimits: { images: { resize: PI_TOOL_IMAGE_RESIZE } } })
+        }
+      }
+      let result: ToolExecutionResult = { output: [{ type: 'image', data, mimeType: 'image/png' }] }
+      for (const afterTool of afterTools) {
+        result = (await afterTool({ name: 'mcp__automation__execute' }, result, api, BACKGROUND_CONTEXT)) ?? result
+      }
+
+      expect(result.output).toEqual([{ type: 'image', data, mimeType: 'image/png' }])
     } finally {
       await desktop.close()
     }
@@ -415,7 +499,8 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         'project_context',
         'skills',
         'mcp_instructions',
-        'cwd'
+        'cwd',
+        'plugin_context'
       ])
       expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
       expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')

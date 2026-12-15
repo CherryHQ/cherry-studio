@@ -79,6 +79,27 @@ describe('canonicalGenerate', () => {
     generatePaintingMock.mockClear()
   })
 
+  it.each([undefined, null, '', '1024x1024'])(
+    'submits the current model default only when size was never selected (%s)',
+    async (size) => {
+      const support: ImageGenerationSupport = {
+        modes: {
+          generate: { supports: { size: { type: 'enum', options: ['auto', '1024x1024'], default: '1024x1024' } } }
+        }
+      }
+      await canonicalGenerate(makeInput({ size }, { model: 'gpt-image', providerId: 'openai' }), { support })
+      expect(lastGenerateCall().paramValues.size).toBe(size || 'auto')
+    }
+  )
+
+  it('submits the declared fixed default when Auto is unavailable and size is unset', async () => {
+    const support: ImageGenerationSupport = {
+      modes: { generate: { supports: { size: { type: 'enum', options: ['1024x1024'], default: '1024x1024' } } } }
+    }
+    await canonicalGenerate(makeInput({}, { model: 'dall-e-3', providerId: 'openai' }), { support })
+    expect(lastGenerateCall().paramValues.size).toBe('1024x1024')
+  })
+
   it('rejects a DMXAPI preset before provider checking', async () => {
     const input = makeInput({}, { model: 'doubao-seedream-5-5' })
     input.provider = { ...input.provider, id: 'user-provider', presetProviderId: 'dmxapi' }

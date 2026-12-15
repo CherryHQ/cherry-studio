@@ -665,10 +665,11 @@ describe('DeviceConnectionsSettings', () => {
       MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', true)
       const user = userEvent.setup()
       const first = render(<DeviceConnectionsSettings />)
-      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.copyLink'] })).toBeVisible()
       expect(screen.queryByText(enUS['deviceConnections.pairing.title'])).not.toBeInTheDocument()
 
-      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] }))
+      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] }))
       expect(requestMock).toHaveBeenCalledWith(
         'system.shell.open_external_website',
         'https://apps.apple.com/app/id6809783714'
@@ -677,20 +678,14 @@ describe('DeviceConnectionsSettings', () => {
         'data-value',
         'https://apps.apple.com/app/id6809783714'
       )
-      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.testFlight'] }))
-      expect(requestMock).toHaveBeenLastCalledWith(
-        'system.shell.open_external_website',
-        'https://testflight.apple.com/join/2ryzjB66'
-      )
       expect(screen.queryByRole('img', { name: enUS['deviceConnections.download.android'] })).not.toBeInTheDocument()
       expect(requestMock).not.toHaveBeenCalledWith('app.mobile.get_android_download_url')
       await user.click(screen.getByRole('tab', { name: 'Android' }))
       expect(screen.getByRole('tab', { name: 'Android' })).toHaveAttribute('aria-selected', 'true')
-      expect(
-        screen.queryByRole('button', { name: enUS['deviceConnections.download.testFlight'] })
-      ).not.toBeInTheDocument()
       expect(screen.queryByRole('img', { name: enUS['deviceConnections.download.ios'] })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: enUS['deviceConnections.download.android'] })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })
+      ).not.toBeInTheDocument()
       if (edition === 'global') {
         const googlePlay = screen.getByRole('button', { name: enUS['deviceConnections.download.googlePlay'] })
         expect(googlePlay).toBeVisible()
@@ -708,12 +703,14 @@ describe('DeviceConnectionsSettings', () => {
         'data-value',
         androidDownloadUrl
       )
+      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.download.downloadApk'] }))
+      expect(requestMock).toHaveBeenLastCalledWith('system.shell.open_external_website', androidDownloadUrl)
       await user.click(screen.getByRole('tab', { name: 'iOS' }))
       expect(screen.queryByRole('img', { name: enUS['deviceConnections.download.android'] })).not.toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: enUS['deviceConnections.download.googlePlay'] })
       ).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
       expect(requestMock).not.toHaveBeenCalledWith('api_gateway.remote.create_invitation')
       await user.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
       first.rerender(<DeviceConnectionsSettings />)
@@ -731,7 +728,7 @@ describe('DeviceConnectionsSettings', () => {
       second.unmount()
 
       render(<DeviceConnectionsSettings />)
-      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.ios'] })).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
       expect(screen.queryByText(enUS['deviceConnections.pairing.title'])).not.toBeInTheDocument()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     }
