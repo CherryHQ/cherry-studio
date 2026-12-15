@@ -123,7 +123,9 @@ export class AgentWorkspaceStorageService extends BaseService {
   }
 
   releaseUsage(id: string): void {
+    const lease = this.usage.get(id)
     this.usage.delete(id)
+    if (lease?.uncertain) this.notifyCleanupChanged()
   }
 
   cleanupStatus() {
@@ -134,7 +136,17 @@ export class AgentWorkspaceStorageService extends BaseService {
 
   markUsageUnconfirmed(id: string): void {
     const lease = this.usage.get(id)
-    if (lease) lease.uncertain = true
+    if (!lease || lease.uncertain) return
+    lease.uncertain = true
+    this.notifyCleanupChanged()
+  }
+
+  private notifyCleanupChanged(): void {
+    try {
+      application.get('IpcApiService').broadcast('agent.workspace.cleanup_changed', undefined)
+    } catch (error) {
+      logger.warn('Could not notify windows of workspace cleanup change', { error })
+    }
   }
 
   listUnconfirmedUsage(sessionId?: string): UsageRecord[] {

@@ -1959,6 +1959,40 @@ describe('desktop Pi Durable connection', () => {
     bindNativeInput(input.sessionId, connection.contextId!, user)
     return connection.threadInput![kind]!.submit({ inputId: runtimeId(user.id), message: user })
   }
+  it.skipIf(process.platform === 'win32')(
+    'links retained Code Mode Bash to its native terminal execution',
+    { tags: ['native/macos'] },
+    async () => {
+      const { terminalConversationId } = await import('@main/services/terminal/contracts')
+      setScript([
+        assistantReply(
+          [toolCallPart('script', 'codemode', { code: "await tools.bash({command:'printf nested-terminal'})" })],
+          'toolUse'
+        ),
+        assistantReply('finished')
+      ])
+      const { connection, events, handle } = await connect()
+      await connection.send({ message: message('run nested Bash') })
+      await connection.drainChildWrites()
+      await done(events)
+      const { resources } = terminalService.listForView(terminalConversationId.parse(input.sessionId))
+      expect(resources).toHaveLength(1)
+      const [resource] = resources
+      expect(resource.toolTaskId).toBeTruthy()
+      let nested: unknown
+      await handle.observe((event) => {
+        if (event.type === 'snapshot')
+          nested = event.messages
+            .flatMap((message) => message.parts)
+            .find((part) => part.type === 'dynamic-tool' && part.toolName === 'bash')
+      })
+      expect(nested).toMatchObject({
+        toolCallId: resource.toolCallId,
+        callProviderMetadata: { pi: { nested: true, toolTaskId: resource.toolTaskId } }
+      })
+    }
+  )
+
   async function connect() {
     const connection = await driver.connect(input)
     connections.push(connection)

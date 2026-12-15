@@ -89,6 +89,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     <>
       <AgentToolCallCard
         toolCallId={identity.toolCallId}
+        toolTaskId={wireName === 'bash' || wireName === 'powershell' ? identity.toolTaskId : undefined}
         toolName={identity.displayName}
         input={effectiveInput}
         output={rawOutput as ToolOutput | undefined}
