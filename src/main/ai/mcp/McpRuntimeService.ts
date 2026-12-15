@@ -255,6 +255,7 @@ export class McpRuntimeService extends BaseService {
   private readonly _onToolListChanged = new Emitter<McpToolListChangedEvent>()
   readonly onToolListChanged: Event<McpToolListChangedEvent> = this._onToolListChanged.event
   private readonly connectionGenerations = new Map<string, symbol>()
+  private readonly serverCloseGenerations = new Map<string, symbol>()
   private readonly _onCatalogChanged = new Emitter<{ serverId: string; kind: 'prompts' | 'resources' }>()
   readonly onCatalogChanged = this._onCatalogChanged.event
   private readonly _onResourceUpdated = new Emitter<{ serverId: string; uri: string }>()
@@ -1425,6 +1426,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   private async closeConnectionsForServer(serverId: string): Promise<void> {
+    this.serverCloseGenerations.set(serverId, Symbol(serverId))
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.pendingProbes.delete(key)
@@ -1458,13 +1460,19 @@ export class McpRuntimeService extends BaseService {
     this.setServerStatus(server.id, 'disabled')
   }
 
-  public async restartServer(serverId: string): Promise<void> {
+  public async restartServer(serverId: string, requestContext?: McpInteractionContext | null): Promise<void> {
     const server = this.getServerById(serverId)
-    await this.closeConnectionsForServer(server.id)
-    application.get('McpCatalogService').clearSharedToolsCache(server.id)
+    const catalog = application.get('McpCatalogService')
+    catalog.clearSharedToolsCache(server.id)
+    const closing = this.closeConnectionsForServer(server.id)
+    const closeGeneration = this.serverCloseGenerations.get(server.id)
+    await closing
+    catalog.clearSharedToolsCache(server.id)
+    // A stop, disable or config change that closed the server while the old process exited supersedes this restart.
+    if (this.serverCloseGenerations.get(server.id) !== closeGeneration) return
     try {
-      await this.getOrCreateConnection(server)
-      await application.get('McpCatalogService').refreshTools(server.id)
+      await this.getOrCreateConnection(server, requestContext)
+      await catalog.refreshTools(server.id)
     } catch (error) {
       this.logFailure(server, 'mcp.restart', error)
       this.setServerStatus(server.id, 'error', error)

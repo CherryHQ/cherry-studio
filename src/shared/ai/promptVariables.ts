@@ -59,7 +59,13 @@ export async function replacePromptVariables(
   }
 
   if (prompt.includes('{{datetime}}')) {
-    values.set('{{datetime}}', dayjs(now).format('YYYY-MM-DDTHH:mm:ssZ'))
+    // Day.js rounds historical system offsets to 15-minute increments.
+    const offset = -now.getTimezoneOffset()
+    const minutes = Math.abs(offset)
+    const hoursPart = String(Math.floor(minutes / 60)).padStart(2, '0')
+    const minutesPart = String(minutes % 60).padStart(2, '0')
+    const zone = `${offset < 0 ? '-' : '+'}${hoursPart}:${minutesPart}`
+    values.set('{{datetime}}', `${dayjs(now).format('YYYY-MM-DDTHH:mm:ss')}${zone}`)
   }
 
   for (const [variable, source, fallback] of SOURCED_VARIABLES) {
