@@ -734,7 +734,9 @@ describe('desktop Pi Durable connection', () => {
     messages.selectBranch(input.sessionId, answer.id)
     input.branchHead = answer.id
     input.headless = false
-    await expect(driver.connect(input)).rejects.toThrow('no such table: providers')
+    const onStartupReleased = vi.fn()
+    await expect(driver.connect({ ...input, onStartupReleased })).rejects.toThrow('no such table: providers')
+    expect(onStartupReleased).toHaveBeenCalledOnce()
     expect(contexts.context(healthyContextId).status).toBe('active')
   })
 
