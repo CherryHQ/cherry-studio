@@ -1,10 +1,18 @@
-import { Check, Copy, Edit3, Plus, Trash2, X } from 'lucide-react'
+import { Check, Copy, Edit3, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
 
-import { ScrollArea } from '@cherrystudio/ui'
-import { Button, Input, Switch, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  ScrollArea,
+  Switch,
+  Tooltip
+} from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useProviderApiKeys, useProviderMutations } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
@@ -13,7 +21,7 @@ import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
-import { apiKeyListClasses } from '../primitives/ProviderSettingsPrimitives'
+import { apiKeyListClasses, fieldClasses } from '../primitives/ProviderSettingsPrimitives'
 
 interface ProviderApiKeyListDrawerProps {
   providerId: string
@@ -234,6 +242,8 @@ interface ApiKeyDraftRowProps {
 
 function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDraftRowProps) {
   const { t } = useTranslation()
+  const [showKey, setShowKey] = useState(false)
+  const visibilityLabel = showKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
 
   return (
     <div className={apiKeyListClasses.keyDraftRow}>
@@ -245,25 +255,42 @@ function ApiKeyDraftRow({ draft, saving, onChange, onSave, onCancel }: ApiKeyDra
           disabled={saving}
           onChange={(event) => onChange({ ...draft, label: event.target.value })}
         />
-        <Input
-          value={draft.key}
-          placeholder={t('settings.provider.api.key.new_key.placeholder')}
-          className={apiKeyListClasses.keyDraftInput}
-          disabled={saving}
-          spellCheck={false}
-          autoFocus
-          onChange={(event) => onChange({ ...draft, key: event.target.value })}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault()
-              void onSave()
-            }
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              onCancel()
-            }
-          }}
-        />
+        <InputGroup className={apiKeyListClasses.keyDraftKeyGroup}>
+          <InputGroupInput
+            type={showKey ? 'text' : 'password'}
+            aria-label={t('settings.provider.api_key.label')}
+            autoComplete="off"
+            value={draft.key}
+            placeholder={t('settings.provider.api.key.new_key.placeholder')}
+            className={fieldClasses.input}
+            disabled={saving}
+            spellCheck={false}
+            autoFocus
+            onChange={(event) => onChange({ ...draft, key: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void onSave()
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                onCancel()
+              }
+            }}
+          />
+          <InputGroupAddon align="inline-end" className="-mr-0.5 pr-0">
+            <Tooltip content={visibilityLabel}>
+              <button
+                type="button"
+                className={fieldClasses.apiKeyVisibilityToggle}
+                aria-label={visibilityLabel}
+                disabled={saving}
+                onClick={() => setShowKey((visible) => !visible)}>
+                {showKey ? <EyeOff size={12} /> : <Eye size={12} />}
+              </button>
+            </Tooltip>
+          </InputGroupAddon>
+        </InputGroup>
       </div>
       <div className={apiKeyListClasses.keyRowActions}>
         <Tooltip content={t('common.save')}>

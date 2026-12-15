@@ -168,6 +168,7 @@ vi.mock('@application', async () => {
       // so the many per-test `applicationGet` overrides don't each have to register it.
       get: (name: string) => {
         if (name === 'ClaudeCodeBinaryService') return { requireExecutable: () => '/sdk/claude' }
+        if (name === 'AgentWorkspaceStorageService') return { isRelocationBlocked: () => false }
         if (name === 'ClaudeCodeSessionStateService') return sessionStateService
         if (name === 'AgentSessionRuntimeService') {
           try {

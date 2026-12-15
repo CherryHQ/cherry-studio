@@ -15,6 +15,7 @@ import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@m
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import { canonicalizePathForContainment } from '@main/utils/file'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -76,25 +77,52 @@ export async function readPiApprovalFacts(
   const isNativeFileTool = category === 'read' || category === 'edit'
   const mcpApprovalRequired = externalMcpApproval === 'prompt'
   const allowUnattended = headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool)
-  const disabled = ctx.isDisabled(name) || browser === 'deny' || skillAccess?.enabled === false
+  const terminal =
+    name === 'terminal_send' && typeof input.terminal_id === 'string'
+      ? application
+          .get('TerminalService')
+          .list(terminalConversationId.parse(ctx.sessionId))
+          .find((item) => item.id === input.terminal_id && item.kind === 'pty')
+      : undefined
+  const terminalCommand =
+    name === 'terminal_send' && input.kind === 'command' && typeof input.data === 'string' ? input.data : ''
+  const blockInput =
+    input.kind === 'input' &&
+    terminal?.shellFacts?.kind === 'program' &&
+    terminal.shellFacts.commandId === input.command_id &&
+    terminal.shellFacts.programRevision === input.program_revision
+  const disabled =
+    ctx.isDisabled(name) ||
+    browser === 'deny' ||
+    skillAccess?.enabled === false ||
+    (name === 'terminal_send' &&
+      ((!terminalCommand && !blockInput) ||
+        !terminal ||
+        terminal.control.kind === 'user' ||
+        terminal.controlRevision !== input.control_revision))
+  const cwd = terminal?.shellFacts?.kind === 'prompt' ? terminal.shellFacts.cwd : ctx.workspacePath
+  const shellTool = terminalCommand ? (terminal?.shell === 'powershell' ? 'powershell' : 'bash') : name
+  const shellInput = terminalCommand ? { ...input, command: terminalCommand } : input
   const sqlite = disabled
     ? undefined
     : await evaluateUserDataSqliteGuard({
         runtime: 'pi-durable',
-        toolName: name,
-        args: input,
-        cwd: ctx.workspacePath,
+        toolName: shellTool,
+        args: shellInput,
+        cwd,
         workspacePath: ctx.workspacePath
       })
-  const command = (name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : ''
-  const dialect = name === 'powershell' ? 'powershell' : 'bash'
+  const command =
+    terminalCommand ||
+    ((name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : '')
+  const dialect = shellTool === 'powershell' ? 'powershell' : 'bash'
   const globalInstall = command ? ((await detectGlobalInstall(command, dialect)) ?? undefined) : undefined
   const miseMutation = command ? ((await detectMiseMutation(command, dialect)) ?? undefined) : undefined
   const commandPolicy =
     command && !disabled
       ? await checkCommand({
           dialect,
-          cwd: ctx.workspacePath,
+          cwd,
           builtinRole: ctx.builtinRole,
           permissionMode: mode,
           command
@@ -103,13 +131,13 @@ export async function readPiApprovalFacts(
   const guard =
     ctx.builtinRole || ctx.sandboxed
       ? await evaluateToolGuards([SANDBOX_ESCAPE_GUARD_RULE, ...BUILTIN_AGENT_TOOL_GUARD_RULES], {
-          toolName: name === 'bash' ? 'Bash' : name === 'powershell' ? 'PowerShell' : name,
-          input,
+          toolName: shellTool === 'bash' ? 'Bash' : shellTool === 'powershell' ? 'PowerShell' : name,
+          input: shellInput,
           permissionMode: mode,
           builtinRole: ctx.builtinRole,
           mountedServers: new Set(),
           pluginDirectories: new Map(),
-          cwd: ctx.workspacePath,
+          cwd,
           agentDataPath: ctx.agentDataPath,
           interaction,
           isDisabled: ctx.isDisabled,

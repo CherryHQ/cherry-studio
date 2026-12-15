@@ -24,12 +24,12 @@ export class TerminalCapture {
     this.length = Math.min(this.capacity, this.length + data.byteLength)
   }
 
-  read(cursor: number, limit: number): TerminalCaptureRead {
-    if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > this.end)
+  read(cursor: number, limit: number, commandEnd?: number): TerminalCaptureRead {
+    if (!Number.isSafeInteger(cursor) || cursor < 0 || (commandEnd === undefined && cursor > this.end))
       throw new Error('Invalid terminal output cursor')
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid terminal output limit')
-    const start = Math.max(cursor, this.end - this.length)
-    const size = Math.min(this.end - start, Math.min(60 * 1024, limit))
+    const start = Math.min(commandEnd ?? this.end, Math.max(cursor, this.end - this.length))
+    const size = Math.max(0, Math.min(this.end - start, (commandEnd ?? this.end) - start, 60 * 1024, limit))
     const data = new Uint8Array(size)
     const offset = start % this.capacity
     const first = Math.min(size, this.capacity - offset)

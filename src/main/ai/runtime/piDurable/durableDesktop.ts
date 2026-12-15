@@ -17,6 +17,7 @@ import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
+import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
@@ -51,7 +52,13 @@ export async function prepareDurableDesktop(
   const cwd = getSessionWorkingDirectory(session)
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
-  let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
+  const disabledNames = (owner: typeof agent) => {
+    const configured = owner.disabledTools ?? []
+    return resolveAgentCapabilities(owner).hostTools?.doctor
+      ? [...configured, 'bash', 'powershell', ...Object.keys(terminalToolSchemas)]
+      : configured
+  }
+  let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
@@ -116,9 +123,10 @@ export async function prepareDurableDesktop(
     )
   )
   const shellEnv = mergePiShellExecutionEnv(env)
+  const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
   let sandbox: DurableSandbox | undefined
   try {
-    disabled = resolvePiDisabledTools(agent.disabledTools ?? [], mcp.metadata)
+    disabled = resolvePiDisabledTools(disabledNames(agent), mcp.metadata)
     sandbox = await prepareDurableSandbox({
       overlay: resolveAgentCapabilities(agent).sandbox,
       sessionId: input.sessionId,
@@ -151,14 +159,27 @@ export async function prepareDurableDesktop(
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
-    const bash = tools.createBashTool({ commandPrefix })
+    const bash = sandbox
+      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
+      : terminalTools.bindDurable(
+          withDurableShellTimeout(
+            tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+          )
+        )
     registry.install(
       native.defineExtension({
         ...coding,
         tools: [
           ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-          sandbox ? sandbox.wrapBash(withDurableShellTimeout(bash)) : withDurableShellTimeout(bash),
-          ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
+          bash,
+          ...(process.platform === 'win32'
+            ? [
+                sandbox
+                  ? withDurableShellTimeout(tools.createPowerShellTool())
+                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+              ]
+            : []),
+          ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
         ]
       })
     )
@@ -242,7 +263,7 @@ export async function prepareDurableDesktop(
           next.modelId,
           next.knowledgeBaseIds
         )
-        const names = resolvePiDisabledTools(current.agent.disabledTools ?? [], mcp.metadata)
+        const names = resolvePiDisabledTools(disabledNames(current.agent), mcp.metadata)
         const mode = next.permissionModeOverride ?? current.agent.configuration?.permission_mode ?? 'default'
         // The approval gate reads the mode per tool call, so a change applies mid-turn from the next call.
         const permissionChanged = mode !== permissionMode
@@ -255,7 +276,7 @@ export async function prepareDurableDesktop(
           await mcp.close()
           await environment.cleanup(BACKGROUND_CONTEXT)
         } finally {
-          await sandbox?.close()
+          await Promise.all([terminalTools.close(), sandbox?.close()])
         }
       }
     }
@@ -263,7 +284,7 @@ export async function prepareDurableDesktop(
     try {
       await mcp.close()
     } finally {
-      await sandbox?.close()
+      await Promise.all([terminalTools.close(), sandbox?.close()])
     }
     throw error
   }

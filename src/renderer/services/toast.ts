@@ -11,7 +11,7 @@ import {
 } from '@renderer/utils/errorToast'
 import type { Provider } from '@shared/data/types/provider'
 
-import { openSettingsTab } from './mainWindowNavigation'
+import { openRoute, openSettingsTab } from './mainWindowNavigation'
 import { openExternalWebsite } from './website'
 
 /**
@@ -68,7 +68,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     configure,
     billing: billing ? () => openExternalWebsite(billing) : configure,
     mcp: context.mcpServer
-      ? () => openSettingsTab(`/settings/mcp/settings/${encodeURIComponent(context.mcpServer!.id)}`)
+      ? () => openRoute(`/app/marketplace/mcp/${encodeURIComponent(context.mcpServer!.id)}`)
       : undefined,
     ...context.actions
   }

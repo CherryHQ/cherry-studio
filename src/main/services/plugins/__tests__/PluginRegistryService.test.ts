@@ -139,6 +139,7 @@ describe('PluginRegistryService', () => {
     })
 
     const summary = await service.registerPlugin(plugin, { builtin: true })
+    expect(capturedCtx.paths.home).toBe(application.getPath('cherry.home'))
     expect(summary).toMatchObject({
       id: 'fixture.alpha',
       builtin: true,
@@ -878,6 +879,76 @@ describe('PluginRegistryService', () => {
       )
       expect(duplicate.runtimeState).toBe('faulted')
       expect(duplicate.lastError).toMatch(/already registered/)
+    })
+  })
+
+  it('aborts in-flight tracked operations on disable, keeps plugin handles usable during compensation, rejects new dispatches while draining, and fences handles once drained', async () => {
+    const pluginId = 'fixture.tracked.op'
+    let capturedCtx!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: pluginId,
+        setup(ctx) {
+          capturedCtx = ctx
+        }
+      })
+    )
+
+    let enteredOp!: () => void
+    const opStarted = new Promise<void>((resolve) => {
+      enteredOp = resolve
+    })
+    let releaseCompensation!: () => void
+    const compensationGate = new Promise<void>((resolve) => {
+      releaseCompensation = resolve
+    })
+
+    let abortedOnDisable = false
+    let cleanupShellEnvWorked = false
+
+    const inFlight = service.runPluginOperation(pluginId, async (ctx) => {
+      enteredOp()
+      await new Promise<void>((resolve) => {
+        ctx.signal.addEventListener(
+          'abort',
+          () => {
+            abortedOnDisable = true
+            resolve()
+          },
+          { once: true }
+        )
+      })
+      await compensationGate
+      // Compensation still uses ctx.system before generation fencing closes the session.
+      const env = await capturedCtx.system.shellEnv()
+      cleanupShellEnvWorked = typeof env === 'object'
+      return 'compensated'
+    })
+
+    await opStarted
+    const disablePromise = service.disablePlugin(pluginId)
+    await vi.waitFor(() => expect(abortedOnDisable).toBe(true))
+
+    // New operations while draining must fail immediately without dispatching.
+    await expect(service.runPluginOperation(pluginId, async () => 'late')).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
+
+    let disableFinishedEarly = false
+    void disablePromise.then(() => {
+      disableFinishedEarly = true
+    })
+    await Promise.resolve()
+    expect(disableFinishedEarly).toBe(false)
+
+    releaseCompensation()
+    expect(await inFlight).toBe('compensated')
+    await disablePromise
+    expect(cleanupShellEnvWorked).toBe(true)
+
+    // Once drained, stale system/storage handles are fenced.
+    await expect(capturedCtx.system.shellEnv()).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
     })
   })
 })

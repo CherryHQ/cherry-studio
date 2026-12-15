@@ -419,6 +419,8 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
   if (!name || name !== command.executable) return false
   if (PURE_READ_ONLY_COMMANDS.has(name)) return true
   if (dialect === 'powershell' && POWERSHELL_READ_ONLY_COMMANDS.has(name)) return true
+  // Conditional read-only commands inspect arguments statically, so fail closed on dynamic expansions.
+  if (command.args.some((arg) => arg.value === undefined)) return false
 
   const args = rawArgs(command)
   if (name === 'git') return isReadOnlyGitCommand(command)
