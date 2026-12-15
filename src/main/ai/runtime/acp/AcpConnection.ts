@@ -48,6 +48,7 @@ import {
   selectedPermissionMode,
   type AgentPermissionMode
 } from '@cherrystudio/agent-runtime/cli'
+import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 import {
   formatShellCommandArgv,
   isAllowApprovalDecision,
@@ -379,6 +380,7 @@ export class AcpConnection extends LocalConnection {
   private gatewayContextWindow?: number
   private resumeTokenPublished = false
   private launchConfigSignature: string | undefined
+  private readonly skillProcesses = new Set<StdioProcess>()
   private pendingCommandCatalog?: Promise<RuntimeCommand[]>
 
   override async getSupportedCommands() {
@@ -563,10 +565,17 @@ export class AcpConnection extends LocalConnection {
       declaration?.source === 'cli' && !this.headless && !this.config.executableOverride
         ? acpPreset(this.config.presetId)?.readSkills
         : undefined
+    const spawnSkillProcess: SpawnStdio = (spec) => {
+      this.abort.signal.throwIfAborted()
+      const child = spawnLocalAgentStdio(spec)
+      this.skillProcesses.add(child)
+      void child.closed.then(() => this.skillProcesses.delete(child))
+      return child
+    }
     const loadSkills =
       readSkills &&
       (() =>
-        readSkills({ ...launch, cwd }, spawnLocalAgentStdio, this.abort.signal).catch((error: unknown) => {
+        readSkills({ ...launch, cwd }, spawnSkillProcess, this.abort.signal).catch((error: unknown) => {
           if (!this.abort.signal.aborted) {
             logger.debug('Native Skill catalog unavailable', {
               presetId: this.config.presetId,
@@ -2850,6 +2859,7 @@ export class AcpConnection extends LocalConnection {
   protected async stop() {
     try {
       await Promise.all([
+        ...[...this.skillProcesses].map((child) => child.closeAndJoin().then(() => child.closed)),
         ...[...this.terminals.values()].map((terminal) => stopLocalAgentProcess(terminal.child)),
         this.shutdownRuntime?.() ?? this.process.close()
       ])
