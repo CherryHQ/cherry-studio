@@ -184,6 +184,31 @@ describe('DeviceConnectionsPanel', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
   })
 
+  it('saves only its own self-hosted draft while another panel instance stays mounted', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
+    // The app tab and the Settings tab can both keep a panel mounted in one document.
+    const hiddenTab = within(render(<DeviceConnectionsPanel />).container)
+    const activeTab = within(render(<DeviceConnectionsPanel />).container)
+    for (const [tab, origin] of [
+      [hiddenTab, 'https://hidden.example.com'],
+      [activeTab, 'https://active.example.com']
+    ] as const) {
+      await user.click(tab.getByRole('radio', { name: enUS['deviceConnections.setup.self_hosted'] }))
+      await user.type(tab.getByPlaceholderText('https://relay.example.com'), origin)
+    }
+
+    await user.click(activeTab.getByRole('button', { name: enUS['common.save'] }))
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(
+        'https://active.example.com'
+      )
+    )
+  })
+
   it('keeps the active Relay when the menu is dismissed and stops it when choosing an unconfigured service', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')

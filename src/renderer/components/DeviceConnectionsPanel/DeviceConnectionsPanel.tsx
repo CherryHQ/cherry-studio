@@ -79,6 +79,7 @@ export const DeviceConnectionsPanel: FC = () => {
   const { theme } = useTheme()
   const { t } = useTranslation()
   const lanDescriptionId = useId()
+  const addressOptionsId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading, startApiGateway } = useApiGateway()
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
@@ -372,7 +373,7 @@ export const DeviceConnectionsPanel: FC = () => {
   const addressControls = (
     <>
       <AddressRow className={isOnboardingComplete ? undefined : 'gap-1.5'}>
-        <FieldLabel htmlFor="pairing-address-options">{t('deviceConnections.pairing.address')}</FieldLabel>
+        <FieldLabel htmlFor={addressOptionsId}>{t('deviceConnections.pairing.address')}</FieldLabel>
         <div className={cn('flex items-center gap-2', addressControlClassName)}>
           <Select
             value={isEditingEndpoint ? 'manual' : advertisedEndpoint ? 'configured' : selectedAddress}
@@ -395,7 +396,7 @@ export const DeviceConnectionsPanel: FC = () => {
             disabled={isRefreshingAddresses}>
             <SelectTrigger
               ref={addressSelector}
-              id="pairing-address-options"
+              id={addressOptionsId}
               size={isOnboardingComplete ? 'sm' : 'default'}
               className="min-w-0 flex-1"
               title={

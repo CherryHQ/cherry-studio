@@ -1,5 +1,5 @@
 import { ArrowRight, ArrowUpRight } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { relayOriginSchema } from '@cherrystudio/remote-protocol'
@@ -54,6 +54,11 @@ export function RemoteRelaySettings({
   onDraftChange: (next: string | undefined) => void
 }) {
   const { t } = useTranslation()
+  // The app page and Settings can both keep this panel mounted, so DOM ids must stay per instance.
+  const methodId = useId()
+  const formId = useId()
+  const originId = useId()
+  const errorId = useId()
   const {
     values: { enabled, origin },
     save,
@@ -114,7 +119,7 @@ export function RemoteRelaySettings({
       onValueChange={(next) => {
         if (next === 'official' || next === 'custom') void selectMode(next)
       }}>
-      <SelectTrigger id="device-connection-method" className="w-full">
+      <SelectTrigger id={methodId} className="w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
@@ -151,7 +156,7 @@ export function RemoteRelaySettings({
           size="lg"
           variant={!address.trim() && origin ? 'outline' : 'default'}
           type="submit"
-          form="pairing-relay-form"
+          form={formId}
           disabled={isSaving || (!address.trim() && !origin)}>
           {t(
             isSavedAddress
@@ -182,7 +187,7 @@ export function RemoteRelaySettings({
   return (
     <div className="flex flex-col gap-4">
       <Field className="gap-1.5">
-        <FieldLabel htmlFor="device-connection-method">{t('deviceConnections.relay.method')}</FieldLabel>
+        <FieldLabel htmlFor={methodId}>{t('deviceConnections.relay.method')}</FieldLabel>
         {methodSelect}
       </Field>
       {!isOfficial && (
@@ -205,7 +210,7 @@ export function RemoteRelaySettings({
       )}
       {path === 'relay' && (
         <form
-          id="pairing-relay-form"
+          id={formId}
           onSubmit={(event) => {
             event.preventDefault()
             if (isReady && isSavedAddress) onScan()
@@ -214,7 +219,7 @@ export function RemoteRelaySettings({
           }}>
           <Field data-invalid={isInvalid} className="gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <FieldLabel htmlFor="remote-relay-origin">{t('deviceConnections.relay.address')}</FieldLabel>
+              <FieldLabel htmlFor={originId}>{t('deviceConnections.relay.address')}</FieldLabel>
               <SettingTitleExternalLink
                 href="https://github.com/CherryHQ/cherry-studio-relay-server#readme"
                 className="gap-1 text-xs focus-visible:underline focus-visible:outline-hidden">
@@ -223,18 +228,18 @@ export function RemoteRelaySettings({
               </SettingTitleExternalLink>
             </div>
             <Input
-              id="remote-relay-origin"
+              id={originId}
               value={address}
               disabled={isSaving}
               aria-invalid={isInvalid}
-              aria-describedby={isInvalid ? 'remote-relay-error' : undefined}
+              aria-describedby={isInvalid ? errorId : undefined}
               placeholder="https://relay.example.com"
               onChange={(event) => {
                 onDraftChange(event.target.value)
                 setIsInvalid(false)
               }}
             />
-            {isInvalid && <FieldError id="remote-relay-error">{t('deviceConnections.relay.invalid')}</FieldError>}
+            {isInvalid && <FieldError id={errorId}>{t('deviceConnections.relay.invalid')}</FieldError>}
           </Field>
         </form>
       )}

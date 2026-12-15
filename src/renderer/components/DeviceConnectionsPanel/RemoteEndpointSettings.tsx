@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { advertisedEndpointSchema, directEndpointUrl, parseDirectEndpoint } from '@cherrystudio/remote-protocol'
@@ -18,6 +18,8 @@ export function RemoteEndpointSettings({
   onSave: (endpoint: AdvertisedRemoteEndpoint | null) => Promise<void>
 }) {
   const { t } = useTranslation()
+  const errorId = useId()
+  const descriptionId = useId()
   const [value, setValue] = useState(endpoint ? (endpoint.inputUrl ?? directEndpointUrl(endpoint)) : '')
   const [isInvalid, setIsInvalid] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -59,7 +61,7 @@ export function RemoteEndpointSettings({
             value={value}
             disabled={isSaving}
             aria-invalid={isInvalid}
-            aria-describedby={isInvalid ? 'remote-endpoint-error' : 'remote-endpoint-description'}
+            aria-describedby={isInvalid ? errorId : descriptionId}
             placeholder={t('deviceConnections.endpoint.placeholder')}
             onChange={(event) => {
               setValue(event.target.value)
@@ -73,9 +75,9 @@ export function RemoteEndpointSettings({
           </InputGroupAddon>
         </InputGroup>
         {isInvalid ? (
-          <FieldError id="remote-endpoint-error">{t('deviceConnections.endpoint.invalid')}</FieldError>
+          <FieldError id={errorId}>{t('deviceConnections.endpoint.invalid')}</FieldError>
         ) : (
-          <p id="remote-endpoint-description" className="text-xs text-muted-foreground">
+          <p id={descriptionId} className="text-xs text-muted-foreground">
             {t('deviceConnections.endpoint.description')}
           </p>
         )}
