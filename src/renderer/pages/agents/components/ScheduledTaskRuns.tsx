@@ -104,6 +104,8 @@ function TaskRunRow({
   agentLabel,
   showTask,
   focused,
+  joinsPrevious,
+  joinsNext,
   onViewConversation,
   onViewProcess
 }: {
@@ -112,6 +114,9 @@ function TaskRunRow({
   agentLabel?: ReactNode
   showTask: boolean
   focused: boolean
+  /** Draws the timeline line to the run above or below in the same day. */
+  joinsPrevious: boolean
+  joinsNext: boolean
   onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
@@ -139,14 +144,17 @@ function TaskRunRow({
       : null
   const content = (
     <>
-      <Icon
-        aria-hidden
-        className={cn(
-          'lucide-custom mt-0.5 size-4 shrink-0',
-          TONE_CLASS[status.tone],
-          status.spin && 'motion-safe:animate-spin'
-        )}
-      />
+      <span aria-hidden className="flex w-4 shrink-0 flex-col items-center self-stretch">
+        <span className={cn('-mt-2 mb-1 h-1.5 w-px', joinsPrevious && 'bg-border')} />
+        <Icon
+          className={cn(
+            'lucide-custom size-4 shrink-0',
+            TONE_CLASS[status.tone],
+            status.spin && 'motion-safe:animate-spin'
+          )}
+        />
+        <span className={cn('mt-1 -mb-2 min-h-0 w-px flex-1', joinsNext && 'bg-border')} />
+      </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
           <span className="tabular-nums">{clock(run.startedAt)}</span>
@@ -169,7 +177,7 @@ function TaskRunRow({
   )
 
   return (
-    <div ref={ref} className={cn('rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
+    <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
       {open ? (
         <RovingFocusGroup.Item asChild focusable>
           <Button
@@ -245,7 +253,7 @@ export function TaskRunList({
         {days.map((day) => (
           <section key={day.label} aria-label={day.label}>
             <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
-            {day.runs.map((run) => (
+            {day.runs.map((run, index) => (
               <TaskRunRow
                 key={run.id}
                 run={run}
@@ -253,6 +261,8 @@ export function TaskRunList({
                 agentLabel={agentLabels.get(run.agentId)}
                 showTask={showTask}
                 focused={run.id === focusRunId}
+                joinsPrevious={index > 0}
+                joinsNext={index < day.runs.length - 1}
                 onViewConversation={onViewConversation}
                 onViewProcess={onViewProcess}
               />
