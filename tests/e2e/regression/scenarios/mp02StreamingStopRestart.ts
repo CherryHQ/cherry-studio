@@ -285,6 +285,7 @@ export async function mp02StreamingStopRestart(app: RegressionApp, page: Page, t
       upstreamClosed = true
     })
     const pauseAt = Date.now()
+    const requestsBeforePause = server.requestCount
     await pauseButton.click()
     await expect
       .poll(() => upstreamClosed, { timeout: 10_000, message: 'Pause must cancel the upstream HTTP request' })
@@ -303,16 +304,9 @@ export async function mp02StreamingStopRestart(app: RegressionApp, page: Page, t
       .toBe(deliveredText)
     await screenshot('MP-02 stopped reply keeps the delivered text')
 
-    // 4) Nothing is appended for 10 s after Stop, and the app issues no replacement request.
-    const idleProbe = server.nextRequest(QUIET_WINDOW_MS + 2_000).then(
-      () => true,
-      (error: Error) => {
-        if (!error.message.includes('Timed out')) throw error
-        return false
-      }
-    )
-    const [, quiet] = await Promise.all([page.waitForTimeout(QUIET_WINDOW_MS), idleProbe])
-    expect(quiet, 'A stopped reply must not be resumed or retried').toBe(false)
+    // 4) Nothing is appended during the quiet window, and no replacement request arrives after Pause.
+    await page.waitForTimeout(QUIET_WINDOW_MS + 2_000)
+    expect(server.requestCount, 'A stopped reply must not be resumed or retried').toBe(requestsBeforePause)
     expect(await readReplyText(page, replyId)).toBe(deliveredText)
     expect(textOf(await readStoredMessage(replyId))).toBe(deliveredText)
     expect((await readStoredMessage(replyId)).status).toBe('paused')

@@ -340,13 +340,13 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
   const stamp = Date.now()
   const providerA = {
     id: `regression-mp154-a-${stamp}`,
-    name: 'MP154 Provider A',
-    apiKey: { id: 'mp154-key-a', key: 'mp154-secret-a', label: 'MP154 key A', isEnabled: true }
+    name: `MP154 Provider A ${stamp}`,
+    apiKey: { id: 'mp154-key-a', key: 'mp154-secret-a', label: `MP154 key A ${stamp}`, isEnabled: true }
   }
   const providerB = {
     id: `regression-mp154-b-${stamp}`,
-    name: 'MP154 Provider B',
-    apiKey: { id: 'mp154-key-b', key: 'mp154-secret-b', label: 'MP154 key B', isEnabled: true }
+    name: `MP154 Provider B ${stamp}`,
+    apiKey: { id: 'mp154-key-b', key: 'mp154-secret-b', label: `MP154 key B ${stamp}`, isEnabled: true }
   }
   const pricing = (input: number, output: number) => ({
     input: { perMillionTokens: input, currency: 'USD' as const },
@@ -384,7 +384,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
           1e6) *
         model.sends
       : null
-  const assistantName = app.resourceName('Usage assistant')
+  const assistantName = app.resourceName(`Usage assistant ${stamp}`)
   const topicName = app.resourceName('Usage topic')
   const server = startUsageMockServer(Object.fromEntries(plan.map((model) => [model.id, model.usage])))
   testInfo.annotations.push({
@@ -485,17 +485,18 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     expect(topic.status).toBe(201)
     expect(TopicSchema.parse(topic.data).assistantId).toBe(assistantId)
 
-    const range = windowRange('30d')
+    // Keep the baseline's start so that midnight cannot drop older records from the comparison.
+    const { from } = windowRange('30d')
+    const readRange = () => ({ from, to: windowRange('30d').to })
     const readWindowList = () =>
-      readUsage<AiUsageRecordListResponse>(page, '/ai-usage-records', { limit: 1, from: range.from, to: range.to })
+      readUsage<AiUsageRecordListResponse>(page, '/ai-usage-records', { limit: 1, ...readRange() })
     const readStats = (groupBy: AiUsageRecordGroupBy, metric: MetricKey, limit: number) =>
       readUsage<AiUsageRecordStatsResponse>(page, '/ai-usage-records/stats', {
         groupBy,
         metric,
         currency: 'USD',
         limit,
-        from: range.from,
-        to: range.to
+        ...readRange()
       })
     // Ungrouped mirrors the overview query; grouped queries mirror the explore query (currency scoped).
     const readTimeline = (groupBy?: AiUsageRecordGroupBy, metric: MetricKey = 'tokens', limit = 1) =>
@@ -503,8 +504,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
         ...(groupBy ? { groupBy, currency: 'USD' } : {}),
         metric,
         limit,
-        from: range.from,
-        to: range.to
+        ...readRange()
       })
     const baselineListTotal = (await readWindowList()).total
     const baselineStats = await readStats('model', 'tokens', 1)
@@ -784,7 +784,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     expect(loadedTimes.length).toBe(list.total)
     expect(new Set(loadedTimes).size).toBe(loadedTimes.length)
     const inkRatios: Record<string, number> = {}
-    for (const key of ['line', 'pie', 'bar'] as const) {
+    for (const key of ['pie', 'bar', 'line'] as const) {
       await analysisSection.getByRole('button', { name: CHART_LABEL[key], exact: true }).click()
       await expect(analysisSection.getByRole('button', { name: CHART_LABEL[key], exact: true })).toHaveAttribute(
         'aria-pressed',
@@ -865,9 +865,14 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     await expect(cardValue('Requests')).toHaveText(cardSnapshot.requests)
     await expect(cardValue('Total tokens')).toHaveText(cardSnapshot.tokens)
     await expect(cardValue('Total cost')).toHaveText(cardSnapshot.cost)
-    const restartedEntries = page
+    const restartedAnalysis = page
       .locator('section')
       .filter({ has: page.getByRole('heading', { name: 'Analysis', exact: true }) })
+    await expect(restartedAnalysis.getByRole('button', { name: CHART_LABEL.line, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    const restartedEntries = restartedAnalysis
       .locator('div.rounded-lg.border')
       .filter({ has: page.getByRole('heading', { name: 'Requests', exact: true }) })
     await expect(restartedEntries.getByText(`${list.total} entries`, { exact: true })).toBeVisible()
