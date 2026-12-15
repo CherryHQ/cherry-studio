@@ -1,3 +1,5 @@
+import { Plus } from 'lucide-react'
+
 import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -15,14 +17,16 @@ import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
 import {
   getSidebarApp,
   getSidebarMenuPath,
+  isLaunchpadSidebarShortcut,
   isSidebarAppId,
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
 } from '@renderer/utils/sidebar'
-import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { getLocalAgentCliToolId, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 
+import { LAUNCHPAD_URL } from '../../layout/launchpadTab'
 import { SidebarIcon } from '../sidebarIcons'
 import type { ResolvedShortcut, SidebarShortcutProvider } from './types'
 
@@ -86,6 +90,15 @@ function isActiveResourceUrl(url: string, pathname: string, param: string, resou
   return parsed.pathname === pathname && parsed.searchParams.get(param) === resourceId
 }
 
+function isActiveLocalAgentUrl(url: string, param: 'id' | 'tool', resourceId: string): boolean {
+  const { pathname, searchParams } = new URL(url, 'app://cherry')
+  if (pathname !== '/settings/local-agents' && pathname !== '/app/local-agents') return false
+  const id = searchParams.get('id')
+  if (param === 'id') return id === resourceId
+  if (id !== null) return id === `cli:${resourceId}` || getLocalAgentCliToolId(id) === resourceId
+  return searchParams.get('tool') === resourceId
+}
+
 function collectionSubscription(
   endpoint: Parameters<typeof dataApiService.onDataChanged>[0]
 ): NonNullable<SidebarShortcutProvider['subscribe']> {
@@ -123,8 +136,7 @@ const appProvider: SidebarShortcutProvider = {
         label: i18n.t(getSidebarIconLabelKey(id)),
         renderIcon: ({ glyphSize, active }) => (
           <SidebarIcon icon={id} active={active} size={glyphSize} strokeWidth={1.6} />
-        ),
-        supportsNewTab: id !== 'code_tools'
+        )
       })
     }
     return result
@@ -170,8 +182,7 @@ const miniAppProvider: SidebarShortcutProvider = {
           ) : (
             <SidebarIcon icon="miniApp" active={active} size={glyphSize} strokeWidth={1.6} />
           ),
-        tabIcon: app.logoSrc ?? app.logo,
-        supportsNewTab: true
+        tabIcon: app.logoSrc ?? app.logo
       })
     )
   },
@@ -213,8 +224,7 @@ const agentProvider: SidebarShortcutProvider = {
         renderIcon: agent.localRuntime
           ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
           : ({ slotSize }) =>
-              renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize),
-        supportsNewTab: true
+              renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize)
       })
     )
   },
@@ -258,8 +268,7 @@ const assistantProvider: SidebarShortcutProvider = {
             defaultModelId,
             slotSize,
             glyphSize
-          ),
-        supportsNewTab: true
+          )
       })
     )
   },
@@ -293,8 +302,7 @@ const knowledgeBaseProvider: SidebarShortcutProvider = {
         label: base.name,
         renderIcon: ({ glyphSize, active }) => (
           <SidebarIcon icon="knowledgeBase" active={active} size={glyphSize} strokeWidth={1.6} />
-        ),
-        supportsNewTab: true
+        )
       })
     ),
   subscribe: collectionSubscription('/knowledge-bases'),
@@ -322,8 +330,7 @@ const topicProvider: SidebarShortcutProvider = {
         label: topic.name.trim() || i18n.t('chat.conversation.new'),
         renderIcon: ({ glyphSize, active }) => (
           <SidebarIcon icon="topic" active={active} size={glyphSize} strokeWidth={1.6} />
-        ),
-        supportsNewTab: true
+        )
       })
     ),
   subscribe: localizedCollectionSubscription('/topics'),
@@ -352,8 +359,7 @@ const agentSessionProvider: SidebarShortcutProvider = {
         label: session.name.trim() || i18n.t('agent.session.new'),
         renderIcon: ({ glyphSize, active }) => (
           <SidebarIcon icon="agentSession" active={active} size={glyphSize} strokeWidth={1.6} />
-        ),
-        supportsNewTab: true
+        )
       })
     ),
   subscribe: localizedCollectionSubscription('/agent-sessions'),
@@ -384,8 +390,7 @@ const fileEntryProvider: SidebarShortcutProvider = {
         label: entry.ext ? `${entry.name}.${entry.ext}` : entry.name,
         renderIcon: ({ glyphSize, active }) => (
           <SidebarIcon icon="fileEntry" active={active} size={glyphSize} strokeWidth={1.6} />
-        ),
-        supportsNewTab: true
+        )
       })
     ),
   subscribe: collectionSubscription('/files/entries'),
@@ -411,8 +416,7 @@ const codeCliProvider: SidebarShortcutProvider = {
       (tool) => tool.value,
       (tool) => ({
         label: i18n.t(tool.label),
-        renderIcon: renderLocalAgentShortcutIcon({ cliId: tool.value }),
-        supportsNewTab: false
+        renderIcon: renderLocalAgentShortcutIcon({ cliId: tool.value })
       })
     )
   },
@@ -421,16 +425,13 @@ const codeCliProvider: SidebarShortcutProvider = {
     if (!this.validate(target)) return
     const tool = CODE_CLI_TOOL_BY_ID.get(target.locator.resourceId)
     if (!tool) return
-    const isActiveToolUrl = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'tool', tool.value)
     gateway.openWorkspace({
       url: `/settings/local-agents?tool=${encodeURIComponent(tool.value)}`,
-      title: i18n.t(tool.label),
-      matchesCurrent: isActiveToolUrl,
-      matchesTab: isActiveToolUrl
+      newTabUrl: `/app/local-agents?tool=${encodeURIComponent(tool.value)}`,
+      title: i18n.t(tool.label)
     })
   },
-  isActive: (target, navigation) =>
-    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'tool', target.locator.resourceId)
+  isActive: (target, navigation) => isActiveLocalAgentUrl(navigation.url, 'tool', target.locator.resourceId)
 }
 
 const localAgentProvider: SidebarShortcutProvider = {
@@ -443,8 +444,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       (preset) => preset.id,
       (preset) => ({
         label: preset.name,
-        renderIcon: renderLocalAgentShortcutIcon({ presetId: preset.id }),
-        supportsNewTab: false
+        renderIcon: renderLocalAgentShortcutIcon({ presetId: preset.id })
       })
     )
     const customTargets = targets.filter((target) => !presets.has(createSidebarShortcutId(target)))
@@ -455,8 +455,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       (agent) => (agent.type === 'local' ? agent.id : ''),
       (agent) => ({
         label: agent.name,
-        renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId }),
-        supportsNewTab: false
+        renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId })
       })
     )
     return new Map([...presets, ...custom])
@@ -473,20 +472,35 @@ const localAgentProvider: SidebarShortcutProvider = {
     if (!this.validate(target)) return
     const resource = (await this.resolveMany([target])).get(createSidebarShortcutId(target))
     if (!resource) return
-    const matches = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'id', target.locator.resourceId)
     gateway.openWorkspace({
       url: `/settings/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
-      title: resource.label,
-      matchesCurrent: matches,
-      matchesTab: matches
+      newTabUrl: `/app/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
+      title: resource.label
     })
   },
-  isActive: (target, navigation) =>
-    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'id', target.locator.resourceId)
+  isActive: (target, navigation) => isActiveLocalAgentUrl(navigation.url, 'id', target.locator.resourceId)
 }
 
 export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[] = [
   appProvider,
+  {
+    id: SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD,
+    validate: (target) => isLaunchpadSidebarShortcut(target) && target.activationId === undefined,
+    async resolveMany(targets) {
+      return new Map(
+        targets.map((target) => [
+          createSidebarShortcutId(target),
+          {
+            label: i18n.t('title.launchpad'),
+            renderIcon: ({ glyphSize }) => <Plus size={glyphSize} strokeWidth={1.6} />
+          }
+        ])
+      )
+    },
+    activate: (_target, gateway) => gateway.openWorkspace({ url: LAUNCHPAD_URL, title: i18n.t('title.launchpad') }),
+    subscribe: (_targets, invalidate) => languageSubscription(invalidate),
+    isActive: (_target, navigation) => navigation.url === LAUNCHPAD_URL
+  },
   miniAppProvider,
   agentProvider,
   assistantProvider,

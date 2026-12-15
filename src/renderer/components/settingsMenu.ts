@@ -1,5 +1,4 @@
 import {
-  Activity,
   Archive,
   AudioLines,
   Bell,
@@ -30,9 +29,15 @@ import {
 import type { ReactNode } from 'react'
 import { createElement } from 'react'
 
-import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
+
+// Saved recent visits can still point to settings pages without a menu entry.
+const nonMenuSectionTitles = new Map([
+  ['/settings/search', 'common.search'],
+  ['/settings/api-gateway', 'apiGateway.title'],
+  ['/settings/usage', 'settings.usage.title']
+])
 
 /** Resolve the section label without changing the default settings tab title. */
 export function getSettingsSectionTitleKey(url: string): string | undefined {
@@ -41,7 +46,7 @@ export function getSettingsSectionTitleKey(url: string): string | undefined {
   if (pathname === undefined) return undefined
   return (
     settingsMenu.find(({ route }) => pathname === route || pathname.startsWith(`${route}/`))?.titleKey ??
-    (pathname === '/settings/search' ? 'common.search' : undefined)
+    nonMenuSectionTitles.get(pathname)
   )
 }
 export interface SettingsMenuEntry {
@@ -82,7 +87,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     titleKey: 'settings.dependencies.localModels.title',
     icon: createElement(FileBox)
   },
-  { route: '/settings/api-gateway', titleKey: 'apiGateway.title', icon: createElement(GatewayIcon) },
   {
     route: '/settings/prompts',
     titleKey: 'settings.prompts.title',
@@ -126,6 +130,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {
+    route: '/settings/dependencies',
+    titleKey: 'settings.dependencies.title',
+    icon: createElement(Terminal),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
     route: '/settings/general',
     titleKey: 'settings.general.common.title',
     icon: createElement(Settings2),
@@ -159,12 +169,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/archive',
     titleKey: 'settings.data.trash.title',
     icon: createElement(Archive),
-    groupKey: 'settings.menuGroups.personal'
-  },
-  {
-    route: '/settings/usage',
-    titleKey: 'settings.usage.title',
-    icon: createElement(Activity),
     groupKey: 'settings.menuGroups.personal'
   },
   {
@@ -204,15 +208,9 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: 'settings.menuGroups.automation'
   },
   {
-    route: '/settings/dependencies',
-    titleKey: 'settings.dependencies.title',
-    icon: createElement(Terminal),
-    groupKey: 'settings.menuGroups.system'
-  },
-  {
     route: '/settings/about',
     titleKey: 'settings.about.label',
     icon: createElement(Info),
-    groupKey: 'settings.menuGroups.system'
+    groupKey: 'settings.menuGroups.other'
   }
 ]

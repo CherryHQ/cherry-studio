@@ -18,6 +18,7 @@ const routeTitleKeys: Record<string, string> = {
   '/app/knowledge': 'title.knowledge',
   '/app/files': 'title.files',
   '/app/code': 'title.code',
+  '/app/local-agents': 'local_agents.title',
   '/app/notes': 'title.notes',
   '/app/api-gateway': 'code.api_gateway.title',
   '/app/usage': 'settings.usage.title',

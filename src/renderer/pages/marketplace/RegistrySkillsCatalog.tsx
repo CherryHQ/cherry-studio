@@ -237,7 +237,6 @@ export function RegistrySkillsCatalog({
       <MarketplaceSkillDialog
         skill={selectedSkill}
         fetchDetail={false}
-        curated={false}
         open={Boolean(selected) && active}
         onOpenChange={(open) => {
           if (!open) setSelected(null)

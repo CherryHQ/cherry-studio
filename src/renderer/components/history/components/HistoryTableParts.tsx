@@ -12,7 +12,7 @@ import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { cn } from '@renderer/utils/style'
 
-const historyTableClassName = 'rounded-none border-0 bg-card shadow-none'
+const historyTableClassName = 'rounded-none border-0 shadow-none'
 const historyTableContentClassName = 'w-full min-w-[784px] px-3 pt-3 pb-2'
 export const historyTableGridClassName =
   'grid min-w-[760px] grid-cols-[44px_minmax(180px,1fr)_minmax(280px,2.5fr)_100px_84px]'

@@ -355,7 +355,7 @@ export function AgentResourceTabs({
 
   return (
     <div
-      className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-1 border-b border-border-subtle bg-card px-2 [-webkit-app-region:no-drag]"
+      className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-1 border-b-[0.5px] border-border bg-card px-2 [-webkit-app-region:no-drag]"
       data-testid="agent-resource-header">
       <RightPaneTabs
         tabs={tabs}

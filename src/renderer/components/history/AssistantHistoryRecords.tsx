@@ -512,7 +512,6 @@ const AssistantHistoryRecords = ({
       return createTopicActionContext({
         exportMenuOptions,
         isArchiveBlocked: isHistoryTopicPermanentDeleteBusy(topic.id),
-        isActiveInCurrentTab: false,
         isRenaming: false,
         onAutoRename: handleAutoRename,
         onClearMessages: handleClearMessages,

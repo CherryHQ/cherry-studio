@@ -42,7 +42,7 @@ export default function ReleaseNotesPage() {
   }, [bundledReleases])
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-col">
       <PageHeader
         bordered
         className="my-0 h-10.5"
