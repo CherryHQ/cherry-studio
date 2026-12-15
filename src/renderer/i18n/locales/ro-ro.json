@@ -1851,7 +1851,7 @@
   "error.diagnosis.chat_completions_disabled": "Acest furnizor a dezactivat Chat Completions. Comutați acest model la OpenAI Responses API în setările furnizorului, apoi încercați din nou.",
   "error.diagnosis.codex_model_unsupported": "Codex nu poate folosi acest model cu contul sau versiunea CLI actuală. Schimbați modelul sau actualizați CLI în Servicii pentru agenți și încercați din nou.",
   "error.diagnosis.content": "Conținutul a fost blocat de sistemul de siguranță; modifică-l și încearcă din nou",
-  "error.diagnosis.context_length": "Conversația este prea lungă, te rugăm să ștergi istoricul sau să începi o conversație nouă",
+  "error.diagnosis.context_length": "Furnizorul a respins solicitarea deoarece depășește limita de intrare sau de context. Scurtați textul sau începeți o conversație nouă.",
   "error.diagnosis.default_model_unavailable": "Diagnosticul AI nu a putut fi rulat cu modelul implicit. Verificați modelul în Setări și încercați din nou.",
   "error.diagnosis.deprecated": "Acest model a fost retras, te rugăm să treci la alt model",
   "error.diagnosis.document_input_rejected": "Acest furnizor acceptă doar imagini în file_data. Elimină documentul și lipește textul acestuia sau alege un furnizor care acceptă documente atașate.",

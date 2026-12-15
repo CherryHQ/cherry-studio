@@ -1849,7 +1849,7 @@
   "error.diagnosis.chat_completions_disabled": "Nhà cung cấp này đã tắt Chat Completions. Chuyển mô hình này sang OpenAI Responses API trong cài đặt nhà cung cấp rồi thử lại.",
   "error.diagnosis.codex_model_unsupported": "Codex không thể sử dụng mô hình này với tài khoản hoặc phiên bản CLI hiện tại. Hãy đổi mô hình hoặc nâng cấp CLI trong Dịch vụ tác nhân rồi thử lại.",
   "error.diagnosis.content": "Nội dung bị chặn bởi hệ thống an toàn, vui lòng sửa đổi và thử lại",
-  "error.diagnosis.context_length": "Cuộc hội thoại quá dài, vui lòng xóa lịch sử hoặc bắt đầu cuộc trò chuyện mới",
+  "error.diagnosis.context_length": "Nhà cung cấp đã từ chối yêu cầu vì vượt quá giới hạn đầu vào hoặc ngữ cảnh. Hãy rút ngắn nội dung nhập hoặc bắt đầu cuộc trò chuyện mới.",
   "error.diagnosis.default_model_unavailable": "Chẩn đoán bằng AI không thể chạy với mô hình mặc định. Hãy kiểm tra mô hình trong phần Cài đặt và thử lại.",
   "error.diagnosis.deprecated": "Mô hình này đã ngừng hoạt động, vui lòng chuyển sang mô hình khác",
   "error.diagnosis.document_input_rejected": "Nhà cung cấp này chỉ chấp nhận hình ảnh trong file_data. Hãy bỏ tài liệu đính kèm và dán nội dung văn bản hoặc chọn nhà cung cấp hỗ trợ đính kèm tài liệu.",
