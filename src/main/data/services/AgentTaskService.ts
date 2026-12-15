@@ -6,6 +6,7 @@
  * transaction primitives used by workspace deletion.
  */
 
+import { getToolName, isToolUIPart } from 'ai'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { application } from '@application'
@@ -15,6 +16,7 @@ import { agentProviderBindingTable } from '@data/db/schemas/agentProvider'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { type AgentTaskRunRecord, agentTaskRunService, taskReadModelEffects } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
@@ -23,13 +25,17 @@ import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
+  AgentTaskRunAttention,
   AgentTaskRunListItem,
+  AgentTaskRunProcess,
+  AgentTaskRunProcessStep,
   ListTasksQuery,
   ScheduledTaskEntity,
   ScheduledTaskListItem,
   TaskRunLogEntity,
   TaskRunSummary
 } from '@shared/data/api/schemas/agents'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity, ListAgentSessionsQuery } from '@shared/data/api/schemas/agentSessions'
 import type { AgentTaskRunFilter, AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import {
@@ -42,6 +48,10 @@ import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/sche
 import type { CursorPaginationResponse, ListOptions } from '@shared/data/api/types'
 
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from './agentTaskDefaults'
+
+/** Only the latest messages of a longer run session are shown; a run this long is rare. */
+const RUN_PROCESS_MAX_MESSAGES = 1000
+const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 const AGENT_TASK_TYPE = 'agent.task' as const
 
@@ -521,15 +531,45 @@ export class AgentTaskService {
     )
   }
 
-  listAllRuns(options: { filter?: AgentTaskRunFilter; limit: number; offset?: number }): {
+  listAllRuns(options: { filter?: AgentTaskRunFilter; taskId?: string; limit: number; offset?: number }): {
     runs: AgentTaskRunListItem[]
     total: number
   } {
     const { runs, total } = agentTaskRunService.listAll(options)
-    return {
-      runs: runs.map((run) => ({ ...this.toTaskRunLogEntity(run), taskName: run.taskName, agentId: run.agentId })),
-      total
-    }
+    return { runs: runs.map((run) => this.toTaskRunListItem(run)), total }
+  }
+
+  /** The reply texts and tool calls of a run's retained session, oldest first. */
+  getRunProcess(runId: string): AgentTaskRunProcess {
+    const run = agentTaskRunService.getById(runId)
+    if (!run?.runSessionId) throw DataApiErrorFactory.notFound('Task run session', runId)
+    const messages: AgentSessionMessageEntity[] = []
+    let cursor: string | undefined
+    do {
+      const page = agentSessionMessageService.listSessionMessages(run.runSessionId, { cursor, limit: 200 })
+      messages.push(...page.items)
+      cursor = page.nextCursor
+    } while (cursor && messages.length < RUN_PROCESS_MAX_MESSAGES)
+    const steps = messages
+      .reverse()
+      .filter((message) => message.role === 'assistant')
+      .flatMap((message) => message.data.parts ?? [])
+      .flatMap((part): AgentTaskRunProcessStep[] => {
+        if (part.type === 'text')
+          return part.text.trim() ? [{ kind: 'text', text: truncate(part.text.trim(), 400) }] : []
+        if (!isToolUIPart(part)) return []
+        const input = part.input === undefined ? null : truncate(JSON.stringify(part.input), 160)
+        return [{ kind: 'tool', name: getToolName(part), input, failed: part.state === 'output-error' }]
+      })
+    return { contextSource: run.contextSource, contextReason: run.contextReason, steps }
+  }
+
+  private toTaskRunListItem(run: AgentTaskRunRecord & { taskName: string; unread: boolean }): AgentTaskRunListItem {
+    return { ...this.toTaskRunLogEntity(run), taskName: run.taskName, agentId: run.agentId, unread: run.unread }
+  }
+
+  getRunAttention(): AgentTaskRunAttention {
+    return agentTaskRunService.attention()
   }
 
   getTaskLogs(taskId: string, options: ListOptions = {}): { logs: TaskRunLogEntity[]; total: number } {

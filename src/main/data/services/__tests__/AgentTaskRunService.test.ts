@@ -13,6 +13,7 @@ import {
 } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { notificationRecordService } from '@data/services/NotificationRecordService'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 
 describe('AgentTaskRunService', () => {
@@ -624,5 +625,61 @@ describe('AgentTaskRunService', () => {
       total: 5,
       runs: [{ id: 'failed' }, { id: 'missed' }]
     })
+    expect(agentTaskRunService.listAll({ taskId: second, limit: 10 }).runs.map((run) => run.id)).toEqual([
+      'silent',
+      'missed',
+      'undelivered'
+    ])
+  })
+
+  // The page's unread badge: a delivered report stays unread until its notification or conversation is read.
+  it('flags delivered reports as unread until the report conversation is opened', () => {
+    const taskId = seedTask('Inbox check')
+    seedSession('conv-a')
+    seedSession('conv-b')
+    seedSession('run-session', 'background')
+    const seed = (id: string, values: Partial<typeof agentTaskRunTable.$inferInsert>) => {
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: 1000,
+          ...values
+        })
+        .run()
+      notificationRecordService.create({
+        eventKey: `task-result:${id}`,
+        category: 'system',
+        kind: 'task-result',
+        title: 'Inbox check',
+        message: 'done',
+        createdAt: Date.now(),
+        target: { kind: 'scheduled-task', taskId, runId: id }
+      })
+    }
+    seed('in-a', { scheduledAt: 4000, report: 'relayed', reportSessionId: 'conv-a' })
+    seed('in-b', { scheduledAt: 3000, report: 'relayed', reportSessionId: 'conv-b' })
+    seed('quiet', { scheduledAt: 2000 })
+    seed('live', { scheduledAt: 1000, status: 'running', runSessionId: 'run-session' })
+    const unread = () =>
+      agentTaskRunService
+        .listAll({ limit: 10 })
+        .runs.filter((run) => run.unread)
+        .map((run) => run.id)
+
+    expect(unread()).toEqual(['in-a', 'in-b'])
+    expect(agentTaskRunService.attention()).toEqual({
+      unread: [{ taskId, count: 2 }],
+      running: [{ taskId }]
+    })
+
+    notificationRecordService.markConversationRead({ conversationType: 'agent', conversationId: 'conv-a' })
+    expect(unread()).toEqual(['in-b'])
+    notificationRecordService.markConversationRead({ conversationType: 'assistant', conversationId: 'conv-b' })
+    expect(unread()).toEqual(['in-b'])
   })
 })

@@ -1,13 +1,15 @@
 ---
-description: Scheduled tasks page navigation, conversation selection, pagination, and upgrade behavior
+description: Scheduled tasks page navigation, recent runs, task detail, run process, pagination, and upgrade behavior
 sources:
   - src/renderer/pages/agents/ScheduledTasksPage.tsx
-  - src/renderer/pages/agents/AgentChat.tsx
   - src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx
+  - src/renderer/pages/agents/components/ScheduledTaskViews.tsx
+  - src/renderer/pages/agents/components/ScheduledTaskRuns.tsx
+  - src/renderer/hooks/agent/useTaskRuns.ts
   - src/renderer/components/app/sidebarIcons.tsx
-  - src/renderer/hooks/agent/useTaskConversation.ts
-  - src/renderer/services/taskConversation.ts
   - src/main/data/services/AgentTaskService.ts
+  - src/main/data/services/AgentTaskRunService.ts
+  - src/main/data/services/NotificationRecordService.ts
   - src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts
 ---
 
@@ -17,32 +19,32 @@ English | [中文](scheduled-tasks-page.zh.md)
 
 ## Use the page
 
-Open Scheduled tasks from the global sidebar. Select a task in Active, Paused, or Completed to read its associated conversation. If the ACP agent cannot restore the session, the page keeps the history visible and offers to start a new conversation with that agent. Paused includes missed tasks, identified by “Missed scheduled time” on the row. Each group has its own pagination, total, loading state, and retry action. Settings no longer has a Scheduled tasks entry. Old settings links redirect here and preserve the selected task and notification. A run notification opens the run that produced it. The error summary belongs to that run.
+Open Scheduled tasks from the global sidebar. The pane lists Add scheduled task, Recent runs, and the Active, Paused, and Completed groups. Recent runs is the default view; its entry counts unread reports. Selecting a task shows its detail. The page embeds no conversation: a report and the conversation a task uses open in Work. Paused includes missed tasks, identified by “Missed scheduled time” on the row. Each group has its own pagination, total, loading state, and retry action. Settings no longer has a Scheduled tasks entry. Old settings links redirect here and preserve the selected task and run. A run notification opens the run's task and highlights that run.
 
-Add scheduled task opens the shared creation form in the current window. Successful creation selects the returned task without an extra run command. An active or ordinary paused task with no execution shows a waiting state. A completed or missed task without an available conversation shows the unavailable-conversation feedback. Pausing affects future scheduling; it does not cancel an execution already in progress.
+Add scheduled task opens the shared creation form in the current window. Successful creation selects the returned task without an extra run command. Pausing affects future scheduling; it does not cancel an execution already in progress.
 
 Any enabled local Agent can own a scheduled task. Disabling a local Agent suspends its active schedules and prevents manual runs. Re-enabling it restores the schedules that were active before disablement. Keep Cherry Studio running on the machine that has the installed and authenticated CLI. Scheduled Codex runs use a read-only shell sandbox with shell network access and native integrations disabled. Local Claude Code uses the configured model connection and exposes read tools only. For ACP, Cherry Studio restricts delegated reads to the workspace and denies delegated writes, terminal calls, and requests that need interactive approval or user input. Tools the ACP CLI runs directly follow its native permission settings.
 
-Each group can collapse independently without changing the open conversation. The three-dot menu offers actions for the task’s state: active tasks can pause, ordinary paused tasks can continue, and both support Run now, Edit, and Delete. Completed tasks retain history selection, conversation continuation, and Delete. Missed tasks also support Run now and Edit, without a pause/resume control. Completed means the one-shot schedule fired, not that its output succeeded. Stored records and shared APIs remain unchanged. Delete uses destructive styling and requires confirmation. The dialog shows a short title and a separate description warning that all associated conversations move to the Recycle Bin. Deletion stops pending runs and archives both reused and per-run conversations. Task deletion and conversation archival commit together; a failed transaction preserves both. Before that transaction, the task's background run sessions are deleted permanently. Its run records are deleted with the task. Report conversations belong to no task and stay. Editing opens the shared form with the current task values. Deleting the selected task clears its route selection; deleting another task leaves the current conversation unchanged.
+Each group can collapse independently without changing the selection. The three-dot menu offers actions for the task’s state: active tasks can pause, ordinary paused tasks can continue, and both support Run now, Edit, and Delete. Completed tasks support Delete. Missed tasks also support Run now and Edit, without a pause/resume control. Completed means the one-shot schedule fired, not that its output succeeded. Stored records and shared APIs remain unchanged. Delete uses destructive styling and requires confirmation. The dialog shows a short title and a separate description warning that all associated conversations move to the Recycle Bin. Deletion stops pending runs and archives both reused and per-run conversations. Task deletion and conversation archival commit together; a failed transaction preserves both. Before that transaction, the task's background run sessions are deleted permanently. Its run records are deleted with the task. Report conversations belong to no task and stay. Editing opens the shared form with the current task values. Deleting the selected task clears its route selection; deleting another task leaves the current selection unchanged.
 
-## Sidebar and conversation header
+## Sidebar and header
 
 The sidebar follows the Agents page's surface, spacing, and list interaction patterns. It uses the shared background token: white in the default light theme and theme-dependent in other modes. The selected global entry uses a filled clock with contrasting hands.
 
-Each task row shows its name, followed by its owning Agent and schedule. The secondary line shares the available width according to content instead of forcing equal halves. Long text stays on one line with an ellipsis; hovering exposes the full value. The task and its three-dot control share one hover and selection background. Actions appear on hover or keyboard focus and remain visible on touch devices.
+Each task row shows its name, followed by its owning Agent and schedule. The secondary line shares the available width according to content instead of forcing equal halves. Long text stays on one line with an ellipsis; hovering exposes the full value. The task and its three-dot control share one hover and selection background. Actions appear on hover or keyboard focus and remain visible on touch devices. A status slot before the three-dot control shows, in priority order, a run in progress, an unread report, or a failed last run.
 
-The right-side header contains the task name, execution summary, run selector, and applicable history actions. It replaces the Agent, model, and workspace controls on this page only. Conversations that can continue use the standard Agent composer. Selecting a task or collapsing a group does not start an execution.
+The header shows the current view's title. Recent runs adds a filter: All, With results, or Failed and missed. A task's header offers Run now, Pause or Resume, Edit, and Delete under More. Below it, a card shows the Agent, schedule, and run mode, the next run or why there is none, and counts of recent outcomes. A task that uses an existing conversation links to it in Work, or says that its first run creates it. For an Agent that cannot fork, the card warns that each run starts from empty context. Selecting a task or collapsing a group does not start an execution.
 
 Per-run task conversations stay out of desktop ordinary Agent topic lists and recent-topic restoration. The bound conversation of a task that reuses a session is listed with the Agent's ordinary topics and takes part in restoration. A conversation the task stops reusing, because reuse was turned off, its workspace changed, or it moved to another Agent, leaves the task and stays listed. Archiving the bound conversation also makes it leave the task: it leaves the list like any archived conversation and returns as an ordinary conversation when restored. Remote session discovery includes all task conversations so existing mobile clients can open scheduled results. The internal session-list query requires an explicit `ordinary` or `all-conversations` scope. After deleting a task, restoring one of its conversations from the Recycle Bin returns it to its owning Agent as an ordinary topic. Restoring a conversation does not recreate the task or change its historical run records.
 
-## Conversation selection
+## Runs, reports, and run process
 
-- The route stores `taskId` and an optional `runId`. A URL `sessionId` is not accepted as proof of ownership.
-- An explicit run must belong to the selected task. Its missing or deleted conversation is not replaced with another run.
-- Otherwise, a valid bound reuse session takes priority over the most recent available execution conversation.
-- Automatic lookup reads at most two pages of 50 logs. Continue searching loads one additional page. Reaching the automatic budget does not mean history is exhausted.
-- A new execution offers an explicit switch; it does not replace the conversation being read or edited. Switching tasks invalidates the previous lookup.
-- Conversation messages, tools, approvals, and busy-state protection use the existing Agent chat runtime. Leaving the page does not stop scheduling.
+- The route stores `taskId` and an optional `runId`. `runId` scrolls to that run in its task and highlights it briefly.
+- Recent runs lists up to three upcoming runs of active tasks, then the runs of every task grouped by day, newest first. A task's detail lists only its runs. Both load 50 runs at a time, up to 500.
+- Each run shows its time, status, duration, and the summary its Agent wrote or the failure reason. A run in progress counts its minutes. A completed run without a report says so, as does a report that was not delivered or relayed. A missed row gives how many fires it covers.
+- View in conversation opens the conversation that received the report and locates its report marker. For a run in progress of a task that uses an existing conversation, it opens that conversation.
+- View run process opens a dialog for a run whose run session is retained, such as a failed run within 7 days. It lists the session's reply texts and tool calls in order, then the failure. While the run is in progress, the dialog refreshes every 3 seconds.
+- A relayed report stays unread until its task-result notification is read or dismissed. Opening a conversation marks the notifications of every report delivered to it as read.
 
 A task that reuses a session starts each run from a fork of its bound conversation and never runs in the conversation itself, so a busy conversation does not skip a run. A scheduled Claude tool permission denial or ACP output limit is recorded as a failed run, with any reply preserved in its run session.
 
@@ -50,9 +52,9 @@ A task that reuses a session starts each run from a fork of its bound conversati
 
 `GET /agent-tasks` accepts optional `status`: `active`, `paused`, `completed`, or `missed`, or a non-empty list of those states. Paused requests `['paused', 'missed']` and receives one combined ordering, total, and page. Omission preserves the existing unfiltered list. The service derives and filters status before counting and slicing; it still scans candidate schedules in the main process.
 
-Each of the three task groups returns at most 50 items per page, for at most 150 displayed tasks. Group pagination, retries, and collapse are independent; state changes preserve the selected task and conversation. Only the selected task loads execution history and conversation messages. Log pages read the run audit (`agent_task_run`) with SQL limit, offset, and count. Run summaries and Agent names use batch reads; the page adds no polling timer.
+Each of the three task groups returns at most 50 items per page, for at most 150 displayed tasks. Group pagination, retries, and collapse are independent; state changes preserve the selection. `GET /agent-task-runs` reads the run audit (`agent_task_run`) with SQL limit, offset, and count, filtered by `taskId` and by `all`, `reported`, or `problems`. Each row carries its task name, Agent, and unread flag. `GET /agent-task-runs/attention` returns unread counts per task and the runs in progress. `GET /agent-task-runs/:runId/process` reads a run's retained session, which session endpoints do not serve because it is a background session. Run summaries and Agent names use batch reads. Run and notification changes refresh the lists; only the process dialog of a run in progress polls.
 
-Creation, pause, resume, explicit execution, editing, and deletion use the existing `ai.agent.task.*` commands. Opening the menu does not execute a command. Conversation messages do not update the task prompt or schedule.
+Creation, pause, resume, explicit execution, editing, and deletion use the existing `ai.agent.task.*` commands. Opening the menu does not execute a command.
 
 The [remote Task API](../../../../packages/remote-protocol/README.md#task-queries) reads these same business owners through an independent public schema. Its run status preserves queued work and pending cancellation, while desktop logs retain their existing presentation. No second task store is maintained.
 

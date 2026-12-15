@@ -30,23 +30,25 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import {
-  AGENT_TASK_RUN_CONTEXT_SOURCES,
-  AGENT_TASK_RUN_FRESH_REASONS,
   type AgentTaskRunContext,
-  type AgentTaskRunContextSource,
-  type AgentTaskRunFreshReason,
   type AgentTaskRunRow,
   agentTaskRunTable,
   type InsertAgentTaskRunRow
 } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import type { DbOrTx } from '@data/db/types'
 import { jobService } from '@data/services/JobService'
+import type { AgentTaskRunAttention } from '@shared/data/api/schemas/agents'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_CONTEXT_SOURCES,
+  AGENT_TASK_RUN_FRESH_REASONS,
   AGENT_TASK_RUN_PROBLEM_STATUSES,
+  type AgentTaskRunContextSource,
   type AgentTaskRunFilter,
+  type AgentTaskRunFreshReason,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus
@@ -213,6 +215,20 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
       }
     }
   }
+}
+
+/**
+ * A delivered report whose run notification is still unread. Reading the notification,
+ * or opening the conversation that received the report, clears it.
+ */
+function unreadReport(): SQL {
+  const n = notificationRecordTable
+  return and(
+    eq(agentTaskRunTable.report, 'relayed'),
+    sql`exists (select 1 from ${n} where ${n.kind} = 'task-result' and ${n.readAt} is null
+      and ${n.dismissedAt} is null and json_extract(${n.target}, '$.kind') = 'scheduled-task'
+      and json_extract(${n.target}, '$.runId') = ${agentTaskRunTable.id})`
+  )!
 }
 
 function toRunRecord(row: {
@@ -403,7 +419,8 @@ export class AgentTaskRunService {
     notifyDataApiDataChange([
       ...taskReadModelEffects([taskId]),
       { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [runId] },
-      { endpoint: '/agent-task-runs', kind, entityIds: [runId] }
+      { endpoint: '/agent-task-runs', kind, entityIds: [runId] },
+      { endpoint: '/agent-task-runs/attention' }
     ])
   }
 
@@ -646,24 +663,27 @@ export class AgentTaskRunService {
   }
 
   /** Records of every task, newest planned time first, each with its task's name. */
-  listAll(options: { filter?: AgentTaskRunFilter; limit: number; offset?: number }): {
-    runs: Array<AgentTaskRunRecord & { taskName: string }>
+  listAll(options: { filter?: AgentTaskRunFilter; taskId?: string; limit: number; offset?: number }): {
+    runs: Array<AgentTaskRunRecord & { taskName: string; unread: boolean }>
     total: number
   } {
     const db = application.get('DbService').getDb()
-    const where =
+    const where = and(
       options.filter === 'reported'
         ? ne(agentTaskRunTable.report, 'none')
         : options.filter === 'problems'
           ? inArray(agentTaskRunTable.status, [...AGENT_TASK_RUN_PROBLEM_STATUSES])
-          : undefined
+          : undefined,
+      options.taskId ? eq(agentTaskRunTable.taskId, options.taskId) : undefined
+    )
     const rows = db
       .select({
         run: agentTaskRunTable,
         cancelRequested: jobTable.cancelRequested,
         cancelRequestedAt: jobTable.cancelRequestedAt,
         openReportSessionId: agentSessionTable.id,
-        taskName: jobScheduleTable.name
+        taskName: jobScheduleTable.name,
+        unread: sql<number>`${unreadReport()}`
       })
       .from(agentTaskRunTable)
       .innerJoin(jobScheduleTable, eq(jobScheduleTable.id, agentTaskRunTable.taskId))
@@ -675,7 +695,31 @@ export class AgentTaskRunService {
       .offset(options.offset ?? 0)
       .all()
     const total = db.select({ total: count() }).from(agentTaskRunTable).where(where).get()?.total ?? 0
-    return { runs: rows.map((row) => ({ ...toRunRecord(row), taskName: row.taskName })), total }
+    return {
+      runs: rows.map((row) => ({ ...toRunRecord(row), taskName: row.taskName, unread: row.unread === 1 })),
+      total
+    }
+  }
+
+  /** Unread reports per task, and the tasks with a run still queued or running, newest run first. */
+  attention(): AgentTaskRunAttention {
+    const db = application.get('DbService').getDb()
+    const unread = db
+      .select({ taskId: agentTaskRunTable.taskId, count: count() })
+      .from(agentTaskRunTable)
+      .where(unreadReport())
+      .groupBy(agentTaskRunTable.taskId)
+      .all()
+    const running = db
+      .select({ taskId: agentTaskRunTable.taskId })
+      .from(agentTaskRunTable)
+      .where(inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]))
+      .orderBy(desc(agentTaskRunTable.scheduledAt))
+      .all()
+    return {
+      unread: unread.flatMap((row) => (row.taskId ? [{ taskId: row.taskId, count: row.count }] : [])),
+      running: running.flatMap((row) => (row.taskId ? [{ taskId: row.taskId }] : []))
+    }
   }
 
   /** One of a task's records, or null when the task has no record with this id. */

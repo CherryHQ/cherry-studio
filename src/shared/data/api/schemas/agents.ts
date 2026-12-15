@@ -12,7 +12,9 @@ import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@sh
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import {
+  type AgentTaskRunContextSource,
   AgentTaskRunFilterSchema,
+  type AgentTaskRunFreshReason,
   AgentTaskRunReportStateSchema,
   AgentTaskRunTriggerSchema
 } from '@shared/data/api/schemas/agentTaskRuns'
@@ -253,8 +255,29 @@ export const TaskRunLogEntitySchema = z.strictObject({
 })
 export type TaskRunLogEntity = z.infer<typeof TaskRunLogEntitySchema>
 
-/** A run in the cross-task run list, with the task it belongs to. */
-export type AgentTaskRunListItem = TaskRunLogEntity & { taskName: string; agentId: string }
+/**
+ * A run in the cross-task run list, with the task it belongs to. `unread` marks a
+ * delivered report whose run notification the user has not read yet.
+ */
+export type AgentTaskRunListItem = TaskRunLogEntity & { taskName: string; agentId: string; unread: boolean }
+
+/** One step of a run's retained session: a reply text or a tool call. */
+export type AgentTaskRunProcessStep =
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; name: string; input: string | null; failed: boolean }
+
+/** How a run started and what it did, for "View run process". */
+export type AgentTaskRunProcess = {
+  contextSource: AgentTaskRunContextSource | null
+  contextReason: AgentTaskRunFreshReason | null
+  steps: AgentTaskRunProcessStep[]
+}
+
+/** What the scheduled tasks page flags: unread reports per task and the runs in progress. */
+export type AgentTaskRunAttention = {
+  unread: Array<{ taskId: string; count: number }>
+  running: Array<{ taskId: string }>
+}
 
 // ============================================================================
 // Agent update DTOs (derived via .pick() from AgentEntitySchema — Rule C)
@@ -320,7 +343,8 @@ export const ListTasksQuerySchema = ListQuerySchema.extend({
 export type ListTasksQuery = z.infer<typeof ListTasksQuerySchema>
 
 export const ListAgentTaskRunsQuerySchema = ListQuerySchema.extend({
-  filter: AgentTaskRunFilterSchema.optional()
+  filter: AgentTaskRunFilterSchema.optional(),
+  taskId: z.string().min(1).optional()
 })
 export type ListAgentTaskRunsQuery = z.infer<typeof ListAgentTaskRunsQuerySchema>
 
@@ -407,6 +431,20 @@ export type AgentSchemas = {
     GET: {
       query?: ListAgentTaskRunsQuery
       response: OffsetPaginationResponse<AgentTaskRunListItem>
+    }
+  }
+
+  /** The steps of a run's retained session; background sessions are not readable through session endpoints. */
+  '/agent-task-runs/:runId/process': {
+    GET: {
+      params: { runId: string }
+      response: AgentTaskRunProcess
+    }
+  }
+
+  '/agent-task-runs/attention': {
+    GET: {
+      response: AgentTaskRunAttention
     }
   }
 

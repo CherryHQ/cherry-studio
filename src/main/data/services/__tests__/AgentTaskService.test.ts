@@ -113,7 +113,7 @@ describe('AgentTaskService (read side)', () => {
   })
 
   it.each(['membership', 'projection'] as const)(
-    'publishes task, run-log and run-list effects in one %s notification',
+    'publishes task, run-log, run-list and run-attention effects in one %s notification',
     (kind) => {
       agentTaskService.notifyRunChange(TASK_ID, 'job-1', kind)
 
@@ -130,7 +130,8 @@ describe('AgentTaskService (read side)', () => {
           routeParams: { taskId: TASK_ID },
           entityIds: ['job-1']
         },
-        { endpoint: '/agent-task-runs', kind, entityIds: ['job-1'] }
+        { endpoint: '/agent-task-runs', kind, entityIds: ['job-1'] },
+        { endpoint: '/agent-task-runs/attention' }
       ])
     }
   )

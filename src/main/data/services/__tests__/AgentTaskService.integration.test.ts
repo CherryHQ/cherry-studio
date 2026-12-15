@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { agentHandlers } from '@data/api/handlers/agents'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
@@ -76,6 +77,60 @@ describe('AgentTaskService active-Agent read contract', () => {
       agentTaskRunService.recordOutcomeTx(tx, agentTaskRunFactsFromJob(job)!, agentTaskRunOutcomeFromJob(job))
     )
   }
+
+  // Background run sessions are hidden from session reads, so this is the only way to see a failed run's steps.
+  it('reads a retained run session as its assistant texts and tool calls, oldest first', async () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws', name: 'ws', type: 'system', path: '/tmp/ws', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'run-session',
+        type: 'background',
+        agentId: 'owner',
+        workspaceId: 'ws',
+        name: 'run',
+        orderKey: 'a0'
+      })
+      .run()
+    seedJob(taskId, 'run', {
+      status: 'failed',
+      metadata: { sessionId: 'run-session', contextSource: 'fresh', contextReason: 'runtime-unsupported' }
+    })
+    seedJob(taskId, 'gone', { metadata: {} })
+    reconcileRuns()
+    const save = (role: 'user' | 'assistant', parts: unknown[]) =>
+      agentSessionMessageService.saveMessage({
+        sessionId: 'run-session',
+        message: { role, status: 'success', data: { parts } as never }
+      })
+    save('user', [{ type: 'text', text: 'Run the audit' }])
+    save('assistant', [
+      { type: 'text', text: '  Checking dependencies.  ' },
+      { type: 'tool-bash', toolCallId: 'a', state: 'output-available', input: { command: 'npm audit' }, output: '' }
+    ])
+    save('assistant', [
+      { type: 'text', text: ' ' },
+      { type: 'dynamic-tool', toolName: 'fetch', toolCallId: 'b', state: 'output-error', input: {}, errorText: '403' }
+    ])
+
+    await expect(agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'run' } })).resolves.toEqual({
+      contextSource: 'fresh',
+      contextReason: 'runtime-unsupported',
+      steps: [
+        { kind: 'text', text: 'Checking dependencies.' },
+        { kind: 'tool', name: 'bash', input: '{"command":"npm audit"}', failed: false },
+        { kind: 'tool', name: 'fetch', input: '{}', failed: true }
+      ]
+    })
+    await expect(
+      agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'gone' } })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
 
   it('retains actual execution facts through queueing, cancellation request and terminal settlement', () => {
     seedAgent('owner')

@@ -2,6 +2,7 @@ import { and, count, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { appStateTable } from '@data/db/schemas/appState'
 import { notificationRecordTable as table } from '@data/db/schemas/notificationRecord'
 import type { DbOrTx } from '@data/db/types'
@@ -132,6 +133,7 @@ class NotificationRecordService {
     if (changes) notifyChanged()
   }
 
+  /** Marks the conversation's notifications read, including the runs that reported into it. */
   markConversationRead({ conversationType, conversationId }: ConversationNavigationTarget): void {
     const { changes } = this.db
       .update(table)
@@ -140,9 +142,19 @@ class NotificationRecordService {
         and(
           visible(),
           isNull(table.readAt),
-          sql`json_extract(${table.target}, '$.kind') = 'conversation'`,
-          sql`json_extract(${table.target}, '$.conversationType') = ${conversationType}`,
-          sql`json_extract(${table.target}, '$.conversationId') = ${conversationId}`
+          or(
+            and(
+              sql`json_extract(${table.target}, '$.kind') = 'conversation'`,
+              sql`json_extract(${table.target}, '$.conversationType') = ${conversationType}`,
+              sql`json_extract(${table.target}, '$.conversationId') = ${conversationId}`
+            ),
+            conversationType === 'agent'
+              ? and(
+                  sql`json_extract(${table.target}, '$.kind') = 'scheduled-task'`,
+                  sql`json_extract(${table.target}, '$.runId') in (select ${agentTaskRunTable.id} from ${agentTaskRunTable} where ${agentTaskRunTable.reportSessionId} = ${conversationId})`
+                )
+              : undefined
+          )
         )
       )
       .run()
