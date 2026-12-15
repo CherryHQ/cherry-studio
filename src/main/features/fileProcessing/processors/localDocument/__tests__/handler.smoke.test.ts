@@ -41,8 +41,8 @@ function stream(dict: string, body: Buffer): Buffer {
   ])
 }
 
-/** A page holding one grayscale raster and no text operators — a scan, in miniature. */
-function createScannedPdf(): Buffer {
+/** A grayscale scan with an optional selectable page number. */
+function createScannedPdf(withPageNumber = false): Buffer {
   const size = 64
   const pixels = Buffer.alloc(size * size, 0xff)
   for (let row = 20; row < 44; row++) {
@@ -54,13 +54,19 @@ function createScannedPdf(): Buffer {
     Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
     Buffer.from(
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 552 552] ' +
-        '/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>'
+        '/Resources << /XObject << /Im0 4 0 R >> /Font << /F1 6 0 R >> >> /Contents 5 0 R >>'
     ),
     stream(
       `/Type /XObject /Subtype /Image /Width ${size} /Height ${size} /ColorSpace /DeviceGray /BitsPerComponent 8`,
       pixels
     ),
-    stream('', Buffer.from('q 480 0 0 480 36 36 cm /Im0 Do Q\n'))
+    stream(
+      '',
+      Buffer.from(
+        'q 480 0 0 480 36 36 cm /Im0 Do Q\n' + (withPageNumber ? 'BT /F1 9 Tf 250 10 Td (Page 1) Tj ET\n' : '')
+      )
+    ),
+    Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
   ])
 }
 
@@ -102,6 +108,10 @@ describe.skipIf(!hasNativeBinding)('anydoc scanned-PDF detection', () => {
 
     expect(result).not.toBeInstanceOf(Error)
     expect(result).toContain('Smoke title')
+  })
+
+  it('routes a scanned page with a selectable page number to OCR', async () => {
+    expect(isScannedPdfError(await convert(createScannedPdf(true)))).toBe(true)
   })
 
   it.each([

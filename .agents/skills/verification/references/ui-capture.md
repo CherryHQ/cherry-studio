@@ -42,6 +42,11 @@ Clip at capture time rather than cropping afterwards.
 The shared `ScrollArea` hides its scrollbar 1.5 s after scrolling stops. To keep the thumb in a
 still, scroll last and take the screenshot right after.
 
+On macOS the main window is translucent (`vibrancy` in `windowRegistry.ts`), so a dark-theme capture
+keeps an alpha channel where the system material shows through, and the material itself is not in
+the file. Composite a dark capture on `#181818` before comparing or attaching it; on a white page it
+reads several shades lighter than the window.
+
 ## Annotations
 
 To show what the screen does not, such as keyboard focus without a focus ring or the keys pressed,

@@ -2,17 +2,14 @@ import Database from 'better-sqlite3'
 import { sql } from 'drizzle-orm'
 import { readMigrationFiles, type MigrationMeta } from 'drizzle-orm/migrator'
 
-import { loggerService } from '@logger'
-
-import { readAppliedChain, type AppliedMigration } from './restore/appliedChain'
+import { isMigrationChainPrefix, readAppliedChain, type AppliedMigration } from './restore/appliedChain'
 import type { DbType } from './types'
-
-const logger = loggerService.withContext('MigrationChain')
 
 export interface MigrationReconciliation {
   /** The forked ledger, kept so the caller can put it back if the migration run fails. */
   applied: AppliedMigration[]
   bundled: AppliedMigration[]
+  divergence: number
 }
 
 /**
@@ -58,21 +55,14 @@ export function reconcileMigrationChain(db: DbType, migrationsFolder: string): M
   const migrations = readMigrationFiles({ migrationsFolder })
   const bundled = migrations.map(({ folderMillis, hash }) => ({ folderMillis, hash }))
 
-  if (chainIsPrefix(applied, bundled) || chainIsPrefix(bundled, applied)) return null
+  if (isMigrationChainPrefix(applied, bundled) || isMigrationChainPrefix(bundled, applied)) return null
 
   const divergence = firstDifference(applied, bundled)
   const incompatibility = findIncompatibility(expectedSchema(migrations), readSchema(sqlite))
   if (incompatibility) throw new MigrationChainMismatchError(divergence, incompatibility)
 
   writeLedger(db, bundled)
-  logger.warn('Migration history forked from this build, but the schema already matches — ledger rewritten', {
-    divergenceAt: divergence,
-    appliedMigrations: applied.length,
-    bundledMigrations: bundled.length,
-    appliedTip: applied.at(-1)?.folderMillis,
-    bundledTip: bundled.at(-1)?.folderMillis
-  })
-  return { applied, bundled }
+  return { applied, bundled, divergence }
 }
 
 /** Best-effort undo for a reconcile whose follow-up migrate failed. */
@@ -87,17 +77,10 @@ function hasMigrationLedger(sqlite: Database.Database): boolean {
   return table !== undefined
 }
 
-function chainIsPrefix(chain: readonly AppliedMigration[], bundled: readonly AppliedMigration[]): boolean {
-  if (chain.length > bundled.length) return false
-  return chain.every(
-    (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
-  )
-}
-
 function firstDifference(applied: readonly AppliedMigration[], bundled: readonly AppliedMigration[]): number {
   const shared = Math.min(applied.length, bundled.length)
   for (let index = 0; index < shared; index++) {
-    if (applied[index].folderMillis !== bundled[index].folderMillis || applied[index].hash !== bundled[index].hash) {
+    if (!isMigrationChainPrefix([applied[index]], [bundled[index]])) {
       return index
     }
   }

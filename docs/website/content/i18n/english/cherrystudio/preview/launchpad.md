@@ -5,23 +5,28 @@ icon: grid
 
 The Launchpad provides centralized access to Cherry Studio's core features. Click the **+** button on the right side of the top tab bar to open a new Launchpad tab. Closing the last tab automatically returns you to the Launchpad.
 
-![Built-in app entries in the Launchpad](../../../../assets/c89b9077eb11875d79b2b235.webp)
+![The 12 built-in app entries in the Launchpad](../../../../assets/b4539807b479a62f865de58f.webp)
+
+*Captured in an earlier version, where the **Mini Apps** tile was labeled **MiniApp**.*
 
 ## Default Apps
 
-The Launchpad currently includes 9 built-in apps:
+The Launchpad currently includes 12 built-in apps:
 
 | App | Purpose |
 | --------------------------------------- | ----------------------- |
-| [Chat](chat.md) | Chat with models, manage assistants and conversation lists |
 | [Work](../../advanced-basic/agent.md) | Enable agents to call tools and complete multi-step tasks |
+| [Chat](chat.md) | Chat with models, manage assistants and conversation lists |
+| [Scheduled Tasks](../../advanced-basic/automation/scheduled-heartbeat.md) | Run agents automatically on a schedule and review run history |
 | [Paintings](drawing.md) | Generate and manage images using image models |
+| Marketplace | Browse and add skills, agents and MCP servers |
 | [Translation](translation.md) | Translate text and view source and target side-by-side |
-| [MiniApp](../../cherry-studio/preview/app/README.md) | Use web applications within Cherry Studio |
+| [Mini Apps](../../cherry-studio/preview/app/README.md) | Use web applications within Cherry Studio |
 | [Knowledge Base](knowledge-base.md) | Import documents for retrieval and Q&A |
 | [Files](files.md) | View and manage files used within the app |
-| [Code Mate](../../advanced-basic/developer-tools/code-cli.md) | Install, configure, and launch AI coding CLI tools |
+| [Agent services](../../advanced-basic/developer-tools/code-cli.md) | Install, configure, and launch AI coding CLI tools |
 | [Notes](notes.md) | Create and organize Markdown notes |
+| [Unified Gateway](../../advanced-basic/developer-tools/api-gateway.md) | Let external tools call your configured models through Cherry Studio |
 
 ## Reorder Apps
 

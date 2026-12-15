@@ -10,7 +10,7 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import type { BranchMessagesResponse } from '../../../../src/shared/data/types/message'
 import { ensureCustomAssistant } from '../helpers/assistants'
 import { sendChatMarker, submitChatMarker } from '../helpers/chat'
-import { closeSettings, openSettingsSection } from '../helpers/settings'
+import { closeSettings, openSettingsSection, openWebSearchProviderConfiguration } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
 // Real ExaMCP, configured chat provider and native OCR; no provider responses are mocked.
@@ -27,13 +27,18 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     ocr: await window.api.preference.get('feature.file_processing.default_image_to_text')
   }))
   const ocrProviderId = `mp139-ocr-${Date.now()}`
+  const openResultSettings = async () => {
+    const section = await openWebSearchProviderConfiguration(page, 'search')
+    const trigger = section.getByRole('button', { name: /^(Search result settings|Advanced Settings)$/ })
+    if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
+  }
   try {
     await ensureCustomAssistant(app, page)
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
     await expect(page.locator('[data-ui~="chat.composer"]:visible')).toBeVisible()
     await openSettingsSection(page, 'Web Search')
-    const searchSection = page.getByRole('region', { name: 'Search service provider', exact: true })
-    await searchSection.getByRole('combobox', { name: 'Search service provider', exact: true }).click()
+    const searchSection = await openWebSearchProviderConfiguration(page, 'search')
+    await searchSection.getByRole('combobox').click()
     await page.getByRole('option', { name: 'ExaMCP', exact: true }).click()
     await searchSection.getByRole('button', { name: 'Check', exact: true }).click()
     const verification = page.getByText(/^Verification (successful|failed: .+)/).last()
@@ -43,7 +48,7 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
       body: await verification.innerText(),
       contentType: 'text/plain'
     })
-    await searchSection.getByRole('button', { name: 'Advanced Settings', exact: true }).click()
+    await openResultSettings()
     const count = searchSection.getByRole('spinbutton', { name: 'Number of search results', exact: true })
     await count.fill('1')
     await count.press('Tab')
@@ -95,7 +100,7 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     }
     await assertSearchCount(1)
     await openSettingsSection(page, 'Web Search')
-    await searchSection.getByRole('button', { name: 'Advanced Settings', exact: true }).click()
+    await openResultSettings()
     await count.fill('2')
     await count.press('Tab')
     await expect.poll(() => page.evaluate(() => window.api.preference.get('chat.web_search.max_results'))).toBe(2)
@@ -147,8 +152,10 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     expect(seeded.status).toBe(201)
     await page.reload()
     await page.getByRole('button', { name: 'Selected models', exact: true }).click()
-    const selector = page.getByTestId('model-selector-content')
-    await selector.getByTestId('model-selector-search').fill('MP139 System OCR')
+    const selector = page.locator('[data-testid="model-selector-content"]:visible').last()
+    await expect(selector).toBeVisible()
+    // Since #27155 the search field lives in the selector shell header, outside the testid content area.
+    await page.getByTestId('model-selector-search').last().fill('MP139 System OCR')
     await selector.getByTestId(`model-selector-item-${ocrModelId}`).click()
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('MP139 System OCR')
     const effective = await page.evaluate(
@@ -201,11 +208,9 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
 
     page = await app.restart()
     await openSettingsSection(page, 'Web Search')
-    await expect(page.getByRole('combobox', { name: 'Search service provider', exact: true })).toContainText('ExaMCP')
-    await page
-      .getByRole('region', { name: 'Search service provider', exact: true })
-      .getByRole('button', { name: 'Advanced Settings', exact: true })
-      .click()
+    const restoredSearchSection = await openWebSearchProviderConfiguration(page, 'search')
+    await expect(restoredSearchSection.getByRole('combobox')).toContainText('ExaMCP')
+    await openResultSettings()
     await expect(page.getByRole('spinbutton', { name: 'Number of search results', exact: true })).toHaveValue('2')
     await openSettingsSection(page, 'OCR')
     await expect(page.getByRole('combobox', { name: 'OCR', exact: true })).toContainText('System OCR')

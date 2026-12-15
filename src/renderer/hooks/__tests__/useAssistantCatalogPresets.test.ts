@@ -33,9 +33,12 @@ describe('assistant catalog presets', () => {
     Object.assign(window, {
       api: {
         ...window.api,
-        fs: {
-          ...window.api.fs,
-          read: assistantCatalogMocks.read
+        ipcApi: {
+          ...window.api.ipcApi,
+          request: async (route: string, input: { path: string }) => {
+            if (route !== 'file.read_text') throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await assistantCatalogMocks.read(input.path) }
+          }
         }
       }
     })
@@ -53,7 +56,7 @@ describe('assistant catalog presets', () => {
     const { result } = renderHook(() => useAssistantCatalogPresets())
 
     await waitFor(() => expect(result.current.presets).toHaveLength(2))
-    expect(assistantCatalogMocks.read).toHaveBeenCalledWith('/resources/data/agents-en.json', 'utf-8')
+    expect(assistantCatalogMocks.read).toHaveBeenCalledWith('/resources/data/agents-en.json')
     expect(result.current.presets.map((preset) => preset.id)).toEqual(['preset-product', 'preset-business'])
     expect(result.current.isLoading).toBe(false)
   })
