@@ -25,6 +25,14 @@ type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
 const AGENT_MCP_TOOLS_PREFIX = 'mcp__'
 const AGENT_TOOL_NAMES = new Set<string>(Object.values(AgentToolsType))
+const TASK_PLAN_LEGACY_TOOL_NAMES = new Set<string>([
+  AgentToolsType.TodoWrite,
+  'todo_write',
+  AgentToolsType.TaskCreate,
+  AgentToolsType.TaskUpdate,
+  AgentToolsType.TaskList,
+  AgentToolsType.TaskGet
+])
 const toolCallViewCache = new WeakMap<object, ToolCallView>()
 const fallbackToolCallViewCache = new WeakMap<object, Map<string, ToolCallView | null>>()
 
@@ -169,6 +177,16 @@ function buildInlineErrorOutput(text: string): NormalizedToolOutput {
   }
 }
 
+function isExplicitPlanToolFailure(part: ToolResponsePart, canonical: CanonicalToolCall | undefined): boolean {
+  const name = canonical ? getCanonicalCoreDisplayToolName(canonical) : getToolName(part).trim()
+  if (!name || !TASK_PLAN_LEGACY_TOOL_NAMES.has(name)) return false
+  const raw = part.output !== undefined ? part.output : canonical?.output
+  if (!isPlainRecord(raw)) return false
+  const wrapped = isPlainRecord(raw.content) ? raw.content : undefined
+  if (raw.isError === true || wrapped?.isError === true) return true
+  return name === AgentToolsType.TaskUpdate && (raw.success === false || wrapped?.success === false)
+}
+
 function buildExecutionState(
   part: ToolResponsePart,
   output: NormalizedToolOutput | undefined,
@@ -298,9 +316,14 @@ function buildExecutionState(
         approval
       }
     }
-    const isFailed = canonical?.status === 'failed' || (output?.storage === 'inline' && output.isError)
+    const isFailed =
+      canonical?.status === 'failed' ||
+      (output?.storage === 'inline' && output.isError) ||
+      isExplicitPlanToolFailure(part, canonical)
     if (isFailed) {
-      const errorText = extractNormalizedErrorText(output?.storage === 'inline' ? output.raw : undefined)
+      const errorText =
+        extractNormalizedErrorText(output?.storage === 'inline' ? output.raw : undefined) ??
+        extractNormalizedErrorText(part.output)
       return {
         execution: {
           phase: 'error',
