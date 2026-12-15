@@ -12,7 +12,10 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
+const straightMessage = "The 'reasoning_effort' parameter is not supported by this endpoint."
 const curlyMessage = 'The “reasoning_effort” parameter is not supported by this endpoint.'
+const curlySingleMessage = 'The ‘reasoning_effort’ parameter is not supported by this endpoint.'
+const argumentMessage = 'The reasoning_effort argument is not supported by this endpoint.'
 const badReasoning = () => jsonResponse(400, { error: { message: 'Invalid reasoning_effort' } })
 
 describe('withReasoningParamFallback', () => {
@@ -111,6 +114,9 @@ describe('withReasoningParamFallback', () => {
     "The 'reasoning' field is not supported by this endpoint.",
     'The “reasoning” parameter is not supported by this endpoint.',
     'The reasoning request parameter is not supported by this endpoint.',
+    'The ‘reasoning’ parameter is not supported by this endpoint.',
+    'The reasoning argument is not supported by this endpoint.',
+    'The ‘reasoning.effort’ request argument is invalid.',
     'The “reasoning.effort” request parameter is invalid.'
   ])('strips the responses-format `reasoning` field for %s', async (message) => {
     const ok = jsonResponse(200, {})
@@ -132,9 +138,20 @@ describe('withReasoningParamFallback', () => {
   })
 
   it.each([
-    { message: "The 'reasoning_effort' parameter is not supported by this endpoint." },
+    { message: straightMessage },
     { message: 'The "reasoning_effort" parameter is not supported by this endpoint.' },
     { message: "The 'reasoning_effort' field is not supported by this endpoint." },
+    { message: curlySingleMessage },
+    { message: 'The ‘reasoning_effort’ field is not supported by this endpoint.' },
+    { message: 'The ‘reasoning_effort’ request parameter is invalid.' },
+    { message: 'The ‘reasoning_effort’ argument is not supported by this endpoint.' },
+    { message: 'The ‘reasoning_effort’ request argument is invalid.' },
+    { message: argumentMessage },
+    { message: 'The reasoning_effort request argument is not supported by this endpoint.' },
+    { message: "The 'reasoning_effort' argument is invalid." },
+    { message: 'The "reasoning_effort" request argument is invalid.' },
+    { message: 'The `reasoning_effort` argument is invalid.' },
+    { message: 'The “reasoning_effort” request argument is invalid.' },
     { message: curlyMessage },
     { message: 'The reasoning_effort request parameter is not supported by this endpoint.' },
     { message: 'The `reasoning_effort` parameter is not supported by this endpoint.' },
@@ -169,7 +186,7 @@ describe('withReasoningParamFallback', () => {
     expect(await result.json()).toEqual(reply)
   })
 
-  it.each(["The 'reasoning_effort' parameter is not supported by this endpoint.", curlyMessage])(
+  it.each([straightMessage, curlyMessage, curlySingleMessage, argumentMessage])(
     'retries at most once when the stripped request is also rejected after %s',
     async (message) => {
       const secondBody = { error: { message: 'Invalid top_p', param: 'top_p' } }
@@ -209,9 +226,20 @@ describe('withReasoningParamFallback', () => {
     { message: 'The “reasoning_effort” is not supported.' },
     { message: 'The “reasoning_effort" parameter is invalid.' },
     { message: 'The “reasoning_effort” request field is invalid.' },
+    { message: 'The ‘reasoning_effort’ is not supported.' },
+    { message: "The ‘reasoning_effort' parameter is invalid." },
+    { message: 'The “reasoning_effort’ parameter is invalid.' },
+    { message: 'The ‘reasoning_effort” parameter is invalid.' },
+    { message: 'The ‘reasoning_effort’ request field is invalid.' },
+    { message: 'The reasoning_effort request field is invalid.' },
+    { message: 'The ‘top_p’ parameter is not supported.' },
+    { message: 'The top_p argument is not supported.' },
+    { message: 'The reasoning_effort_extra argument is invalid.' },
+    { param: 'top_p', message: curlySingleMessage },
+    { param: 'top_p', message: argumentMessage },
     { message: 'Unsupported parameter for this endpoint.' },
     { param: 'top_p', message: curlyMessage },
-    { param: 'top_p', message: "The 'reasoning_effort' parameter is not supported by this endpoint." }
+    { param: 'top_p', message: straightMessage }
   ])('preserves the original 400 for $message', async (error) => {
     const responseBody = { error }
     const original = jsonResponse(400, responseBody)
@@ -413,6 +441,10 @@ describe('withReasoningParamFallback', () => {
     'Invalid model id: reasoning_effort-v2',
     'The requested model ID: `reasoning_effort` is not supported.',
     'Unknown model "reasoning"',
+    'The model named ‘reasoning’ is not supported.',
+    'The model ID ‘reasoning_effort’ parameter is invalid.',
+    'The model ID ‘reasoning_effort’ argument is invalid.',
+    'The model ID reasoning_effort argument is invalid.',
     'The model named “reasoning” is not supported.',
     'The model ID “reasoning_effort” parameter is invalid.',
     'The model ID “reasoning_effort” field is invalid.',
