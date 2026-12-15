@@ -466,7 +466,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.agent.session.workspace.set': async ({ sessionId, workspace }) => {
     try {
-      return await application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace)
+      return await exposeAiStreamAdmission(() =>
+        application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace)
+      )
     } catch (error) {
       if (isDataApiResourceNotFoundError(error, 'Workspace'))
         throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)

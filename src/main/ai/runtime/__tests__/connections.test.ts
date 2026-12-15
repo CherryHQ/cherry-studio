@@ -179,6 +179,43 @@ describe('local protocol processes', () => {
     }
   )
 
+  it('joins OpenCode skill processes before releasing a failed ACP startup', async () => {
+    const launch = await import('../acp/acpLaunch')
+    const { acpPreset } = await import('../acp/acpPresets')
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      presetId: 'opencode',
+      executableOverride: undefined
+    })
+    const prepare = launch.prepareAcpChatLaunch
+    const chat = vi
+      .spyOn(launch, 'prepareAcpChatLaunch')
+      .mockImplementationOnce((options, ...args) =>
+        prepare({ ...options, executableOverride: process.execPath, args: ['-e', 'process.exit(1)'] }, ...args)
+      )
+    const exited = vi.fn()
+    const discovery = vi.spyOn(acpPreset('opencode')!, 'readSkills').mockImplementationOnce(async (spec, spawn) => {
+      const child = spawn({ ...spec, executable: process.execPath, args: ['-e', 'setTimeout(() => {}, 2000)'] })
+      void child.closed.then(exited)
+      return []
+    })
+    const onStartupReleased = vi.fn(() => exited.mock.calls.length)
+    try {
+      await expect(
+        connectAcp(
+          { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+          config,
+          cwd
+        )
+      ).rejects.toThrow()
+      expect(discovery).toHaveBeenCalledOnce()
+      expect(onStartupReleased).toHaveReturnedWith(1)
+    } finally {
+      chat.mockRestore()
+      discovery.mockRestore()
+    }
+  })
+
   it('confirms startup cleanup when an ACP executable disappeared', async () => {
     const { config, target } = localLaunch({
       ...fixtureConfig('acp', 'normal'),
