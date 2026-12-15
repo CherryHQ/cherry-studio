@@ -1021,7 +1021,7 @@
   "chat.input.tools.reveal_in_file_manager": "在文件管理器中显示",
   "chat.input.tools.reveal_in_finder": "在 Finder 中显示",
   "chat.input.translating": "翻译中...",
-  "chat.input.unsupported_audio_file": "此模型支持编码前小于 37.5 MiB 的 MP3、WAV 或 OGG 音频。请选择格式受支持且更小的文件。",
+  "chat.input.unsupported_audio_file": "此模型支持编码前不超过 39,321,576 字节的 MP3、WAV 或 OGG 音频。请选择格式受支持且更小的文件。",
   "chat.input.upload.attachment": "上传附件",
   "chat.input.upload.document_only": "仅文档",
   "chat.input.upload.image_not_supported": "当前模型不支持图片上传，仅可上传文档",
