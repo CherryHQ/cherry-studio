@@ -807,6 +807,76 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock).not.toHaveBeenCalled()
   })
 
+  it('rejects a negative unknown input price but saves explicit zero and clearing', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...modelWithFullPricing,
+      pricing: {
+        input: { perMillionTokens: null, currency: CURRENCY.USD },
+        output: { perMillionTokens: 2, currency: CURRENCY.USD }
+      }
+    }
+    const props = { providerId: 'openai', model, onClose: vi.fn() }
+    const { rerender } = render(<EditModelDrawer {...props} open />)
+    const input = screen.getByLabelText('models.price.input')
+    expect(input).toHaveValue('')
+    expect(input).toHaveAttribute('placeholder', 'common.unknown')
+
+    await user.type(input, '-0.1')
+    await user.tab()
+
+    expect.soft(input).toHaveValue('-0.1')
+    expect.soft(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_price')
+    expect(input).toHaveAccessibleDescription('models.price.validation_price')
+
+    rerender(<EditModelDrawer {...props} open={false} />)
+    rerender(<EditModelDrawer {...props} open />)
+    const reopened = screen.getByLabelText('models.price.input')
+    expect(reopened).toHaveValue('')
+    expect(reopened).toHaveAttribute('placeholder', 'common.unknown')
+    expect(screen.getByLabelText('models.price.output')).toHaveValue('2')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.type(reopened, '0')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
+      input: { perMillionTokens: 0, currency: CURRENCY.USD },
+      output: model.pricing.output
+    })
+
+    await user.clear(reopened)
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual(model.pricing)
+  })
+
+  it.each(['input', 'output', 'cache_read', 'cache_write'])('rejects a negative saved tier %s price', async (field) => {
+    const user = userEvent.setup()
+    const model = makePricingModel({
+      inputTokenTiers: [
+        {
+          minInputTokens: 100_000,
+          input: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+          output: { perMillionTokens: 12, currency: CURRENCY.USD }
+        }
+      ]
+    })
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const price = screen.getByLabelText(`models.price.${field}, tier 2`)
+    await user.clear(price)
+    await user.type(price, '-0.1')
+    if (field === 'output') {
+      await user.keyboard('{Enter}')
+    } else {
+      await user.tab()
+    }
+
+    expect(price).toHaveAttribute('aria-invalid', 'true')
+    expect(price).toHaveAccessibleDescription('models.price.validation_price')
+    expect(updateModelMock).not.toHaveBeenCalled()
+  })
+
   it('preserves explicit zero cache rates and unedited pricing fields when a price is saved', async () => {
     const user = userEvent.setup()
     const model = makeTieredPricingModel()
@@ -930,6 +1000,29 @@ describe('EditModelDrawer', () => {
         }
       ]
     })
+  })
+
+  it('rejects a negative price before a new tier has a boundary and saves the corrected tier', async () => {
+    const user = userEvent.setup()
+    const model = { ...modelWithFullPricing, pricing: undefined }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+    const price = screen.getByLabelText('models.price.input, tier 2')
+    await user.type(price, '-0.1')
+    await user.tab()
+
+    expect.soft(updateModelMock).not.toHaveBeenCalled()
+    expect(price).toHaveAttribute('aria-invalid', 'true')
+    expect(price).toHaveAccessibleDescription('models.price.validation_price')
+
+    await user.clear(price)
+    await user.type(price, '1.5')
+    await user.type(screen.getByLabelText('models.price.min_input_tokens, tier 2'), '100000')
+    await user.tab()
+
+    expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers).toMatchObject([
+      { minInputTokens: 100_000, input: { perMillionTokens: 1.5 } }
+    ])
   })
 
   it('saves valid base pricing while a new trailing tier is incomplete', async () => {

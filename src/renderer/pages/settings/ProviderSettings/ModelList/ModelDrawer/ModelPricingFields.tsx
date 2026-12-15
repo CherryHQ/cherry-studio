@@ -83,8 +83,8 @@ function TierPriceField({
         ) : null
       }>
       <div className={drawerClasses.responsiveValueRow}>
+        {/* A minimum would clamp negative prices to an explicit free rate on blur. */}
         <InputNumber
-          min={0}
           aria-label={ariaLabel}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}

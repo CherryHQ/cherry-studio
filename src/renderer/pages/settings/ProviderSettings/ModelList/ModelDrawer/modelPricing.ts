@@ -160,15 +160,24 @@ function parseModelPricingDraft(draft: ModelPricingDraft): {
   tiers?: ParsedModelPricingTier[]
 } {
   const errors: ModelPricingDraftErrors = draft.tiers.map(() => ({}))
-  const tiersToParse = [...draft.tiers]
-  while (tiersToParse.length > 1 && tiersToParse.at(-1)?.minInputTokens.trim() === '') {
-    tiersToParse.pop()
-  }
+  const lastActiveTier = draft.tiers.findLastIndex((tier, index) => index === 0 || tier.minInputTokens.trim() !== '')
   const parsedTiers: ParsedModelPricingTier[] = []
   let previousMinInputTokens = 0
 
-  for (const [index, tier] of tiersToParse.entries()) {
+  for (const [index, tier] of draft.tiers.entries()) {
     const tierErrors = errors[index]
+    const inputPrice = parsePrice(tier.inputPrice)
+    const outputPrice = parsePrice(tier.outputPrice)
+    const cacheReadPrice = parsePrice(tier.cacheReadPrice)
+    const cacheWritePrice = parsePrice(tier.cacheWritePrice)
+
+    if (inputPrice.error) tierErrors.inputPrice = inputPrice.error
+    if (outputPrice.error) tierErrors.outputPrice = outputPrice.error
+    if (cacheReadPrice.error) tierErrors.cacheReadPrice = cacheReadPrice.error
+    if (cacheWritePrice.error) tierErrors.cacheWritePrice = cacheWritePrice.error
+
+    if (index > lastActiveTier) continue
+
     let minInputTokens = 0
 
     if (index > 0) {
@@ -187,16 +196,6 @@ function parseModelPricingDraft(draft: ModelPricingDraft): {
         previousMinInputTokens = minInputTokens
       }
     }
-
-    const inputPrice = parsePrice(tier.inputPrice)
-    const outputPrice = parsePrice(tier.outputPrice)
-    const cacheReadPrice = parsePrice(tier.cacheReadPrice)
-    const cacheWritePrice = parsePrice(tier.cacheWritePrice)
-
-    if (inputPrice.error) tierErrors.inputPrice = inputPrice.error
-    if (outputPrice.error) tierErrors.outputPrice = outputPrice.error
-    if (cacheReadPrice.error) tierErrors.cacheReadPrice = cacheReadPrice.error
-    if (cacheWritePrice.error) tierErrors.cacheWritePrice = cacheWritePrice.error
 
     parsedTiers.push({
       minInputTokens,
