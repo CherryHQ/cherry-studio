@@ -32,7 +32,7 @@ import type * as FileProcessorModule from '../fileProcessor'
 
 const { resolveMock } = vi.hoisted(() => ({ resolveMock: vi.fn() }))
 vi.mock('../fileProcessor', async (importOriginal) => {
-  const actual = await importOriginal<FileProcessorModule>()
+  const actual = await importOriginal<typeof FileProcessorModule>()
   return { ...actual, materializeNativeFilePart: resolveMock }
 })
 
