@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -167,13 +167,13 @@ describe('render_ui in a message', () => {
     expect(screen.queryByRole('textbox', { name: 'City' }) !== null).toBe(drawn)
   })
 
-  it('blocks a completed Button that references a field pruned from Tabs', async () => {
-    await i18n.changeLanguage('zh-CN')
-    const user = userEvent.setup()
+  const hint = '此按钮需要的字段未显示在表单中。请直接在聊天输入框中回复。'
+
+  function prunedFieldView(state: 'input-streaming' | 'output-available' = 'output-available'): ToolCallView {
     const part = {
       type: 'tool-render_ui',
       toolCallId: 'call-pruned-field',
-      state: 'output-available',
+      state,
       input: {
         elements: [
           { id: 'tabs', type: 'Tabs', props: {}, children: ['card', 'tab'] },
@@ -184,15 +184,20 @@ describe('render_ui in a message', () => {
           { id: 'continue', type: 'Button', props: { label: 'Continue', message: 'Continue' } }
         ]
       },
-      output: 'ok'
+      ...(state === 'output-available' ? { output: 'ok' } : {})
     }
-    const view = projectToolCall(part as CherryMessagePart)!
+    return projectToolCall(part as CherryMessagePart)!
+  }
+
+  it('blocks a completed Button that references a field pruned from Tabs', async () => {
+    await i18n.changeLanguage('zh-CN')
+    const user = userEvent.setup()
+    const view = prunedFieldView()
     render(inMessage(view))
 
     expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
     const visit = screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' })
     expect(visit).toBeDisabled()
-    const hint = '此按钮需要的字段未显示在表单中。请直接在聊天输入框中回复。'
     expect(screen.getByText(hint)).toBeVisible()
     expect(visit).toHaveAccessibleDescription(hint)
     visit.click()
@@ -202,6 +207,60 @@ describe('render_ui in a message', () => {
     expect(continueButton).toBeEnabled()
     await user.click(continueButton)
     expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Continue')
+  })
+
+  it('keeps the pruned-field hint visible and Visit blocked throughout sending and reply generation', async () => {
+    await i18n.changeLanguage('zh-CN')
+    const user = userEvent.setup()
+    const { promise, resolve: finish } = Promise.withResolvers<boolean>()
+    list.sendMessage = vi.fn(() => promise)
+    const { rerender } = render(inMessage(prunedFieldView()))
+
+    function expectBlockedVisit() {
+      const visit = screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' })
+      expect(visit).toBeDisabled()
+      expect(screen.getByText(hint)).toBeVisible()
+      expect(visit).toHaveAccessibleDescription(hint)
+      return visit
+    }
+
+    expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
+    expectBlockedVisit().click()
+    expect(list.sendMessage).not.toHaveBeenCalled()
+
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    expect(continueButton).toBeEnabled()
+    await user.click(continueButton)
+    expectBlockedVisit()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+
+    list.generating = true
+    rerender(inMessage(prunedFieldView()))
+    await act(async () => {
+      finish(true)
+      await promise
+    })
+    expectBlockedVisit()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+
+    list.generating = false
+    rerender(inMessage(prunedFieldView()))
+    expectBlockedVisit()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
+    expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Continue')
+  })
+
+  it('shows the pruned-field hint as soon as render_ui finishes during a reply', async () => {
+    await i18n.changeLanguage('zh-CN')
+    list.generating = true
+    const { rerender } = render(inMessage(prunedFieldView('input-streaming')))
+    expect(screen.getByRole('button', { name: 'Visit' })).toBeDisabled()
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+
+    rerender(inMessage(prunedFieldView()))
+    expect(await screen.findByText(hint)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Visit' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
   })
 
   it('names a failed Assistant call without an empty server prefix', () => {

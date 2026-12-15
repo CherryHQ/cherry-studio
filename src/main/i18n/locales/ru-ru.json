@@ -294,6 +294,7 @@
   "dialog.select_folder": "Выбрать папку",
   "dialog.word_document": "Документ Word",
   "file_processing.errors.document_size_limit_exceeded": "Текущая служба разбора документов поддерживает файлы меньше {{maxSize}}. Сожмите или разделите этот файл, затем добавьте его снова.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "Локальная модель OCR ещё не загружена. Загрузите её в разделе «Настройки → Локальные модели → Локальное распознавание текста», затем выберите «Переиндексация». Языковые настройки системного распознавания текста не влияют на локальный анализ документов, для которого используется модель PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "Адрес сервера Open MinerU изменился. Повторите обработку документа, чтобы использовать новый сервер.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU вернул недопустимый или неподдерживаемый ответ.",
   "file_processing.errors.open_mineru_request_failed": "Запрос к Open MinerU завершился ошибкой (HTTP {{status}}). Проверьте адрес сервера и ключ API.",

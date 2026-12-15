@@ -55,12 +55,12 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const planQuota = cloudPresentation.quota
   const presentation: ErrorToastPresentation = planQuota ? { type: 'warning' } : errorToastPresentations[category]
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
+  const opensAccountSettings = classification.navTarget === '/settings/profile'
+  const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
   const configure = provider
     ? () =>
         openSettingsTab(
-          classification.navTarget === '/settings/profile'
-            ? '/settings/profile'
-            : `/settings/provider?id=${encodeURIComponent(provider.id)}`
+          opensAccountSettings ? '/settings/profile' : `/settings/provider?id=${encodeURIComponent(provider.id)}`
         )
     : undefined
   const billing = provider?.websites?.billing
@@ -77,7 +77,6 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
-  const actionLabelKey = `toast.error.${actionKind}`
   const run = actionKind ? actions[actionKind] : undefined
   let running = false
   const key = notifications[presentation.type]({
@@ -101,10 +100,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     action:
       run && actionKind
         ? {
-            label:
-              actionKind === 'billing' && !billing && !context.actions?.billing
-                ? i18n.t('toast.error.configure')
-                : i18n.t(actionLabelKey),
+            label: i18n.t(run === configure ? configureLabelKey : `toast.error.${actionKind}`),
             onClick: async () => {
               if (running || context.isCurrent?.() === false) return
               running = true

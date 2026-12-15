@@ -184,14 +184,59 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' }).disabled).toBe(true)
   })
 
-  it('does not show a missing-field hint when not interactive', () => {
-    renderUi(
-      { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
-      { interactive: false }
-    )
+  it.each([
+    { streaming: true, showHint: false },
+    { streaming: false, showHint: true }
+  ])(
+    'shows a missing-field hint only after input completes (interactive=false, streaming=$streaming)',
+    ({ streaming, showHint }) => {
+      renderUi(
+        { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
+        { interactive: false, streaming }
+      )
 
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
-    expect(screen.queryByText(/a field this button needs is missing/i)).toBeNull()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
+      expect(screen.queryByText(/a field this button needs is missing/i) !== null).toBe(showHint)
+    }
+  )
+
+  it('keeps a missing-field button wrapper at min-content width alongside enabled horizontal actions', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['actions'] },
+        {
+          id: 'actions',
+          type: 'Stack',
+          props: { direction: 'horizontal', gap: 'sm' },
+          children: ['reserve', 'preferences', 'itinerary', 'cancel']
+        },
+        { id: 'reserve', type: 'Button', props: { label: 'Reserve', message: 'Reserve {city}' } },
+        { id: 'preferences', type: 'Button', props: { label: 'Preferences', message: 'Preferences' } },
+        { id: 'itinerary', type: 'Button', props: { label: 'Itinerary', message: 'Itinerary' } },
+        { id: 'cancel', type: 'Button', props: { label: 'Cancel', message: 'Cancel' } }
+      ]
+    })
+
+    const reserve = screen.getByRole<HTMLButtonElement>('button', { name: 'Reserve' })
+    const hint = screen.getByText(/a field this button needs is missing/i, { selector: 'p' })
+    expect(reserve.disabled).toBe(true)
+    expect(reserve.getAttribute('aria-describedby')).toBe(hint.id)
+    fireEvent.click(reserve)
+    expect(onSend).not.toHaveBeenCalled()
+
+    const preferences = screen.getByRole<HTMLButtonElement>('button', { name: 'Preferences' })
+    expect(preferences.disabled).toBe(false)
+    expect(preferences.getAttribute('aria-describedby')).toBeNull()
+    await user.click(preferences)
+    expect(onSend.mock.calls).toEqual([['Preferences']])
+
+    // #27682: Keep Reserve from overlapping Preferences while allowing long hint words to wrap.
+    const wrapper = reserve.closest('div')
+    expect(wrapper).toBe(hint.parentElement)
+    expect.soft(wrapper?.classList).toContain('min-w-min')
+    expect.soft(wrapper?.classList).not.toContain('min-w-0')
+    expect.soft(hint.classList).toContain('wrap-anywhere')
   })
 
   it('restores a draft and reports every change', async () => {

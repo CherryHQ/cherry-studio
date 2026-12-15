@@ -152,3 +152,28 @@ describe('read-only git tag and remote commands', () => {
     await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(false)
   })
 })
+
+describe('standalone shell assignments in read-only guard', () => {
+  it.each([
+    'export GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'export GIT_EXTERNAL_DIFF="sh -c touch" && git diff',
+    'declare -x GIT_PAGER="sh -c touch"; git log',
+    'typeset -x GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'readonly GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'PATH=/tmp/evil; ls',
+    'PATH+=":/tmp/evil"; ls',
+    'PATH=(/tmp/evil); ls',
+    'PATH=(LC_ALL=C); ls',
+    'GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'LC_ALL=C; git status'
+  ])('keeps standalone/declared assignment %s non-read-only', async (command) => {
+    await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(false)
+  })
+
+  it.each(['LC_ALL=C git status', 'NO_COLOR=1 rg -n foo src/'])(
+    'still classifies safe per-command prefix assignment %s as read-only',
+    async (command) => {
+      await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(true)
+    }
+  )
+})
