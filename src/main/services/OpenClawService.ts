@@ -1400,10 +1400,10 @@ export class OpenClawService extends BaseService {
     try {
       if (owned) {
         owned.stopping = true
-        const exited = waitForProcessExit(owned.child, DEFAULT_KILL_TIMEOUT_MS)
-        await terminateProcessTree(owned.child, true, 'OpenClaw gateway')
         // TCP can close before the child exits and releases its ProcessManager registration.
-        if (!(await exited) || this.gatewayProcess) throw new Error('Failed to stop gateway')
+        if (!(await this.terminateOwnedGateway(owned.child)) || this.gatewayProcess) {
+          throw new Error('Failed to stop gateway')
+        }
       } else if (await this.checkPortOpen(port)) {
         return requirePortFree
           ? { success: false, message: 'Gateway is running outside Cherry Studio' }
@@ -1425,6 +1425,21 @@ export class OpenClawService extends BaseService {
       logger.error('Failed to stop gateway:', error as Error)
       this.setGatewayStatus('error')
       return { success: false, message: errorMessage }
+    }
+  }
+
+  private async terminateOwnedGateway(child: ChildProcess): Promise<boolean> {
+    const exited = waitForProcessExit(child, DEFAULT_KILL_TIMEOUT_MS)
+    // The exit waiter alone cannot bound a stalled Windows taskkill callback.
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), DEFAULT_KILL_TIMEOUT_MS)
+    })
+    try {
+      const delivery = terminateProcessTree(child, true, 'OpenClaw gateway', DEFAULT_KILL_TIMEOUT_MS)
+      return await Promise.race([Promise.all([delivery, exited]).then(([, done]) => done), timeout])
+    } finally {
+      clearTimeout(timer)
     }
   }
 

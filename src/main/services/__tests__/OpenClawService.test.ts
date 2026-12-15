@@ -240,7 +240,7 @@ function createModel(overrides: Partial<DataModel> = {}): DataModel {
   }
 }
 
-const { ProcessManager } = await import('@main/services/process')
+const { DEFAULT_KILL_TIMEOUT_MS, ProcessManager } = await import('@main/services/process')
 let processManager: InstanceType<typeof ProcessManager>
 
 describe('OpenClawService gateway status state machine', () => {
@@ -1668,7 +1668,7 @@ describe('OpenClawService gateway status state machine', () => {
 
       await expect(service.stopGateway()).resolves.toEqual({ success: true })
 
-      expect(terminateProcessTreeMock).toHaveBeenCalledWith(child, true, 'OpenClaw gateway')
+      expect(terminateProcessTreeMock).toHaveBeenCalledWith(child, true, 'OpenClaw gateway', DEFAULT_KILL_TIMEOUT_MS)
       expect(gatewayExitWarnings()).toEqual([])
     })
 
@@ -2958,6 +2958,44 @@ describe('OpenClawService gateway status state machine', () => {
             }
           }
         )
+
+        it('bounds Windows termination delivery when taskkill stalls and allows retry', async () => {
+          platformMock.isWin = true
+          const child = await start()
+          prefer(b)
+          await expect(service.startGateway(b)).resolves.toEqual({
+            success: false,
+            message: expect.stringMatching(/stop.*19123.*19234/i)
+          })
+
+          vi.useFakeTimers()
+          const { promise: delivery, reject: rejectLate } = Promise.withResolvers<void>()
+          terminateProcessTreeMock.mockImplementationOnce(() => delivery)
+          const settled = vi.fn()
+          const stopped = service.stopGateway()
+          void stopped.then(settled)
+          await vi.advanceTimersByTimeAsync(DEFAULT_KILL_TIMEOUT_MS - 1)
+          expect(settled).not.toHaveBeenCalled()
+          await vi.advanceTimersByTimeAsync(1)
+          expect(settled).toHaveBeenCalledOnce()
+          await expect(stopped).resolves.toEqual({ success: false, message: 'Failed to stop gateway' })
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'error')
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${a}/ws`)
+          expect(child.exitCode).toBeNull()
+          expect(child.signalCode).toBeNull()
+          expect(processManager.get('openclaw-gateway')).toBeDefined()
+
+          await expect(service.stopGateway()).resolves.toEqual({ success: true })
+          expect(child.exitCode).toBe(0)
+          expect(processManager.get('openclaw-gateway')).toBeUndefined()
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'stopped')
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${b}/ws`)
+
+          rejectLate(new Error('late taskkill timeout'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(cacheSetSharedMock).toHaveBeenLastCalledWith('feature.openclaw.gateway_status', 'stopped')
+          expect(service.gatewayUrl).toBe(`ws://127.0.0.1:${b}/ws`)
+        })
 
         it('waits for delayed exit after TCP closure before immediately starting on B', async () => {
           prefer(a)
