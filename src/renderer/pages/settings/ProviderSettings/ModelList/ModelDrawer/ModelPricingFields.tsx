@@ -287,11 +287,22 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
     (nextDraft: ModelPricingDraft, nextCurrencySymbol: ModelPricingCurrencySymbol = currencySymbol) => {
       const result = buildModelPricingFromDraft(pricing, nextDraft, nextCurrencySymbol)
       setErrors(result.errors)
+      if (!result.pricing) {
+        return
+      }
+
+      const normalizedDraft = createModelPricingDraft(result.pricing)
+      if (nextDraft.tiers.slice(0, normalizedDraft.tiers.length).some((tier) => !tier.committed)) {
+        setDraft({
+          ...nextDraft,
+          tiers: [...normalizedDraft.tiers, ...nextDraft.tiers.slice(normalizedDraft.tiers.length)]
+        })
+      }
+
       if (
-        result.pricing &&
-        (retrySave ||
-          nextCurrencySymbol !== getModelPricingCurrencySymbol(pricing) ||
-          !isEqual(nextDraft, createModelPricingDraft(pricing)))
+        retrySave ||
+        nextCurrencySymbol !== getModelPricingCurrencySymbol(pricing) ||
+        !isEqual(normalizedDraft, createModelPricingDraft(pricing))
       ) {
         onCommit(result.pricing)
       }

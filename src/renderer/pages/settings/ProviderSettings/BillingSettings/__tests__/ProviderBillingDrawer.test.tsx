@@ -113,6 +113,25 @@ describe('provider billing draft', () => {
     expect(within(preview).getByRole('row', { name: '00:00–24:00 0.3 1.2 0.3 0.3' })).toBeVisible()
   })
 
+  it('shows Unable to estimate for a saved unknown-rate additional input-token tier in the unit price preview', () => {
+    const unknown = { perMillionTokens: null, currency: 'USD' as const }
+    const pricing = {
+      input: { perMillionTokens: 2, currency: 'USD' as const },
+      output: { perMillionTokens: 5, currency: 'USD' as const },
+      inputTokenTiers: [{ minInputTokens: 1000, input: unknown, output: unknown }]
+    }
+    MockUseDataApiUtils.mockQueryData('/models', [{ ...model, pricing }])
+    render(<ProviderBillingDrawer provider={{ ...provider, settings: {} }} onClose={() => {}} />)
+
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: /From 0 input tokens \(inclusive\) 2 5 2 2$/ })).toBeVisible()
+    expect(
+      preview.getByRole('row', {
+        name: /From 1000 input tokens \(inclusive\) Unable to estimate Unable to estimate Unable to estimate Unable to estimate$/
+      })
+    ).toBeVisible()
+  })
+
   it('shows CherryIN weekday rates without quoting an ambiguous cache-write rate', () => {
     const official = ProviderSchema.parse({
       ...provider,
