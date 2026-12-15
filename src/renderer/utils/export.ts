@@ -1,3 +1,6 @@
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { visit } from 'unist-util-visit'
+
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { readTextFile } from '@renderer/utils/file'
 import { markdownToPlainText } from '@renderer/utils/markdown'
@@ -43,63 +46,31 @@ interface MarkdownSegment {
   isCode: boolean
 }
 
-const FENCE_OPEN_REGEX = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/
-const FENCE_CLOSE_REGEX = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
-
-/**
- * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
- * so nested, empty, and unclosed code fences keep their exact contents untouched.
- */
 function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
-  const lines = content.match(/[^\n]*\n|[^\n]+$/g)
-  if (!lines) return [{ text: content, isCode: false }]
+  if (!content.includes('```') && !content.includes('~~~')) return [{ text: content, isCode: false }]
 
+  // Micromark strips a leading BOM before computing source offsets.
+  const bomOffset = content.charCodeAt(0) === 0xfeff ? 1 : 0
   const segments: MarkdownSegment[] = []
-  let buffer = ''
-  let openFence: { char: '`' | '~'; length: number } | null = null
+  let cursor = 0
 
-  const flush = (isCode: boolean) => {
-    if (!buffer) return
-    segments.push({ text: buffer, isCode })
-    buffer = ''
-  }
+  visit(fromMarkdown(content), 'code', (node) => {
+    const { start, end } = node.position ?? {}
+    if (start?.offset === undefined || end?.offset === undefined) return
 
-  for (const line of lines) {
-    const lineBreakIndex = line.endsWith('\r\n') ? line.length - 2 : line.endsWith('\n') ? line.length - 1 : line.length
-    const lineBody = line.slice(0, lineBreakIndex)
-    const lineBreak = line.slice(lineBreakIndex)
+    // Indented code nodes start on whitespace and still receive citation processing.
+    const opener = start.offset + bomOffset
+    if (content[opener] !== '`' && content[opener] !== '~') return
 
-    if (!openFence) {
-      const match = FENCE_OPEN_REGEX.exec(lineBody)
-      if (match) {
-        const [, fence, info] = match
-        const char = fence[0] as '`' | '~'
-        // Backtick fence info strings cannot contain backticks (keeps line-leading inline code intact).
-        if (char === '~' || !info.includes('`')) {
-          flush(false)
-          openFence = { char, length: fence.length }
-          buffer = line
-          continue
-        }
-      }
-      buffer += line
-      continue
-    }
+    // Keep list markers and indentation out of prose whitespace normalization.
+    const lineStart = opener - start.column + 1
+    const codeEnd = end.offset + bomOffset
+    if (cursor < lineStart) segments.push({ text: content.slice(cursor, lineStart), isCode: false })
+    segments.push({ text: content.slice(lineStart, codeEnd), isCode: true })
+    cursor = codeEnd
+  })
 
-    const closeMatch = FENCE_CLOSE_REGEX.exec(lineBody)
-    if (closeMatch && closeMatch[1][0] === openFence.char && closeMatch[1].length >= openFence.length) {
-      buffer += lineBody
-      flush(true)
-      openFence = null
-      // Keep the trailing line break in prose so adjacent lines normalize unchanged.
-      buffer = lineBreak
-      continue
-    }
-
-    buffer += line
-  }
-
-  flush(openFence !== null)
+  if (cursor < content.length) segments.push({ text: content.slice(cursor), isCode: false })
   return segments
 }
 

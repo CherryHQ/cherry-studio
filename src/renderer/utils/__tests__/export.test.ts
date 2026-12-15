@@ -719,6 +719,58 @@ Final paragraph [^8].`
     expect(processCitations(input, 'normalize')).toBe(`1. Run this [^1]:\n${code}\n2. Done [^2].`)
   })
 
+  describe.each(['remove', 'normalize'] as const)('fence boundaries in %s mode', (mode) => {
+    const body = mode === 'remove' ? 'Body .' : 'Body [^3].'
+    const run = mode === 'remove' ? 'Run :' : 'Run [^1]:'
+    const code = '    ~~~ts\n    values[2]\n    ~~~'
+
+    test('preserves a four-space fence inside a two-digit list item', () => {
+      const input = `10. Run:\n${code}\n11. Body [3].`
+
+      expect(processCitations(input, mode)).toBe(`10. Run:\n${code}\n11. ${body}`)
+    })
+
+    test('measures closing indentation relative to the list item after U+2028 in the info string', () => {
+      const block = '       ~~~ts\u2028meta\n        ~~~\n    values[2]\n       ~~~'
+      const input = `10. Run:\n${block}\n    After [4].\n11. Body [3].`
+      const after = mode === 'remove' ? 'After .' : 'After [^4].'
+
+      expect(processCitations(input, mode)).toBe(`10. Run:\n${block}\n    ${after}\n11. ${body}`)
+    })
+
+    test('processes indented code alongside fenced code', () => {
+      const input = 'Intro.\n\n    values[7]\n\n~~~ts\nvalues[2]\n~~~\nBody [3].'
+      const indented = mode === 'remove' ? '    values' : '    values[^7]'
+
+      expect(processCitations(input, mode)).toBe(`Intro.\n\n${indented}\n\n~~~ts\nvalues[2]\n~~~\n${body}`)
+    })
+
+    test('preserves the space between a list marker and a same-line opener', () => {
+      const block = '10. ~~~ts\n    values[2]\n    ~~~'
+
+      expect(processCitations(`${block}\n11. Body [3].`, mode)).toBe(`${block}\n11. ${body}`)
+    })
+
+    test('ends an unclosed fence at the list item boundary', () => {
+      const block = '10. Run:\n    ~~~ts\n    values[2]'
+
+      expect(processCitations(`${block}\n11. Body [3].`, mode)).toBe(`${block}\n11. ${body}`)
+    })
+
+    test('aligns fence offsets after a leading BOM', () => {
+      const input = `\uFEFF10. Run [1]:\n${code}\n11. Body [3].`
+
+      expect(processCitations(input, mode)).toBe(`10. ${run}\n${code}\n11. ${body}`)
+    })
+
+    test('preserves a list fence inside a blockquote', () => {
+      const block = '>     ~~~ts\n>     values[2]\n>     ~~~'
+      const input = `> 10. Run [1]:\n${block}\n> 11. Body [3].`
+
+      expect(processCitations(input, mode)).toBe(`> 10. ${run}\n${block}\n> 11. ${body}`)
+    })
+  })
+
   test('keeps a code block whose delimiter is indented by 4 spaces unchanged', () => {
     const input = '~~~ts\u2028meta\n    ~~~\nvalues[2]\n~~~\nBody [3].'
     const code = '~~~ts\u2028meta\n    ~~~\nvalues[2]\n~~~'
