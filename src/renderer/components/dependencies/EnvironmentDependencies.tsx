@@ -714,7 +714,8 @@ function DependencyToolItem({
   failure,
   installAction,
   installing,
-  removing
+  removing,
+  operation
 }: {
   layout: DependencyLayout
   name: string
@@ -726,6 +727,7 @@ function DependencyToolItem({
   installAction: ReactNode
   installing: boolean
   removing: boolean
+  operation?: BinaryOperation
 }) {
   const { t } = useTranslation()
   if (layout === 'list') {
@@ -764,7 +766,7 @@ function DependencyToolItem({
           </div>
         </SettingRow>
         {failure}
-        {installAction && installing && <BinaryInstallingHint />}
+        {installing && <BinaryInstallingHint operation={operation} />}
       </div>
     )
   }
@@ -785,11 +787,13 @@ function DependencyToolItem({
       )}
       {links}
       {failure}
-      {installAction && (
+      {installAction ? (
         <div className="mt-3 pt-3">
           {installAction}
-          {installing && <BinaryInstallingHint />}
+          {installing && <BinaryInstallingHint operation={operation} />}
         </div>
+      ) : (
+        installing && <BinaryInstallingHint operation={operation} />
       )}
     </div>
   )
@@ -1066,7 +1070,13 @@ const BinaryToolPresetCard: FC<{
       actions={actions}
       failure={
         (failedInstall || failedRemove) &&
-        !busy && <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
+        !busy && (
+          <BinaryInstallFailureRow
+            error={operation.error}
+            stage={operation.stage}
+            onShowError={() => onShowError(operation.error)}
+          />
+        )
       }
       installAction={
         canInstall &&
@@ -1082,6 +1092,7 @@ const BinaryToolPresetCard: FC<{
       }
       installing={installing}
       removing={removing}
+      operation={operation}
     />
   )
 }
@@ -1242,7 +1253,13 @@ const CustomToolCard: FC<{
       }
       failure={
         (failedInstall || failedRemove) &&
-        !busy && <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
+        !busy && (
+          <BinaryInstallFailureRow
+            error={operation.error}
+            stage={operation.stage}
+            onShowError={() => onShowError(operation.error)}
+          />
+        )
       }
       installAction={
         canInstall &&
@@ -1258,6 +1275,7 @@ const CustomToolCard: FC<{
       }
       installing={installing}
       removing={removing}
+      operation={operation}
     />
   )
 }
