@@ -180,6 +180,7 @@
   * [贡献代码](contribution/code.md)
   * [贡献文档](contribution/docs.md)
 * **关于**
+  * [社区版与企业版对比](contact-us/editions-comparison.md)
   * [商务合作](contact-us/questions.md)
 
 ## 移动版

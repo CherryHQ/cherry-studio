@@ -74,7 +74,9 @@ export function resolveAgentToolPresentation<T extends AgentToolsType>(
   hasError?: boolean
 ): ResolvedAgentToolPresentation {
   const presenter = agentToolPresenters[toolName]
-  if (!presenter) return { key: toolName, header: null }
+  if (!presenter) {
+    return { key: toolName, header: hasError ? <CanonicalFallbackLabel label={toolName} /> : null }
+  }
   return presenter({ input, output, hasError })
 }
 

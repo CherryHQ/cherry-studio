@@ -151,6 +151,8 @@ const logger = loggerService.withContext('LocalAgentDirectory')
 function presetDisplayName(preset: LocalAgentPreset, savedName?: string) {
   if ((preset.id === 'qoder' || preset.id === 'qoder-global') && (savedName === 'Qoder' || savedName === 'Qoder CN'))
     return preset.name
+  if (preset.id === 'codebuddy-code' && (savedName === 'Codebuddy Code' || savedName === 'CodeBuddy Code'))
+    return preset.name
   return savedName ?? preset.name
 }
 
@@ -1485,7 +1487,7 @@ export function LocalAgentDetails({
       {editing && (
         <LocalAgentAdvancedSettings
           config={initial}
-          name={agent?.name ?? preset?.name ?? ''}
+          name={preset ? displayName : (agent?.name ?? '')}
           preset={preset}
           detection={detection}
           hasAgent={!!agent}

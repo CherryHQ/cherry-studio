@@ -19,6 +19,7 @@ import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvide
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
+import { QuitConfirmationHost } from '@renderer/components/QuitConfirmationHost'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
@@ -160,6 +161,7 @@ export function MainWindowContent(): React.ReactElement {
           <DictationShortcutHost />
           <VoicePlaybackHost />
           {providerSetupStatus === 'pending' ? null : <PrivacyPolicyUpdateGate />}
+          <QuitConfirmationHost />
         </MandatoryGateProvider>
       </SidebarShortcutRegistryProvider>
     </TabsProvider>

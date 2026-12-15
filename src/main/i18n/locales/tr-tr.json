@@ -294,6 +294,7 @@
   "dialog.select_folder": "Klasör Seç",
   "dialog.word_document": "Word Belgesi",
   "file_processing.errors.document_size_limit_exceeded": "Geçerli belge ayrıştırma hizmeti, dosyaların {{maxSize}} boyutundan küçük olmasını gerektiriyor. Bu dosyayı sıkıştırın veya bölün, ardından yeniden ekleyin.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "Yerel OCR modeli henüz indirilmedi. Modeli Ayarlar → Yerel Modeller → Yerel OCR bölümünden indirin, ardından “Yeniden Dizine Ekle” seçeneğini seçin. Sistemin OCR dil ayarları, PaddleOCR modelini kullanan yerel belge çözümlemesini etkilemez.",
   "file_processing.errors.open_mineru_endpoint_changed": "Open MinerU sunucu adresi değişti. Yeni sunucuyu kullanmak için belgeyi yeniden işlemeyi deneyin.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU geçersiz veya desteklenmeyen bir yanıt döndürdü.",
   "file_processing.errors.open_mineru_request_failed": "Open MinerU isteği başarısız oldu (HTTP {{status}}). Sunucu adresini ve API anahtarını kontrol edin.",

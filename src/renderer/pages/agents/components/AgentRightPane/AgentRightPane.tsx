@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, FolderOpen, GitBranch, Waypoints } from 'lucide-react'
+import { ArrowLeft, Bot, FolderOpen, GitBranch, TerminalSquare, Waypoints } from 'lucide-react'
 import { Globe } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
@@ -75,6 +75,7 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
+import { letters, StreamStyleContext } from '@renderer/components/StreamText'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
@@ -159,6 +160,9 @@ function toBrowsableHtmlUrl(filePath: string): string | null {
   return absolutePath.success ? toSafeFileUrl(absolutePath.data, extension) : null
 }
 
+const TerminalPane = lazy(() =>
+  import('@renderer/components/terminal/TerminalPane').then((module) => ({ default: module.TerminalPane }))
+)
 const TracePane = lazy(() =>
   import('@renderer/components/chat/trace/TracePane').then((module) => ({ default: module.TracePane }))
 )
@@ -298,6 +302,7 @@ interface AgentRightPaneActions {
 }
 
 interface AgentRightPanelScope {
+  terminalTitle: string
   browserTitle: string
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
@@ -1023,6 +1028,7 @@ function AgentRightPaneStateProvider({
   const scope = useMemo<AgentRightPanelScope>(
     () => ({
       browserTitle: t('agent.right_pane.tabs.browser'),
+      terminalTitle: t('terminal.title'),
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
       hasSystemWorkspaceEntries,
@@ -1407,7 +1413,9 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
     <ProjectionReaderProvider reader={partReader}>
       <MessageListProvider value={flowProviderValue} taskRows={partsByMessageId} taskTarget={target}>
         <div className="h-full min-h-0 [&_.MessageFooter]:hidden [&_.group-menu-bar]:hidden [&_.message-avatar]:hidden [&_.message-header-info-wrap]:hidden [&_.message-user_.message-content-container]:rounded-lg [&_.message-user_.message-content-container]:bg-background-subtle [&_.message-user_.message-content-container]:text-muted-foreground [&_.message-user>div>div]:max-w-full [&_.narrow-mode]:px-4!">
-          <MessageList scrollPositionKey={`${topic.id}:flow:${toolCallId}`} />
+          <StreamStyleContext value={letters}>
+            <MessageList scrollPositionKey={`${topic.id}:flow:${toolCallId}`} />
+          </StreamStyleContext>
         </div>
       </MessageListProvider>
     </ProjectionReaderProvider>
@@ -1902,6 +1910,7 @@ function resolveAgentTraceReadiness(scope: AgentRightPanelScope): RightPanelRead
 /** Stable capability registry; runtime messages are intentionally absent. */
 const TRACE_PANE_ID = 'trace'
 const BROWSER_PANE_ID = 'browser'
+const TERMINAL_PANE_ID = 'terminal'
 const AGENT_RESOURCE_PANE_CAPABILITY = createResourcePaneCapability<AgentRightPanelScope>({
   instanceKey: 'agent-resources'
 })
@@ -1939,6 +1948,22 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
     })
   },
   AGENT_BROWSER_PANE_CAPABILITY,
+  {
+    component: ({ active, scope }) =>
+      scope.meta.sessionId ? (
+        <Suspense fallback={null}>
+          <TerminalPane sessionId={scope.meta.sessionId} active={active} />
+        </Suspense>
+      ) : null,
+    resolve: (scope) => ({
+      id: TERMINAL_PANE_ID,
+      instanceKey: `session:${scope.meta.sessionId ?? ''}:terminal`,
+      title: scope.terminalTitle,
+      readiness: scope.meta.sessionId && scope.meta.conversationState === 'ready' ? 'ready' : 'unavailable',
+      headerMode: 'content',
+      canMaximize: true
+    })
+  },
   AGENT_TRACE_PANE_CAPABILITY,
   {
     component: AgentFlowRightPanel,
@@ -1994,6 +2019,11 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
           icon={<Globe className="size-3.5" />}
         />
       )}
+      <RightPanelShortcut
+        tab={TERMINAL_PANE_ID}
+        label={t('terminal.title')}
+        icon={<TerminalSquare className="size-3.5" />}
+      />
       <AgentSessionDetailsToggle>
         <AgentDetailsContent />
       </AgentSessionDetailsToggle>

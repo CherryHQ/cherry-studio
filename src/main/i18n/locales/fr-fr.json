@@ -294,6 +294,7 @@
   "dialog.select_folder": "Sélectionner un dossier",
   "dialog.word_document": "Document Word",
   "file_processing.errors.document_size_limit_exceeded": "Le service actuel d’analyse de documents exige des fichiers inférieurs à {{maxSize}}. Compressez ou fractionnez ce fichier, puis ajoutez-le à nouveau.",
+  "file_processing.errors.local_ocr_model_not_downloaded": "Le modèle OCR local n’a pas encore été téléchargé. Téléchargez-le dans Paramètres → Modèles locaux → OCR local, puis sélectionnez « Réindexer ». Les paramètres de langue de l’OCR du système n’ont aucun effet sur l’analyse locale des documents, qui utilise le modèle PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "L’adresse du serveur Open MinerU a changé. Relancez le traitement du document pour utiliser le nouveau serveur.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU a renvoyé une réponse invalide ou non prise en charge.",
   "file_processing.errors.open_mineru_request_failed": "La requête Open MinerU a échoué (HTTP {{status}}). Vérifiez l’adresse du serveur et la clé API.",

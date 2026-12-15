@@ -109,6 +109,7 @@ type AgentToolCallCardProps = {
   isStreaming?: boolean
   status?: ToolStatus
   hasError?: boolean
+  errorText?: string
   isCherrySessionTool?: boolean
   openFlowOnClick?: boolean
   showInlineDetails?: boolean
@@ -123,6 +124,7 @@ export function AgentToolCallCard({
   isStreaming = false,
   status,
   hasError = false,
+  errorText: propErrorText,
   isCherrySessionTool = false,
   openFlowOnClick = false,
   showInlineDetails = true
@@ -186,9 +188,11 @@ export function AgentToolCallCard({
               : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const hasPresentationBody = Boolean(deferredOutput) || Boolean(presentation.renderBody)
-  const errorText = shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
-    ? extractToolErrorText(output)
-    : undefined
+  const hasMissingFallbackOutput = presentation.key === 'unknown-tool' && !deferredOutput && output == null
+  const errorText =
+    hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
+      ? (propErrorText ?? extractToolErrorText(output))
+      : undefined
   const renderBody = deferredOutput
     ? () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
     : presentation.renderBody

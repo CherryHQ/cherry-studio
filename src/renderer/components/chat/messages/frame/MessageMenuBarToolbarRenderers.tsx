@@ -78,8 +78,10 @@ const ActionButtonWithConfirm = ({
 }) => {
   const disabled = !action.availability.enabled
   const label = typeof action.label === 'string' ? action.label : undefined
+  const completedOnly = action.id === 'copy' || action.id === 'assistant-regenerate'
   const button = (
     <MessageActionButton
+      data-stream-action={completedOnly ? '' : undefined}
       className="message-action-button"
       aria-label={label}
       onClick={(e) => {
@@ -104,6 +106,7 @@ const ActionButtonWithConfirm = ({
       disabled={disabled}>
       {(open) => (
         <MessageActionButton
+          data-stream-action={completedOnly ? '' : undefined}
           className="message-action-button"
           aria-label={label}
           onClick={(e) => {

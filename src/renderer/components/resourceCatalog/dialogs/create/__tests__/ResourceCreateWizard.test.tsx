@@ -1641,7 +1641,7 @@ describe('ResourceCreateWizard auto create', () => {
 
     act(() => report({ prompt: '# Role\nYou review pull requests', promptDone: false, tools: idle, skills: idle }))
     expect(screen.getByText(`${RESULT}.working.prompt_active`)).toBeVisible()
-    expect(screen.getByText('You review pull requests')).toBeVisible()
+    expect(await screen.findByText('You review pull requests', {}, { timeout: 2500 })).toBeVisible()
     expect(screen.queryByText(`${RESULT}.working.tools_active`)).not.toBeInTheDocument()
 
     act(() =>

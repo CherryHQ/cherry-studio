@@ -5,6 +5,7 @@ import {
   CodeXml,
   Database,
   ExternalLink,
+  Film,
   Folder,
   Globe,
   Loader2,
@@ -56,6 +57,8 @@ import { providers as providerConfigs } from './providers/config'
 const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.flomo]: NotebookPen,
   [BuiltinMcpServerNames.qveris]: SearchCode,
+  [BuiltinMcpServerNames.kling]: Film,
+  [BuiltinMcpServerNames.klingCn]: Film,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
   [BuiltinMcpServerNames.sequentialThinking]: Workflow,
   [BuiltinMcpServerNames.fetch]: Globe,

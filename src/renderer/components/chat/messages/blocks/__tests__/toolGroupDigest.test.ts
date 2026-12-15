@@ -78,13 +78,15 @@ function makeToolItem(
       ? { phase: 'running' }
       : phase === 'awaiting-approval'
         ? { phase: 'awaiting-approval' }
-        : phase === 'error'
-          ? {
-              phase: 'error',
-              errorText: 'failed',
-              output: { storage: 'inline', raw: { isError: true }, isError: true }
-            }
-          : { phase: 'done', output: { storage: 'inline', raw: {}, isError: false } }
+        : phase === 'denied'
+          ? { phase: 'denied' }
+          : phase === 'error'
+            ? {
+                phase: 'error',
+                errorText: 'failed',
+                output: { storage: 'inline', raw: { isError: true }, isError: true }
+              }
+            : { phase: 'done', output: { storage: 'inline', raw: {}, isError: false } }
 
   const view: ToolCallView = {
     id,
@@ -372,5 +374,15 @@ describe('toolGroupDigest', () => {
       expect(folds[0].kind === 'explore' && folds[0].digest).toEqual(linearDigest)
       expect(elapsedMs).toBeLessThan(1000)
     })
+  })
+})
+
+it.each(['error', 'denied'] as const)('does not report a plan update for a lone %s', (phase) => {
+  const digest = digestToolItems([
+    makeToolItem('plan', { name: 'TodoWrite', canonicalTool: { kind: 'todo_write', todos: [] }, phase })
+  ])
+  expect(formatToolGroupDigest(digest, t)).toEqual({
+    summary: undefined,
+    errorLabel: phase === 'error' ? '1 failed' : undefined
   })
 })

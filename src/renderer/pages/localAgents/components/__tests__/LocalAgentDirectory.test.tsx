@@ -131,6 +131,13 @@ describe('local agent settings navigation', () => {
     expect(screen.getByText('Qoder CN')).toBeVisible()
   })
 
+  it('shows WorkBuddy Code when an earlier default name was saved', () => {
+    publishAgent(localAgent('Codebuddy Code', { presetId: 'codebuddy-code' }))
+    render(<LocalAgentDirectory />)
+    expect(screen.getByText('WorkBuddy Code')).toBeVisible()
+    expect(screen.queryByText('Codebuddy Code')).toBeNull()
+  })
+
   it('runs TRAE terminal login even when ACP advertises an enterprise PAT method', async () => {
     navigation.search = { id: 'trae' }
     publishAgent(localAgent('TRAE', { presetId: 'trae' }))

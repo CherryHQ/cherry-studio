@@ -222,7 +222,9 @@ const TranslatePage: FC = () => {
   const [enableMarkdown] = usePreference('feature.translate.page.enable_markdown')
 
   const [translateInput, setTranslateInput] = useCache('translate.input')
-  const [translateOutput, setTranslateOutput] = useCache('translate.output')
+  const [cachedOutput, setCachedOutput] = useCache('translate.output')
+  const [translateOutput, setTranslateOutput] = useState(cachedOutput)
+  const receivedOutput = useRef(cachedOutput)
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
   const {
@@ -231,21 +233,39 @@ const TranslatePage: FC = () => {
     cancel
   } = useTranslate({
     loggerContext: 'TranslatePage',
-    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
+    onResponse: (text, isComplete) => {
+      receivedOutput.current = text
+      if (isComplete) setCachedOutput(text)
+      smoothUpdate(text, isComplete)
+    }
   })
 
-  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
+  // Stop and unmount can interrupt a phrase without a final provider callback.
+  useEffect(() => {
+    if (!isTranslating) return
+    return () => setCachedOutput(receivedOutput.current)
+  }, [isTranslating, setCachedOutput])
+
+  const {
+    reset: resetOutputStream,
+    update: smoothUpdate,
+    pending: displayPending
+  } = useSmoothStream({
     onUpdate: setTranslateOutput,
     streamDone: !isTranslating,
-    initialText: translateOutput
+    initialText: translateOutput,
+    unit: 'phrase',
+    markdown: enableMarkdown
   })
   const [outputRevision, setOutputRevision] = useState(0)
   const smoothReset = useCallback(
     (text = '') => {
       setOutputRevision((revision) => revision + 1)
+      receivedOutput.current = text
+      setCachedOutput(text)
       resetOutputStream(text)
     },
-    [resetOutputStream]
+    [resetOutputStream, setCachedOutput]
   )
   const [inputCopied, setInputCopied] = useTemporaryValue(false, 2000)
   const [outputCopied, setOutputCopied] = useTemporaryValue(false, 2000)
@@ -350,16 +370,17 @@ const TranslatePage: FC = () => {
 
   const onCopyOutput = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(translateOutput)
+      await navigator.clipboard.writeText(receivedOutput.current)
       setOutputCopied(true)
     } catch (error) {
       logger.error('Failed to copy text to clipboard:', error as Error)
       toast.error(t('common.copy_failed'))
     }
-  }, [setOutputCopied, t, translateOutput])
+  }, [setOutputCopied, t])
 
   const onExportOutputToNotes = useCallback(() => {
-    const translationResult = translateOutput.trim()
+    if (isTranslating || displayPending) return
+    const translationResult = receivedOutput.current.trim()
     if (!translationResult) return
 
     void exportContentToNotes(getTitleFromTranslationResult(translationResult), translationResult, notesPath).catch(
@@ -367,7 +388,7 @@ const TranslatePage: FC = () => {
         logger.error('Failed to export output to notes:', error as Error)
       }
     )
-  }, [notesPath, translateOutput])
+  }, [notesPath, isTranslating, displayPending])
 
   const translate = useCallback(
     async (
@@ -737,7 +758,7 @@ const TranslatePage: FC = () => {
         pdfTextRequestIdRef.current += 1
         pdfTextCacheRef.current = null
         pdfTextFallbackStartedRef.current = false
-        prePdfOutputRef.current = translateOutput
+        prePdfOutputRef.current = receivedOutput.current
         setPdfTextFallbackActive(false)
         setPdfTextOcrRequired(false)
         setIsPdfTextExtracting(false)
@@ -752,7 +773,7 @@ const TranslatePage: FC = () => {
         await readFile(file)
       }
     },
-    [readFile, resetPdfMode, startOcr, t, translateOutput]
+    [readFile, resetPdfMode, startOcr, t]
   )
 
   const handleSelectFile = useCallback(async () => {
@@ -1037,11 +1058,12 @@ const TranslatePage: FC = () => {
                       ocrRequired: pdfTextOcrRequired,
                       content: (
                         <TranslateOutputPane
+                          scrollGuard={isProgrammaticScroll}
                           key={outputRevision}
                           ref={outputTextRef}
                           translatedContent={translateOutput}
                           enableMarkdown={enableMarkdown}
-                          translating={isTranslating || isDetecting || isPdfTextExtracting}
+                          translating={displayPending || isTranslating || isDetecting || isPdfTextExtracting}
                           copied={outputCopied}
                           onCopy={onCopyOutput}
                           onExportToNotes={onExportOutputToNotes}
@@ -1085,11 +1107,12 @@ const TranslatePage: FC = () => {
             </section>
             <section className="flex min-h-0 min-w-0 flex-col border-border border-l-[0.5px]">
               <TranslateOutputPane
+                scrollGuard={isProgrammaticScroll}
                 key={outputRevision}
                 ref={outputTextRef}
                 translatedContent={translateOutput}
                 enableMarkdown={enableMarkdown}
-                translating={isTranslating || isDetecting}
+                translating={displayPending || isTranslating || isDetecting}
                 copied={outputCopied}
                 onCopy={onCopyOutput}
                 onExportToNotes={onExportOutputToNotes}

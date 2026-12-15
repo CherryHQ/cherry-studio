@@ -294,6 +294,7 @@
   "dialog.select_folder": "เลือกโฟลเดอร์",
   "dialog.word_document": "เอกสาร Word",
   "file_processing.errors.document_size_limit_exceeded": "บริการประมวลผลเอกสารปัจจุบันต้องการไฟล์ที่มีขนาดเล็กกว่า {{maxSize}} โปรดบีบอัดหรือแบ่งไฟล์นี้แล้วเพิ่มใหม่อีกครั้ง",
+  "file_processing.errors.local_ocr_model_not_downloaded": "ยังไม่ได้ดาวน์โหลดโมเดล OCR ในเครื่อง ไปที่ การตั้งค่า → โมเดลในเครื่อง → OCR ในเครื่อง เพื่อดาวน์โหลดโมเดล แล้วเลือก “ทำดัชนีใหม่” การตั้งค่าภาษา OCR ของระบบไม่มีผลต่อการวิเคราะห์เอกสารในเครื่องซึ่งใช้โมเดล PaddleOCR",
   "file_processing.errors.open_mineru_endpoint_changed": "ที่อยู่เซิร์ฟเวอร์ Open MinerU เปลี่ยนไป ลองประมวลผลเอกสารใหม่เพื่อใช้เซิร์ฟเวอร์ใหม่",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU ตอบกลับมาแบบไม่ถูกต้องหรือไม่รองรับ",
   "file_processing.errors.open_mineru_request_failed": "คำขอไปยัง Open MinerU ล้มเหลว (HTTP {{status}}) ตรวจที่อยู่เซิร์ฟเวอร์และ API Key",
