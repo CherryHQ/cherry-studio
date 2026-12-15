@@ -3,6 +3,7 @@ import { trim } from 'es-toolkit/compat'
 import { formatApiHost, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig } from '@shared/data/types/provider'
+import { withoutTrailingSlash } from '@shared/utils/api'
 
 export const CUSTOM_PROVIDER_TEXT_ENDPOINTS = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -84,7 +85,15 @@ export function buildCustomProviderEndpointPreview(baseUrl: string, endpointType
   }
 
   const formattedHost =
-    endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? formatApiHost(value, true, 'v1beta') : formatApiHost(value)
+    endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      ? formatApiHost(value, true, 'v1beta')
+      : endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+          withoutTrailingSlash(value) === 'https://generativelanguage.googleapis.com/v1beta'
+        ? // Google serves OpenAI-compatible chat under a separate `/openai`
+          // prefix from native Gemini (mirrors `formatBaseURL` in
+          // `src/main/ai/provider/config.ts` and the Settings preview).
+          'https://generativelanguage.googleapis.com/v1beta/openai'
+        : formatApiHost(value)
   return `${formattedHost}${ENDPOINT_PATHS[endpointType]}`
 }
 

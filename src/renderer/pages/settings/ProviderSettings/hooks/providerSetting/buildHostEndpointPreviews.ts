@@ -24,7 +24,10 @@ import {
  * to the verbatim path).
  */
 function formatNewApiPreviewBaseURL(baseURL: string, endpointType: EndpointType): string {
-  const host = withoutTrailingApiVersion(baseURL)
+  // Trim first so a trailing space can't hide the version from the
+  // end-anchored `withoutTrailingApiVersion` (production inputs arrive
+  // pre-trimmed via `formatApiHost`/`routeToEndpoint`).
+  const host = withoutTrailingApiVersion(trim(baseURL))
   return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
     ? formatSharedApiHost(host, true, 'v1beta')
     : formatSharedApiHost(host, true)
@@ -40,7 +43,9 @@ export function buildHostEndpointPreviews(params: {
   providerAnthropicHost: string
 }) {
   const { provider, authConfig, primaryEndpoint, apiHost, anthropicApiHost, providerAnthropicHost } = params
-  const appendVersion = !isWithTrailingSharp(apiHost)
+  // Trim before the `#` check: production sees the saved (trimmed) host via
+  // `routeToEndpoint`, so `https://host# ` must still opt out of versioning.
+  const appendVersion = !isWithTrailingSharp(trim(apiHost))
   const adapterFamily = primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily : undefined
   const isNewApiAdapter = adapterFamily === 'newapi'
   let formattedHost: string
