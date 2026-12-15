@@ -90,7 +90,7 @@ vi.mock('@renderer/components/DefaultModelSelector', () => ({
   }
 }))
 vi.mock('@renderer/components/markdown', () => ({
-  StaticMarkdown: ({ children }: { children: string }) => <div data-testid="markdown">{children}</div>
+  AppMarkdown: ({ children }: { children: string }) => <div data-testid="markdown">{children}</div>
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 

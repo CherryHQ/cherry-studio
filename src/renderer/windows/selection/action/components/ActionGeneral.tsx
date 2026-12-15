@@ -1,4 +1,4 @@
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import type { FC } from 'react'
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +7,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import CopyButton from '@renderer/components/CopyButton'
+import { chat, writing, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
@@ -36,10 +37,9 @@ const logger = loggerService.withContext('ActionGeneral')
 interface Props {
   action: SelectionAction
   sourceEntityId: string
-  scrollToBottom?: () => void
 }
 
-const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToBottom }) => {
+const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
   const { t } = useTranslation()
   const [language] = usePreference('app.language')
   const [showOriginal, setShowOriginal] = useState(false)
@@ -97,9 +97,8 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
   useEffect(() => {
     if (isPending) {
       setIsPreparing(false)
-      scrollToBottom?.()
     }
-  }, [isPending, scrollToBottom])
+  }, [isPending])
 
   const latestAssistantUIMsg = useMemo(
     () => projectedReplies(projection, activeExecutions).at(-1)?.message,
@@ -192,14 +191,23 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
           </div>
         )}
         <div className="mt-1 w-full">
-          {isPreparing && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+          {isPreparing && <StreamWait />}
           {!isPreparing && latestAssistantMessage && (
-            <Suspense fallback={<Loader2 className="size-4 animate-spin text-muted-foreground" />}>
-              <ActionResultContent
-                key={latestAssistantMessage.id}
-                message={latestAssistantMessage}
-                partsByMessageId={partsMap}
-              />
+            <Suspense fallback={<StreamWait />}>
+              <StreamStyleContext
+                value={
+                  action.isBuiltIn &&
+                  (action.id === SELECTION_BUILTIN_ACTION_ID.SUMMARY ||
+                    action.id === SELECTION_BUILTIN_ACTION_ID.REFINE)
+                    ? writing
+                    : chat
+                }>
+                <ActionResultContent
+                  key={latestAssistantMessage.id}
+                  message={latestAssistantMessage}
+                  partsByMessageId={partsMap}
+                />
+              </StreamStyleContext>
             </Suspense>
           )}
         </div>
