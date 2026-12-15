@@ -5774,6 +5774,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "用於取得 URL 網頁內容的 MCP 伺服器",
   "settings.mcp.builtinServersDescriptions.filesystem": "實作檔案系統操作的 MCP（Model Context Protocol）Node.js 伺服器。需要設定允許存取的目錄。",
   "settings.mcp.builtinServersDescriptions.flomo": "連接 flomo 透過 AI 快速記錄筆記和想法。需要 flomo 帳號授權。",
+  "settings.mcp.builtinServersDescriptions.kling": "登入可靈 AI 國際版帳號，生成圖片和影片。生成內容會消耗點數。",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "登入可靈 AI 中國大陸版帳號，生成圖片和影片。生成內容會消耗點數。",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "自動安裝 MCP 服務（測試版）",
   "settings.mcp.builtinServersDescriptions.memory": "以本機知識圖譜實作持久記憶，讓模型能在不同對話間記住使用者的相關資訊。需要設定 MEMORY_FILE_PATH 環境變數。",
   "settings.mcp.builtinServersDescriptions.no": "無描述",

@@ -5778,6 +5778,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "Server MCP pro načítání webového obsahu z URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "Server v Node.js implementující Model Context Protocol (MCP) pro operace se souborovým systémem. Vyžaduje nastavení adresářů, ke kterým je povolen přístup.",
   "settings.mcp.builtinServersDescriptions.flomo": "Připojení k flomo pro rychlé zaznamenávání poznámek a nápadů pomocí AI. Vyžaduje autorizaci účtu flomo.",
+  "settings.mcp.builtinServersDescriptions.kling": "Přihlaste se k účtu Kling AI pro globální trh a vytvářejte obrázky a videa. Generování spotřebovává kredity.",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Přihlaste se k účtu Kling AI pro pevninskou Čínu a vytvářejte obrázky a videa. Generování spotřebovává kredity.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Automatická instalace služby MCP (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Základní implementace trvalé paměti založená na lokálním znalostním grafu. Umožňuje modelu pamatovat si informace o uživateli napříč různými konverzacemi. Vyžaduje nastavení proměnné prostředí MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "Bez popisu",

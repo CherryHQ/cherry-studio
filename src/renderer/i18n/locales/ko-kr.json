@@ -5774,6 +5774,8 @@
   "settings.mcp.builtinServersDescriptions.fetch": "URL의 웹 콘텐츠를 가져오는 MCP 서버",
   "settings.mcp.builtinServersDescriptions.filesystem": "파일 시스템 작업용 Model Context Protocol(MCP)을 구현한 Node.js 서버입니다. 접근을 허용할 디렉터리를 설정해야 합니다.",
   "settings.mcp.builtinServersDescriptions.flomo": "flomo에 연결하여 AI로 메모와 아이디어를 빠르게 기록합니다. flomo 계정 인증이 필요합니다.",
+  "settings.mcp.builtinServersDescriptions.kling": "Kling AI 글로벌 계정으로 로그인하여 이미지와 동영상을 생성하세요. 생성 시 크레딧이 차감됩니다.",
+  "settings.mcp.builtinServersDescriptions.kling_cn": "Kling AI 중국 본토 계정으로 로그인하여 이미지와 동영상을 생성하세요. 생성 시 크레딧이 차감됩니다.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCP 서비스 자동 설치(베타)",
   "settings.mcp.builtinServersDescriptions.memory": "로컬 지식 그래프 기반의 영구 메모리 구현입니다. 모델이 여러 대화에서 사용자 관련 정보를 기억할 수 있습니다. MEMORY_FILE_PATH 환경 변수를 설정해야 합니다.",
   "settings.mcp.builtinServersDescriptions.no": "설명 없음",
