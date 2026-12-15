@@ -43,7 +43,6 @@ vi.mock('../AgentComposerSlot', () => ({
 vi.mock('../components/AgentRightPane', () => ({
   AgentRightPane: {
     Scope: ({ children }: PropsWithChildren) => <>{children}</>,
-    DetailsLayout: ({ children }: PropsWithChildren) => <>{children}</>,
     Viewport: () => null,
     Shortcuts: () => null
   },
