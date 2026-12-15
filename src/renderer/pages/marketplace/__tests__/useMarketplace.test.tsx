@@ -276,6 +276,27 @@ it('retains installed state and supports uninstall for 0-skill MCP-only GitHub p
           sourceFile: 'mcp.json'
         }
       ]
+    },
+    {
+      id: 'builtin-mcp-plugin',
+      version: '1.0.0',
+      builtin: true,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'builtin',
+      sourceUrl: 'https://github.com/acme/builtin-pack',
+      display: { displayName: 'builtin-mcp' },
+      skills: [],
+      mcpServers: [
+        {
+          key: 'builtin-docs',
+          name: 'builtin-docs',
+          type: 'streamableHttp',
+          baseUrl: 'https://builtin.example/mcp',
+          sourceFile: 'mcp.json'
+        }
+      ]
     }
   ]
 
@@ -291,6 +312,14 @@ it('retains installed state and supports uninstall for 0-skill MCP-only GitHub p
   await waitFor(() => expect(result.current.catalog.data).toEqual([mcpOnlyPluginItem]))
   expect(result.current.isGithubPluginPackage(mcpOnlyPluginItem)).toBe(true)
   expect(result.current.isInstalled(mcpOnlyPluginItem)).toBe(true)
+  expect(result.current.uninstallPlugin(mcpOnlyPluginItem)?.id).toBe('mcp-only-plugin')
+  expect(
+    result.current.uninstallPlugin({
+      ...mcpOnlyPluginItem,
+      id: 'claude-mkt:builtin',
+      subscription: { sourceId: 'claude-mkt', kind: 'github', url: 'https://github.com/acme/builtin-pack' }
+    })
+  ).toBeUndefined()
 
   await act(async () => {
     expect(await result.current.mutateSkill(mcpOnlyPluginItem, 'uninstall')).toBe(true)

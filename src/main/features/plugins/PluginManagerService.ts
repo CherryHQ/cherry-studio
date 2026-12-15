@@ -29,7 +29,6 @@ import type {
   SkillRemoteUpdateCheck
 } from '@shared/types/skill'
 import type { MarketplaceInstallResult, MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
-import { isStandaloneSkillWrapperId } from '@shared/utils/pluginClassification'
 
 import { computeDirectoryDigest, isPathWithinAnyRoot } from './package/containment'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
@@ -859,7 +858,6 @@ export class PluginManagerService extends BaseService {
   }
 
   private async canUninstallStandaloneWrapperSkillLocked(pluginId: string, skillId: string): Promise<boolean> {
-    if (!isStandaloneSkillWrapperId(pluginId)) return false
     if (application.get('PluginRegistryService').hasPlugin(pluginId)) return false
     if (!pluginInstallationService.getById(pluginId)) return false
 
@@ -878,7 +876,12 @@ export class PluginManagerService extends BaseService {
     const dataDir = application.getPath('feature.plugins.data', pluginId)
     try {
       const parsed = await this.parseInstalledPackage(pluginId, packageDir, dataDir)
-      return parsed.manifestSource === 'SKILL.md' && parsed.skills.length === 1 && parsed.mcpServers.length === 0
+      return (
+        parsed.manifestSource === 'SKILL.md' &&
+        parsed.skills.length === 1 &&
+        parsed.mcpServers.length === 0 &&
+        (parsed.rejectedMcpServerKeys?.length ?? 0) === 0
+      )
     } catch {
       return false
     }

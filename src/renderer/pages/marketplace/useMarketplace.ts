@@ -16,6 +16,7 @@ import {
   marketplaceSkillNamespace,
   marketplaceSkillSource
 } from '@shared/utils/cherrySkillMarketplace'
+import { isTruePlugin } from '@shared/utils/pluginClassification'
 import { parseGithubSkillUrl } from '@shared/utils/skillMarketplace'
 import {
   normalizeSubscriptionUrl,
@@ -104,9 +105,13 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
     () =>
       new Map(
         pluginsCatalog.flatMap((plugin) =>
-          plugin.sourceUrl ? [[githubPackageIdentity(plugin.sourceUrl), plugin] as const] : []
+          !plugin.builtin && plugin.sourceUrl ? [[githubPackageIdentity(plugin.sourceUrl), plugin] as const] : []
         )
       ),
+    [pluginsCatalog]
+  )
+  const installedPluginsById = useMemo(
+    () => new Map(pluginsCatalog.filter((plugin) => !plugin.builtin).map((plugin) => [plugin.id, plugin])),
     [pluginsCatalog]
   )
   const isGithubPluginPackage = useCallback(
@@ -173,6 +178,19 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
     (skill: MarketplaceSkill) =>
       Boolean(installedPlugin(skill)) || (skill.members.length > 0 && installedCount(skill) === skill.members.length),
     [installedCount, installedPlugin]
+  )
+  const uninstallPlugin = useCallback(
+    (skill: MarketplaceSkill): PluginCatalogItem | undefined => {
+      const direct = installedPlugin(skill)
+      if (direct && isTruePlugin(direct)) return direct
+      for (const member of installedMembers(skill)) {
+        if (!member.sourcePluginId) continue
+        const plugin = installedPluginsById.get(member.sourcePluginId)
+        if (plugin && isTruePlugin(plugin)) return plugin
+      }
+      return undefined
+    },
+    [installedMembers, installedPlugin, installedPluginsById]
   )
   // Root provenance identifies older single-skill installs without downloading again.
   // Legacy collections need a ZIP manifest before their completeness can be known.
@@ -364,6 +382,7 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
     installedMembers,
     isGithubPluginPackage,
     isInstalled,
+    uninstallPlugin,
     mutating,
     failures,
     mutateSkill,

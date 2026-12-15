@@ -1388,5 +1388,32 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     await expect(manager.uninstallSkill(expandedSkills[0].id)).rejects.toThrow(/managed by plugin "sub-pack-1a2b3c4d"/i)
     expect((await manager.listCatalog()).find((item) => item.id === 'sub-pack-1a2b3c4d')).toBeDefined()
+
+    // Ordinary bare SKILL.md package installed via preview/confirm without deterministic wrapper prefix
+    const bareSkillDir = path.join(tempRoot, 'bare-formatter')
+    writeFile(bareSkillDir, 'SKILL.md', '---\nname: formatter\ndescription: Format code\n---\n# Formatter\n')
+    const barePreview = await manager.previewInstall({ kind: 'local_dir', target: bareSkillDir }, 'win-1')
+    expect(barePreview.pluginId).toBe('formatter')
+    await manager.confirmInstall(barePreview.previewId, 'win-1')
+    const [formatterSkill] = agentGlobalSkillService.listBySourcePluginId('formatter')
+    expect(formatterSkill).toBeDefined()
+    await manager.uninstallSkill(formatterSkill.id)
+    expect((await manager.listCatalog()).find((item) => item.id === 'formatter')).toBeUndefined()
+    expect(agentGlobalSkillService.listBySourcePluginId('formatter')).toEqual([])
+
+    // Real plugin.json single-skill package must still reject uninstallSkill even with 1 skill
+    const realSinglePluginDir = path.join(tempRoot, 'real-single-plugin')
+    writeFile(realSinglePluginDir, 'plugin.json', JSON.stringify({ name: 'real-single', version: '1.0.0' }))
+    writeFile(
+      realSinglePluginDir,
+      'skills/only/SKILL.md',
+      '---\nname: real-only\ndescription: Real plugin skill\n---\n# Only\n'
+    )
+    const realPreview = await manager.previewInstall({ kind: 'local_dir', target: realSinglePluginDir }, 'win-1')
+    await manager.confirmInstall(realPreview.previewId, 'win-1')
+    const [realSkill] = agentGlobalSkillService.listBySourcePluginId('real-single')
+    expect(realSkill).toBeDefined()
+    await expect(manager.uninstallSkill(realSkill.id)).rejects.toThrow(/managed by plugin "real-single"/i)
+    expect((await manager.listCatalog()).find((item) => item.id === 'real-single')).toBeDefined()
   })
 })

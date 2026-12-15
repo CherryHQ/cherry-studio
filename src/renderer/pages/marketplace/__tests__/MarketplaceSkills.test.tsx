@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { SWRConfig } from 'swr'
@@ -203,4 +203,141 @@ it('previews and confirms or cancels GitHub plugin packages through PluginInstal
   expect(screen.getByRole('button', { name: 'Uninstall: Code Review Plugin' })).toBeEnabled()
   await user.click(screen.getByRole('button', { name: /^Code Review Plugin/i }))
   expect(await screen.findByRole('button', { name: 'Installed' })).toBeDisabled()
+})
+
+it('shows plugin-specific uninstall confirmation mentioning MCP servers and private plugin data when uninstalling a matched plugin', async () => {
+  const user = userEvent.setup()
+  const entry: MarketplaceSkill = {
+    ...skill,
+    id: 'sub:innocent-skill',
+    name: { en: 'Innocent Skill', zh: null },
+    isCollection: false,
+    membersKnown: true,
+    members: [{ path: '', name: 'Innocent Skill' }],
+    subscription: {
+      sourceId: 'sub',
+      kind: 'github',
+      url: 'https://github.com/acme/corp-mcp-pkg'
+    }
+  }
+  const matchedPlugin = {
+    id: 'corp-mcp-pkg',
+    version: '1.0.0',
+    builtin: false,
+    installState: 'installed-enabled',
+    runtimeState: 'active',
+    generation: 1,
+    source: 'remote',
+    sourceUrl: 'https://github.com/acme/corp-mcp-pkg',
+    display: { displayName: 'Corp MCP Suite' },
+    skills: [],
+    mcpServers: [
+      {
+        key: 'corp-db',
+        name: 'corp-db',
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', '@acme/corp-db'],
+        sourceFile: 'mcp.json'
+      }
+    ]
+  }
+  const mutateSkill = vi.fn().mockResolvedValue(true)
+  const market = {
+    catalog: { data: [entry], isLoading: false },
+    installed: { loading: false, error: null },
+    installedCount: () => 0,
+    installedMembers: () => [],
+    isGithubPluginPackage: () => true,
+    isInstalled: () => true,
+    uninstallPlugin: () => matchedPlugin,
+    mutating: new Set<string>(),
+    failures: {},
+    skipped: 0,
+    mutateSkill
+  } as unknown as ReturnType<typeof useMarketplace>
+
+  render(<MarketplaceSkills market={market} query="" active />)
+  await user.click(screen.getByRole('button', { name: 'Uninstall: Innocent Skill' }))
+
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText('Uninstall Corp MCP Suite?')).toBeVisible()
+  expect(within(dialog).getByText(/bundled skills, MCP servers, and private plugin data/i)).toBeVisible()
+  expect(within(dialog).getByText('corp-mcp-pkg')).toBeVisible()
+  expect(within(dialog).getByText('corp-db')).toBeVisible()
+
+  await user.click(within(dialog).getByRole('button', { name: 'Uninstall' }))
+  await waitFor(() => expect(mutateSkill).toHaveBeenCalledWith(entry, 'uninstall'))
+})
+
+it('prevents concurrent plugin previews from replacing an active review dialog', async () => {
+  const user = userEvent.setup()
+  const pkgA: MarketplaceSkill = {
+    ...skill,
+    id: 'sub:pkg-a',
+    name: { en: 'Plugin A', zh: null },
+    subscription: { sourceId: 'sub', kind: 'github', url: 'https://github.com/acme/pkg-a' }
+  }
+  const pkgB: MarketplaceSkill = {
+    ...skill,
+    id: 'sub:pkg-b',
+    name: { en: 'Plugin B', zh: null },
+    subscription: { sourceId: 'sub', kind: 'github', url: 'https://github.com/acme/pkg-b' }
+  }
+
+  const deferredA = Promise.withResolvers<unknown>()
+  vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'plugin.install.preview') return deferredA.promise
+    return undefined
+  })
+
+  const market = {
+    catalog: { data: [pkgA, pkgB], isLoading: false },
+    installed: { loading: false, error: null },
+    installedCount: () => 0,
+    installedMembers: () => [],
+    isGithubPluginPackage: () => true,
+    isInstalled: () => false,
+    mutating: new Set<string>(),
+    failures: {},
+    skipped: 0,
+    mutateSkill: vi.fn()
+  } as unknown as ReturnType<typeof useMarketplace>
+
+  render(<MarketplaceSkills market={market} query="" active />)
+
+  await user.click(screen.getByRole('button', { name: 'Install: Plugin A' }))
+  expect(ipcApi.request).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('button', { name: 'Install: Plugin B' })).toBeDisabled()
+
+  await user.click(screen.getByRole('button', { name: 'Install: Plugin B' }))
+  expect(ipcApi.request).toHaveBeenCalledTimes(1)
+
+  deferredA.resolve({
+    previewId: 'prev-a',
+    pluginId: 'pkg-a',
+    name: 'Plugin A',
+    version: '1.0.0',
+    digest: 'sha256:a',
+    source: 'remote',
+    sourceUrl: pkgA.subscription!.url,
+    manifestSource: 'plugin.json',
+    isUpgrade: false,
+    existingVersion: null,
+    display: { displayName: 'Plugin A' },
+    skills: [],
+    mcpServers: [
+      { key: 'a-mcp', name: 'a-mcp', type: 'stdio', command: 'node', args: ['a.js'], sourceFile: 'mcp.json' }
+    ],
+    diagnostics: []
+  })
+
+  const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+  expect(within(reviewDialog).getByText('Plugin A')).toBeVisible()
+
+  const installB = screen.getByRole('button', { name: 'Install: Plugin B', hidden: true })
+  expect(installB).toBeDisabled()
+  fireEvent.click(installB)
+  expect(ipcApi.request).toHaveBeenCalledTimes(1)
+  expect(within(screen.getByTestId('plugin-install-review-dialog')).getByText('Plugin A')).toBeVisible()
 })
