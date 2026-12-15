@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
-import { checkGenUi, genUiCatalog, type GenUiInput, genUiInputSchema, genUiToMarkdown, readGenUi } from '../src'
+import { collectGenUiIssues, genUiCatalog, type GenUiInput, genUiInputSchema, genUiToMarkdown, readGenUi } from '../src'
+import { GEN_UI_FIELD_TYPES } from '../src/catalog'
 
 // Tool inputs as a shipped version stores them. Never edit one to fit a schema change: a fixture that
 // stops rendering means the same UI in users' conversations stops rendering too.
@@ -53,16 +54,13 @@ describe('stored fixtures', () => {
     const reached = reachable(input)
     for (const element of input.elements) {
       expect(reached.has(element.id), element.id).toBe(true)
-      const props: Record<string, unknown> = { ...element.props }
-      // These props reach readers already decided: Tab labels, ordered cells.
-      if (element.type === 'Tabs' || element.type === 'Table') continue
-      expect(document?.nodes[element.id]?.props, element.id).toMatchObject(props)
+      expect(document?.nodes[element.id]?.props, element.id).toMatchObject(element.props)
     }
   })
 
   it.each(fixtures)('%s is a valid tool input', (_, input) => {
     expect(genUiInputSchema.parse(input)).toEqual(input)
-    expect(checkGenUi(input, { localImages: true })).toEqual([])
+    expect(collectGenUiIssues(input)).toEqual([])
   })
 
   // A component or token value with no fixture could be renamed or removed without any test noticing.
@@ -118,7 +116,48 @@ describe('Markdown form', () => {
     const markdown = genUiToMarkdown(readGenUi(input)!)
     for (const element of input.elements) {
       if (element.type === 'Button') expect(markdown).not.toContain(element.props.message)
-      if ('options' in element.props && element.props.label) expect(markdown).not.toContain(element.props.label)
+      const isField = (GEN_UI_FIELD_TYPES as readonly string[]).includes(element.type)
+      if (isField && 'label' in element.props && element.props.label) {
+        expect(markdown, element.id).not.toContain(element.props.label)
+      }
     }
+  })
+  const markdownOf = (elements: unknown[]) => genUiToMarkdown(readGenUi({ elements })!)
+
+  // Catches a cell value splitting into two cells and pushing the rest of its row out of the table.
+  it('keeps each Table value in its own cell', () => {
+    const markdown = markdownOf([
+      {
+        id: 'table',
+        type: 'Table',
+        props: {
+          columns: [
+            { key: 'a', label: 'A' },
+            { key: 'b', label: 'B' }
+          ],
+          rows: [
+            { a: 'one\\|two', b: 17 },
+            { a: 'line\rbreak', b: 'x' }
+          ]
+        }
+      }
+    ])
+    expect(markdown).toBe('| A | B |\n| --- | --- |\n| one\\\\\\|two | 17 |\n| line break | x |')
+  })
+
+  // Catches a column keyed "__proto__" filling its cell with the row's prototype.
+  it('leaves a "__proto__" column empty instead of reading the prototype', () => {
+    const text =
+      '{"elements":[{"id":"table","type":"Table","props":{"columns":[{"key":"name","label":"Name"},' +
+      '{"key":"__proto__","label":"__proto__"}],"rows":[{"name":"Own","__proto__":"null"}]}}]}'
+    expect(genUiToMarkdown(readGenUi(text)!)).toBe('| Name | __proto__ |\n| --- | --- |\n| Own |  |')
+  })
+
+  // Catches an image cut short at a parenthesis in its address or a bracket in its alt text.
+  it('writes an Image whose address and alt text contain Markdown delimiters', () => {
+    const markdown = markdownOf([
+      { id: 'img', type: 'Image', props: { src: 'https://example.org/a)b (1).png', alt: 'Revenue ] by [month]' } }
+    ])
+    expect(markdown).toBe('![Revenue \\] by \\[month\\]](https://example.org/a%29b%20%281%29.png)')
   })
 })

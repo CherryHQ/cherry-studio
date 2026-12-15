@@ -130,7 +130,7 @@ The Storybook in `packages/ui` gains a Gen UI section with one page per catalog 
 Fields and Buttons form a lightweight form. Clicking a Button sends its `message` as the user's next message, with each `{name}` replaced by that field's value. In an Assistant topic it goes to the models selected in the top bar, as a typed message does. A CheckboxGroup contributes the selected options joined by ", ". The click may come several turns later, so the tool description requires a message that makes sense on its own.
 
 - Every UI in the conversation stays interactive. Controls are disabled only while the UI streams, while a reply is generating, and on surfaces that cannot send messages, such as read-only history and embedded message lists.
-- A Button stays disabled until every required field its message references has a value, so a Button that references no field, such as one that skips the question, is always enabled. A UI can be submitted any number of times.
+- A Button stays disabled until every required field its message references has a value and its filled message is not blank, so a Button that references no field, such as one that skips the question, is enabled while the form is still empty. A UI can be submitted any number of times.
 - Unsent input is held in the renderer's memory cache under the message ID and the tool call ID, since some providers number tool calls within each reply. It survives scrolling away, collapsing, and switching conversations, and it is lost when the app restarts.
 
 ### Delivery

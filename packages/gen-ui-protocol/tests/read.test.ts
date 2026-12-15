@@ -34,7 +34,7 @@ describe('lenient reading', () => {
         }
       }
     ])
-    expect(nodes.t.props).toEqual({ columns: [{ key: 'a', label: 'A' }], cells: [[1]] })
+    expect(nodes.t.props).toEqual({ columns: [{ key: 'a', label: 'A' }], rows: [{ a: 1 }] })
   })
 
   it('renders the children of an unknown container in place and skips an unknown leaf', () => {
@@ -236,16 +236,8 @@ describe('sources', () => {
 })
 
 describe('decisions', () => {
-  // Catches a column keyed "__proto__" filling its cell with the row's prototype.
-  it('leaves a "__proto__" column empty instead of reading the prototype', () => {
-    const text =
-      '{"elements":[{"id":"table","type":"Table","props":{"columns":[{"key":"name","label":"Name"},' +
-      '{"key":"__proto__","label":"__proto__"}],"rows":[{"name":"Own","__proto__":"null"}]}}]}'
-    const table = readGenUi(text)?.nodes.table
-    expect(table?.type === 'Table' && table.props.cells).toEqual([['Own', null]])
-  })
-
-  it('labels Tabs, orders Table cells, colors Metrics and names Lucide icons', () => {
+  // Catches a json-render workaround leaking into the contract every reader shares.
+  it('colors Metrics and keeps Tabs, Table and Icon props as written', () => {
     const { nodes } = view([
       { id: 'tabs', type: 'Tabs', props: {}, children: ['one', 'two'] },
       { id: 'one', type: 'Tab', props: { label: 'One' } },
@@ -266,12 +258,13 @@ describe('decisions', () => {
       { id: 'cost', type: 'Metric', props: { label: 'Cost', value: '$3', trend: 'up', tone: 'error' } },
       { id: 'pin', type: 'Icon', props: { name: 'location' } }
     ])
-    expect(nodes.tabs.props).toEqual({ labels: ['One', 'Two'] })
-    expect(nodes.table.props).toMatchObject({ cells: [['x', 1, null]] })
-    expect(nodes.table.props).not.toHaveProperty('rows')
+    expect(nodes.tabs.props).toEqual({})
+    expect(nodes.table.props).toMatchObject({ rows: [{ a: 1, b: 'x' }] })
+    expect(nodes.table.props).not.toHaveProperty('cells')
     expect(nodes.rise.props).toMatchObject({ tone: 'success' })
     expect(nodes.cost.props).toMatchObject({ tone: 'error' })
-    expect(nodes.pin.props).toMatchObject({ lucide: 'map-pin' })
+    expect(nodes.pin.props).toMatchObject({ name: 'location' })
+    expect(nodes.pin.props).not.toHaveProperty('lucide')
   })
 
   it.each([

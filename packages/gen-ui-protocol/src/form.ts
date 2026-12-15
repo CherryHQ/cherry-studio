@@ -14,7 +14,7 @@ function formatValue(value: unknown): string | undefined {
 }
 
 export interface GenUiButtonState {
-  /** The message a click sends; absent while the Button is disabled. */
+  /** The message a click sends; absent while the Button is disabled, including when the filled message is blank. */
   message?: string
   /** Whether the message references a field the form lacks, so no value can ever enable the Button. */
   missingField: boolean
@@ -46,7 +46,8 @@ function buttonState(
     if (text === undefined && field.props.required) incomplete = true
     return text ?? ''
   })
-  return missingField || incomplete ? { missingField } : { message: filled, missingField: false }
+  // A message of only empty optional fields would send a blank user turn.
+  return missingField || incomplete || !filled.trim() ? { missingField } : { message: filled, missingField: false }
 }
 
 /**
