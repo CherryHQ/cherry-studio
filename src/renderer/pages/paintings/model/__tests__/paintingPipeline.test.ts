@@ -11,7 +11,11 @@ vi.mock('@data/hooks/useDataApi', () => ({ prefetch: prefetchMock }))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: (route: string, ...args: unknown[]) =>
-      route === 'file.get_physical_path' ? Promise.resolve('/generated.png') : ipcRequestMock(route, ...args)
+      route === 'file.get_physical_path'
+        ? Promise.resolve('/generated.png')
+        : route === 'file.read'
+          ? Promise.resolve({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' })
+          : ipcRequestMock(route, ...args)
   }
 }))
 
@@ -59,13 +63,6 @@ describe('paintingGenerate', () => {
   beforeEach(() => {
     prefetchMock.mockReset()
     ipcRequestMock.mockReset().mockResolvedValue({ files: [image] })
-    Object.assign(window, {
-      api: {
-        file: {
-          binaryImage: vi.fn().mockResolvedValue({ data: [1, 2, 3], mime: 'image/png' })
-        }
-      }
-    })
   })
 
   it('sends edit mode and encoded references despite a saved generate mode', async () => {

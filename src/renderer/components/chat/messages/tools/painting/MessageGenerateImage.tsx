@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next'
 import { Spinner } from '@cherrystudio/ui'
 import { useOptionalMessageListActions } from '@renderer/components/chat/messages/MessageListProvider'
 import { ipcApi } from '@renderer/ipc'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { toSafeFileUrl } from '@shared/utils/file'
 
 import ImageBlock from '../../blocks/ImageBlock'
+import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
-import { useToolResponsePreview } from '../useToolResponsePreview'
+import { useToolCallPreview } from '../useToolCallPreview'
 import { parseGeneratedImageOutput } from './generateImageTool'
 
 /**
@@ -82,15 +82,12 @@ const NoteText = ({ children }: { children: React.ReactNode }) => (
   <span className="flex min-w-0 items-center py-0.5 text-[13px] leading-5 text-muted-foreground">{children}</span>
 )
 
-export const MessageGenerateImageToolTitle = ({
-  toolResponse: originalResponse
-}: {
-  toolResponse: McpToolResponse | NormalToolResponse
-}) => {
-  const { toolResponse } = useToolResponsePreview(originalResponse)
+export const MessageGenerateImageToolTitle = ({ view: originalView }: { view: ToolCallView }) => {
+  const { view } = useToolCallPreview(originalView)
   const { t } = useTranslation()
   const { addGeneratedImageToComposer } = useOptionalMessageListActions() ?? {}
-  const { inlineUrls, items } = useMemo(() => parseGeneratedImageOutput(toolResponse.response), [toolResponse.response])
+  const rawOutput = getToolCallRawOutput(view)
+  const { inlineUrls, items } = useMemo(() => parseGeneratedImageOutput(rawOutput), [rawOutput])
   const { images: resolvedImages, failed: resolveFailed } = useGeneratedImageUrls(items)
   const images =
     inlineUrls.length > 0 ? inlineUrls.map((url, index) => ({ url, name: items[index]?.name ?? '' })) : resolvedImages
@@ -102,12 +99,21 @@ export const MessageGenerateImageToolTitle = ({
       }
     : undefined
 
-  if (toolResponse.approval?.approved === false) {
-    return <ToolApprovalOutcome approval={toolResponse.approval} />
+  if (view.execution.phase === 'denied' || view.approval?.approved === false) {
+    return (
+      <ToolApprovalOutcome
+        approval={
+          view.approval ?? {
+            approved: false,
+            ...(view.execution.phase === 'denied' && view.execution.reason ? { reason: view.execution.reason } : {})
+          }
+        }
+      />
+    )
   }
 
-  // Still running (pending / streaming / invoking).
-  if (toolResponse.status !== 'done' && toolResponse.status !== 'error') {
+  // Still running (streaming-input / running / awaiting-approval).
+  if (view.execution.phase !== 'done' && !isToolCallError(view)) {
     return <Spinner text={<NoteText>{t('chat.input.tools.generate_image.generating')}</NoteText>} />
   }
 

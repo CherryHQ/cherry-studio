@@ -94,7 +94,7 @@ const mocks = vi.hoisted(() => ({
   quickPanelUpdateList: vi.fn(),
   pinnedLauncherIds: [] as string[],
   selection: { from: 1 } as any,
-  translate: (key: string) => (key === 'chat.input.ai_disclaimer' ? '内容由 AI 生成，仅供参考' : key),
+  translate: (key: string) => key,
   transaction: undefined as any
 }))
 
@@ -564,9 +564,6 @@ describe('ComposerSurface', () => {
       configurable: true,
       value: {
         ...window.api,
-        fs: {
-          readText: mocks.fsReadText
-        },
         file: {
           getPathForFile: vi.fn().mockReturnValue('')
         }
@@ -574,10 +571,13 @@ describe('ComposerSurface', () => {
     })
     vi.mocked(window.api.ipcApi.request)
       .mockReset()
-      .mockResolvedValue({
+      .mockImplementation(async (route, input) => ({
         ok: true,
-        data: { kind: 'file', type: 'other', size: 4, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
-      })
+        data:
+          route === 'file.read_text'
+            ? await mocks.fsReadText((input as { path: string }).path)
+            : { kind: 'file', type: 'other', size: 4, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
+      }))
     Object.defineProperty(window, 'toast', {
       configurable: true,
       value: {
@@ -745,16 +745,6 @@ describe('ComposerSurface', () => {
 
     expect(screen.queryByText('chat.input.focus_hint')).not.toBeInTheDocument()
     expect(screen.queryByText('聚焦输入框')).not.toBeInTheDocument()
-  })
-
-  it('renders the AI-generated content disclaimer when the composer enables it', () => {
-    const view = render(<ComposerSurface {...baseProps} />)
-
-    expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()
-
-    view.rerender(<ComposerSurface {...baseProps} showAiDisclaimer />)
-
-    expect(screen.getByText('内容由 AI 生成，仅供参考')).toBeInTheDocument()
   })
 
   it('applies the transferred text selection when the editor is created', async () => {
@@ -4682,7 +4672,6 @@ describe('ComposerSurface', () => {
         count: 1
       }
       vi.mocked(window.api.file.getPathForFile).mockReturnValue(file.path)
-      window.api.file.get = vi.fn().mockResolvedValue(file)
       if (selected) {
         mocks.selection = {
           empty: false,
@@ -6250,5 +6239,52 @@ describe('ComposerSurface', () => {
     } finally {
       editor.destroy()
     }
+  })
+
+  it('keeps sendAccessory mounted across compact transitions and keeps sendAction shrink-0 beside a shrinkable accessory wrapper', () => {
+    const events: string[] = []
+    function StatefulAccessory() {
+      const [open, setOpen] = useState(false)
+      useState(() => {
+        events.push('mount')
+        return true
+      })
+      return (
+        <button
+          type="button"
+          data-testid="stateful-accessory"
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}>
+          {open ? 'open' : 'closed'}
+        </button>
+      )
+    }
+
+    const { rerender } = render(
+      <ComposerSurface {...baseProps} compactWhenSingleLine sendAccessory={() => <StatefulAccessory />} />
+    )
+
+    const accessoryButton = screen.getByTestId('stateful-accessory')
+    fireEvent.click(accessoryButton)
+    expect(accessoryButton).toHaveAttribute('aria-expanded', 'true')
+    expect(events).toEqual(['mount'])
+
+    rerender(
+      <ComposerSurface {...baseProps} compactWhenSingleLine={false} sendAccessory={() => <StatefulAccessory />} />
+    )
+
+    const sameButton = screen.getByTestId('stateful-accessory')
+    expect(sameButton).toBe(accessoryButton)
+    expect(sameButton).toHaveAttribute('aria-expanded', 'true')
+    expect(events).toEqual(['mount'])
+
+    const accessoryWrapper = sameButton.parentElement!
+    expect(accessoryWrapper).toHaveClass('min-w-0', 'shrink', 'overflow-hidden')
+    const sendWrapper = accessoryWrapper.nextElementSibling!
+    expect(sendWrapper).toHaveClass('shrink-0')
+
+    rerender(<ComposerSurface {...baseProps} compactWhenSingleLine sendAccessory={() => <StatefulAccessory />} />)
+    expect(screen.getByTestId('stateful-accessory')).toHaveAttribute('aria-expanded', 'true')
+    expect(events).toEqual(['mount'])
   })
 })

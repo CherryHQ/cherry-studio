@@ -932,6 +932,46 @@ describe('QuickPanelView', () => {
     }
   })
 
+  it('shows a short MCP title beside the settings actions in a read-only panel', async () => {
+    let panel: QuickPanelContextType | undefined
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(value) => (panel = value)} />
+        <QuickPanelView />
+      </QuickPanelProvider>
+    )
+
+    act(() => {
+      panel?.open({
+        symbol: 'mcp-status',
+        title: 'MCP / Auto',
+        footerTitle: 'MCP',
+        readOnly: true,
+        list: [{ id: 'server', label: 'filesystem', icon: 'mcp' }],
+        footerActions: [
+          {
+            id: 'configure',
+            label: 'Global',
+            ariaLabel: 'Manage global MCP servers',
+            icon: 'settings',
+            action: vi.fn()
+          }
+        ]
+      })
+    })
+
+    const footer = await screen.findByTestId('quick-panel-footer')
+    expect(within(footer).getByText('MCP', { exact: true })).toBeInTheDocument()
+    expect(within(footer).getByRole('button', { name: 'Manage global MCP servers' })).toBeInTheDocument()
+    expect(screen.getByText('MCP / Auto')).toBeInTheDocument()
+
+    act(() => {
+      panel?.open({ symbol: '/', title: 'Commands', list: [] })
+    })
+    expect(within(footer).getByText('Commands')).toBeInTheDocument()
+    expect(within(footer).queryByText('MCP', { exact: true })).not.toBeInTheDocument()
+  })
+
   it('renders read-only panels without row selection or confirm footer actions', async () => {
     const action = vi.fn()
     const captureDispatch = vi.fn()

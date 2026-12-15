@@ -29,11 +29,11 @@ const image = {
 }
 
 function Harness({ output, hasError = false }: { output?: unknown; hasError?: boolean }) {
-  const item = ReadTool({ output: output as never, hasError })
+  const presentation = ReadTool({ output: output as never, hasError })
   return (
     <>
-      {item.label}
-      {item.children}
+      {presentation.header}
+      {presentation.renderBody?.()}
     </>
   )
 }
@@ -65,23 +65,23 @@ describe('ReadTool', () => {
     )
   })
 
-  it('shows image previews alongside text in a mixed native result', () => {
+  it('shows image previews alongside text in a mixed native result', async () => {
     render(
       <Harness output={[{ type: 'text', text: 'Image details' }, image, { type: 'text', text: 'Additional notes' }]} />
     )
 
-    expect(screen.getByText('Image detailsAdditional notes')).toBeInTheDocument()
+    expect(await screen.findByText('Image detailsAdditional notes')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.sections.output' })).toBeInTheDocument()
   })
 
-  it('keeps ordinary text results readable without an image preview', () => {
+  it('keeps ordinary text results readable without an image preview', async () => {
     render(<Harness output={[{ type: 'text', text: 'Plain text result' }]} />)
 
-    expect(screen.getByText('Plain text result')).toBeInTheDocument()
+    expect(await screen.findByText('Plain text result')).toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
-  it('keeps error results readable without rendering image content', () => {
+  it('keeps error results readable without rendering image content', async () => {
     render(
       <Harness
         hasError
@@ -92,7 +92,7 @@ describe('ReadTool', () => {
       />
     )
 
-    expect(screen.getByText('Unable to read the requested file')).toBeInTheDocument()
+    expect(await screen.findByText('Unable to read the requested file')).toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 })
@@ -126,10 +126,10 @@ describe('ReadTool image payload boundaries', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
-  it('suppresses image previews when a native result is marked as an error', () => {
+  it('suppresses image previews when a native result is marked as an error', async () => {
     render(<Harness hasError output={[{ type: 'text', text: 'Read failed' }, image]} />)
 
-    expect(screen.getByText('Read failed')).toBeInTheDocument()
+    expect(await screen.findByText('Read failed')).toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 })

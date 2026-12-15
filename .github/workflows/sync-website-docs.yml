@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: Accept notifications without caller-selected revisions
         if: github.event_name == 'repository_dispatch'
         run: |

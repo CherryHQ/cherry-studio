@@ -207,6 +207,7 @@ export async function dispatchStreamRequest(
       ...model,
       request: { ...model.request, turnStartCompactionAnchors: prepared.compactionAnchors }
     })),
+    ...(req.trigger === 'continue-conversation' && { resumeApproval: true }),
     listeners: prepared.listeners,
     siblingsGroupId: prepared.siblingsGroupId,
     liveExecutionChange,

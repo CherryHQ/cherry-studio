@@ -1,10 +1,12 @@
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
@@ -200,6 +202,91 @@ describe('createRetryableWrap', () => {
       content: [{ type: 'text', text: 'ok' }]
     })
     expect(budgets).toEqual([8192, ceiling])
+  })
+
+  it.each([
+    ['https://api.deepseek.com', true],
+    ['https://relay.example', false]
+  ])('caps the rejected DeepSeek u32 budget only on the official endpoint (%s)', async (baseURL, shouldRetry) => {
+    const budgets: unknown[] = []
+    const rejectedBudget = 9_999_998_385_071
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      budgets.push(body.max_tokens)
+      if (body.max_tokens > 393_216) {
+        return new Response(
+          'Failed to deserialize the JSON body into the target type: max_tokens: invalid value: integer `9999998385071`, expected u32',
+          { status: 422 }
+        )
+      }
+      const chunk = {
+        id: 'completion',
+        created: 0,
+        model: 'deepseek-flash',
+        choices: [{ index: 0, delta: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+      }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'Content-Type': 'text/event-stream' }
+      })
+    }
+    const model = createOpenAI({ apiKey: 'fixture', baseURL, fetch }).chat('deepseek-flash')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const result = wrap(model).doStream({ prompt: [], maxOutputTokens: rejectedBudget })
+    if (shouldRetry) {
+      expect(await collectStream((await result).stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'Recovered' })
+      )
+      expect(budgets).toEqual([rejectedBudget, 393_216])
+    } else {
+      await expect(result).rejects.toMatchObject({ statusCode: 422 })
+      expect(budgets).toEqual([rejectedBudget])
+    }
+  })
+
+  it('uses the current DeepSeek catalog limit for an SDK budget overflow', async () => {
+    const modelId = 'deepseek-flash'
+    const preset = providerRegistryService.findPresetModel(modelId)
+    if (!preset) throw new Error('Expected the DeepSeek Flash catalog entry')
+    const ceiling = 200_000
+    const catalog = vi
+      .spyOn(providerRegistryService, 'findPresetModel')
+      .mockReturnValue({ ...preset, maxOutputTokens: ceiling })
+    const originalBudget = 9_999_998_385_071
+    const budgets: unknown[] = []
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      baseURL: 'https://api.deepseek.com/v1',
+      fetch: async (_url, init) => {
+        const { max_tokens } = JSON.parse(String(init?.body))
+        budgets.push(max_tokens)
+        if (max_tokens > ceiling) {
+          return new Response('max_tokens: invalid value: integer `9999998385071`, expected u32', { status: 422 })
+        }
+        return Response.json({
+          id: 'completion',
+          created: 0,
+          model: modelId,
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chat(modelId)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    try {
+      await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: originalBudget })).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'Recovered' }]
+      })
+      expect(budgets).toEqual([originalBudget, ceiling])
+    } finally {
+      catalog.mockRestore()
+    }
   })
 
   it('decreases the budget on each explicit overflow and preserves the last provider error on exhaustion', async () => {
@@ -735,6 +822,56 @@ describe('createRetryableWrap', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
+    'does not replay a Cloud generation after %s, including on a fallback model',
+    async (code) => {
+      const attempts: string[] = []
+      const provider = createOpenAICompatible({
+        name: 'cherryai-subscription',
+        baseURL: 'https://cloud.invalid/v1',
+        fetch: async (_, init) => {
+          attempts.push(JSON.parse(String(init?.body)).model)
+          return Response.json(
+            { type: 'error', error: { code, message: 'The idempotent request cannot be accepted.' } },
+            { status: 409, headers: { 'Cherry-Error-Code': code, 'Retry-After': '0.001' } }
+          )
+        }
+      })
+      const model = wrapLanguageModel({
+        model: provider.chatModel('qwen3.8-flash'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [fallbackOf(provider.chatModel('backup'))],
+        retryPolicy: policy({ maxAttempts: 3 })
+      })!
+      const conflict = { statusCode: 409, isRetryable: false, responseHeaders: { 'cherry-error-code': code } }
+      await expect(wrap(model).doStream({ prompt: [] })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+
+      attempts.length = 0
+      await expect(generateText({ model, prompt: 'Hello', maxRetries: 3 })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+    }
+  )
+
+  it('keeps an ordinary HTTP conflict eligible for retry', async () => {
+    const conflict = new APICallError({
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      message: 'Conflict',
+      statusCode: 409,
+      responseHeaders: { 'retry-after': '0.001' }
+    })
+    const generate = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValue(okResult)
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', generate),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    await expect(wrap(model).doGenerate({ prompt: [] })).resolves.toMatchObject({ content: okResult.content })
   })
 
   it('surfaces context overflow even when the provider marks it retryable', async () => {

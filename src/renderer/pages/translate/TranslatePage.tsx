@@ -15,6 +15,7 @@ import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
 import TranslateSettings from '@renderer/components/translate/TranslateSettings'
 import { useTranslateReasoningEffort } from '@renderer/components/translate/useTranslateReasoningEffort'
+import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHistory } from '@renderer/hooks/translate'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
@@ -29,10 +30,9 @@ import { exportContentToNotes } from '@renderer/services/ExportService'
 import { toast } from '@renderer/services/toast'
 import { type FileMetadata, isImageFileMetadata } from '@renderer/types/file'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { getFileExtension, isTextFile } from '@renderer/utils/file'
+import { getFileExtension, getFileMetadataByPath, isTextFile, readTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
 import { getModelLogoRef } from '@renderer/utils/model'
-import { cn } from '@renderer/utils/style'
 import {
   createInputScrollHandler,
   createOutputScrollHandler,
@@ -222,7 +222,9 @@ const TranslatePage: FC = () => {
   const [enableMarkdown] = usePreference('feature.translate.page.enable_markdown')
 
   const [translateInput, setTranslateInput] = useCache('translate.input')
-  const [translateOutput, setTranslateOutput] = useCache('translate.output')
+  const [cachedOutput, setCachedOutput] = useCache('translate.output')
+  const [translateOutput, setTranslateOutput] = useState(cachedOutput)
+  const receivedOutput = useRef(cachedOutput)
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
   const {
@@ -231,21 +233,39 @@ const TranslatePage: FC = () => {
     cancel
   } = useTranslate({
     loggerContext: 'TranslatePage',
-    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
+    onResponse: (text, isComplete) => {
+      receivedOutput.current = text
+      if (isComplete) setCachedOutput(text)
+      smoothUpdate(text, isComplete)
+    }
   })
 
-  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
+  // Stop and unmount can interrupt a phrase without a final provider callback.
+  useEffect(() => {
+    if (!isTranslating) return
+    return () => setCachedOutput(receivedOutput.current)
+  }, [isTranslating, setCachedOutput])
+
+  const {
+    reset: resetOutputStream,
+    update: smoothUpdate,
+    pending: displayPending
+  } = useSmoothStream({
     onUpdate: setTranslateOutput,
     streamDone: !isTranslating,
-    initialText: translateOutput
+    initialText: translateOutput,
+    unit: 'phrase',
+    markdown: enableMarkdown
   })
   const [outputRevision, setOutputRevision] = useState(0)
   const smoothReset = useCallback(
     (text = '') => {
       setOutputRevision((revision) => revision + 1)
+      receivedOutput.current = text
+      setCachedOutput(text)
       resetOutputStream(text)
     },
-    [resetOutputStream]
+    [resetOutputStream, setCachedOutput]
   )
   const [inputCopied, setInputCopied] = useTemporaryValue(false, 2000)
   const [outputCopied, setOutputCopied] = useTemporaryValue(false, 2000)
@@ -350,16 +370,17 @@ const TranslatePage: FC = () => {
 
   const onCopyOutput = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(translateOutput)
+      await navigator.clipboard.writeText(receivedOutput.current)
       setOutputCopied(true)
     } catch (error) {
       logger.error('Failed to copy text to clipboard:', error as Error)
       toast.error(t('common.copy_failed'))
     }
-  }, [setOutputCopied, t, translateOutput])
+  }, [setOutputCopied, t])
 
   const onExportOutputToNotes = useCallback(() => {
-    const translationResult = translateOutput.trim()
+    if (isTranslating || displayPending) return
+    const translationResult = receivedOutput.current.trim()
     if (!translationResult) return
 
     void exportContentToNotes(getTitleFromTranslationResult(translationResult), translationResult, notesPath).catch(
@@ -367,7 +388,7 @@ const TranslatePage: FC = () => {
         logger.error('Failed to export output to notes:', error as Error)
       }
     )
-  }, [notesPath, translateOutput])
+  }, [notesPath, isTranslating, displayPending])
 
   const translate = useCallback(
     async (
@@ -504,7 +525,9 @@ const TranslatePage: FC = () => {
     try {
       const cached = pdfTextCacheRef.current
       const extractedText =
-        cached?.filePath === pdfFile.path ? cached.text : await window.api.file.readExternal(pdfFile.path, true)
+        cached?.filePath === pdfFile.path
+          ? cached.text
+          : await ipcApi.request('file.extract_text', { path: AbsoluteFilePathSchema.parse(pdfFile.path) })
       if (pdfTextRequestIdRef.current !== requestId) return
       pdfTextCacheRef.current = { filePath: pdfFile.path, text: extractedText }
 
@@ -684,8 +707,8 @@ const TranslatePage: FC = () => {
 
         try {
           const result = isDocument
-            ? await window.api.file.readExternal(file.path, true)
-            : await window.api.fs.readText(file.path)
+            ? await ipcApi.request('file.extract_text', { path: AbsoluteFilePathSchema.parse(file.path) })
+            : await readTextFile(file.path, { detectEncoding: true })
           appendTranslateInput(result)
         } catch (error) {
           logger.error('Failed to read file.', error as Error)
@@ -735,7 +758,7 @@ const TranslatePage: FC = () => {
         pdfTextRequestIdRef.current += 1
         pdfTextCacheRef.current = null
         pdfTextFallbackStartedRef.current = false
-        prePdfOutputRef.current = translateOutput
+        prePdfOutputRef.current = receivedOutput.current
         setPdfTextFallbackActive(false)
         setPdfTextOcrRequired(false)
         setIsPdfTextExtracting(false)
@@ -750,7 +773,7 @@ const TranslatePage: FC = () => {
         await readFile(file)
       }
     },
-    [readFile, resetPdfMode, startOcr, t, translateOutput]
+    [readFile, resetPdfMode, startOcr, t]
   )
 
   const handleSelectFile = useCallback(async () => {
@@ -848,9 +871,9 @@ const TranslatePage: FC = () => {
           const arrayBuffer = await file.arrayBuffer()
           const uint8Array = new Uint8Array(arrayBuffer)
           await window.api.file.write(tempFilePath, uint8Array)
-          selectedFile = await window.api.file.get(tempFilePath)
+          selectedFile = await getFileMetadataByPath(tempFilePath)
         } else {
-          selectedFile = await window.api.file.get(filePath)
+          selectedFile = await getFileMetadataByPath(filePath)
         }
 
         if (!selectedFile) {
@@ -907,9 +930,9 @@ const TranslatePage: FC = () => {
       <Navbar />
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center gap-3 border-border-subtle border-b p-3">
+        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-border border-b-[0.5px] px-3 py-1">
           <TranslateLanguageBar
-            className="px-0 py-0 lg:px-0"
+            className="max-w-full min-w-0 flex-wrap gap-2 px-0 py-0 lg:px-0"
             sourceLanguage={sourceLanguage}
             onSourceChange={(language) => void safePersist(setSourceLanguage(language), 'translate source language')}
             targetLanguage={targetLanguage}
@@ -920,30 +943,22 @@ const TranslatePage: FC = () => {
             bidirectionalPair={bidirectionalPair}
           />
           {isTranslationRunning ? (
-            <button
-              type="button"
-              onClick={onAbort}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-secondary-foreground text-sm transition-all hover:bg-secondary-hover focus-visible:bg-secondary-hover focus-visible:outline-none">
+            <Button type="button" variant="secondary" onClick={onAbort}>
               <CirclePause size={14} className="lucide-custom" />
               <span>{t('common.stop')}</span>
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
               type="button"
+              variant="emphasis"
               onClick={onTranslate}
               disabled={!couldTranslate}
-              className={cn(
-                'flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-all focus-visible:outline-none',
-                couldTranslate
-                  ? 'bg-emerald-600 text-white hover:opacity-90'
-                  : 'cursor-not-allowed bg-muted text-foreground-disabled'
-              )}>
+              className="disabled:bg-muted disabled:text-foreground-disabled disabled:opacity-100 dark:disabled:bg-muted dark:disabled:text-foreground-disabled">
               <Languages size={14} className="lucide-custom" />
               <span>{t('translate.button.translate')}</span>
-            </button>
+            </Button>
           )}
-          <span className="flex-1" />
-          <div className="flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-1">
             <ModelSelector
               multiple={false}
               selectionType="id"
@@ -991,8 +1006,8 @@ const TranslatePage: FC = () => {
             )}
             <Button
               variant="ghost"
-              size="icon-sm"
-              className={historyOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}
+              size="icon-navbar"
+              className={workspaceToolClassName}
               onClick={() =>
                 setHistoryOpen((open) => {
                   const next = !open
@@ -1006,8 +1021,8 @@ const TranslatePage: FC = () => {
             </Button>
             <Button
               variant="ghost"
-              size="icon-sm"
-              className={settingsOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}
+              size="icon-navbar"
+              className={workspaceToolClassName}
               onClick={() =>
                 setSettingsOpen((open) => {
                   const next = !open
@@ -1043,11 +1058,12 @@ const TranslatePage: FC = () => {
                       ocrRequired: pdfTextOcrRequired,
                       content: (
                         <TranslateOutputPane
+                          scrollGuard={isProgrammaticScroll}
                           key={outputRevision}
                           ref={outputTextRef}
                           translatedContent={translateOutput}
                           enableMarkdown={enableMarkdown}
-                          translating={isTranslating || isDetecting || isPdfTextExtracting}
+                          translating={displayPending || isTranslating || isDetecting || isPdfTextExtracting}
                           copied={outputCopied}
                           onCopy={onCopyOutput}
                           onExportToNotes={onExportOutputToNotes}
@@ -1089,13 +1105,14 @@ const TranslatePage: FC = () => {
                 selecting={selecting}
               />
             </section>
-            <section className="flex min-h-0 min-w-0 flex-col border-border-subtle border-l">
+            <section className="flex min-h-0 min-w-0 flex-col border-border border-l-[0.5px]">
               <TranslateOutputPane
+                scrollGuard={isProgrammaticScroll}
                 key={outputRevision}
                 ref={outputTextRef}
                 translatedContent={translateOutput}
                 enableMarkdown={enableMarkdown}
-                translating={isTranslating || isDetecting}
+                translating={displayPending || isTranslating || isDetecting}
                 copied={outputCopied}
                 onCopy={onCopyOutput}
                 onExportToNotes={onExportOutputToNotes}

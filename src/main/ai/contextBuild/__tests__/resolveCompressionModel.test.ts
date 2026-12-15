@@ -45,6 +45,35 @@ describe('resolveCompressionModel', () => {
     expect(await resolveCompressionModel('ghost::model-x', CONVERSATION)).toBeNull()
   })
 
+  it('returns null when the compression model explicitly rejects chat', async () => {
+    providerLookup.mockReturnValue(makeProvider({ id: 'openrouter' }))
+    modelLookup.mockReturnValue(
+      makeModel({
+        id: 'openrouter::typesafe/jev-1.13',
+        providerId: 'openrouter',
+        apiModelId: 'typesafe/jev-1.13',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        contextWindow: 8_000,
+        supportsChat: false,
+        isEnabled: false
+      })
+    )
+    providerConfig.mockClear()
+
+    expect(await resolveCompressionModel('openrouter::typesafe/jev-1.13', CONVERSATION)).toBeNull()
+    expect(providerConfig).not.toHaveBeenCalled()
+
+    modelLookup.mockReturnValue(
+      makeModel({
+        id: 'openrouter::typesafe/jev-router',
+        providerId: 'openrouter',
+        apiModelId: 'typesafe/jev-router',
+        contextWindow: 8_000
+      })
+    )
+    expect(await resolveCompressionModel('openrouter::typesafe/jev-router', CONVERSATION)).not.toBeNull()
+  })
+
   it('budgets the summary against the compressor own window', async () => {
     expect((await resolveCompressionModel('opencode::small', CONVERSATION))?.contextWindow).toBe(8_000)
   })

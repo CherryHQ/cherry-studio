@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode, Ref } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,7 +7,11 @@ import type * as I18nLabelModule from '@renderer/i18n/label'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { ModelSelectorDetailCard } from '../ModelSelectorDetailCard'
+import {
+  ModelSelectorDetailCard,
+  ModelSelectorDetailCardContent,
+  ModelSelectorDetailSidePanel
+} from '../ModelSelectorDetailCard'
 import type { ModelSelectorModelItem } from '../types'
 
 const { mockHoverCardContentProps, mockHoverCardProps, mockHoverCardOpenChange } = vi.hoisted(() => ({
@@ -37,7 +42,9 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => {
       const labels: Record<string, string> = {
         'assistants.settings.reasoning_effort.default': 'Default',
+        'assistants.settings.reasoning_effort.high': 'High',
         'assistants.settings.reasoning_effort.label': 'Reasoning Effort',
+        'assistants.settings.reasoning_effort.low': 'Low',
         'assistants.settings.reasoning_effort.max': 'Max',
         'assistants.settings.reasoning_effort.ultra': 'Ultra',
         'assistants.settings.reasoning_effort.xhigh': 'Extra High',
@@ -105,6 +112,12 @@ vi.mock('@cherrystudio/ui', () => ({
   },
   HoverCardTrigger: ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLSpanElement> }) => (
     <span ref={ref}>{children}</span>
+  ),
+  FloatingSurface: ({ children, className }: { children: ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
+  ),
+  ScrollArea: ({ children, className }: { children: ReactNode; className?: string }) => (
+    <div className={className}>{children}</div>
   )
 }))
 
@@ -223,4 +236,285 @@ describe('ModelSelectorDetailCard', () => {
 
     expect(screen.getByText('Ultra')).toBeInTheDocument()
   })
+
+  it('renders interactive reasoning effort options in panel layout and selects an option on click', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const model = makeModel({
+      id: 'openai::o3',
+      apiModelId: 'o3',
+      name: 'o3',
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="o3"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+        layout="panel"
+        reasoningSelection={{
+          options: ['default', 'low', 'high'],
+          currentValue: 'low',
+          isModelSelected: true,
+          onSelect
+        }}
+      />
+    )
+
+    const reasoningGroup = screen.getByTestId('model-selector-detail-reasoning')
+    expect(within(reasoningGroup).getByRole('radio', { name: 'Low' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText('Low, High')).not.toBeInTheDocument()
+
+    await user.click(within(reasoningGroup).getByRole('radio', { name: 'High' }))
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('high')
+  })
+
+  it('aligns the detail side panel vertically with the hovered row and clamps at the bottom edge', () => {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 900 })
+
+    const anchorEl = document.createElement('div')
+    anchorEl.getBoundingClientRect = () => ({
+      left: 400,
+      right: 856,
+      top: 100,
+      bottom: 580,
+      width: 456,
+      height: 480,
+      x: 400,
+      y: 100,
+      toJSON: () => {}
+    })
+
+    const midRowEl = document.createElement('div')
+    midRowEl.getBoundingClientRect = () => ({
+      left: 450,
+      right: 850,
+      top: 220,
+      bottom: 256,
+      width: 400,
+      height: 36,
+      x: 450,
+      y: 220,
+      toJSON: () => {}
+    })
+
+    const bottomRowEl = document.createElement('div')
+    bottomRowEl.getBoundingClientRect = () => ({
+      left: 450,
+      right: 850,
+      top: 460,
+      bottom: 496,
+      width: 400,
+      height: 36,
+      x: 450,
+      y: 460,
+      toJSON: () => {}
+    })
+
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'model-selector-detail-panel') {
+        return {
+          left: 864,
+          right: 1168,
+          top: 220,
+          bottom: 420,
+          width: 304,
+          height: 200,
+          x: 864,
+          y: 220,
+          toJSON: () => {}
+        }
+      }
+      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} }
+    })
+
+    const { rerender } = render(
+      <ModelSelectorDetailSidePanel anchorElement={anchorEl} targetElement={midRowEl} open>
+        <div>panel content</div>
+      </ModelSelectorDetailSidePanel>
+    )
+
+    expect(screen.getByTestId('model-selector-detail-panel').style.transform).toBe('translateY(120px)')
+
+    rerender(
+      <ModelSelectorDetailSidePanel anchorElement={anchorEl} targetElement={bottomRowEl} open>
+        <div>panel content</div>
+      </ModelSelectorDetailSidePanel>
+    )
+
+    expect(screen.getByTestId('model-selector-detail-panel').style.transform).toBe('translateY(280px)')
+  })
+
+  it('displays read-only service tier and fast mode capability metadata on the detail card', () => {
+    const model = makeModel({
+      supportsFastMode: true,
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] }
+      }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="gpt-4o"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+        layout="panel"
+      />
+    )
+
+    expect(screen.getByText('agent.speed.service_tier.label')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'agent.speed.service_tier.standard, agent.speed.service_tier.fast, agent.speed.service_tier.flex'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.label')).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.fast')).toBeInTheDocument()
+  })
+
+  it('allows all four service tiers to wrap while keeping ordinary detail values single-line', () => {
+    const model = makeModel({
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'auto', 'fast', 'flex'] }
+      }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="openai/gpt-oss-120b"
+        providerName="Groq"
+        tags={[]}
+        model={model}
+        layout="panel"
+      />
+    )
+
+    const tiers = screen.getByText(
+      'agent.speed.service_tier.standard, agent.speed.service_tier.auto, agent.speed.service_tier.fast, agent.speed.service_tier.flex',
+      { selector: 'dd' }
+    )
+    // Issue #27717: Single-line truncation hid the last Russian tier names in the detail panel.
+    expect(tiers).toHaveClass('whitespace-normal', 'break-words')
+    expect(tiers).not.toHaveClass('truncate')
+    expect(screen.getByText('Groq', { selector: 'dd' })).toHaveClass('truncate')
+    expect(screen.getByText('openai/gpt-oss-120b')).toHaveAttribute('title', 'openai/gpt-oss-120b')
+  })
+
+  it('falls back to viewport-clamped inset placement on narrow 1024px windows so dialog details and effort controls remain reachable', () => {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1024 })
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 768 })
+
+    // A centered 608px dialog leaves 188px per side (< SIDE_PANEL_MIN_WIDTH 240px).
+    const anchorEl = document.createElement('div')
+    anchorEl.getBoundingClientRect = () => ({
+      left: 208,
+      right: 816,
+      top: 120,
+      bottom: 600,
+      width: 608,
+      height: 480,
+      x: 208,
+      y: 120,
+      toJSON: () => {}
+    })
+
+    const model = makeModel({
+      id: 'openai::o3',
+      apiModelId: 'o3',
+      name: 'o3',
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    })
+
+    render(
+      <ModelSelectorDetailSidePanel anchorElement={anchorEl} open>
+        <ModelSelectorDetailCardContent
+          name={model.name}
+          modelIdentifier="o3"
+          providerName="OpenAI"
+          tags={[]}
+          model={model}
+          layout="panel"
+          reasoningSelection={{
+            options: ['default', 'low', 'high'],
+            currentValue: 'low',
+            isModelSelected: true,
+            onSelect: vi.fn()
+          }}
+        />
+      </ModelSelectorDetailSidePanel>
+    )
+
+    const panel = screen.getByTestId('model-selector-detail-panel')
+    const wrapper = panel.parentElement!
+    expect(wrapper).toHaveAttribute('data-placement-mode', 'inset')
+    expect(screen.getByTestId('model-selector-detail-reasoning')).toBeInTheDocument()
+
+    const width = Number.parseInt(wrapper.style.width, 10)
+    const leftOffset = Number.parseInt(wrapper.style.left, 10)
+    const viewportLeft = 208 + leftOffset
+    expect(viewportLeft).toBeGreaterThanOrEqual(12)
+    expect(viewportLeft + width).toBeLessThanOrEqual(1012)
+  })
+
+  it.each([
+    { side: 'below', rowTop: 169, maxHeight: 383 },
+    { side: 'above', rowTop: 460, maxHeight: 448 }
+  ])(
+    'places inset details $side the hovered row to keep its favorite star clear at 960×600',
+    ({ side, rowTop, maxHeight }) => {
+      Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 960 })
+      Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 600 })
+
+      const anchor = new DOMRect(176, 60, 608, 524)
+      const row = new DOMRect(224, rowTop, 560, 36)
+      const anchorEl = document.createElement('div')
+      const rowEl = document.createElement('div')
+      anchorEl.getBoundingClientRect = () => anchor
+      rowEl.getBoundingClientRect = () => row
+      const model = makeModel({ reasoning: { selectableEfforts: ['low', 'high'] } })
+
+      render(
+        <ModelSelectorDetailSidePanel anchorElement={anchorEl} targetElement={rowEl} open>
+          <ModelSelectorDetailCardContent
+            name={model.name}
+            modelIdentifier={makeItem(model).modelIdentifier}
+            providerName="OpenAI"
+            tags={[]}
+            model={model}
+            layout="panel"
+            reasoningSelection={{
+              options: ['default', 'low', 'high'],
+              currentValue: 'low',
+              isModelSelected: true,
+              onSelect: vi.fn()
+            }}
+          />
+        </ModelSelectorDetailSidePanel>
+      )
+
+      const panel = screen.getByTestId('model-selector-detail-panel')
+      expect(panel).toHaveAttribute('data-placement-mode', 'inset')
+      // The interactive card must stop at the row edge so it cannot intercept star clicks.
+      if (side === 'below') {
+        expect(panel.style.top).toBe(`${row.bottom - anchor.top}px`)
+      } else {
+        expect(panel.style.bottom).toBe(`${anchor.bottom - row.top}px`)
+      }
+      expect(panel.style.transform).toBe('')
+      expect(panel.style.maxHeight).toBe(`${maxHeight}px`)
+
+      const wrapper = panel.parentElement!
+      const left = anchor.left + Number.parseFloat(wrapper.style.left)
+      expect(left).toBeGreaterThanOrEqual(12)
+      expect(left + Number.parseFloat(wrapper.style.width)).toBeLessThanOrEqual(948)
+      expect(screen.getByTestId('model-selector-detail-reasoning')).toBeInTheDocument()
+    }
+  )
 })

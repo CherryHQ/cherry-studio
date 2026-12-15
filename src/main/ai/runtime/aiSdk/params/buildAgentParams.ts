@@ -1,6 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
-import { omit } from 'es-toolkit'
+import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -24,6 +24,7 @@ import {
 } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import {
   type Assistant,
   DEFAULT_ASSISTANT_SETTINGS,
@@ -32,10 +33,11 @@ import {
 } from '@shared/data/types/assistant'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isFunctionCallingModel } from '@shared/utils/model'
+import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  matchesPreset,
   resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
@@ -45,7 +47,12 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 import { resolveRequestContextSettings } from '../../../contextBuild/resolveRequestContextSettings'
 import type { FileAttachmentRef } from '../../../messages/attachmentTypes'
 import { collectRetainedContext, type RetainedContext } from '../../../messages/retainedContext'
-import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
+import {
+  applyHttpTrace,
+  type AgentRuntimeTraceContext,
+  type ProviderExchangeAttempt,
+  resolveHttpTraceAttempt
+} from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
@@ -106,6 +113,7 @@ const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' 
 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
+  providerExchangeAttempt?: ProviderExchangeAttempt
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -155,6 +163,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
+    attempt: request.utilityTask
+      ? undefined
+      : resolveHttpTraceAttempt(
+          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
+          input.providerExchangeAttempt?.messageId ?? request.messageId,
+          input.providerExchangeAttempt
+        ),
     topicId: input.traceContext?.topicId ?? request.conversation.topicId,
     modelName: model.name ?? model.id
   })
@@ -250,6 +265,29 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
+  const isDeepSeek = runtimeProviderId === 'deepseek' || matchesPreset(provider, 'deepseek')
+  if (isDeepSeek) {
+    // Raw body passthrough and Responses effort forwarding would otherwise ship blank or whitespace-padded values.
+    const { providerParams } = customParameters
+    const { reasoning_effort: effort, thinking, deepseek } = providerParams
+    if (typeof effort === 'string') {
+      const trimmed = effort.trim()
+      if (!trimmed) delete providerParams.reasoning_effort
+      else providerParams.reasoning_effort = trimmed
+    }
+    if (runtimeProviderId === 'deepseek' && isPlainObject(thinking) && thinking.type === undefined) {
+      delete providerParams.thinking
+    }
+    // @ai-sdk/deepseek rejects blank namespace values that would override the base effort.
+    if (
+      runtimeProviderId === 'deepseek' &&
+      isPlainObject(deepseek) &&
+      typeof deepseek.reasoningEffort === 'string' &&
+      !deepseek.reasoningEffort.trim()
+    ) {
+      providerParams.deepseek = omit(deepseek, ['reasoningEffort'])
+    }
+  }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
@@ -386,7 +424,12 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     input.getRepairUsagePlugins
   )
   if (request.contextOwner !== 'caller') {
-    applyResponsesInstructions(options, system, endpointType, sdkConfig.providerOptionsKey)
+    applyResponsesInstructions(options, system, endpointType, sdkConfig.providerOptionsKey, {
+      providerId: sdkConfig.providerId,
+      actualProviderId: provider.id,
+      modelId: sdkConfig.modelId,
+      utilityTask: request.utilityTask
+    })
   }
 
   const hookParts = [...contributions.hookParts]
@@ -427,23 +470,55 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   }
 }
 
-/**
- * OpenAI Responses API expects the system prompt in the top-level `instructions`
- * field. The AI SDK only turns `system` into an input message and leaves
- * `instructions` empty, which lets relay servers inject their own default system
- * prompt and override the user's. Mirror the assembled system prompt there for
- * Responses-endpoint models, unless the user already set it explicitly. (#16008)
- */
+export interface ResponsesInstructionsTarget {
+  providerId?: string
+  actualProviderId?: string
+  modelId?: string
+  utilityTask?: boolean
+}
+
+const OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  'openai',
+  'azure-responses',
+  'cherryin',
+  'newapi',
+  'aihubmix'
+])
+
+const GPT_VERSION_PATTERN = /^gpt-(\d+)(?:\.(\d+)(?=[.-]|$)|-(\d{1,2})(?=[.-]|$)|(?=-|$))/i
+
+function isGpt62OrLaterModel(modelId: string): boolean {
+  const match = GPT_VERSION_PATTERN.exec(getBaseModelName(modelId))
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2] ?? match[3] ?? 0)
+  return major > 6 || (major === 6 && minor >= 2)
+}
+
+function usesDeveloperMessageForResponsesInstructions(target: ResponsesInstructionsTarget | undefined): boolean {
+  if (!target || target.utilityTask) return false
+  if (target.actualProviderId && isCodexProviderId(target.actualProviderId)) return false
+  if (!target.providerId || !OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS.has(target.providerId)) return false
+  return Boolean(target.modelId && isGpt62OrLaterModel(target.modelId))
+}
+
+/** Keeps GPT-6.2+ chat prompts inside the cacheable prefix and preserves relay instructions for legacy routes (#16008). */
 export function applyResponsesInstructions(
   options: AgentOptions,
   system: string | undefined,
   endpointType: EndpointType | undefined,
-  providerOptionsKey: string
+  providerOptionsKey: string,
+  target?: ResponsesInstructionsTarget
 ): void {
   if (!system || endpointType !== ENDPOINT_TYPE.OPENAI_RESPONSES) return
   const providerOptions = (options.providerOptions ??= {})
   const namespace = (providerOptions[providerOptionsKey] ??= {})
   if (namespace.instructions != null) return
+  if (usesDeveloperMessageForResponsesInstructions(target)) {
+    delete namespace.instructions
+    namespace.systemMessageMode = 'developer'
+    return
+  }
   namespace.instructions = system
   // `instructions` does not displace the system input message; without this the
   // whole prompt ships twice.
