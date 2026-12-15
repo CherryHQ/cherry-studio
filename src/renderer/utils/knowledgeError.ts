@@ -22,10 +22,11 @@ type KnowledgeErrorTranslator = (
 const LEGACY_EMPTY_INDEXABLE_TEXT_ERROR =
   'No indexable text was extracted. Check the source, OCR, or document processing settings, then reindex.'
 
-// Keep the exact messages persisted by #27788 even when the live translations change.
+// Keep the exact messages persisted by #27788, #27891 and #28004 even when the live translations change.
 const LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS: ReadonlySet<string> = new Set([
   'Lokální model OCR ještě není stažený. Stáhněte ho v části Nastavení → Lokální modely → Lokální model OCR a poté spusťte indexování znovu. Nastavení jazyka systémového OCR nemá vliv na lokální analýzu dokumentů, která používá model PaddleOCR.',
   'Das lokale OCR-Modell wurde noch nicht heruntergeladen. Laden Sie es unter Einstellungen → Lokale Modelle → Lokale OCR herunter und starten Sie anschließend die Neuindizierung. Die Spracheinstellungen der systemeigenen OCR haben keinen Einfluss auf die lokale Dokumentenanalyse mit dem PaddleOCR-Modell.',
+  'Δεν έχει γίνει λήψη του τοπικού μοντέλου OCR. Μεταβείτε στις Ρυθμίσεις → Τοπικά Μοντέλα → Τοπικό OCR για να το κατεβάσετε και έπειτα επιλέξτε «Επανεισαγωγή ευρετηρίου». Οι ρυθμίσεις γλώσσας του OCR του συστήματος δεν επηρεάζουν την τοπική ανάλυση εγγράφων, η οποία χρησιμοποιεί το μοντέλο PaddleOCR.',
   'Δεν έχει γίνει λήψη του τοπικού μοντέλου OCR. Μεταβείτε στις Ρυθμίσεις → Τοπικά Μοντέλα → Τοπικό OCR για να το κατεβάσετε και έπειτα επιλέξτε «Επανευρετηρίαση». Οι ρυθμίσεις γλώσσας του OCR του συστήματος δεν επηρεάζουν την τοπική ανάλυση εγγράφων, η οποία χρησιμοποιεί το μοντέλο PaddleOCR.',
   'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.',
   'Aún no se ha descargado el modelo de OCR local. Descárgalo en Configuración → Modelos Locales → OCR local y, a continuación, selecciona «Reindexar». La configuración de idioma del OCR del sistema no afecta al análisis local de documentos, que utiliza el modelo PaddleOCR.',
@@ -35,6 +36,7 @@ const LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS: ReadonlySet<string> = new Se
   '로컬 OCR 모델을 아직 다운로드하지 않았습니다. 설정 → 로컬 모델 → 로컬 OCR에서 모델을 다운로드한 후 ‘다시 색인’을 선택하세요. 로컬 문서 분석에는 PaddleOCR 모델을 사용하므로 시스템 OCR 언어 설정의 영향을 받지 않습니다.',
   'Lokalny model OCR nie został jeszcze pobrany. Pobierz go w sekcji Ustawienia → Modele lokalne → Lokalny OCR, a następnie wybierz „Zindeksuj ponownie”. Ustawienia języka systemowego OCR nie wpływają na lokalną analizę dokumentów, która korzysta z modelu PaddleOCR.',
   'O modelo de OCR local ainda não foi transferido. Transfira-o em Configurações → Modelos Locais → OCR Local e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.',
+  'O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, clique em «Descarregar» e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.',
   'Modelul OCR local nu a fost încă descărcat. Descarcă-l din Setări → Modele Locale → OCR local, apoi selectează „Reindexare”. Setările de limbă pentru OCR din sistem nu afectează analiza locală a documentelor, care folosește modelul PaddleOCR.',
   'Локальная модель OCR ещё не загружена. Загрузите её в разделе «Настройки → Локальные модели → Локальное распознавание текста», затем выберите «Переиндексация». Языковые настройки системного распознавания текста не влияют на локальный анализ документов, для которого используется модель PaddleOCR.',
   'ยังไม่ได้ดาวน์โหลดโมเดล OCR ในเครื่อง ไปที่ การตั้งค่า → โมเดลในเครื่อง → OCR ในเครื่อง เพื่อดาวน์โหลดโมเดล แล้วเลือก “ทำดัชนีใหม่” การตั้งค่าภาษา OCR ของระบบไม่มีผลต่อการวิเคราะห์เอกสารในเครื่องซึ่งใช้โมเดล PaddleOCR',
