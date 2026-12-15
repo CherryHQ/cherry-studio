@@ -54,6 +54,8 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
+import { usePluginCatalogCacheActions } from './usePluginCatalog'
+
 const INITIAL_VISIBLE_SKILLS = 6
 
 interface PluginSchemaFieldRowProps {
@@ -194,8 +196,14 @@ export function PluginSettingsDetail({
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   void snapshot.version
-  const [catalogItem, setCatalogItem] = useState<PluginCatalogItem | null>(null)
-  const [loading, setLoading] = useState(true)
+  const { getCachedPlugin, syncCachedPlugin, patchCachedPlugin } = usePluginCatalogCacheActions()
+  const getCachedPluginRef = useRef(getCachedPlugin)
+  getCachedPluginRef.current = getCachedPlugin
+  const initialCachedItem = getCachedPlugin(pluginId)
+  const [catalogItem, setCatalogItem] = useState<PluginCatalogItem | null>(initialCachedItem)
+  const [loading, setLoading] = useState(() => initialCachedItem === null)
+  const catalogItemRef = useRef<PluginCatalogItem | null>(catalogItem)
+  catalogItemRef.current = catalogItem
   const [clearingCache, setClearingCache] = useState(false)
   const [clearingData, setClearingData] = useState(false)
   const [uninstalling, setUninstalling] = useState(false)
@@ -231,14 +239,14 @@ export function PluginSettingsDetail({
 
   const reloadCatalogItem = useCallback(async () => {
     try {
-      const list = await ipcApi.request('plugin.catalog')
-      if (Array.isArray(list)) {
-        setCatalogItem(list.find((item) => item.id === pluginId) ?? null)
-      }
+      const item = await ipcApi.request('plugin.get', { pluginId })
+      const nextItem = item ?? null
+      setCatalogItem(nextItem)
+      syncCachedPlugin(pluginId, nextItem)
     } catch {
       // Preserve current catalog item on transient read failure.
     }
-  }, [pluginId])
+  }, [pluginId, syncCachedPlugin])
 
   const reloadSettings = useCallback(async () => {
     try {
@@ -251,8 +259,9 @@ export function PluginSettingsDetail({
 
   useEffect(() => {
     let active = true
-    setLoading(true)
-    setCatalogItem(null)
+    const cachedMatch = getCachedPluginRef.current(pluginId)
+    setCatalogItem(cachedMatch)
+    setLoading(cachedMatch === null)
     setSettingsValues({})
     setShowAllSkills(false)
     setSubtitleExpanded(false)
@@ -263,14 +272,15 @@ export function PluginSettingsDetail({
       })
       .catch(() => {})
     void ipcApi
-      .request('plugin.catalog')
-      .then((list) => {
+      .request('plugin.get', { pluginId })
+      .then((item) => {
         if (!active) return
-        const match = Array.isArray(list) ? (list.find((item) => item.id === pluginId) ?? null) : null
+        const match = item ?? null
         setCatalogItem(match)
+        syncCachedPlugin(pluginId, match)
       })
       .catch(() => {
-        if (active) setCatalogItem(null)
+        if (active && !cachedMatch) setCatalogItem(null)
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -278,7 +288,7 @@ export function PluginSettingsDetail({
     return () => {
       active = false
     }
-  }, [pluginId])
+  }, [pluginId, syncCachedPlugin])
 
   useIpcOn('plugin.storage_cleared', ({ pluginId: clearedPluginId, scope }) => {
     if (clearedPluginId === pluginId && scope === 'data') {
@@ -292,10 +302,15 @@ export function PluginSettingsDetail({
     setLoading(false)
     if (summary.installState === 'uninstalled') {
       setCatalogItem(null)
+      syncCachedPlugin(pluginId, null)
       return
     }
+    const current = catalogItemRef.current
     setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
-    void reloadCatalogItem()
+    patchCachedPlugin(pluginId, summary)
+    if (!current || summary.version !== current.version) {
+      void reloadCatalogItem()
+    }
   })
 
   const handleSettingChange = useCallback(
@@ -344,6 +359,7 @@ export function PluginSettingsDetail({
     try {
       const updated = await ipcApi.request('plugin.set_enabled', { pluginId, enabled: nextEnabled })
       setCatalogItem((prev) => (prev ? { ...prev, ...updated } : prev))
+      patchCachedPlugin(pluginId, updated)
       if (nextEnabled) registry.enablePlugin(pluginId)
       else registry.disablePlugin(pluginId)
     } catch {
@@ -387,6 +403,7 @@ export function PluginSettingsDetail({
     try {
       await ipcApi.request('plugin.uninstall', { pluginId })
       clearPluginUiPersistCache(pluginId)
+      syncCachedPlugin(pluginId, null)
       setConfirmUninstallOpen(false)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
       void navigate({ to: '/app/marketplace/plugins' })
