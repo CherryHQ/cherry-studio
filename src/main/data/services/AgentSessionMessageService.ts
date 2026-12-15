@@ -2462,7 +2462,6 @@ export class AgentSessionMessageService {
         historyItem: {
           id: entity.id,
           role: entity.role,
-          createdAt: row.createdAt,
           parts,
           partIds,
           partPositions
@@ -2471,7 +2470,8 @@ export class AgentSessionMessageService {
     })
 
     const planItems = prepared.map(({ historyItem }) => historyItem)
-    synthesizeLegacyHistoryTaskPlans(planItems)
+    // sessionMessageOrdering(..., 'desc') supplies storedRows newest-first. Replay oldest-first without changing page order.
+    synthesizeLegacyHistoryTaskPlans(planItems.toReversed())
 
     return prepared.map(({ row, entity }, index) => {
       const item = planItems[index]

@@ -55,6 +55,7 @@ import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { AiUsageRecordStatsQuerySchema } from '@shared/data/api/schemas/aiUsageRecords'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { createChannelContextPart } from '@shared/data/types/uiParts'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
@@ -967,6 +968,140 @@ describe('AgentSessionMessageService', () => {
         .map((id) => 'conversation-import:message:wb-copy:' + id + '-copy')
         .sort()
     )
+  })
+
+  describe('history task plans', () => {
+    const createTask = (subject: string): CherryMessagePart => ({
+      type: 'dynamic-tool',
+      toolCallId: 'create',
+      toolName: 'TaskCreate',
+      state: 'output-available',
+      input: { subject },
+      output: { task: { id: '24' } }
+    })
+    const completeTask: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'complete',
+      toolName: 'TaskUpdate',
+      state: 'output-available',
+      input: { taskId: '24', status: 'completed' },
+      output: { success: true }
+    }
+    const taskPlan = (content: string, status: 'pending' | 'completed'): CherryMessagePart => ({
+      type: 'data-agent-plan',
+      id: 'task-plan',
+      data: { entries: [{ id: '24', content, status }] }
+    })
+
+    function assistant(id: string, createdAt: number, ...parts: CherryMessagePart[]) {
+      return {
+        id,
+        role: 'assistant' as const,
+        status: 'success' as const,
+        data: { parts },
+        createdAt,
+        updatedAt: createdAt
+      }
+    }
+
+    it('keeps the task title across imported messages in source order despite inverted timestamps (#27831)', () => {
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(tx, SESSION_ID, [
+          {
+            id: 'claude-user',
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'Verify the plan' }] },
+            createdAt: 50,
+            updatedAt: 50,
+            provenance: { source: 'claude-code', sourceOrder: 0 }
+          },
+          {
+            ...assistant('claude-z-create', 200, createTask('Verify plan title order')),
+            provenance: { source: 'claude-code', sourceOrder: 1 }
+          },
+          {
+            ...assistant('claude-a-complete', 100, completeTask),
+            provenance: { source: 'claude-code', sourceOrder: 2 }
+          }
+        ])
+      })
+
+      const deferred = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
+      for (const { items } of [deferred, agentSessionMessageService.listSessionMessages(SESSION_ID)]) {
+        expect(items.map((row) => row.id)).toEqual(['claude-a-complete', 'claude-z-create', 'claude-user'])
+        expect(items[1].data.parts?.at(-1)).toEqual(taskPlan('Verify plan title order', 'pending'))
+        expect(items[0].data.parts?.at(-1)).toEqual(taskPlan('Verify plan title order', 'completed'))
+      }
+      expect(deferred.items[0].partIds?.at(-1)).toBe('task-plan:claude-a-complete')
+      expect(deferred.items[0].partPositions?.at(-1)).toBeNull()
+
+      const single = agentSessionMessageService.getSessionMessage(SESSION_ID, 'claude-a-complete')
+      expect(single?.data.parts?.filter((part) => part.type === 'data-agent-plan')).toEqual([])
+      const deferredSingle = agentSessionMessageService.getSessionMessage(SESSION_ID, 'claude-a-complete', {
+        deferToolOutputs: true
+      })
+      expect(deferredSingle?.data.parts?.at(-1)).toEqual(taskPlan('24', 'completed'))
+    })
+
+    it('replays an imported creation before a native completion with an earlier timestamp', () => {
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(tx, SESSION_ID, [
+          {
+            ...assistant('imported-create', 200, createTask('Imported task')),
+            provenance: { source: 'claude-code', sourceOrder: 0 }
+          }
+        ])
+      })
+      insertAgentSessionMessages(dbh.db, { sessionId: SESSION_ID, ...assistant('native-update', 100, completeTask) })
+      linkSessionMessageChain(dbh.db, SESSION_ID, ['imported-create', 'native-update'])
+
+      const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
+      expect(items.map((row) => row.id)).toEqual(['native-update', 'imported-create'])
+      expect(items[0].data.parts?.at(-1)).toEqual(taskPlan('Imported task', 'completed'))
+    })
+
+    it('uses ID order for native timestamp ties and carries task titles forward without duplicating persisted plans', () => {
+      const todoPlan: CherryMessagePart = {
+        type: 'data-agent-plan',
+        id: 'task-plan',
+        data: { entries: [{ id: 'todo:0:Settled todo', content: 'Settled todo', status: 'completed' }] }
+      }
+      const rows = [
+        assistant('native-1-create', 100, createTask('Native task'), taskPlan('Native task', 'pending')),
+        assistant('native-2-update', 100, completeTask),
+        assistant(
+          'native-3-todo',
+          200,
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'todo',
+            toolName: 'TodoWrite',
+            state: 'output-available',
+            input: { todos: [{ content: 'Settled todo', status: 'completed' }] },
+            output: { success: true }
+          },
+          todoPlan
+        )
+      ]
+      insertAgentSessionMessages(
+        dbh.db,
+        rows.map((row) => ({ ...row, sessionId: SESSION_ID }))
+      )
+      linkSessionMessageChain(
+        dbh.db,
+        SESSION_ID,
+        rows.map((row) => row.id)
+      )
+
+      const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
+      expect(items.map((row) => row.id)).toEqual(['native-3-todo', 'native-2-update', 'native-1-create'])
+      expect(items[2].data.parts?.filter((part) => part.type === 'data-agent-plan')).toEqual([
+        taskPlan('Native task', 'pending')
+      ])
+      expect(items[1].data.parts?.at(-1)).toEqual(taskPlan('Native task', 'completed'))
+      expect(items[0].data.parts?.filter((part) => part.type === 'data-agent-plan')).toEqual([todoPlan])
+    })
   })
 
   it('refreshes imported history count once after deleting an edit tail', () => {
