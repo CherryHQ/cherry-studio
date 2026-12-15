@@ -6,7 +6,11 @@ import { ElysiaCustomStatusResponse, type ErrorHandler, ValidationError } from '
 import { loggerService } from '@logger'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
-import { getSafeProviderErrorMessage, PROXY_413_ERROR_MESSAGE } from '@shared/ai/providerError'
+import {
+  getSafeProviderErrorMessage,
+  PROXY_413_ERROR_MESSAGE,
+  withProviderOptionDetails
+} from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
@@ -86,7 +90,7 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   return {
     ...fallback,
     ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
-    message: nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : error.message,
+    message: nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : withProviderOptionDetails(error.message, error),
     [providerDetails]: { body, error: detail, headers, ...(nonJsonProxy413 && { nonJsonProxy413 }) }
   }
 }
@@ -264,7 +268,12 @@ function normalizeProviderError(error: unknown): {
       category
     }
   if (name === 'AI_InvalidArgumentError' || UnsupportedFunctionalityError.isInstance(error)) {
-    return { statusCode: 400, message: getSafeProviderErrorMessage({ message }) || 'Invalid request parameters', type }
+    const rejection = getSafeProviderErrorMessage({ message })
+    return {
+      statusCode: 400,
+      message: rejection ? withProviderOptionDetails(rejection, error) : 'Invalid request parameters',
+      type
+    }
   }
   if (
     name === 'TimeoutError' ||

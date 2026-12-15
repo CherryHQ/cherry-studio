@@ -1,6 +1,10 @@
 import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 
-import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
+import {
+  getSafeProviderErrorMessage,
+  serializeNestedProviderError,
+  withProviderOptionDetails
+} from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
@@ -83,7 +87,9 @@ export function serializeError(error: unknown): SerializedError {
 
     const serialized: SerializedError = {
       name: error.name ?? null,
-      message: isRetryError ? getSafeProviderErrorMessage({ message: error.message }) : error.message,
+      message: isRetryError
+        ? getSafeProviderErrorMessage({ message: error.message })
+        : withProviderOptionDetails(error.message, error),
       stack: isRetryError ? null : (error.stack ?? null),
       cause: e.cause != null ? String(e.cause) : null
     }

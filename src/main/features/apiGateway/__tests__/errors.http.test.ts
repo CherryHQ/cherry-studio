@@ -113,13 +113,15 @@ cases.push({
   status: 502,
   message: 'Type validation failed: unexpected data structure. Check the provider endpoint and model.'
 })
+const googleOptionRejection =
+  'invalid google provider options: thinkingConfig.thinkingLevel (Invalid option: expected one of "minimal"|"low"|"medium"|"high"|"xhigh")'
 for (const shape of ['raw', 'serialized']) {
   cases.push({
     id: `google-options-${shape}`,
     origin: 'real Google SDK local options rejection',
     input: () => realInputs.get(`google-options-${shape}`),
     status: 400,
-    message: 'invalid google provider options'
+    message: googleOptionRejection
   })
 }
 for (const [id, message, expected] of [
@@ -1029,9 +1031,30 @@ it('preserves trusted internal validation details while classifying the request 
   expect(frame.error).toMatchObject({
     type: 'invalid_request_error',
     code: 'bad_request',
-    message: 'invalid google provider options',
+    message: googleOptionRejection,
     cause: { name: 'AI_TypeValidationError' }
   })
+})
+
+it('names the rejected anthropic provider option in the client-facing message', async () => {
+  const providerFetch = vi.fn<typeof fetch>()
+  const anthropic = createAnthropic({ apiKey: 'fixture', fetch: providerFetch })('deepseek-flash')
+  let rejection: unknown
+  try {
+    await anthropic.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'fixture' }] }],
+      providerOptions: { anthropic: { effort: 'auto' } }
+    })
+  } catch (error) {
+    rejection = error
+  }
+  expect(InvalidArgumentError.isInstance(rejection)).toBe(true)
+  expect(providerFetch).not.toHaveBeenCalled()
+
+  expect(internalGatewayError(rejection, serializeError(rejection)).message).toContain('effort')
+  const gateway = objectGatewayError(rejection, serializeError(rejection), 'anthropic')
+  expect(gateway.message).toContain('invalid anthropic provider options')
+  expect(gateway.message).toContain('effort')
 })
 
 describe('statusless context-overflow classification (#24258)', () => {
