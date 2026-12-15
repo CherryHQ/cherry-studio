@@ -375,7 +375,9 @@ export function mapAcpContentBlocks(
                 type: 'diff',
                 path: item.path,
                 ...(hunk.oldString !== undefined && { oldText: hunk.oldString }),
-                newText: hunk.newString
+                newText: hunk.newString,
+                ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
+                ...(hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine })
               })
             }
           } else {
@@ -572,6 +574,8 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
       filePath: only.path,
       ...(only.oldText != null && { oldString: only.oldText }),
       newString: only.newText,
+      ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+      ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }
@@ -588,7 +592,9 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
       filePath: diffBlocks[0].path,
       edits: diffBlocks.map((block) => ({
         oldString: block.oldText ?? '',
-        newString: block.newText
+        newString: block.newText,
+        ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+        ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
       })),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }

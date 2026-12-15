@@ -80,6 +80,8 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
       filePath: '/repo/src/a.ts',
       oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
       newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+      oldStartLine: 1,
+      newStartLine: 1,
       status: 'completed'
     })
 
@@ -104,8 +106,18 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
       kind: 'multi_edit',
       filePath: '/repo/src/a.ts',
       edits: [
-        { oldString: 'const a = 1\nexport { a }', newString: 'const a = 2\nexport { a }' },
-        { oldString: 'const b = 1\nexport { b }', newString: 'const b = 2\nexport { b }' }
+        {
+          oldString: 'const a = 1\nexport { a }',
+          newString: 'const a = 2\nexport { a }',
+          oldStartLine: 1,
+          newStartLine: 1
+        },
+        {
+          oldString: 'const b = 1\nexport { b }',
+          newString: 'const b = 2\nexport { b }',
+          oldStartLine: 10,
+          newStartLine: 10
+        }
       ]
     })
   })

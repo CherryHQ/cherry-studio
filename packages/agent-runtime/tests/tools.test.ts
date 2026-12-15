@@ -241,7 +241,18 @@ describe('@cherrystudio/agent-runtime/tools', () => {
     expect(parseUnifiedDiffHunks(single)).toEqual([
       {
         oldString: 'const keep = true\nconst x = 1',
-        newString: 'const keep = true\nconst x = 2'
+        newString: 'const keep = true\nconst x = 2',
+        oldStartLine: 1,
+        newStartLine: 1
+      }
+    ])
+
+    const addedFile = ['@@ -0,0 +1,2 @@', '+line 1', '+line 2'].join('\n')
+    expect(parseUnifiedDiffHunks(addedFile)).toEqual([
+      {
+        oldString: '',
+        newString: 'line 1\nline 2',
+        newStartLine: 1
       }
     ])
 
@@ -265,12 +276,16 @@ describe('@cherrystudio/agent-runtime/tools', () => {
     expect(normalizeToolDiffHunks({ newString: multi })).toEqual([
       {
         oldString: 'export function add(a: number, b: number) {\n  return a + b\n}',
-        newString: '/** Adds two numbers. */\nexport function add(a: number, b: number) {\n  return a + b\n}'
+        newString: '/** Adds two numbers. */\nexport function add(a: number, b: number) {\n  return a + b\n}',
+        oldStartLine: 1,
+        newStartLine: 1
       },
       {
         oldString: 'export function subtract(a: number, b: number) {\n  return a - b\n}',
         newString:
-          'export function subtract(a: number, b: number) {\n  return a - b\n}\nexport function multiply(a: number, b: number) {\n  return a * b\n}'
+          'export function subtract(a: number, b: number) {\n  return a - b\n}\nexport function multiply(a: number, b: number) {\n  return a * b\n}',
+        oldStartLine: 20,
+        newStartLine: 21
       }
     ])
 

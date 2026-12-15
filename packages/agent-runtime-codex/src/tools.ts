@@ -62,15 +62,18 @@ function mapCodexStatus(status: unknown, complete?: boolean, failed?: boolean): 
 function codexFileChangeDiffHunks(
   diff: string,
   kind: PatchChangeKind['type']
-): Array<{ oldText?: string; newText: string }> {
+): Array<{ oldText?: string; newText: string; oldStartLine?: number; newStartLine?: number }> {
   const parsed = parseUnifiedDiffHunks(diff)
   if (parsed) {
     return parsed.map((hunk) => ({
       ...(hunk.oldString !== undefined && hunk.oldString.length > 0 && { oldText: hunk.oldString }),
-      newText: kind === 'delete' ? '' : hunk.newString
+      newText: kind === 'delete' ? '' : hunk.newString,
+      ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
+      ...(kind !== 'delete' && hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine })
     }))
   }
-  if (kind === 'delete') return [{ oldText: diff, newText: '' }]
+  if (kind === 'delete') return [{ oldText: diff, newText: '', oldStartLine: 1 }]
+  if (kind === 'add') return [{ newText: diff, newStartLine: 1 }]
   return [{ newText: diff }]
 }
 
@@ -188,7 +191,7 @@ function formatFileChange(
   const parsedChanges: Array<{
     path: string
     kind: PatchChangeKind['type']
-    hunks: Array<{ oldText?: string; newText: string }>
+    hunks: Array<{ oldText?: string; newText: string; oldStartLine?: number; newStartLine?: number }>
     hasDiff: boolean
   }> = []
 
@@ -222,18 +225,23 @@ function formatFileChange(
           filePath: only.path,
           edits: only.hunks.map((h) => ({
             oldString: h.oldText ?? '',
-            newString: h.newText
+            newString: h.newText,
+            ...(h.oldStartLine !== undefined && { oldStartLine: h.oldStartLine }),
+            ...(h.newStartLine !== undefined && { newStartLine: h.newStartLine })
           }))
         }
       }
+      const single = only.hunks[0]
       return {
         kind: 'edit',
         rawName: 'fileChange',
         title: only.path,
         status,
         filePath: only.path,
-        oldString: only.hunks[0]?.oldText ?? '',
-        newString: only.hunks[0]?.newText ?? ''
+        oldString: single?.oldText ?? '',
+        newString: single?.newText ?? '',
+        ...(single?.oldStartLine !== undefined && { oldStartLine: single.oldStartLine }),
+        ...(single?.newStartLine !== undefined && { newStartLine: single.newStartLine })
       }
     }
   }
@@ -247,7 +255,9 @@ function formatFileChange(
         type: 'diff' as const,
         path: change.path,
         ...(hunk.oldText !== undefined && { oldText: hunk.oldText }),
-        newText: hunk.newText
+        newText: hunk.newText,
+        ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
+        ...(hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine })
       }))
     )
   const isDeleteOnly = parsedChanges.length > 0 && parsedChanges.every((c) => c.kind === 'delete')

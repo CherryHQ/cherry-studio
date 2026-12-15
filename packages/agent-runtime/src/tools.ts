@@ -64,7 +64,9 @@ export type ToolLocation = z.infer<typeof ToolLocationSchema>
 
 export const ToolDiffHunkSchema = z.object({
   oldString: z.string().optional(),
-  newString: z.string()
+  newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional()
 })
 export type ToolDiffHunk = z.infer<typeof ToolDiffHunkSchema>
 
@@ -84,7 +86,9 @@ export const ToolContentBlockSchema = z.discriminatedUnion('type', [
     type: z.literal('diff'),
     path: z.string(),
     oldText: z.string().nullish(),
-    newText: z.string()
+    newText: z.string(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional()
   }),
   z.object({
     type: z.literal('terminal'),
@@ -114,6 +118,8 @@ const commonToolFields = {
 export const ToolEditEntrySchema = z.object({
   oldString: z.string(),
   newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional(),
   replaceAll: z.boolean().optional()
 })
 export type ToolEditEntry = z.infer<typeof ToolEditEntrySchema>
@@ -163,6 +169,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
     filePath: z.string().optional(),
     oldString: z.string().optional(),
     newString: z.string().optional(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional(),
     replaceAll: z.boolean().optional(),
     hunks: z.array(ToolDiffHunkSchema).optional(),
     ...commonToolFields
@@ -446,22 +454,43 @@ function quoteShellToken(token: string): string {
   return `'${token.replaceAll("'", "'\\''")}'`
 }
 
-const UNIFIED_DIFF_HEADER_RE = /^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/m
+const UNIFIED_DIFF_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/
+const UNIFIED_DIFF_HEADER_RE = new RegExp(UNIFIED_DIFF_HUNK_LINE_RE.source, 'm')
 
-/** Splits unified diff text containing one or more `@@` hunks into structured `{ oldString, newString }` pairs. */
+function buildParsedHunk(current: {
+  oldLines: string[]
+  newLines: string[]
+  oldStartLine?: number
+  newStartLine?: number
+}): ToolDiffHunk {
+  return {
+    oldString: current.oldLines.join('\n'),
+    newString: current.newLines.join('\n'),
+    ...(current.oldStartLine !== undefined && { oldStartLine: current.oldStartLine }),
+    ...(current.newStartLine !== undefined && { newStartLine: current.newStartLine })
+  }
+}
+
+/** Splits unified diff text containing one or more `@@` hunks into structured `{ oldString, newString }` pairs with 1-based offsets. */
 export function parseUnifiedDiffHunks(diffText: string): ToolDiffHunk[] | null {
   if (!UNIFIED_DIFF_HEADER_RE.test(diffText)) return null
   const lines = diffText.split(/\r?\n/)
   const hunks: ToolDiffHunk[] = []
-  let current: { oldLines: string[]; newLines: string[] } | null = null
+  let current: { oldLines: string[]; newLines: string[]; oldStartLine?: number; newStartLine?: number } | null = null
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    if (line.startsWith('@@ ')) {
-      if (current) {
-        hunks.push({ oldString: current.oldLines.join('\n'), newString: current.newLines.join('\n') })
+    const headerMatch = UNIFIED_DIFF_HUNK_LINE_RE.exec(line)
+    if (headerMatch) {
+      if (current) hunks.push(buildParsedHunk(current))
+      const oldStart = Number.parseInt(headerMatch[1], 10)
+      const newStart = Number.parseInt(headerMatch[2], 10)
+      current = {
+        oldLines: [],
+        newLines: [],
+        ...(oldStart >= 1 && { oldStartLine: oldStart }),
+        ...(newStart >= 1 && { newStartLine: newStart })
       }
-      current = { oldLines: [], newLines: [] }
       continue
     }
     if (!current) continue
@@ -489,14 +518,17 @@ export function parseUnifiedDiffHunks(diffText: string): ToolDiffHunk[] | null {
     }
   }
 
-  if (current) {
-    hunks.push({ oldString: current.oldLines.join('\n'), newString: current.newLines.join('\n') })
-  }
+  if (current) hunks.push(buildParsedHunk(current))
   return hunks.length > 0 ? hunks : null
 }
 
 /** Normalizes a raw hunk, parsing unified diff text in `newString` when `oldString` is absent. */
-export function normalizeToolDiffHunks(hunk: { oldString?: string; newString?: string }): ToolDiffHunk[] {
+export function normalizeToolDiffHunks(hunk: {
+  oldString?: string
+  newString?: string
+  oldStartLine?: number
+  newStartLine?: number
+}): ToolDiffHunk[] {
   if (hunk.oldString === undefined && typeof hunk.newString === 'string') {
     const parsed = parseUnifiedDiffHunks(hunk.newString)
     if (parsed) return parsed
@@ -504,7 +536,9 @@ export function normalizeToolDiffHunks(hunk: { oldString?: string; newString?: s
   return [
     {
       oldString: hunk.oldString ?? '',
-      newString: hunk.newString ?? ''
+      newString: hunk.newString ?? '',
+      ...(hunk.oldStartLine !== undefined && hunk.oldStartLine >= 1 && { oldStartLine: hunk.oldStartLine }),
+      ...(hunk.newStartLine !== undefined && hunk.newStartLine >= 1 && { newStartLine: hunk.newStartLine })
     }
   ]
 }

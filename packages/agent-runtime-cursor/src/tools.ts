@@ -85,19 +85,24 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
           ...(filePath && { filePath }),
           edits: parsedHunks.map((hunk) => ({
             oldString: hunk.oldString ?? '',
-            newString: hunk.newString
+            newString: hunk.newString,
+            ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
+            ...(hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine })
           })),
           ...(output !== undefined && { output })
         }
       }
       if (parsedHunks && parsedHunks.length === 1) {
+        const only = parsedHunks[0]
         return {
           kind: 'edit',
           rawName,
           ...(status && { status }),
           ...(filePath && { filePath }),
-          oldString: parsedHunks[0].oldString ?? '',
-          newString: parsedHunks[0].newString,
+          oldString: only.oldString ?? '',
+          newString: only.newString,
+          ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+          ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
           ...(output !== undefined && { output })
         }
       }

@@ -236,12 +236,16 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       edits: [
         {
           oldString: 'export function add(a: number, b: number) {\n  return a + b\n}',
-          newString: '/** Doc */\nexport function add(a: number, b: number) {\n  return a + b\n}'
+          newString: '/** Doc */\nexport function add(a: number, b: number) {\n  return a + b\n}',
+          oldStartLine: 1,
+          newStartLine: 1
         },
         {
           oldString: 'export function sub(a: number, b: number) {\n  return a - b\n}',
           newString:
-            'export function sub(a: number, b: number) {\n  return a - b\n}\nexport function mul(a: number, b: number) {\n  return a * b\n}'
+            'export function sub(a: number, b: number) {\n  return a - b\n}\nexport function mul(a: number, b: number) {\n  return a * b\n}',
+          oldStartLine: 20,
+          newStartLine: 21
         }
       ]
     })

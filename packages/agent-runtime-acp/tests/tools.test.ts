@@ -171,8 +171,18 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       kind: 'multi_edit',
       filePath: '/repo/a.ts',
       edits: [
-        { oldString: 'const a = 1\nexport { a }', newString: 'const a = 2\nexport { a }' },
-        { oldString: 'const b = 1\nexport { b }', newString: 'const b = 2\nexport { b }' }
+        {
+          oldString: 'const a = 1\nexport { a }',
+          newString: 'const a = 2\nexport { a }',
+          oldStartLine: 1,
+          newStartLine: 1
+        },
+        {
+          oldString: 'const b = 1\nexport { b }',
+          newString: 'const b = 2\nexport { b }',
+          oldStartLine: 12,
+          newStartLine: 12
+        }
       ]
     })
 
