@@ -366,10 +366,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   return {
     sessionId,
     observeCall,
-    cleanupWarning:
-      (cleanup.data?.count ?? 0) > 0 ||
-      !!cleanup.data?.recoveryFailed ||
-      resources.some((item) => item.cleanup === 'unconfirmed'),
+    cleanupWarning: (cleanup.data?.count ?? 0) > 0 || resources.some((item) => item.cleanup === 'unconfirmed'),
     visible,
     presentation,
     resources,

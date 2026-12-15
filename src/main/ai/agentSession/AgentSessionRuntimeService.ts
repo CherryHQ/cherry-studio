@@ -2981,7 +2981,7 @@ export class AgentSessionRuntimeService extends BaseService {
         error instanceof NativeContextUnavailableError ||
         (driver.type === 'local' && isAgentSessionWorkspaceError(error))
       ) {
-        await storage.releaseUsage(usageId)
+        storage.releaseUsage(usageId)
       } else {
         storage.markUsageUnconfirmed(usageId)
       }
@@ -2991,7 +2991,7 @@ export class AgentSessionRuntimeService extends BaseService {
     })
     const attempt = this.connectionAttempts.get(entry)
     const interrupt = attempt?.id === attemptId && attempt.interrupt
-    if (this.workspaceUsage.has(connection)) await storage.releaseUsage(usageId)
+    if (this.workspaceUsage.has(connection)) storage.releaseUsage(usageId)
     else this.workspaceUsage.set(connection, usageId)
     const owner = connection.contextId && this.entryForContext(entry.sessionId, connection.contextId)
     if (owner && owner !== entry && this.currentConnection(owner) === connection) {
@@ -5742,12 +5742,7 @@ export class AgentSessionRuntimeService extends BaseService {
           const usageId = this.workspaceUsage.get(connection)
           if (usageId) {
             this.workspaceUsage.delete(connection)
-            void application
-              .get('AgentWorkspaceStorageService')
-              .releaseUsage(usageId)
-              .catch((error) => {
-                logger.error('Workspace protection retained after runtime cleanup', { error, sessionId })
-              })
+            application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
           }
           const failed = this.failedClosures.get(sessionId)
           const completedLate = failed?.delete(connection)

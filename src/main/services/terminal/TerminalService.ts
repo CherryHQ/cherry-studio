@@ -201,18 +201,9 @@ export class TerminalService extends BaseService {
         `create-user:${replayKey}`
       )
     } finally {
-      try {
-        if (usageId)
-          await application
-            .get('AgentWorkspaceStorageService')
-            .releaseUsage(usageId)
-            .catch((error) => {
-              logger.error('Terminal preparation journal release requires retry', { error, conversationId })
-            })
-      } finally {
-        conversation.preparations.delete(preparation.promise)
-        preparation.resolve()
-      }
+      if (usageId) application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
+      conversation.preparations.delete(preparation.promise)
+      preparation.resolve()
       if (conversation.host) void this.recycle(conversation, conversation.host)
     }
   }
@@ -428,7 +419,7 @@ export class TerminalService extends BaseService {
         })
         if (cancelled()) {
           host.resources.delete(id)
-          await application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
+          application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
           return { kind: 'rejected', reason: 'stale_context' } as const
         }
         execution.reservation = undefined
@@ -442,7 +433,7 @@ export class TerminalService extends BaseService {
         })
         if (receipt.kind === 'rejected' && receipt.reason !== 'outcome_unknown') {
           host.resources.delete(id)
-          await application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
+          application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
         }
         this.updateUsage(execution)
         return receipt
@@ -450,13 +441,7 @@ export class TerminalService extends BaseService {
         if (error instanceof HostCapacityError) return { kind: 'rejected', reason: 'capacity_exceeded' } as const
         if (!dispatched) {
           host?.resources.delete(id)
-          if (execution.usageId)
-            await application
-              .get('AgentWorkspaceStorageService')
-              .releaseUsage(execution.usageId)
-              .catch((error) =>
-                logger.error('Workspace protection retained after rejected startup', { error, resource: execution.ref })
-              )
+          if (execution.usageId) application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
         } else if (execution.usageId) {
           application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(execution.usageId)
         }
@@ -1005,17 +990,14 @@ export class TerminalService extends BaseService {
 
   private updateUsage(execution: Execution): void {
     if (!execution.usageId) return
+    const facts = execution.state?.shellFacts
+    if (facts?.kind === 'prompt' && facts.cwd)
+      application.get('AgentWorkspaceStorageService').observeUsageCwd(execution.usageId, facts.cwd)
     if (execution.state?.cleanup === 'unconfirmed' || execution.state?.process.kind === 'lost')
       application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(execution.usageId)
     if (execution.state?.cleanup !== 'confirmed') return
-    const id = execution.usageId
+    application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
     execution.usageId = undefined
-    void application
-      .get('AgentWorkspaceStorageService')
-      .releaseUsage(id)
-      .catch((error) => {
-        logger.error('Workspace protection retained after terminal cleanup', { error, resource: execution.ref })
-      })
   }
 
   private async command(conversation: Conversation, host: Host, command: TerminalCommand): Promise<TerminalReceipt> {

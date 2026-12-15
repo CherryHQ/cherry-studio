@@ -451,7 +451,7 @@ export function AgentResourceTabs({
                   </span>
                 </DropdownMenuItem>
               ))}
-              {(terminal.cleanup.data?.recoveryFailed || cleanup.error) && (
+              {cleanup.error && (
                 <p role="alert" className="px-2 py-1.5 text-xs text-warning">
                   {t('terminal.cleanup.protected')}
                 </p>
