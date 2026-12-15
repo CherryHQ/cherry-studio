@@ -79,14 +79,19 @@ async function processDirectories(): Promise<string[]> {
     return [...new Set(paths)]
   }
   const paths: string[] = []
+  let sawSelf = false
   for (const pid of await readdir('/proc')) {
     if (!/^\d+$/.test(pid)) continue
     try {
-      if ((await stat('/proc/' + pid)).uid === uid) paths.push(await readlink('/proc/' + pid + '/cwd'))
+      if ((await stat('/proc/' + pid)).uid !== uid) continue
+      paths.push(await readlink('/proc/' + pid + '/cwd'))
+      if (pid === String(process.pid)) sawSelf = true
     } catch (error) {
-      if (!['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      // A process can exit or deny cwd access independently of the rest of procfs.
+      if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
     }
   }
+  if (!sawSelf) throw new Error('Process working directories unavailable')
   return [...new Set(paths)]
 }
 
