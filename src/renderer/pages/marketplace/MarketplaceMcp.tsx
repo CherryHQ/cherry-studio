@@ -19,7 +19,7 @@ import {
   Wrench
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
@@ -163,10 +163,19 @@ export function MarketplaceMcp({
   const selectedProvider = providerConfigs.find((provider) => provider.key === providerKey)
   const providerPresence = useExitPresence(selectedProvider ?? null)
   const keyword = query.trim().toLocaleLowerCase()
-  const description = (server: McpServerPreset) => t(getBuiltInMcpServerDescriptionLabelKey(server.name))
+  const description = useCallback(
+    (server: McpServerPreset) => t(getBuiltInMcpServerDescriptionLabelKey(server.name)),
+    [t]
+  )
   const matches = (values: string[]) => values.join(' ').toLocaleLowerCase().includes(keyword)
-  const presets = catalog.presets.filter((preset) => matches([preset.name, description(preset)]))
-  const visible = (preview ? presets.slice(0, 6) : presets).map((preset) => ({ ...preset, id: preset.name }))
+  const visible = useMemo(() => {
+    const matched = keyword
+      ? catalog.presets.filter((preset) =>
+          [preset.name, description(preset)].join(' ').toLocaleLowerCase().includes(keyword)
+        )
+      : catalog.presets
+    return (preview ? matched.slice(0, 6) : matched).map((preset) => ({ ...preset, id: preset.name }))
+  }, [catalog.presets, description, keyword, preview])
   const busy = selected ? catalog.adding.has(selected.name) : false
   const configure = (id: string) => {
     setSelected(null)
@@ -186,8 +195,7 @@ export function MarketplaceMcp({
       toast.error(formatErrorMessageWithPrefix(error, t('settings.mcp.addError')))
     }
   }
-  const action = (preset: McpServerPreset, full = false) => {
-    const installed = catalog.findInstalled(preset)
+  const action = (preset: McpServerPreset, installed: ReturnType<typeof catalog.findInstalled>, full = false) => {
     const adding = catalog.adding.has(preset.name)
     const label = t(installed ? 'marketplace.configure' : 'common.add')
     const Action = full ? Button : MarketplaceCardAction
@@ -317,7 +325,7 @@ export function MarketplaceMcp({
               trigger.current = event.currentTarget
               setSelected(preset)
             }}
-            action={action(preset)}
+            action={action(preset, catalog.findInstalled(preset))}
           />
         )}
       />
@@ -375,7 +383,7 @@ export function MarketplaceMcp({
                 ) : (
                   <span />
                 )}
-                {action(selected, true)}
+                {action(selected, catalog.findInstalled(selected), true)}
               </MarketplaceDetailFooter>
             </>
           ) : null}

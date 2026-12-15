@@ -161,6 +161,10 @@ export const pluginRequestSchemas = {
     input: z.void(),
     output: z.array(localPluginCandidateSchema)
   }),
+  'plugin.get': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    output: pluginCatalogItemSchema.nullable()
+  }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
     output: pluginDescriptorSummarySchema

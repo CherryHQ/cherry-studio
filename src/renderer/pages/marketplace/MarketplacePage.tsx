@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Bot, Settings2, Sparkles } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
@@ -75,6 +75,7 @@ export default function MarketplacePage() {
     })
   }
   const query = queries[resourceType]
+  const deferredQuery = useDeferredValue(query)
   const skillSourceId = resourceType === 'skill' ? sourceId : null
   const registrySource =
     skillSourceId === 'skills.sh' || skillSourceId === 'claude-plugins.dev' || skillSourceId === 'clawhub.ai'
@@ -113,14 +114,14 @@ export default function MarketplacePage() {
   }
   const renderCatalog = (type: MarketplaceResourceType) => {
     if (type === 'skill' && registrySource)
-      return <RegistrySkillsCatalog source={registrySource} query={query} active />
+      return <RegistrySkillsCatalog source={registrySource} query={deferredQuery} active />
     if (type === 'skill')
-      return <MarketplaceSkills market={skills} query={query} category={curatedSkillCategory} active />
+      return <MarketplaceSkills market={skills} query={deferredQuery} category={curatedSkillCategory} active />
     if (type === 'mcp')
       return (
         <MarketplaceMcp
           catalog={mcp}
-          query={query}
+          query={deferredQuery}
           moreSources={moreMcpSources}
           providerKey={mcpProvider}
           onProviderChange={(providerKey) =>
@@ -136,7 +137,7 @@ export default function MarketplacePage() {
     return (
       <MarketplaceTemplates
         items={templates}
-        query={query}
+        query={deferredQuery}
         active
         loading={agents.isLoading || assistants.isLoading}
         error={agents.error || assistants.error}
@@ -255,11 +256,10 @@ export default function MarketplacePage() {
           <div
             key={resourceType + ':' + (skillSourceId ?? '') + ':' + moreMcpSources}
             className="-mt-[3px] -mr-4 -ml-[3px] flex min-h-0 flex-1 flex-col overflow-hidden pt-[3px] pl-[3px]">
-            {resourceType === 'agent' ? (
+            {resourceType === 'agent' || (resourceType === 'skill' && !registrySource) ? (
               renderCatalog(resourceType)
             ) : (
               <ScrollArea
-                key={resourceType === 'skill' ? curatedSkillCategory : undefined}
                 className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
                 contentProps={{ className: 'pt-[3px] pr-5 pb-4 pl-[3px]' }}>
                 {renderCatalog(resourceType)}

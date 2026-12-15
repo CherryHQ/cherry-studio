@@ -9,6 +9,7 @@ import { useOptionalExtensionsContext } from '@renderer/components/extensions/Ex
 import { useInstalledSkills, useInvalidateSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceInstallResult, MarketplaceSkill, MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 import {
@@ -46,6 +47,33 @@ function githubPackageIdentity(url: string): string {
   return skillInstallIdentity(normalized)
 }
 
+function sameMarketplaceCatalog(
+  prev: readonly MarketplaceSkill[] | null | undefined,
+  next: readonly MarketplaceSkill[]
+): boolean {
+  if (!prev || prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]
+    const b = next[i]
+    if (
+      a.id !== b.id ||
+      a.version !== b.version ||
+      a.downloads !== b.downloads ||
+      a.membersKnown !== b.membersKnown ||
+      a.members.length !== b.members.length ||
+      a.isCollection !== b.isCollection ||
+      a.hasPackage !== b.hasPackage ||
+      a.name.en !== b.name.en ||
+      a.name.zh !== b.name.zh ||
+      a.description.en !== b.description.en ||
+      a.description.zh !== b.description.zh
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export async function loadMarketplaceSkills(): Promise<MarketplaceSkill[]> {
   const items = new Map<string, MarketplaceSkill>()
   const limit = 100
@@ -76,6 +104,8 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
   const { t, i18n } = useTranslation()
   const { cache, mutate } = useSWRConfig()
   const [persistedCatalog, setPersistedCatalog] = usePersistCache('feature.marketplace.skill_catalog')
+  const persistedCatalogRef = useRef(persistedCatalog)
+  persistedCatalogRef.current = persistedCatalog
   const [sourceSummary, setSourceSummary] = useState<{ sourceId: string; skipped: number } | null>(null)
   const cached = useSWR(
     sourceId ? ['skill.subscription.cache', sourceId] : null,
@@ -96,7 +126,9 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
       shouldRetryOnError: false,
       fallbackData: sourceId ? cached.data?.items : (persistedCatalog ?? undefined),
       onSuccess: (items) => {
-        if (!sourceId) setPersistedCatalog(items)
+        if (!sourceId && !sameMarketplaceCatalog(persistedCatalogRef.current, items)) {
+          setPersistedCatalog(items)
+        }
       }
     }
   )
@@ -109,7 +141,7 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
   const pluginsCatalogError = extensionsCtx?.pluginsCatalogError ?? null
   const pluginsCatalogReady = pluginsCatalogStatus === 'ready'
   const mutateCatalog = catalog.mutate
-  useReconcileSkillsOnOpen(true)
+  useReconcileSkillsOnOpen(active)
   const invalidate = useInvalidateSkills()
   const pending = useRef(new Set<string>())
   const [mutating, setMutating] = useState<ReadonlySet<string>>(() => new Set())
@@ -140,53 +172,78 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
         : EMPTY_PLUGINS,
     [installedPluginsByIdentity, isGithubPluginPackage]
   )
-  const installedSources = useMemo(
-    () =>
-      new Map(
-        installed.skills
-          .filter((skill) => skill.source === 'marketplace' || Boolean(skill.sourcePluginId))
-          .flatMap((skill) => (skill.sourceUrl ? [[skillInstallIdentity(skill.sourceUrl), skill] as const] : []))
-      ),
-    [installed.skills]
-  )
+  const installedIndex = useMemo(() => {
+    const sources = new Map<string, InstalledSkill>()
+    for (const skill of installed.skills) {
+      if ((skill.source === 'marketplace' || Boolean(skill.sourcePluginId)) && skill.sourceUrl) {
+        sources.set(skillInstallIdentity(skill.sourceUrl), skill)
+      }
+    }
+
+    const byNamespace = new Map<string, Array<{ path: string; name: string }>>()
+    const bySubscriptionUrl = new Map<string, Array<{ path: string; name: string }>>()
+
+    for (const local of sources.values()) {
+      const sourceUrl = local.sourceUrl
+      if (!sourceUrl) continue
+      const hashIndex = sourceUrl.indexOf('#')
+      let memberPath: string | undefined
+      const resolveHashPath = (): string | undefined => {
+        if (memberPath !== undefined) return memberPath
+        try {
+          memberPath = decodeURIComponent(new URL(sourceUrl).hash.slice(1))
+          return memberPath
+        } catch {
+          return undefined
+        }
+      }
+
+      if (local.namespace) {
+        const path = resolveHashPath()
+        if (path !== undefined) {
+          const list = byNamespace.get(local.namespace)
+          const entry = { path, name: local.name }
+          if (list) list.push(entry)
+          else byNamespace.set(local.namespace, [entry])
+        }
+      }
+
+      if (hashIndex >= 0) {
+        const path = resolveHashPath()
+        if (path !== undefined) {
+          const baseUrl = sourceUrl.slice(0, hashIndex)
+          const list = bySubscriptionUrl.get(baseUrl)
+          const entry = { path, name: local.name }
+          if (list) list.push(entry)
+          else bySubscriptionUrl.set(baseUrl, [entry])
+        }
+      }
+    }
+
+    return { sources, byNamespace, bySubscriptionUrl }
+  }, [installed.skills])
+  const installedSources = installedIndex.sources
   const installedMembers = useCallback(
     (skill: MarketplaceSkill) => {
       if (skill.subscription) {
         const members = skill.membersKnown
           ? skill.members
-          : [...installedSources.values()].flatMap((local) => {
-              if (!local.sourceUrl?.startsWith(skill.subscription!.url + '#')) return []
-              try {
-                return [{ path: decodeURIComponent(new URL(local.sourceUrl).hash.slice(1)), name: local.name }]
-              } catch {
-                return []
-              }
-            })
+          : (installedIndex.bySubscriptionUrl.get(skill.subscription.url) ?? [])
         return members.flatMap((member) => {
           const local = installedSources.get(skillInstallIdentity(subscriptionMemberSource(skill, member.path)))
           return local ? [{ ...member, skillId: local.id, sourcePluginId: local.sourcePluginId ?? null }] : []
         })
       }
-      return (
-        skill.membersKnown
-          ? skill.members
-          : [...installedSources.values()].flatMap((local) => {
-              if (local.namespace !== marketplaceSkillNamespace(skill.id) || !local.sourceUrl) return []
-              try {
-                const path = decodeURIComponent(new URL(local.sourceUrl).hash.slice(1))
-                return [{ path, name: local.name }]
-              } catch {
-                return []
-              }
-            })
-      ).flatMap((member) => {
+      const namespace = marketplaceSkillNamespace(skill.id)
+      const members = skill.membersKnown ? skill.members : (installedIndex.byNamespace.get(namespace) ?? [])
+      return members.flatMap((member) => {
         const local = installedSources.get(marketplaceSkillSource(skill.id, member.path))
-        return local?.namespace === marketplaceSkillNamespace(skill.id)
+        return local?.namespace === namespace
           ? [{ ...member, skillId: local.id, sourcePluginId: local.sourcePluginId ?? null }]
           : []
       })
     },
-    [installedSources]
+    [installedIndex, installedSources]
   )
   const installedCount = useCallback((skill: MarketplaceSkill) => installedMembers(skill).length, [installedMembers])
   const isInstalled = useCallback(
