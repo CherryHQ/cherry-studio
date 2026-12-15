@@ -43,8 +43,8 @@ interface MarkdownSegment {
   isCode: boolean
 }
 
-const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})([^\r\n]*)$/
-const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+const FENCE_OPEN_REGEX = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/
+const FENCE_CLOSE_REGEX = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 
 /**
  * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules

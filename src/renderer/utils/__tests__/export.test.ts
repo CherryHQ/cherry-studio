@@ -719,6 +719,14 @@ Final paragraph [^8].`
     expect(processCitations(input, 'normalize')).toBe(`1. Run this [^1]:\n${code}\n2. Done [^2].`)
   })
 
+  test('keeps a code block whose delimiter is indented by 4 spaces unchanged', () => {
+    const input = '~~~ts\u2028meta\n    ~~~\nvalues[2]\n~~~\nBody [3].'
+    const code = '~~~ts\u2028meta\n    ~~~\nvalues[2]\n~~~'
+
+    expect(processCitations(input, 'remove')).toBe(`${code}\nBody .`)
+    expect(processCitations(input, 'normalize')).toBe(`${code}\nBody [^3].`)
+  })
+
   test('should handle complex nested HTML-like citation formats', () => {
     const input = `Text with [<sup data-citation='{"source": "test", "page": 1}'>1</sup>](http://example.com) citation.`
     const expectedRemove = 'Text with citation.'
