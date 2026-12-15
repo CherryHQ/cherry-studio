@@ -37,6 +37,24 @@ export function resolveClaudeBranchResumeToken(
   return contexts.hasClaudeNativeThreadTx(db, sessionId, normalizedConfigDir, candidate) ? candidate : undefined
 }
 
+export function resolveClaudeBranchNativeIdentity(
+  sessionId: string,
+  configDir: string,
+  candidate?: string,
+  messageId?: string
+): string | undefined {
+  if (!candidate) return undefined
+  const db = application.get('DbService').getDb()
+  const head = messageId ?? getAgentSessionHead(db, sessionId)
+  if (!head) return undefined
+  const anchor = resolvePreTurnBranchHeadTx(db, sessionId, head)
+  const existing = resolveBranchOwnershipTx(db, sessionId, anchor, 'claude-code').branchContext?.row
+  if (!existing || existing.status === 'reclaimable') return undefined
+  if (existing.runtimeKind !== 'claude-code' || (existing.runtimeMeta?.configDir ?? null) !== (configDir || null))
+    return undefined
+  return existing.nativeThreadId === candidate ? candidate : undefined
+}
+
 export function prepareClaudeBranch(
   sessionId: string,
   configDir: string,

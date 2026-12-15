@@ -13,7 +13,12 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 
 import { prepareDurableBranch } from '../../piDurable/durableContext'
-import { prepareClaudeBranch, reserveClaudeBranchTx, resolveClaudeBranchResumeToken } from '../claudeContext'
+import {
+  prepareClaudeBranch,
+  reserveClaudeBranchTx,
+  resolveClaudeBranchNativeIdentity,
+  resolveClaudeBranchResumeToken
+} from '../claudeContext'
 
 const dbh = setupTestDatabase()
 let sessionId: string
@@ -99,6 +104,24 @@ it('uses a fresh Claude identity when the latest native token belongs to a forei
   expect(context.nativeThreadId).not.toBe(foreignNativeId)
   expect(context.handoffStatus).toBe('pending')
   expect(context.projectionState?.referenceHistory).toBe(true)
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', foreignNativeId, current.id)).toBeUndefined()
+})
+
+it('accepts a native identity only for the matching Claude branch reservation', () => {
+  prepareClaudeBranch(sessionId, '/test/claude')
+  const edited = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited request' }] } }
+  })
+  const nativeId = randomUUID()
+  application.get('DbService').withWriteTx((tx) => {
+    const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
+  })
+
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', nativeId, edited.id)).toBe(nativeId)
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/other-claude', nativeId, edited.id)).toBeUndefined()
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', randomUUID(), edited.id)).toBeUndefined()
 })
 
 it('resolves a resume token only from the active destination Claude branch', () => {

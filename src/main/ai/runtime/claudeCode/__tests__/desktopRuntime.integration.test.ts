@@ -26,6 +26,7 @@ import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
 import type { ClaudeThreadHandle } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import {
@@ -2001,6 +2002,37 @@ it('reuses the original Claude archive with a stale hint or missing product bind
   continuation.reply.block({ type: 'text', text: 'Context kept' })
   continuation.reply.finish()
   await test.wait('turn-complete')
+}, 30000)
+
+it('reserves a fresh Claude identity when the host supplies a foreign native identity', async () => {
+  const test = await desktop()
+  const first = test.input('Remember the foreign branch')
+  const foreignNativeId = randomUUID()
+  dbh.db.insert(agentProviderTable).values({ id: 'local-claude', presetId: 'claude' }).run()
+  const foreign = dbh.db.transaction((tx) => {
+    const context = contexts.reserveBranchTx(tx, {
+      sessionId: test.sessionId,
+      runtimeKind: 'local',
+      localProviderId: 'local-claude',
+      nativeThreadId: foreignNativeId,
+      status: 'active'
+    })
+    messages.bindInputContextTx(tx, test.sessionId, first.message.id, context.id)
+    return context
+  })
+
+  const connection = await test.connect(foreignNativeId, first.message.id)
+
+  expect(connection.contextId).not.toBe(foreign.id)
+  const selected = contexts.context(connection.contextId!)
+  expect(selected.runtimeKind).toBe('claude-code')
+  expect(selected.nativeThreadId).not.toBe(foreignNativeId)
+  expect(
+    sessionContexts(test.sessionId).filter(
+      (context) => context.runtimeKind === 'claude-code' && context.nativeThreadId === foreignNativeId
+    )
+  ).toEqual([])
+  expect(test.children.at(-1)?.spawnargs.join(' ')).not.toContain(foreignNativeId)
 }, 30000)
 
 // A slow desktop observer must settle from a recovered baseline after the bounded feed folds its result.
