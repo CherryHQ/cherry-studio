@@ -533,14 +533,18 @@ export function resolveDeepSeekHarnessEndpoint(
     isNonChat: isNonChatModel(model)
   })
   const declaredModelEndpoints = model.endpointTypes?.length ? model.endpointTypes.filter(isSupported) : undefined
+  // Fail-closed when the model declares endpoints: a declared-but-unconfigured
+  // protocol must error, not silently fall back to an unrelated default
+  // (e.g. Responses-only model with a Chat default but no Responses URL).
+  // The canonical relay override already covers genuine single-protocol
+  // relays; anything else with no configured declared endpoint is a
+  // compatibility error. Only models with no declared endpoints fall back
+  // to the provider default.
   const endpoint =
     canonical && isSupported(canonical) && hasBaseUrl(canonical)
       ? canonical
       : declaredModelEndpoints
-        ? (declaredModelEndpoints.find(hasBaseUrl) ??
-          (isSupported(provider.defaultChatEndpoint) && hasBaseUrl(provider.defaultChatEndpoint)
-            ? provider.defaultChatEndpoint
-            : undefined))
+        ? declaredModelEndpoints.find(hasBaseUrl)
         : isSupported(provider.defaultChatEndpoint) && hasBaseUrl(provider.defaultChatEndpoint)
           ? provider.defaultChatEndpoint
           : DIRECT_ENDPOINTS.find(hasBaseUrl)

@@ -171,10 +171,19 @@ export async function resolveGatewayRequest(
     continuation?.source.endpointType ??
       (isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined)
   )
-  const model =
-    endpoint.endpointType && endpoint.endpointType !== resolvedAddress.model.endpointTypes?.[0]
-      ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType] }
-      : resolvedAddress.model
+  // Carry the elected endpoint through SDK materialization: collapse the
+  // materialized model to the single elected endpoint so a later
+  // `resolveEffectiveEndpoint(provider, model)` without the single-dialect
+  // preference (e.g. `buildAgentParams`) elects the same endpoint and
+  // computes the same replay route id. This matters when a supported
+  // provider default (#19688) would otherwise outrank declaration order
+  // (e.g. CherryIN `anthropic/claude-sonnet-4.6` declares Anthropic first
+  // and Chat second with a Chat default: Pi elects Anthropic, the gateway
+  // must keep Anthropic through the chat pipeline or `AiService` throws
+  // `ToolContinuationRouteError`).
+  const model = endpoint.endpointType
+    ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType] }
+    : resolvedAddress.model
   const resolvedModel = { provider, model, replayRouteId: continuation?.routeId ?? config.agentContext?.replayRouteId }
   return {
     ...incoming,

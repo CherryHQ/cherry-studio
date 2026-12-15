@@ -360,6 +360,35 @@ describe('resolveEffectiveEndpoint', () => {
     expect(baseUrl).toBe('https://api.minimax.io/anthropic')
   })
 
+  it('prefers an explicit single-dialect preference over a supported default (CherryIN #27513)', () => {
+    // CherryIN `anthropic/claude-sonnet-4.6` declares Anthropic first and Chat
+    // second with a Chat default. Pi explicitly selects Anthropic; the gateway
+    // collapses the materialized model to `[anthropic]` so a later resolution
+    // without the preference (e.g. `buildAgentParams`) must stay on Anthropic
+    // and compute the same replay route id instead of throwing
+    // `ToolContinuationRouteError`.
+    const cherryin = makeProvider({
+      id: 'cherryin',
+      presetProviderId: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.cherryin.com/v1',
+          adapterFamily: 'cherryin'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.cherryin.com', adapterFamily: 'cherryin' }
+      }
+    })
+    const model = {
+      id: 'anthropic/claude-sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    } as never
+    const elected = resolveEffectiveEndpoint(cherryin, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(elected.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const materialized = { ...model, endpointTypes: [elected.endpointType] } as never
+    expect(resolveEffectiveEndpoint(cherryin, materialized).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
   it('honours a supported provider default over declaration order (#19688)', () => {
     const provider = makeProvider({
       id: 'deepseek',
@@ -636,6 +665,28 @@ describe('resolveEffectiveEndpoint', () => {
       expect(resolveEffectiveEndpoint(staleDmxapi, { id: 'claude-opus-4-6' } as never).endpointType).toBe(
         ENDPOINT_TYPE.ANTHROPIC_MESSAGES
       )
+    })
+
+    it('retains the gateway options namespace when the materialized model matches the route (#27513)', () => {
+      // DMXAPI `gpt-5` resolves to Chat with `providerOptionsKey: openai`.
+      // The gateway materializes the model as `[chat]`; re-resolution without
+      // a preference (e.g. `buildAgentParams`) must keep the `openai`
+      // namespace so reasoning options are not silently dropped.
+      const initial = resolveEffectiveEndpoint(dmxapi, { id: 'gpt-5' } as never)
+      expect(initial).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        providerOptionsKey: 'openai'
+      })
+      const materialized = { id: 'gpt-5', endpointTypes: [initial.endpointType] } as never
+      expect(resolveEffectiveEndpoint(dmxapi, materialized)).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        providerOptionsKey: 'openai'
+      })
+      const preferred = resolveEffectiveEndpoint(dmxapi, materialized, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+      expect(preferred).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        providerOptionsKey: 'openai'
+      })
     })
   })
 })

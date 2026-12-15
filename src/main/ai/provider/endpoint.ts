@@ -79,9 +79,6 @@ export function resolveEffectiveEndpoint(
     provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
       ? preferredEndpointType
       : undefined
-  if (preferred) {
-    return { endpointType: preferred, baseUrl: getBaseUrl(provider, preferred), providerOptionsKey: undefined }
-  }
 
   // Test fixtures pass minimal `{ id, endpointTypes } as never` rows without
   // `capabilities`; `isNonChatModel` reads `capabilities` and would throw.
@@ -92,9 +89,6 @@ export function resolveEffectiveEndpoint(
   const nonChat = Array.isArray(capabilities)
     ? isNonChatModel(model)
     : firstEndpoint !== undefined && !isChatEndpointType(firstEndpoint)
-  if (nonChat && firstEndpoint !== undefined) {
-    return { endpointType: firstEndpoint, baseUrl: getBaseUrl(provider, firstEndpoint), providerOptionsKey: undefined }
-  }
 
   const defaultEndpoint = provider.defaultChatEndpoint
   const defaultConfigured =
@@ -102,43 +96,42 @@ export function resolveEffectiveEndpoint(
     isChatEndpointType(defaultEndpoint) &&
     Boolean(provider.endpointConfigs?.[defaultEndpoint]?.baseUrl)
 
-  // #19688: a configured default the model declares outranks declaration order.
-  if (defaultConfigured && defaultEndpoint !== undefined && model.endpointTypes?.includes(defaultEndpoint)) {
-    return {
-      endpointType: defaultEndpoint,
-      baseUrl: getBaseUrl(provider, defaultEndpoint),
-      providerOptionsKey: undefined
-    }
-  }
-
-  if (gatewayRoute) {
+  let endpointType: EndpointType | undefined
+  if (preferred) {
+    endpointType = preferred
+  } else if (nonChat && firstEndpoint !== undefined) {
+    endpointType = firstEndpoint
+  } else if (defaultConfigured && defaultEndpoint !== undefined && model.endpointTypes?.includes(defaultEndpoint)) {
+    // #19688: a configured default the model declares outranks declaration order.
+    endpointType = defaultEndpoint
+  } else if (gatewayRoute) {
     // Gateway-routed hosts (AiHubMix/DMXAPI) keep per-model routing: an
     // explicit model hint wins, otherwise the model-id route wins over the
     // default fallback. Relay override must not collapse these distinct
     // per-model protocols onto the default.
     if (model.endpointTypes?.[0]) {
-      const endpointType = model.endpointTypes[0]
-      return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey: undefined }
+      endpointType = model.endpointTypes[0]
+    } else {
+      endpointType = gatewayRoute.endpointType
     }
-    return {
-      endpointType: gatewayRoute.endpointType,
-      baseUrl: getBaseUrl(provider, gatewayRoute.endpointType),
-      providerOptionsKey: gatewayRoute.providerOptionsKey
-    }
+  } else if (shouldUseRelayDefault(provider, model.endpointTypes)) {
+    // #25759: OpenAI-only relay stations serve every chat model through the edited
+    // default URL, even when the model declares only a native protocol (Gemini /
+    // Claude). See `shouldUseRelayDefault` for the shared condition (eligible
+    // provider + OpenAI-only default + configured native model endpoint) that
+    // keeps multi-protocol `newapi`/`cherryin` hosts on per-protocol routing.
+    endpointType = provider.defaultChatEndpoint
+  } else {
+    endpointType = model.endpointTypes?.[0] ?? provider.defaultChatEndpoint
   }
 
-  // #25759: OpenAI-only relay stations serve every chat model through the edited
-  // default URL, even when the model declares only a native protocol (Gemini /
-  // Claude). See `shouldUseRelayDefault` for the shared condition (eligible
-  // provider + OpenAI-only default + configured native model endpoint) that
-  // keeps multi-protocol `newapi`/`cherryin` hosts on per-protocol routing.
-  if (shouldUseRelayDefault(provider, model.endpointTypes)) {
-    const relayDefault = provider.defaultChatEndpoint as EndpointType
-    return { endpointType: relayDefault, baseUrl: getBaseUrl(provider, relayDefault), providerOptionsKey: undefined }
-  }
-
-  const endpointType = model.endpointTypes?.[0] ?? provider.defaultChatEndpoint
-  return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey: undefined }
+  // Base equality-based namespace derivation: retain the gateway's options
+  // namespace whenever the elected endpoint matches its route, including
+  // preferred and explicit-model branches. Clearing it silently drops
+  // reasoning options for native adapters (e.g. DMXAPI `openai` namespace).
+  const providerOptionsKey =
+    gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
+  return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
 export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {

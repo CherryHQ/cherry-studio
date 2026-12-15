@@ -1698,11 +1698,11 @@ export class OpenClawService extends BaseService {
             (model) =>
               !model.isHidden && !isNonChatModel(model) && this.getModelEndpointType(model, provider) === endpointType
           )
-          .map((model) => this.toOpenClawModel(model)),
+          .map((model) => this.toOpenClawModel(model, this.getModelEndpointType(model, provider))),
         presetProviderId: provider.presetProviderId,
         headers: provider.settings?.extraHeaders
       },
-      primaryModel: this.toOpenClawModel(primaryModel)
+      primaryModel: this.toOpenClawModel(primaryModel, endpointType)
     }
   }
 
@@ -1759,7 +1759,7 @@ export class OpenClawService extends BaseService {
     }
   }
 
-  private toOpenClawModel(model: DataModel): OpenClawSyncModel {
+  private toOpenClawModel(model: DataModel, effectiveEndpointType?: EndpointType): OpenClawSyncModel {
     const { modelId } = parseUniqueModelId(model.id)
     const input = model.inputModalities?.filter((modality) => modality === 'text' || modality === 'image')
     const cost = this.toOpenClawCost(model)
@@ -1768,7 +1768,7 @@ export class OpenClawService extends BaseService {
       provider: model.providerId,
       name: model.name,
       group: model.group ?? '',
-      endpoint_type: this.toOpenClawEndpointType(model.endpointTypes?.[0]),
+      endpoint_type: this.toOpenClawEndpointType(effectiveEndpointType ?? model.endpointTypes?.[0]),
       ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
       ...(model.maxOutputTokens ? { maxTokens: model.maxOutputTokens } : {}),
       ...(model.reasoning || model.capabilities.includes(MODEL_CAPABILITY.REASONING) ? { reasoning: true } : {}),
@@ -2052,10 +2052,20 @@ export class OpenClawService extends BaseService {
    * 3. Provider has anthropicApiHost configured
    * 4. Default to OpenAI-compatible
    */
-  private determineApiType(provider: Provider, model: Model): string {
+  private determineApiType(provider: Provider, model: Model, effectiveEndpointType?: EndpointType): string {
     // 1. Check if provider type is always Anthropic
     if (ANTHROPIC_ONLY_PROVIDERS.includes(provider.type)) {
       return OPENCLAW_API_TYPES.ANTHROPIC
+    }
+
+    // Effective endpoint wins when the caller resolved one (direct sync):
+    // it keeps the provider type, model projection, and base URL on the
+    // same protocol instead of mixing a Chat host with an Anthropic model.
+    if (effectiveEndpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
+      return OPENCLAW_API_TYPES.ANTHROPIC
+    }
+    if (effectiveEndpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
+      return OPENCLAW_API_TYPES.OPENAI_RESPOSNE
     }
 
     // 2. Check model's endpoint_type (used by new-api and other mixed providers)
