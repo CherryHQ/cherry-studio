@@ -27,6 +27,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
   const [isRegenerateHovered, setIsRegenerateHovered] = useState(false)
   const [isContainerHovered, setIsContainerHovered] = useState(false)
   const [isShowMe, setIsShowMe] = useState(true)
+  const footerRef = useRef<HTMLDivElement>(null)
   const hideTimerRef = useRef<NodeJS.Timeout | null>(null)
   const { setTimeoutTimer } = useTimer()
 
@@ -100,8 +101,13 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
     }
   }
 
+  // Match the action visibility rule while the last words are still being displayed.
+  const resultBusy = () =>
+    loading ||
+    !!footerRef.current?.closest('[data-stream-result]')?.querySelector('[data-stream-text][aria-busy="true"]')
+
   const handleRegenerate = () => {
-    if (loading || !onRegenerate) return
+    if (!onRegenerate || resultBusy()) return
     setIsRegenerateHovered(true)
     setTimeoutTimer(
       'handleRegenerate_1',
@@ -115,7 +121,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
   }
 
   const handleCopy = () => {
-    if (!content || loading) return
+    if (!content || resultBusy()) return
 
     navigator.clipboard
       .writeText(content)
@@ -155,6 +161,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
 
   return (
     <div
+      ref={footerRef}
       onMouseEnter={() => setIsContainerHovered(true)}
       onMouseLeave={() => setIsContainerHovered(false)}
       className={cn(

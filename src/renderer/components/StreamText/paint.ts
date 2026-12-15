@@ -151,6 +151,11 @@ export class StreamPaint {
 
   private invalidate = () => streamFrameService.request(this.draw)
 
+  clearWait() {
+    const first = this.letters.at(-1)
+    if (first) clearWaitUnderText(first.range)
+  }
+
   willAdvance() {
     streamFrameService.cancel(this.draw)
   }
@@ -164,8 +169,7 @@ export class StreamPaint {
         this.births,
         this.settings.effect === 'blur' || this.settings.effect === 'rise'
       )
-      const first = this.letters.at(-1)
-      if (first) clearWaitUnderText(first.range)
+      this.clearWait()
       this.dirty = false
     }
     const dark = document.documentElement.classList.contains('dark') || !!this.root.closest('.dark')

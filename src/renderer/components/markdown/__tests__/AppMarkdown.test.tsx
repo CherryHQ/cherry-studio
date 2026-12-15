@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Components } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
+import { StreamStartContext, StreamText } from '@renderer/components/StreamText'
 
 import { AppMarkdown } from '../AppMarkdown'
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
@@ -20,6 +21,34 @@ const components: Partial<Components> = {
 }
 
 describe('AppMarkdown', () => {
+  it('keeps the chat wait through an empty Markdown heading until the first word renders', async () => {
+    const started = vi.fn()
+    const answer = (source: string) => (
+      <StreamStartContext value={started}>
+        <StreamText live markdown source={source}>
+          {(shown, busy) => <AppMarkdown isStreaming={busy}>{shown}</AppMarkdown>}
+        </StreamText>
+      </StreamStartContext>
+    )
+    const view = render(answer('# Hello'), { wrapper: CodeStyleProvider })
+    expect(await screen.findByRole('heading')).toBeEmptyDOMElement()
+    expect(started).not.toHaveBeenCalled()
+    view.rerender(answer('# Hello '))
+    expect(await screen.findByRole('heading', { name: 'Hello' })).toBeInTheDocument()
+    await waitFor(() => expect(started).toHaveBeenCalledOnce())
+  })
+
+  it('preserves literal emphasis markers after a fence-like line inside streamed code', () => {
+    render(
+      <AppMarkdown isStreaming components={components}>
+        {'~~~txt\n~~~example\nvalue **'}
+      </AppMarkdown>
+    )
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Code draft' }).value).toBe(
+      '~~~example\nvalue **\n'
+    )
+  })
+
   it('shows a complete pipe header before the separator arrives', () => {
     render(<AppMarkdown isStreaming>{'| City | Name |\n'}</AppMarkdown>)
     expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['City', 'Name'])

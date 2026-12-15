@@ -1,4 +1,3 @@
-import { isEmpty } from 'es-toolkit/compat'
 import { ArrowLeftRight } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useEffectEvent, useState, useRef } from 'react'
@@ -79,7 +78,7 @@ const Translate: FC<Props> = ({ text }) => {
         />
       </div>
       <div className="relative flex w-full flex-1 overflow-hidden">
-        {isEmpty(result) ? (
+        {!result.trimStart() ? (
           isTranslating || pending ? (
             <StreamWait />
           ) : (

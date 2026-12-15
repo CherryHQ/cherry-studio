@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AppMarkdown } from '@renderer/components/markdown'
-import { translation, writing, StreamFollow, StreamText, StreamWait } from '@renderer/components/StreamText'
+import { translation, writing, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import IconButton from '@renderer/components/translate/IconButton'
 import { toast } from '@renderer/services/toast'
 import { readTextAloud } from '@renderer/services/voice'
@@ -97,8 +97,8 @@ const TranslateOutputPane = ({
           ref={captureRef}
           data-ui="translate.output-content"
           className="flex min-h-full flex-col p-4 pr-12 text-foreground">
-          {translating && !translatedContent.trim() && <StreamWait />}
           <StreamText
+            wait
             source={translatedContent}
             live={translating}
             settings={enableMarkdown ? writing : translation}

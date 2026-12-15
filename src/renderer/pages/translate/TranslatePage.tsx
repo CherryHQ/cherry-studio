@@ -222,7 +222,9 @@ const TranslatePage: FC = () => {
   const [enableMarkdown] = usePreference('feature.translate.page.enable_markdown')
 
   const [translateInput, setTranslateInput] = useCache('translate.input')
-  const [translateOutput, setTranslateOutput] = useCache('translate.output')
+  const [cachedOutput, setCachedOutput] = useCache('translate.output')
+  const [translateOutput, setTranslateOutput] = useState(cachedOutput)
+  const outputComplete = useRef(false)
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
   const {
@@ -231,7 +233,12 @@ const TranslatePage: FC = () => {
     cancel
   } = useTranslate({
     loggerContext: 'TranslatePage',
-    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
+    onResponse: (text, isComplete) => {
+      // The tab can close before playback reaches the final phrase.
+      outputComplete.current = isComplete
+      if (isComplete) setCachedOutput(text)
+      smoothUpdate(text, isComplete)
+    }
   })
 
   const {
@@ -239,7 +246,10 @@ const TranslatePage: FC = () => {
     update: smoothUpdate,
     pending: displayPending
   } = useSmoothStream({
-    onUpdate: setTranslateOutput,
+    onUpdate: (text) => {
+      setTranslateOutput(text)
+      if (!outputComplete.current) setCachedOutput(text)
+    },
     streamDone: !isTranslating,
     initialText: translateOutput,
     unit: 'phrase',
@@ -249,6 +259,7 @@ const TranslatePage: FC = () => {
   const smoothReset = useCallback(
     (text = '') => {
       setOutputRevision((revision) => revision + 1)
+      outputComplete.current = false
       resetOutputStream(text)
     },
     [resetOutputStream]

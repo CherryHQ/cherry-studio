@@ -12,6 +12,15 @@ export interface RevealChunk {
   size: number
 }
 
+// An opening fence may have an info string. A closer allows only spaces or tabs after the marker.
+export function streamFenceMarker(line: string, open: string) {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line)
+  if (!match) return
+  const [, marker, suffix] = match
+  if (open && (!marker.startsWith(open) || /[^ \t]/.test(suffix))) return
+  return marker
+}
+
 // Only the unfinished unit crosses arrivals. Keep Markdown delimiters in the source.
 export function splitStream(
   source: string,
@@ -47,8 +56,8 @@ export function splitStream(
     const end = newline < 0 ? source.length : newline + 1
     const line = source.slice(cursor, end)
     if (markdown && newline < 0 && !done && /^ {0,3}(`{1,2}|~{1,2})$/.test(line)) break
-    const marker = markdown && /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
-    if (marker && (!fence || marker.startsWith(fence))) {
+    const marker = markdown && streamFenceMarker(line, fence)
+    if (marker) {
       if (!done && (newline < 0 || (!fence && source.indexOf('\n', end) < 0))) break
       emit(end)
       fence = fence ? '' : marker

@@ -62,6 +62,15 @@ afterAll(() => {
 })
 
 describe('TranslateOutputPane', () => {
+  it('keeps Thinking visible when the paced Markdown only contains a heading marker', async () => {
+    const props = { ...baseProps(), translating: true, enableMarkdown: true }
+    const view = render(<TranslateOutputPane {...props} translatedContent="# " />, { wrapper: CodeStyleProvider })
+    expect(await screen.findByTestId('message-status-placeholder')).toBeInTheDocument()
+    view.rerender(<TranslateOutputPane {...props} translatedContent="# Hello" />)
+    expect(await screen.findByRole('heading', { name: 'Hello' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('message-status-placeholder')).toBeNull())
+  })
+
   it('renders streamed output as formatted markdown, not the raw source', () => {
     const props = baseProps()
     props.enableMarkdown = true

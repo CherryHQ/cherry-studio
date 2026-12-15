@@ -38,7 +38,17 @@ describe('WindowFooter', () => {
     fireEvent.keyUp(document, key)
     expect(onPause).not.toHaveBeenCalled()
     expect(onRegenerate).not.toHaveBeenCalled()
-    view.rerender(<WindowFooter onRegenerate={onRegenerate} />)
+    const result = (busy: boolean) => (
+      <div data-stream-result="">
+        <div data-stream-text="" aria-busy={busy} />
+        <WindowFooter onRegenerate={onRegenerate} />
+      </div>
+    )
+    view.rerender(result(true))
+    fireEvent.keyDown(document, key)
+    fireEvent.keyUp(document, key)
+    expect(onRegenerate).not.toHaveBeenCalled()
+    view.rerender(result(false))
     fireEvent.keyDown(document, key)
     fireEvent.keyUp(document, key)
     expect(onRegenerate).toHaveBeenCalledOnce()

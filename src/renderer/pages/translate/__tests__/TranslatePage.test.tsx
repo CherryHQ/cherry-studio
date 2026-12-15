@@ -72,6 +72,7 @@ const translateCoreMock = vi.hoisted(() => ({
   formatErrorMessageWithPrefix: vi.fn((_: unknown, prefix: string) => prefix)
 }))
 const smoothStreamMock = vi.hoisted(() => ({
+  buffered: false,
   queued: null as string | null,
   onUpdate: null as ((text: string) => void) | null,
   /** The real hook keeps re-emitting queued text on later frames until `reset` clears it. */
@@ -203,9 +204,10 @@ vi.mock('@renderer/hooks/useSmoothStream', () => ({
         smoothStreamMock.queued = null
         options.onUpdate(text)
       },
-      update: (text: string) => {
+      pending: smoothStreamMock.buffered && smoothStreamMock.queued !== null,
+      update: (text: string, done: boolean) => {
         smoothStreamMock.queued = text
-        options.onUpdate(text)
+        options.onUpdate(smoothStreamMock.buffered && done ? text.split('\n')[0] : text)
       }
     }
   }
@@ -576,6 +578,7 @@ describe('TranslatePage', () => {
     translateCoreMock.historyHookOptions.mockClear()
     translateCoreMock.isAbortError.mockReset()
     translateCoreMock.isAbortError.mockReturnValue(false)
+    smoothStreamMock.buffered = false
     smoothStreamMock.queued = null
     translateCoreMock.formatErrorMessageWithPrefix.mockReset()
     translateCoreMock.formatErrorMessageWithPrefix.mockImplementation((_: unknown, prefix: string) => prefix)
@@ -628,6 +631,33 @@ describe('TranslatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
 
     await waitFor(() => expect(exportContentToNotesMock).toHaveBeenCalledWith(title, content, '/notes'))
+  })
+
+  it('saves the complete translation after reopening during the final playback frames', async () => {
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': 'openai::gpt-4.1',
+      'feature.translate.page.source_language': 'zh-cn',
+      'feature.notes.path': '/notes'
+    })
+    MockUseCacheUtils.setCacheValue('translate.input', '你好')
+    smoothStreamMock.buffered = true
+    const complete = 'First phrase.\nLast phrase'
+    translateCoreMock.translateText.mockImplementationOnce(async (_text, _target, onResponse) => {
+      onResponse(complete, true)
+      return complete
+    })
+    const view = render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+    await waitFor(() => expect(translateCoreMock.addHistory).toHaveBeenCalled())
+    expect(screen.getByTestId('translate-output-content').textContent).toBe('First phrase.')
+    fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+    expect(exportContentToNotesMock).not.toHaveBeenCalled()
+
+    view.unmount()
+    smoothStreamMock.queued = null
+    render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+    expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
   })
 
   it('logs failures when exporting the current translation result to notes', async () => {

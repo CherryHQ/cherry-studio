@@ -16,6 +16,7 @@ import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { codeHighlightService } from '@renderer/services/CodeHighlightService'
 import { removeSvgEmptyLines } from '@renderer/utils/formats'
 import { remarkLatexMath } from '@renderer/utils/remarkLatexMath'
+import { streamFenceMarker } from '@renderer/utils/streamUnits'
 import { EXTERNAL_LINK_PROTOCOLS } from '@shared/utils/externalUrlSafety'
 
 import { useMarkdownComponents } from './MarkdownRenderers'
@@ -49,9 +50,9 @@ function previewTail(source: string) {
   if (!header && !marker) return source
 
   let fence = ''
-  for (const match of source.matchAll(/^ {0,3}(`{3,}|~{3,})/gm)) {
-    if (!fence) fence = match[1]
-    else if (match[1].startsWith(fence)) fence = ''
+  for (const [line] of source.matchAll(/^ {0,3}[`~].*/gm)) {
+    const delimiter = streamFenceMarker(line, fence)
+    if (delimiter) fence = fence ? '' : delimiter
   }
   if (fence) return source
   if (marker) return source.slice(0, source.length - marker[0].trim().length)

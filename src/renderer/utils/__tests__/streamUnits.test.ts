@@ -43,6 +43,13 @@ describe('stream boundaries', () => {
     expect(next.chunks.map((c) => c.text)).toEqual(['\n', '```\n', 'Next sentence.'])
     expect(next.rest).toBe(' More')
   })
+  it('paces a fence-like body line as code until a complete closing delimiter', () => {
+    const first = splitStream('~~~txt\n~~~example\na b c\n~~', 'phrase', false, '', true)
+    expect(first.chunks.map((c) => c.text)).toEqual(['~~~txt\n', ...Array.from('~~~example\na b c\n')])
+    const next = splitStream(first.rest + '~~ \t\r\nNext phrase. More', 'phrase', false, first.fence, true)
+    expect(next.chunks.map((c) => c.text)).toEqual(['~~~~ \t\r\n', 'Next phrase.'])
+    expect(next.rest).toBe(' More')
+  })
   it('returns to prose after an empty fence', () => {
     const split = splitStream('```ts\n```\nNext phrase. More', 'phrase', false, '', true)
     expect(split.chunks.map((c) => c.text)).toEqual(['```ts\n', '```\n', 'Next phrase.'])

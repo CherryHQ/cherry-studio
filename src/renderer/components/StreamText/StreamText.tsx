@@ -56,10 +56,37 @@ export function StreamText({
     if (!paced && (live || draining)) update(source, !live)
   }, [source, live, draining, update, paced])
   const notifyStart = use(StreamStartContext)
-  const started = !!shown.trimStart()
+  const hasSource = !!shown.trimStart()
+  const [rendered, setRendered] = useState(false)
+  const started = hasSource && (!markdown || rendered)
+  const waiting = !started && (!!notifyStart || (wait && busy))
   useLayoutEffect(() => {
-    if (started) notifyStart?.()
+    if (!started) return
+    if (notifyStart) notifyStart()
+    // The wait can unmount one commit after the first letters appear.
+    else paint.current?.clearWait()
   }, [started, notifyStart])
+  useLayoutEffect(() => {
+    if (!hasSource) {
+      setRendered(false)
+      return
+    }
+    const el = root.current
+    if (!el || !waiting) return
+    // A Markdown marker can commit as an empty element before Streamdown renders its text.
+    const hasContent = () => el.textContent.trimStart() || el.querySelector('img, video, canvas, hr, [role="img"]')
+    if (hasContent()) {
+      setRendered(true)
+      return
+    }
+    const changes = new MutationObserver(() => {
+      if (!hasContent()) return
+      changes.disconnect()
+      setRendered(true)
+    })
+    changes.observe(el, { subtree: true, childList: true, characterData: true })
+    return () => changes.disconnect()
+  }, [hasSource, waiting])
   const [presenting, setPresenting] = useState(busy)
   useLayoutEffect(() => {
     if (busy) {
@@ -103,7 +130,7 @@ export function StreamText({
   const Container = children ? 'div' : 'span'
   return (
     <>
-      {wait && !notifyStart && busy && !started && <StreamWait />}
+      {waiting && !notifyStart && <StreamWait />}
       <Container
         ref={root}
         className="contents"
