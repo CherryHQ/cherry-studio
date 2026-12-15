@@ -528,3 +528,30 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     ? 'bad_request'
     : 'unknown'
 }
+
+export const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the internal gateway for pi agents/i
+
+function isPiGatewayRelayMessage(detail: string, category: 'auth' | 'rate_limit'): boolean {
+  const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
+  if (!refusal) return false
+
+  // A provider can report its own failure before quoting a previous Pi refusal.
+  if (classifyErrorCategory({ text: detail.slice(0, refusal.index) }) === category) return false
+  const suffix = detail.slice(refusal.index + refusal[0].length)
+  const downstream = suffix.search(/\bdownstream\b/i)
+  return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
+}
+
+export function resolveHttp400PiGatewayRelayCategory(
+  category: ErrorCategory,
+  proseSources: readonly string[],
+  codeSources: readonly string[] = []
+): ErrorCategory {
+  if (category !== 'rate_limit' && category !== 'auth') return category
+  const matches = (text: string) => classifyErrorCategory({ text }) === category
+  if (codeSources.some(matches)) return category
+  const matchingProse = proseSources.filter(matches)
+  return matchingProse.length > 0 && matchingProse.every((text) => isPiGatewayRelayMessage(text, category))
+    ? 'bad_request'
+    : category
+}

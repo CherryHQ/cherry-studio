@@ -671,3 +671,35 @@ describe('compaction summarization 400 issues diagnostics (#26256)', () => {
     expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
   })
 })
+
+describe('HTTP 400 Pi relay serialization', () => {
+  const refusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  it.each(['rate limit exceeded', 'invalid api key'])(
+    'keeps the outer category for downstream %s through retries',
+    (diagnostic) => {
+      for (const prefix of [
+        refusal,
+        refusal.padEnd(486, '.'),
+        `${refusal}: ${Array.from({ length: 24 }, (_, i) => `fallback route via gateway ${i}`).join(', ')}`
+      ]) {
+        const message = `${prefix}: downstream ${diagnostic}`
+        const error = new APICallError({
+          message: 'Bad Request',
+          url: 'https://gateway.example.com',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({ error: { message } })
+        })
+        const retry = new RetryError({ message: 'Retry failed', reason: 'maxRetriesExceeded', errors: [error] })
+        expect(serializeNestedProviderError(retry)).toMatchObject({
+          lastError: {
+            providerErrorCategory: 'bad_request',
+            responseBody: null,
+            data: null,
+            message: message.length > 500 ? message.slice(0, 500) + '…' : message
+          }
+        })
+      }
+    }
+  )
+})

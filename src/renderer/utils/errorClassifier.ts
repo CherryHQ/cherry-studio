@@ -1,13 +1,21 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import {
+  containsEncodedContainer,
+  getProviderErrorCodes,
+  getSafeProviderErrorDetail,
+  getSafeProviderErrorMessage,
+  MAX_PROVIDER_ERROR_INPUT_LENGTH
+} from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
   type ErrorCategory,
   extractProviderRequestStatus,
-  isErrorCategory
+  isErrorCategory,
+  PI_GATEWAY_ROUTING_REFUSAL_PATTERN,
+  resolveHttp400PiGatewayRelayCategory
 } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -234,8 +242,6 @@ function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
   return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
 }
 
-const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the internal gateway for pi agents/i
-
 function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
@@ -243,18 +249,6 @@ function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
     extractProviderRequestStatus(error.message) === undefined &&
     PI_GATEWAY_ROUTING_REFUSAL_PATTERN.test(error.message)
   )
-}
-
-function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
-  const detail = getSafeProviderErrorMessage(error)
-  const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
-  if (!refusal) return false
-
-  // A provider can report its own failure before quoting a previous Pi refusal.
-  if (classifyErrorCategory({ text: detail.slice(0, refusal.index) }) === category) return false
-  const suffix = detail.slice(refusal.index + refusal[0].length)
-  const downstream = suffix.search(/\bdownstream\b/i)
-  return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
 
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
@@ -373,12 +367,8 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
-  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
-    if (!isProviderBadRequest(source)) return category
-    if (category === 'stream') return 'bad_request'
-    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) return 'bad_request'
-    return category
-  }
+  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory =>
+    category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category
 
   const errorBag = error as Record<string, unknown>
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
@@ -403,13 +393,27 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
-  const category = resolveProviderCategory(
+  let category = resolveProviderCategory(
     classifyErrorCategory({
       text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
       status: numStatus,
       finishReason: String(errorBag.finishReason ?? '')
     })
   )
+  if ((category === 'rate_limit' || category === 'auth') && isProviderBadRequest(error)) {
+    let detail = getSafeProviderErrorDetail(error)
+    // Stream classification can see plain text beyond the safe provider input limit.
+    if (
+      !detail &&
+      error.message &&
+      error.message.length > MAX_PROVIDER_ERROR_INPUT_LENGTH &&
+      !containsEncodedContainer(error.message)
+    ) {
+      detail = error.message
+    }
+    category = resolveHttp400PiGatewayRelayCategory(category, [detail], [getProviderErrorCodes(error)])
+  }
+
   if (
     isSerializedAiSdkRetryError(error) &&
     readStructuredStatus(error) === undefined &&

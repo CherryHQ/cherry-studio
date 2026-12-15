@@ -2,11 +2,15 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import {
+  classifyErrorCategory,
+  isDashScopeModerationError,
+  resolveHttp400PiGatewayRelayCategory
+} from '../utils/errorCategory'
 import { redactSecretText } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
-const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
+export const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
 const MAX_PROVIDER_ERROR_DECODE_DEPTH = 3
 const MAX_NESTED_PROVIDER_ERROR_DEPTH = 5
 const NON_ACTIONABLE_PROVIDER_TEXT = new Set(['null', 'undefined', '[object object]', '{}', '[]'])
@@ -55,7 +59,7 @@ function actionableText(value: unknown): string {
   return text && !NON_ACTIONABLE_PROVIDER_TEXT.has(text.toLowerCase()) ? redactSecretText(text) : ''
 }
 
-function containsEncodedContainer(text: string): boolean {
+export function containsEncodedContainer(text: string): boolean {
   let candidate = text.trimStart()
   while (candidate.startsWith('"') || candidate.startsWith("'") || candidate.startsWith('\\')) {
     candidate = candidate.slice(1).trimStart()
@@ -193,12 +197,28 @@ function prefixedPayloadText(value: unknown): string {
   return stripped !== trimmed ? payloadText(stripped) : ''
 }
 
-export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
-  const text =
+export function getProviderErrorCodes(source: ProviderErrorSource): string {
+  const message =
+    typeof source.message === 'string' && source.message.length <= MAX_PROVIDER_ERROR_INPUT_LENGTH
+      ? source.message.trimStart().replace(HTTP_STATUS_JSON_PREFIX, '')
+      : ''
+  return [source.responseBody, source.data, message]
+    .map((value) => providerErrorCodes(value))
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function getSafeProviderErrorDetail(source: ProviderErrorSource): string {
+  return (
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
     prefixedPayloadText(source.message) ||
     providerPayloadText(source.message)
+  )
+}
+
+export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
+  const text = getSafeProviderErrorDetail(source)
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
 }
 
@@ -312,19 +332,16 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
     const safeMessage = getSafeProviderErrorMessage(value)
     const diagnostic = apiResponseDiagnostic(value, depth)
     const message = diagnostic ?? safeMessage
-    const category =
+    const prose = [payloadText(value.responseBody), payloadText(value.data), providerPayloadText(value.message)]
+    const codes = [providerErrorCodes(value.responseBody), providerErrorCodes(value.data)]
+    const rawCategory =
       value instanceof ProviderContextOverflowError
         ? value.providerErrorCategory
-        : classifyErrorCategory({
-            text: [
-              payloadText(value.responseBody),
-              payloadText(value.data),
-              providerPayloadText(value.message),
-              providerErrorCodes(value.responseBody),
-              providerErrorCodes(value.data)
-            ].join('\n'),
-            status: value.statusCode
-          })
+        : classifyErrorCategory({ text: [...prose, ...codes].join('\n'), status: value.statusCode })
+    const category =
+      value.statusCode === 400 && !(value instanceof ProviderContextOverflowError)
+        ? resolveHttp400PiGatewayRelayCategory(rawCategory, prose, codes)
+        : rawCategory
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     return {
       name: value.name,

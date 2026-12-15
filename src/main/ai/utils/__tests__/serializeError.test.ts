@@ -8,6 +8,17 @@ import { createLocalError } from '@shared/utils/localError'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  it.each([0, 24])('keeps HTTP 400 for plain Pi refusals with %i fallback routes', (count) => {
+    const message =
+      'Provider "deepseek" cannot be routed through the internal gateway for pi agents: ' +
+      'fallback route via gateway, '.repeat(count) +
+      'downstream rate limit exceeded'
+    expect(serializeError({ statusCode: 400, message })).toMatchObject({
+      providerErrorCategory: 'bad_request',
+      message: count ? message.slice(0, 500) + '…' : message
+    })
+  })
+
   it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {
     const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
     const error = wrapped ? new Error('Failed query: private SQL and values', { cause }) : cause
