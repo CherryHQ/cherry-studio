@@ -1924,7 +1924,7 @@
           message('当前宿主缺少原生 API，不能执行 A/B 对照。')
           return
         }
-        $('#benchmark').disabled = true
+        document.body.inert = true
         const samples = []
         async function measure(mode, scenario, duration, dense) {
           const sample = await runScenario(mode, scenario, duration, dense)
@@ -1968,8 +1968,9 @@
         } catch (e) {
           message(e.message)
         } finally {
+          document.body.inert = false
           restore()
-          $('#benchmark').disabled = false
+          $('#benchmark').focus({ preventScroll: true })
         }
       }
       engines = [new Surface('dom'), new Surface('hic')]
