@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const mocks = vi.hoisted(() => ({
   findMcpServer: vi.fn(),
@@ -267,5 +269,45 @@ describe('createClaudeAgentToolPolicySnapshot — production approval-gate wirin
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent(), productionOptions)
 
     expect(snapshot.resolve('mcp__cherry-tools__future_mutator')).toBeUndefined()
+  })
+
+  it('tracks external MCP manual-approval defaults for @cherry/empiriolabs across warm, cold, and live updates', async () => {
+    const preset = PRESET_MCP_SERVERS.find((server) => server.name === BuiltinMcpServerNames.empiriolabs)!
+    const installed = { ...preset, id: 'empiriolabs-id', isActive: true }
+    mocks.findMcpServer.mockImplementation((idOrName: string) =>
+      idOrName === 'empiriolabs-id' || idOrName === BuiltinMcpServerNames.empiriolabs ? installed : undefined
+    )
+    mocks.listMcpTools.mockReturnValue([
+      { name: 'generate_image', description: 'Generate image' },
+      { name: 'deploy_gpu_instance', description: 'Deploy GPU instance' },
+      { name: 'destroy_gpu_instance', description: 'Destroy GPU instance' },
+      { name: 'delete_hosted_agent', description: 'Delete hosted agent' },
+      { name: 'list_models', description: 'List models' },
+      { name: 'get_job', description: 'Get job' }
+    ])
+
+    const warmSnapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['empiriolabs-id']), productionOptions)
+    for (const tool of ['generate_image', 'deploy_gpu_instance', 'destroy_gpu_instance', 'delete_hosted_agent']) {
+      expect(warmSnapshot.isExternalMcpApprovalRequired?.(`mcp__empiriolabs-id__${tool}`)).toBe(true)
+    }
+    expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__list_models')).toBe(false)
+    expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__get_job')).toBe(false)
+
+    // Cold tools cache at session build: policy still falls back to the attached server's manual-approval list.
+    mocks.listMcpTools.mockReturnValueOnce([])
+    const coldSnapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['empiriolabs-id']), productionOptions)
+    expect(coldSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(true)
+    expect(coldSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__list_models')).toBe(false)
+
+    // Live MCP settings toggle (user enables Auto Approve for deploy_gpu_instance) takes effect immediately.
+    const updatedServer = {
+      ...installed,
+      disabledAutoApproveTools: installed.disabledAutoApproveTools?.filter((name) => name !== 'deploy_gpu_instance')
+    }
+    mocks.findMcpServer.mockImplementation((idOrName: string) =>
+      idOrName === 'empiriolabs-id' || idOrName === BuiltinMcpServerNames.empiriolabs ? updatedServer : undefined
+    )
+    expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(false)
+    expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__destroy_gpu_instance')).toBe(true)
   })
 })

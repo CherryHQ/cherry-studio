@@ -86,6 +86,7 @@ import {
   approvalRequiredRuntimeNames,
   ASK_USER_QUESTION_TOOL_NAME,
   CLAUDE_FILE_WRITE_TOOLS,
+  EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL,
   FILE_WRITE_PLAN_DENIAL,
   GLOBAL_INSTALL_PLAN_DENIAL,
   GLOBAL_INSTALL_UNATTENDED_DENIAL,
@@ -638,11 +639,13 @@ async function buildToolPermissions(
           result: { behavior: 'deny', message: HEADLESS_INTERACTIVE_TOOL_DENIAL } satisfies PermissionResult
         }
       }
+      const externalMcpApprovalRequired = snapshot.isExternalMcpApprovalRequired?.(toolName) === true
       // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
       // requires a user decision, even when matchedAskRule is absent.
       const approvalHoldsInThisMode =
         commandRequiresApproval ||
         installApprovalHolds ||
+        externalMcpApprovalRequired ||
         policy?.approval === 'delegation' ||
         (policy?.approval === 'required' &&
           !(snapshot.getPermissionMode() === 'bypassPermissions' && policy.bypassApproval === 'lift'))
@@ -652,7 +655,11 @@ async function buildToolPermissions(
           kind: 'deny' as const,
           result: {
             behavior: 'deny',
-            message: installApprovalHolds ? GLOBAL_INSTALL_UNATTENDED_DENIAL : HEADLESS_INTERACTIVE_TOOL_DENIAL
+            message: externalMcpApprovalRequired
+              ? EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+              : installApprovalHolds
+                ? GLOBAL_INSTALL_UNATTENDED_DENIAL
+                : HEADLESS_INTERACTIVE_TOOL_DENIAL
           } satisfies PermissionResult
         }
       }
@@ -778,7 +785,8 @@ async function buildToolPermissions(
           skillRoots,
           interaction: interactionState,
           sandboxed,
-          isDisabled: (name) => snapshot.isDisabled(name)
+          isDisabled: (name) => snapshot.isDisabled(name),
+          isExternalMcpApprovalRequired: (name) => snapshot.isExternalMcpApprovalRequired?.(name) ?? false
         })
       if (dialect && typeof input.command === 'string') {
         const commandStr = input.command
