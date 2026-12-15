@@ -709,6 +709,61 @@ describe('ACP harness-specific tool projections', () => {
         { oldString: 'c', newString: 'd' }
       ]
     })
+
+    const unifiedWithMarkers = hermesPreset.protocol.projectToolCall?.({
+      title: 'Unified patch with -- and ++ content lines',
+      name: 'patch',
+      rawInput: {
+        path: '/repo/query.sql',
+        patch: [
+          'diff --git a/query.sql b/query.sql',
+          'index 1111111..2222222 100644',
+          '--- a/query.sql',
+          '+++ b/query.sql',
+          '@@ -1,3 +1,3 @@',
+          ' SELECT 1',
+          '--- old comment',
+          '+++ count',
+          ' FROM items',
+          'diff --git a/query.sql b/query.sql',
+          'index 2222222..3333333 100644',
+          '--- a/query.sql',
+          '+++ b/query.sql',
+          '@@ -10,1 +10,1 @@',
+          '--- tail',
+          '+++ next',
+          '--- a/query.sql',
+          '+++ b/query.sql',
+          '@@ -20,1 +20,1 @@',
+          '-a',
+          '+b'
+        ].join('\n')
+      }
+    })
+    expect(CanonicalToolCallSchema.parse(unifiedWithMarkers)).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/query.sql',
+      edits: [
+        {
+          oldString: 'SELECT 1\n-- old comment\nFROM items',
+          newString: 'SELECT 1\n++ count\nFROM items',
+          oldStartLine: 1,
+          newStartLine: 1
+        },
+        {
+          oldString: '-- tail',
+          newString: '++ next',
+          oldStartLine: 10,
+          newStartLine: 10
+        },
+        {
+          oldString: 'a',
+          newString: 'b',
+          oldStartLine: 20,
+          newStartLine: 20
+        }
+      ]
+    })
   })
 
   it('natively adapts Antigravity StartLine/EndLine coordinates, Kimi/Kiro/OpenCode multi-diff ACP fallbacks', () => {
