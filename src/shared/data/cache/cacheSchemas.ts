@@ -174,6 +174,8 @@ export type UseCacheSchema = {
   'ui.window.chat.narrow_width': number
   'ui.window.chat.right_pane_open_override': boolean | null
   'ui.window.agent.right_pane_open_override': boolean | null
+  'ui.window.agent.workbench.right_width_custom': boolean
+  'ui.window.agent.workbench.bottom_height': number | null
 
   // Detached Chat/Agent windows keep list-group expansion within their renderer process. These
   // values are seeded from the matching persisted preference but never sync back to the main window.
@@ -284,6 +286,8 @@ export const DefaultUseCache: UseCacheSchema = {
   'ui.window.chat.narrow_width': 800,
   'ui.window.chat.right_pane_open_override': null,
   'ui.window.agent.right_pane_open_override': null,
+  'ui.window.agent.workbench.right_width_custom': false,
+  'ui.window.agent.workbench.bottom_height': null,
   'ui.window.chat.topic.expansion.time': [],
   'ui.window.chat.topic.expansion.assistant': null,
   'ui.window.agent.session.expansion.time': [],
@@ -559,6 +563,19 @@ export type RendererPersistCacheSchema = {
   'ui.agent.last_used_workspace_id': string | null
   // Kept separate so the assistant and agent surfaces don't bleed into each other.
   'ui.agent.right_pane_open_override': boolean | null
+  'ui.agent.workbench.right_width_custom': boolean
+  'ui.agent.workbench.bottom_height': number | null
+  'ui.agent.workbench.tab_groups': Record<
+    string,
+    {
+      rightKeys?: string[]
+      bottomKeys?: string[]
+      rightActiveKey?: string | null
+      bottomActiveKey?: string | null
+      rightOpen?: boolean
+      bottomOpen?: boolean
+    }
+  >
   'ui.agent.details.open': boolean
   'ui.agent.session.expansion.time': string[]
   'ui.agent.session.expansion.agent': string[] | null
@@ -643,6 +660,9 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.last_used_agent_id': null,
   'ui.agent.last_used_workspace_id': null,
   'ui.agent.right_pane_open_override': null,
+  'ui.agent.workbench.right_width_custom': false,
+  'ui.agent.workbench.bottom_height': null,
+  'ui.agent.workbench.tab_groups': {},
   'ui.agent.details.open': true,
   'ui.agent.session.expansion.time': [],
   'ui.agent.session.expansion.agent': null,

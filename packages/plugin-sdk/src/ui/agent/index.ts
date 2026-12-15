@@ -25,8 +25,20 @@ export interface AgentRightPanelResolvedInstance {
   readonly canMaximize?: boolean
 }
 
+export interface AgentRightPanelLauncherMetadata {
+  /** Translation key resolved in `plugin:<pluginId>` (fallback `'translation'`), or omit when using `label`. */
+  readonly labelKey?: string
+  /** Direct localized label when a plugin does not supply `labelKey`. */
+  readonly label?: string
+  /** Icon rendered in the workbench launcher tile, pinned toolbar shortcut, and customization list. */
+  readonly icon: ComponentType<{ readonly className?: string }>
+  /** Default grid sort order (built-ins use 10–40; defaults to contribution.order ?? 100). */
+  readonly defaultOrder?: number
+}
+
 export interface AgentRightPanelSlotContribution extends SlotContributionBase {
   readonly widthPreset?: RightPanePublicWidthPreset
+  readonly launcher?: AgentRightPanelLauncherMetadata
   readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
   readonly component: ComponentType<{
     readonly active: boolean

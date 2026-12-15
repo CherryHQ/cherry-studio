@@ -1,5 +1,5 @@
 import { Icon } from '@iconify/react'
-import { Bot, FolderOpen, Globe, LoaderCircle, Plus, TerminalSquare, TriangleAlert } from 'lucide-react'
+import { Bot, FolderOpen, Globe, LayoutGrid, LoaderCircle, Plus, TerminalSquare, TriangleAlert } from 'lucide-react'
 import {
   createContext,
   use,
@@ -7,6 +7,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -46,15 +47,60 @@ import { agentBrowserRuntimeService as browser } from '@renderer/services/AgentB
 import { getFileIconName } from '@renderer/utils/fileIconName'
 import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
-const HeaderSlotContext = createContext<{
+export interface HeaderMoreMenuContribution {
+  readonly label?: string
+  readonly items: ReactNode
+  readonly onCloseAutoFocus?: (event: Event) => void
+}
+
+export const HeaderSlotContext = createContext<{
   prefix: string
   element: HTMLDivElement | null
   setElement: (node: HTMLDivElement | null) => void
+  registerMoreMenu: (id: string, getter: () => HeaderMoreMenuContribution | null) => void
+  unregisterMoreMenu: (id: string) => void
+  getActiveMoreMenu: () => HeaderMoreMenuContribution | null
 } | null>(null)
 export function AgentResourceHeaderProvider({ children }: { children: ReactNode }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null)
   const prefix = useId()
-  return <HeaderSlotContext value={{ prefix, element, setElement }}>{children}</HeaderSlotContext>
+  const moreMenusRef = useRef(new Map<string, () => HeaderMoreMenuContribution | null>())
+  const activeIdsRef = useRef<string[]>([])
+  const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
+
+  const registerMoreMenu = useCallback((id: string, getter: () => HeaderMoreMenuContribution | null) => {
+    moreMenusRef.current.set(id, getter)
+    if (!activeIdsRef.current.includes(id)) {
+      activeIdsRef.current = [...activeIdsRef.current, id]
+    }
+    setActiveMenuId(activeIdsRef.current.at(-1) ?? null)
+  }, [])
+
+  const unregisterMoreMenu = useCallback((id: string) => {
+    moreMenusRef.current.delete(id)
+    if (activeIdsRef.current.includes(id)) {
+      activeIdsRef.current = activeIdsRef.current.filter((item) => item !== id)
+    }
+    setActiveMenuId(activeIdsRef.current.at(-1) ?? null)
+  }, [])
+
+  const getActiveMoreMenu = useCallback(() => {
+    if (!activeMenuId) return null
+    const direct = moreMenusRef.current.get(activeMenuId)?.()
+    if (direct) return direct
+    for (let i = activeIdsRef.current.length - 1; i >= 0; i -= 1) {
+      const contribution = moreMenusRef.current.get(activeIdsRef.current[i])?.()
+      if (contribution) return contribution
+    }
+    return null
+  }, [activeMenuId])
+
+  const value = useMemo(
+    () => ({ prefix, element, setElement, registerMoreMenu, unregisterMoreMenu, getActiveMoreMenu }),
+    [element, getActiveMoreMenu, prefix, registerMoreMenu, unregisterMoreMenu]
+  )
+
+  return <HeaderSlotContext value={value}>{children}</HeaderSlotContext>
 }
 export function useResourceTabPrefix() {
   const slot = use(HeaderSlotContext)
@@ -64,14 +110,49 @@ export function useResourceTabPrefix() {
 
 export function AgentResourceHeaderControls({
   children,
-  panelId
+  panelId,
+  active
 }: {
   children: ReactNode
-  panelId: 'files' | 'terminal'
+  panelId?: 'files' | 'terminal'
+  active?: boolean
 }) {
   const slot = use(HeaderSlotContext)
   const panel = useRightPanelState()
-  return slot?.element && panel.activePanelId === panelId ? createPortal(children, slot.element) : null
+  const isVisible = active !== undefined ? active : Boolean(panelId && panel.activePanelId === panelId)
+  return slot?.element && isVisible ? createPortal(children, slot.element) : null
+}
+
+/** Registers active-tab dropdown menu items with the owning group's Workbench More menu. */
+export function AgentResourceHeaderMenu({
+  active = true,
+  label,
+  onCloseAutoFocus,
+  children
+}: {
+  readonly active?: boolean
+  readonly label?: string
+  readonly onCloseAutoFocus?: (event: Event) => void
+  readonly children: ReactNode
+}) {
+  const slot = use(HeaderSlotContext)
+  const id = useId()
+  const contributionRef = useRef<HeaderMoreMenuContribution | null>(null)
+
+  useLayoutEffect(() => {
+    contributionRef.current = active ? { label, items: children, onCloseAutoFocus } : null
+  })
+
+  const registerMoreMenu = slot?.registerMoreMenu
+  const unregisterMoreMenu = slot?.unregisterMoreMenu
+
+  useEffect(() => {
+    if (!active || !registerMoreMenu || !unregisterMoreMenu) return
+    registerMoreMenu(id, () => contributionRef.current)
+    return () => unregisterMoreMenu(id)
+  }, [active, id, registerMoreMenu, unregisterMoreMenu])
+
+  return null
 }
 
 type ResourceTab = RightPaneTab &
@@ -92,7 +173,12 @@ export function AgentResourceTabs({
   activateFile,
   closeFile,
   attachPathToContext,
-  workspacePath
+  workspacePath,
+  browserEnabled: browserEnabledProp,
+  onOpenAllTools,
+  onNotifyToolActivated,
+  leadingControls,
+  trailingControls
 }: {
   workspacePath?: string
   attachPathToContext?: (path: string, kind: 'file' | 'directory', name?: string) => void
@@ -101,6 +187,11 @@ export function AgentResourceTabs({
   dirty: boolean
   activateFile: (file: ArtifactPaneFileSelection) => void
   closeFile: (file: ArtifactPaneFileSelection) => boolean | Promise<boolean>
+  browserEnabled?: boolean
+  onOpenAllTools?: () => void
+  onNotifyToolActivated?: (toolId: string) => void
+  leadingControls?: ReactNode
+  trailingControls?: ReactNode
 }) {
   const { t } = useTranslation()
   const terminal = useTerminalResources()
@@ -124,7 +215,9 @@ export function AgentResourceTabs({
     next: string | null
     keyboard: boolean
   } | null>(null)
-  const [browserEnabled] = usePreference('app.browser.agent_control.enabled')
+  const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
+  const browserEnabled =
+    browserEnabledProp === undefined ? browserControlEnabled : browserEnabledProp && browserControlEnabled
   const pages = useSyncExternalStore(browser.subscribe, () => browser.getPages(terminal.sessionId))
   const page = useSyncExternalStore(browser.subscribe, () => browser.get(terminal.sessionId))
   const cleanup = useSWR(menuOpen ? 'terminal-cleanup-list' : null, () => ipcApi.request('terminal.cleanup.list', {}))
@@ -262,10 +355,12 @@ export function AgentResourceTabs({
       else if (tab.kind === 'browser') {
         browser.activate(terminal.sessionId, tab.id)
         actions.requestOpen('browser', { userInitiated: true })
-      } else if (tab.kind === 'terminal') terminal.show(tab.id, tab.title)
-      else terminal.openCleanup(tab.record)
+      } else if (tab.kind === 'terminal') {
+        onNotifyToolActivated?.('terminal')
+        terminal.show(tab.id, tab.title)
+      } else terminal.openCleanup(tab.record)
     },
-    [tabs, activateFile, actions, terminal]
+    [tabs, activateFile, actions, onNotifyToolActivated, terminal]
   )
   useEffect(() => {
     if (closingBatch) return
@@ -357,6 +452,7 @@ export function AgentResourceTabs({
     <div
       className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-1 border-b-[0.5px] border-border bg-card px-2 [-webkit-app-region:no-drag]"
       data-testid="agent-resource-header">
+      {leadingControls && <div className="flex shrink-0 items-center gap-0.5">{leadingControls}</div>}
       <RightPaneTabs
         tabs={tabs}
         activeKey={activeKey}
@@ -419,7 +515,12 @@ export function AgentResourceTabs({
           </DropdownMenuTrigger>
         </Tooltip>
         <DropdownMenuContent align="end" className="max-h-96 w-72 overflow-auto">
-          <DropdownMenuItem disabled={terminal.creating} onSelect={() => void terminal.create()}>
+          <DropdownMenuItem
+            disabled={terminal.creating}
+            onSelect={() => {
+              onNotifyToolActivated?.('terminal')
+              void terminal.create()
+            }}>
             <TerminalSquare className="size-4" />
             {t('terminal.new_terminal')}
           </DropdownMenuItem>
@@ -439,6 +540,15 @@ export function AgentResourceTabs({
             <FolderOpen className="size-4" />
             {t('agent.right_pane.tabs.files')}
           </DropdownMenuItem>
+          {onOpenAllTools && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem data-testid="agent-resources-all-tools" onSelect={onOpenAllTools}>
+                <LayoutGrid className="size-4" />
+                {t('agent.workbench.all_tools')}
+              </DropdownMenuItem>
+            </>
+          )}
           {warning && (
             <>
               <DropdownMenuSeparator />
@@ -460,7 +570,9 @@ export function AgentResourceTabs({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <RightPanelHeaderControls canMaximize />
+      <div className="flex shrink-0 items-center gap-0.5">
+        {trailingControls ?? <RightPanelHeaderControls canMaximize />}
+      </div>
     </div>
   )
 }

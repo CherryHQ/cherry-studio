@@ -7,7 +7,7 @@ import { terminalInputTarget } from '@shared/types/terminal'
 
 import { ghosttyKeyForEvent, ghosttyConsumedMods, ghosttyUnshiftedCodepoint } from './keyCodes'
 import { TerminalBlockControls } from './TerminalBlockControls'
-import { TerminalContextMenu, TerminalDropdownMenu } from './TerminalContextMenu'
+import { TerminalContextMenu, TerminalDropdownMenu, TerminalDropdownMenuItems } from './TerminalContextMenu'
 import { TerminalFindBar } from './TerminalFindBar'
 import { useTerminalView, type TerminalViewProps } from './useTerminalView'
 const mods = (event: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }) =>
@@ -17,7 +17,7 @@ const textKey = (text: string) => ({
   event: { key: 0, mods: 0, consumedMods: 0, composing: false, unshiftedCodepoint: 0, text, repeat: false }
 })
 export function TerminalCanvas(props: TerminalViewProps) {
-  const { resource, renderHeader, onClose, closing = false } = props
+  const { resource, renderHeader, renderHeaderMenu, onClose, closing = false } = props
   const { t } = useTranslation()
   const {
     root,
@@ -90,7 +90,12 @@ export function TerminalCanvas(props: TerminalViewProps) {
   const blockClick = useRef<{ pointerId: number; x: number; y: number } | null>(null)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {renderHeader?.(<TerminalDropdownMenu actions={menuActions} onCloseAutoFocus={restoreInputFocus} />)}
+      {renderHeaderMenu
+        ? renderHeaderMenu({
+            items: <TerminalDropdownMenuItems actions={menuActions} />,
+            onCloseAutoFocus: restoreInputFocus
+          })
+        : renderHeader?.(<TerminalDropdownMenu actions={menuActions} onCloseAutoFocus={restoreInputFocus} />)}
       {(resource.cleanup === 'unconfirmed' || resource.process.kind === 'lost') && (
         <div role="alert" className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-warning">
           <span className="flex-1">{t('terminal.cleanup.protected')}</span>

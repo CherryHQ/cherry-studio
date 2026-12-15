@@ -937,3 +937,35 @@ it('refreshes a cached running command when its settled Bash card mounts with th
   await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
   expect(screen.getByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
 })
+
+it('shows All tools in the + menu and hides New web page when browserEnabled is false', async () => {
+  const user = userEvent.setup()
+  const onOpenAllTools = vi.fn()
+
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+      <RightPanelProvider capabilities={capabilities} scope={null} defaultPanelId="files" defaultOpen>
+        <TerminalResourcesProvider sessionId="resource-tabs-workbench-test" active>
+          <AgentResourceHeaderProvider>
+            <AgentResourceTabs
+              files={[{ workspacePath: '/workspace', filePath: 'README.md' }]}
+              selectedFile={null}
+              dirty={false}
+              activateFile={vi.fn()}
+              closeFile={vi.fn(() => true)}
+              workspacePath="/workspace"
+              browserEnabled={false}
+              onOpenAllTools={onOpenAllTools}
+            />
+          </AgentResourceHeaderProvider>
+        </TerminalResourcesProvider>
+      </RightPanelProvider>
+    </SWRConfig>
+  )
+
+  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
+  expect(screen.queryByText(t('agent.resources.new_web_page'))).not.toBeInTheDocument()
+  const allToolsItem = screen.getByTestId('agent-resources-all-tools')
+  await user.click(allToolsItem)
+  expect(onOpenAllTools).toHaveBeenCalledTimes(1)
+})

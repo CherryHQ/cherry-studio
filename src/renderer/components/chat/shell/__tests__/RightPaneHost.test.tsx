@@ -13,17 +13,21 @@ import {
 import { PersistentRightPaneHost } from '../RightPaneHost'
 
 const persistCacheMock = vi.hoisted(() => {
-  const state = { width: 280, byKey: {} as Record<string, number>, windowByKey: {} as Record<string, number> }
+  const state = {
+    width: 280,
+    byKey: {} as Record<string, unknown>,
+    windowByKey: {} as Record<string, unknown>
+  }
 
   return {
     state,
     setWidth: vi.fn((width: number) => {
       state.width = width
     }),
-    setByKey: vi.fn((key: string, width: number) => {
+    setByKey: vi.fn((key: string, width: unknown) => {
       state.byKey[key] = width
     }),
-    setWindowByKey: vi.fn((key: string, width: number) => {
+    setWindowByKey: vi.fn((key: string, width: unknown) => {
       state.windowByKey[key] = width
     })
   }
@@ -845,6 +849,42 @@ describe('RightPaneHost', () => {
       expect(consoleError).not.toHaveBeenCalled()
 
       consoleError.mockRestore()
+    })
+
+    it('resets only custom right width on double-click without clearing saved bottom height', () => {
+      persistCacheMock.state.byKey['ui.chat.artifact_pane.width'] = 520
+      persistCacheMock.state.byKey['ui.agent.workbench.right_width_custom'] = true
+      persistCacheMock.state.byKey['ui.agent.workbench.bottom_height'] = 250
+
+      const { container } = render(
+        <PersistentRightPaneHost open resizable useWorkbenchSizing>
+          <div>workbench</div>
+        </PersistentRightPaneHost>
+      )
+
+      const rightHandle = container.querySelector<HTMLElement>('[data-right-pane-resize-handle]')
+      expect(rightHandle).not.toBeNull()
+      expect(rightHandle).toHaveAttribute('role', 'separator')
+      expect(rightHandle).toHaveAttribute('aria-orientation', 'vertical')
+
+      fireEvent.doubleClick(rightHandle!)
+      expect(persistCacheMock.state.byKey['ui.agent.workbench.right_width_custom']).toBe(false)
+      expect(persistCacheMock.state.byKey['ui.agent.workbench.bottom_height']).toBe(250)
+    })
+
+    it('honors a pre-existing saved custom right width on workbench open without overwriting it', () => {
+      persistCacheMock.state.byKey['ui.chat.artifact_pane.width'] = 540
+      persistCacheMock.state.byKey['ui.agent.workbench.right_width_custom'] = false
+
+      const { container } = render(
+        <PersistentRightPaneHost open resizable useWorkbenchSizing>
+          <div>workbench</div>
+        </PersistentRightPaneHost>
+      )
+
+      const pane = container.querySelector('[data-right-pane]')
+      expect(pane).toHaveAttribute('data-right-pane-mode', 'docked')
+      expect(persistCacheMock.state.byKey['ui.chat.artifact_pane.width']).toBe(540)
     })
   })
 })

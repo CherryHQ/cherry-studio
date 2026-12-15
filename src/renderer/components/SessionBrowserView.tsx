@@ -23,6 +23,7 @@ import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 export interface SessionBrowserViewProps {
   runtime?: AgentBrowserRuntimeService
   sessionId: string
+  pageId?: string
   initialUrl?: string
   securityProfile: WebviewSecurityProfile
   target: WebviewAnnotationTarget
@@ -42,14 +43,15 @@ export function SessionBrowserView({
   const { t } = useTranslation()
   const { sessionId, initialUrl, securityProfile, toolbarActions, onEmpty } = props
   const pages = useSyncExternalStore(browserRuntime.subscribe, () => browserRuntime.getPages(sessionId))
-  const active = useSyncExternalStore(browserRuntime.subscribe, () => browserRuntime.get(sessionId))
+  const runtimeActive = useSyncExternalStore(browserRuntime.subscribe, () => browserRuntime.get(sessionId))
+  const active = props.pageId ? pages.find((page) => page.pageId === props.pageId) : runtimeActive
   const tabPrefix = useId()
   useEffect(() => {
-    if (browserRuntime.hasSession(sessionId)) return
+    if (props.pageId || browserRuntime.hasSession(sessionId)) return
     if (initialUrl === undefined && securityProfile === WebviewSecurityProfile.AgentBrowser)
       browserRuntime.openStartPage(sessionId)
     else browserRuntime.ensure(sessionId, initialUrl, securityProfile)
-  }, [browserRuntime, sessionId, initialUrl, securityProfile])
+  }, [browserRuntime, sessionId, initialUrl, securityProfile, props.pageId])
   const title = (page: (typeof pages)[number]) =>
     page.title || (page.url === 'about:blank' ? t('webview.tabs.new') : page.url)
   const add = () => browserRuntime.openStartPage(sessionId)
@@ -204,8 +206,13 @@ function ActiveSessionBrowserView({
   )
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
-    browserRuntime.update(sessionId, { anchor: isHostActive ? anchor : null }, pageId)
-    return () => browserRuntime.update(sessionId, { anchor: null }, pageId)
+    const targetAnchor = isHostActive ? anchor : null
+    browserRuntime.update(sessionId, { anchor: targetAnchor }, pageId)
+    return () => {
+      if (browserRuntime.get(sessionId, pageId)?.anchor === targetAnchor) {
+        browserRuntime.update(sessionId, { anchor: null }, pageId)
+      }
+    }
   }, [browserRuntime, sessionId, pageId, anchor, isHostActive])
   const webviewRef = useRef<WebviewTag | null>(null)
   const [webviewRevision, setWebviewRevision] = useState(0)

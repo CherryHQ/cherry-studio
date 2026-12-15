@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-15-agent-workbench.md
+2026-12-15-agent-workbench.md: 56ea49ec3efd11c2ed13b9c68edd9e03d259b037
+2026-12-15-agent-workbench.zh.md: 41f27710769bbaff3b164005817e9be5ab5b0d7c

@@ -74,7 +74,11 @@ import {
   WORKSPACE_ROOT_ID
 } from './artifactPanePath'
 import { ArtifactPaneRefreshButton } from './ArtifactPaneRefreshButton'
-import { ArtifactPaneSettingsMenu, useFilePaneSettings } from './ArtifactPaneSettingsMenu'
+import {
+  ArtifactPaneSettingsMenu,
+  ArtifactPaneSettingsMenuItems,
+  useFilePaneSettings
+} from './ArtifactPaneSettingsMenu'
 import {
   type ArtifactFileTreeErrorKind,
   type ArtifactFileTreeModel,
@@ -169,6 +173,7 @@ interface ArtifactPaneViewProps {
   paneTitle: ReactNode
   paneActions: ReactNode
   renderHeader?: (controls: ReactNode) => ReactNode
+  renderHeaderMenu?: (items: ReactNode) => ReactNode
   workspacePath?: string
   previewFileSelection?: ArtifactPaneFileSelection | null
   onPreviewClose: () => void
@@ -705,10 +710,14 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   const treeToggleOnRight = isWide && paneSettings.treePosition === 'right'
   const paneHeader = props.renderHeader ? (
     props.renderHeader(
-      <>
-        {treeToggle}
-        <ArtifactPaneSettingsMenu buttonClassName={TOOLBAR_BUTTON_CLASS} wordWrapUnavailable={wordWrapUnavailable} />
-      </>
+      props.renderHeaderMenu ? (
+        treeToggle
+      ) : (
+        <>
+          {treeToggle}
+          <ArtifactPaneSettingsMenu buttonClassName={TOOLBAR_BUTTON_CLASS} wordWrapUnavailable={wordWrapUnavailable} />
+        </>
+      )
     )
   ) : (
     <div
@@ -1087,6 +1096,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   return (
     <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
       {paneHeader}
+      {props.renderHeaderMenu?.(<ArtifactPaneSettingsMenuItems wordWrapUnavailable={wordWrapUnavailable} />)}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {isSplit ? (
           // Swapping panel order inside a live group loops the layout, so a position change remounts it.

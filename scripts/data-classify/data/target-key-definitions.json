@@ -1661,6 +1661,31 @@
       "description": "Ordered session details sections and their visibility"
     },
     {
+      "targetKey": "agent.workbench.config",
+      "type": "PreferenceTypes.AgentWorkbenchConfig",
+      "defaultValue": {
+        "order": ["files", "browser", "terminal", "trace"],
+        "pinnedIds": [],
+        "hiddenIds": [],
+        "dockPosition": "right"
+      },
+      "status": "classified",
+      "description": "Agent workbench tool order, pinned toolbar shortcuts, hidden tools, and dock placement"
+    },
+    {
+      "targetKey": "agent.workbench.hints",
+      "type": "PreferenceTypes.AgentWorkbenchHintsConfig",
+      "defaultValue": {
+        "launcherHintDismissed": false,
+        "terminalDockHintDismissed": false,
+        "hasMovedDock": false,
+        "tipsDisabled": false,
+        "seenToolIds": null
+      },
+      "status": "classified",
+      "description": "Per-user progressive discovery hint state and seen tool inventory for Agent workbench"
+    },
+    {
       "targetKey": "chat.topics.sort",
       "type": "PreferenceTypes.ConversationListSort",
       "defaultValue": {
