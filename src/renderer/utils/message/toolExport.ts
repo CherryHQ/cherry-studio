@@ -1,10 +1,12 @@
 import { getToolName, isToolUIPart } from 'ai'
-import type { UIMessagePart, UIDataTypes, UITools } from 'ai'
+import type { DynamicToolUIPart, ToolUIPart, UIMessagePart, UIDataTypes, UITools } from 'ai'
 
 import { extractOutputMetadata } from '@renderer/utils/message/toolOutput'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
+
+type ToolResponsePart = ToolUIPart<UITools> | DynamicToolUIPart
 
 const TOOL_TEXT_BUDGET = 50_000
 
@@ -131,7 +133,7 @@ function describeToolPart(
   }
   let wireName = ''
   try {
-    wireName = getToolName(part as UIMessagePart<UIDataTypes, UITools>)?.trim() ?? ''
+    wireName = getToolName(part as unknown as ToolResponsePart)?.trim() ?? ''
   } catch {
     wireName = ''
   }
