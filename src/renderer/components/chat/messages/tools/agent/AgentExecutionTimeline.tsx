@@ -4,7 +4,7 @@ import { isPlainRecord } from '@shared/utils/type'
 
 import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
 import { parsePartialToolInput } from '../model/textBudget'
-import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
+import { getToolCallErrorText, getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { NavigateToolInline } from '../NavigateTool'
 import { isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
 import { StreamingContext, toolPhaseToStatus } from '../shared/GenericTools'
@@ -97,6 +97,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
         isStreaming={isLoading}
         status={effectiveStatus}
         hasError={hasError}
+        errorText={getToolCallErrorText(view)}
         isCherrySessionTool={isCherrySessionToolResponse(view)}
         openFlowOnClick={isSubagentTool}
         showInlineDetails={!isSubagentTool}

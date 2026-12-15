@@ -76,6 +76,7 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
+import { letters, StreamStyleContext } from '@renderer/components/StreamText'
 import {
   TerminalResourcesProvider,
   useOptionalTerminalResources
@@ -1489,7 +1490,9 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
     <ProjectionReaderProvider reader={partReader}>
       <MessageListProvider value={flowProviderValue} taskRows={partsByMessageId} taskTarget={target}>
         <div className="h-full min-h-0 [&_.MessageFooter]:hidden [&_.group-menu-bar]:hidden [&_.message-avatar]:hidden [&_.message-header-info-wrap]:hidden [&_.message-user_.message-content-container]:rounded-lg [&_.message-user_.message-content-container]:bg-background-subtle [&_.message-user_.message-content-container]:text-muted-foreground [&_.message-user>div>div]:max-w-full [&_.narrow-mode]:px-4!">
-          <MessageList scrollPositionKey={`${topic.id}:flow:${toolCallId}`} />
+          <StreamStyleContext value={letters}>
+            <MessageList scrollPositionKey={`${topic.id}:flow:${toolCallId}`} />
+          </StreamStyleContext>
         </div>
       </MessageListProvider>
     </ProjectionReaderProvider>
