@@ -31,12 +31,12 @@ const FUTURE_TIME = Date.now() + 3_600_000
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
 const clients: Client[] = []
 
-async function createTools(agentId = AGENT_ID, channelIds: string[] = []) {
+async function createTools(agentId = AGENT_ID, channelIds: string[] = [], sessionId = 'cron-session') {
   const client = await connectMcpTestClient(() => {
     const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
     registerAutonomyTools(server, {
       agentId,
-      sessionId: 'cron-session',
+      sessionId,
       workspaceSource: { type: 'system' },
       workspacePath: '/tmp/cherry-cron-test',
       trustedNotifyChannels: channelIds.map((id) => ({ id, type: 'telegram' })),
@@ -212,6 +212,28 @@ describe('cron tool persisted task contract', () => {
     expect(agentTaskService.listTasks(AGENT_ID).tasks).toMatchObject([
       { name: 'reuse-option', prompt: 'Run report', reuseSession: reuseSession === true }
     ])
+  })
+
+  // #21190: a task the Agent creates from a conversation reports back to that conversation.
+  it('binds the calling conversation on add, unless another task already uses it', async () => {
+    const add = async (sessionId: string, name: string) => {
+      const result = await (
+        await createTools(AGENT_ID, [], sessionId)
+      ).call('cron', { action: 'add', name, message: 'Run report', every: '1h', reuse_session: true })
+      expect(result.isError, resultText(result)).not.toBe(true)
+      return agentTaskService.listTasks(AGENT_ID).tasks.find((task) => task.name === name)!
+    }
+    const conversation = agentSessionService.create({
+      agentId: AGENT_ID,
+      name: 'Planning',
+      workspace: { type: 'system' }
+    })
+
+    expect(await add(conversation.id, 'first')).toMatchObject({ reuseSession: true, reuseSessionId: conversation.id })
+    expect(await add(conversation.id, 'second')).toMatchObject({ reuseSession: true, reuseSessionId: null })
+    expect(agentTaskService.listTasks(AGENT_ID).tasks.find((task) => task.name === 'first')?.reuseSessionId).toBe(
+      conversation.id
+    )
   })
 
   it('can toggle reuse without replacing the task or changing its prompt', async () => {

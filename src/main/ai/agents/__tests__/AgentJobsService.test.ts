@@ -726,6 +726,67 @@ describe('AgentJobsService', () => {
       return jobScheduleService.getById(taskId)?.metadata?.reuse
     }
 
+    // #21190: the chosen conversation, not a new one, must receive the reports and lend its workspace.
+    it('binds a chosen conversation on create and takes its workspace', () => {
+      const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/chosen-conversation')
+      const chosen = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'Planning',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+
+      const task = service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: chosen.id })
+
+      expect(task).toMatchObject({ reuseSession: true, reuseSessionId: chosen.id })
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+    })
+
+    it("refuses another task's conversation, a background session or another Agent's conversation", () => {
+      const owner = service.createTask(AGENT_ID, { ...form, name: 'Inbox check', reuseSession: true })
+      const taken = bindSession(owner.id)
+      const background = agentSessionService.create(
+        { agentId: AGENT_ID, name: 'Run', workspace: { type: 'system' } },
+        'background'
+      )
+      seedAgent(OTHER_AGENT_ID)
+      const foreign = agentSessionService.create({
+        agentId: OTHER_AGENT_ID,
+        name: 'Elsewhere',
+        workspace: { type: 'system' }
+      })
+      const before = jobScheduleService.listAll().length
+
+      expect(() => service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: taken })).toThrow(
+        'already used by the scheduled task "Inbox check"'
+      )
+      for (const sessionId of [background.id, foreign.id]) {
+        expect(() => service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: sessionId })).toThrow(
+          'Conversation not found'
+        )
+      }
+      expect(jobScheduleService.listAll()).toHaveLength(before)
+      expect(agentSessionService.getByTaskScheduleId(owner.id)?.id).toBe(taken)
+    })
+
+    it('rebinds to a chosen conversation on update and drops the binding on null', () => {
+      const task = service.createTask(AGENT_ID, { ...form, reuseSession: true })
+      const previous = bindSession(task.id)
+      const chosen = agentSessionService.create({ agentId: AGENT_ID, name: 'Planning', workspace: { type: 'system' } })
+
+      const rebound = service.updateTask(AGENT_ID, task.id, { reuseSessionId: chosen.id })
+      expect(rebound?.reuseSessionId).toBe(chosen.id)
+      expect(agentSessionService.getById(previous)).toMatchObject({ id: previous })
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ reuseRevision: 1 })
+      expect(service.updateTask(AGENT_ID, task.id, { reuseSessionId: chosen.id })?.reuseSessionId).toBe(chosen.id)
+      expect(readReuse(task.id)).toMatchObject({ revision: 1 })
+
+      const cleared = service.updateTask(AGENT_ID, task.id, { reuseSessionId: null })
+      expect(cleared).toMatchObject({ reuseSession: true, reuseSessionId: null })
+      expect(readReuse(task.id)).toMatchObject({ revision: 2 })
+    })
+
     it('enables reuse without binding a session up front', () => {
       const task = service.createTask(AGENT_ID, form)
 

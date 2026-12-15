@@ -181,7 +181,7 @@ const CronInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Start each run from the context of one bound conversation instead of empty context. A run whose runtime cannot fork that conversation starts from empty context. Default is false on add; omit on update to keep the current setting.'
+      'Run each fire from the context of one bound conversation and report back to it, instead of starting from empty context and opening a new conversation per report. A run whose runtime cannot fork that conversation starts from empty context. On add, this conversation becomes the bound conversation. Default is false on add; omit on update to keep the current setting.'
     ),
   id: z.string().min(1).optional().describe('Job ID (required for update, remove and runs)'),
   status: z
@@ -945,6 +945,14 @@ function getNotifyChannelAccess(
     : 'not-granted'
 }
 
+/** The calling conversation, when a task created from it can report back to it (#21190). */
+function bindableCallerSessionId(ctx: AutonomyToolsContext): string | undefined {
+  const facts = agentSessionService.getTaskBindingFactsTx(application.get('DbService').getDb(), ctx.sessionId)
+  return facts?.type === 'conversation' && facts.agentId === ctx.agentId && facts.taskId === null
+    ? ctx.sessionId
+    : undefined
+}
+
 function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'update'): CallToolResult {
   const {
     name,
@@ -1008,6 +1016,7 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
           prompt: message!,
           trigger: trigger!,
           workspace: ctx.workspaceSource,
+          reuseSessionId: reuseSession === true ? bindableCallerSessionId(ctx) : undefined,
           channelIds: channelIds?.length ? channelIds : undefined
         })
       : service.updateTask(ctx.agentId, id!, patch)
