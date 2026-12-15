@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
-import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
+import { type ImageModelV3CallOptions, LoadAPIKeyError } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { net } from 'electron'
@@ -39,7 +39,7 @@ import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvi
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
 import { resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
-import { resolveSdkConfig } from '../sdkConfig'
+import { resolveReplayRouteId, resolveSdkConfig } from '../sdkConfig'
 
 // Key-backed builders resolve their serving API key lazily; Vertex/Bedrock read
 // provider auth config from the direct-import ProviderService singleton. Mock
@@ -116,24 +116,45 @@ async function expectFetchDelegatesToCustomFetch(fetchFn: unknown) {
   expect(net.fetch).toHaveBeenCalled()
 }
 
-describe('providerToAiSdkConfig — builder dispatch matrix', () => {
-  it('sends the selected Cysuo Messages key as Bearer, without x-api-key', async () => {
-    const provider = makeProvider({
-      id: 'cysuo',
-      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
-      endpointConfigs: {
-        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
-          adapterFamily: 'anthropic',
-          baseUrl: 'https://api.cysuo.com/v1'
-        }
+describe('Cysuo Messages', () => {
+  const provider = makeProvider({
+    id: 'cysuo',
+    defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        adapterFamily: 'anthropic',
+        baseUrl: 'https://api.cysuo.com/v1'
       }
-    })
-    const model = makeModel({
-      id: 'cysuo::claude-test',
-      providerId: 'cysuo',
-      apiModelId: 'claude-test',
-      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
-    })
+    }
+  })
+  const model = makeModel({
+    id: 'cysuo::claude-test',
+    providerId: 'cysuo',
+    apiModelId: 'claude-test',
+    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+  })
+
+  beforeEach(() => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-anthropic-env')
+    return () => {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each(['', '   '])('rejects an unusable key (%j) before the SDK can use Anthropic credentials', async (value) => {
+    resolveApiKeyMock.mockReturnValueOnce({ value, apiKeySelection: { attribution: 'unknown' } })
+
+    await expect(providerToAiSdkConfig(provider, model)).rejects.toBeInstanceOf(LoadAPIKeyError)
+    expect(net.fetch).not.toHaveBeenCalled()
+  })
+
+  it('resolves the replay route without selecting a key', async () => {
+    const endpoint = resolveEffectiveEndpoint(provider, model)
+    await expect(resolveReplayRouteId(provider, model, endpoint)).resolves.toEqual(expect.any(String))
+    expect(resolveApiKeyMock).not.toHaveBeenCalled()
+  })
+
+  it('sends only the selected Cysuo key as Bearer even with an Anthropic environment key', async () => {
     const config = await providerToAiSdkConfig(provider, model, { apiKeyOverride: 'sk-cysuo-selected' })
     const settings = config.providerSettings as Parameters<typeof createAnthropic>[0]
     expect(config.providerId).toBe('anthropic')
@@ -165,7 +186,11 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
     expect(requestHeaders?.get('authorization')).toBe('Bearer sk-cysuo-selected')
     expect(requestHeaders?.has('x-api-key')).toBe(false)
+  })
+})
 
+describe('providerToAiSdkConfig — builder dispatch matrix', () => {
+  it('keeps Cysuo Chat Completions on API key auth', async () => {
     const chatProvider = makeProvider({
       id: 'cysuo',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
