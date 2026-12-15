@@ -1,6 +1,7 @@
 import { asSchema } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { toModelMessages } from '@main/ai/messages/messageRules'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -118,6 +119,131 @@ describe('GeminiMessageConverter.toUIMessages', () => {
       state: 'output-available',
       output: JSON.stringify({ content: 'A' })
     })
+  })
+
+  const readCall = (path: string, id?: string) => ({ functionCall: { name: 'read_file', args: { path }, id } })
+  const readResult = (content: string, id?: string) => ({
+    functionResponse: { name: 'read_file', response: { content }, id }
+  })
+  const stray = readResult('STRAY', 'foreign')
+
+  async function expectToolPairs(
+    history: ReturnType<typeof converter.toUIMessages>,
+    expected: { path: string; content: string }[]
+  ) {
+    const tools = history.flatMap((message) => message.parts).filter((part) => part.type === 'dynamic-tool')
+    expect(tools).toMatchObject(
+      expected.map(({ path, content }) => ({
+        input: { path },
+        state: 'output-available',
+        output: JSON.stringify({ content })
+      }))
+    )
+
+    const messages = await toModelMessages(history)
+    const calls = messages.flatMap((message) =>
+      message.role === 'assistant' && Array.isArray(message.content)
+        ? message.content.filter((part) => part.type === 'tool-call')
+        : []
+    )
+    const results = messages.flatMap((message) =>
+      message.role === 'tool' ? message.content.filter((part) => part.type === 'tool-result') : []
+    )
+    expect(calls).toMatchObject(expected.map(({ path }) => ({ input: { path } })))
+    expect(results).toHaveLength(expected.length)
+    expect(JSON.stringify(messages)).not.toContain('STRAY')
+    for (const [index, call] of calls.entries()) {
+      expect(results.filter((result) => result.toolCallId === call.toolCallId)).toMatchObject([
+        { output: { type: 'text', value: JSON.stringify({ content: expected[index].content }) } }
+      ])
+    }
+  }
+
+  it('ignores an orphan response before the first id-less call', async () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'user', parts: [stray] },
+          { role: 'model', parts: [readCall('a')] },
+          { role: 'user', parts: [readResult('A', 'client-a')] }
+        ]
+      })
+    )
+    await expectToolPairs(history, [{ path: 'a', content: 'A' }])
+  })
+
+  it('keeps an earlier exact pair and ignores an orphan before a new tool call', async () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [{ functionCall: { name: 'stat', id: 'prev', args: { path: 'p' } } }] },
+          { role: 'user', parts: [{ functionResponse: { name: 'stat', id: 'prev', response: { content: 'P' } } }] },
+          { role: 'user', parts: [stray] },
+          { role: 'model', parts: [readCall('b')] },
+          { role: 'user', parts: [readResult('B')] }
+        ]
+      })
+    )
+    await expectToolPairs(history, [
+      { path: 'p', content: 'P' },
+      { path: 'b', content: 'B' }
+    ])
+  })
+
+  it('ignores a surplus response after a completed same-name round', () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('a')] },
+          { role: 'user', parts: [readResult('A'), stray] },
+          { role: 'model', parts: [readCall('b')] },
+          { role: 'user', parts: [readResult('B')] }
+        ]
+      })
+    )
+    expect(history.flatMap((message) => message.parts)).toMatchObject([
+      { input: { path: 'a' }, output: JSON.stringify({ content: 'A' }) },
+      { input: { path: 'b' }, output: JSON.stringify({ content: 'B' }) }
+    ])
+  })
+
+  it('leaves a later call pending and preserves earlier orphan media', () => {
+    const media = { inlineData: { mimeType: 'image/png', data: 'AAAA' } }
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'user', parts: [{ functionResponse: { ...stray.functionResponse, parts: [media] } }] },
+          { role: 'model', parts: [readCall('a')] }
+        ]
+      })
+    )
+    expect(history[0]).toMatchObject({
+      role: 'user',
+      parts: [
+        { type: 'text', text: expect.stringContaining('call_id="foreign" media=1') },
+        { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' }
+      ]
+    })
+    expect(history[1].parts[0]).toMatchObject({ type: 'dynamic-tool', state: 'input-available', input: { path: 'a' } })
+    expect(history[1].parts[0]).not.toHaveProperty('output')
+  })
+
+  it('keeps exact-id responses independent of same-name FIFO capacity', () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('x', 'x')] },
+          { role: 'user', parts: [stray] },
+          { role: 'model', parts: [readCall('a'), readCall('b')] },
+          { role: 'user', parts: [readResult('A'), readResult('X', 'x'), readResult('B')] }
+        ]
+      })
+    )
+    expect(history.flatMap((message) => message.parts)).toMatchObject([
+      { toolCallId: 'x', input: { path: 'x' }, output: JSON.stringify({ content: 'X' }) },
+      { input: { path: 'a' }, output: JSON.stringify({ content: 'A' }) },
+      { input: { path: 'b' }, output: JSON.stringify({ content: 'B' }) }
+    ])
   })
 
   it('relocates multimodal functionResponse parts into user file parts and keeps placeholders in the output', () => {
