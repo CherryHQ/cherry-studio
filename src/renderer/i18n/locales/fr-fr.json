@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "L’archive doit contenir un répertoire SKILL.md",
   "extensions.install.skill.dropzone_label": "Déposez ou choisissez une archive .zip de compétence",
   "extensions.install.skill.local_folder_placeholder": "Sélectionnez ou saisissez un dossier de compétence local",
+  "extensions.install.skill.no_skills": "Cette source ne contient aucune compétence (SKILL.md) et ne peut pas être installée depuis « Compétences ».",
+  "extensions.install.skill.no_skills_mcp_only": "Cette source ne contient aucune compétence (SKILL.md). Elle définit uniquement des serveurs MCP. Installez-la depuis « Plugins ».",
   "extensions.install.skill.review_description": "Vérifiez cette compétence avant de l’installer.",
   "extensions.install.skill.review_title": "Vérifier la compétence",
   "extensions.install.skill.title": "Installer une compétence",

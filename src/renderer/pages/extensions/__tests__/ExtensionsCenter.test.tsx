@@ -440,6 +440,90 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  const previewServer = {
+    key: 'docs',
+    name: 'docs',
+    type: 'streamableHttp',
+    url: 'https://example.org/mcp',
+    sourceFile: 'mcp.json'
+  }
+  const previewSkill = { id: 'lint', name: 'Lint', relativeDir: 'skills/lint' }
+
+  it.each([
+    { action: 'Install', exit: 'Back', mcpOnly: true },
+    { action: 'Update', exit: 'Cancel', mcpOnly: true },
+    { action: 'Install', exit: 'Cancel', mcpOnly: false }
+  ])(
+    'blocks $action from Skills without skills (MCP only: $mcpOnly) and cancels on $exit',
+    async ({ action, exit, mcpOnly }) => {
+      const user = userEvent.setup()
+      render(
+        <ExtensionsProvider>
+          <ExtensionsAddMenu context="skills" />
+        </ExtensionsProvider>
+      )
+      await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+      await user.click(screen.getByTestId('extensions-add-package'))
+      await user.click(await screen.findByRole('tab', { name: 'Local Folder' }))
+      mocks.ipcRequest.mockResolvedValueOnce('/tmp/tools').mockResolvedValueOnce({
+        ...mocks.pluginsCatalog[0],
+        previewId: 'no-skills',
+        isUpgrade: action === 'Update',
+        mcpServers: mcpOnly ? [previewServer] : []
+      })
+      await user.click(screen.getByRole('button', { name: 'Browse' }))
+      await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview', {
+        kind: 'local_dir',
+        target: '/tmp/tools'
+      })
+      const confirm = await screen.findByRole('button', { name: action })
+      expect(confirm).toBeDisabled()
+      expect(screen.getByText(/does not contain any skills.*SKILL.md/i)).toBeVisible()
+      if (mcpOnly) {
+        expect(screen.getByText(/install it from Plugins/i)).toBeVisible()
+        expect(screen.getByText('MCP Servers (1)')).toBeVisible()
+      }
+      await user.click(confirm)
+      expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+      await user.click(screen.getByRole('button', { name: exit }))
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'no-skills' })
+    }
+  )
+
+  it.each([
+    { scope: 'skill', skills: [previewSkill], mcpServers: [] },
+    { scope: 'skill', skills: [previewSkill], mcpServers: [previewServer] },
+    { scope: 'all', skills: [], mcpServers: [previewServer] }
+  ] as const)('allows $scope installation of $skills and $mcpServers', async ({ scope, skills, mcpServers }) => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const item = { ...mocks.pluginsCatalog[0], skills, mcpServers }
+    mocks.ipcRequest.mockResolvedValueOnce({ ...item, previewId: 'tools' }).mockResolvedValueOnce(item)
+    render(
+      <InstallExtensionDialog
+        open
+        scope={scope}
+        initialTab="local_dir"
+        initialTarget="/tmp/tools"
+        onOpenChange={onOpenChange}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const confirm = await screen.findByRole('button', { name: 'Install' })
+    expect(screen.queryByText(/does not contain any skills/i)).not.toBeInTheDocument()
+    if (skills.length) expect(screen.getByText('Lint')).toBeVisible()
+    if (mcpServers.length) expect(screen.getByText('MCP Servers (1)')).toBeVisible()
+    await user.click(confirm)
+    expect(mocks.ipcRequest).toHaveBeenCalledWith(
+      'plugin.install.confirm',
+      scope === 'skill' ? { previewId: 'tools', requireSkills: true } : { previewId: 'tools' }
+    )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   it('hands off valid mcp.json files dropped in InstallExtensionDialog to AddCustomMcpDialog', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()

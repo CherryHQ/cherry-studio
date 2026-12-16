@@ -2025,6 +2025,8 @@
   "extensions.install.skill.dropzone_hint": "Archiwum powinno zawierać katalog SKILL.md",
   "extensions.install.skill.dropzone_label": "Upuść lub wybierz archiwum .zip umiejętności",
   "extensions.install.skill.local_folder_placeholder": "Wybierz lub wpisz lokalny katalog umiejętności",
+  "extensions.install.skill.no_skills": "To źródło nie zawiera umiejętności (SKILL.md) i nie można go zainstalować w sekcji „Umiejętności”.",
+  "extensions.install.skill.no_skills_mcp_only": "To źródło nie zawiera umiejętności (SKILL.md). Definiuje tylko serwery MCP. Zainstaluj je w sekcji „Wtyczki”.",
   "extensions.install.skill.review_description": "Sprawdź tę umiejętność przed instalacją.",
   "extensions.install.skill.review_title": "Przegląd umiejętności",
   "extensions.install.skill.title": "Zainstaluj umiejętność",

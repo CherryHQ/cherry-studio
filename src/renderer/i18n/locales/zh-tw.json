@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "壓縮檔內應包含 SKILL.md 目錄",
   "extensions.install.skill.dropzone_label": "拖放或選擇 .zip 技能壓縮檔",
   "extensions.install.skill.local_folder_placeholder": "選擇或輸入本機技能目錄路徑",
+  "extensions.install.skill.no_skills": "此來源不含任何技能（SKILL.md），無法從「技能」安裝。",
+  "extensions.install.skill.no_skills_mcp_only": "此來源不含任何技能（SKILL.md），僅定義了 MCP 伺服器。請從「外掛」安裝。",
   "extensions.install.skill.review_description": "安裝前請檢查此技能的內容。",
   "extensions.install.skill.review_title": "預覽技能",
   "extensions.install.skill.title": "安裝技能",

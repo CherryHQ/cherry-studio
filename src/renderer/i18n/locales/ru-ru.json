@@ -2025,6 +2025,8 @@
   "extensions.install.skill.dropzone_hint": "Архив должен содержать каталог SKILL.md",
   "extensions.install.skill.dropzone_label": "Перетащите или выберите .zip-архив навыка",
   "extensions.install.skill.local_folder_placeholder": "Выберите или введите путь к локальной папке навыка",
+  "extensions.install.skill.no_skills": "Этот источник не содержит навыков (SKILL.md), поэтому его нельзя установить из раздела «Навыки».",
+  "extensions.install.skill.no_skills_mcp_only": "Этот источник не содержит навыков (SKILL.md). В нём определены только серверы MCP. Установите его из раздела «Плагины».",
   "extensions.install.skill.review_description": "Проверьте этот навык перед установкой.",
   "extensions.install.skill.review_title": "Обзор навыка",
   "extensions.install.skill.title": "Установить навык",
