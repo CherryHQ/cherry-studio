@@ -365,6 +365,25 @@ export class McpRuntimeService extends BaseService {
     return mcpServerService.getById(serverId)
   }
 
+  public getEffectivePackageLaunchConfig(
+    serverId: string
+  ): { command: string; args: string[]; env: Record<string, string> } | null {
+    let server: McpServer
+    try {
+      server = this.getServerById(serverId)
+    } catch {
+      return null
+    }
+    if (!server.dxtPath || mcpTransportKind(server) !== 'stdio') return null
+    const resolved = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
+    if (!resolved) return null
+    return {
+      command: resolved.command,
+      args: resolved.args,
+      env: { ...server.env, ...resolved.env }
+    }
+  }
+
   private supportsOAuth(server: McpServer): boolean {
     return supportsExternalMcpOAuth(resolveBuiltinExternalMcpServer(server))
   }

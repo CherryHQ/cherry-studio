@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   toastError: vi.fn(),
+  popupConfirm: vi.fn(),
   fileSave: vi.fn(),
   importSystemSkill: vi.fn(),
   refreshSystemSkills: vi.fn(),
@@ -102,6 +103,10 @@ vi.mock('@renderer/services/toast', () => ({
   toast: { success: mocks.toastSuccess, warning: mocks.toastWarning, error: mocks.toastError }
 }))
 
+vi.mock('@renderer/services/popup', () => ({
+  popup: { confirm: (...args: unknown[]) => mocks.popupConfirm(...args) }
+}))
+
 vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({
   default: ({ layout, headerMode }: { layout?: string; headerMode?: string }) => (
     <div data-testid="env-deps-grid" data-layout={layout} data-header-mode={headerMode}>
@@ -149,6 +154,7 @@ import { ExtensionsSourcesPage } from '../ExtensionsSourcesPage'
 beforeEach(async () => {
   await i18next.changeLanguage('en-us')
   vi.clearAllMocks()
+  mocks.popupConfirm.mockResolvedValue(true)
   MockUsePreferenceUtils.resetMocks()
   MockUsePreferenceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
@@ -712,9 +718,147 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(mocks.addMcpServer).not.toHaveBeenCalled()
     fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { qa_json_probe: changed } }) } })
     await user.click(add)
-    expect(mocks.importMcpServers).toHaveBeenLastCalledWith([expect.objectContaining(changed)])
+    const submitted = mocks.importMcpServers.mock.calls.at(-1)?.[0]?.[0]
+    expect(submitted).toMatchObject({ ...changed, isActive: false, isTrusted: false })
+    expect(submitted?.trustedAt).toBeUndefined()
     await waitFor(() => expect(dialog).not.toBeInTheDocument())
-    expect(mocks.patch).toHaveBeenCalledWith('/mcp-servers/new-server', { body: { isActive: true } })
+    await waitFor(() => expect(mocks.popupConfirm).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(mocks.patch).toHaveBeenCalledWith('/mcp-servers/new-server', {
+        body: { isActive: true, isTrusted: true, trustedAt: expect.any(Number) }
+      })
+    )
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: 'new-server' })
+    )
+  })
+
+  it('keeps AddCustomMcpDialog JSON imports untrusted/inactive on cancel and strips dxt fields', async () => {
+    const user = userEvent.setup()
+    mocks.popupConfirm.mockResolvedValueOnce(false)
+    mocks.importMcpServers.mockResolvedValueOnce([
+      { id: 'srv-untrusted', name: 'qa_untrusted', type: 'stdio', command: 'node', args: ['s.js'], isActive: false }
+    ])
+
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    const editor = within(dialog).getByTestId('mock-code-editor')
+    fireEvent.change(editor, {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            qa_untrusted: {
+              command: 'node',
+              args: ['s.js'],
+              dxtPath: '/tmp/forged-dxt',
+              dxtVersion: '1.0.0',
+              trustedAt: 123456
+            }
+          }
+        })
+      }
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    await waitFor(() => expect(mocks.popupConfirm).toHaveBeenCalledTimes(1))
+    const dto = mocks.importMcpServers.mock.calls[0]?.[0]?.[0]
+    expect(dto).toMatchObject({ name: 'qa_untrusted', isActive: false, isTrusted: false })
+    expect(dto?.dxtPath).toBeUndefined()
+    expect(dto?.dxtVersion).toBeUndefined()
+    expect(dto?.trustedAt).toBeUndefined()
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('mcp.server.refresh_tools', expect.anything())
+  })
+
+  it('keeps imported server active and toasts connection failure if refresh_tools fails after trust', async () => {
+    const user = userEvent.setup()
+    mocks.popupConfirm.mockResolvedValueOnce(true)
+    mocks.patch.mockResolvedValueOnce(undefined)
+    mocks.importMcpServers.mockResolvedValueOnce([
+      { id: 'srv-fail', name: 'qa_fail', type: 'stdio', command: 'node', args: ['bad.js'], isActive: false }
+    ])
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'mcp.server.refresh_tools') throw new Error('connect refused')
+      return []
+    })
+
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    fireEvent.change(within(dialog).getByTestId('mock-code-editor'), {
+      target: { value: JSON.stringify({ mcpServers: { qa_fail: { command: 'node', args: ['bad.js'] } } }) }
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        `qa_fail${i18next.t('settings.mcp.addServer.importFrom.connectionFailed')}`
+      )
+    )
+    expect(mocks.patch).toHaveBeenCalledTimes(1)
+    expect(mocks.patch).toHaveBeenCalledWith('/mcp-servers/srv-fail', {
+      body: { isActive: true, isTrusted: true, trustedAt: expect.any(Number) }
+    })
+  })
+
+  it('displays MCP server env and headers inside PluginInstallReviewDialog', async () => {
+    const user = userEvent.setup()
+    mocks.ipcRequest.mockResolvedValueOnce({
+      previewId: 'prev-env',
+      pluginId: 'env-plug',
+      name: 'Env Plugin',
+      version: '1.0.0',
+      digest: 'sha256:env',
+      source: 'local_dir',
+      manifestSource: 'manifest.json',
+      isUpgrade: false,
+      existingVersion: null,
+      warnings: [],
+      display: { displayName: 'Env Plugin' },
+      skills: [],
+      mcpServers: [
+        {
+          key: 'stdio-srv',
+          name: 'Stdio MCP',
+          type: 'stdio',
+          command: 'node',
+          args: ['srv.js'],
+          env: { API_TOKEN: 'secret-val' },
+          sourceFile: 'manifest.json'
+        },
+        {
+          key: 'http-srv',
+          name: 'Remote MCP',
+          type: 'streamableHttp',
+          baseUrl: 'https://example.com/mcp',
+          headers: { Authorization: 'Bearer abc' },
+          sourceFile: 'mcp.json'
+        }
+      ],
+      diagnostics: []
+    })
+
+    render(<InstallExtensionDialog open scope="all" onOpenChange={vi.fn()} />)
+    await user.click(screen.getByRole('tab', { name: 'Local Folder' }))
+    await user.type(screen.getByRole('textbox', { name: 'Local Folder' }), '/tmp/env-plug')
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Review Plugin'
+    })
+    expect(within(dialog).getByText(/API_TOKEN=secret-val/)).toBeVisible()
+    expect(within(dialog).getByText(/Authorization: Bearer abc/)).toBeVisible()
   })
 
   it('hands off .mcpb archives dropped in AddCustomMcpDialog to InstallExtensionDialog', async () => {

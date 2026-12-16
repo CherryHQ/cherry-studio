@@ -26,6 +26,7 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
 import type * as ExternalMcpConnectionModule from '../connections/ExternalMcpConnection'
 import type { McpConnectionEvents } from '../connections/McpConnection'
+import { mcpPackageService } from '../McpPackageService'
 
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
@@ -1899,5 +1900,65 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     } finally {
       nowSpy.mockRestore()
     }
+  })
+})
+
+describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
+  beforeEach(() => {
+    BaseService.resetInstances()
+    getByIdMock.mockReset()
+  })
+
+  it('resolves package preview config for stdio rows with no stored type, matching launch dispatch', async () => {
+    const { application } = await import('@application')
+    const mcpRoot = application.getPath('feature.mcp')
+    const pkgDir = path.join(mcpRoot, 'demo-pkg')
+    getByIdMock.mockReturnValue({
+      id: 'pkg-1',
+      name: 'demo-pkg',
+      command: 'node',
+      args: ['index.js'],
+      env: { USER_ONLY: '1' },
+      dxtPath: pkgDir
+    } as unknown as McpServer)
+    const resolveSpy = vi.spyOn(mcpPackageService, 'getResolvedMcpConfig').mockReturnValue({
+      command: 'bun',
+      args: [path.join(pkgDir, 'win.js')],
+      env: { PLATFORM: 'win' }
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
+        command: 'bun',
+        args: [path.join(pkgDir, 'win.js')],
+        env: { USER_ONLY: '1', PLATFORM: 'win' }
+      })
+    } finally {
+      resolveSpy.mockRestore()
+    }
+  })
+
+  it('returns null for URL rows or out-of-root dxtPath values', async () => {
+    const { application } = await import('@application')
+    const mcpRoot = application.getPath('feature.mcp')
+    const service = new McpRuntimeService()
+
+    getByIdMock.mockReturnValue({
+      id: 'url-1',
+      name: 'remote',
+      baseUrl: 'https://example.com/mcp',
+      command: 'node',
+      dxtPath: path.join(mcpRoot, 'demo-pkg')
+    } as unknown as McpServer)
+    expect(service.getEffectivePackageLaunchConfig('url-1')).toBeNull()
+
+    getByIdMock.mockReturnValue({
+      id: 'escape-1',
+      name: 'escape',
+      command: 'node',
+      dxtPath: path.resolve(mcpRoot, '..', 'outside-pkg')
+    } as unknown as McpServer)
+    expect(service.getEffectivePackageLaunchConfig('escape-1')).toBeNull()
   })
 })
