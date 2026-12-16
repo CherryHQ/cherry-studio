@@ -2294,18 +2294,15 @@ describe('deriveConnectionConfig', () => {
       id: 'mcp-1',
       name: 'server',
       type: 'stdio',
+      isActive: true,
       command: 'npx old-server'
     })
     const withMcp = await deriveSignature()
     expect(withMcp.rebuildSignature).not.toBe(base.rebuildSignature)
 
     // Same MCP id, edited definition — the definition facts must be signed, not just the id.
-    mocks.findMcpServerByIdOrName.mockReturnValue({
-      id: 'mcp-1',
-      name: 'server',
-      type: 'stdio',
-      command: 'npx new-server'
-    })
+    const editedServer = { id: 'mcp-1', name: 'server', type: 'stdio', isActive: true, command: 'npx new-server' }
+    mocks.findMcpServerByIdOrName.mockReturnValue(editedServer)
     const mcpDefinitionChanged = await deriveSignature()
     expect(mcpDefinitionChanged.rebuildSignature).not.toBe(withMcp.rebuildSignature)
     mocks.getMcpInstructions.mockReturnValueOnce({
@@ -2317,6 +2314,9 @@ describe('deriveConnectionConfig', () => {
     const instructionsArrived = await deriveSignature()
     expect(instructionsArrived.rebuildSignature).toBe(mcpDefinitionChanged.rebuildSignature)
     expect((await deriveSignature()).rebuildSignature).toBe(instructionsArrived.rebuildSignature)
+
+    mocks.findMcpServerByIdOrName.mockReturnValue({ ...editedServer, isActive: false })
+    expect((await deriveSignature()).rebuildSignature).not.toBe(instructionsArrived.rebuildSignature)
   })
 
   it('fingerprints knowledge-base bindings as a set', async () => {

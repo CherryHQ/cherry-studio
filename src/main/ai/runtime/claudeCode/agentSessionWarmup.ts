@@ -517,6 +517,7 @@ function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots
       id: server.id,
       name: server.name,
       type: server.type,
+      isActive: server.isActive,
       command: server.command ?? null,
       args: server.args ?? null,
       baseUrl: server.baseUrl ?? null,
