@@ -140,7 +140,12 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
             reasonCode: stringField(output, 'reasonCode'),
             reason: stringField(output, 'result')
           }
-        : { ...base, status: 'completed', summary: stringField(output, 'summary') }
+        : {
+            ...base,
+            status: 'completed',
+            // Output from before result schemas has no summary key; its stored reply excerpt is what users saw.
+            summary: output && !('summary' in output) ? stringField(output, 'result') : stringField(output, 'summary')
+          }
     case 'cancelled':
       // A cancelled run ends at the cancel request; recovery stamps finishedAt at sweep time.
       // Without a request the app ended it, which run notifications already report as interrupted.

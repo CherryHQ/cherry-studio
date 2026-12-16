@@ -92,7 +92,8 @@ describe('AgentTaskRunService', () => {
     ])
   })
 
-  // AC6: only a completed run with a valid result has a summary; legacy and skipped output carry none.
+  // AC6: only a completed run with a valid result has a summary; skipped output carries none, and
+  // output from before result schemas keeps the reply excerpt it showed.
   it('stores a summary only for a completed run that returned one', () => {
     const taskId = seedTask()
     const outcome = (values: Partial<typeof jobTable.$inferInsert>) =>
@@ -101,7 +102,9 @@ describe('AgentTaskRunService', () => {
     expect(outcome({ status: 'completed', output: { kind: 'executed', result: 'Hello', summary: null } }).summary).toBe(
       null
     )
-    expect(outcome({ status: 'completed', output: { kind: 'executed', result: 'legacy reply' } }).summary).toBe(null)
+    expect(outcome({ status: 'completed', output: { kind: 'executed', result: 'legacy reply' } }).summary).toBe(
+      'legacy reply'
+    )
     expect(
       outcome({ status: 'completed', output: { kind: 'skipped', result: 'Skipped', summary: 'x' } }).summary
     ).toBeNull()
