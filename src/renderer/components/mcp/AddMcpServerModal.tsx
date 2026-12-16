@@ -34,7 +34,7 @@ import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
-import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
+import { mcpImportConflictMessage, toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -290,7 +290,15 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           })
         )
 
-        const createdServers = await onSuccess(serverDtos)
+        let createdServers: McpServer[]
+        try {
+          createdServers = await onSuccess(serverDtos)
+        } catch (submitError) {
+          const conflict = mcpImportConflictMessage(submitError, t)
+          if (conflict) form.setError('serverConfig', { type: 'manual', message: conflict })
+          toast.error(conflict ?? (submitError instanceof Error ? submitError.message : String(submitError)))
+          return
+        }
         form.reset({ serverConfig: '' })
         onClose()
 

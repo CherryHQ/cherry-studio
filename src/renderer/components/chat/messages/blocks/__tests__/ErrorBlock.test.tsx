@@ -668,6 +668,38 @@ required service tier.`
     expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
   })
 
+  const incompleteMessage = 'Incomplete response returned, reason: max_output_tokens'
+
+  it.each(['saved', 'tagged'])('keeps raw Work truncation in details only (%s)', async (source) => {
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail, diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys.add('error.output_token_limit_reached')
+    const error: SerializedError = { ...unknownError, message: incompleteMessage }
+    if (source === 'tagged') error.i18nKey = 'output_token_limit_reached'
+    const { container } = render(
+      <ErrorBlock partId="part" error={error} message={{ ...message, topicId: 'agent-session:s1', status: 'error' }} />
+    )
+    expect(container).not.toHaveTextContent(incompleteMessage)
+    expect(container).not.toHaveTextContent(enUS['error.diagnosis.unknown'])
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByText(enUS['error.output_token_limit_reached']))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: incompleteMessage }) })
+    )
+  })
+
+  it.each([
+    ['topic-1', incompleteMessage, 'error.diagnosis.unknown'],
+    ['agent-session:s1', 'Invalid API key', 'error.diagnosis.auth'],
+    ['agent-session:s1', 'fetch failed', 'error.diagnosis.network']
+  ])('preserves the existing heading for %s / %s', (topicId, text, heading) => {
+    mocks.i18nKeys.add('error.output_token_limit_reached')
+    render(<ErrorBlock partId="part" error={{ ...unknownError, message: text }} message={{ ...message, topicId }} />)
+    expect(screen.getByText(heading)).toBeInTheDocument()
+  })
+
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
     const i18nKey = 'tool_call_limit_reached'
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')

@@ -548,4 +548,76 @@ describe('createGitVcsProvider', () => {
     expect(fullDiff.truncated).toBe(false)
     expect(fullDiff.patch.length).toBeGreaterThan(512 * 1024)
   })
+
+  it('resolves pushTarget and pushDefaultRemote for triangular pushRemote, pushDefault, upstream, and non-remote tracking', async () => {
+    const forkRemote = path.join(tmp, 'fork.git')
+    await mkdir(forkRemote)
+    sh(forkRemote, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'fork', forkRemote)
+
+    // 1. Default-base tracking (`origin/main` from `feat/derived`) with default `push.default=simple` -> pushTarget: null
+    sh(repo, 'checkout', '-b', 'feat/derived', 'origin/main')
+    const derivedSimple = await provider.getStatus(repo)
+    expect(derivedSimple.upstream).toBe('origin/main')
+    expect(derivedSimple.pushTarget).toBeNull()
+    expect(derivedSimple.pushDefaultRemote).toBeNull()
+
+    // With `push.default=upstream`, upstream tracking resolves to `{ remote: 'origin', branch: 'main' }`
+    sh(repo, 'config', 'push.default', 'upstream')
+    const derivedUpstream = await provider.getStatus(repo)
+    expect(derivedUpstream.pushTarget).toEqual({
+      remote: 'origin',
+      branch: 'main'
+    })
+
+    // With `push.default=current`, pushes to same-named branch `feat/derived` on `origin`
+    sh(repo, 'config', 'push.default', 'current')
+    const derivedCurrent = await provider.getStatus(repo)
+    expect(derivedCurrent.pushTarget).toEqual({
+      remote: 'origin',
+      branch: 'feat/derived'
+    })
+    sh(repo, 'config', '--unset', 'push.default')
+
+    // 2. `remote.pushDefault = fork` overrides upstream for pushTarget & exposes pushDefaultRemote
+    sh(repo, 'config', 'remote.pushDefault', 'fork')
+    const withPushDefault = await provider.getStatus(repo)
+    expect(withPushDefault.pushDefaultRemote).toBe('fork')
+    expect(withPushDefault.pushTarget).toEqual({
+      remote: 'fork',
+      branch: 'feat/derived'
+    })
+
+    // 3. `branch.<name>.pushRemote` overrides `remote.pushDefault`
+    const mirrorRemote = path.join(tmp, 'mirror.git')
+    await mkdir(mirrorRemote)
+    sh(mirrorRemote, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'mirror', mirrorRemote)
+    sh(repo, 'config', 'branch.feat/derived.pushRemote', 'mirror')
+    const withBranchPushRemote = await provider.getStatus(repo)
+    expect(withBranchPushRemote.pushTarget).toEqual({
+      remote: 'mirror',
+      branch: 'feat/derived'
+    })
+
+    // 4. Push to explicit remote + remoteBranch without `setUpstream` leaves `upstream` intact
+    await writeFile(path.join(repo, 'tri.txt'), 'triangular push\n')
+    await provider.stage(repo, ['tri.txt'])
+    await provider.commit(repo, { message: 'feat: triangular commit' })
+    await provider.push(repo, {
+      remote: 'fork',
+      branch: 'feat/derived',
+      remoteBranch: 'feat/custom-dest'
+    })
+    expect(sh(forkRemote, 'rev-parse', '--verify', 'refs/heads/feat/custom-dest')).toMatch(/^[0-9a-f]{40}$/)
+    expect((await provider.getStatus(repo)).upstream).toBe('origin/main')
+
+    // 5. Local branch tracking (`remote = .`) must not invent a `.` remote pushTarget
+    sh(repo, 'config', '--unset', 'branch.feat/derived.pushRemote')
+    sh(repo, 'config', '--unset', 'remote.pushDefault')
+    sh(repo, 'checkout', '-b', 'local-trk', '--track', 'main')
+    const localTracking = await provider.getStatus(repo)
+    expect(localTracking.upstream).toBe('main')
+    expect(localTracking.pushTarget).toBeNull()
+  })
 })

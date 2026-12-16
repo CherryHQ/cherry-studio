@@ -6,6 +6,12 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.14.1
+
+### Patch Changes
+
+- [`273d46e`](https://github.com/CherryHQ/cherry-studio/commit/273d46e3842dc9a9749c9cabb6b9373f980a0a74) Thanks [@DeJeune](https://github.com/DeJeune)! - Document that a cancelled scheduled task run's `finishedAt` timestamp records when its stop was requested, since job recovery may settle the Job only at the next launch.
+
 ## 0.14.0
 
 ### Minor Changes

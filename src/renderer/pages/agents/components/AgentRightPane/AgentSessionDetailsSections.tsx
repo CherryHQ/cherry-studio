@@ -9,6 +9,7 @@ import {
   Loader2,
   Monitor,
   Package,
+  Plug,
   Terminal,
   Workflow
 } from 'lucide-react'
@@ -39,6 +40,7 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
+import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
 const logger = loggerService.withContext('AgentSessionDetails')
 
@@ -287,12 +289,32 @@ export function AgentSessionDetailsSections({
   contextUsage,
   desktopControls = [],
   pendingDesktopControls,
-  stopDesktopControl
+  stopDesktopControl,
+  mcpConnectors,
+  mcpSummary,
+  mcpHasActiveActivity = false,
+  mcpBusyId,
+  onRespondMcpTask,
+  onCancelMcpTask,
+  onDismissMcpTask,
+  onPauseMcpWatch,
+  onResumeMcpWatch,
+  onDeleteMcpWatch
 }: {
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
   pendingDesktopControls?: ReadonlySet<string>
   stopDesktopControl?: (control: ComputerUseControl) => Promise<void>
+  mcpConnectors?: SessionMcpConnectorGroup[]
+  mcpSummary?: string
+  mcpHasActiveActivity?: boolean
+  mcpBusyId?: string | null
+  onRespondMcpTask?: (taskId: string) => void
+  onCancelMcpTask?: (taskId: string) => void
+  onDismissMcpTask?: (taskId: string) => void
+  onPauseMcpWatch?: (subscriptionId: string) => void
+  onResumeMcpWatch?: (subscriptionId: string) => void
+  onDeleteMcpWatch?: (subscriptionId: string) => void
   status: AgentRightPaneStatus
   sessionId?: string
   workspacePath?: string
@@ -314,6 +336,12 @@ export function AgentSessionDetailsSections({
   const workspaceLabel =
     workspaceType === 'system' ? t('agent.session.workspace_selector.no_project') : workspaceName || workspacePath
   const [preferences, persistSections] = usePreference('agent.details.sections')
+  const [openSections, setOpenSections] = useState<string[]>(() => (mcpHasActiveActivity ? ['mcp_servers'] : []))
+  const [autoOpenedMcp, setAutoOpenedMcp] = useState(mcpHasActiveActivity)
+  if (mcpHasActiveActivity && !autoOpenedMcp) {
+    setAutoOpenedMcp(true)
+    setOpenSections((prev) => (prev.includes('mcp_servers') ? prev : [...prev, 'mcp_servers']))
+  }
   const defaults = getDefaultValue('agent.details.sections')
   const knownIds = new Set(defaults.map(({ id }) => id))
   const seen = new Set<string>()
@@ -328,6 +356,7 @@ export function AgentSessionDetailsSections({
   const labels: Record<string, { label: string; icon: ReactNode }> = {
     workspace: { label: t('code.adv.permission_modes.workspace'), icon: <FolderOpen className="size-4" /> },
     desktop_control: { label: t('agent.right_pane.info.desktop_control.title'), icon: <Monitor className="size-4" /> },
+    mcp_servers: { label: t('agent.right_pane.info.mcp_servers'), icon: <Plug className="size-4" /> },
     plan: { label: t('agent.right_pane.info.plan'), icon: <ListChecks className="size-4" /> },
     subagents: { label: t('agent.right_pane.info.subagents'), icon: <Bot className="size-4" /> },
     workflows: { label: t('agent.right_pane.info.workflows'), icon: <Workflow className="size-4" /> },
@@ -413,6 +442,25 @@ export function AgentSessionDetailsSections({
           })}
       </DetailsSection>
     ) : null,
+    mcp_servers:
+      mcpConnectors && mcpConnectors.length > 0 ? (
+        <DetailsSection
+          id="mcp_servers"
+          title={t('agent.right_pane.info.mcp_servers')}
+          icon={<Plug className="size-4" />}
+          summary={mcpSummary ?? String(mcpConnectors.length)}>
+          <SessionMcpConnectorsList
+            connectors={mcpConnectors}
+            busyId={mcpBusyId}
+            onRespondTask={onRespondMcpTask}
+            onCancelTask={onCancelMcpTask}
+            onDismissTask={onDismissMcpTask}
+            onPauseWatch={onPauseMcpWatch}
+            onResumeWatch={onResumeMcpWatch}
+            onDeleteWatch={onDeleteMcpWatch}
+          />
+        </DetailsSection>
+      ) : null,
     plan: status.tasks.length > 0 && (
       <DetailsSection
         id="plan"
@@ -517,7 +565,7 @@ export function AgentSessionDetailsSections({
           }
         />
       </div>
-      <Accordion type="multiple">
+      <Accordion type="multiple" value={openSections} onValueChange={setOpenSections}>
         {sections
           .filter(({ visible }) => visible)
           .map(({ id }) => (

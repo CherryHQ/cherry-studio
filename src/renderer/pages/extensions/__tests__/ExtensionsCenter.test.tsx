@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
@@ -17,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   mcpServers: [] as Array<Record<string, unknown>>,
   ipcRequest: vi.fn(),
   addMcpServer: vi.fn(),
+  importMcpServers: vi.fn(),
+  patch: vi.fn(),
   installSkill: vi.fn(),
   launchSkill: vi.fn(),
   toastSuccess: vi.fn(),
@@ -58,6 +61,8 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate
 }))
 
+vi.mock('@data/DataApiService', () => ({ dataApiService: { patch: mocks.patch } }))
+
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest },
   useIpcOn: vi.fn()
@@ -67,12 +72,13 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useQuery: (path: string) =>
     path === '/skills' ? { data: mocks.skills, refetch: vi.fn() } : { data: [], refetch: vi.fn() },
   useDataChange: vi.fn(),
-  useInvalidateCache: () => vi.fn()
+  useInvalidateCache: () => vi.fn().mockResolvedValue(undefined)
 }))
 
 vi.mock('@renderer/hooks/useMcpServer', () => ({
   useMcpServers: () => ({
     mcpServers: mocks.mcpServers,
+    importMcpServers: mocks.importMcpServers,
     addMcpServer: mocks.addMcpServer
   })
 }))
@@ -114,7 +120,9 @@ vi.mock('@renderer/components/extensions/AddSubscriptionDialog', () => ({
 }))
 
 vi.mock('@renderer/components/LazyCodeEditor', () => ({
-  LazyCodeEditor: ({ value }: { value: string }) => <textarea data-testid="mock-code-editor" value={value} readOnly />
+  LazyCodeEditor: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+    <textarea data-testid="mock-code-editor" value={value} onChange={(event) => onChange(event.target.value)} />
+  )
 }))
 
 vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
@@ -671,6 +679,42 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(await screen.findByText('Unsupported file type. Choose a folder or .zip archive.')).toBeVisible()
     expect(onHandoffMcpJson).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('keeps duplicate JSON open and imports a corrected same-name configuration', async () => {
+    const user = userEvent.setup()
+    const server = { name: 'qa_json_probe', command: 'npx', args: ['-y', '@modelcontextprotocol/server-everything'] }
+    const config = JSON.stringify({ mcpServers: { qa_json_probe: { command: server.command, args: server.args } } })
+    const changed = { ...server, env: { MODE: 'other' } }
+    mocks.importMcpServers
+      .mockRejectedValueOnce(
+        DataApiErrorFactory.create(ErrorCode.CONFLICT, 'Conflict', { identifiers: [server.name] }).toJSON()
+      )
+      .mockResolvedValueOnce([{ ...changed, id: 'new-server' }])
+    mocks.patch.mockResolvedValue(undefined)
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    const editor = within(dialog).getByTestId('mock-code-editor')
+    fireEvent.change(editor, { target: { value: config } })
+    const add = within(dialog).getByRole('button', { name: 'Add' })
+    await user.click(add)
+    const message = 'MCP server already exists: qa_json_probe'
+    expect(await within(dialog).findByText(message)).toBeVisible()
+    expect(mocks.toastError).toHaveBeenCalledWith(message)
+    expect(editor).toHaveValue(config)
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.addMcpServer).not.toHaveBeenCalled()
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { qa_json_probe: changed } }) } })
+    await user.click(add)
+    expect(mocks.importMcpServers).toHaveBeenLastCalledWith([expect.objectContaining(changed)])
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(mocks.patch).toHaveBeenCalledWith('/mcp-servers/new-server', { body: { isActive: true } })
   })
 
   it('hands off .mcpb archives dropped in AddCustomMcpDialog to InstallExtensionDialog', async () => {

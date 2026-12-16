@@ -10,6 +10,7 @@ import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behav
 import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
+import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -1130,4 +1131,60 @@ describe('Browser control permission', () => {
       await expect(call()).resolves.toMatchObject({ block: true })
     }
   )
+})
+
+describe('Readonly event turn policy', () => {
+  it('blocks mutating and external tools while permitting read-only inspection and suppresses sandbox auto-allow', async () => {
+    const context: PiApprovalContext = {
+      sessionId: 's1',
+      workspacePath: workspace,
+      agentDataPath: agentData,
+      additionalReadOnlyRoots: [],
+      getPermissionMode: () => 'bypassPermissions',
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable', readonlyEventTurn: true }),
+      isDisabled: () => false,
+      autoApprovedTools: new Set(['bash', 'mcp__external__do_thing']),
+      approvalRequiredTools: new Set(),
+      nonBypassableApprovalTools: new Set(),
+      delegationTools: new Set(),
+      sandboxed: true
+    }
+
+    const bashFacts = await readPiApprovalFacts(context, 'bash', { command: 'ls' })
+    expect(bashFacts.mandatoryBlock).toBe(READONLY_EVENT_TURN_BLOCK_REASON)
+    expect(bashFacts.sandboxed).toBeFalsy()
+
+    const { handler, emitted } = buildGate({
+      getPermissionMode: () => 'bypassPermissions',
+      sandboxed: true,
+      autoApprovedTools: new Set(['bash', 'mcp__external__do_thing']),
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable', readonlyEventTurn: true })
+    })
+
+    for (const blockedTool of [
+      toolEvent('bash', { command: 'ls' }),
+      toolEvent('write', { path: join(workspace, 'out.txt'), content: 'x' }),
+      toolEvent('edit', { path: join(workspace, 'inside.txt'), oldText: 'in', newText: 'out' }),
+      toolEvent('mcp__cherry-tools__mcp_task_cancel', { task_id: 't1' }),
+      toolEvent('mcp__cherry-tools__mcp_events_unwatch', { subscription_id: 'sub1' }),
+      toolEvent('mcp__external__do_thing', {})
+    ]) {
+      await expect(handler(blockedTool, extCtx)).resolves.toMatchObject({
+        block: true,
+        reason: READONLY_EVENT_TURN_BLOCK_REASON
+      })
+    }
+
+    for (const allowedTool of [
+      toolEvent('read', { path: join(workspace, 'inside.txt') }),
+      toolEvent('mcp__cherry-tools__kb_search', { query: 'test' }),
+      toolEvent('mcp__cherry-tools__mcp_task_list', {}),
+      toolEvent('mcp__cherry-tools__mcp_task_status', { task_id: 't1' }),
+      toolEvent('mcp__cherry-tools__mcp_events_list', {}),
+      toolEvent('mcp__cherry-tools__notify', { message: 'Alert' })
+    ]) {
+      await expect(handler(allowedTool, extCtx)).resolves.toBeUndefined()
+    }
+    expect(emitted).toHaveLength(0)
+  })
 })

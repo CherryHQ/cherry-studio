@@ -65,6 +65,9 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     stats: statsFromMetadata(message.metadata),
     localTurnUsage: metadata.localTurnUsage,
     delivery: metadata.delivery,
+    ...((metadata.wakeupKind ?? metadata.delivery?.wakeupKind)
+      ? { wakeupKind: metadata.wakeupKind ?? metadata.delivery?.wakeupKind }
+      : {}),
     turnOrigin: metadata.turnOrigin
   }
 }

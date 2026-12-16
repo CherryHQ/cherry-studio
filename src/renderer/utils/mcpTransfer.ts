@@ -41,6 +41,7 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             description: server.description,
             url: server.baseUrl,
             command: server.command,
+            cwd: server.cwd,
             registryUrl: server.registryUrl,
             args: server.args,
             env: server.env,

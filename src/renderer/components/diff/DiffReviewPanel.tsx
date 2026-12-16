@@ -72,6 +72,8 @@ const SCOPE_GROUP_LABEL_KEY: Record<
   history: 'agent.diff.scope_group.history',
   external: 'agent.diff.scope_group.external'
 }
+const SCOPE_INITIAL_SETTLE_GRACE_MS = 150
+const SCOPE_SOURCE_TIMEOUT_MS = 5000
 const TURN_SCOPE_PREFIX = 'turn:'
 const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
 const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
@@ -135,7 +137,12 @@ function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string 
   return normalizedMatch ?? files[0]
 }
 
-export default function DiffReviewPanel({
+export default function DiffReviewPanel(props: DiffReviewPanelProps) {
+  const { sessionId, workspaceId, workspacePath } = props.scope
+  return <SessionDiffReviewPanel key={JSON.stringify([sessionId, workspaceId, workspacePath])} {...props} />
+}
+
+function SessionDiffReviewPanel({
   scope,
   builtInSource,
   targetRequest,
@@ -234,8 +241,7 @@ export default function DiffReviewPanel({
   const scopesSeqRef = useRef(0)
   const filesSeqRef = useRef(0)
   const diffSeqRef = useRef(0)
-  const selectedScopeRef = useRef<LoadedScopeEntry | null>(null)
-  selectedScopeRef.current = selectedScope
+  const lastScopesBySourceKeyRef = useRef(new Map<string, LoadedScopeEntry[]>())
   const selectedFilePathRef = useRef<string | null>(null)
   selectedFilePathRef.current = selectedFilePath
 
@@ -280,110 +286,121 @@ export default function DiffReviewPanel({
     const seq = ++scopesSeqRef.current
     const controller = new AbortController()
 
-    void (async () => {
-      const results = await Promise.all(
-        orderedSources.map(async (entry) => {
-          try {
-            const descriptors = await entry.contribution.listScopes(
-              createSourceContext(entry.pluginId, controller.signal)
-            )
-            return descriptors.map<LoadedScopeEntry>((descriptor) => ({
-              key: makeScopeKey(entry.contribution.id, descriptor.id),
-              pluginId: entry.pluginId,
-              source: entry.contribution,
-              descriptor
-            }))
-          } catch (error) {
-            logger.warn(`Diff source "${entry.contribution.id}" listScopes failed`, {
-              error: error instanceof Error ? error.message : String(error)
-            })
-            return []
-          }
+    setUnmatchedTargetScopeId(null)
+    const cache = lastScopesBySourceKeyRef.current
+    const sources = orderedSources.map(({ pluginId, contribution }) => ({
+      pluginId,
+      contribution,
+      key: makeScopeKey(pluginId ?? '', contribution.id)
+    }))
+    const pending = new Set(sources.map((source) => source.key))
+    let removedSource = false
+    for (const key of cache.keys()) {
+      if (!pending.has(key)) {
+        cache.delete(key)
+        removedSource = true
+      }
+    }
+
+    let graceElapsed = removedSource
+    let timedOut = false
+    const stale = () => controller.signal.aborted || seq !== scopesSeqRef.current
+
+    function publish() {
+      if (stale()) return
+      const complete = pending.size === 0
+      if (complete) {
+        clearTimeout(graceTimer)
+        clearTimeout(timeoutTimer)
+      }
+      const request = targetRequest && targetRequest.seq !== lastConsumedTargetSeqRef.current ? targetRequest : null
+      const target = request?.target
+      const flatScopes = sources.flatMap(({ key }) => cache.get(key) ?? [])
+      let matched: LoadedScopeEntry | undefined
+      if (target?.kind === 'tool-call') {
+        const id = TOOL_CALL_SCOPE_PREFIX + target.toolCallId
+        matched = {
+          key: makeScopeKey(builtInSource.id, id),
+          source: builtInSource,
+          descriptor: { id, kind: 'tool-call', group: 'session', label: toolCallScopeLabelRef.current }
+        }
+      } else if (target) {
+        // Cached scopes keep an existing selection visible, but cannot confirm a new target.
+        matched = flatScopes.find((item) => {
+          if (pending.has(makeScopeKey(item.pluginId ?? '', item.source.id))) return false
+          return target.kind === 'turn'
+            ? item.source === builtInSource && item.descriptor.id === TURN_SCOPE_PREFIX + target.turnId
+            : item.descriptor.id === target.scopeId
         })
-      )
+      }
 
-      if (controller.signal.aborted || seq !== scopesSeqRef.current) return
-
-      const flatScopes = results.flat()
+      if (!complete && !graceElapsed && !matched) return
       setLoadedScopes(flatScopes)
-      setScopesLoaded(true)
-
-      const unconsumedTarget =
-        targetRequest && targetRequest.seq !== lastConsumedTargetSeqRef.current ? targetRequest : null
-
-      if (unconsumedTarget) {
-        const target = unconsumedTarget.target
-        if (target?.kind === 'turn') {
-          const scopeId = `${TURN_SCOPE_PREFIX}${target.turnId}`
-          const matched = flatScopes.find(
-            (item) => item.source.id === builtInSource.id && item.descriptor.id === scopeId
-          )
-          if (matched) {
-            lastConsumedTargetSeqRef.current = unconsumedTarget.seq
-            pendingFilePathRef.current = target.filePath ?? null
-            setUnmatchedTargetScopeId(null)
-            setSelectedScope(matched)
-            return
-          }
-          pendingFilePathRef.current = null
-          setUnmatchedTargetScopeId(null)
-        } else if (target?.kind === 'tool-call') {
-          lastConsumedTargetSeqRef.current = unconsumedTarget.seq
-          pendingFilePathRef.current = target.filePath ?? null
-          setUnmatchedTargetScopeId(null)
-          const scopeId = `${TOOL_CALL_SCOPE_PREFIX}${target.toolCallId}`
-          setSelectedScope({
-            key: makeScopeKey(builtInSource.id, scopeId),
-            source: builtInSource,
-            descriptor: {
-              id: scopeId,
-              kind: 'tool-call',
-              group: 'session',
-              label: toolCallScopeLabelRef.current
-            }
-          })
-          return
-        } else if (target?.kind === 'scope') {
-          const matched = flatScopes.find((item) => item.descriptor.id === target.scopeId)
-          if (matched) {
-            lastConsumedTargetSeqRef.current = unconsumedTarget.seq
-            pendingFilePathRef.current = target.filePath ?? null
-            setUnmatchedTargetScopeId(null)
-            setSelectedScope(matched)
-            return
-          }
-          pendingFilePathRef.current = null
-          setUnmatchedTargetScopeId(target.scopeId)
-        } else {
-          lastConsumedTargetSeqRef.current = unconsumedTarget.seq
-          pendingFilePathRef.current = null
-          setUnmatchedTargetScopeId(null)
-        }
-      } else {
-        setUnmatchedTargetScopeId(null)
+      setScopesLoaded(complete || timedOut || flatScopes.length > 0)
+      setUnmatchedTargetScopeId(target?.kind === 'scope' && !matched && (complete || timedOut) ? target.scopeId : null)
+      if (request && matched) {
+        lastConsumedTargetSeqRef.current = request.seq
+        pendingFilePathRef.current = target?.filePath ?? null
+        setSelectedScope(matched)
+        return
+      }
+      if (request) {
+        pendingFilePathRef.current = null
+        if (!target) lastConsumedTargetSeqRef.current = request.seq
       }
 
-      const current = selectedScopeRef.current
-      if (current) {
-        const refreshed = flatScopes.find((item) => item.key === current.key)
-        if (refreshed) {
-          setSelectedScope(refreshed)
-          return
+      setSelectedScope((current) => {
+        if (current?.descriptor.kind === 'tool-call' && current.source.id === builtInSource.id) {
+          return current.source === builtInSource ? current : { ...current, source: builtInSource }
         }
-        // Keep targeted tool-call scope alive across built-in source model refreshes when files still exist.
-        if (current.descriptor.kind === 'tool-call' && current.source.id === builtInSource.id) {
-          setSelectedScope({
-            ...current,
-            source: builtInSource
-          })
-          return
-        }
-      }
+        return flatScopes.find((item) => item.key === current?.key) ?? flatScopes[0] ?? null
+      })
+    }
 
-      setSelectedScope(flatScopes[0] ?? null)
-    })()
+    // Let fast sources choose the default in registry order without loading two diffs.
+    const graceTimer = setTimeout(() => {
+      if (stale()) return
+      graceElapsed = true
+      publish()
+    }, SCOPE_INITIAL_SETTLE_GRACE_MS)
+    const timeoutTimer = setTimeout(() => {
+      if (stale()) return
+      timedOut = true
+      graceElapsed = true
+      for (const { key, contribution } of sources) {
+        if (pending.has(key)) logger.warn(`Diff source "${contribution.id}" listScopes still pending`)
+      }
+      publish()
+    }, SCOPE_SOURCE_TIMEOUT_MS)
+
+    async function loadSource({ key, pluginId, contribution }: (typeof sources)[number]) {
+      let scopes: LoadedScopeEntry[] = []
+      try {
+        const descriptors = await contribution.listScopes(createSourceContext(pluginId, controller.signal))
+        if (stale()) return
+        scopes = descriptors.map((descriptor) => ({
+          key: makeScopeKey(contribution.id, descriptor.id),
+          pluginId,
+          source: contribution,
+          descriptor
+        }))
+      } catch (error) {
+        if (stale()) return
+        logger.warn(`Diff source "${contribution.id}" listScopes failed`, {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+      cache.set(key, scopes)
+      pending.delete(key)
+      publish()
+    }
+
+    if (removedSource || targetRequest?.target?.kind === 'tool-call') publish()
+    for (const source of sources) void loadSource(source)
 
     return () => {
+      clearTimeout(graceTimer)
+      clearTimeout(timeoutTimer)
       controller.abort()
     }
   }, [active, orderedSources, createSourceContext, pluginI18nVersion, refreshSeq, targetRequest, builtInSource])
@@ -877,7 +894,7 @@ export default function DiffReviewPanel({
         </div>
       ) : null}
 
-      {!scopesLoaded && loadedScopes.length === 0 ? (
+      {!scopesLoaded && !selectedScope ? (
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <LoadingState label={t('agent.diff.loading')} />
         </div>

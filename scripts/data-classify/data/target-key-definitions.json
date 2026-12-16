@@ -1702,6 +1702,10 @@
           "visible": true
         },
         {
+          "id": "mcp_servers",
+          "visible": true
+        },
+        {
           "id": "plan",
           "visible": true
         },
