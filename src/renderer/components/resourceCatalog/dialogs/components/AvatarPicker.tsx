@@ -418,7 +418,7 @@ export function AvatarPicker({
                 </div>
               </TabsContent>
 
-              <TabsContent value="emoji" className="m-0 w-full">
+              <TabsContent value="emoji" className="m-0 w-full min-w-0">
                 <EmojiPicker
                   onEmojiClick={(next) => {
                     onEmojiChange(next)
