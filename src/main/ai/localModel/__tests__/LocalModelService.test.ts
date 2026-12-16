@@ -13,6 +13,7 @@ import {
 } from '@shared/data/presets/localModel'
 
 import { getModelBundle } from '../catalog/catalog'
+import { localModelCloudCatalog } from '../catalog/cloudCatalog'
 import type { InstallState } from '../catalog/types'
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
@@ -22,6 +23,7 @@ const ASR = 'funasr-nano-int8'
 vi.mock('../acquisition/llamaAcceleration', () => ({
   detectLlamaAcceleration: async () => undefined,
   readLlamaGpuMemory: async () => undefined,
+  readMetalWorkingSetBytes: async () => (process.platform === 'darwin' ? 25_769_803_776 : undefined),
   readGpu: async () => ({ name: 'Test GPU', vendor: 'amd' }),
   llamaBackendState: () => ({ usable: [], fellBackToCpu: false })
 }))
@@ -204,6 +206,47 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
   expect(host.engines.filter(({ status }) => status === 'active')).toEqual([
     { backend: host.backend, status: 'active' }
   ])
+})
+
+it('prefers cached cloud recommendations with OOM safety floor, falls back locally for unrated models, and triggers 7-field refresh', async () => {
+  const cachedSpy = vi.spyOn(localModelCloudCatalog, 'getCachedOverrides').mockReturnValueOnce(
+    new Map([
+      ['qwen3.5-9b-q4_k_m', { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 }],
+      [
+        // Weight (~102 GB) exceeds host memory unless running on a 128 GB+ machine; OOM guard overrides if smaller.
+        'gpt-oss-20b-mxfp4',
+        { id: 'gpt-oss-20b-mxfp4', fit: 'recommended', priority: 2 }
+      ]
+    ])
+  )
+  const refreshSpy = vi.spyOn(localModelCloudCatalog, 'maybeRefresh').mockResolvedValueOnce(false)
+
+  const { models } = await localModelService.listModels()
+
+  expect(cachedSpy).toHaveBeenCalledOnce()
+  expect(refreshSpy).toHaveBeenCalledWith({
+    appVersion: expect.any(String),
+    platform: process.platform,
+    arch: process.arch,
+    cpu: expect.any(String),
+    gpu: 'Test GPU',
+    ramBytes: os.totalmem(),
+    vramBytes: process.platform === 'darwin' ? 25_769_803_776 : null
+  })
+
+  const cloudNineB = models.find((m) => m.id === 'qwen3.5-9b-q4_k_m')
+  expect(cloudNineB).toMatchObject({
+    priority: 1,
+    fitSource: 'cloud',
+    memory: { fit: 'recommended', contextSize: 32_768 }
+  })
+
+  const unratedFourB = models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')
+  expect(unratedFourB?.fitSource).toBe('local')
+
+  const twentyB = models.find((m) => m.id === 'gpt-oss-20b-mxfp4')
+  const expectedTwentyBFit = 12_109_566_624 >= os.totalmem() ? 'not_recommended' : 'recommended'
+  expect(twentyB?.memory?.fit).toBe(expectedTwentyBFit)
 })
 
 describe('status snapshots', () => {

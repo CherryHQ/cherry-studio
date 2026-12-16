@@ -79,6 +79,8 @@ export const localModelRequestSchemas = {
           capability: z.enum(LOCAL_MODEL_CAPABILITIES),
           weightBytes: z.number().optional(),
           tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
+          priority: z.number().optional(),
+          fitSource: z.enum(['cloud', 'local']).optional(),
           memory: z
             .object({
               bytes: z.number().optional(),

@@ -851,6 +851,9 @@ const LocalModelsSection: FC = () => {
       const aDownloaded = Number(isDownloaded(a))
       const bDownloaded = Number(isDownloaded(b))
       if (aDownloaded !== bDownloaded) return bDownloaded - aDownloaded
+      const aPriority = a.priority ?? Infinity
+      const bPriority = b.priority ?? Infinity
+      if (aPriority !== bPriority) return aPriority - bPriority
       return (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity)
     })
   // Language models come first: they are what most people open this page for.

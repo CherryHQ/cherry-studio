@@ -2,6 +2,8 @@ import { statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { app } from 'electron'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -12,17 +14,20 @@ import type {
   LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
+import type { OutputFor } from '@shared/ipc/types'
 
 import {
   detectLlamaAcceleration,
   llamaBackendState,
   readGpu,
-  readLlamaGpuMemory
+  readLlamaGpuMemory,
+  readMetalWorkingSetBytes
 } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
 import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
+import { type CloudCatalogRequest, localModelCloudCatalog, resolveEffectiveChatFit } from './catalog/cloudCatalog'
 import type { ModelBundle, SharedArtifactId } from './catalog/types'
 import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
@@ -31,6 +36,14 @@ import { isLocalInferenceHardwareAccelerationSupported } from './runtime/inferen
 const logger = loggerService.withContext('LocalModelService')
 
 type ChatBackend = ChatModelHost['backend']
+
+function readAppVersion(): string {
+  try {
+    return app?.getVersion?.() || '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+}
 
 /** Every backend this platform can run chat models on, and which one is in use. */
 function chatBackends(active: ChatBackend) {
@@ -130,39 +143,82 @@ export class LocalModelService extends BaseService {
 
   async listModels() {
     const acceleration = await detectLlamaAcceleration()
+    const [gpuMemory, gpu, npu, diskFreeBytes, metalWorkingSetBytes] = await Promise.all([
+      readLlamaGpuMemory(acceleration),
+      readGpu(acceleration),
+      readNpuName(),
+      freeBytesForChatModels(),
+      process.platform === 'darwin' ? readMetalWorkingSetBytes() : Promise.resolve(undefined)
+    ])
     const host: Omit<ChatModelHost, 'engineVersion'> = {
-      gpuMemory: await readLlamaGpuMemory(acceleration),
+      gpuMemory,
       availableBytes: process.availableMemory(),
       totalBytes: os.totalmem(),
       cpu: os.cpus()[0]?.model ?? '',
       backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
     }
-    const models = ALL_MODEL_BUNDLE_IDS.map((id) => {
+    const cloudRequest: CloudCatalogRequest = {
+      appVersion: readAppVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      cpu: host.cpu,
+      gpu: gpu?.name ?? null,
+      ramBytes: host.totalBytes,
+      vramBytes:
+        process.platform === 'darwin'
+          ? (metalWorkingSetBytes ?? null)
+          : host.gpuMemory?.kind === 'dedicated'
+            ? (host.gpuMemory.totalBytes ?? null)
+            : null
+    }
+    // Always read the persisted local cloud cache synchronously and refresh in the background.
+    const cloudOverrides = localModelCloudCatalog.getCachedOverrides(cloudRequest)
+    void localModelCloudCatalog.maybeRefresh(cloudRequest)
+    const totalMemoryPoolBytes =
+      host.totalBytes + (host.gpuMemory?.kind === 'dedicated' ? (host.gpuMemory.totalBytes ?? 0) : 0)
+
+    const models: OutputFor<'local_model.list'>['models'] = ALL_MODEL_BUNDLE_IDS.map((id) => {
       const { capability, runtime, files, requires, tunedFor } = getModelBundle(id)
+      const cloudEntry = cloudOverrides.get(id)
       const weightBytes = files.every((file) => file.sizeBytes !== undefined)
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
       const chat = runtime?.chat
-      if (!chat) return { id, capability, weightBytes }
+      if (!chat) {
+        return {
+          id,
+          capability,
+          weightBytes,
+          ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority })
+        }
+      }
+      const localFit = chatModelMemoryFit(
+        chat,
+        { ...host, engineVersion: getSharedArtifact(requires[0]).version },
+        weightBytes
+      )
+      const { fit, fitSource } = resolveEffectiveChatFit({
+        cloudFit: cloudEntry?.fit,
+        localFit,
+        weightBytes,
+        totalMemoryPoolBytes
+      })
       return {
         id,
         capability,
         weightBytes,
         tunedFor,
+        ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority }),
+        fitSource,
         memory: {
           bytes: chat.memoryBytes?.maxContext,
-          contextSize: chat.maxContextSize,
-          fit: chatModelMemoryFit(chat, { ...host, engineVersion: getSharedArtifact(requires[0]).version }, weightBytes)
+          contextSize: cloudEntry?.contextSize ?? chat.maxContextSize,
+          fit
         }
       }
     })
     // The same snapshot the fit ratings were computed from, so the page can explain them.
     const { cpu, totalBytes, availableBytes, backend } = host
-    const [gpu, npu, diskFreeBytes] = await Promise.all([
-      readGpu(acceleration),
-      readNpuName(),
-      freeBytesForChatModels()
-    ])
     return {
       host: {
         cpu,

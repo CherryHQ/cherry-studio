@@ -175,6 +175,8 @@ export function buildPathRegistry() {
     // llama.cpp prebuilt binaries for node-llama-cpp, downloaded on demand.
     'feature.llama_server.binary': path.join(appUserDataToolchain, 'llama-server'),
     'feature.llama_cpp.binary': path.join(appUserDataToolchain, 'node-llama-cpp'),
+    // Local cloud catalog cache (cloud-matched model overrides & recommendation fallback)
+    'feature.local_model.cloud_catalog_file': path.join(appUserDataRuntime, 'models', 'cloud-catalog-cache.json'),
     // Local chat model weights (GGUF), downloaded on demand.
     'feature.llm.lfm2_5_1_2b': path.join(appUserDataRuntime, 'models', 'lfm2.5-1.2b-q4_k_m'),
     'feature.llm.gemma4_e4b': path.join(appUserDataRuntime, 'models', 'gemma-4-e4b-it-q4_0'),

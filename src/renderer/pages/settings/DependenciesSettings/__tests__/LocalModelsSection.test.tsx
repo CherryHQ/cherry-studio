@@ -729,6 +729,53 @@ describe('LocalModelsSection', () => {
     expect(namesAndQuants()).toEqual(['Qwen3.5 9B Q4_0', 'Qwen3.5 4B Q4_0'])
   })
 
+  it('orders non-downloaded models by cloud priority before weight while keeping downloaded models pinned at top', async () => {
+    publishLocalModelStatus('gpt-oss-20b-mxfp4', { status: 'ready', percent: 100 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'apple' },
+            models: [
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 5,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'qwen3.5-9b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 6_200_000_000,
+                priority: 1,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'lfm2.5-1.2b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 700_000_000,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'gpt-oss-20b-mxfp4',
+                capability: 'llm',
+                weightBytes: 12_000_000_000,
+                priority: 9,
+                memory: { fit: 'recommended' }
+              }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+
+    const rows = await screen.findAllByRole('listitem')
+    const orderedNames = rows.map(
+      (row) => within(row).getByText(/^(?:gpt-oss-20b|Qwen3\.5 9B|Qwen3\.5 4B|LFM2\.5-1\.2B-Instruct)$/).textContent
+    )
+    expect(orderedNames).toEqual(['gpt-oss-20b', 'Qwen3.5 9B', 'Qwen3.5 4B', 'LFM2.5-1.2B-Instruct'])
+  })
+
   it('lists a detected NPU as not enabled and leaves the row out when none was found', async () => {
     const user = userEvent.setup()
     const listWith = (host: typeof HOST & { npu?: string }) =>

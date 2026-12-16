@@ -4,18 +4,22 @@ import path from 'node:path'
 
 import { beforeEach, expect, it, vi } from 'vitest'
 
-const { graphics } = vi.hoisted(() => ({ graphics: vi.fn() }))
+const { graphics, execFile } = vi.hoisted(() => ({ graphics: vi.fn(), execFile: vi.fn() }))
 vi.mock('systeminformation', () => ({ graphics }))
+vi.mock('node:child_process', () => ({ execFile }))
 
 const { hasWindowsCudaLibraries, readLlamaGpuMemory } = await import('../llamaAcceleration')
 
-/** `readGpu` reads the adapters once per run, so each case needs its own module instance. */
-async function freshReadGpu() {
+/** `readGpu` / `readMetalWorkingSetBytes` cache per-run results, so each case needs a fresh module. */
+async function freshModule() {
   vi.resetModules()
-  return (await import('../llamaAcceleration')).readGpu
+  return await import('../llamaAcceleration')
 }
 
-beforeEach(() => graphics.mockReset())
+beforeEach(() => {
+  graphics.mockReset()
+  execFile.mockReset()
+})
 
 vi.mock('node:fs/promises', async (original) => ({
   ...(await original<typeof FsModule>()),
@@ -55,7 +59,7 @@ const ADAPTER = { bus: 'PCIe', vram: 0, vramDynamic: false }
 const INTEL_IGPU = { ...ADAPTER, vendor: 'Intel Corporation', model: 'Intel UHD Graphics' }
 
 it('names the GPU the accelerated runtime targets rather than the first display adapter', async () => {
-  const readGpu = await freshReadGpu()
+  const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({
     controllers: [INTEL_IGPU, { ...ADAPTER, vendor: 'NVIDIA', model: 'NVIDIA GeForce RTX 4070' }],
     displays: []
@@ -64,7 +68,7 @@ it('names the GPU the accelerated runtime targets rather than the first display 
 })
 
 it('does not mistake an Intel "Corporation" adapter for AMD under Vulkan', async () => {
-  const readGpu = await freshReadGpu()
+  const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({
     controllers: [INTEL_IGPU, { ...ADAPTER, vendor: 'Advanced Micro Devices, Inc.', model: 'AMD Radeon 890M' }],
     displays: []
@@ -96,7 +100,35 @@ it('checks CUDA_PATH/bin on Windows even when PATH omits the CUDA toolkit', asyn
 })
 
 it('reports the vendor of the only adapter on a CPU-only machine', async () => {
-  const readGpu = await freshReadGpu()
+  const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({ controllers: [INTEL_IGPU], displays: [] })
   expect(await readGpu(undefined)).toEqual({ name: 'Intel UHD Graphics', vendor: 'intel' })
+})
+
+it('reads macOS Metal recommendedMaxWorkingSetSize when positive and ignores invalid/non-darwin results', async () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const mod1 = await freshModule()
+    execFile.mockImplementationOnce((_cmd, _args, _opts, cb) => cb(null, '26800603136\n', ''))
+    expect(await mod1.readMetalWorkingSetBytes()).toBe(26_800_603_136)
+    // Cached promise avoids spawning osascript twice in the same session.
+    expect(await mod1.readMetalWorkingSetBytes()).toBe(26_800_603_136)
+    expect(execFile).toHaveBeenCalledTimes(1)
+
+    const mod2 = await freshModule()
+    execFile.mockImplementationOnce((_cmd, _args, _opts, cb) => cb(null, 'not-a-number', ''))
+    expect(await mod2.readMetalWorkingSetBytes()).toBeUndefined()
+
+    const mod3 = await freshModule()
+    execFile.mockImplementationOnce((_cmd, _args, _opts, cb) => cb(new Error('timeout'), '', ''))
+    expect(await mod3.readMetalWorkingSetBytes()).toBeUndefined()
+
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const mod4 = await freshModule()
+    expect(await mod4.readMetalWorkingSetBytes()).toBeUndefined()
+    expect(execFile).toHaveBeenCalledTimes(3)
+  } finally {
+    Object.defineProperty(process, 'platform', originalPlatform)
+  }
 })

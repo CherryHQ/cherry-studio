@@ -10,6 +10,7 @@ import {
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { getModelBundle } from '../../catalog/catalog'
+import { localModelCloudCatalog } from '../../catalog/cloudCatalog'
 
 const key = 'feature.local_model.chat_settings'
 
@@ -21,10 +22,13 @@ export function getLocalChatSettings(id: LocalModelBundleId) {
   const runtime = getModelBundle(id).runtime?.chat
   const model = LOCAL_LLM_MODELS.find((entry) => entry.bundleId === id)
   if (!runtime || !model) throw new Error(`${id} is not a local chat model`)
+  const cloudContext = localModelCloudCatalog.getCachedEntry(id)?.contextSize
+  const contextSize =
+    cloudContext !== undefined && cloudContext <= model.contextWindow ? cloudContext : runtime.maxContextSize
   const { temperature, topK, topP } = runtime.sampling
   const defaults = {
     idleUnloadMinutes: DEFAULT_IDLE_UNLOAD_MINUTES,
-    contextSize: runtime.maxContextSize,
+    contextSize,
     maxInputTokens: 0,
     maxOutputTokens: 0,
     temperature,
