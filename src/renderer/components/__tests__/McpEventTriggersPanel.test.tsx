@@ -46,6 +46,17 @@ describe('McpEventTriggersPanel', () => {
 
     const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
       if (route === 'mcp.events.list_subscriptions') return [makeSub()]
+      if (route === 'mcp.events.list_catalog') {
+        return [
+          {
+            serverId: 'srv-1',
+            serverName: 'GitHub MCP',
+            name: 'issue.opened',
+            supported: true,
+            preferredMode: 'push'
+          }
+        ]
+      }
       if (route === 'mcp.events.pause_subscription') return true
       if (route === 'mcp.events.resume_subscription') return true
       if (route === 'mcp.events.delete_subscription') return true
@@ -92,6 +103,10 @@ describe('McpEventTriggersPanel', () => {
     await act(async () => {
       listeners.get('mcp.events.subscription_updated')?.forEach((fn) => fn(makeSub({ status: 'completed' })))
     })
-    expect(screen.queryByTestId('mcp-event-triggers-panel')).toBeNull()
+    // Catalog remains available in collapsible discovery section.
+    expect(screen.getByTestId('mcp-event-catalog-section')).toBeInTheDocument()
+    const toggleCatalogBtn = screen.getByRole('button', { name: /Available Events|可用事件/i })
+    await user.click(toggleCatalogBtn)
+    expect(screen.getByText(/GitHub MCP · issue\.opened/)).toBeInTheDocument()
   })
 })

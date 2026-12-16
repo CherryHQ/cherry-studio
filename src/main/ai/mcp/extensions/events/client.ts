@@ -1,18 +1,23 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import {
   type Client,
   type ClientExtension,
   type ClientExtensionContext,
+  isJSONRPCRequest,
   ProtocolError,
   ProtocolErrorCode,
   type RequestOptions
 } from '@modelcontextprotocol/client'
 
+import { buildMcpParamHeadersForSchema, MCP_HEADER_MISMATCH_ERROR_CODE } from '../mcpParamHeaders'
 import {
   EVENT_ACTIVE_NOTIFICATION_METHOD,
   EVENT_ERROR_NOTIFICATION_METHOD,
   EVENT_HEARTBEAT_NOTIFICATION_METHOD,
   EVENT_OCCURRENCE_NOTIFICATION_METHOD,
   EVENT_TERMINATED_NOTIFICATION_METHOD,
+  type EventDescriptor,
   EVENTS_EXTENSION_ID,
   EVENTS_LIST_METHOD,
   EVENTS_POLL_METHOD,
@@ -39,6 +44,10 @@ import {
 
 const MAX_STREAM_REQUEST_TIMEOUT_MS = 2_147_483_647
 const DEFAULT_STREAM_OPEN_TIMEOUT_MS = 15_000
+
+interface TransportLike {
+  send: (message: unknown, options?: unknown) => Promise<void>
+}
 
 const PERMANENT_EVENT_RPC_ERROR_CODES = new Set<number>([
   ProtocolErrorCode.MethodNotFound,
@@ -78,10 +87,43 @@ interface ActiveStreamRecord {
 export class EventsClientExtension implements ClientExtension {
   public readonly id = EVENTS_EXTENSION_ID
   private client: Client | undefined
-  private readonly pendingOpeners: PendingStreamOpener[] = []
+  private readonly pendingOpeners = new Map<string, PendingStreamOpener>()
   private readonly activeStreams = new Map<string, ActiveStreamRecord>()
+  private readonly descriptorsByName = new Map<string, EventDescriptor>()
+  private readonly outboundStreamStorage = new AsyncLocalStorage<(requestId: string | number) => void>()
+  private readonly hookedTransports = new WeakSet<TransportLike>()
 
   constructor(private readonly onNotification?: (notification: McpEventStreamNotification) => void) {}
+
+  private ensureOutboundStreamHook(client: Client): void {
+    const transport = client.transport as unknown as TransportLike | undefined
+    if (!transport || this.hookedTransports.has(transport)) return
+    this.hookedTransports.add(transport)
+    const origSend = transport.send.bind(transport)
+    transport.send = async (message, sendOptions) => {
+      const registerOpener = this.outboundStreamStorage.getStore()
+      if (registerOpener && isJSONRPCRequest(message)) {
+        if (message.method === EVENTS_STREAM_METHOD) {
+          registerOpener(message.id)
+        }
+      }
+      return origSend(message, sendOptions)
+    }
+  }
+
+  private buildRequestHeaders(
+    eventName: string,
+    args: Record<string, unknown> | undefined,
+    extraHeaders?: Record<string, string>
+  ): Record<string, string> | undefined {
+    const descriptor = this.descriptorsByName.get(eventName)
+    const paramHeaders = descriptor ? buildMcpParamHeadersForSchema(descriptor.inputSchema, args) : {}
+    if (Object.keys(paramHeaders).length === 0) return extraHeaders
+    return {
+      ...paramHeaders,
+      ...extraHeaders
+    }
+  }
 
   public setup(ctx: ClientExtensionContext): void {
     this.client = ctx.client
@@ -100,10 +142,11 @@ export class EventsClientExtension implements ClientExtension {
           truncated: p.truncated,
           heartbeatMs: p.heartbeatMs
         }
-        // Mid-stream active notifications (gap recovery) keep the existing stream instead of popping a pending opener.
-        if (!this.activeStreams.has(streamId)) {
-          const opener = this.pendingOpeners.shift()
-          opener?.settle({ kind: 'active', active: activeNotif })
+        // Correlate activations strictly by their originating request ID (`subscriptionId`).
+        const opener = this.pendingOpeners.get(streamId)
+        if (opener) {
+          this.pendingOpeners.delete(streamId)
+          opener.settle({ kind: 'active', active: activeNotif })
         }
         this.onNotification?.(activeNotif)
       }
@@ -184,9 +227,10 @@ export class EventsClientExtension implements ClientExtension {
   }
 
   public closeAll(): void {
-    for (const opener of this.pendingOpeners.splice(0)) {
+    for (const opener of [...this.pendingOpeners.values()]) {
       opener.settle({ kind: 'error', error: new Error('MCP connection closed before event stream activated') })
     }
+    this.pendingOpeners.clear()
     for (const stream of [...this.activeStreams.values()]) {
       stream.close()
     }
@@ -199,7 +243,7 @@ export class EventsClientExtension implements ClientExtension {
     options?: RequestOptions
   ): Promise<ListEventsResult> {
     const client = this.requireSupportedClient()
-    return client.request(
+    const result = await client.request(
       {
         method: EVENTS_LIST_METHOD,
         params: {
@@ -210,6 +254,26 @@ export class EventsClientExtension implements ClientExtension {
       ListEventsResultSchema,
       options
     )
+    if (cursor === undefined) {
+      this.descriptorsByName.clear()
+    }
+    for (const desc of result.events) {
+      this.descriptorsByName.set(desc.name, desc)
+    }
+    return result
+  }
+
+  private async refreshAllDescriptors(paramsMeta?: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
+    let cursor: string | undefined
+    const seen = new Set<string>()
+    do {
+      const page = await this.listEvents(cursor, paramsMeta, signal ? { signal } : undefined)
+      cursor = page.nextCursor
+      if (cursor !== undefined) {
+        if (seen.has(cursor)) break
+        seen.add(cursor)
+      }
+    } while (cursor !== undefined)
   }
 
   public async pollEvents(
@@ -219,26 +283,45 @@ export class EventsClientExtension implements ClientExtension {
   ): Promise<PollEventsResult> {
     const client = this.requireSupportedClient()
     const headers = validateEventHeaders(params.headers)
-    return client.request(
-      {
-        method: EVENTS_POLL_METHOD,
-        params: {
-          ...params,
-          ...(headers ? { headers } : {}),
-          ...(paramsMeta ? { _meta: paramsMeta } : {})
-        }
-      },
-      PollEventsResultSchema,
-      options
-    )
+    const requestPayload = {
+      method: EVENTS_POLL_METHOD,
+      params: {
+        ...params,
+        ...(headers ? { headers } : {}),
+        ...(paramsMeta ? { _meta: paramsMeta } : {})
+      }
+    }
+    const buildOptions = (): RequestOptions | undefined => {
+      const mergedHeaders = this.buildRequestHeaders(params.name, params.arguments, options?.headers)
+      return mergedHeaders ? { ...options, headers: mergedHeaders } : options
+    }
+    try {
+      return await client.request(requestPayload, PollEventsResultSchema, buildOptions())
+    } catch (error) {
+      if (ProtocolError.isInstance(error) && error.code === MCP_HEADER_MISMATCH_ERROR_CODE) {
+        await this.refreshAllDescriptors(paramsMeta, options?.signal).catch(() => undefined)
+        return client.request(requestPayload, PollEventsResultSchema, buildOptions())
+      }
+      throw error
+    }
   }
 
   public openStream(
     params: StreamEventsParams,
     paramsMeta?: Record<string, unknown>,
-    options?: { signal?: AbortSignal; timeout?: number }
+    options?: { signal?: AbortSignal; timeout?: number; headers?: Record<string, string> }
+  ): Promise<OpenEventStreamHandle> {
+    return this.openStreamWithRetry(params, paramsMeta, options, false)
+  }
+
+  private openStreamWithRetry(
+    params: StreamEventsParams,
+    paramsMeta: Record<string, unknown> | undefined,
+    options: { signal?: AbortSignal; timeout?: number; headers?: Record<string, string> } | undefined,
+    retriedHeaderMismatch: boolean
   ): Promise<OpenEventStreamHandle> {
     const client = this.requireSupportedClient()
+    this.ensureOutboundStreamHook(client)
     const headers = validateEventHeaders(params.headers)
     const streamAbort = new AbortController()
 
@@ -265,67 +348,43 @@ export class EventsClientExtension implements ClientExtension {
       streamAbort.abort(new DOMException('Event stream closed', 'AbortError'))
     }
 
-    const requestPromise = client.request(
-      {
-        method: EVENTS_STREAM_METHOD,
-        params: {
-          ...params,
-          ...(headers ? { headers } : {}),
-          ...(paramsMeta ? { _meta: paramsMeta } : {})
-        }
-      },
-      StreamEventsResultSchema,
-      {
-        signal: streamAbort.signal,
-        timeout: MAX_STREAM_REQUEST_TIMEOUT_MS
+    const mergedHeaders = this.buildRequestHeaders(params.name, params.arguments, options?.headers)
+    let resolvedRequestId: string | undefined
+    const removeOpener = () => {
+      if (resolvedRequestId !== undefined) {
+        this.pendingOpeners.delete(resolvedRequestId)
       }
-    )
+    }
 
-    const done = requestPromise
-      .then(() => undefined)
-      .catch((error: unknown) => {
-        if (!closedLocally && !streamAbort.signal.aborted) {
-          throw error
-        }
+    let opener!: PendingStreamOpener
+    const startupTimeoutMs = options?.timeout ?? DEFAULT_STREAM_OPEN_TIMEOUT_MS
+    let startupTimer: ReturnType<typeof setTimeout> | undefined
+    const abortListener = () => {
+      opener.settle({
+        kind: 'error',
+        error:
+          options?.signal?.reason instanceof Error
+            ? options.signal.reason
+            : new DOMException('Event stream aborted', 'AbortError')
       })
-      .finally(() => {
-        options?.signal?.removeEventListener('abort', onCallerAbort)
-        if (resolvedStreamId) this.activeStreams.delete(resolvedStreamId)
-      })
-    // Prevent unhandled rejections if a stream closes before callers await `done`.
-    void done.catch(() => undefined)
+    }
 
-    return new Promise<OpenEventStreamHandle>((resolve, reject) => {
+    const handlePromise = new Promise<OpenEventStreamHandle>((resolve, reject) => {
       let settled = false
-      const startupTimeoutMs = options?.timeout ?? DEFAULT_STREAM_OPEN_TIMEOUT_MS
-      const removeOpener = () => {
-        const idx = this.pendingOpeners.indexOf(opener)
-        if (idx !== -1) this.pendingOpeners.splice(idx, 1)
-      }
-
-      const startupTimer = setTimeout(() => {
+      startupTimer = setTimeout(() => {
         opener.settle({
           kind: 'error',
           error: new Error(`Timed out waiting for notifications/events/active after ${startupTimeoutMs} ms`)
         })
       }, startupTimeoutMs)
 
-      const abortListener = () => {
-        opener.settle({
-          kind: 'error',
-          error:
-            options?.signal?.reason instanceof Error
-              ? options.signal.reason
-              : new DOMException('Event stream aborted', 'AbortError')
-        })
-      }
       options?.signal?.addEventListener('abort', abortListener, { once: true })
 
-      const opener: PendingStreamOpener = {
+      opener = {
         settle: (outcome) => {
           if (settled) return
           settled = true
-          clearTimeout(startupTimer)
+          if (startupTimer) clearTimeout(startupTimer)
           options?.signal?.removeEventListener('abort', abortListener)
           removeOpener()
           if (outcome.kind === 'error') {
@@ -345,27 +404,72 @@ export class EventsClientExtension implements ClientExtension {
           })
         }
       }
+    })
 
-      this.pendingOpeners.push(opener)
+    const requestPromise = this.outboundStreamStorage.run(
+      (requestId) => {
+        resolvedRequestId = String(requestId)
+        this.pendingOpeners.set(resolvedRequestId, opener)
+      },
+      () =>
+        client.request(
+          {
+            method: EVENTS_STREAM_METHOD,
+            params: {
+              ...params,
+              ...(headers ? { headers } : {}),
+              ...(paramsMeta ? { _meta: paramsMeta } : {})
+            }
+          },
+          StreamEventsResultSchema,
+          {
+            signal: streamAbort.signal,
+            timeout: MAX_STREAM_REQUEST_TIMEOUT_MS,
+            ...(mergedHeaders ? { headers: mergedHeaders } : {})
+          }
+        )
+    )
 
-      requestPromise.then(
-        () => {
-          if (!settled) {
-            opener.settle({
-              kind: 'error',
-              error: new Error('events/stream finished before notifications/events/active was received')
-            })
-          }
-        },
-        (error: unknown) => {
-          if (!settled) {
-            opener.settle({
-              kind: 'error',
-              error: error instanceof Error ? error : new Error(String(error))
-            })
-          }
+    const done = requestPromise
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        if (!closedLocally && !streamAbort.signal.aborted) {
+          throw error
         }
-      )
+      })
+      .finally(() => {
+        options?.signal?.removeEventListener('abort', onCallerAbort)
+        if (resolvedStreamId) this.activeStreams.delete(resolvedStreamId)
+      })
+    // Prevent unhandled rejections if a stream closes before callers await `done`.
+    void done.catch(() => undefined)
+
+    requestPromise.then(
+      () => {
+        opener.settle({
+          kind: 'error',
+          error: new Error('events/stream finished before notifications/events/active was received')
+        })
+      },
+      (error: unknown) => {
+        opener.settle({
+          kind: 'error',
+          error: error instanceof Error ? error : new Error(String(error))
+        })
+      }
+    )
+
+    return handlePromise.catch(async (error) => {
+      if (
+        !retriedHeaderMismatch &&
+        ProtocolError.isInstance(error) &&
+        error.code === MCP_HEADER_MISMATCH_ERROR_CODE &&
+        !options?.signal?.aborted
+      ) {
+        await this.refreshAllDescriptors(paramsMeta, options?.signal).catch(() => undefined)
+        return this.openStreamWithRetry(params, paramsMeta, options, true)
+      }
+      throw error
     })
   }
 }

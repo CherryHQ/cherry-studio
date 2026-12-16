@@ -204,6 +204,12 @@ describe('SessionMcpConnectorsSection', () => {
       taskId: 'task-1',
       decision: 'accept',
       value: { interpretation: 'programming' },
+      responses: {
+        clarification: {
+          decision: 'accept',
+          value: { interpretation: 'programming' }
+        }
+      },
       questionDigest: 'choice-digest'
     })
   })

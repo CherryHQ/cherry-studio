@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
+import { application } from '@application'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { mcpTaskTable } from '@main/data/db/schemas/mcpTask'
 
@@ -59,10 +60,26 @@ function createHarness(
     receiverSessionId: string
     content: string
     replyPolicy?: string
+    wakeupKind?: string
   }> = []
   const broadcasts: Array<{ event: string; payload: unknown }> = []
   const requestInteraction = vi.fn()
   const getTaskSpy = vi.fn((_serverId: string, taskId: string) => connection.getTask(taskId))
+  const cancelTaskSpy = vi.fn((_serverId: string, taskId: string) => connection.cancelTask(taskId))
+  const updateTaskSpy = vi.fn((_serverId: string, taskId: string, inputResponses: Record<string, unknown>) =>
+    connection.updateTask(taskId, inputResponses)
+  )
+
+  const validateAndClampTaskToolResult = vi.fn(
+    async (
+      _serverId: string,
+      toolName: string,
+      result: Parameters<ClientMcpConnection['validateToolResultOutput']>[1]
+    ) => {
+      await connection.validateToolResultOutput(toolName, result, AbortSignal.timeout(5_000))
+      return result
+    }
+  )
 
   MockApplicationUtils.setService('McpRuntimeService', {
     onTaskUpdated: taskUpdatedEmitter.event,
@@ -85,11 +102,12 @@ function createHarness(
         interactionContext
       }),
     getTask: getTaskSpy,
-    updateTask: (_serverId: string, taskId: string, inputResponses: Record<string, unknown>) =>
-      connection.updateTask(taskId, inputResponses),
-    cancelTask: (_serverId: string, taskId: string) => connection.cancelTask(taskId),
+    updateTask: updateTaskSpy,
+    cancelTask: cancelTaskSpy,
+    validateAndClampTaskToolResult,
     clampTaskToolResult: async (_serverId: string, _toolName: string, result: unknown) => result,
-    requestInteraction
+    requestInteraction,
+    resolveTaskInteractionContext: (_serverId: string, ctx: Record<string, unknown>) => ctx
   })
 
   MockApplicationUtils.setService('AgentSessionDeliveryService', {
@@ -133,6 +151,8 @@ function createHarness(
     broadcasts,
     requestInteraction,
     getTaskSpy,
+    cancelTaskSpy,
+    updateTaskSpy,
     setServerKey: (next: string) => {
       serverKey = next
     },
@@ -221,7 +241,7 @@ describe('McpTaskService', () => {
     expect(row?.lastWokeStatus).toBe('completed')
   })
 
-  it('auto-fulfills graded roots/list input_required without prompting UI', async () => {
+  it('routes task roots/list through authorized host and fails closed when unapproved', async () => {
     const h = createHarness((server, tasks) => {
       server.registerTool('roots_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
         const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
@@ -240,6 +260,7 @@ describe('McpTaskService', () => {
     })
     await h.start()
 
+    const requestRoots = vi.fn(async () => true)
     const result = await h.service.callToolWithTaskSupport({
       serverId: 'srv-1',
       name: 'roots_job',
@@ -249,15 +270,32 @@ describe('McpTaskService', () => {
         agentId: 'agent-1',
         sessionId: 'sess-1',
         topicId: 'topic-1',
-        roots: [{ uri: 'file:///tmp/project', name: 'project' }]
+        roots: [{ uri: 'file:///tmp/project', name: 'project' }],
+        requestRoots
       }
     })
 
-    expect(h.requestInteraction).not.toHaveBeenCalled()
+    expect(requestRoots).toHaveBeenCalledTimes(1)
     expect(result.isError).not.toBe(true)
     expect(JSON.parse((result.content[0] as { text: string }).text)).toEqual({
       roots: [{ uri: 'file:///tmp/project', name: 'project' }]
     })
+
+    // Without requestRoots authorization host, embedded roots/list must fail rather than bypass auth.
+    const deniedResult = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'roots_job',
+      args: {},
+      fastPathMs: 3_000,
+      interactionContext: {
+        agentId: 'agent-1',
+        sessionId: 'sess-unauth',
+        topicId: 'topic-unauth',
+        roots: [{ uri: 'file:///tmp/project', name: 'project' }]
+      }
+    })
+    expect(deniedResult.isError).toBe(true)
+    expect((deniedResult.content[0] as { text: string }).text).toMatch(/no authorization host/i)
   })
 
   it('suspends elicitation input_required with questionDigest check and resumes on valid confirm', async () => {
@@ -395,5 +433,185 @@ describe('McpTaskService', () => {
     expect(h.getTaskSpy).not.toHaveBeenCalled()
     expect(dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-mismatch')).get()?.status).toBe('failed')
     expect(dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-expired')).get()?.status).toBe('failed')
+  })
+
+  it('requires independent per-key responses for multi-elicitation prompts and enforces owner isolation', async () => {
+    const h = createHarness((server, tasks) => {
+      server.registerTool('multi_elicit', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+        void (async () => {
+          try {
+            const answers = await handle.requestInput({
+              first: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: 'First?',
+                  requestedSchema: {
+                    type: 'object',
+                    properties: { a: { type: 'string' } },
+                    required: ['a']
+                  }
+                }
+              },
+              second: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: 'Second?',
+                  requestedSchema: {
+                    type: 'object',
+                    properties: { b: { type: 'number' } },
+                    required: ['b']
+                  }
+                }
+              }
+            })
+            handle.complete({ content: [{ type: 'text', text: JSON.stringify(answers) }] })
+          } catch {
+            // Closed on teardown.
+          }
+        })()
+        return result as never
+      })
+    })
+    await h.start()
+
+    const handleResult = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'multi_elicit',
+      args: {},
+      fastPathMs: 2_000,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-multi', topicId: 'topic-multi' }
+    })
+    const { mcpTask } = JSON.parse((handleResult.content[0] as { text: string }).text) as {
+      mcpTask: { taskId: string; remoteTaskId: string; questionDigest: string }
+    }
+
+    // Single-value broadcast must be rejected when multiple interactive keys exist.
+    await expect(
+      h.service.respondToTaskInput({
+        taskId: mcpTask.taskId,
+        decision: 'accept',
+        value: { a: 'only-first' },
+        questionDigest: mcpTask.questionDigest
+      })
+    ).rejects.toThrow(/per-key/i)
+
+    await expect(
+      h.service.respondToTaskInput({
+        taskId: mcpTask.taskId,
+        decision: 'accept',
+        responses: {
+          first: { decision: 'accept', value: { a: 'alpha' } },
+          second: { decision: 'accept', value: { b: 42 } }
+        },
+        questionDigest: mcpTask.questionDigest
+      })
+    ).resolves.toBe(true)
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    expect(h.deliveries[0].wakeupKind).toBe('mcp-task')
+    expect(h.deliveries[0].content).toContain('\\"a\\":\\"alpha\\"')
+    expect(h.deliveries[0].content).toContain('\\"b\\":42')
+  })
+
+  it('fetches initial non-working seeds, propagates failed cancel, validates outputSchema, and retries failed wakeups', async () => {
+    const h = createHarness((server, tasks) => {
+      server.registerTool(
+        'seed_completed',
+        { inputSchema: z.object({}), outputSchema: z.object({ count: z.number() }) },
+        async (_args, ctx) => {
+          const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+          handle.complete({
+            content: [{ type: 'text', text: 'immediate complete' }],
+            structuredContent: { wrong: true }
+          })
+          return { ...result, status: 'completed' } as never
+        }
+      )
+      server.registerTool('cancel_fail_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+        return result as never
+      })
+    })
+    await h.start()
+
+    // Non-working seed immediately fetches DetailedTask and enforces outputSchema -> failed on mismatch.
+    const invalidOutcome = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'seed_completed',
+      args: {},
+      fastPathMs: 2_000,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-seed', topicId: 't-seed' }
+    })
+    expect(invalidOutcome.isError).toBe(true)
+    expect(h.getTaskSpy).toHaveBeenCalled()
+
+    // Failed tasks/cancel must propagate error and NOT locally mark the task cancelled.
+    const running = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'cancel_fail_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-c', topicId: 't-c' }
+    })
+    const { mcpTask } = JSON.parse((running.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+    h.cancelTaskSpy.mockRejectedValueOnce(new Error('Remote cancel RPC timed out'))
+    await expect(h.service.cancelTask(mcpTask.taskId)).rejects.toThrow(/Remote cancel RPC timed out/)
+    expect(dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, mcpTask.taskId)).get()?.status).toBe('working')
+
+    // Durable wakeup retry after transient accept() error, plus input_required recovery monitor.
+    const acceptMock = application.get('AgentSessionDeliveryService').accept as ReturnType<typeof vi.fn>
+    acceptMock.mockImplementationOnce(() => {
+      throw new Error('Write quiesced during backup')
+    })
+    const now = Date.now()
+    dbh.db
+      .insert(mcpTaskTable)
+      .values([
+        {
+          id: 'task-retry-wake',
+          serverId: 'srv-1',
+          serverName: 'Test MCP',
+          serverKey: 'key-1',
+          remoteTaskId: 'rem-wake',
+          toolName: 'slow_job',
+          agentId: 'agent-1',
+          sessionId: 'sess-wake',
+          status: 'completed',
+          detached: true,
+          pendingWakeStatus: 'completed',
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: 'task-recover-input',
+          serverId: 'srv-1',
+          serverName: 'Test MCP',
+          serverKey: 'key-1',
+          remoteTaskId: 'rem-missing',
+          toolName: 'elicit_job',
+          sessionId: 'sess-rec',
+          status: 'input_required',
+          expiresAt: now + 60_000,
+          createdAt: now,
+          updatedAt: now
+        }
+      ])
+      .run()
+
+    h.service.recoverPersistedTasks()
+    expect(
+      dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-retry-wake')).get()?.pendingWakeStatus
+    ).toBe('completed')
+
+    h.service.flushPendingWakeups()
+    const recoveredWake = dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-retry-wake')).get()
+    expect(recoveredWake?.pendingWakeStatus).toBeNull()
+    expect(recoveredWake?.lastWokeStatus).toBe('completed')
+
+    // Recovered input_required monitor resumes polling remote task state.
+    await vi.waitFor(() => expect(h.getTaskSpy).toHaveBeenCalledWith('srv-1', 'rem-missing', expect.anything()))
   })
 })

@@ -597,6 +597,8 @@ export class AgentSessionRuntimeService extends BaseService {
   public readonly onApprovalRequested: Event<ApprovalRequestedEvent> = this._onApprovalRequested.event
   private readonly _onTurnTerminal = new Emitter<AgentSessionTurnTerminalEvent>()
   readonly onTurnTerminal: Event<AgentSessionTurnTerminalEvent> = this._onTurnTerminal.event
+  private readonly _onInteractiveTurnStarted = new Emitter<{ sessionId: string }>()
+  readonly onInteractiveTurnStarted: Event<{ sessionId: string }> = this._onInteractiveTurnStarted.event
   private readonly _onRuntimeIdle = new Emitter<{ sessionId: string }>()
   readonly onRuntimeIdle: Event<{ sessionId: string }> = this._onRuntimeIdle.event
   private runtimeActivity?: Disposable
@@ -1150,6 +1152,9 @@ export class AgentSessionRuntimeService extends BaseService {
     })
     const { turnId } = turn
     agentSessionMessageService.linkReply(input.sessionId, turn.taskIds, input.assistantMessageId)
+    if (input.headless !== true) {
+      this._onInteractiveTurnStarted.fire({ sessionId: input.sessionId })
+    }
 
     // Prewarming can replace the entry while prepareBranch awaits closure, so recheck before reuse.
     if (
@@ -2625,6 +2630,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.presentedApprovals.clear()
     this.autoSettledBeforePresentation.clear()
     this._onTurnTerminal.dispose()
+    this._onInteractiveTurnStarted.dispose()
     this._onRuntimeIdle.dispose()
   }
 

@@ -31,15 +31,18 @@ export const mcpTaskTable = sqliteTable(
     resultJson: text({ mode: 'json' }).$type<CallToolResult>(),
     errorText: text(),
     detached: integer({ mode: 'boolean' }).notNull().default(false),
+    cancelRequestedAt: integer(),
+    pendingWakeStatus: text(),
     wakeSentAt: integer(),
     lastWokeStatus: text(),
 
     ...createUpdateTimestamps
   },
   (t) => [
-    uniqueIndex('mcp_task_server_remote_uidx').on(t.serverId, t.remoteTaskId),
+    uniqueIndex('mcp_task_server_remote_uidx').on(t.serverId, t.serverKey, t.remoteTaskId),
     index('mcp_task_session_status_idx').on(t.sessionId, t.status),
     index('mcp_task_status_expires_idx').on(t.status, t.expiresAt),
+    index('mcp_task_pending_wake_idx').on(t.pendingWakeStatus),
     check(
       'mcp_task_status_check',
       sql`${t.status} IN ('working', 'input_required', 'completed', 'failed', 'cancelled')`

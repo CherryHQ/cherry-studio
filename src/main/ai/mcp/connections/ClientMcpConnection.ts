@@ -121,6 +121,8 @@ export class ClientMcpConnection implements McpConnection {
   private healthCatalogMethod: HealthCatalogMethod | undefined
   private readonly resourceObservations: ResourceObservations
   private readonly subscriptionAbort = new AbortController()
+  private activeTaskListenSub: { close: () => Promise<void> } | undefined
+  private lastSubscribedTaskIdsKey = ''
 
   constructor(
     clientInfo: { name: string; version: string },
@@ -277,38 +279,60 @@ export class ClientMcpConnection implements McpConnection {
   private async recoverCatalogSubscription(): Promise<void> {
     if (this.era !== 'modern') return
     const capabilities = this.serverCapabilities
-    const filter = {
+    const coreFilter = {
       ...(capabilities?.tools?.listChanged ? { toolsListChanged: true } : {}),
       ...(capabilities?.prompts?.listChanged ? { promptsListChanged: true } : {}),
       ...(capabilities?.resources?.listChanged ? { resourcesListChanged: true } : {})
     }
+    const filter = {
+      ...coreFilter,
+      ...(this.supportsEvents ? { eventsListChanged: true } : {})
+    }
     if (!Object.keys(filter).length) return
     const signal = this.subscriptionAbort.signal
     let subscription = this.client.autoOpenedSubscription
+    let useCoreOnly = false
     const cancel = () => {
       void subscription?.close().catch(() => undefined)
     }
     signal.addEventListener('abort', cancel, { once: true })
     try {
       for (let attempt = 0; attempt < 4 && !signal.aborted; attempt++) {
+        const activeFilter = useCoreOnly ? coreFilter : filter
+        if (!Object.keys(activeFilter).length) return
         try {
           if (!subscription) {
             await delay(Math.min(500 * 2 ** attempt, 2_000), undefined, { signal })
-            subscription = await this.client.listen(filter, { signal, timeout: 10_000 })
+            try {
+              subscription = await this.client.listen(activeFilter, {
+                signal,
+                timeout: 10_000
+              })
+            } catch (error) {
+              if (!useCoreOnly && filter.eventsListChanged && Object.keys(coreFilter).length > 0 && !signal.aborted) {
+                useCoreOnly = true
+                subscription = await this.client.listen(coreFilter, { signal, timeout: 10_000 })
+              } else {
+                throw error
+              }
+            }
             // Re-read after a gap: replay is not guaranteed by subscriptions/listen.
             await Promise.all([
-              ...(filter.toolsListChanged
+              ...(activeFilter.toolsListChanged
                 ? [this.listTools('refresh', signal).then((tools) => this.events.toolsChanged(null, tools))]
                 : []),
-              ...(filter.promptsListChanged
+              ...(activeFilter.promptsListChanged
                 ? [this.listPrompts('refresh', signal).then((prompts) => this.events.promptsChanged(null, prompts))]
                 : []),
-              ...(filter.resourcesListChanged
+              ...(activeFilter.resourcesListChanged
                 ? [
                     this.listResources('refresh', signal).then((resources) =>
                       this.events.resourcesChanged(null, resources)
                     )
                   ]
+                : []),
+              ...(!useCoreOnly && this.supportsEvents
+                ? [this.listEvents({ signal, timeoutMs: 10_000 }).then(() => this.events.eventsChanged?.(null))]
                 : [])
             ])
           }
@@ -328,6 +352,48 @@ export class ClientMcpConnection implements McpConnection {
         )
     } finally {
       signal.removeEventListener('abort', cancel)
+    }
+  }
+
+  public async subscribeTaskNotifications(taskIds: string[], signal?: AbortSignal): Promise<void> {
+    const unique = [...new Set(taskIds.filter((id) => id.length > 0))].sort()
+    const key = unique.join('\0')
+    if (key === this.lastSubscribedTaskIdsKey && this.activeTaskListenSub) return
+
+    const prev = this.activeTaskListenSub
+    this.activeTaskListenSub = undefined
+    this.lastSubscribedTaskIdsKey = ''
+    if (prev) {
+      await prev.close().catch(() => undefined)
+    }
+
+    if (!this.supportsTasks || this.era !== 'modern' || unique.length === 0) return
+
+    const mergedSignal = signal
+      ? AbortSignal.any([this.subscriptionAbort.signal, signal])
+      : this.subscriptionAbort.signal
+    if (mergedSignal.aborted) return
+    try {
+      const sub = await this.client.listen({ taskIds: unique } as Parameters<Client['listen']>[0], {
+        signal: mergedSignal,
+        timeout: 10_000
+      })
+      if (mergedSignal.aborted) {
+        await sub.close().catch(() => undefined)
+        return
+      }
+      this.activeTaskListenSub = sub
+      this.lastSubscribedTaskIdsKey = key
+      void sub.closed
+        .finally(() => {
+          if (this.activeTaskListenSub === sub) {
+            this.activeTaskListenSub = undefined
+            this.lastSubscribedTaskIdsKey = ''
+          }
+        })
+        .catch(() => undefined)
+    } catch {
+      // Polling fallback remains active when task notification filters are unsupported.
     }
   }
 
@@ -528,9 +594,15 @@ export class ClientMcpConnection implements McpConnection {
           result: await this.client.callTool(this.paramsWithLogLevel(params), requestOptions)
         }
       }
-      const outcome = await this.tasksExtension.callToolOrTask(this.paramsWithLogLevel(params), requestOptions)
+      const definition = (await this.listTools('use', signal).catch(() => [])).find((t) => t.name === name)
+      const outcome = await this.tasksExtension.callToolOrTask(this.paramsWithLogLevel(params), {
+        ...requestOptions,
+        toolDefinition: definition,
+        refreshToolDefinition: () =>
+          this.listTools('refresh', signal).then((tools) => tools.find((t) => t.name === name))
+      })
       if (outcome.kind === 'complete') {
-        await this.validateToolResultOutput(name, outcome.result, signal)
+        await this.validateToolResultOutput(name, outcome.result, signal, definition)
       }
       return outcome
     })
@@ -603,6 +675,7 @@ export class ClientMcpConnection implements McpConnection {
     let currentPollIntervalMs = initialTask.pollIntervalMs
     let deadline = initialTask.ttlMs !== null ? Date.now() + initialTask.ttlMs : undefined
     let firstPoll = initialTask.status !== 'input_required'
+    let lastFulfilledDigest: string | undefined
 
     try {
       while (true) {
@@ -627,14 +700,22 @@ export class ClientMcpConnection implements McpConnection {
         }
 
         if (detailed.status === 'input_required') {
-          const responses = await this.fulfillTaskInputRequests(detailed.inputRequests, options)
-          await this.updateTask(initialTask.taskId, responses, {
-            signal: options.signal,
-            timeoutMs: options.timeoutMs,
-            interactionContext: options.interactionContext
-          })
+          const inputDigest = JSON.stringify(
+            Object.entries(detailed.inputRequests).sort(([left], [right]) => left.localeCompare(right))
+          )
+          if (inputDigest !== lastFulfilledDigest) {
+            const responses = await this.fulfillTaskInputRequests(detailed.inputRequests, options)
+            await this.updateTask(initialTask.taskId, responses, {
+              signal: options.signal,
+              timeoutMs: options.timeoutMs,
+              interactionContext: options.interactionContext
+            })
+            lastFulfilledDigest = inputDigest
+          }
+          await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
           continue
         }
+        lastFulfilledDigest = undefined
         if (detailed.status === 'completed') {
           const parsed = CallToolResultSchema.parse(detailed.result)
           await this.validateToolResultOutput(toolName, parsed, options.signal, toolDefinition)
@@ -660,7 +741,7 @@ export class ClientMcpConnection implements McpConnection {
     }
   }
 
-  private async validateToolResultOutput(
+  public async validateToolResultOutput(
     name: string,
     result: CallToolResult,
     signal: AbortSignal,
@@ -743,7 +824,13 @@ export class ClientMcpConnection implements McpConnection {
         }
         const outcome = await this.tasksExtension.callToolOrTask(
           { ...forwardedWithTasks, name },
-          { ...requestOptions, allowInputRequired: true }
+          {
+            ...requestOptions,
+            allowInputRequired: true,
+            toolDefinition: definition,
+            refreshToolDefinition: () =>
+              this.listTools('refresh', signal).then((tools) => tools.find((t) => t.name === name))
+          }
         )
         if (outcome.kind === 'input_required') return outcome.result
         if (outcome.kind === 'task') {
@@ -874,6 +961,8 @@ export class ClientMcpConnection implements McpConnection {
   private async closeOnce(): Promise<void> {
     this.subscriptionAbort.abort()
     this.eventsExtension.closeAll()
+    await this.activeTaskListenSub?.close().catch(() => undefined)
+    this.activeTaskListenSub = undefined
     for (const lifetime of this.activeRequests.values()) lifetime.abort()
     await this.resourceObservations.close()
     let firstError: unknown

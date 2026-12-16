@@ -1,8 +1,6 @@
-import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
 
-import type { CallToolResult, Progress, Root } from '@modelcontextprotocol/client'
+import type { CallToolResult, CreateMessageRequestParamsBase, Progress, Tool } from '@modelcontextprotocol/client'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import {
   CallToolResultSchema,
@@ -12,12 +10,10 @@ import {
   ElicitRequestURLParamsSchema,
   ElicitResultSchema
 } from '@modelcontextprotocol/core'
-import { and, desc, eq, inArray, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, type SQL } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { agentService } from '@data/services/AgentService'
-import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { sanitizeChannelOutput } from '@main/ai/channels'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
@@ -26,14 +22,13 @@ import {
   type CreateTaskResult,
   type DetailedTask,
   isTerminalTaskStatus,
-  normalizePollIntervalMs
+  normalizePollIntervalMs,
+  type TasksClientExtension
 } from '@main/ai/mcp/extensions/tasks'
 import type { McpToolAudience } from '@main/ai/mcp/mcpAppTool'
 import { resolveLinkedNotifyChannel } from '@main/ai/runtime/linkedNotifyChannel'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { mcpTaskTable, type McpTaskRow } from '@main/data/db/schemas/mcpTask'
-import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
-import { UniqueModelIdSchema } from '@shared/data/types/model'
 import type { McpTaskDetail, McpTaskStatus, McpTaskSummary } from '@shared/types/mcpTasks'
 
 import {
@@ -52,6 +47,7 @@ const TaskElicitRequestSchema = ElicitRequestSchema.extend({
 })
 
 export const DEFAULT_FAST_PATH_MS = 15_000
+const WAKEUP_RETRY_SWEEP_MS = 15_000
 const NON_TERMINAL_STATUSES: readonly McpTaskStatus[] = ['working', 'input_required']
 
 interface TaskMonitorState {
@@ -59,7 +55,10 @@ interface TaskMonitorState {
   context?: McpInteractionContext
   nudge?: () => void
   processingInputKey?: string
+  lastFulfilledDigest?: string
   imAlertedDigest?: string
+  postInputNudgeTimer?: ReturnType<typeof setTimeout>
+  toolDefinition?: Tool
 }
 
 interface FastPathWaiter {
@@ -79,6 +78,7 @@ interface FastPathWaiter {
 export class McpTaskService extends BaseService {
   private readonly monitors = new Map<string, TaskMonitorState>()
   private readonly fastWaiters = new Map<string, Set<FastPathWaiter>>()
+  private readonly inMemoryClients = new Map<string, TasksClientExtension>()
   private fastPathMsOverride?: number
   private stopping = false
 
@@ -102,6 +102,7 @@ export class McpTaskService extends BaseService {
   protected override async onAllReady(): Promise<void> {
     if (this.stopping) return
     this.recoverPersistedTasks()
+    this.registerInterval(() => this.flushPendingWakeups(), WAKEUP_RETRY_SWEEP_MS)
   }
 
   protected override async onStop(): Promise<void> {
@@ -110,6 +111,7 @@ export class McpTaskService extends BaseService {
       state.controller.abort(new DOMException('McpTaskService stopped', 'AbortError'))
     }
     this.monitors.clear()
+    this.inMemoryClients.clear()
     for (const waiters of this.fastWaiters.values()) {
       for (const waiter of waiters) waiter.resolve()
     }
@@ -152,9 +154,80 @@ export class McpTaskService extends BaseService {
       throw new Error(`MCP server unavailable while starting task: ${params.serverId}`)
     }
 
-    const row = this.createTaskRow(identity, params.name, outcome.task, params.interactionContext)
+    return this.coordinateStartedTask({
+      identity,
+      toolName: params.name,
+      initialTask: outcome.task,
+      signal: params.signal,
+      interactionContext: params.interactionContext,
+      fastPathMs: params.fastPathMs
+    })
+  }
+
+  /** Coordinate a task created over an in-memory client (for example Pi Durable `cherry-tools`). */
+  public async coordinateInMemoryTask(params: {
+    identity: { id: string; name: string; serverKey: string }
+    client: TasksClientExtension
+    toolName: string
+    initialTask: CreateTaskResult
+    toolDefinition?: Tool
+    signal?: AbortSignal
+    interactionContext?: McpInteractionContext
+    fastPathMs?: number
+  }): Promise<CallToolResult> {
+    return this.coordinateStartedTask(params)
+  }
+
+  private async coordinateStartedTask(params: {
+    identity: { id: string; name: string; serverKey: string }
+    client?: TasksClientExtension
+    toolName: string
+    initialTask: CreateTaskResult
+    toolDefinition?: Tool
+    signal?: AbortSignal
+    interactionContext?: McpInteractionContext
+    fastPathMs?: number
+  }): Promise<CallToolResult> {
+    const row = this.createTaskRow(params.identity, params.toolName, params.initialTask, params.interactionContext)
+    if (params.client) {
+      this.inMemoryClients.set(row.id, params.client)
+    }
     this.emitTaskUpdated(row)
-    this.ensureMonitor(row.id, params.interactionContext)
+    this.ensureMonitor(row.id, params.interactionContext, params.toolDefinition)
+
+    const runtime = application.get('McpRuntimeService')
+    if (!params.client) {
+      const activeIds = application
+        .get('DbService')
+        .getDb()
+        .select({ remoteTaskId: mcpTaskTable.remoteTaskId })
+        .from(mcpTaskTable)
+        .where(
+          and(
+            eq(mcpTaskTable.serverId, params.identity.id),
+            eq(mcpTaskTable.serverKey, params.identity.serverKey),
+            inArray(mcpTaskTable.status, [...NON_TERMINAL_STATUSES])
+          )
+        )
+        .all()
+        .map((r) => r.remoteTaskId)
+      void runtime.subscribeTaskNotifications?.(params.identity.id, activeIds)?.catch(() => undefined)
+    }
+
+    // SEP-2663 permits completed, failed, and input_required seeds; fetch DetailedTask immediately
+    // before settling or detaching so results, errors, and inputRequests are authoritative.
+    if (params.initialTask.status !== 'working') {
+      try {
+        const detailed = await this.remoteGetTask(row, params.signal, params.interactionContext)
+        await this.applyTaskUpdate(row.id, detailed)
+      } catch (error) {
+        logger.warn('Failed to fetch initial DetailedTask for non-working seed', {
+          taskId: row.id,
+          seedStatus: params.initialTask.status,
+          error
+        })
+      }
+    }
 
     const canDetach = Boolean(params.interactionContext?.sessionId)
     const fastWindowMs = params.fastPathMs ?? this.fastPathMsOverride ?? DEFAULT_FAST_PATH_MS
@@ -203,7 +276,7 @@ export class McpTaskService extends BaseService {
     if (opts?.refresh && !isTerminalTaskStatus(initial.status as McpTaskStatus)) {
       if (this.hasValidServerKey(initial)) {
         try {
-          const detailed = await application.get('McpRuntimeService').getTask(initial.serverId, initial.remoteTaskId)
+          const detailed = await this.remoteGetTask(initial, undefined, this.monitors.get(initial.id)?.context)
           await this.applyTaskUpdate(initial.id, detailed)
         } catch (error) {
           logger.warn('Failed to refresh MCP task status', { taskId, error })
@@ -223,32 +296,52 @@ export class McpTaskService extends BaseService {
     if (opts?.sessionId !== undefined && row.sessionId !== opts.sessionId) return false
     if (isTerminalTaskStatus(row.status as McpTaskStatus)) return false
 
-    if (this.hasValidServerKey(row)) {
-      try {
-        await application
-          .get('McpRuntimeService')
-          .cancelTask(row.serverId, row.remoteTaskId, { signal: AbortSignal.timeout(10_000) })
-      } catch (error) {
-        logger.warn('Remote MCP tasks/cancel failed; cancelling locally', { taskId, error })
+    if (!this.hasValidServerKey(row)) {
+      const updated = this.writeTerminalUpdate(row.id, {
+        status: 'cancelled',
+        statusMessage: 'Cancelled (MCP server changed or removed)'
+      })
+      if (updated) {
+        this.stopMonitor(row.id)
+        this.emitTaskUpdated(updated)
+        this.notifyFastWaiters(row.id, false)
+        this.wakeSessionIfDetached(updated)
       }
+      return Boolean(updated)
     }
 
-    const updated = this.writeTerminalUpdate(row.id, {
-      status: 'cancelled',
-      statusMessage: 'Cancelled by user'
-    })
-    if (updated) {
-      this.stopMonitor(row.id)
-      this.emitTaskUpdated(updated)
-      this.notifyFastWaiters(row.id, false)
+    await this.remoteCancelTask(row, AbortSignal.timeout(10_000))
+
+    application
+      .get('DbService')
+      .withWriteTx((tx) =>
+        tx.update(mcpTaskTable).set({ cancelRequestedAt: Date.now() }).where(eq(mcpTaskTable.id, row.id)).run()
+      )
+
+    const monitorState = this.monitors.get(row.id)
+    try {
+      const detailed = await this.remoteGetTask(row, AbortSignal.timeout(10_000), monitorState?.context)
+      await this.applyTaskUpdate(row.id, detailed)
+      const latest = this.findTaskRow(row.id)
+      if (latest && !isTerminalTaskStatus(latest.status as McpTaskStatus)) {
+        this.ensureMonitor(row.id, monitorState?.context, monitorState?.toolDefinition)
+        this.monitors.get(row.id)?.nudge?.()
+      }
+    } catch (error) {
+      logger.warn('Failed to fetch remote MCP task state after tasks/cancel; keeping monitor active', {
+        taskId,
+        error
+      })
+      this.ensureMonitor(row.id, monitorState?.context, monitorState?.toolDefinition)
     }
-    return Boolean(updated)
+    return true
   }
 
   public async respondToTaskInput(params: {
     taskId: string
     decision: 'accept' | 'decline' | 'cancel'
     value?: unknown
+    responses?: Record<string, { decision: 'accept' | 'decline' | 'cancel'; value?: unknown }>
     questionDigest?: string
   }): Promise<boolean> {
     const row = this.findTaskRow(params.taskId)
@@ -266,6 +359,10 @@ export class McpTaskService extends BaseService {
     const monitorState = this.monitors.get(row.id)
     const responses: Record<string, unknown> = {}
 
+    if (partitioned.interactiveEntries.length > 1 && !params.responses && params.decision !== 'cancel') {
+      throw new Error('Multiple task input requests require independent per-key responses')
+    }
+
     if (partitioned.autoEntries.length > 0) {
       Object.assign(
         responses,
@@ -279,33 +376,35 @@ export class McpTaskService extends BaseService {
     }
 
     for (const [key, rawRequest] of partitioned.interactiveEntries) {
+      const entryInput = params.responses?.[key] ?? { decision: params.decision, value: params.value }
+      if (partitioned.interactiveEntries.length > 1 && !params.responses?.[key] && params.decision !== 'cancel') {
+        throw new Error(`Missing response for task input request "${key}"`)
+      }
       const parsed = TaskElicitRequestSchema.safeParse(rawRequest)
       if (!parsed.success) {
-        if (params.decision !== 'accept') {
-          responses[key] = { action: params.decision }
+        if (entryInput.decision !== 'accept') {
+          responses[key] = { action: entryInput.decision }
           continue
         }
         throw new Error(`Unsupported interactive task input method for ${key}`)
       }
       const elicit = parsed.data
-      if (params.decision === 'accept' && elicit.params.mode !== 'url') {
+      if (entryInput.decision === 'accept' && elicit.params.mode !== 'url') {
         const validator = new CfWorkerJsonSchemaValidator().getValidator(elicit.params.requestedSchema)
-        const checked = validator(params.value ?? {})
+        const checked = validator(entryInput.value ?? {})
         if (!checked.valid) {
           throw new Error(checked.errorMessage || 'MCP elicitation response does not satisfy the requested schema')
         }
       }
       responses[key] = ElicitResultSchema.parse({
-        action: params.decision,
-        ...(params.decision === 'accept' && elicit.params.mode !== 'url' ? { content: params.value ?? {} } : {})
+        action: entryInput.decision,
+        ...(entryInput.decision === 'accept' && elicit.params.mode !== 'url' ? { content: entryInput.value ?? {} } : {})
       })
     }
 
-    await application.get('McpRuntimeService').updateTask(row.serverId, row.remoteTaskId, responses, {
-      signal: AbortSignal.timeout(15_000),
-      interactionContext: monitorState?.context
-    })
+    await this.remoteUpdateTask(row, responses, AbortSignal.timeout(15_000), monitorState?.context)
 
+    const fulfilledDigest = row.questionDigest ?? undefined
     const resumed = application.get('DbService').withWriteTx((tx) => {
       const current = tx.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, row.id)).get()
       if (!current || current.status !== 'input_required') return null
@@ -315,7 +414,8 @@ export class McpTaskService extends BaseService {
           status: 'working',
           statusMessage: null,
           pendingInputRequestsJson: null,
-          questionDigest: null
+          questionDigest: null,
+          pendingWakeStatus: null
         })
         .where(eq(mcpTaskTable.id, row.id))
         .returning()
@@ -324,13 +424,22 @@ export class McpTaskService extends BaseService {
 
     if (resumed) {
       this.emitTaskUpdated(resumed)
-      this.ensureMonitor(resumed.id, monitorState?.context)
-      this.monitors.get(resumed.id)?.nudge?.()
+      this.ensureMonitor(resumed.id, monitorState?.context, monitorState?.toolDefinition)
+      const activeState = this.monitors.get(resumed.id)
+      if (activeState) {
+        if (fulfilledDigest) activeState.lastFulfilledDigest = fulfilledDigest
+        if (activeState.postInputNudgeTimer) clearTimeout(activeState.postInputNudgeTimer)
+        const minWaitMs = normalizePollIntervalMs(resumed.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+        activeState.postInputNudgeTimer = setTimeout(() => {
+          activeState.postInputNudgeTimer = undefined
+          activeState.nudge?.()
+        }, minWaitMs)
+      }
     }
     return true
   }
 
-  /** Re-attach monitors to unfinished tasks persisted before shutdown/restart. */
+  /** Re-attach monitors to unfinished tasks persisted before shutdown/restart and retry pending wakeups. */
   public recoverPersistedTasks(): void {
     const activeRows = application
       .get('DbService')
@@ -352,9 +461,24 @@ export class McpTaskService extends BaseService {
       }
       if (row.status === 'input_required') {
         this.emitTaskUpdated(row)
-        continue
       }
       this.ensureMonitor(row.id)
+    }
+
+    this.flushPendingWakeups()
+  }
+
+  public flushPendingWakeups(): void {
+    if (this.stopping) return
+    const pendingRows = application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(mcpTaskTable)
+      .where(isNotNull(mcpTaskTable.pendingWakeStatus))
+      .all()
+    for (const row of pendingRows) {
+      this.wakeSessionIfDetached(row)
     }
   }
 
@@ -366,8 +490,24 @@ export class McpTaskService extends BaseService {
   ): McpTaskRow {
     const createdAt = Date.now()
     const expiresAt = task.ttlMs !== null ? createdAt + task.ttlMs : null
-    return application.get('DbService').withWriteTx((tx) =>
-      tx
+    // Persist non-'working' seeds initially as 'working' so monitor/fast-path fetches full DetailedTask first.
+    const initialStatus: McpTaskStatus = 'working'
+    return application.get('DbService').withWriteTx((tx) => {
+      const existing = tx
+        .select()
+        .from(mcpTaskTable)
+        .where(
+          and(
+            eq(mcpTaskTable.serverId, identity.id),
+            eq(mcpTaskTable.serverKey, identity.serverKey),
+            eq(mcpTaskTable.remoteTaskId, task.taskId)
+          )
+        )
+        .get()
+      if (existing && existing.sessionId !== null && existing.sessionId !== (interactionContext?.sessionId ?? null)) {
+        throw new Error(`MCP task handle "${task.taskId}" conflicts with existing owner session ${existing.sessionId}`)
+      }
+      return tx
         .insert(mcpTaskTable)
         .values({
           serverId: identity.id,
@@ -378,7 +518,7 @@ export class McpTaskService extends BaseService {
           agentId: interactionContext?.agentId ?? null,
           sessionId: interactionContext?.sessionId ?? null,
           topicId: interactionContext?.topicId ?? null,
-          status: task.status,
+          status: initialStatus,
           statusMessage: task.statusMessage ?? null,
           pollIntervalMs: task.pollIntervalMs ?? null,
           ttlMs: task.ttlMs,
@@ -388,12 +528,11 @@ export class McpTaskService extends BaseService {
           updatedAt: createdAt
         })
         .onConflictDoUpdate({
-          target: [mcpTaskTable.serverId, mcpTaskTable.remoteTaskId],
+          target: [mcpTaskTable.serverId, mcpTaskTable.serverKey, mcpTaskTable.remoteTaskId],
           set: {
             serverName: identity.name,
-            serverKey: identity.serverKey,
             toolName,
-            status: task.status,
+            status: initialStatus,
             statusMessage: task.statusMessage ?? null,
             pollIntervalMs: task.pollIntervalMs ?? null,
             ttlMs: task.ttlMs,
@@ -403,7 +542,7 @@ export class McpTaskService extends BaseService {
         })
         .returning()
         .get()
-    )
+    })
   }
 
   private async waitFastPathOrDetach(
@@ -498,14 +637,15 @@ export class McpTaskService extends BaseService {
     return buildDetachedTaskToolResult(summary)
   }
 
-  private ensureMonitor(taskId: string, context?: McpInteractionContext): void {
+  private ensureMonitor(taskId: string, context?: McpInteractionContext, toolDefinition?: Tool): void {
     const existing = this.monitors.get(taskId)
     if (existing) {
       if (context && !existing.context) existing.context = context
+      if (toolDefinition && !existing.toolDefinition) existing.toolDefinition = toolDefinition
       return
     }
     const controller = new AbortController()
-    const state: TaskMonitorState = { controller, context }
+    const state: TaskMonitorState = { controller, context, toolDefinition }
     this.monitors.set(taskId, state)
     void this.runMonitorLoop(taskId, state).finally(() => {
       if (this.monitors.get(taskId) === state) this.monitors.delete(taskId)
@@ -514,14 +654,19 @@ export class McpTaskService extends BaseService {
 
   private stopMonitor(taskId: string): void {
     const state = this.monitors.get(taskId)
-    if (!state) return
-    state.controller.abort(new DOMException('Task monitor stopped', 'AbortError'))
-    this.monitors.delete(taskId)
+    if (state) {
+      if (state.postInputNudgeTimer) {
+        clearTimeout(state.postInputNudgeTimer)
+        state.postInputNudgeTimer = undefined
+      }
+      state.controller.abort(new DOMException('Task monitor stopped', 'AbortError'))
+      this.monitors.delete(taskId)
+    }
+    this.inMemoryClients.delete(taskId)
   }
 
   private async runMonitorLoop(taskId: string, state: TaskMonitorState): Promise<void> {
     const { signal } = state.controller
-    const runtime = application.get('McpRuntimeService')
 
     while (!signal.aborted && !this.stopping) {
       const row = this.findTaskRow(taskId)
@@ -536,12 +681,9 @@ export class McpTaskService extends BaseService {
         return
       }
 
-      if (row.status === 'working') {
+      if (row.status === 'working' || row.status === 'input_required') {
         try {
-          const detailed = await runtime.getTask(row.serverId, row.remoteTaskId, {
-            signal,
-            interactionContext: state.context
-          })
+          const detailed = await this.remoteGetTask(row, signal, state.context)
           await this.applyTaskUpdate(row.id, detailed)
         } catch (error) {
           if (signal.aborted || this.stopping) return
@@ -556,10 +698,8 @@ export class McpTaskService extends BaseService {
       const latest = this.findTaskRow(taskId)
       if (!latest || isTerminalTaskStatus(latest.status as McpTaskStatus)) return
 
-      const waitMs =
-        latest.status === 'input_required'
-          ? 5_000
-          : normalizePollIntervalMs(latest.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+      const baseWaitMs = normalizePollIntervalMs(latest.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+      const waitMs = latest.status === 'input_required' ? Math.max(5_000, baseWaitMs) : baseWaitMs
       await this.waitMonitorStep(state, waitMs)
     }
   }
@@ -578,18 +718,22 @@ export class McpTaskService extends BaseService {
   }
 
   private async handlePushTaskUpdate(serverId: string, detailed: DetailedTask): Promise<void> {
+    const identity = application.get('McpRuntimeService').getTaskServerIdentity(serverId)
+    if (!identity) return
     const row = application
       .get('DbService')
       .getDb()
       .select()
       .from(mcpTaskTable)
-      .where(and(eq(mcpTaskTable.serverId, serverId), eq(mcpTaskTable.remoteTaskId, detailed.taskId)))
+      .where(
+        and(
+          eq(mcpTaskTable.serverId, serverId),
+          eq(mcpTaskTable.serverKey, identity.serverKey),
+          eq(mcpTaskTable.remoteTaskId, detailed.taskId)
+        )
+      )
       .get()
     if (!row || isTerminalTaskStatus(row.status as McpTaskStatus)) return
-    if (!this.hasValidServerKey(row)) {
-      this.markFailed(row.id, 'MCP server changed or was removed; cannot apply task update')
-      return
-    }
     await this.applyTaskUpdate(row.id, detailed)
   }
 
@@ -597,7 +741,13 @@ export class McpTaskService extends BaseService {
     const current = this.findTaskRow(taskId)
     if (!current || isTerminalTaskStatus(current.status as McpTaskStatus)) return
 
+    const createdAtMs = Date.parse(detailed.createdAt)
+    const nextExpiresAt =
+      detailed.ttlMs !== null ? (Number.isFinite(createdAtMs) ? createdAtMs : current.createdAt) + detailed.ttlMs : null
+
     if (detailed.status === 'working') {
+      const monitorState = this.monitors.get(taskId)
+      if (monitorState) monitorState.lastFulfilledDigest = undefined
       const updated = application.get('DbService').withWriteTx((tx) => {
         const row = tx.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, taskId)).get()
         if (!row || isTerminalTaskStatus(row.status as McpTaskStatus)) return null
@@ -608,6 +758,7 @@ export class McpTaskService extends BaseService {
             statusMessage: detailed.statusMessage ?? row.statusMessage,
             pollIntervalMs: detailed.pollIntervalMs ?? row.pollIntervalMs,
             ttlMs: detailed.ttlMs ?? row.ttlMs,
+            expiresAt: detailed.ttlMs !== undefined ? nextExpiresAt : row.expiresAt,
             pendingInputRequestsJson: null,
             questionDigest: null
           })
@@ -620,7 +771,7 @@ export class McpTaskService extends BaseService {
     }
 
     if (detailed.status === 'input_required') {
-      await this.handleInputRequiredUpdate(current, detailed)
+      await this.handleInputRequiredUpdate(current, detailed, nextExpiresAt)
       return
     }
 
@@ -631,9 +782,12 @@ export class McpTaskService extends BaseService {
       let terminalStatus: 'completed' | 'failed' = 'completed'
 
       if (parsedResult.success) {
-        resultJson = await application
-          .get('McpRuntimeService')
-          .clampTaskToolResult(current.serverId, current.toolName, parsedResult.data)
+        try {
+          resultJson = await this.validateAndClampResult(current, parsedResult.data)
+        } catch (error) {
+          terminalStatus = 'failed'
+          errorText = error instanceof Error ? error.message : String(error)
+        }
       } else {
         terminalStatus = 'failed'
         errorText = `Invalid MCP task result payload: ${parsedResult.error.message}`
@@ -642,7 +796,7 @@ export class McpTaskService extends BaseService {
       const updated = this.writeTerminalUpdate(taskId, {
         status: terminalStatus,
         statusMessage: detailed.statusMessage ?? null,
-        resultJson: resultJson ?? null,
+        resultJson: terminalStatus === 'completed' ? (resultJson ?? null) : null,
         errorText
       })
       if (updated) {
@@ -683,18 +837,51 @@ export class McpTaskService extends BaseService {
     }
   }
 
+  private async validateAndClampResult(row: McpTaskRow, result: CallToolResult): Promise<CallToolResult> {
+    if (result.isError) return result
+    const inMemory = this.inMemoryClients.get(row.id)
+    if (inMemory) {
+      const definition = this.monitors.get(row.id)?.toolDefinition
+      if (definition?.outputSchema) {
+        if (result.structuredContent === undefined) {
+          throw new Error(`Tool ${row.toolName} did not return its declared structured content`)
+        }
+        const checked = new CfWorkerJsonSchemaValidator().getValidator(definition.outputSchema)(
+          result.structuredContent
+        )
+        if (!checked.valid) {
+          throw new Error(
+            checked.errorMessage || `Structured content for ${row.toolName} failed outputSchema validation`
+          )
+        }
+      }
+      return result
+    }
+
+    const runtime = application.get('McpRuntimeService')
+    if (typeof runtime.validateAndClampTaskToolResult === 'function') {
+      return runtime.validateAndClampTaskToolResult(row.serverId, row.toolName, result)
+    }
+    return runtime.clampTaskToolResult(row.serverId, row.toolName, result)
+  }
+
   private async handleInputRequiredUpdate(
     row: McpTaskRow,
-    detailed: Extract<DetailedTask, { status: 'input_required' }>
+    detailed: Extract<DetailedTask, { status: 'input_required' }>,
+    nextExpiresAt?: number | null
   ): Promise<void> {
     const monitorState = this.monitors.get(row.id)
     const partitioned = partitionTaskInputRequests(detailed.inputRequests)
+    const digest = computeQuestionDigest(row.serverId, row.toolName, detailed.inputRequests)
 
-    // Auto-fulfill non-interactive requests (roots/list, sampling/createMessage) immediately.
+    if (monitorState?.lastFulfilledDigest && monitorState.lastFulfilledDigest === digest) {
+      return
+    }
+
+    // Auto-fulfill non-interactive requests (roots/list, sampling/createMessage) strictly via authorized context.
     if (partitioned.interactiveEntries.length === 0) {
-      const autoKey = computeQuestionDigest(row.serverId, row.toolName, detailed.inputRequests)
-      if (monitorState?.processingInputKey === autoKey) return
-      if (monitorState) monitorState.processingInputKey = autoKey
+      if (monitorState?.processingInputKey === digest) return
+      if (monitorState) monitorState.processingInputKey = digest
       try {
         const autoResponses = await this.resolveAutoInputRequests(
           row,
@@ -702,33 +889,43 @@ export class McpTaskService extends BaseService {
           monitorState?.context,
           monitorState?.controller.signal ?? AbortSignal.timeout(30_000)
         )
-        await application.get('McpRuntimeService').updateTask(row.serverId, row.remoteTaskId, autoResponses, {
-          signal: monitorState?.controller.signal,
-          interactionContext: monitorState?.context
-        })
-        monitorState?.nudge?.()
+        await this.remoteUpdateTask(
+          row,
+          autoResponses,
+          monitorState?.controller.signal ?? AbortSignal.timeout(30_000),
+          monitorState?.context
+        )
+        if (monitorState) monitorState.lastFulfilledDigest = digest
       } catch (error) {
         logger.warn('Failed to auto-fulfill MCP task input request', { taskId: row.id, error })
         this.markFailed(row.id, error instanceof Error ? error.message : String(error))
       } finally {
-        if (monitorState?.processingInputKey === autoKey) monitorState.processingInputKey = undefined
+        if (monitorState?.processingInputKey === digest) monitorState.processingInputKey = undefined
       }
       return
     }
 
     // Any elicitation/create (or unknown method) always suspends for explicit user confirmation.
-    const digest = computeQuestionDigest(row.serverId, row.toolName, detailed.inputRequests)
     const updated = application.get('DbService').withWriteTx((tx) => {
       const current = tx.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, row.id)).get()
       if (!current || isTerminalTaskStatus(current.status as McpTaskStatus)) return null
       if (current.status === 'input_required' && current.questionDigest === digest) return null
+      const needsDetachedWake =
+        current.detached &&
+        Boolean(current.sessionId) &&
+        Boolean(current.agentId) &&
+        current.lastWokeStatus !== 'input_required'
       return tx
         .update(mcpTaskTable)
         .set({
           status: 'input_required',
           statusMessage: detailed.statusMessage ?? current.statusMessage,
+          pollIntervalMs: detailed.pollIntervalMs ?? current.pollIntervalMs,
+          ttlMs: detailed.ttlMs ?? current.ttlMs,
+          ...(detailed.ttlMs !== undefined ? { expiresAt: nextExpiresAt ?? current.expiresAt } : {}),
           pendingInputRequestsJson: detailed.inputRequests,
-          questionDigest: digest
+          questionDigest: digest,
+          ...(needsDetachedWake ? { pendingWakeStatus: 'input_required' } : {})
         })
         .where(eq(mcpTaskTable.id, row.id))
         .returning()
@@ -738,6 +935,9 @@ export class McpTaskService extends BaseService {
     if (!updated) return
     this.emitTaskUpdated(updated)
     this.notifyFastWaiters(row.id, true)
+    if (updated.pendingWakeStatus) {
+      this.wakeSessionIfDetached(updated)
+    }
     void this.promptInteractiveTaskInput(updated, partitioned.interactiveEntries, digest, monitorState)
   }
 
@@ -747,27 +947,39 @@ export class McpTaskService extends BaseService {
     digest: string,
     monitorState?: TaskMonitorState
   ): Promise<void> {
-    const [, firstRaw] = interactiveEntries[0]
-    const parsedElicit = TaskElicitRequestSchema.safeParse(firstRaw)
     const host = this.resolveInteractiveHost(row, monitorState?.context)
+    const parsedEntries = interactiveEntries.map(([key, raw]) => ({
+      key,
+      parsed: TaskElicitRequestSchema.safeParse(raw)
+    }))
+    const allSupported = parsedEntries.length > 0 && parsedEntries.every((entry) => entry.parsed.success)
 
-    if (parsedElicit.success && host?.windowId && host.topicId) {
+    if (allSupported && host?.windowId && host.topicId) {
       try {
-        const response = await application.get('McpRuntimeService').requestInteraction({
-          serverId: row.serverId,
-          windowId: host.windowId,
-          topicId: host.topicId,
-          kind: 'elicitation',
-          payload: parsedElicit.data,
-          signal: monitorState?.controller.signal ?? new AbortController().signal,
-          taskId: row.id,
-          toolName: row.toolName,
-          questionDigest: digest
-        })
+        const collected: Record<string, { decision: 'accept' | 'decline' | 'cancel'; value?: unknown }> = {}
+        let anyNonAccept = false
+        for (const entry of parsedEntries) {
+          if (!entry.parsed.success) break
+          const response = await application.get('McpRuntimeService').requestInteraction({
+            serverId: row.serverId,
+            windowId: host.windowId,
+            topicId: host.topicId,
+            kind: 'elicitation',
+            payload: entry.parsed.data,
+            signal: monitorState?.controller.signal ?? new AbortController().signal,
+            taskId: row.id,
+            toolName: row.toolName,
+            questionDigest: digest
+          })
+          collected[entry.key] = { decision: response.decision, value: response.value }
+          if (response.decision !== 'accept') {
+            anyNonAccept = true
+          }
+        }
         await this.respondToTaskInput({
           taskId: row.id,
-          decision: response.decision,
-          value: response.value,
+          decision: anyNonAccept ? 'decline' : 'accept',
+          responses: collected,
           questionDigest: digest
         })
         return
@@ -831,58 +1043,42 @@ export class McpTaskService extends BaseService {
     context: McpInteractionContext | undefined,
     signal: AbortSignal
   ): Promise<Record<string, unknown>> {
+    const runtime = application.get('McpRuntimeService')
+    const baseContext: McpInteractionContext = {
+      ...context,
+      ...(row.sessionId && !context?.sessionId ? { sessionId: row.sessionId } : {}),
+      ...(row.topicId && !context?.topicId ? { topicId: row.topicId } : {}),
+      ...(row.agentId && !context?.agentId ? { agentId: row.agentId } : {})
+    }
+    const resolved =
+      context?.requestRoots || context?.sample
+        ? baseContext
+        : (runtime.resolveTaskInteractionContext?.(row.serverId, baseContext) ?? baseContext)
+
     const responses: Record<string, unknown> = {}
     for (const [key, rawRequest] of autoEntries) {
       const method = (rawRequest as { method?: unknown } | null)?.method
       if (method === 'roots/list') {
-        responses[key] = { roots: this.resolveSessionRoots(row, context) }
+        if (!resolved.roots || !resolved.requestRoots) {
+          throw new Error('MCP roots rejected: no authorization host is available')
+        }
+        const approved = await resolved.requestRoots(resolved.roots, signal)
+        if (!approved) {
+          throw new Error('MCP roots request was declined')
+        }
+        responses[key] = { roots: resolved.roots.map((root) => ({ ...root })) }
       } else if (method === 'sampling/createMessage') {
+        if (!resolved.model || !resolved.sample) {
+          throw new Error('MCP sampling rejected: no model or authorization host is available')
+        }
         const parsed = CreateMessageRequestSchema.parse(rawRequest)
-        const model = this.resolveSessionModel(row, context)
-        if (!model) throw new Error('MCP sampling rejected: no model configured for task session')
-        responses[key] = await application
-          .get('AiService')
-          .generateMcpSampling(UniqueModelIdSchema.parse(model), parsed.params, signal)
+        const withoutTools: CreateMessageRequestParamsBase = { ...parsed.params }
+        Reflect.deleteProperty(withoutTools, 'tools')
+        Reflect.deleteProperty(withoutTools, 'toolChoice')
+        responses[key] = await resolved.sample(withoutTools, signal)
       }
     }
     return responses
-  }
-
-  private resolveSessionRoots(row: McpTaskRow, context?: McpInteractionContext): Root[] {
-    if (context?.roots && context.roots.length > 0) return [...context.roots]
-    if (!row.sessionId) return []
-    try {
-      const session = agentSessionService.getById(row.sessionId)
-      const dir = getSessionWorkingDirectory(session)
-      return [
-        {
-          uri: pathToFileURL(dir).toString(),
-          name: session.environment?.name ?? session.workspace.name ?? path.basename(dir)
-        }
-      ]
-    } catch {
-      return []
-    }
-  }
-
-  private resolveSessionModel(row: McpTaskRow, context?: McpInteractionContext): string | undefined {
-    if (context?.model) return context.model
-    if (row.sessionId) {
-      try {
-        const session = agentSessionService.getById(row.sessionId)
-        if (session.model) return session.model
-      } catch {
-        // Session may have been deleted; check agent default below.
-      }
-    }
-    if (row.agentId) {
-      try {
-        return agentService.getAgent(row.agentId)?.model ?? undefined
-      } catch {
-        return undefined
-      }
-    }
-    return undefined
   }
 
   private findTaskRow(taskId: string): McpTaskRow | undefined {
@@ -890,8 +1086,50 @@ export class McpTaskService extends BaseService {
   }
 
   private hasValidServerKey(row: McpTaskRow): boolean {
+    if (this.inMemoryClients.has(row.id)) return true
     const identity = application.get('McpRuntimeService').getTaskServerIdentity(row.serverId)
     return identity !== null && identity.serverKey === row.serverKey
+  }
+
+  private async remoteGetTask(
+    row: McpTaskRow,
+    signal?: AbortSignal,
+    context?: McpInteractionContext
+  ): Promise<DetailedTask> {
+    const inMemory = this.inMemoryClients.get(row.id)
+    if (inMemory) {
+      return inMemory.getTask(row.remoteTaskId, undefined, { signal })
+    }
+    return application.get('McpRuntimeService').getTask(row.serverId, row.remoteTaskId, {
+      signal,
+      interactionContext: context
+    })
+  }
+
+  private async remoteUpdateTask(
+    row: McpTaskRow,
+    responses: Record<string, unknown>,
+    signal?: AbortSignal,
+    context?: McpInteractionContext
+  ): Promise<void> {
+    const inMemory = this.inMemoryClients.get(row.id)
+    if (inMemory) {
+      await inMemory.updateTask(row.remoteTaskId, responses, undefined, { signal })
+      return
+    }
+    await application.get('McpRuntimeService').updateTask(row.serverId, row.remoteTaskId, responses, {
+      signal,
+      interactionContext: context
+    })
+  }
+
+  private async remoteCancelTask(row: McpTaskRow, signal?: AbortSignal): Promise<void> {
+    const inMemory = this.inMemoryClients.get(row.id)
+    if (inMemory) {
+      await inMemory.cancelTask(row.remoteTaskId, undefined, { signal })
+      return
+    }
+    await application.get('McpRuntimeService').cancelTask(row.serverId, row.remoteTaskId, { signal })
   }
 
   private markFailed(taskId: string, errorText: string): void {
@@ -920,6 +1158,8 @@ export class McpTaskService extends BaseService {
     return application.get('DbService').withWriteTx((tx) => {
       const row = tx.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, taskId)).get()
       if (!row || isTerminalTaskStatus(row.status as McpTaskStatus)) return null
+      const needsWake =
+        row.detached && Boolean(row.sessionId) && Boolean(row.agentId) && row.lastWokeStatus !== patch.status
       return tx
         .update(mcpTaskTable)
         .set({
@@ -927,6 +1167,7 @@ export class McpTaskService extends BaseService {
           statusMessage: patch.statusMessage,
           pendingInputRequestsJson: null,
           questionDigest: null,
+          ...(needsWake ? { pendingWakeStatus: patch.status } : {}),
           ...(patch.resultJson !== undefined ? { resultJson: patch.resultJson } : {}),
           ...(patch.errorText !== undefined ? { errorText: patch.errorText } : {})
         })
@@ -938,38 +1179,38 @@ export class McpTaskService extends BaseService {
 
   private wakeSessionIfDetached(row: McpTaskRow): void {
     if (!row.detached || !row.sessionId || !row.agentId) return
-    if (row.lastWokeStatus === row.status) return
-
-    const claimed = application.get('DbService').withWriteTx((tx) => {
-      const current = tx.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, row.id)).get()
-      if (!current || !current.detached || current.lastWokeStatus === current.status) return null
-      return tx
-        .update(mcpTaskTable)
-        .set({
-          lastWokeStatus: current.status,
-          wakeSentAt: Date.now()
-        })
-        .where(eq(mcpTaskTable.id, row.id))
-        .returning()
-        .get()
-    })
-    if (!claimed || !claimed.sessionId || !claimed.agentId) return
+    const targetStatus = row.pendingWakeStatus ?? row.status
+    if (row.lastWokeStatus === targetStatus && !row.pendingWakeStatus) return
 
     try {
       application.get('AgentSessionDeliveryService').accept({
-        senderAgentId: claimed.agentId,
-        senderSessionId: claimed.sessionId,
-        receiverSessionId: claimed.sessionId,
-        content: buildTaskWakeupMessage(claimed),
-        replyPolicy: 'none'
+        senderAgentId: row.agentId,
+        senderSessionId: row.sessionId,
+        receiverSessionId: row.sessionId,
+        content: buildTaskWakeupMessage(row),
+        replyPolicy: 'none',
+        wakeupKind: 'mcp-task'
       })
     } catch (error) {
-      logger.warn('Failed to deliver MCP task wakeup to session', {
-        taskId: claimed.id,
-        sessionId: claimed.sessionId,
+      logger.warn('Failed to deliver MCP task wakeup to session; will retry', {
+        taskId: row.id,
+        sessionId: row.sessionId,
         error
       })
+      return
     }
+
+    application.get('DbService').withWriteTx((tx) =>
+      tx
+        .update(mcpTaskTable)
+        .set({
+          lastWokeStatus: targetStatus,
+          wakeSentAt: Date.now(),
+          pendingWakeStatus: null
+        })
+        .where(eq(mcpTaskTable.id, row.id))
+        .run()
+    )
   }
 
   private notifyFastWaiters(taskId: string, needsInteraction: boolean): void {

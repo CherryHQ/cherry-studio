@@ -142,16 +142,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const isHeadless = req.headless === true
-    const permissionModeOverride = isHeadless ? authority.permissionModeOverride : undefined
-    if (
-      permissionModeOverride &&
-      !AGENT_RUNTIME_CAPABILITIES[agent.type].permissionModes.some((mode) => mode === permissionModeOverride)
-    ) {
-      throw DataApiErrorFactory.invalidOperation(
-        'run channel turn',
-        'permission mode is not supported by the agent runtime'
-      )
-    }
     const deliveryMessage = req.agentDeliveryMessage
     if (
       deliveryMessage &&
@@ -160,8 +150,29 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new Error('Invalid durable agent delivery message')
     }
 
+    const supportedModes = AGENT_RUNTIME_CAPABILITIES[agent.type]?.permissionModes ?? []
+    if (
+      isHeadless &&
+      authority.permissionModeOverride &&
+      !supportedModes.some((mode) => mode === authority.permissionModeOverride)
+    ) {
+      throw DataApiErrorFactory.invalidOperation(
+        'run channel turn',
+        'permission mode is not supported by the agent runtime'
+      )
+    }
+    const deliveryModeOverride = deliveryMessage?.delivery?.permissionModeOverride
+    const permissionModeOverride = isHeadless
+      ? (authority.permissionModeOverride ??
+        (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
+          ? deliveryModeOverride
+          : undefined))
+      : undefined
+
     const autoApproveHeadlessTools =
-      isHeadless && (authority.autoApproveHeadlessTools === true || deliveryMessage !== undefined)
+      isHeadless &&
+      (authority.autoApproveHeadlessTools === true ||
+        (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
     const useAgentDefaultModel = isHeadless && !deliveryMessage
     const candidate =
       agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)

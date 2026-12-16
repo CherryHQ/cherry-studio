@@ -130,8 +130,10 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const firstUserTextPart = isUserMessage
     ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
     : undefined
+  const isTrustedMcpWakeup =
+    message.delivery?.wakeupKind === 'mcp-task' || message.delivery?.wakeupKind === 'mcp-events'
   const mcpWakeup =
-    isUserMessage && !isMultiSelectMode && !isEditing && firstUserTextPart?.text
+    isUserMessage && isTrustedMcpWakeup && !isMultiSelectMode && !isEditing && firstUserTextPart?.text
       ? parseMcpWakeupMessage(firstUserTextPart.text)
       : null
   const isUserBubbleMessage =

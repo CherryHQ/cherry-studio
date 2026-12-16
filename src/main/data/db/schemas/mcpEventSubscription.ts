@@ -30,6 +30,10 @@ export const mcpEventSubscriptionTable = sqliteTable(
     permissionProfile: text().notNull().default('readonly_notify'),
     cursor: text(),
     recentEventIdsJson: text({ mode: 'json' }).$type<string[]>(),
+    pendingBatchJson: text({ mode: 'json' }).$type<{
+      events: Array<{ eventId: string; timestamp?: string; data?: unknown }>
+      truncated: boolean
+    } | null>(),
     consecutiveAutoFires: integer().notNull().default(0),
     status: text().notNull().default('active'),
     lastError: text(),

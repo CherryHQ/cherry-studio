@@ -183,34 +183,44 @@ export class InMemoryEventBus {
       throw new ProtocolError(EventsErrorCode.NotFound, `Unknown event type: ${eventName}`, { kind: 'event' })
     }
 
+    const nextPollMs = normalizeEventPollMs(descriptor.defaultPollIntervalMs ?? DEFAULT_EVENT_POLL_INTERVAL_MS)
+    if (opts?.cursor === undefined || opts.cursor === null) {
+      const latestSeq =
+        this.buffers.get(eventName)?.at(-1)?.seq ?? Math.max(0, (this.oldestSeq.get(eventName) ?? 1) - 1)
+      return {
+        events: [],
+        cursor: String(latestSeq),
+        truncated: false,
+        hasMore: false,
+        nextPollMs
+      }
+    }
+
     const buf = this.buffers.get(eventName) ?? []
     const oldestAvailable = this.oldestSeq.get(eventName) ?? 1
-    let afterSeq = 0
     let truncated = false
 
-    if (typeof opts?.cursor === 'string') {
-      const parsed = Number.parseInt(opts.cursor, 10)
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid event cursor: ${opts.cursor}`)
-      }
-      afterSeq = parsed
-      if (buf.length > 0 && afterSeq + 1 < oldestAvailable) {
-        truncated = true
-      }
+    const parsed = Number.parseInt(opts.cursor, 10)
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid event cursor: ${opts.cursor}`)
+    }
+    const afterSeq = parsed
+    if (buf.length > 0 && afterSeq + 1 < oldestAvailable) {
+      truncated = true
     }
 
     const limit = Math.max(1, Math.min(opts?.maxEvents ?? 50, 200))
     const matching = buf.filter((item) => item.seq > afterSeq)
     const slice = matching.slice(0, limit)
     const hasMore = matching.length > slice.length
-    const cursor = slice.length > 0 ? String(slice[slice.length - 1].seq) : (opts?.cursor ?? String(afterSeq))
+    const cursor = slice.length > 0 ? String(slice[slice.length - 1].seq) : opts.cursor
 
     return {
       events: slice.map((item) => item.event),
       cursor,
       truncated,
       hasMore,
-      nextPollMs: normalizeEventPollMs(descriptor.defaultPollIntervalMs ?? DEFAULT_EVENT_POLL_INTERVAL_MS)
+      nextPollMs
     }
   }
 
@@ -349,7 +359,13 @@ export class EventsServerExtension implements ServerExtension {
       const meta = { [SUBSCRIPTION_ID_META_KEY]: serverCtx.mcpReq.id }
       const heartbeatMs = params.heartbeatMs ?? descriptor.heartbeatMs ?? 30_000
       const replay: PollEventsResult = this.bus.isDemandDriven(params.name)
-        ? { events: [], cursor: params.cursor ?? '0', truncated: false, hasMore: false, nextPollMs: 1_000 }
+        ? {
+            events: [],
+            cursor: params.cursor ?? null,
+            truncated: false,
+            hasMore: false,
+            nextPollMs: 1_000
+          }
         : this.bus.poll(params.name, { cursor: params.cursor, maxEvents: 200 })
 
       let currentCursor: string | null = replay.cursor

@@ -1190,6 +1190,14 @@ export class McpRuntimeService extends BaseService {
             } catch (error) {
               getServerLogger(server, { tool: name, callId: toolCallId }).warn('Progress listener threw', { error })
             }
+          },
+          onTaskStatus: (task) => {
+            if (!task.statusMessage) return
+            application.get('IpcApiService').broadcastToType(WindowType.Main, 'mcp.tool.call_progress', {
+              callId: toolCallId,
+              progress: -1,
+              statusMessage: task.statusMessage
+            })
           }
         }
 
@@ -1241,6 +1249,26 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
+  public async validateAndClampTaskToolResult(
+    serverId: string,
+    toolName: string,
+    response: CallToolResult,
+    signal?: AbortSignal
+  ): Promise<CallToolResult> {
+    if (!response.isError) {
+      try {
+        const server = this.getServerById(serverId)
+        const connection = this.connections.get(this.getServerKey(server))
+        await connection?.validateToolResultOutput?.(toolName, response, signal ?? AbortSignal.timeout(10_000))
+      } catch (error) {
+        if (!(error instanceof Error && error.message.includes('not found'))) {
+          throw error
+        }
+      }
+    }
+    return this.clampTaskToolResult(serverId, toolName, response)
+  }
+
   public async clampTaskToolResult(
     serverId: string,
     toolName: string,
@@ -1252,6 +1280,23 @@ export class McpRuntimeService extends BaseService {
       return await clampToolResultImages(response, getServerLogger(server, { tool: toolName }))
     } catch {
       return response
+    }
+  }
+
+  public resolveTaskInteractionContext(
+    serverId: string,
+    context?: McpInteractionContext
+  ): McpInteractionContext | undefined {
+    return this.resolveInteractionContext(serverId, context)
+  }
+
+  public async subscribeTaskNotifications(serverId: string, taskIds: string[]): Promise<void> {
+    try {
+      const server = this.getServerById(serverId)
+      const connection = this.connections.get(this.getServerKey(server))
+      await connection?.subscribeTaskNotifications?.(taskIds)
+    } catch {
+      // Server may have disconnected cleanly; polling fallback stays active.
     }
   }
 

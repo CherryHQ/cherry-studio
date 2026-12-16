@@ -18,6 +18,7 @@ CREATE TABLE `mcp_event_subscription` (
 	`permission_profile` text DEFAULT 'readonly_notify' NOT NULL,
 	`cursor` text,
 	`recent_event_ids_json` text,
+	`pending_batch_json` text,
 	`consecutive_auto_fires` integer DEFAULT 0 NOT NULL,
 	`status` text DEFAULT 'active' NOT NULL,
 	`last_error` text,
@@ -54,6 +55,8 @@ CREATE TABLE `mcp_task` (
 	`result_json` text,
 	`error_text` text,
 	`detached` integer DEFAULT false NOT NULL,
+	`cancel_requested_at` integer,
+	`pending_wake_status` text,
 	`wake_sent_at` integer,
 	`last_woke_status` text,
 	`created_at` integer NOT NULL,
@@ -61,6 +64,7 @@ CREATE TABLE `mcp_task` (
 	CONSTRAINT "mcp_task_status_check" CHECK("mcp_task"."status" IN ('working', 'input_required', 'completed', 'failed', 'cancelled'))
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `mcp_task_server_remote_uidx` ON `mcp_task` (`server_id`,`remote_task_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `mcp_task_server_remote_uidx` ON `mcp_task` (`server_id`,`server_key`,`remote_task_id`);--> statement-breakpoint
 CREATE INDEX `mcp_task_session_status_idx` ON `mcp_task` (`session_id`,`status`);--> statement-breakpoint
-CREATE INDEX `mcp_task_status_expires_idx` ON `mcp_task` (`status`,`expires_at`);
+CREATE INDEX `mcp_task_status_expires_idx` ON `mcp_task` (`status`,`expires_at`);--> statement-breakpoint
+CREATE INDEX `mcp_task_pending_wake_idx` ON `mcp_task` (`pending_wake_status`);

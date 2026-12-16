@@ -490,7 +490,7 @@ async function watchMcpEvent(
     eventName: args.event_name,
     arguments: args.arguments,
     lifecycle,
-    ttlMs: args.ttl_seconds ? args.ttl_seconds * 1_000 : undefined,
+    ttlMs: args.ttl_seconds !== undefined ? args.ttl_seconds * 1_000 : undefined,
     debounceMs: args.debounce_ms,
     instruction: args.instruction,
     reuseSession: args.reuse_session ?? false,

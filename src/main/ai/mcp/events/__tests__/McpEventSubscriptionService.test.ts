@@ -8,7 +8,13 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 
-const startRunMock = vi.hoisted(() => vi.fn(async () => ({ mode: 'started' })))
+const startRunMock = vi.hoisted(() =>
+  vi.fn<
+    (input?: unknown) => Promise<{ mode: 'started' } | { mode: 'not-started'; reason: 'busy' | 'session-invalid' }>
+  >(async () => ({
+    mode: 'started'
+  }))
+)
 
 vi.mock('@main/ai/streamManager', () => ({
   startAgentSessionRun: startRunMock
@@ -124,6 +130,11 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
     })
   })
 
+  const interactiveTurnEmitter = new Emitter<{ sessionId: string }>()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', {
+    onInteractiveTurnStarted: interactiveTurnEmitter.event
+  })
+
   MockApplicationUtils.setService('IpcApiService', {
     broadcast: vi.fn()
   })
@@ -132,6 +143,7 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
 
   onTestFinished(async () => {
     await service._doStop()
+    interactiveTurnEmitter.dispose()
     notifEmitter.dispose()
     await connection.close().catch(() => undefined)
     serverExt.close()
@@ -150,6 +162,7 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
     service,
     bus,
     deliveries,
+    interactiveTurnEmitter,
     setServerKey: (next: string) => {
       serverKey = next
     },
@@ -540,5 +553,148 @@ describe('McpEventSubscriptionService', () => {
       },
       { timeout: 3_000 }
     )
+  })
+
+  it('passes real listener and skips fire counting when busy, enforces readonly permissions, persists pendingBatchJson, enforces TTL timers, and trips circuit on 15th fire unless reset by human turn', async () => {
+    const pub = internalEventRegistry.registerEvent({
+      name: 'test.internal_signal',
+      delivery: ['push', 'poll'],
+      heartbeatMs: 30_000
+    })
+    onTestFinished(() => pub.dispose())
+
+    // Pre-existing historical occurrence before watch creation must NOT replay to fresh internal watch (#16).
+    pub.emit({ path: '/tmp/before.ts', kind: 'old' })
+
+    const h = setupHarness()
+    await h.start()
+
+    // #17: missing ttlMs for ttl lifecycle must throw.
+    await expect(
+      h.service.createSubscription({
+        scope: 'session',
+        agentId: 'agent-1',
+        sessionId: 'sess-ttl-err',
+        serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+        eventName: 'test.internal_signal',
+        lifecycle: 'ttl',
+        instruction: 'Missing TTL'
+      })
+    ).rejects.toThrow(/positive/i)
+
+    // Quiet internal ttl watch still expires on schedule (#17).
+    const quietTtl = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-quiet-ttl',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'ttl',
+      ttlMs: 120,
+      instruction: 'Quiet TTL expiry'
+    })
+    await vi.waitFor(
+      () =>
+        expect(h.service.listSubscriptions({ agentId: 'agent-1' }).find((s) => s.id === quietTtl.id)?.status).toBe(
+          'completed'
+        ),
+      { timeout: 2_000 }
+    )
+
+    // #2: Session readonly_notify watch stamps wakeupKind + autoApproveHeadlessTools: false.
+    const sessWatch = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-rw',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'once',
+      debounceMs: 60,
+      instruction: 'Watch read-only',
+      permissionProfile: 'readonly_notify'
+    })
+    pub.emit({ path: '/tmp/after.ts', kind: 'new' })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 2_000 })
+    expect(h.deliveries[0]).toMatchObject({
+      wakeupKind: 'mcp-events',
+      autoApproveHeadlessTools: false
+    })
+    expect(h.deliveries[0].content).not.toContain('/tmp/before.ts')
+    expect(h.service.listSubscriptions({ sessionId: 'sess-rw' })[0]?.status).toBe('completed')
+    void sessWatch
+
+    // #1 + #9 + #21: Standing trigger passes non-empty listeners, does not count busy rejections,
+    // resets streak on interactive turn, persists pendingBatchJson across restart, and opens circuit on 15th fire.
+    const standing = await h.service.createSubscription({
+      scope: 'agent',
+      agentId: 'agent-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'persistent',
+      debounceMs: 60,
+      instruction: 'Standing trigger',
+      reuseSession: true
+    })
+
+    startRunMock.mockResolvedValueOnce({ mode: 'not-started', reason: 'busy' })
+    h.service.ingestOccurrences(standing.id, [
+      { eventId: 'ev-busy-1', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 1 } }
+    ])
+    await vi.waitFor(() => expect(startRunMock).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+    const call0 = startRunMock.mock.calls[0]?.[0] as { listeners?: unknown[] } | undefined
+    expect(Array.isArray(call0?.listeners) && call0.listeners.length >= 1).toBe(true)
+
+    const afterBusy = dbh.db
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.id, standing.id))
+      .get()
+    expect(afterBusy?.consecutiveAutoFires).toBe(0)
+    expect(afterBusy?.pendingBatchJson?.events.map((e) => e.eventId)).toEqual(['ev-busy-1'])
+
+    // Recovering active subscriptions on a fresh service instance flushes durable pendingBatchJson cleanly (#9).
+    startRunMock.mockResolvedValueOnce({ mode: 'started' })
+    await h.service._doStop()
+    BaseService.resetInstances()
+    const restartedService = new McpEventSubscriptionService()
+    onTestFinished(() => restartedService._doStop())
+    await restartedService._doInit()
+    await restartedService._doAllReady()
+    await vi.waitFor(() => expect(startRunMock).toHaveBeenCalledTimes(2), { timeout: 2_000 })
+
+    const afterFlushed = dbh.db
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.id, standing.id))
+      .get()
+    expect(afterFlushed?.consecutiveAutoFires).toBe(1)
+    expect(afterFlushed?.pendingBatchJson).toBeNull()
+
+    // Human turn on sticky session resets consecutiveAutoFires (#21).
+    if (afterFlushed?.stickySessionId) {
+      h.interactiveTurnEmitter.fire({ sessionId: afterFlushed.stickySessionId })
+      expect(
+        dbh.db.select().from(mcpEventSubscriptionTable).where(eq(mcpEventSubscriptionTable.id, standing.id)).get()
+          ?.consecutiveAutoFires
+      ).toBe(0)
+    }
+
+    // 14 prior fires -> 15th fire trips circuit_open IMMEDIATELY (#21).
+    dbh.db
+      .update(mcpEventSubscriptionTable)
+      .set({ consecutiveAutoFires: MCP_EVENTS_CIRCUIT_BREAKER_LIMIT - 1 })
+      .where(eq(mcpEventSubscriptionTable.id, standing.id))
+      .run()
+    restartedService.ingestOccurrences(standing.id, [
+      { eventId: 'ev-15', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 15 } }
+    ])
+    await restartedService.flushBatch(standing.id)
+    const tripped = dbh.db
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.id, standing.id))
+      .get()
+    expect(tripped?.consecutiveAutoFires).toBe(MCP_EVENTS_CIRCUIT_BREAKER_LIMIT)
+    expect(tripped?.status).toBe('circuit_open')
   })
 })

@@ -28,7 +28,6 @@ import type { ComposerMessageSnapshot, ComposerMessageToken } from '@shared/data
 import ChatMarkdown, { type InlineHtmlPreviewMode } from '../markdown/ChatMarkdown'
 import { useMessageRenderConfig, useOptionalMessageListActions } from '../MessageListProvider'
 import CitationsList from './CitationsList'
-import { McpWakeupMessageCard, parseMcpWakeupMessage } from './McpWakeupMessageCard'
 import { useScrollAnchor } from './useScrollAnchor'
 
 interface Props {
@@ -442,10 +441,6 @@ const MainTextBlock: React.FC<Props> = ({
     if (!shouldRenderComposerTokens || !renderInputMessageAsMarkdown || !composer) return undefined
     return buildComposerMessageMarkdownContent(userDisplayContent, composer, id)
   }, [composer, id, renderInputMessageAsMarkdown, shouldRenderComposerTokens, userDisplayContent])
-  const mcpWakeup = useMemo(
-    () => (role === 'user' && !composer ? parseMcpWakeupMessage(content) : null),
-    [composer, content, role]
-  )
   const composerMarkdownComponents = useMemo<Partial<Components>>(
     () => ({
       span: ({ children, ...props }) => {
@@ -485,37 +480,33 @@ const MainTextBlock: React.FC<Props> = ({
         </Flex>
       )}
       {role === 'user' ? (
-        mcpWakeup ? (
-          <McpWakeupMessageCard id={id} wakeup={mcpWakeup} />
-        ) : (
-          <CollapsibleUserMessageContent
-            isCollapsible={isUserContentCollapsible}
-            isExpanded={isUserContentExpanded}
-            onToggle={() => setUserContentExpanded((expanded) => !expanded)}>
-            {composerMarkdownContent ? (
-              <ChatMarkdown
-                block={{ ...block, content: composerMarkdownContent.markdown }}
-                components={composerMarkdownComponents}
-                postProcess={processContent}
-                trustedCitations={trustedCitations}
-              />
-            ) : shouldRenderComposerTokens || !renderInputMessageAsMarkdown ? (
-              <p className="markdown" style={{ whiteSpace: 'pre-wrap' }}>
-                {shouldRenderComposerTokens
-                  ? renderComposerMessageContent(
-                      userDisplayContent,
-                      composer,
-                      readOnlyFilePreviews,
-                      onReadOnlyFilePreviewActivate,
-                      hiddenComposerTokens
-                    )
-                  : userDisplayContent}
-              </p>
-            ) : (
-              <ChatMarkdown block={block} postProcess={processContent} trustedCitations={trustedCitations} />
-            )}
-          </CollapsibleUserMessageContent>
-        )
+        <CollapsibleUserMessageContent
+          isCollapsible={isUserContentCollapsible}
+          isExpanded={isUserContentExpanded}
+          onToggle={() => setUserContentExpanded((expanded) => !expanded)}>
+          {composerMarkdownContent ? (
+            <ChatMarkdown
+              block={{ ...block, content: composerMarkdownContent.markdown }}
+              components={composerMarkdownComponents}
+              postProcess={processContent}
+              trustedCitations={trustedCitations}
+            />
+          ) : shouldRenderComposerTokens || !renderInputMessageAsMarkdown ? (
+            <p className="markdown" style={{ whiteSpace: 'pre-wrap' }}>
+              {shouldRenderComposerTokens
+                ? renderComposerMessageContent(
+                    userDisplayContent,
+                    composer,
+                    readOnlyFilePreviews,
+                    onReadOnlyFilePreviewActivate,
+                    hiddenComposerTokens
+                  )
+                : userDisplayContent}
+            </p>
+          ) : (
+            <ChatMarkdown block={block} postProcess={processContent} trustedCitations={trustedCitations} />
+          )}
+        </CollapsibleUserMessageContent>
       ) : (
         <StreamText
           wait={!!content}

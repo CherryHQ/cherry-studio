@@ -295,4 +295,74 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     await expect(modernConn.cancelTask('t1')).rejects.toThrow(Error)
     expect(ProtocolError).toBeDefined()
   })
+
+  it('respects polling interval after tasks/update and avoids duplicate elicitation prompts on stale reads', async () => {
+    const { connection } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool('wizard_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
+        void (async () => {
+          try {
+            await handle.requestInput({
+              confirm: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: 'Continue?',
+                  requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
+                }
+              }
+            })
+            handle.complete({ content: [{ type: 'text', text: 'wizard-done' }] })
+          } catch {
+            // Closed on teardown.
+          }
+        })()
+        return result as never
+      })
+    })
+
+    const origGetTask = connection.getTask.bind(connection)
+    let firstPromptPoll = true
+    let cachedStaleInput: Awaited<ReturnType<ClientMcpConnection['getTask']>> | undefined
+    vi.spyOn(connection, 'updateTask').mockResolvedValueOnce(undefined)
+    const getSpy = vi.spyOn(connection, 'getTask').mockImplementation(async (taskId, opts) => {
+      const real = await origGetTask(taskId, opts)
+      if (real.status === 'input_required' && firstPromptPoll) {
+        firstPromptPoll = false
+        cachedStaleInput = real
+        return real
+      }
+      if (cachedStaleInput) {
+        const stale = cachedStaleInput
+        cachedStaleInput = undefined
+        return stale
+      }
+      if (real.status === 'input_required') {
+        return {
+          ...real,
+          status: 'completed',
+          result: { content: [{ type: 'text', text: 'wizard-done' }] }
+        } as never
+      }
+      return real
+    })
+
+    const elicitSpy = vi.fn(async () => ({ action: 'accept' as const, content: { ok: true } }))
+    const startedAt = Date.now()
+    const res = await connection.callTool(
+      'wizard_job',
+      {},
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        interactionContext: { requestElicitation: elicitSpy }
+      }
+    )
+
+    expect(res).toMatchObject({ content: [{ type: 'text', text: 'wizard-done' }] })
+    // Elicitation must only be prompted once even when getTask transiently repeats the same input_required payload.
+    expect(elicitSpy).toHaveBeenCalledTimes(1)
+    expect(getSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(900)
+  })
 })

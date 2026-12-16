@@ -142,7 +142,7 @@ export function createIndexDocumentsJobHandler(
         if (!written) return
 
         reportKnowledgeProgress(ctx, 100, { stage: 'done', currentFile: 1, totalFiles: 1 })
-        return { embedded: rebuildInput.usesEmbeddings }
+        return { embedded: rebuildInput.usesEmbeddings, written: true }
       } finally {
         lingerEmbeddingProgress(ctx.input.itemId)
       }
@@ -150,7 +150,9 @@ export function createIndexDocumentsJobHandler(
 
     async onSettled(event) {
       await markKnowledgeItemFailedOnSettled(event, logger, 'Failed to flip knowledge item to failed in onSettled')
-      if (event.status !== 'completed' || !(event.output as { embedded?: boolean } | undefined)?.embedded) return
+      if (event.status !== 'completed') return
+      const output = event.output as { embedded?: boolean; written?: boolean } | undefined
+      if (!output?.written && !output?.embedded) return
       try {
         const item = knowledgeItemService.getById(event.input.itemId)
         if (item.status === 'deleting') return
@@ -160,6 +162,7 @@ export function createIndexDocumentsJobHandler(
           itemId: item.id,
           name: getKnowledgeItemDisplayTitle(item)
         })
+        if (!output?.embedded) return
         await application.get('NotificationService').publish(
           {
             eventKey: `knowledge:${event.jobId}`,

@@ -21,13 +21,21 @@ import {
   McpElicitationFields
 } from './McpElicitationFields'
 
-function firstElicitParams(detail: McpTaskDetail | null): ElicitationParams {
-  if (!detail?.pendingInputRequests) return {}
-  for (const raw of Object.values(detail.pendingInputRequests)) {
+interface ElicitationEntry {
+  key: string
+  params: ElicitationParams
+}
+
+function listElicitEntries(detail: McpTaskDetail | null): ElicitationEntry[] {
+  if (!detail?.pendingInputRequests) return [{ key: 'default', params: {} }]
+  const entries: ElicitationEntry[] = []
+  for (const [key, raw] of Object.entries(detail.pendingInputRequests)) {
     const req = raw as { method?: unknown; params?: ElicitationParams } | null
-    if (req?.method === 'elicitation/create') return req.params ?? {}
+    if (req?.method === 'elicitation/create') {
+      entries.push({ key, params: req.params ?? {} })
+    }
   }
-  return {}
+  return entries.length > 0 ? entries : [{ key: 'default', params: {} }]
 }
 
 function parseSafeExternalUrl(rawUrl: string | undefined): URL | undefined {
@@ -51,29 +59,51 @@ export interface McpTaskRespondDialogProps {
 
 /**
  * Shared confirmation dialog for background MCP tasks paused in `input_required`,
- * supporting schema-driven form elicitation and safe external URL authorization.
+ * supporting independent per-key schema-driven form elicitation and external URL authorization.
  */
 export function McpTaskRespondDialog({ detail, onClose, onSubmitted }: McpTaskRespondDialogProps) {
   const { t } = useTranslation()
-  const params = firstElicitParams(detail)
-  const schema = params.requestedSchema
-  const isUrlMode = params.mode === 'url'
-  const safeUrl = parseSafeExternalUrl(isUrlMode ? params.url : undefined)
+  const entries = listElicitEntries(detail)
   const formRef = useRef<HTMLFormElement>(null)
 
-  const [values, setValues] = useState<Record<string, unknown>>(() => getInitialElicitationValues(schema))
+  const [valuesByKey, setValuesByKey] = useState<Record<string, Record<string, unknown>>>(() =>
+    Object.fromEntries(entries.map((entry) => [entry.key, getInitialElicitationValues(entry.params.requestedSchema)]))
+  )
   const [submitting, setSubmitting] = useState(false)
   const [errorText, setErrorText] = useState<string>()
 
+  const primary = entries[0]
+  const allUrlMode = entries.every((entry) => entry.params.mode === 'url')
+  const anyUnparseableUrl = entries.some(
+    (entry) => entry.params.mode === 'url' && !parseSafeExternalUrl(entry.params.url)
+  )
+  const missingRequired = entries.some(
+    (entry) =>
+      entry.params.mode !== 'url' &&
+      hasMissingRequiredElicitationFields(entry.params.requestedSchema, valuesByKey[entry.key] ?? {})
+  )
+
   const submit = async (decision: 'accept' | 'decline' | 'cancel') => {
-    if (decision === 'accept' && !isUrlMode && !formRef.current?.reportValidity()) return
+    if (decision === 'accept' && !allUrlMode && !formRef.current?.reportValidity()) return
     setSubmitting(true)
     setErrorText(undefined)
     try {
+      const responses = Object.fromEntries(
+        entries.map((entry) => [
+          entry.key,
+          {
+            decision,
+            ...(decision === 'accept' && entry.params.mode !== 'url' ? { value: valuesByKey[entry.key] ?? {} } : {})
+          }
+        ])
+      )
       await ipcApi.request('mcp.task.respond_input', {
         taskId: detail.id,
         decision,
-        ...(decision === 'accept' && !isUrlMode ? { value: values } : {}),
+        ...(entries.length === 1 && decision === 'accept' && primary.params.mode !== 'url'
+          ? { value: valuesByKey[primary.key] ?? {} }
+          : {}),
+        responses,
         ...(detail.questionDigest ? { questionDigest: detail.questionDigest } : {})
       })
       onSubmitted?.(decision)
@@ -85,9 +115,14 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted }: McpTaskRe
     }
   }
 
-  const title = params.message?.trim() || t('settings.mcp.tasks.respond_title')
-  const description = params.message?.trim() ? undefined : t('settings.mcp.interaction.elicitation.description')
-  const missingRequired = !isUrlMode && hasMissingRequiredElicitationFields(schema, values)
+  const title =
+    entries.length === 1
+      ? primary.params.message?.trim() || t('settings.mcp.tasks.respond_title')
+      : t('settings.mcp.tasks.respond_title')
+  const description =
+    entries.length === 1 && primary.params.message?.trim()
+      ? undefined
+      : t('settings.mcp.interaction.elicitation.description')
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -111,38 +146,60 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted }: McpTaskRe
             event.preventDefault()
             void submit('accept')
           }}
-          className="max-h-80 space-y-3 overflow-auto">
-          {isUrlMode && params.url ? (
-            <div className="space-y-2">
-              <pre className="whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-2.5 text-xs">
-                {params.url}
-              </pre>
-              {safeUrl && <p className="break-all text-xs font-medium">{safeUrl.host}</p>}
-              <p className="text-xs text-muted-foreground">{t('settings.mcp.interaction.url.instructions')}</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!safeUrl || submitting}
-                onClick={() =>
-                  safeUrl &&
-                  void ipcApi
-                    .request('system.shell.open_external_website', safeUrl.href)
-                    .catch((error) => setErrorText(error instanceof Error ? error.message : String(error)))
+          className="max-h-80 space-y-4 overflow-auto">
+          {entries.map((entry, idx) => {
+            const entryTitle = entry.params.message?.trim() || title
+            const isUrl = entry.params.mode === 'url'
+            const safeUrl = parseSafeExternalUrl(isUrl ? entry.params.url : undefined)
+            const entryValues = valuesByKey[entry.key] ?? {}
+            return (
+              <div
+                key={entry.key}
+                className={
+                  entries.length > 1 && idx > 0 ? 'space-y-2 border-t border-border-subtle pt-3' : 'space-y-2'
                 }>
-                <ExternalLink aria-hidden="true" className="mr-1.5 size-3.5" />
-                {t('common.open')}
-              </Button>
-            </div>
-          ) : (
-            <McpElicitationFields
-              idPrefix={`mcp-task-${detail.id}`}
-              schema={schema}
-              headerMessage={title}
-              values={values}
-              onValueChange={(name, next) => setValues((prev) => ({ ...prev, [name]: next }))}
-            />
-          )}
+                {entries.length > 1 && (
+                  <p className="text-xs font-medium text-foreground">{entry.params.message?.trim() || entry.key}</p>
+                )}
+                {isUrl && entry.params.url ? (
+                  <div className="space-y-2">
+                    <pre className="whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-2.5 text-xs">
+                      {entry.params.url}
+                    </pre>
+                    {safeUrl && <p className="break-all text-xs font-medium">{safeUrl.host}</p>}
+                    <p className="text-xs text-muted-foreground">{t('settings.mcp.interaction.url.instructions')}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!safeUrl || submitting}
+                      onClick={() =>
+                        safeUrl &&
+                        void ipcApi
+                          .request('system.shell.open_external_website', safeUrl.href)
+                          .catch((error) => setErrorText(error instanceof Error ? error.message : String(error)))
+                      }>
+                      <ExternalLink aria-hidden="true" className="mr-1.5 size-3.5" />
+                      {t('common.open')}
+                    </Button>
+                  </div>
+                ) : (
+                  <McpElicitationFields
+                    idPrefix={`mcp-task-${detail.id}-${entry.key}`}
+                    schema={entry.params.requestedSchema}
+                    headerMessage={entryTitle}
+                    values={entryValues}
+                    onValueChange={(name, next) =>
+                      setValuesByKey((prev) => ({
+                        ...prev,
+                        [entry.key]: { ...prev[entry.key], [name]: next }
+                      }))
+                    }
+                  />
+                )}
+              </div>
+            )
+          })}
           {errorText && (
             <p role="alert" className="text-xs text-destructive">
               {errorText}
@@ -154,12 +211,12 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted }: McpTaskRe
             type="button"
             variant="ghost"
             disabled={submitting}
-            onClick={() => void submit(isUrlMode ? 'decline' : 'cancel')}>
-            {isUrlMode ? t('common.decline') : t('common.cancel')}
+            onClick={() => void submit(allUrlMode ? 'decline' : 'cancel')}>
+            {allUrlMode ? t('common.decline') : t('common.cancel')}
           </Button>
           <Button
             type="button"
-            disabled={submitting || (isUrlMode && !safeUrl) || missingRequired}
+            disabled={submitting || anyUnparseableUrl || missingRequired}
             onClick={() => void submit('accept')}>
             {t('common.confirm')}
           </Button>

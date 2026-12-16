@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
+
 export const AgentSessionDeliveryStatusSchema = z.enum(['accepted', 'delivering', 'consumed', 'failed'])
 export type AgentSessionDeliveryStatus = z.infer<typeof AgentSessionDeliveryStatusSchema>
 
@@ -39,7 +41,10 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   sourceMessageId: z.string().nullable(),
   outcome: AgentSessionDeliveryOutcomeSchema.nullable(),
   error: AgentSessionDeliveryErrorSchema.nullable(),
-  statusAt: z.iso.datetime()
+  statusAt: z.iso.datetime(),
+  wakeupKind: z.enum(['mcp-task', 'mcp-events']).optional(),
+  autoApproveHeadlessTools: z.boolean().optional(),
+  permissionModeOverride: z.enum(AGENT_PERMISSION_MODES).optional()
 })
 export type AgentSessionDeliveryEnvelope = z.infer<typeof AgentSessionDeliveryEnvelopeSchema>
 

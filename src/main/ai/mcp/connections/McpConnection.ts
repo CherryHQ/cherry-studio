@@ -106,6 +106,8 @@ export interface McpConnection {
   listTools(cacheMode?: CacheMode, signal?: AbortSignal): Promise<Tool[]>
   callTool(name: string, args: unknown, options: McpCallToolOptions): Promise<CallToolResult>
   callToolOrTask(name: string, args: unknown, options: McpCallToolOptions): Promise<McpCallToolOrTaskResult>
+  subscribeTaskNotifications?(taskIds: string[], signal?: AbortSignal): Promise<void>
+  validateToolResultOutput?(name: string, result: CallToolResult, signal: AbortSignal): Promise<void>
   getTask(taskId: string, options?: McpRequestOptions): Promise<DetailedTask>
   updateTask(taskId: string, inputResponses: Record<string, unknown>, options?: McpRequestOptions): Promise<void>
   cancelTask(taskId: string, options?: McpRequestOptions): Promise<void>

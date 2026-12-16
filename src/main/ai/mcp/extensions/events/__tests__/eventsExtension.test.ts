@@ -1,8 +1,17 @@
-import { Client, InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/client'
+import http from 'node:http'
+
+import {
+  Client,
+  InMemoryTransport,
+  ProtocolError,
+  ProtocolErrorCode,
+  StreamableHTTPClientTransport
+} from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { withMcpEventsHttpHeaders } from '../../mcpParamHeaders'
 import {
   classifyDesktopEventSupport,
   EventsClientExtension,
@@ -11,6 +20,8 @@ import {
   ListEventsResultSchema,
   type McpEventStreamNotification,
   normalizeEventPollMs,
+  PollEventsResultSchema,
+  EventStreamActiveParamsSchema,
   validateEventHeaders
 } from '../index'
 
@@ -152,5 +163,210 @@ describe('MCP Events SEP-3415 extension (2026-07-28)', () => {
     await expect(client.request({ method: 'events/list', params: {} }, ListEventsResultSchema)).rejects.toSatisfy(
       (err: unknown) => err instanceof ProtocolError && err.code === ProtocolErrorCode.MissingRequiredClientCapability
     )
+  })
+
+  it('normalizes absent cursors to null and avoids replaying buffered history on cursorless poll', () => {
+    expect(PollEventsResultSchema.parse({ events: [], truncated: false, hasMore: false, nextPollMs: 1_000 })).toEqual({
+      events: [],
+      cursor: null,
+      truncated: false,
+      hasMore: false,
+      nextPollMs: 1_000
+    })
+    expect(
+      EventStreamActiveParamsSchema.parse({
+        truncated: false,
+        heartbeatMs: 5_000,
+        _meta: { 'io.modelcontextprotocol/subscriptionId': 1 }
+      }).cursor
+    ).toBeNull()
+
+    const bus = new InMemoryEventBus(10)
+    bus.registerEvent({ name: 'repo.commit', delivery: ['poll'] })
+    bus.emit('repo.commit', { sha: 'old' }, { eventId: 'old-1' })
+
+    const fresh = bus.poll('repo.commit')
+    expect(fresh.events).toEqual([])
+    expect(fresh.cursor).toBe('1')
+  })
+
+  it('correlates concurrent events/stream activations strictly by request ID', async () => {
+    const clientExt = new EventsClientExtension()
+    const client = new Client(
+      { name: 'corr-client', version: '1.0.0' },
+      { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const capturedOpenIds: Array<{ name: string; id: string | number }> = []
+    const origServerSend = serverTransport.send.bind(serverTransport)
+
+    serverTransport.onmessage = (msg) => {
+      const req = msg as { id?: string | number; method?: string; params?: { name?: string } }
+      if (req.method === 'server/discover') {
+        void origServerSend({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            supportedVersions: ['2026-07-28'],
+            capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } }
+          }
+        } as never)
+        return
+      }
+      if (req.method === 'initialize') {
+        void origServerSend({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            protocolVersion: '2026-07-28',
+            capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } },
+            serverInfo: { name: 'mock', version: '1.0.0' }
+          }
+        } as never)
+        return
+      }
+      if (req.method === 'events/stream' && req.id !== undefined && req.params?.name) {
+        capturedOpenIds.push({ name: req.params.name, id: req.id })
+        if (capturedOpenIds.length === 2) {
+          // Activate in REVERSE request order to verify request-ID correlation.
+          const [first, second] = capturedOpenIds
+          for (const target of [second, first]) {
+            void origServerSend({
+              jsonrpc: '2.0',
+              method: 'notifications/events/active',
+              params: {
+                cursor: `cur:${target.name}`,
+                truncated: false,
+                heartbeatMs: 10_000,
+                _meta: { 'io.modelcontextprotocol/subscriptionId': target.id }
+              }
+            } as never)
+          }
+        }
+      }
+    }
+
+    await client.connect(clientTransport)
+    cleanups.push(async () => {
+      clientExt.closeAll()
+      await client.close()
+    })
+
+    const [s1, s2] = await Promise.all([
+      clientExt.openStream({ name: 'alpha.event' }),
+      clientExt.openStream({ name: 'beta.event' })
+    ])
+    expect(s1.cursor).toBe('cur:alpha.event')
+    expect(s2.cursor).toBe('cur:beta.event')
+    expect(s1.streamId).not.toBe(s2.streamId)
+  })
+
+  it('sends Mcp-Name and Mcp-Param-* HTTP headers on Streamable HTTP events/poll requests', async () => {
+    const receivedHeaders: Array<Record<string, string | string[] | undefined>> = []
+    let rpcSeq = 0
+    const httpServer = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        const bodyText = Buffer.concat(chunks).toString('utf8')
+        const parsed = bodyText ? (JSON.parse(bodyText) as { id?: unknown; method?: string }) : null
+        receivedHeaders.push(req.headers)
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        if (parsed?.method === 'server/discover') {
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                supportedVersions: ['2026-07-28'],
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } }
+              }
+            })
+          )
+          return
+        }
+        if (parsed?.method === 'initialize') {
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                protocolVersion: '2026-07-28',
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } },
+                serverInfo: { name: 'http-events', version: '1.0.0' }
+              }
+            })
+          )
+          return
+        }
+        if (parsed?.method === 'events/list') {
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                resultType: 'complete',
+                events: [
+                  {
+                    name: 'repo.issue',
+                    delivery: ['poll'],
+                    inputSchema: {
+                      type: 'object',
+                      properties: {
+                        repo: { type: 'string', 'x-mcp-header': 'Repo' }
+                      }
+                    }
+                  }
+                ]
+              }
+            })
+          )
+          return
+        }
+        if (parsed?.method === 'events/poll') {
+          rpcSeq++
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                resultType: 'complete',
+                events: [],
+                cursor: String(rpcSeq),
+                truncated: false,
+                hasMore: false,
+                nextPollMs: 1_000
+              }
+            })
+          )
+          return
+        }
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed?.id ?? null, result: { resultType: 'complete' } }))
+      })
+    })
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', () => resolve()))
+    const address = httpServer.address()
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port')
+    const url = new URL(`http://127.0.0.1:${address.port}/mcp`)
+
+    const clientExt = new EventsClientExtension()
+    const client = new Client(
+      { name: 'http-events-client', version: '1.0.0' },
+      { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const transport = new StreamableHTTPClientTransport(url, { fetch: withMcpEventsHttpHeaders(fetch) })
+    await client.connect(transport)
+    cleanups.push(async () => {
+      clientExt.closeAll()
+      await client.close()
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+    })
+
+    await clientExt.listEvents()
+    await clientExt.pollEvents({ name: 'repo.issue', arguments: { repo: 'cherry-studio' } })
+
+    const pollHeaders = receivedHeaders.at(-1)
+    expect(pollHeaders?.['mcp-name']).toBe('repo.issue')
+    expect(pollHeaders?.['mcp-param-repo']).toBe('cherry-studio')
   })
 })

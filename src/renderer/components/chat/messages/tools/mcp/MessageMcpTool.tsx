@@ -167,6 +167,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const { t } = useTranslation()
   const { messageFont, fontSize } = useMessageRenderConfig()
   const [progress, setProgress] = useState<number>(0)
+  const [taskStatusMessage, setTaskStatusMessage] = useState<string | null>(null)
   const { setTimeoutTimer } = useTimer()
   const actions = useOptionalMessageListActions()
   const copyText = actions?.copyText
@@ -197,6 +198,16 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
       unsubscribe?.()
     }
   }, [id, subscribeToolProgress])
+
+  useIpcOn('mcp.tool.call_progress', (data) => {
+    if (data.callId === id && data.statusMessage !== undefined) {
+      setTaskStatusMessage(data.statusMessage || null)
+    }
+  })
+
+  useEffect(() => {
+    if (isDone || isError) setTaskStatusMessage(null)
+  }, [isDone, isError])
 
   // Auto-expand when streaming, auto-collapse when done
   useEffect(() => {
@@ -264,6 +275,9 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
             <TitleContent>
               <ToolName className="min-w-0 items-center gap-1">
                 <span className="truncate">{headerTitle}</span>
+                {!isDone && !isError && taskStatusMessage && (
+                  <span className="truncate text-xs font-normal text-muted-foreground">· {taskStatusMessage}</span>
+                )}
               </ToolName>
               <TitleActions>
                 {progress > 0 ? (

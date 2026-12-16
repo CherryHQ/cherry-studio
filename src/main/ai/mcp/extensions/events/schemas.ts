@@ -87,7 +87,11 @@ export type PollEventsParams = z.infer<typeof PollEventsParamsSchema>
 
 export const PollEventsResultSchema = z.looseObject({
   events: z.array(EventOccurrenceSchema),
-  cursor: z.string().nullable(),
+  cursor: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
   truncated: z.boolean(),
   hasMore: z.boolean(),
   nextPollMs: z.number().int().nonnegative(),
@@ -116,7 +120,11 @@ export const StreamEventsResultSchema = z.looseObject({
 export type StreamEventsResult = z.infer<typeof StreamEventsResultSchema>
 
 export const EventStreamActiveParamsSchema = z.looseObject({
-  cursor: z.string().nullable(),
+  cursor: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
   truncated: z.boolean(),
   heartbeatMs: z.number().int().positive(),
   _meta: StreamMetaSchema

@@ -5,10 +5,13 @@ import {
   type ClientExtensionContext,
   type InputRequiredResult,
   isInputRequiredResult,
+  ProtocolError,
   type RequestOptions,
+  type Tool,
   withInputRequired
 } from '@modelcontextprotocol/client'
 
+import { buildMcpParamHeadersForSchema, MCP_HEADER_MISMATCH_ERROR_CODE } from '../mcpParamHeaders'
 import {
   type CallToolOrTaskOutcome,
   CallToolOrTaskWireResultSchema,
@@ -52,18 +55,68 @@ export class TasksClientExtension implements ClientExtension {
 
   public async callToolOrTask(
     params: CallToolRequest['params'],
-    options?: RequestOptions & { allowInputRequired: true }
+    options?: RequestOptions & {
+      allowInputRequired: true
+      toolDefinition?: Tool
+      refreshToolDefinition?: () => Promise<Tool | undefined>
+    }
   ): Promise<ForwardCallToolOrTaskOutcome>
   public async callToolOrTask(
     params: CallToolRequest['params'],
-    options?: RequestOptions
+    options?: RequestOptions & {
+      toolDefinition?: Tool
+      refreshToolDefinition?: () => Promise<Tool | undefined>
+    }
   ): Promise<CallToolOrTaskOutcome>
   public async callToolOrTask(
     params: CallToolRequest['params'],
-    options?: RequestOptions
+    options?: RequestOptions & {
+      allowInputRequired?: boolean
+      toolDefinition?: Tool
+      refreshToolDefinition?: () => Promise<Tool | undefined>
+    }
   ): Promise<ForwardCallToolOrTaskOutcome> {
     const client = this.requireSupportedClient()
-    const raw = await client.request({ method: 'tools/call', params }, ForwardableCallToolOrTaskSchema, options)
+    const mirroringActive = client.getProtocolEra() === 'modern'
+    let definition = options?.toolDefinition
+    const buildOptions = (): RequestOptions | undefined => {
+      if (!mirroringActive || !definition?.inputSchema) return options
+      const paramHeaders = buildMcpParamHeadersForSchema(definition.inputSchema, params.arguments)
+      if (Object.keys(paramHeaders).length === 0) return options
+      return {
+        ...options,
+        headers: {
+          ...paramHeaders,
+          ...options?.headers
+        }
+      }
+    }
+
+    const executeCall = () =>
+      client.request({ method: 'tools/call', params }, ForwardableCallToolOrTaskSchema, buildOptions())
+    const raw = await executeCall().catch(async (error) => {
+      if (
+        mirroringActive &&
+        ProtocolError.isInstance(error) &&
+        error.code === MCP_HEADER_MISMATCH_ERROR_CODE &&
+        !options?.signal?.aborted
+      ) {
+        if (options?.refreshToolDefinition) {
+          definition = (await options.refreshToolDefinition().catch(() => undefined)) ?? definition
+        } else {
+          const refreshed = await client
+            .listTools(undefined, {
+              cacheMode: 'refresh',
+              signal: options?.signal,
+              timeout: options?.timeout
+            })
+            .catch(() => undefined)
+          definition = refreshed?.tools.find((t) => t.name === params.name) ?? definition
+        }
+        return executeCall()
+      }
+      throw error
+    })
     if (isInputRequiredResult(raw)) {
       return { kind: 'input_required', result: raw }
     }

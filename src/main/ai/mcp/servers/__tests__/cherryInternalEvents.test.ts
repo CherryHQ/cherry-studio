@@ -91,7 +91,10 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
     await vi.waitFor(() =>
       expect(notifications.some((n) => n.kind === 'event' && n.event.name === 'test.dynamic')).toBe(true)
     )
-    const polled = await connection.pollEvents({ name: 'test.dynamic' })
+    // Cursorless poll starts at the current high-watermark without replaying buffered history.
+    const cursorless = await connection.pollEvents({ name: 'test.dynamic' })
+    expect(cursorless.events).toEqual([])
+    const polled = await connection.pollEvents({ name: 'test.dynamic', cursor: '0' })
     expect(polled.events.at(-1)?.data).toEqual({ message: 'hello' })
 
     publisher.dispose()

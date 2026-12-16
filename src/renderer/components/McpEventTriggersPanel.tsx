@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -5,7 +6,7 @@ import { Badge, Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
+import type { McpEventCatalogItem, McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 const logger = loggerService.withContext('McpEventTriggersPanel')
 const CIRCUIT_BREAKER_LIMIT = 15
@@ -39,6 +40,8 @@ export function McpEventTriggersPanel({
 }: McpEventTriggersPanelProps = {}) {
   const { t } = useTranslation()
   const [subscriptions, setSubscriptions] = useState<McpEventSubscriptionSummary[]>([])
+  const [catalog, setCatalog] = useState<McpEventCatalogItem[]>([])
+  const [catalogOpen, setCatalogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -51,6 +54,14 @@ export function McpEventTriggersPanel({
         }
       })
       .catch((error) => logger.warn('Failed to load MCP event triggers', error as Error))
+    void ipcApi
+      .request('mcp.events.list_catalog', {})
+      .then((items) => {
+        if (mounted && Array.isArray(items)) {
+          setCatalog(items)
+        }
+      })
+      .catch((error) => logger.debug('Failed to load MCP event catalog', error as Error))
     return () => {
       mounted = false
     }
@@ -65,7 +76,7 @@ export function McpEventTriggersPanel({
     else onSubscriptionUpdated?.(updated)
   })
 
-  if (subscriptions.length === 0) return null
+  if (subscriptions.length === 0 && catalog.length === 0) return null
 
   const activeCount = subscriptions.filter((sub) => sub.status === 'active').length
 
@@ -185,6 +196,37 @@ export function McpEventTriggersPanel({
           )
         })}
       </div>
+      {catalog.length > 0 && (
+        <div className="mt-2 border-t border-border-subtle pt-1.5" data-testid="mcp-event-catalog-section">
+          <button
+            type="button"
+            aria-expanded={catalogOpen}
+            onClick={() => setCatalogOpen((prev) => !prev)}
+            className="flex w-full cursor-pointer items-center justify-between gap-1.5 border-none bg-transparent px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
+            <span className="inline-flex items-center gap-1">
+              {catalogOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+              {t('settings.mcp.events.catalog_title')}
+            </span>
+            <span className="tabular-nums">{catalog.length}</span>
+          </button>
+          {catalogOpen && (
+            <ul className="mt-1 space-y-1 px-2">
+              {catalog.map((item) => (
+                <li
+                  key={`${item.serverId}\0${item.name}`}
+                  className="flex items-center justify-between gap-1.5 py-0.5 text-xs">
+                  <span className="min-w-0 flex-1 truncate" title={item.description || item.name}>
+                    {item.serverName} · {item.name}
+                  </span>
+                  <Badge variant={item.supported ? 'secondary' : 'outline'} className="shrink-0 text-[10px]">
+                    {item.supported ? (item.preferredMode ?? 'push') : t('settings.mcp.events.unsupported')}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   )
 }

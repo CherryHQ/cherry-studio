@@ -3759,6 +3759,9 @@ export class AgentSessionMessageService {
     receiverSessionId: string
     content: string
     replyPolicy?: AgentSessionDeliveryReplyPolicy
+    wakeupKind?: 'mcp-task' | 'mcp-events'
+    autoApproveHeadlessTools?: boolean
+    permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
   }): AgentSessionMessageEntity {
     const content = input.content.trim()
     if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
@@ -3844,6 +3847,9 @@ export class AgentSessionMessageService {
       receiverSessionId: string
       content: string
       replyPolicy?: AgentSessionDeliveryReplyPolicy
+      wakeupKind?: 'mcp-task' | 'mcp-events'
+      autoApproveHeadlessTools?: boolean
+      permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
     }
   ): AgentSessionMessageEntity {
     const [sender] = tx
@@ -3917,7 +3923,12 @@ export class AgentSessionMessageService {
       sourceMessageId: null,
       outcome: null,
       error: null,
-      statusAt
+      statusAt,
+      ...(input.wakeupKind ? { wakeupKind: input.wakeupKind } : {}),
+      ...(input.autoApproveHeadlessTools !== undefined
+        ? { autoApproveHeadlessTools: input.autoApproveHeadlessTools }
+        : {}),
+      ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
     }
 
     const replyAnchor =

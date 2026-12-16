@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e791ec6d-79bc-4157-ad38-8f8728fbb6b4",
+  "id": "cdd441aa-c26c-4a50-949d-981f70b60184",
   "prevId": "783b9e1c-1bf4-4c22-be1a-b7fb9a2f7313",
   "tables": {
     "agent": {
@@ -5737,6 +5737,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "pending_batch_json": {
+          "name": "pending_batch_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "consecutive_auto_fires": {
           "name": "consecutive_auto_fires",
           "type": "integer",
@@ -6265,6 +6272,20 @@
           "autoincrement": false,
           "default": false
         },
+        "cancel_requested_at": {
+          "name": "cancel_requested_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pending_wake_status": {
+          "name": "pending_wake_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "wake_sent_at": {
           "name": "wake_sent_at",
           "type": "integer",
@@ -6299,6 +6320,7 @@
           "name": "mcp_task_server_remote_uidx",
           "columns": [
             "server_id",
+            "server_key",
             "remote_task_id"
           ],
           "isUnique": true
@@ -6316,6 +6338,13 @@
           "columns": [
             "status",
             "expires_at"
+          ],
+          "isUnique": false
+        },
+        "mcp_task_pending_wake_idx": {
+          "name": "mcp_task_pending_wake_idx",
+          "columns": [
+            "pending_wake_status"
           ],
           "isUnique": false
         }

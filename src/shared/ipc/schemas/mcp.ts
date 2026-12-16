@@ -183,6 +183,15 @@ export const mcpRequestSchemas = {
       taskId: z.string().min(1),
       decision: interactionDecision,
       value: z.unknown().optional(),
+      responses: z
+        .record(
+          z.string(),
+          z.object({
+            decision: interactionDecision,
+            value: z.unknown().optional()
+          })
+        )
+        .optional(),
       questionDigest: z.string().optional()
     }),
     output: z.boolean()
