@@ -22,6 +22,7 @@ import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
 import {
   type AgentRuntimeConnectInput,
   type AgentSessionRuntimeDriver,
+  nativeContextUnavailableError,
   NativeContextUnavailableError,
   unavailableNativeContext
 } from '../types'
@@ -267,7 +268,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const opened = await this.connectBranch(input, context)
     if (!('status' in opened)) return opened
     // An idle reopen may be waiting for an already-admitted delivery to resume.
-    if (input.headless === undefined) throw new NativeContextUnavailableError(opened.reason)
+    if (input.headless === undefined) throw nativeContextUnavailableError(opened)
     logger.warn('Rebuilding a missing Durable context from session messages', {
       sessionId: input.sessionId,
       contextId: context.id,
@@ -280,7 +281,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       }
     }
     const rebuilt = await this.connectBranch(input, replacement)
-    if ('status' in rebuilt) throw new NativeContextUnavailableError(rebuilt.reason)
+    if ('status' in rebuilt) throw nativeContextUnavailableError(rebuilt)
     return rebuilt
   }
 

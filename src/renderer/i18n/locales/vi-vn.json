@@ -1941,6 +1941,8 @@
   "error.diagnostics.preparing_result": "Đang chuẩn bị kết quả…",
   "error.diagnostics.result": "Kết quả chẩn đoán",
   "error.diagnostics.result_summary": "<fixed>Đã sửa: {{fixed}}; </fixed><attention>cần chú ý: {{attention}}</attention>.",
+  "error.durable_database_failed": "Không thể khởi tạo hoặc đọc cơ sở dữ liệu cục bộ của phiên làm việc. Có thể một bảng bị thiếu hoặc bị hỏng. Hãy thử lại hoặc xem đường dẫn cơ sở dữ liệu và lỗi SQLite trong phần chi tiết lỗi.",
+  "error.durable_sqlite_failed": "Không thể khởi tạo hoặc đọc cơ sở dữ liệu cục bộ của phiên làm việc. Hãy thử lại hoặc xem đường dẫn cơ sở dữ liệu và lỗi SQLite trong phần chi tiết lỗi.",
   "error.durable_storage_failed": "Không thể truy cập dữ liệu tác nhân cục bộ. Hãy kiểm tra dung lượng đĩa và quyền thư mục rồi thử lại. Xem đường dẫn trong chi tiết lỗi.",
   "error.errors": "Lỗi",
   "error.finishReason": "Lý do kết thúc",

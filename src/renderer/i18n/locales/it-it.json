@@ -1941,6 +1941,8 @@
   "error.diagnostics.preparing_result": "Preparazione dei risultati…",
   "error.diagnostics.result": "Risultato diagnostico",
   "error.diagnostics.result_summary": "<fixed>Risolti: {{fixed}}; </fixed><attention>da verificare: {{attention}}</attention>.",
+  "error.durable_database_failed": "Impossibile inizializzare o leggere il database locale della sessione di lavoro. Una tabella potrebbe essere mancante o danneggiata. Riprova o consulta i dettagli dell’errore per vedere il percorso del database e l’errore SQLite.",
+  "error.durable_sqlite_failed": "Impossibile inizializzare o leggere il database locale della sessione di lavoro. Riprova o consulta i dettagli dell’errore per vedere il percorso del database e l’errore SQLite.",
   "error.durable_storage_failed": "Impossibile accedere ai dati locali dell’agente. Controlla lo spazio su disco e i permessi della cartella, poi riprova. Consulta i dettagli dell’errore per il percorso.",
   "error.errors": "Errori",
   "error.finishReason": "Motivo della conclusione",

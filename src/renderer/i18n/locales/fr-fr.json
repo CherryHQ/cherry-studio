@@ -1941,6 +1941,8 @@
   "error.diagnostics.preparing_result": "Préparation des résultats…",
   "error.diagnostics.result": "Résultat du diagnostic",
   "error.diagnostics.result_summary": "<fixed>Corrigé : {{fixed}} ; </fixed><attention>nécessite une attention : {{attention}}</attention>.",
+  "error.durable_database_failed": "Impossible d’initialiser ou de lire la base de données locale de la session de travail. Une table est peut-être manquante ou endommagée. Réessayez ou consultez les détails de l’erreur pour voir le chemin de la base et l’erreur SQLite.",
+  "error.durable_sqlite_failed": "Impossible d’initialiser ou de lire la base de données locale de la session de travail. Réessayez ou consultez les détails de l’erreur pour voir le chemin de la base et l’erreur SQLite.",
   "error.durable_storage_failed": "Impossible d’accéder aux données locales de l’agent. Vérifiez l’espace disque et les autorisations du dossier, puis réessayez. Consultez les détails de l’erreur pour connaître le chemin.",
   "error.errors": "erreur",
   "error.finishReason": "Raison de la fin",

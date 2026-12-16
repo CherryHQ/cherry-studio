@@ -1943,6 +1943,8 @@
   "error.diagnostics.preparing_result": "Příprava výsledků…",
   "error.diagnostics.result": "Výsledek diagnostiky",
   "error.diagnostics.result_summary": "<fixed>Opraveno: {{fixed}}; </fixed><attention>vyžaduje pozornost: {{attention}}</attention>.",
+  "error.durable_database_failed": "Místní databázi pracovní relace se nepodařilo inicializovat nebo přečíst. Některá tabulka může chybět nebo být poškozená. Zkuste to znovu nebo si v podrobnostech chyby zobrazte cestu k databázi a chybu SQLite.",
+  "error.durable_sqlite_failed": "Místní databázi pracovní relace se nepodařilo inicializovat nebo přečíst. Zkuste to znovu nebo si v podrobnostech chyby zobrazte cestu k databázi a chybu SQLite.",
   "error.durable_storage_failed": "Nepodařilo se získat přístup k místním datům agenta. Zkontrolujte volné místo na disku a oprávnění ke složce a zkuste to znovu. Cestu najdete v podrobnostech chyby.",
   "error.errors": "Chyby",
   "error.finishReason": "Důvod ukončení",
