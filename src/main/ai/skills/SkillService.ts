@@ -1248,17 +1248,39 @@ export class SkillService {
         const storageRoot = application.getPath('feature.agents.skills')
         if (this.pendingPreparedPluginSyncs === 0) {
           // Baseline-aware recovery keeps a committed replacement that already matches
-          // the persisted hash instead of restoring an obsolete backup over it. A crash
-          // after SQLite commits the new hash but before `prepared.commit()` leaves the
-          // new destination plus the old `.bak`; the generic sweep would delete the new
-          // tree and restore the old one against the new baseline. Recover each
-          // catalogued folder by its own baseline first, then sweep only uncatalogued
-          // folders generically.
+          // the persisted hash instead of restoring an obsolete backup over it. List
+          // markers once and recover only affected folders to avoid per-row scans.
           try {
-            const cataloged = agentGlobalSkillService.listAll()
+            const markerFolders = new Set<string>()
+            try {
+              const entries = await fs.promises.readdir(storageRoot, { withFileTypes: true })
+              for (const entry of entries) {
+                if (!entry.isDirectory()) continue
+                const bakMatch = entry.name.match(/^\.(.+)\.bak$/)
+                if (bakMatch?.[1]) {
+                  markerFolders.add(bakMatch[1])
+                  continue
+                }
+                const stashMatch = entry.name.match(/^\.(.+)\.bak\.stash-.*$/)
+                if (stashMatch?.[1]) {
+                  markerFolders.add(stashMatch[1])
+                  continue
+                }
+                const cleanupMatch = entry.name.match(/^\.(.+)\.cleanup$/)
+                if (cleanupMatch?.[1]) markerFolders.add(cleanupMatch[1])
+              }
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+            }
             const skipFolderNames = new Set<string>()
-            for (const skill of cataloged) {
-              if (!skill.folderName) continue
+            for (const folderName of markerFolders) {
+              let skill: ReturnType<typeof agentGlobalSkillService.getByFolderName> = null
+              try {
+                skill = agentGlobalSkillService.getByFolderName(folderName)
+              } catch {
+                skill = null
+              }
+              if (!skill?.folderName) continue
               skipFolderNames.add(skill.folderName)
               try {
                 await this.installer.recoverInterruptedInstallWithBaseline(

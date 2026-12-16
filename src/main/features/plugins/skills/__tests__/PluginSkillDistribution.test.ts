@@ -26,6 +26,7 @@ import * as remoteFetch from '@main/utils/remoteFetch'
 import type * as ShellEnvModule from '@main/utils/shellEnv'
 import { SkillImportError } from '@main/utils/skillErrors'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
+import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 import { marketplaceSkillNamespace } from '@shared/utils/cherrySkillMarketplace'
 
@@ -59,6 +60,8 @@ import { deriveDeterministicPluginId } from '../../package/containment'
 import { PluginManagerService } from '../../PluginManagerService'
 import { getMarketplaceSkill, listMarketplaceSkills } from '../cherrySkillMarketplace'
 import {
+  applyLegacySkillRemoteUpdate,
+  checkLegacySkillRemoteUpdate,
   importSystemSkill,
   installMarketplaceSkill,
   installRemoteSkill,
@@ -543,6 +546,55 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       await expect(fs.promises.access(path.join(codexSkill, 'SKILL.md'))).resolves.toBeUndefined()
       await expect(fs.promises.access(skillService.getInstalledSkillDirectory(installed))).rejects.toThrow()
       await expect(fs.promises.access(mirrorPath)).rejects.toThrow()
+    })
+
+    it('applies plugin-backed system updates without deadlock and enforces revision and overwrite', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'update-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Update Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      expect(installed.sourcePluginId).toMatch(/^skill-system-/)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      await expect(
+        applyLegacySkillRemoteUpdate({ skillId: installed.id, revision: 'stale', overwriteLocalChanges: true })
+      ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+      await fs.promises.mkdir(path.join(installedDir, 'vendor', 'helper', '.git'), { recursive: true })
+      await fs.promises.writeFile(path.join(installedDir, 'vendor', 'helper', '.git', 'HEAD'), 'ref: refs/heads/main\n')
+      const nestedCheck = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(nestedCheck).toMatchObject({ state: 'available', localChanges: true })
+      if (nestedCheck.state !== 'available') throw new Error('Expected available with nested git changes')
+      await expect(
+        applyLegacySkillRemoteUpdate({
+          skillId: installed.id,
+          revision: nestedCheck.revision,
+          overwriteLocalChanges: false
+        })
+      ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_LOCAL_CHANGES })
+
+      await fs.promises.rm(path.join(installedDir, 'vendor'), { recursive: true, force: true })
+      const cleanCheck = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(cleanCheck).toMatchObject({ state: 'available', localChanges: false })
+      if (cleanCheck.state !== 'available') throw new Error('Expected an available update after cleanup')
+      const updated = await applyLegacySkillRemoteUpdate({
+        skillId: installed.id,
+        revision: cleanCheck.revision,
+        overwriteLocalChanges: false
+      })
+      expect(updated.id).toBe(installed.id)
+      const updatedDir = skillService.getInstalledSkillDirectory(updated)
+      await expect(fs.promises.readFile(path.join(updatedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe('echo v2\n')
     })
   })
 

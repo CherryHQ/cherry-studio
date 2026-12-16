@@ -255,21 +255,35 @@ async function fetchLocalSkillSource(sourceUrl: string): Promise<{
   }
 }
 
+async function hasNestedGitMetadata(rootDir: string): Promise<boolean> {
+  const stack = [rootDir]
+  while (stack.length > 0) {
+    const dir = stack.pop()!
+    let entries: fs.Dirent[]
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch {
+      return false
+    }
+    for (const entry of entries) {
+      if (entry.name === '.git') return true
+      if (entry.isDirectory() && !entry.isSymbolicLink()) stack.push(path.join(dir, entry.name))
+    }
+  }
+  return false
+}
+
 async function hasManagedLocalChanges(
   installedDir: string,
   currentHash: string,
   baselineHash: string
 ): Promise<boolean> {
-  // A locally added repository (e.g. `git init` inside the managed copy) is never part of
-  // the source package — staging strips `.git` and hashes exclude it at any depth — so it
-  // is invisible to the content-hash comparison. Treat it as an explicit local change so
-  // applying an upstream update requires overwrite consent instead of silently deleting
-  // the user's history.
+  // `.git` is stripped from packages and excluded from hashes at any depth,
+  // so any nested repository is invisible to hash comparison. Treat it as a change.
   try {
-    const gitStat = await fs.promises.lstat(path.join(installedDir, '.git'))
-    if (gitStat.isDirectory() || gitStat.isFile()) return true
+    if (await hasNestedGitMetadata(installedDir)) return true
   } catch {
-    // No top-level `.git` — fall through to the hash comparison.
+    // Fall through to hash comparison on scan failure.
   }
   if (currentHash === baselineHash) return false
   if (!isLegacyContentBaseline(baselineHash)) return true
@@ -1382,10 +1396,11 @@ async function applySystemFileSkillUpdate(
       })
     }
 
-    // Plugin-backed system skill: validate inside the skill mutation lock, then publish
-    // through the plugin pipeline (which owns the plugin lock) while still holding the
-    // skill lock so a concurrent uninstall cannot recreate the installation behind us.
-    return await skillService.runSkillMutationExclusive(async () => {
+    // Plugin-backed system skill: validate under the skill lock, then publish without
+    // holding it. Holding it across installStagedDirectoryDirect deadlocks
+    // (skill -> plugin -> skill, async-mutex is non-reentrant). Uninstall resurrection
+    // is still blocked inside the plugin commit lock via expectExistingInstallation.
+    const validated = await skillService.runSkillMutationExclusive(async () => {
       const lockedSkill = agentGlobalSkillService.getById(options.skillId)
       if (
         !lockedSkill ||
@@ -1406,81 +1421,130 @@ async function applySystemFileSkillUpdate(
         throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update provenance changed')
       }
       await assertLocalUpdateSourceInBounds(fetched.canonicalPath)
-
+      const lockedDir = skillService.getInstalledSkillDirectory(lockedSkill)
+      const lockedCurrentHash = await systemSkillInstaller.computeContentHash(lockedDir)
       const lockedRevision = createRemoteRevision({
         skillId: options.skillId,
         sourceUrl: lockedSkill.sourceUrl,
         baselineHash: lockedSkill.contentHash,
-        currentHash: lockedSkill.contentHash,
+        currentHash: lockedCurrentHash,
         remoteHash
       })
-      // For plugin-backed skills the managed tree lives in the package directory; the
-      // revision check uses the committed baseline. A concurrent editor save changes the
-      // package files and the projection hash, so re-read the installed tree below and
-      // require overwrite when it diverges.
-      if (lockedRevision !== options.revision && remoteHash !== lockedSkill.contentHash) {
-        // Fall through to the managed-tree check below for an authoritative decision;
-        // a pure revision mismatch with no managed edits still counts as stale.
-      }
-      if (remoteHash === lockedSkill.contentHash) {
+      if (lockedRevision !== options.revision || remoteHash === lockedSkill.contentHash) {
         throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
       }
-
-      const manager = application.get('PluginManagerService')
-      const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `system-update-${randomUUID()}`)
-      try {
-        const packageRoot = await stageSingleSkillTree(fetched.snapshotDir, stagingRoot)
-        const pluginId = lockedSkill.sourcePluginId
-        const overrides = new Map<string, PluginSkillProjectionOverride>([
-          [
-            lockedSkill.sourcePluginSkillPath ?? '.',
-            {
-              sourceUrl: fetched.sourceUrl,
-              namespace: lockedSkill.namespace ?? null,
-              existingSkillId: lockedSkill.id,
-              matchByProvenance: true
-            }
-          ]
-        ])
-        const { projectedSkills } = await manager.installStagedDirectoryDirect({
-          fetched: {
-            sourceKind: 'local',
-            sourceUrl: fetched.sourceUrl,
-            commitSha: null,
-            packageRoot,
-            fallbackName: metadata.name
-          },
-          pluginIdOverride: pluginId,
-          displayNameOverride: metadata.name,
-          skillOverrides: overrides,
-          parseMode: 'skills-only',
-          minProjectedSkills: 1,
-          expectExistingInstallation: true,
-          expectedSkillIds: [lockedSkill.id]
-        })
-        const updated = projectedSkills.find((entry) => entry.id === lockedSkill.id)
-        if (!updated) {
-          throw new Error(`Plugin "${pluginId}" did not project updated system skill: ${lockedSkill.folderName}`)
-        }
-        // Persist the verified installed-tree digest instead of the snapshot digest so a
-        // submodule `.git` that survived snapshotting cannot poison the baseline. The
-        // projection already excludes `.git` recursively; verify the installed tree.
-        try {
-          const installedDir = skillService.getInstalledSkillDirectory(updated)
-          const verifiedHash = await systemSkillInstaller.computeContentHash(installedDir)
-          if (updated.contentHash !== verifiedHash) {
-            agentGlobalSkillService.update(updated.id, { contentHash: verifiedHash })
-          }
-        } catch {
-          // If the installed tree cannot be hashed, keep the projection digest.
-        }
-        const applied = agentGlobalSkillService.getById(updated.id)
-        if (!applied) throw new Error(`Skill disappeared after remote update: ${options.skillId}`)
-        return applied
-      } finally {
-        await safeRemoveDirectory(stagingRoot)
+      const lockedLocalChanges = await hasManagedLocalChanges(lockedDir, lockedCurrentHash, lockedSkill.contentHash)
+      if (lockedLocalChanges && !options.overwriteLocalChanges) {
+        throw new SkillRemoteUpdateError(
+          skillErrorCodes.REMOTE_LOCAL_CHANGES,
+          'Skill has local changes that require explicit overwrite'
+        )
+      }
+      const lockedSnapshotHash = await systemSkillInstaller.computeContentHash(fetched.snapshotDir)
+      if (lockedSnapshotHash !== remoteHash) {
+        throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
+      }
+      return {
+        skillId: lockedSkill.id,
+        folderName: lockedSkill.folderName,
+        namespace: lockedSkill.namespace ?? null,
+        sourcePluginId: lockedSkill.sourcePluginId,
+        sourcePluginSkillPath: lockedSkill.sourcePluginSkillPath ?? '.',
+        sourceUrl: lockedSkill.sourceUrl,
+        contentHash: lockedSkill.contentHash
       }
     })
+
+    const manager = application.get('PluginManagerService')
+    const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `system-update-${randomUUID()}`)
+    try {
+      const packageRoot = await stageSingleSkillTree(fetched.snapshotDir, stagingRoot)
+      // Re-validate after staging so an editor save during the copy is rejected
+      // before the package swap instead of being silently overwritten.
+      await skillService.runSkillMutationExclusive(async () => {
+        const fresh = agentGlobalSkillService.getById(options.skillId)
+        if (
+          !fresh ||
+          fresh.id !== validated.skillId ||
+          !fresh.sourcePluginId ||
+          fresh.sourcePluginId !== validated.sourcePluginId ||
+          fresh.sourceUrl !== expectedSourceUrl ||
+          fresh.contentHash !== expectedBaseline
+        ) {
+          throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update provenance changed')
+        }
+        const freshDir = skillService.getInstalledSkillDirectory(fresh)
+        const freshCurrentHash = await systemSkillInstaller.computeContentHash(freshDir)
+        const freshRevision = createRemoteRevision({
+          skillId: options.skillId,
+          sourceUrl: fresh.sourceUrl,
+          baselineHash: fresh.contentHash,
+          currentHash: freshCurrentHash,
+          remoteHash
+        })
+        if (freshRevision !== options.revision || remoteHash === fresh.contentHash) {
+          throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
+        }
+        const freshLocalChanges = await hasManagedLocalChanges(freshDir, freshCurrentHash, fresh.contentHash)
+        if (freshLocalChanges && !options.overwriteLocalChanges) {
+          throw new SkillRemoteUpdateError(
+            skillErrorCodes.REMOTE_LOCAL_CHANGES,
+            'Skill has local changes that require explicit overwrite'
+          )
+        }
+      })
+      const overrides = new Map<string, PluginSkillProjectionOverride>([
+        [
+          validated.sourcePluginSkillPath,
+          {
+            sourceUrl: fetched.sourceUrl,
+            namespace: validated.namespace,
+            existingSkillId: validated.skillId,
+            matchByProvenance: true
+          }
+        ]
+      ])
+      const { projectedSkills } = await manager.installStagedDirectoryDirect({
+        fetched: {
+          sourceKind: 'local',
+          sourceUrl: fetched.sourceUrl,
+          commitSha: null,
+          packageRoot,
+          fallbackName: metadata.name
+        },
+        pluginIdOverride: validated.sourcePluginId,
+        displayNameOverride: metadata.name,
+        skillOverrides: overrides,
+        parseMode: 'skills-only',
+        minProjectedSkills: 1,
+        allowUpgrade: true,
+        expectExistingInstallation: true,
+        expectedSkillIds: [validated.skillId]
+      })
+      const updated = projectedSkills.find((entry) => entry.id === validated.skillId)
+      if (!updated) {
+        throw new Error(
+          `Plugin "${validated.sourcePluginId}" did not project updated system skill: ${validated.folderName}`
+        )
+      }
+      // Persist the verified installed-tree digest instead of the snapshot digest so a
+      // submodule `.git` that survived snapshotting cannot poison the baseline. The
+      // projection already excludes `.git` recursively; verify the installed tree.
+      try {
+        const installedDir = skillService.getInstalledSkillDirectory(updated)
+        const verifiedHash = await systemSkillInstaller.computeContentHash(installedDir)
+        if (updated.contentHash !== verifiedHash) {
+          agentGlobalSkillService.update(updated.id, { contentHash: verifiedHash })
+        }
+      } catch {
+        // If the installed tree cannot be hashed, keep the projection digest.
+      }
+      const applied = agentGlobalSkillService.getById(updated.id)
+      if (!applied) throw new Error(`Skill disappeared after remote update: ${options.skillId}`)
+      return applied
+    } finally {
+      await safeRemoveDirectory(stagingRoot)
+    }
   } finally {
     await safeRemoveDirectory(fetched.tempDir).catch(() => {})
   }
