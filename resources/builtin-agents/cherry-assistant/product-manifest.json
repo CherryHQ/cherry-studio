@@ -1010,7 +1010,7 @@
           "CommandOrControl",
           "J"
         ],
-        "when": "agent.workbench.active && !input.focused && !webview.focused"
+        "when": "agent.workbench.active && !input.focused && !webview.focused && !chat.messages.focused"
       }
     },
     {
