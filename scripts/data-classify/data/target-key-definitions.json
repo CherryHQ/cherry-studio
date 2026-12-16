@@ -1617,6 +1617,16 @@
       "description": "Command shortcut: agent.workspace.open (unified command system)"
     },
     {
+      "targetKey": "shortcut.agent.workbench.toggle_bottom",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.toggle_bottom (unified command system)"
+    },
+    {
       "targetKey": "shortcut.agent.workbench.new_tab",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {

@@ -420,6 +420,7 @@ describe('findKeybindingConflicts', () => {
         enabled: true
       })
       for (const unallocated of [
+        'agent.workbench.toggle_bottom',
         'agent.workbench.new_tab',
         'agent.workbench.open_files',
         'agent.workbench.open_changes',

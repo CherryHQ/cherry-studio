@@ -249,6 +249,7 @@ export interface AgentWorkbenchContextValue {
   readonly dismissTerminalDockHint: () => void
   readonly disableAllTips: () => void
   readonly dockDrag: WorkbenchTabDragState
+  readonly bottomToggleRef: RefObject<HTMLButtonElement | null>
   readonly workbenchToggleRef: RefObject<HTMLButtonElement | null>
   readonly rightWidthCustom: boolean
   readonly setRightWidthCustom: (custom: boolean) => void
@@ -256,7 +257,7 @@ export interface AgentWorkbenchContextValue {
   readonly setBottomHeight: (height: number | null) => void
   readonly setMainRegionSize: (size: MainRegionSize | null) => void
   readonly setShortcutsBrowserEnabled: (enabled: boolean | undefined) => void
-  readonly toggleWorkbench: () => void
+  readonly toggleWorkbench: (group: WorkbenchDockGroup) => void
   readonly openTool: (
     toolId: string,
     options?: {
@@ -692,6 +693,7 @@ export function AgentWorkbenchProvider({
   const manualTerminalPendingRef = useRef<{ group: WorkbenchDockGroup; targetKey?: string } | null>(null)
   const hintedTerminalShownRef = useRef(false)
 
+  const bottomToggleRef = useRef<HTMLButtonElement | null>(null)
   const workbenchToggleRef = useRef<HTMLButtonElement | null>(null)
 
   const updateHints = useCallback(
@@ -1647,13 +1649,14 @@ export function AgentWorkbenchProvider({
     rightWorkbenchOpen
   ])
 
-  const restoreFocusToToggle = useCallback(() => {
+  const restoreFocusToToggle = useCallback((group: WorkbenchDockGroup | null) => {
+    const toggle = group === 'bottom' ? bottomToggleRef : workbenchToggleRef
     if (typeof requestAnimationFrame === 'undefined') {
-      workbenchToggleRef.current?.focus()
+      toggle.current?.focus()
       return
     }
     requestAnimationFrame(() => {
-      workbenchToggleRef.current?.focus()
+      toggle.current?.focus()
     })
   }, [])
 
@@ -1679,7 +1682,7 @@ export function AgentWorkbenchProvider({
       setDockState(next)
       persistDockState(next)
       if (!anyRemaining) {
-        restoreFocusToToggle()
+        restoreFocusToToggle(group)
       }
     },
     [persistDockState, restoreFocusToToggle]
@@ -1759,13 +1762,14 @@ export function AgentWorkbenchProvider({
     async (tabKey: string, options?: { skipPrompt?: boolean }): Promise<boolean> => {
       const targetSessionId = currentSessionIdRef.current
       if (isNewTabKey(tabKey)) {
+        const group = getTabGroup(dockStateRef.current, tabKey)
         const next = closeWorkbenchTab(dockStateRef.current, tabKey)
         const remainingOpen = next.openByGroup.right || next.openByGroup.bottom
         dockStateRef.current = next
         setDockState(next)
         persistDockState(next)
         if (!remainingOpen) {
-          restoreFocusToToggle()
+          restoreFocusToToggle(group)
         }
         return true
       }
@@ -1813,7 +1817,7 @@ export function AgentWorkbenchProvider({
       setDockState(next)
       persistDockState(next)
       if (!remainingOpen) {
-        restoreFocusToToggle()
+        restoreFocusToToggle(owningGroup)
       }
       return true
     },
@@ -2083,66 +2087,26 @@ export function AgentWorkbenchProvider({
     [persistDockState, requestLauncherFocus]
   )
 
-  const toggleWorkbench = useCallback(() => {
-    if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current.right = false
-    const current = dockStateRef.current
-    if (rightWorkbenchOpen) {
-      const next = closeWorkbenchGroup(current, 'right')
-      dockStateRef.current = next
-      setDockState(next)
-      persistDockState(next)
-      return
-    }
-
-    const canRight = Boolean(
-      current.activeKeyByGroup.right &&
-      !isNewTabKey(current.activeKeyByGroup.right) &&
-      tabMap.has(current.activeKeyByGroup.right)
-    )
-    const canBottom = Boolean(
-      current.activeKeyByGroup.bottom &&
-      !isNewTabKey(current.activeKeyByGroup.bottom) &&
-      tabMap.has(current.activeKeyByGroup.bottom)
-    )
-
-    if (bottomWorkbenchOpen) {
-      if (canRight) {
-        const next: WorkbenchDockState = {
-          ...current,
-          openByGroup: { ...current.openByGroup, right: true },
-          lastFocusedGroup: 'right',
-          preferredOpenGroups: { right: true, bottom: true }
-        }
-        dockStateRef.current = next
-        setDockState(next)
-        persistDockState(next)
+  const toggleWorkbench = useCallback(
+    (group: WorkbenchDockGroup) => {
+      const current = dockStateRef.current
+      if (current.openByGroup[group]) {
+        closeGroup(group)
         return
       }
-      const next = openWorkbenchNewTab(current, 'right')
+      if (group === 'bottom' && !feasibility.bottom.feasible) return
+      if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current[group] = false
+      const activeKey = current.activeKeyByGroup[group]
+      const next =
+        activeKey && tabMap.has(activeKey)
+          ? activateWorkbenchTabInGroup(current, group, activeKey)
+          : openWorkbenchNewTab({ ...current, maximizedGroup: null }, group)
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
-      return
-    }
-
-    if (canRight) {
-      const wantsBottom = canBottom && current.preferredOpenGroups.bottom
-      const next: WorkbenchDockState = {
-        ...current,
-        openByGroup: { right: true, bottom: wantsBottom },
-        lastFocusedGroup: 'right'
-      }
-      dockStateRef.current = next
-      setDockState(next)
-      persistDockState(next)
-      return
-    }
-
-    const next = openWorkbenchNewTab(current, 'right')
-    dockStateRef.current = next
-    setDockState(next)
-    persistDockState(next)
-  }, [bottomWorkbenchOpen, persistDockState, rightWorkbenchOpen, tabMap])
+    },
+    [closeGroup, feasibility.bottom.feasible, persistDockState, tabMap]
+  )
 
   const toggleGroupMaximized = useCallback(
     (group: WorkbenchDockGroup) => {
@@ -2455,6 +2419,7 @@ export function AgentWorkbenchProvider({
       dismissTerminalDockHint,
       disableAllTips,
       dockDrag,
+      bottomToggleRef,
       workbenchToggleRef,
       rightWidthCustom,
       setRightWidthCustom: setRawRightWidthCustom,

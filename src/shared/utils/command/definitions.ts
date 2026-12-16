@@ -537,6 +537,16 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'agent.workbench.toggle_bottom',
+    titleKey: 'settings.shortcuts.workbench_toggle_bottom',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: [],
+      when: 'agent.workbench.active && !input.focused && !webview.focused'
+    }
+  }),
+  defineCommand({
     id: 'agent.workbench.new_tab',
     titleKey: 'settings.shortcuts.workbench_new_tab',
     categoryKey: 'settings.shortcuts.chat',

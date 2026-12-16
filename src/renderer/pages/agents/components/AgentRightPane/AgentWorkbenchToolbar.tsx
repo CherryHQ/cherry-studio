@@ -1,4 +1,4 @@
-import { MoreHorizontal, PanelRight, PinOff, SlidersHorizontal } from 'lucide-react'
+import { MoreHorizontal, PanelBottom, PanelRight, PinOff, SlidersHorizontal } from 'lucide-react'
 import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -17,6 +17,7 @@ import {
   ReorderableList,
   Tooltip
 } from '@cherrystudio/ui'
+import { TooltipLabelWithShortcut } from '@renderer/components/command'
 import { cn } from '@renderer/utils/style'
 
 import { AgentSessionDetailsToggle } from './AgentSessionDetails'
@@ -26,9 +27,10 @@ import {
   WorkbenchToolIcon,
   type WorkbenchToolItem
 } from './AgentWorkbenchContext'
+import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
 
 const TOPBAR_LEFT_RESERVED_WIDTH = 260
-const TOPBAR_FIXED_RIGHT_RESERVE = 96
+const TOPBAR_FIXED_RIGHT_RESERVE = 124
 
 function ToolbarPinButton({
   tool,
@@ -103,6 +105,8 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
     pinnedTools,
     hasCleanupWarning,
     cleanupWarningLabel,
+    feasibility,
+    bottomToggleRef,
     workbenchToggleRef,
     toggleWorkbench,
     openTool,
@@ -173,7 +177,9 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
     !isWorkbenchOpen && hasCleanupWarning && cleanupWarningLabel
       ? cleanupWarningLabel
       : t('agent.workbench.toggle_label')
-  const isRightOpen = dockState.openByGroup.right
+  const bottomShortcut = useWorkbenchShortcutLabel('agent.workbench.toggle_bottom')
+  const bottomDisabled = !dockState.openByGroup.bottom && !feasibility.bottom.feasible
+  const bottomLabel = t('settings.shortcuts.workbench_toggle_bottom')
 
   return (
     <div
@@ -251,32 +257,48 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         {detailsContent}
       </AgentSessionDetailsToggle>
 
-      <Tooltip content={toggleLabel} placement="bottom" delay={600} asChild>
-        <Button
-          ref={workbenchToggleRef}
-          size="icon-sm"
-          variant={isRightOpen ? 'secondary' : 'ghost'}
-          aria-label={toggleLabel}
-          aria-pressed={isRightOpen}
-          data-testid="agent-workbench-toggle"
-          className={cn(
-            'relative size-6.5 shrink-0 rounded-full',
-            isRightOpen
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
-            !isWorkbenchOpen && hasCleanupWarning && 'text-warning'
-          )}
-          onClick={toggleWorkbench}>
-          <PanelRight className="size-3.5" />
-          {!isWorkbenchOpen && hasCleanupWarning && (
-            <span
-              aria-hidden="true"
-              data-testid="agent-workbench-toggle-warning"
-              className="absolute top-1 right-1 size-1.5 rounded-full bg-warning"
-            />
-          )}
-        </Button>
-      </Tooltip>
+      {(['bottom', 'right'] as const).map((group) => {
+        const bottom = group === 'bottom'
+        const Icon = bottom ? PanelBottom : PanelRight
+        const open = dockState.openByGroup[group]
+        const warning = !bottom && !isWorkbenchOpen && hasCleanupWarning
+        const label = bottom ? bottomLabel : toggleLabel
+        const tooltip =
+          bottom && bottomDisabled ? (
+            t('agent.workbench.dock_unavailable_short')
+          ) : bottom && bottomShortcut ? (
+            <TooltipLabelWithShortcut label={label} shortcutLabel={bottomShortcut} />
+          ) : (
+            label
+          )
+        return (
+          <Tooltip key={group} content={tooltip} placement="bottom" delay={600} asChild>
+            <Button
+              ref={bottom ? bottomToggleRef : workbenchToggleRef}
+              size="icon-sm"
+              variant={open ? 'secondary' : 'ghost'}
+              aria-label={label}
+              aria-pressed={open}
+              aria-disabled={bottom && bottomDisabled}
+              data-testid={bottom ? 'agent-workbench-bottom-toggle' : 'agent-workbench-toggle'}
+              className={cn(
+                'relative size-6.5 shrink-0 rounded-full aria-disabled:opacity-50',
+                open ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                warning && 'text-warning'
+              )}
+              onClick={() => toggleWorkbench(group)}>
+              <Icon className="size-3.5" />
+              {warning && (
+                <span
+                  aria-hidden="true"
+                  data-testid="agent-workbench-toggle-warning"
+                  className="absolute top-1 right-1 size-1.5 rounded-full bg-warning"
+                />
+              )}
+            </Button>
+          </Tooltip>
+        )
+      })}
     </div>
   )
 })

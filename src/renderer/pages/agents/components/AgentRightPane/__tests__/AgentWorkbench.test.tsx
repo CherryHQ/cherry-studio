@@ -539,15 +539,16 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     ipcRequestMock.mockResolvedValue({ ok: true })
   })
 
-  it('AC1: default toolbar has only Session details & Workbench, details keeps geometry, launcher lists eligible tools & excludes disabled Browser', async () => {
+  it('AC1: default toolbar has Session details and independent pane toggles, details keeps geometry, launcher lists eligible tools & excludes disabled Browser', async () => {
     const user = userEvent.setup()
     const view = render(<TestWorkbenchHarness />)
 
     const toolbar = screen.getByTestId('agent-workbench-toolbar')
     const toolbarButtons = within(toolbar).getAllByRole('button')
-    expect(toolbarButtons).toHaveLength(2)
+    expect(toolbarButtons).toHaveLength(3)
     expect(toolbarButtons[0]).toHaveAccessibleName(enUs['agent.right_pane.tabs.details'])
-    expect(toolbarButtons[1]).toHaveAccessibleName(enUs['agent.workbench.toggle_label'])
+    expect(toolbarButtons[1]).toHaveAccessibleName(enUs['settings.shortcuts.workbench_toggle_bottom'])
+    expect(toolbarButtons[2]).toHaveAccessibleName(enUs['agent.workbench.toggle_label'])
     expect(screen.queryByTestId('agent-workbench-toolbar-divider')).not.toBeInTheDocument()
 
     // Session details popover opens without changing workbench panel state/geometry
@@ -940,6 +941,33 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     }
   })
 
+  it('opens the bottom launcher independently and restores its active tab without opening Right', async () => {
+    const user = userEvent.setup()
+    terminalState.resources = []
+    render(<TestWorkbenchHarness />)
+    const bottom = screen.getByTestId('agent-workbench-bottom-toggle')
+    const right = screen.getByTestId('agent-workbench-toggle')
+    await user.click(bottom)
+    expect(bottom).toHaveAttribute('aria-pressed', 'true')
+    expect(right).toHaveAttribute('aria-pressed', 'false')
+    await user.click(within(screen.getByTestId('bottom-pane')).getByTestId('workbench-tool-tile-files'))
+    await user.click(right)
+    act(() => {
+      prefStore.setPref('shortcut.agent.workbench.toggle_bottom', {
+        binding: ['CommandOrControl', 'Shift', 'J'],
+        enabled: true
+      })
+    })
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', shiftKey: true, metaKey: isMac, ctrlKey: !isMac })
+    expect(bottom).toHaveAttribute('aria-pressed', 'false')
+    expect(right).toHaveAttribute('aria-pressed', 'true')
+    await user.click(right)
+    await user.click(bottom)
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
+    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+  })
+
   it('AC5+AC10: moving the last Right tab to Bottom keeps the topbar Workbench toggle unpressed and clicking it opens the Right Launcher alongside Bottom', async () => {
     const user = userEvent.setup()
     terminalState.resources = []
@@ -1085,7 +1113,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const observerEntry = resizeObservers.find((entry) => entry.target.matches('[data-conversation-shell-topbar]'))
     expect(observerEntry).toBeDefined()
 
-    // Narrow topbar to force leftmost 2 pins ('files', 'browser') into overflow menu while keeping 2 inline
+    // At this width only the last pin fits beside the three fixed controls.
     vi.spyOn(observerEntry!.target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 445, 40))
     act(() => {
       observerEntry!.callback([], {} as ResizeObserver)
@@ -1097,7 +1125,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const overflowItems = within(menu).getAllByRole('menuitem')
     expect(overflowItems.map((el) => el.getAttribute('data-testid'))).toEqual([
       'workbench-pin-overflow-item-files',
-      'workbench-pin-overflow-item-browser'
+      'workbench-pin-overflow-item-browser',
+      'workbench-pin-overflow-item-terminal'
     ])
     await user.keyboard('{Escape}')
 

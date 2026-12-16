@@ -125,6 +125,11 @@ export function AgentWorkbenchShortcuts({ active }: { active: boolean }) {
     [isBuiltinToolEnabled, resolveTargetGroup, workbench]
   )
 
+  useCommandHandler('agent.workbench.toggle_bottom', () => workbench.toggleWorkbench('bottom'), {
+    enabled: workbenchActive && (workbench.dockState.openByGroup.bottom || workbench.feasibility.bottom.feasible),
+    shouldHandleKeyEvent
+  })
+
   useCommandHandler(
     'agent.workbench.new_tab',
     () => {
