@@ -1125,7 +1125,7 @@
   "chat.input.tools.reveal_in_file_manager": "Zobrazit ve správci souborů",
   "chat.input.tools.reveal_in_finder": "Zobrazit ve Finderu",
   "chat.input.translating": "Překládání...",
-  "chat.input.unsupported_audio_file": "Tento model podporuje soubory MP3, WAV nebo OGG o velikosti nejvýše 39,321,576 bajtů před kódováním. Vyberte menší soubor v podporovaném formátu.",
+  "chat.input.unsupported_audio_file": "Tento model podporuje soubory MP3, WAV nebo OGG o velikosti nejvýše 39 321 576 bajtů před kódováním. Vyberte menší soubor v podporovaném formátu.",
   "chat.input.upload.attachment": "Nahrát přílohu",
   "chat.input.upload.document_only": "Pouze dokumenty",
   "chat.input.upload.image_not_supported": "Tento model nepodporuje nahrávání obrázků. Lze nahrát pouze dokumenty.",

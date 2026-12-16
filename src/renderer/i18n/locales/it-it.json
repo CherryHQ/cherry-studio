@@ -1125,7 +1125,7 @@
   "chat.input.tools.reveal_in_file_manager": "Mostra nel gestore file",
   "chat.input.tools.reveal_in_finder": "Mostra nel Finder",
   "chat.input.translating": "Traduzione in corso...",
-  "chat.input.unsupported_audio_file": "Questo modello accetta file MP3, WAV o OGG fino a 39,321,576 byte prima della codifica. Scegli un file più piccolo in un formato supportato.",
+  "chat.input.unsupported_audio_file": "Questo modello accetta file MP3, WAV o OGG fino a 39.321.576 byte prima della codifica. Scegli un file più piccolo in un formato supportato.",
   "chat.input.upload.attachment": "Carica allegato",
   "chat.input.upload.document_only": "Solo documenti",
   "chat.input.upload.image_not_supported": "Questo modello non supporta il caricamento di immagini. Sono consentiti solo documenti.",
