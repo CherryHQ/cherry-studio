@@ -131,18 +131,58 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   await expect(settingsPanel.getByText(uiLocale['apiGateway.status.running'], { exact: true })).toBeVisible()
 })
 
+async function expectLanContrast(panel: Locator) {
+  const name = uiLocale['apiGateway.connections.lan']
+  await expect(panel.getByRole('switch', { name })).toBeDisabled()
+  const label = panel.getByText(name, { exact: true })
+  await expect(label).toBeVisible()
+  const sample = await label.evaluate((element) => {
+    const context = new OffscreenCanvas(1, 1).getContext('2d')!
+    const paint = (color: string) => {
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+    }
+    const pixel = () => [...context.getImageData(0, 0, 1, 1).data]
+    // Composite transparent rows over the actual shell surface.
+    const layers: string[] = []
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      layers.push(getComputedStyle(node).backgroundColor)
+    }
+    layers.reverse().forEach(paint)
+    const background = pixel()
+    paint(getComputedStyle(element).color)
+    const foreground = pixel()
+    const luminance = (color: number[]) => {
+      const [r, g, b] = color.map((channel) => {
+        const value = channel / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const a = luminance(foreground)
+    const b = luminance(background)
+    return { foreground, background, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
+  })
+  expect(sample.background[3]).toBe(255)
+  expect(sample.ratio, JSON.stringify(sample)).toBeGreaterThanOrEqual(4.5)
+}
+
 test('gateway starts and stops and stays usable in a narrow dark window', async ({
   mainWindow: page,
   electronApp
 }, testInfo) => {
   await prepare(page)
-  await page.evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), ThemeMode.light)
+  await page.evaluate(
+    (theme) => window.api.preference.setMultiple({ 'ui.theme_mode': theme, 'ui.window_style': 'opaque' }),
+    ThemeMode.light
+  )
   await page.setViewportSize({ width: 800, height: 500 })
   await openLaunchpad(page)
   await gatewayTile(page).click()
   const panel = uiLocator(page, 'api-gateway.panel').filter({ visible: true })
   await expect(panel).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/light/)
+  await expectLanContrast(panel)
   const available = createServer().listen(0, '127.0.0.1')
   await once(available, 'listening')
   const port = (available.address() as AddressInfo).port
@@ -183,6 +223,7 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
   await gatewayTile(page).click()
   await expect(uiLocator(page, 'api-gateway.panel').filter({ visible: true })).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/dark/)
+  await expectLanContrast(panel)
   const darkPort = uiLocator(page, 'api-gateway.panel')
     .filter({ visible: true })
     .getByRole('spinbutton', { name: uiLocale['apiGateway.fields.port.label'], exact: true })
