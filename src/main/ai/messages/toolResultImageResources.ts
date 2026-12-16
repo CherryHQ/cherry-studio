@@ -3,18 +3,18 @@ import * as z from 'zod'
 import { application } from '@application'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
-import { persistedToolImageRefSchema } from '@shared/ai/toolMediaRef'
-import { isPersistedToolOutput, type DeferredToolResultRef } from '@shared/ai/transport'
+import {
+  projectToolResultImageResources,
+  projectToolResultMediaForRenderer,
+  type ToolResultImageNode,
+  toolResultImageSchema
+} from '@main/utils/toolResultMediaProjection'
+import { forEachRecognizedToolMediaNode } from '@shared/ai/toolMediaRef'
+import { type DeferredToolResultRef, isPersistedToolOutput } from '@shared/ai/transport'
 
 import { findPersistedToolOutput, resolvePersistedToolOutput, resolveToolResultRead } from './persistedToolOutput'
 
-const inlineImageSchema = z.object({
-  type: z.literal('image'),
-  data: z.string(),
-  mimeType: z.string().startsWith('image/')
-})
-const toolResultImageSchema = z.union([inlineImageSchema, persistedToolImageRefSchema])
-type ToolResultImageNode = z.infer<typeof toolResultImageSchema>
+export { projectToolResultImageResources, projectToolResultMediaForRenderer }
 
 const resourceIdentitySchema = z.object({
   topicId: z.string().min(1),
@@ -45,27 +45,6 @@ export function parseToolResultImageUrl(url: URL) {
   }
 }
 
-/** Image bytes stay with their latest-result owner; resource URLs retain no additional payload. */
-export function projectToolResultImageResources(output: unknown, ref: DeferredToolResultRef): unknown {
-  let imageIndex = 0
-  const prefix = [ref.topicId, ref.messageId, ref.toolCallId].map(encodeURIComponent).join('/')
-  const visit = (value: unknown, depth: number): unknown => {
-    if (depth > 12 || !value || typeof value !== 'object') return value
-    const image = toolResultImageSchema.safeParse(value)
-    if (image.success) {
-      return {
-        type: 'resource_link',
-        uri: `cherry-media://tool-result/${prefix}/${imageIndex++}${ref.partId ? `?part=${encodeURIComponent(ref.partId)}` : ''}`,
-        name: 'image',
-        mimeType: image.data.mimeType
-      }
-    }
-    if (Array.isArray(value)) return value.map((item) => visit(item, depth + 1))
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item, depth + 1)]))
-  }
-  return visit(output, 0)
-}
-
 export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex: number) {
   const { topicId, toolCallId } = ref
   const resolved = resolveToolResultRead(ref)
@@ -73,19 +52,16 @@ export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex
   const { live, messageId } = resolved
   const result = live.found ? live : await findPersistedToolOutput(topicId, messageId, toolCallId)
   if (!result.found) return undefined
-  let index = 0
-  const find = (value: unknown, depth: number): ToolResultImageNode | undefined => {
-    if (depth > 12 || !value || typeof value !== 'object') return undefined
-    const image = toolResultImageSchema.safeParse(value)
-    if (image.success) return index++ === imageIndex ? image.data : undefined
-    for (const item of Array.isArray(value) ? value : Object.values(value)) {
-      const found = find(item, depth + 1)
-      if (found) return found
-    }
-    return undefined
-  }
   const output = isPersistedToolOutput(result.output) ? await resolvePersistedToolOutput(result.output) : result.output
-  const image = find(output, 0)
+
+  let index = 0
+  let image: ToolResultImageNode | undefined
+  forEachRecognizedToolMediaNode(output, (node) => {
+    if (image !== undefined) return
+    const parsed = toolResultImageSchema.safeParse(node)
+    if (!parsed.success) return
+    if (index++ === imageIndex) image = parsed.data
+  })
   if (!image) return undefined
   if (image.type === 'image') {
     return { data: Buffer.from(image.data, 'base64'), mimeType: image.mimeType }

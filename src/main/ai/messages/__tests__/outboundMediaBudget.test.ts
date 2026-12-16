@@ -208,4 +208,55 @@ describe('pruneOutboundMedia', () => {
     expect(atTen.omittedCount).toBe(6)
     expect(atTen.messages.slice(0, 12)).toEqual(atNine.messages.slice(0, 12))
   })
+
+  it('emits read_file recovery hints only for allow-listed readable attachments using their deduplicated handle (Finding #10)', () => {
+    const budget = outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT) // highBytes 3 MiB
+    const messages: CherryUIMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            mediaType: 'application/pdf',
+            filename: 'spec.pdf',
+            url: fakeDataUrl('application/pdf', 2 * MiB),
+            providerMetadata: { cherry: { fileEntryId: 'entry-pdf' } }
+          } as unknown as CherryUIMessage['parts'][number],
+          {
+            type: 'file',
+            mediaType: 'audio/mp3',
+            filename: 'voice.mp3',
+            url: fakeDataUrl('audio/mp3', 1.5 * MiB),
+            providerMetadata: { cherry: { fileEntryId: 'entry-audio' } }
+          } as unknown as CherryUIMessage['parts'][number],
+          {
+            type: 'file',
+            mediaType: 'application/pdf',
+            filename: 'unmanaged.pdf',
+            url: fakeDataUrl('application/pdf', 1.5 * MiB)
+          }
+        ]
+      },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Noted' }] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Follow up' }] }
+    ]
+
+    const result = pruneOutboundMedia(messages, budget, {
+      readFileHandles: new Map([
+        ['entry-pdf', 'spec.pdf (2)'],
+        ['entry-audio', 'voice.mp3']
+      ])
+    })
+
+    expect(result.omittedCount).toBe(3)
+    const pdfPlaceholder = (result.messages[0].parts[0] as { text: string }).text
+    const audioPlaceholder = (result.messages[0].parts[1] as { text: string }).text
+    const unmanagedPlaceholder = (result.messages[0].parts[2] as { text: string }).text
+
+    expect(pdfPlaceholder).toContain('"spec.pdf (2)"')
+    expect(pdfPlaceholder).toContain('Use the read_file tool')
+    expect(audioPlaceholder).not.toContain('read_file')
+    expect(unmanagedPlaceholder).not.toContain('read_file')
+  })
 })

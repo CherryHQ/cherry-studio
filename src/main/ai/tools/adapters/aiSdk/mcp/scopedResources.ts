@@ -80,21 +80,14 @@ export async function listScopedMcpResources(
 
 async function hydrateResourceBlobRef(content: McpResource): Promise<McpResource> {
   if (content.blob !== undefined || !content.blobRef) return content
-  try {
-    const entry = fileEntryService.findById(content.blobRef.fileEntryId)
-    if (!entry || !isToolOutputMediaEntry(entry)) return content
-    const { content: bytes } = await application
-      .get('FileManager')
-      .read(content.blobRef.fileEntryId, { encoding: 'binary' })
-    return { ...content, blob: Buffer.from(bytes).toString('base64') }
-  } catch (error) {
-    logger.warn('Failed to hydrate externalized MCP resource blobRef', {
-      fileEntryId: content.blobRef.fileEntryId,
-      uri: content.uri,
-      error: error instanceof Error ? error.message : String(error)
-    })
-    return content
+  const entry = fileEntryService.findById(content.blobRef.fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) {
+    throw new Error(`Persisted resource blob ${content.uri} is unavailable.`)
   }
+  const { content: bytes } = await application
+    .get('FileManager')
+    .read(content.blobRef.fileEntryId, { encoding: 'binary' })
+  return { ...content, blob: Buffer.from(bytes).toString('base64') }
 }
 
 async function persistResourceBlob(content: McpResource & { blob: string }): Promise<McpResourceSavedBlob> {

@@ -35,10 +35,16 @@ const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 /**
  * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
  * pi's 4.5 MiB default fills a 32 MiB gateway body in about seven reads. Tightened to 1 MiB raw (~1.33 MiB
- * base64) so native transcript storage stays bounded while preserving 2000px geometry. Only `read` applies it:
- * MCP and computer-use screenshots keep their geometry, because their click coordinates are in captured pixels.
+ * base64; expressed in `pi-durable`'s `base64Length` units) so native transcript storage stays bounded while
+ * preserving 2000px geometry. Only `read` applies it: MCP and computer-use screenshots keep their geometry,
+ * because their click coordinates are in captured pixels.
  */
-export const PI_TOOL_IMAGE_RESIZE = { maxWidth: 2000, maxHeight: 2000, maxBytes: 1024 * 1024 } as const
+const PI_TOOL_IMAGE_MAX_RAW_BYTES = 1024 * 1024
+export const PI_TOOL_IMAGE_RESIZE = {
+  maxWidth: 2000,
+  maxHeight: 2000,
+  maxBytes: Math.ceil(PI_TOOL_IMAGE_MAX_RAW_BYTES / 3) * 4
+} as const
 
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(

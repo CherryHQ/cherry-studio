@@ -1,7 +1,17 @@
-import type { AssistantMessage, Message, ToolResultMessage } from '@earendil-works/pi-ai'
-import { createRegistry, type EntryId, type EntryRecord } from '@earendil-works/pi-durable'
+import { randomBytes } from 'node:crypto'
+
+import type { AssistantMessage, Message, Model as PiModel, ToolResultMessage } from '@earendil-works/pi-ai'
+import {
+  AgentDoc,
+  createRegistry,
+  type ConversationId,
+  type EntryId,
+  type EntryRecord,
+  type HookApi
+} from '@earendil-works/pi-durable'
+import { createNodePhotonImages } from '@earendil-works/pi-durable/images/node'
 import sharp from 'sharp'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   clearOutboundMediaVariantCacheForTest,
@@ -16,6 +26,7 @@ import {
   planPiDurableImageOffloadEdits,
   projectPiDurableRequestMessages
 } from './durableMediaExtension'
+import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
 
 const KiB = 1024
 const MiB = 1024 * KiB
@@ -277,5 +288,191 @@ describe('DurableBackend multi-root task registration', () => {
     expect(registry.snapshot().task(IMAGE_OFFLOAD_TASK_NAME)).toBeDefined()
     expect(registry.snapshot().extension('root-a/cherry.media')).toBeDefined()
     expect(registry.snapshot().extension('root-b/cherry.media')).toBeDefined()
+  })
+
+  it('resolves per-conversation vision capabilities so vision subagents under non-vision parents keep images (Finding #7)', async () => {
+    const ext = createDurableMediaExtension({
+      getRoutePolicy: (resolved) => ({
+        bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+        budget: outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT),
+        supportsImage: resolved?.piModel ? resolved.piModel.input.includes('image') : false
+      })
+    })
+    const beforeRequest = (
+      ext.hooks![0] as {
+        handlers: {
+          beforeRequest: (
+            req: { messages: readonly Message[] },
+            api: HookApi,
+            ctx: unknown
+          ) => Promise<{ messages?: readonly Message[] } | undefined>
+        }
+      }
+    ).handlers.beforeRequest
+    const visionChild = {
+      id: 'openai:gpt-4o',
+      name: 'GPT-4o',
+      input: ['text', 'image']
+    } as unknown as PiModel<'openai-completions'>
+    const textChild = { id: 'openai:text', name: 'Text', input: ['text'] } as unknown as PiModel<'openai-completions'>
+
+    const makeApi = (piModel: PiModel<'openai-completions'>, id: number) =>
+      ({
+        conversationId: id as ConversationId,
+        snapshot: vi.fn(async (token) =>
+          token === AgentDoc ? { model: { provider: 'openai', modelId: piModel.id } } : undefined
+        ),
+        models: { getModel: vi.fn(() => piModel) }
+      }) as unknown as HookApi
+
+    const messages: Message[] = [
+      makeToolCallAssistant('c0', '/tmp/sub.png'),
+      makeImageToolResult('c0', base64Payload(1024))
+    ]
+    const ctx = {} as Parameters<HookApi['entries']>[3]
+
+    // Vision child keeps image despite non-vision default root policy
+    expect(await beforeRequest({ messages }, makeApi(visionChild, 2), ctx)).toBeUndefined()
+    // Non-vision child downgrades image
+    const downgraded = await beforeRequest({ messages }, makeApi(textChild, 3), ctx)
+    expect(downgraded?.messages?.[1]).toMatchObject({
+      content: [expect.anything(), { type: 'text', text: expect.stringContaining('does not accept image input') }]
+    })
+  })
+
+  it('expresses PI_TOOL_IMAGE_RESIZE.maxBytes in pi-durable base64Length units for 1 MiB raw images (Finding #8)', async () => {
+    expect(PI_TOOL_IMAGE_RESIZE.maxBytes).toBe(Math.ceil((1024 * 1024) / 3) * 4)
+
+    const processor = await createNodePhotonImages({ worker: false })
+    // Build a valid ~880 KiB PNG (between 768 KiB false ceiling and 1 MiB raw) using incompressible RGB noise.
+    const pngMid = await sharp(randomBytes(540 * 540 * 3), { raw: { width: 540, height: 540, channels: 3 } })
+      .png()
+      .toBuffer()
+    expect(pngMid.byteLength).toBeGreaterThan(768 * 1024)
+    expect(pngMid.byteLength).toBeLessThanOrEqual(1024 * 1024)
+
+    const prepared = await processor.prepare(pngMid, 'image/png', PI_TOOL_IMAGE_RESIZE)
+    expect(prepared).toBeDefined()
+    expect(prepared?.mimeType).toBe('image/png')
+    expect(prepared?.convertedFrom).toBeUndefined()
+    expect(prepared?.resized).toBeUndefined()
+  })
+
+  it('skips entry scans under budget in afterTools and stops descending scans at latestHead when offloading (Finding #13)', async () => {
+    const policy = {
+      bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT),
+      supportsImage: true
+    }
+    const ext = createDurableMediaExtension({ getRoutePolicy: () => policy })
+    const handlers = (
+      ext.hooks![0] as {
+        handlers: {
+          beforeRequest: (req: { messages: readonly Message[] }, api: HookApi, ctx: unknown) => Promise<unknown>
+          afterTools: (assistant: EntryId, results: readonly EntryId[], api: HookApi, ctx: unknown) => Promise<unknown>
+        }
+      }
+    ).handlers
+
+    const entriesSpy = vi.fn()
+    const entryMap = new Map<EntryId, EntryRecord>()
+    const rSmall = asEntryId('0010')
+    entryMap.set(rSmall, {
+      id: rSmall,
+      conversationId: convId,
+      kind: 'pi.tool-result',
+      model: [makeImageToolResult('c_small', base64Payload(100 * KiB))]
+    })
+    const api = {
+      conversationId: convId,
+      snapshot: vi.fn(async () => undefined),
+      models: { getModel: vi.fn() },
+      entry: vi.fn(async (id: EntryId) => entryMap.get(id)),
+      entries: entriesSpy
+    } as unknown as HookApi
+    const ctx = {} as Parameters<HookApi['entries']>[3]
+
+    // 1. Under budget: beforeRequest primes tracker -> afterTools does 0 api.entries scans
+    await handlers.beforeRequest({ messages: [] }, api, ctx)
+    expect(await handlers.afterTools(asEntryId('0009'), [rSmall], api, ctx)).toBeUndefined()
+    expect(entriesSpy).not.toHaveBeenCalled()
+
+    // 2. Over budget after compaction head: descending scan stops once head target is included
+    const preCompaction = asEntryId('0001')
+    const headEntry = asEntryId('0005')
+    const oldShotA = asEntryId('0011')
+    const oldShotB = asEntryId('0012')
+    const curAssistant = asEntryId('0013')
+    const curShot = asEntryId('0014')
+    entryMap.set(curShot, {
+      id: curShot,
+      conversationId: convId,
+      kind: 'pi.tool-result',
+      model: [makeImageToolResult('c_cur', base64Payload(5 * MiB))]
+    })
+
+    // Seed observed near high watermark so adding 5 MiB crosses 12 MiB highBytes
+    await handlers.beforeRequest(
+      {
+        messages: [
+          makeImageToolResult('c_a', base64Payload(5 * MiB)),
+          makeImageToolResult('c_b', base64Payload(5 * MiB))
+        ]
+      },
+      api,
+      ctx
+    )
+
+    entriesSpy.mockImplementation(async (query: { order?: string }, _limit: number, cursor?: string) => {
+      expect(query.order).toBe('descending')
+      if (!cursor) {
+        return {
+          items: [
+            entryMap.get(curShot)!,
+            {
+              id: curAssistant,
+              conversationId: convId,
+              kind: 'pi.assistant',
+              model: [makeToolCallAssistant('c_cur', '/tmp/cur.png')]
+            },
+            {
+              id: oldShotB,
+              conversationId: convId,
+              kind: 'pi.tool-result',
+              model: [makeImageToolResult('c_b', base64Payload(5 * MiB))]
+            },
+            {
+              id: oldShotA,
+              conversationId: convId,
+              kind: 'pi.tool-result',
+              model: [makeImageToolResult('c_a', base64Payload(5 * MiB))]
+            },
+            {
+              id: headEntry,
+              conversationId: convId,
+              kind: 'compaction',
+              head: headEntry,
+              model: [{ role: 'user', timestamp: 1, content: 'Summary' }]
+            }
+          ],
+          next: 'older-pre-compaction-page'
+        }
+      }
+      return {
+        items: [
+          {
+            id: preCompaction,
+            conversationId: convId,
+            kind: 'pi.tool-result',
+            model: [makeImageToolResult('c_pre', base64Payload(20 * MiB))]
+          }
+        ],
+        next: undefined
+      }
+    })
+
+    const decision = (await handlers.afterTools(curAssistant, [curShot], api, ctx)) as { tasks?: unknown[] } | undefined
+    expect(entriesSpy).toHaveBeenCalledTimes(1)
+    expect(decision?.tasks).toHaveLength(1)
   })
 })

@@ -69,15 +69,17 @@ export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<B
 }
 
 /**
- * Re-encode image bytes at the same pixel dimensions, choosing WebP for images with an alpha
- * channel and flattened JPEG otherwise. Throws on undecodable input.
+ * Re-encode static image bytes at the same pixel dimensions, choosing WebP for images with an alpha
+ * channel and flattened JPEG otherwise. Returns `null` for animated multi-frame images so animations
+ * pass through intact. Throws on undecodable input.
  */
 export async function reencodeImageSameDimensions(
   bytes: Uint8Array,
   quality = 80
-): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' }> {
+): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
   const sharp = (await import('sharp')).default
-  const { hasAlpha } = await sharp(bytes, { failOn: 'none' }).metadata()
+  const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
+  if ((pages ?? 1) > 1) return null
   if (hasAlpha) {
     const data = await sharp(bytes, { failOn: 'none' }).rotate().webp({ quality }).toBuffer()
     return { data, mimeType: 'image/webp' }
@@ -95,17 +97,19 @@ function base64WireLength(byteLength: number): number {
 }
 
 /**
- * Downscale a historical image inside `maxEdge` and re-encode via alpha-aware quality ladder
- * (`75 -> 60`) targeting at most `targetWireBytes` base64 length. Throws on undecodable input.
+ * Downscale a static historical image inside `maxEdge` and re-encode via alpha-aware quality ladder
+ * (`75 -> 60`) targeting at most `targetWireBytes` base64 length. Returns `null` for animated
+ * multi-frame images so animations pass through intact. Throws on undecodable input.
  */
 export async function compactHistoricalImage(
   bytes: Uint8Array,
   options?: { maxEdge?: number; targetWireBytes?: number }
-): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' }> {
+): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
   const maxEdge = options?.maxEdge ?? 1568
   const targetWireBytes = options?.targetWireBytes ?? 384 * 1024
   const sharp = (await import('sharp')).default
-  const { hasAlpha } = await sharp(bytes, { failOn: 'none' }).metadata()
+  const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
+  if ((pages ?? 1) > 1) return null
 
   const renderAt = (quality: number) => {
     const pipeline = sharp(bytes, { failOn: 'none' })

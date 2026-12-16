@@ -109,4 +109,25 @@ describe('tool result image resource projection', () => {
     mocks.findById.mockReturnValue({ id: 'fe-1', origin: 'user', cleanupPolicy: 'keep' })
     await expect(readToolResultImage(agentRef, 0)).resolves.toBeUndefined()
   })
+
+  it('ignores media-shaped payloads inside structuredContent during projection and reads (Finding #6)', async () => {
+    const output = {
+      content: [{ type: 'image_ref', fileEntryId: 'fe-content', mimeType: 'image/png', bytes: 12 }],
+      structuredContent: { nested: { type: 'image', mimeType: 'image/png', data: 'RAW_STRUCTURED' } }
+    }
+    expect(projectToolResultImageResources(output, ref)).toEqual({
+      content: [
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/topic%3A1/message%2F1/call%201/0',
+          name: 'image',
+          mimeType: 'image/png'
+        }
+      ],
+      structuredContent: output.structuredContent
+    })
+
+    mocks.getSessionToolOutput.mockReturnValue({ found: true, output })
+    await expect(readToolResultImage({ ...ref, topicId: 'agent-session:s1' }, 1)).resolves.toBeUndefined()
+  })
 })

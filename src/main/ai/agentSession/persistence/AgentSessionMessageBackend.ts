@@ -13,7 +13,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import {
   externalizePersistedAgentSessionToolMedia,
-  hasInlineToolOutputMedia
+  needsAgentSessionToolMediaExternalization
 } from '@main/ai/contextBuild/toolMediaStore'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
@@ -111,8 +111,8 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       saved = save()
     }
     this.opts.onPersisted?.()
-    if (hasInlineToolOutputMedia(partBody)) {
-      void externalizePersistedAgentSessionToolMedia(this.opts.sessionId, saved.id, partBody).catch((error) => {
+    if (needsAgentSessionToolMediaExternalization(partBody)) {
+      void externalizePersistedAgentSessionToolMedia(this.opts.sessionId, saved.id).catch((error) => {
         logger.warn('Failed to externalize persisted agent session tool media', {
           sessionId: this.opts.sessionId,
           messageId: saved.id,

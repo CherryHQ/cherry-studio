@@ -15,6 +15,7 @@ import type { UIMessage } from 'ai'
 import { application } from '@application'
 import { compactHistoricalImage, reencodeImageSameDimensions } from '@main/utils/image'
 import type { Provider } from '@shared/data/types/provider'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
@@ -84,6 +85,23 @@ export function outboundMediaBudgetFor(bodyLimit: number, model?: { id?: string;
     : { highImages: 20, targetImages: 10, stepImages: 5 }
 
   return { ...bytes, ...images }
+}
+
+export function computeBudgetOmissionTargets(
+  totalBytes: number,
+  totalImages: number,
+  budget: OutboundMediaBudget
+): { toOmitBytes: number; toOmitImages: number } {
+  return {
+    toOmitBytes:
+      totalBytes > budget.highBytes
+        ? Math.ceil((totalBytes - budget.targetBytes) / budget.stepBytes) * budget.stepBytes
+        : 0,
+    toOmitImages:
+      totalImages > budget.highImages
+        ? Math.ceil((totalImages - budget.targetImages) / budget.stepImages) * budget.stepImages
+        : 0
+  }
 }
 
 export function computeShortSha256(input: string | Uint8Array): string {
@@ -201,9 +219,11 @@ export async function compactOutboundImageBase64(
             maxEdge: HISTORICAL_IMAGE_MAX_EDGE,
             targetWireBytes: HISTORICAL_IMAGE_TARGET_WIRE_BYTES
           })
-    const candidateBase64 = result.data.toString('base64')
-    if (candidateBase64.length < base64.length) {
-      entry = { mimeType: result.mimeType, base64: candidateBase64 }
+    if (result) {
+      const candidateBase64 = result.data.toString('base64')
+      if (candidateBase64.length < base64.length) {
+        entry = { mimeType: result.mimeType, base64: candidateBase64 }
+      }
     }
   } catch {
     // Undecodable bytes pass through unchanged so the upstream/adapter error stays intact.
@@ -377,7 +397,7 @@ function collectToolCallPaths(messages: readonly UIMessage[]): Map<string, strin
 export function pruneOutboundMedia<T extends UIMessage>(
   messages: T[],
   budget: OutboundMediaBudget,
-  options?: { recoveryHint?: 'tool' | 'read_file' }
+  options?: { recoveryHint?: 'tool' | 'read_file'; readFileHandles?: ReadonlyMap<string, string> }
 ): { messages: T[]; omittedCount: number; omittedBytes: number } {
   let totalBytes = 0
   let totalImages = 0
@@ -392,14 +412,7 @@ export function pruneOutboundMedia<T extends UIMessage>(
   }
 
   const protectedIndex = resolveProtectedMessageIndex(messages)
-  const toOmitBytes =
-    totalBytes > budget.highBytes
-      ? Math.ceil((totalBytes - budget.targetBytes) / budget.stepBytes) * budget.stepBytes
-      : 0
-  const toOmitImages =
-    totalImages > budget.highImages
-      ? Math.ceil((totalImages - budget.targetImages) / budget.stepImages) * budget.stepImages
-      : 0
+  const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget)
 
   const toolCallPaths = collectToolCallPaths(messages)
   let omittedBytes = 0
@@ -421,6 +434,20 @@ export function pruneOutboundMedia<T extends UIMessage>(
       const prevPart = partIndex > 0 ? message.parts[partIndex - 1] : undefined
       const anchorCallId = prevPart?.type === 'text' ? TOOL_ATTACHMENT_ANCHOR_RE.exec(prevPart.text)?.[1] : undefined
       const sourcePath = anchorCallId ? toolCallPaths.get(anchorCallId) : undefined
+      const isAudioOrVideo = part.mediaType.startsWith('audio/') || part.mediaType.startsWith('video/')
+      const fileEntryId = readCherryMeta(part)?.fileEntryId
+      const readFileHandle =
+        !isAudioOrVideo && fileEntryId && options?.readFileHandles
+          ? options.readFileHandles.get(fileEntryId)
+          : undefined
+      const recoveryHint =
+        options?.readFileHandles !== undefined
+          ? readFileHandle
+            ? 'read_file'
+            : undefined
+          : options?.recoveryHint === 'read_file' && isAudioOrVideo
+            ? undefined
+            : options?.recoveryHint
 
       omittedBytes += bytes
       omittedCount++
@@ -428,11 +455,11 @@ export function pruneOutboundMedia<T extends UIMessage>(
       changed = true
 
       const text = formatBudgetOmittedMediaPlaceholder({
-        name: part.filename ?? (sourcePath ? path.basename(sourcePath) : undefined),
+        name: readFileHandle ?? part.filename ?? (sourcePath ? path.basename(sourcePath) : undefined),
         mimeType: part.mediaType,
         sha256: computeShortSha256(part.url),
         sourcePath,
-        recoveryHint: options?.recoveryHint
+        recoveryHint
       })
       return { type: 'text' as const, text }
     })

@@ -26,7 +26,10 @@ import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
-import { externalizeToolOutputMediaInParts } from '@main/ai/contextBuild/toolMediaStore'
+import {
+  externalizeToolOutputMediaInParts,
+  type ToolMediaPersistenceOptions
+} from '@main/ai/contextBuild/toolMediaStore'
 import { extractPersistableText, persistToolOutputText, spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { registry } from '@main/ai/tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '@main/ai/tools/adapters/aiSdk/types'
@@ -107,9 +110,10 @@ async function trimWholeText(output: unknown, threshold: number): Promise<Persis
  */
 export async function trimOversizedToolOutputs(
   parts: CherryMessagePart[],
-  assistantOverride?: ContextSettingsOverride | null
+  assistantOverride?: ContextSettingsOverride | null,
+  mediaOptions?: ToolMediaPersistenceOptions
 ): Promise<CherryMessagePart[]> {
-  const mediaExternalized = await externalizeToolOutputMediaInParts(parts)
+  const mediaExternalized = await externalizeToolOutputMediaInParts(parts, mediaOptions)
 
   // Same layering as the in-flight middleware's gate (`contextBuild.ts`):
   // persist-time globals + the turn's assistant override snapshot, so both

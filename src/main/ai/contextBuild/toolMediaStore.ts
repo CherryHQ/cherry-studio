@@ -16,18 +16,22 @@ import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { fileEntryService } from '@data/services/FileEntryService'
 import { loggerService } from '@logger'
 import { extractPathFromToolArgs } from '@main/ai/messages/outboundMediaBudget'
+import type { Disposable } from '@main/core/lifecycle'
 import { hashContent, mimeToExt } from '@main/utils/file'
 import type { MessagePartBody } from '@main/utils/MessagePartBody'
 import {
   collectToolOutputMediaRefIds,
   hasInlineToolMedia,
+  hasPersistedToolMediaRef,
   inlineToolAudioSchema,
   inlineToolImageSchema,
   inlineToolResourceBlobSchema,
   inlineToolVideoSchema,
   isPersistedToolImageRef,
+  mapRecognizedToolMediaBlocksAsync,
   type PersistedToolAudioRef,
   type PersistedToolImageRef,
   type PersistedToolResourceBlob,
@@ -40,10 +44,12 @@ import {
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { FileEntry } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { KeyedMutex } from '@shared/utils/async'
 
 export {
   collectToolOutputMediaRefIds,
   hasInlineToolMedia,
+  hasPersistedToolMediaRef,
   inlineToolAudioSchema,
   inlineToolImageSchema,
   inlineToolResourceBlobSchema,
@@ -60,7 +66,32 @@ export {
 }
 
 const logger = loggerService.withContext('ai:toolMediaStore')
-const MAX_TRAVERSAL_DEPTH = 12
+const persistMediaMutex = new KeyedMutex()
+const agentExternalizeMutex = new KeyedMutex()
+
+export interface ToolMediaPersistenceOptions {
+  retentions?: Disposable[]
+}
+
+export interface HydrateToolMediaOptions {
+  strict?: boolean
+  modalities?: {
+    image?: boolean
+    audio?: boolean
+    video?: boolean
+    resourceBlob?: boolean
+  }
+}
+
+export function disposeRetentions(retentions: readonly Disposable[]): void {
+  for (const retention of retentions) {
+    try {
+      retention.dispose()
+    } catch {
+      // Best-effort cleanup of in-memory retention guard.
+    }
+  }
+}
 
 export type ToolOutputMediaEntry = Extract<FileEntry, { origin: 'internal' }> & {
   cleanupPolicy: 'delete_when_unreferenced'
@@ -75,37 +106,63 @@ function normalizeMimeType(mimeType?: string): string {
   return normalized && normalized.length > 0 ? normalized : 'application/octet-stream'
 }
 
-export async function persistToolOutputMedia(bytes: Uint8Array, mimeType: string): Promise<FileEntry> {
+export async function persistToolOutputMedia(
+  bytes: Uint8Array,
+  mimeType: string,
+  options?: ToolMediaPersistenceOptions
+): Promise<FileEntry> {
   const fileManager = application.get('FileManager')
   const normalizedMime = normalizeMimeType(mimeType)
   const ext = mimeToExt(normalizedMime) ?? 'bin'
-  const candidates = await fileManager.findInternalByContentHash(hashContent(bytes))
-  const match = candidates.find(
-    (candidate) => isToolOutputMediaEntry(candidate) && candidate.ext === ext && candidate.size === bytes.byteLength
-  )
-  if (match) return match
+  const contentHash = hashContent(bytes)
 
-  const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
-  return fileManager.createInternalEntry({
-    source: 'bytes',
-    data: Buffer.from(bytes),
-    name: `tool_media_${digest}`,
-    ext,
-    cleanupPolicy: 'delete_when_unreferenced'
+  return persistMediaMutex.runExclusive(`${contentHash}:${ext}`, async () => {
+    const candidates = await fileManager.findInternalByContentHash(contentHash)
+    for (const candidate of candidates) {
+      if (!isToolOutputMediaEntry(candidate) || candidate.ext !== ext || candidate.size !== bytes.byteLength) continue
+      if (options?.retentions) {
+        try {
+          options.retentions.push(fileManager.retainTemporaryEntry(candidate.id))
+          return candidate
+        } catch {
+          // Stale entry disappeared before retention could be acquired; keep scanning or recreate.
+          continue
+        }
+      }
+      return candidate
+    }
+
+    const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+    const created = await fileManager.createInternalEntry({
+      source: 'bytes',
+      data: Buffer.from(bytes),
+      name: `tool_media_${digest}`,
+      ext,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    if (options?.retentions) {
+      options.retentions.push(fileManager.retainTemporaryEntry(created.id))
+    }
+    return created
   })
 }
 
-async function externalizeInlineMediaNode(value: unknown, sourcePath?: string): Promise<unknown> {
+async function externalizeInlineMediaBlock(
+  value: unknown,
+  sourcePath?: string,
+  options?: ToolMediaPersistenceOptions
+): Promise<unknown> {
   const directMedia =
     inlineToolImageSchema.safeParse(value).data ??
     inlineToolAudioSchema.safeParse(value).data ??
     inlineToolVideoSchema.safeParse(value).data
   if (directMedia) {
     const rawBytes = Buffer.from(directMedia.data, 'base64')
-    const entry = await persistToolOutputMedia(rawBytes, directMedia.mimeType)
+    const entry = await persistToolOutputMedia(rawBytes, directMedia.mimeType, options)
     const refType =
       directMedia.type === 'image' ? 'image_ref' : directMedia.type === 'audio' ? 'audio_ref' : 'video_ref'
     return {
+      ...omit(directMedia, ['type', 'data', 'mimeType']),
       type: refType,
       fileEntryId: entry.id,
       mimeType: directMedia.mimeType,
@@ -118,7 +175,7 @@ async function externalizeInlineMediaNode(value: unknown, sourcePath?: string): 
   if (resourceBlob) {
     const mimeType = normalizeMimeType(resourceBlob.resource.mimeType)
     const rawBytes = Buffer.from(resourceBlob.resource.blob, 'base64')
-    const entry = await persistToolOutputMedia(rawBytes, mimeType)
+    const entry = await persistToolOutputMedia(rawBytes, mimeType, options)
     const nextResource: PersistedToolResourceBlob['resource'] = {
       ...omit(resourceBlob.resource, ['blob']),
       uri: resourceBlob.resource.uri,
@@ -127,55 +184,84 @@ async function externalizeInlineMediaNode(value: unknown, sourcePath?: string): 
     return { ...resourceBlob, resource: nextResource }
   }
 
-  return undefined
+  return value
 }
 
 export async function externalizeToolOutputMediaInOutput(
   output: unknown,
-  sourcePath?: string
+  sourcePath?: string,
+  options?: ToolMediaPersistenceOptions
 ): Promise<{ output: unknown; changed: boolean }> {
-  let changed = false
-
-  const visit = async (value: unknown, depth: number): Promise<unknown> => {
-    if (depth > MAX_TRAVERSAL_DEPTH || !value || typeof value !== 'object') return value
+  return mapRecognizedToolMediaBlocksAsync(output, async (block) => {
     try {
-      const replaced = await externalizeInlineMediaNode(value, sourcePath)
-      if (replaced !== undefined) {
-        changed = true
-        return replaced
-      }
+      return await externalizeInlineMediaBlock(block, sourcePath, options)
     } catch (error) {
       logger.warn('Failed to externalize tool output media; retaining inline block', {
         error: error instanceof Error ? error.message : String(error)
       })
-      return value
+      return block
     }
+  })
+}
 
-    if (Array.isArray(value)) {
-      let itemChanged = false
-      const next = await Promise.all(
-        value.map(async (item) => {
-          const updated = await visit(item, depth + 1)
-          if (updated !== item) itemChanged = true
-          return updated
-        })
-      )
-      return itemChanged ? next : value
+export async function readToolMediaAsBase64(fileEntryId: string): Promise<string> {
+  const entry = fileEntryService.findById(fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) {
+    throw new Error(`Persisted tool media entry ${fileEntryId} is unavailable`)
+  }
+  const { content } = await application.get('FileManager').read(fileEntryId, { encoding: 'binary' })
+  return Buffer.from(content).toString('base64')
+}
+
+async function hydrateMediaBlock(block: unknown, options?: HydrateToolMediaOptions): Promise<unknown> {
+  const modalities = options?.modalities
+  const directRef =
+    (modalities?.image !== false ? persistedToolImageRefSchema.safeParse(block).data : undefined) ??
+    (modalities?.audio !== false ? persistedToolAudioRefSchema.safeParse(block).data : undefined) ??
+    (modalities?.video !== false ? persistedToolVideoRefSchema.safeParse(block).data : undefined)
+
+  if (directRef) {
+    const data = await readToolMediaAsBase64(directRef.fileEntryId)
+    const inlineType = directRef.type === 'image_ref' ? 'image' : directRef.type === 'audio_ref' ? 'audio' : 'video'
+    return {
+      ...omit(directRef, ['type', 'fileEntryId', 'mimeType', 'bytes', 'sourcePath', 'width', 'height']),
+      type: inlineType,
+      data,
+      mimeType: directRef.mimeType
     }
-
-    let entryChanged = false
-    const entries = await Promise.all(
-      Object.entries(value).map(async ([key, item]) => {
-        const updated = await visit(item, depth + 1)
-        if (updated !== item) entryChanged = true
-        return [key, updated] as const
-      })
-    )
-    return entryChanged ? Object.fromEntries(entries) : value
   }
 
-  const next = await visit(output, 0)
-  return { output: next, changed }
+  if (modalities?.resourceBlob !== false) {
+    const resourceBlob = persistedToolResourceBlobSchema.safeParse(block).data
+    if (resourceBlob) {
+      const data = await readToolMediaAsBase64(resourceBlob.resource.blobRef.fileEntryId)
+      return {
+        ...resourceBlob,
+        resource: {
+          ...omit(resourceBlob.resource, ['blobRef']),
+          uri: resourceBlob.resource.uri,
+          blob: data
+        }
+      }
+    }
+  }
+
+  return block
+}
+
+export async function hydrateToolOutputMedia(output: unknown, options?: HydrateToolMediaOptions): Promise<unknown> {
+  const { output: hydrated } = await mapRecognizedToolMediaBlocksAsync(output, async (block) => {
+    try {
+      return await hydrateMediaBlock(block, options)
+    } catch (error) {
+      if (options?.strict) throw error
+      logger.warn('Failed to hydrate persisted tool output media; retaining marker', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+      return block
+    }
+  })
+  return hydrated
 }
 
 type ExternalizableToolPart = (ToolUIPart | DynamicToolUIPart) & { state: 'output-available' }
@@ -189,18 +275,24 @@ function isExternalizableToolPart(part: CherryMessagePart): part is Externalizab
   )
 }
 
-async function externalizeToolPart(part: CherryMessagePart): Promise<CherryMessagePart> {
+async function externalizeToolPart(
+  part: CherryMessagePart,
+  options?: ToolMediaPersistenceOptions
+): Promise<CherryMessagePart> {
   if (!isExternalizableToolPart(part)) return part
   const sourcePath = extractPathFromToolArgs(part.input)
-  const { output, changed } = await externalizeToolOutputMediaInOutput(part.output, sourcePath)
+  const { output, changed } = await externalizeToolOutputMediaInOutput(part.output, sourcePath, options)
   return changed ? { ...part, output } : part
 }
 
-export async function externalizeToolOutputMediaInParts(parts: CherryMessagePart[]): Promise<CherryMessagePart[]> {
+export async function externalizeToolOutputMediaInParts(
+  parts: CherryMessagePart[],
+  options?: ToolMediaPersistenceOptions
+): Promise<CherryMessagePart[]> {
   let changed = false
   const next = await Promise.all(
     parts.map(async (part) => {
-      const updated = await externalizeToolPart(part)
+      const updated = await externalizeToolPart(part, options)
       if (updated !== part) changed = true
       return updated
     })
@@ -208,29 +300,49 @@ export async function externalizeToolOutputMediaInParts(parts: CherryMessagePart
   return changed ? next : parts
 }
 
-export function hasInlineToolOutputMedia(partBody: MessagePartBody): boolean {
+export function hasInlineToolOutputMedia(partsOrBody: MessagePartBody | Iterable<CherryMessagePart>): boolean {
+  const parts: Iterable<CherryMessagePart> =
+    'parts' in partsOrBody && typeof partsOrBody.parts === 'function'
+      ? partsOrBody.parts()
+      : (partsOrBody as Iterable<CherryMessagePart>)
+  for (const part of parts) {
+    if (isExternalizableToolPart(part) && hasInlineToolMedia(part.output)) return true
+  }
+  return false
+}
+
+export function needsAgentSessionToolMediaExternalization(partBody: MessagePartBody): boolean {
   for (const [, positioned] of partBody) {
     const part = positioned.payload
-    if (isExternalizableToolPart(part) && hasInlineToolMedia(part.output)) return true
+    if (!isToolUIPart(part) || part.state !== 'output-available' || isPersistedToolOutput(part.output)) continue
+    if (isDeferredToolOutput(part.output) || hasInlineToolMedia(part.output)) return true
   }
   return false
 }
 
 export async function externalizePersistedAgentSessionToolMedia(
   sessionId: string,
-  messageId: string,
-  partBody: MessagePartBody
+  messageId: string
 ): Promise<boolean> {
-  const replacements: Array<{ partId: string; toolCallId: string; output: unknown }> = []
-  for (const [partId, positioned] of partBody) {
-    const part = positioned.payload
-    if (!isExternalizableToolPart(part) || !hasInlineToolMedia(part.output)) continue
-    const { output, changed } = await externalizeToolOutputMediaInOutput(
-      part.output,
-      extractPathFromToolArgs(part.input)
-    )
-    if (changed) replacements.push({ partId, toolCallId: part.toolCallId, output })
-  }
-  if (replacements.length === 0) return false
-  return agentSessionMessageService.replaceToolOutputMedia(sessionId, messageId, replacements)
+  return agentExternalizeMutex.runExclusive(`${sessionId}:${messageId}`, async () => {
+    const targets = agentSessionMessageService.getToolOutputsForExternalization(sessionId, messageId)
+    if (targets.length === 0) return false
+
+    const retentions: Disposable[] = []
+    try {
+      const replacements: Array<{ partId: string; toolCallId: string; output: unknown }> = []
+      for (const target of targets) {
+        const { output, changed } = await externalizeToolOutputMediaInOutput(
+          target.output,
+          extractPathFromToolArgs(target.input),
+          { retentions }
+        )
+        if (changed) replacements.push({ partId: target.partId, toolCallId: target.toolCallId, output })
+      }
+      if (replacements.length === 0) return false
+      return agentSessionMessageService.replaceToolOutputMedia(sessionId, messageId, replacements)
+    } finally {
+      disposeRetentions(retentions)
+    }
+  })
 }

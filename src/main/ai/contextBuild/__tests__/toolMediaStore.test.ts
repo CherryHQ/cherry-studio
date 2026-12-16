@@ -4,14 +4,18 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
+import { tool, type UIMessage } from 'ai'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionToolOutputTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable, chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
@@ -20,11 +24,14 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
+import { toModelMessages } from '@main/ai/messages/messageRules'
+import { DEFAULT_UPSTREAM_BODY_LIMIT, outboundMediaBudgetFor } from '@main/ai/messages/outboundMediaBudget'
 import { readToolResultImage } from '@main/ai/messages/toolResultImageResources'
 import { readScopedMcpResource } from '@main/ai/tools/adapters/aiSdk/mcp/scopedResources'
+import { mcpResultToModelOutput } from '@main/ai/tools/adapters/aiSdk/mcp/utils'
 import { BaseService } from '@main/core/lifecycle'
 import { ENTRY_CLEANUP_GRACE_MS } from '@main/services/file/internal/entryCleanup'
-import { MessagePartBody } from '@main/utils/MessagePartBody'
+import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { McpResource } from '@shared/types/mcp'
 
@@ -42,8 +49,10 @@ vi.mock('@application', async () => {
 const { FileManager } = await import('@main/services/file/FileManager')
 const {
   collectToolOutputMediaRefIds,
+  disposeRetentions,
   externalizePersistedAgentSessionToolMedia,
   externalizeToolOutputMediaInParts,
+  hydrateToolOutputMedia,
   persistToolOutputMedia
 } = await import('../toolMediaStore')
 
@@ -308,7 +317,7 @@ describe('toolMediaStore', () => {
       partBody: smallPartBody,
       message: { role: 'assistant', status: 'success', data: {} }
     })
-    expect(await externalizePersistedAgentSessionToolMedia('session-post', savedSmall.id, smallPartBody)).toBe(true)
+    expect(await externalizePersistedAgentSessionToolMedia('session-post', savedSmall.id)).toBe(true)
 
     const smallRefs = dbh.db
       .select()
@@ -343,7 +352,7 @@ describe('toolMediaStore', () => {
       partBody: largePartBody,
       message: { role: 'assistant', status: 'success', data: {} }
     })
-    expect(await externalizePersistedAgentSessionToolMedia('session-post', savedLarge.id, largePartBody)).toBe(true)
+    expect(await externalizePersistedAgentSessionToolMedia('session-post', savedLarge.id)).toBe(true)
 
     const storedLarge = agentSessionMessageService.getSessionToolOutput('session-post', savedLarge.id, 'call_large')
     expect(storedLarge.found).toBe(true)
@@ -365,7 +374,7 @@ describe('toolMediaStore', () => {
 
     // 3. Concurrent delete before async externalization completes returns false safely
     agentSessionMessageService.deleteSessionMessage('session-post', savedSmall.id)
-    expect(await externalizePersistedAgentSessionToolMedia('session-post', savedSmall.id, smallPartBody)).toBe(false)
+    expect(await externalizePersistedAgentSessionToolMedia('session-post', savedSmall.id)).toBe(false)
   })
 
   it('reclaims externalized agent-session tool media blobs only after all refs drop and the 1-hour grace window passes', async () => {
@@ -495,5 +504,251 @@ describe('toolMediaStore', () => {
     })
     expect(fileEntryService.findById(fileEntryId)).toBeNull()
     expect(existsSync(blobPath)).toBe(false)
+  })
+
+  it('externalizes early saveCompletedMessageParts offloads even when caller passes no live payload (Finding #1)', async () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-early', name: 'Workspace', path: '/tmp/ws-early', type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-early', workspaceId: 'ws-early', name: 'Session', orderKey: 'a0' })
+      .run()
+
+    const pending = agentSessionMessageService.saveMessage({
+      sessionId: 'session-early',
+      message: { role: 'assistant', status: 'pending', data: {} }
+    })
+    const largeBytes = Buffer.concat([PNG_BYTES, Buffer.alloc(40 * 1024, 0x41)])
+    const partId = asMessagePartId('part-early-1')
+    const part: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'call_early_shot',
+      toolName: 'read',
+      state: 'output-available',
+      input: { path: '/tmp/ws-early/shot.png' },
+      output: {
+        content: [{ type: 'image', mimeType: 'image/png', data: largeBytes.toString('base64') }]
+      }
+    }
+
+    expect(
+      agentSessionMessageService.saveCompletedMessageParts('session-early', pending.id, {
+        order: { partId, pos: 0 },
+        parts: new Map([[partId, part]]),
+        positions: new Map([[partId, 0]])
+      })
+    ).toBe(true)
+
+    const beforeRows = dbh.db
+      .select()
+      .from(agentSessionToolOutputTable)
+      .where(eq(agentSessionToolOutputTable.messageId, pending.id))
+      .all()
+    expect(beforeRows).toHaveLength(1)
+    expect(JSON.stringify(beforeRows[0].output)).toContain('"type":"image"')
+
+    // Externalize without passing partBody (simulating deferred-only finalize / early-save hook)
+    expect(await externalizePersistedAgentSessionToolMedia('session-early', pending.id)).toBe(true)
+
+    const stored = agentSessionMessageService.getSessionToolOutput('session-early', pending.id, 'call_early_shot')
+    expect(stored.found).toBe(true)
+    if (stored.found) {
+      expect(stored.output).toMatchObject({
+        content: [{ type: 'image_ref', mimeType: 'image/png', bytes: largeBytes.byteLength }]
+      })
+    }
+    const refs = dbh.db
+      .select()
+      .from(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.sourceId, pending.id))
+      .all()
+    expect(refs.map((r) => r.role)).toEqual(['tool_output'])
+  })
+
+  it('retains reused past-grace blobs across DB ref creation and deduplicates concurrent identical images (Findings #4 & #5)', async () => {
+    // 1. Concurrent identical images produce a single FileEntry
+    const b64 = PNG_BYTES.toString('base64')
+    const parts = await externalizeToolOutputMediaInParts([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'call_dup',
+        toolName: 'mcp_shot',
+        state: 'output-available',
+        input: {},
+        output: {
+          content: [
+            { type: 'image', mimeType: 'image/png', data: b64 },
+            { type: 'image', mimeType: 'image/png', data: b64 }
+          ]
+        }
+      }
+    ])
+    const output = (parts[0] as { output: { content: Array<{ fileEntryId: string }> } }).output
+    expect(output.content[0].fileEntryId).toBe(output.content[1].fileEntryId)
+    const entryId = output.content[0].fileEntryId
+
+    // 2. Age past 1h grace window and hold retention during persistence -> cleanup cannot reap reused entry
+    dbh.db
+      .update(fileEntryTable)
+      .set({ createdAt: Date.now() - ENTRY_CLEANUP_GRACE_MS - 60_000 })
+      .where(eq(fileEntryTable.id, entryId))
+      .run()
+    const retentions: Array<{ dispose(): void }> = []
+    await externalizeToolOutputMediaInParts(
+      [
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call_reuse',
+          toolName: 'mcp_shot',
+          state: 'output-available',
+          input: {},
+          output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+        }
+      ],
+      { retentions }
+    )
+    expect(retentions).toHaveLength(1)
+    expect(await fm.runEntryCleanup()).toMatchObject({ outcome: 'completed', deleted: 0 })
+    expect(fileEntryService.findById(entryId)).not.toBeNull()
+
+    disposeRetentions(retentions)
+    expect(await fm.runEntryCleanup()).toMatchObject({ outcome: 'completed', deleted: 1 })
+  })
+
+  it('preserves MCP block annotations/metadata, skips structuredContent, and throws on strict missing hydration (Findings #2, #6 & #12)', async () => {
+    const b64 = PNG_BYTES.toString('base64')
+    const structuredSentinel = { type: 'image', mimeType: 'image/png', data: b64 }
+    const mcpOutput = {
+      content: [
+        {
+          type: 'image',
+          mimeType: 'image/png',
+          data: b64,
+          annotations: { audience: ['assistant'], priority: 0.9 },
+          _meta: { traceId: 'abc' }
+        }
+      ],
+      structuredContent: { nested: structuredSentinel }
+    }
+
+    const { output: externalized } = await import('../toolMediaStore').then((m) =>
+      m.externalizeToolOutputMediaInOutput(mcpOutput)
+    )
+    const extTyped = externalized as typeof mcpOutput & { content: Array<Record<string, unknown>> }
+    expect(extTyped.structuredContent.nested).toEqual(structuredSentinel)
+    expect(extTyped.content[0]).toMatchObject({
+      type: 'image_ref',
+      mimeType: 'image/png',
+      annotations: { audience: ['assistant'], priority: 0.9 },
+      _meta: { traceId: 'abc' }
+    })
+
+    const hydrated = (await hydrateToolOutputMedia(externalized, { strict: true })) as typeof mcpOutput
+    expect(CallToolResultSchema.safeParse(hydrated).success).toBe(true)
+    expect(hydrated.content[0]).toEqual(mcpOutput.content[0])
+    expect(hydrated.structuredContent.nested).toEqual(structuredSentinel)
+
+    // Missing entry -> strict hydration throws & scoped resource read returns { error }
+    const entryId = String(extTyped.content[0].fileEntryId)
+    dbh.db.delete(fileEntryTable).where(eq(fileEntryTable.id, entryId)).run()
+    await expect(hydrateToolOutputMedia(externalized, { strict: true })).rejects.toThrow()
+
+    const missingResource = await readScopedMcpResource([], {
+      serverId: 's1',
+      uri: 'memory://gone.bin',
+      embeddedResources: new Map([
+        [
+          JSON.stringify(['s1', 'memory://gone.bin']),
+          {
+            uri: 'memory://gone.bin',
+            name: 'memory://gone.bin',
+            serverId: 's1',
+            serverName: 'Docs',
+            mimeType: 'application/pdf',
+            blobRef: { fileEntryId: entryId, mimeType: 'application/pdf', bytes: 10 }
+          }
+        ]
+      ]),
+      charCap: 1000
+    })
+    expect(missingResource).toHaveProperty('error')
+  })
+
+  it('hydrates saved MCP media on follow-up vision Chat turns and skips/omits when non-vision or over budget (Finding #3)', async () => {
+    const b64 = PNG_BYTES.toString('base64')
+    const [part1] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_shot',
+        toolCallId: 'call_hist',
+        state: 'output-available',
+        input: { path: '/tmp/hist.png' },
+        output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+      }
+    ])
+    const [part2] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_shot',
+        toolCallId: 'call_recent',
+        state: 'output-available',
+        input: { path: '/tmp/recent.png' },
+        output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+      }
+    ])
+
+    const messages: UIMessage[] = [
+      { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'turn 1' }] },
+      { id: 'a0', role: 'assistant', parts: [part1] },
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'turn 2' }] },
+      { id: 'a1', role: 'assistant', parts: [part2] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'compare both' }] }
+    ]
+    const tools = {
+      mcp_shot: tool({
+        inputSchema: z.object({}),
+        toModelOutput: ({ output }) => mcpResultToModelOutput(output)
+      })
+    }
+
+    // 1. Vision model within budget -> restores native image-data parts
+    const visionModelMessages = await toModelMessages(
+      messages,
+      { image: true, audio: true, video: true },
+      tools,
+      { image: true, audio: true, video: true },
+      {
+        mediaBudget: {
+          bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+          budget: outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT)
+        }
+      }
+    )
+    expect(JSON.stringify(visionModelMessages)).toContain(`"data":"${b64}"`)
+
+    // 2. Non-vision model -> never restores image-data
+    const textModelMessages = await toModelMessages(messages, { image: false, audio: false, video: false }, tools, {
+      image: false,
+      audio: false,
+      video: false
+    })
+    expect(JSON.stringify(textModelMessages)).not.toContain(`"data":"${b64}"`)
+    expect(JSON.stringify(textModelMessages)).toContain('the model cannot see this content')
+
+    // 3. Over-budget on image count -> omits oldest image_ref while keeping recent image_ref
+    const tightBudget = {
+      bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+      budget: { ...outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT), highImages: 1, targetImages: 1, stepImages: 1 }
+    }
+    const tightMessages = await toModelMessages(
+      messages,
+      { image: true, audio: true, video: true },
+      tools,
+      { image: true, audio: true, video: true },
+      { mediaBudget: tightBudget }
+    )
+    const serializedTight = JSON.stringify(tightMessages)
+    expect(serializedTight).toContain('media omitted from this request to fit budget')
+    expect(serializedTight).toContain(`"data":"${b64}"`)
   })
 })

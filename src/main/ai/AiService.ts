@@ -46,6 +46,7 @@ import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import {
   isNanoBanana3ModelId,
@@ -929,8 +930,11 @@ export class AiService extends BaseService {
     })
 
     let effectiveMessages = preparedMessages
+    let chatMediaBudget: { bodyLimit: number; budget: ReturnType<typeof outboundMediaBudgetFor> } | undefined
     if (request.contextOwner !== 'caller') {
       const bodyLimit = upstreamBodyLimit(provider)
+      const budget = outboundMediaBudgetFor(bodyLimit, model)
+      chatMediaBudget = { bodyLimit, budget }
       const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit })
       if (compacted.reencodedCount > 0) {
         logger.info('Compacted oversized outbound images for Chat request', {
@@ -938,8 +942,14 @@ export class AiService extends BaseService {
           savedBytes: compacted.savedBytes
         })
       }
-      const budgeted = pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model), {
-        recoveryHint: 'read_file'
+      const readFileHandles =
+        tools &&
+        READ_FILE_TOOL_NAME in tools &&
+        (!options.activeTools || options.activeTools.includes(READ_FILE_TOOL_NAME))
+          ? new Map(fileAttachments.map((attachment) => [attachment.fileEntryId, attachment.handle]))
+          : new Map<string, string>()
+      const budgeted = pruneOutboundMedia(compacted.messages, budget, {
+        readFileHandles
       })
       if (budgeted.omittedCount > 0) {
         logger.info('Omitted historical outbound media over Chat request budget', {
@@ -1089,7 +1099,8 @@ export class AiService extends BaseService {
       toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
         mediaCapabilities,
         resolveModelTokenDialect(provider, model)
-      )
+      ),
+      ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent
 

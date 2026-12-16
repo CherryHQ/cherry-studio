@@ -222,4 +222,82 @@ describe('reactiveMediaRetry', () => {
       expect(count).toBe(1)
     }
   })
+
+  it('targets only image parts on image validation and image-count rejections while preserving unrelated PDFs (Finding #9)', async () => {
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    let calls = 0
+    const badImageModel = makeFakeModel(async (options) => {
+      prompts.push(options.prompt)
+      calls++
+      if (calls === 1) {
+        throw new APICallError({
+          message: '400: Could not process image',
+          url: 'https://provider.invalid/v1/messages',
+          requestBodyValues: {},
+          statusCode: 400
+        })
+      }
+      return okResult('recovered-bad-image')
+    })
+
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+    const badRes = await generateText({
+      model: wrap(badImageModel),
+      maxRetries: 0,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', data: Buffer.from('bad-img'), mediaType: 'image/png', filename: 'bad.png' },
+            { type: 'file', data: Buffer.from('pdf-1'), mediaType: 'application/pdf', filename: 'doc1.pdf' },
+            { type: 'file', data: Buffer.from('pdf-2'), mediaType: 'application/pdf', filename: 'doc2.pdf' }
+          ]
+        }
+      ]
+    })
+    expect(badRes.text).toBe('recovered-bad-image')
+    expect(calls).toBe(2)
+    expect(prompts[1][0].content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('"bad.png"') })
+    expect(prompts[1][0].content[1]).toMatchObject({ type: 'file', filename: 'doc1.pdf' })
+    expect(prompts[1][0].content[2]).toMatchObject({ type: 'file', filename: 'doc2.pdf' })
+
+    const countPrompts: LanguageModelV3CallOptions['prompt'][] = []
+    let countCalls = 0
+    const imageCountModel = makeFakeModel(async (options) => {
+      countPrompts.push(options.prompt)
+      countCalls++
+      if (countCalls === 1) {
+        throw new APICallError({
+          message: '400: Too many images (at most 1 image allowed)',
+          url: 'https://provider.invalid/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400
+        })
+      }
+      return okResult('recovered-image-count')
+    })
+    const countRes = await generateText({
+      model: wrap(imageCountModel),
+      maxRetries: 0,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', data: Buffer.from('hist-pdf'), mediaType: 'application/pdf', filename: 'hist.pdf' },
+            { type: 'file', data: Buffer.from('hist-img'), mediaType: 'image/png', filename: 'hist.png' }
+          ]
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'Ok' }] },
+        {
+          role: 'user',
+          content: [{ type: 'file', data: Buffer.from('curr-img'), mediaType: 'image/png', filename: 'curr.png' }]
+        }
+      ]
+    })
+    expect(countRes.text).toBe('recovered-image-count')
+    expect(countCalls).toBe(2)
+    expect(countPrompts[1][0].content[0]).toMatchObject({ type: 'file', filename: 'hist.pdf' })
+    expect(countPrompts[1][0].content[1]).toMatchObject({ type: 'text', text: expect.stringContaining('"hist.png"') })
+    expect(countPrompts[1][2].content[0]).toMatchObject({ type: 'file', filename: 'curr.png' })
+  })
 })

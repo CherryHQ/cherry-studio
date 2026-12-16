@@ -16,23 +16,27 @@ export const MAX_REACTIVE_MEDIA_RETRIES = 2
 
 const MAX_ERROR_LENGTH = 16 * 1024
 
-const BUDGET_REJECTION_RE =
-  /(?:payload too large|request (?:body|entity|payload)(?: size)? (?:is )?too large|over the \d+ byte limit|entity too large|too many images|at most \d+ image|maximum (?:of )?\d+ images|max(?:imum)? image count|exceeds? .* images|image (?:size|file) (?:is )?too large|image exceeds .* (?:mb|mib|kb|bytes))/i
+const PAYLOAD_BUDGET_REJECTION_RE =
+  /(?:payload too large|request (?:body|entity|payload)(?: size)? (?:is )?too large|over the \d+ byte limit|entity too large)/i
 
-const BAD_MEDIA_REJECTION_RE =
+const IMAGE_BUDGET_REJECTION_RE =
+  /(?:too many images|at most \d+ image|maximum (?:of )?\d+ images|max(?:imum)? image count|exceeds? .* images|image (?:size|file) (?:is )?too large|image exceeds .* (?:mb|mib|kb|bytes))/i
+
+const BAD_IMAGE_REJECTION_RE =
   /(?:could not process image|invalid image|corrupt(?:ed)? image|unsupported image|unable to decode image|image dimensions? .* (?:invalid|exceed|too large)|aspect ratio)/i
 
-type MediaRejectionKind = 'budget' | 'bad-media'
+type MediaRejectionKind = 'payload-budget' | 'image-budget' | 'bad-image'
 
 function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined {
   if (isCloudGenerationConflict(error)) return undefined
   if (!APICallError.isInstance(error)) return undefined
-  if (error.statusCode === 413) return 'budget'
+  if (error.statusCode === 413) return 'payload-budget'
   if (error.statusCode !== 400) return undefined
 
   const haystack = `${error.message}\n${(error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)}`
-  if (BUDGET_REJECTION_RE.test(haystack)) return 'budget'
-  if (BAD_MEDIA_REJECTION_RE.test(haystack)) return 'bad-media'
+  if (IMAGE_BUDGET_REJECTION_RE.test(haystack)) return 'image-budget'
+  if (PAYLOAD_BUDGET_REJECTION_RE.test(haystack)) return 'payload-budget'
+  if (BAD_IMAGE_REJECTION_RE.test(haystack)) return 'bad-image'
   return undefined
 }
 
@@ -166,13 +170,15 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
     if (priorReactiveAttempts >= retryCap) return
 
     const locations = collectPromptMediaLocations(current.options.prompt)
-    if (locations.length === 0) return
+    const candidates =
+      rejectionKind === 'payload-budget' ? locations : locations.filter((loc) => loc.mediaType.startsWith('image/'))
+    if (candidates.length === 0) return
 
     const protectedIndex = resolveProtectedMessageIndex(current.options.prompt)
     const replacements = new Map<string, string>()
 
-    if (rejectionKind === 'budget') {
-      const historical = locations.filter((loc) => loc.messageIndex < protectedIndex)
+    if (rejectionKind === 'payload-budget' || rejectionKind === 'image-budget') {
+      const historical = candidates.filter((loc) => loc.messageIndex < protectedIndex)
       if (historical.length > 0) {
         const removeCount = Math.max(1, Math.ceil(historical.length / 2))
         for (const loc of historical.slice(0, removeCount)) {
@@ -186,12 +192,13 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
           )
         }
       } else {
-        const largest = [...locations].sort((a, b) => b.wireBytes - a.wireBytes)[0]
+        const largest = [...candidates].sort((a, b) => b.wireBytes - a.wireBytes)[0]
         replacements.set(
           largest.id,
           formatRejectedMediaPlaceholder({
             modality: modalityOf(largest.mediaType),
-            reason: 'exceeds provider payload limit',
+            reason:
+              rejectionKind === 'image-budget' ? 'exceeds provider image limit' : 'exceeds provider payload limit',
             name: largest.filename,
             mimeType: largest.mediaType,
             sha256: largest.sha256
@@ -199,7 +206,7 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
         )
       }
     } else {
-      const newest = locations.at(-1)!
+      const newest = candidates.at(-1)!
       replacements.set(
         newest.id,
         formatRejectedMediaPlaceholder({

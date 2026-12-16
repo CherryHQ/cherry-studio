@@ -11,9 +11,19 @@
 
 import path from 'node:path'
 
-import type { ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai'
+import type {
+  Api,
+  ImageContent,
+  Message,
+  Model as PiModel,
+  TextContent,
+  ToolResultMessage,
+  UserMessage
+} from '@earendil-works/pi-ai'
 import {
+  AgentDoc,
   type ContextEdit,
+  type ConversationId,
   type Cursor,
   defineExtension,
   defineTask,
@@ -22,11 +32,14 @@ import {
   type Extension,
   GenerationTask,
   hook,
-  hookTask
+  type HookApi,
+  hookTask,
+  type ModelRef
 } from '@earendil-works/pi-durable'
 
 import {
   compactOutboundImageBase64,
+  computeBudgetOmissionTargets,
   computeShortSha256,
   currentTurnMaxImageBytesFor,
   extractPathFromToolArgs,
@@ -43,11 +56,18 @@ import type { Provider } from '@shared/data/types/provider'
 import { isVisionModel } from '@shared/utils/model'
 
 export const IMAGE_OFFLOAD_TASK_NAME = 'cherry.image_offload'
+const ACTIVE_MEDIA_TRACKER_LIMIT = 64
+const BOUNDED_ENTRY_SCAN_PAGE_SIZE = 50
 
 export interface PiDurableMediaPolicy {
   bodyLimit: number
   budget: OutboundMediaBudget
   supportsImage: boolean
+}
+
+export interface PiDurableResolvedModelContext {
+  modelRef?: ModelRef
+  piModel?: PiModel<Api>
 }
 
 export function resolvePiDurableMediaPolicy(
@@ -96,6 +116,47 @@ export function createDurableMediaTasksExtension(): Extension {
   })
 }
 
+function countImageBlocksInMessages(messages: readonly Message[]): { bytes: number; images: number } {
+  let bytes = 0
+  let images = 0
+  for (const message of messages) {
+    if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
+    for (const block of message.content) {
+      if (block.type === 'image') {
+        bytes += block.data.length
+        images++
+      }
+    }
+  }
+  return { bytes, images }
+}
+
+function resolveActiveWindow(entries: readonly EntryRecord[]): {
+  active: readonly EntryRecord[]
+  resolvedMessages: Array<readonly Message[]>
+} {
+  let latestHead: EntryRecord | undefined
+  for (const entry of entries) {
+    if (entry.head !== undefined) latestHead = entry
+  }
+
+  const headTarget = latestHead?.head
+  const range = headTarget !== undefined ? entries.filter((entry) => entry.id >= headTarget) : entries
+  const edits = new Map<EntryId, ContextEdit>()
+  for (const entry of range) {
+    for (const edit of entry.edits ?? []) {
+      edits.set(edit.target, edit)
+    }
+  }
+
+  const active = latestHead
+    ? [latestHead, ...range.filter((entry) => entry.id !== latestHead.id && entry.head === undefined)]
+    : range
+
+  const resolvedMessages = active.map((entry) => effectiveEntryMessages(entry, edits.get(entry.id)))
+  return { active, resolvedMessages }
+}
+
 function collectPiToolCallPaths(messages: readonly Message[]): Map<string, string> {
   const paths = new Map<string, string>()
   for (const message of messages) {
@@ -142,55 +203,17 @@ export function planPiDurableImageOffloadEdits(
 ): ContextEdit[] {
   if (entries.length === 0) return []
 
-  let latestHead: EntryRecord | undefined
-  for (const entry of entries) {
-    if (entry.head !== undefined) latestHead = entry
-  }
-
-  const headTarget = latestHead?.head
-  const range = headTarget !== undefined ? entries.filter((entry) => entry.id >= headTarget) : entries
-  const edits = new Map<EntryId, ContextEdit>()
-  for (const entry of range) {
-    for (const edit of entry.edits ?? []) {
-      edits.set(edit.target, edit)
-    }
-  }
-
-  const active = latestHead
-    ? [latestHead, ...range.filter((entry) => entry.id !== latestHead.id && entry.head === undefined)]
-    : range
-
-  const resolvedMessages = active.map((entry) => effectiveEntryMessages(entry, edits.get(entry.id)))
+  const { active, resolvedMessages } = resolveActiveWindow(entries)
   const toolCallPaths = collectPiToolCallPaths(resolvedMessages.flat())
 
   let protectedStartIndex = active.findIndex((entry) => options.protectedEntryIds.has(entry.id))
   if (protectedStartIndex < 0) protectedStartIndex = Math.max(0, active.length - 1)
 
-  let totalBytes = 0
-  let totalImages = 0
-  for (const messages of resolvedMessages) {
-    for (const message of messages) {
-      if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
-      for (const block of message.content) {
-        if (block.type === 'image') {
-          totalBytes += block.data.length
-          totalImages++
-        }
-      }
-    }
-  }
-
+  const { bytes: totalBytes, images: totalImages } = countImageBlocksInMessages(resolvedMessages.flat())
   const { budget } = options
   if (totalBytes <= budget.highBytes && totalImages <= budget.highImages) return []
 
-  const toOmitBytes =
-    totalBytes > budget.highBytes
-      ? Math.ceil((totalBytes - budget.targetBytes) / budget.stepBytes) * budget.stepBytes
-      : 0
-  const toOmitImages =
-    totalImages > budget.highImages
-      ? Math.ceil((totalImages - budget.targetImages) / budget.stepImages) * budget.stepImages
-      : 0
+  const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget)
 
   let omittedBytes = 0
   let omittedImages = 0
@@ -307,29 +330,11 @@ export async function projectPiDurableRequestMessages(
   }
 
   const candidate = compactedAny ? compacted : messages
-  let totalBytes = 0
-  let totalImages = 0
-  for (const message of candidate) {
-    if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
-    for (const block of message.content) {
-      if (block.type === 'image') {
-        totalBytes += block.data.length
-        totalImages++
-      }
-    }
-  }
-
+  const { bytes: totalBytes, images: totalImages } = countImageBlocksInMessages(candidate)
   const { budget } = policy
   if (totalBytes <= budget.highBytes && totalImages <= budget.highImages) return candidate
 
-  const toOmitBytes =
-    totalBytes > budget.highBytes
-      ? Math.ceil((totalBytes - budget.targetBytes) / budget.stepBytes) * budget.stepBytes
-      : 0
-  const toOmitImages =
-    totalImages > budget.highImages
-      ? Math.ceil((totalImages - budget.targetImages) / budget.stepImages) * budget.stepImages
-      : 0
+  const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget)
 
   let omittedBytes = 0
   let omittedImages = 0
@@ -363,31 +368,99 @@ export async function projectPiDurableRequestMessages(
   return prunedAny ? pruned : candidate
 }
 
-export function createDurableMediaExtension(options: { getRoutePolicy: () => PiDurableMediaPolicy }): Extension {
+type HookContext = Parameters<HookApi['entries']>[3]
+
+async function resolvePolicyForConversation(
+  api: Partial<Pick<HookApi, 'snapshot' | 'conversationId' | 'models'>>,
+  context: HookContext,
+  getRoutePolicy: (resolved?: PiDurableResolvedModelContext) => PiDurableMediaPolicy
+): Promise<PiDurableMediaPolicy> {
+  const modelRef =
+    api.snapshot && api.conversationId !== undefined
+      ? (await api.snapshot(AgentDoc, api.conversationId, context))?.model
+      : undefined
+  const piModel = modelRef && api.models ? api.models.getModel(modelRef.provider, modelRef.modelId) : undefined
+  return getRoutePolicy({ modelRef, piModel })
+}
+
+async function fetchBoundedActiveEntries(api: HookApi, context: HookContext): Promise<EntryRecord[]> {
+  const descending: EntryRecord[] = []
+  let latestHead: EntryRecord | undefined
+  let cursor: Cursor | undefined
+  let reachedHeadTarget = false
+
+  do {
+    const page = await api.entries({ order: 'descending' }, BOUNDED_ENTRY_SCAN_PAGE_SIZE, cursor, context)
+    for (const entry of page.items) {
+      if (latestHead === undefined && entry.head !== undefined) {
+        latestHead = entry
+      }
+      descending.push(entry)
+      if (latestHead !== undefined && entry.id <= latestHead.head!) {
+        reachedHeadTarget = true
+        break
+      }
+    }
+    cursor = reachedHeadTarget ? undefined : page.next
+  } while (cursor !== undefined)
+
+  return descending.reverse()
+}
+
+export function createDurableMediaExtension(options: {
+  getRoutePolicy: (resolved?: PiDurableResolvedModelContext) => PiDurableMediaPolicy
+}): Extension {
+  const observedActiveMedia = new Map<ConversationId, { bytes: number; images: number }>()
+
+  const setObserved = (conversationId: ConversationId, totals: { bytes: number; images: number }): void => {
+    observedActiveMedia.delete(conversationId)
+    observedActiveMedia.set(conversationId, totals)
+    if (observedActiveMedia.size > ACTIVE_MEDIA_TRACKER_LIMIT) {
+      observedActiveMedia.delete(observedActiveMedia.keys().next().value!)
+    }
+  }
+
   return defineExtension({
     name: 'cherry.media',
     hooks: [
       hook(GenerationTask, {
-        async beforeRequest(request) {
-          const projected = await projectPiDurableRequestMessages(request.messages, options.getRoutePolicy())
+        async beforeRequest(request, api, context) {
+          if (api?.conversationId) {
+            setObserved(api.conversationId, countImageBlocksInMessages(request.messages))
+          }
+          const policy = await resolvePolicyForConversation(api, context, options.getRoutePolicy)
+          const projected = await projectPiDurableRequestMessages(request.messages, policy)
           return projected === request.messages ? undefined : { messages: projected }
         },
         async afterTools(assistant, results, api, context) {
-          const entries: EntryRecord[] = []
-          let cursor: Cursor | undefined
-          do {
-            const page = await api.entries({ order: 'ascending' }, 200, cursor, context)
-            entries.push(...page.items)
-            cursor = page.next
-          } while (cursor !== undefined)
+          const policy = await resolvePolicyForConversation(api, context, options.getRoutePolicy)
+          const observed = api.conversationId ? observedActiveMedia.get(api.conversationId) : undefined
 
+          if (observed !== undefined && typeof api.entry === 'function') {
+            const resultEntries = await Promise.all(results.map((id) => api.entry(id, context)))
+            const added = countImageBlocksInMessages(resultEntries.flatMap((entry) => entry?.model ?? []))
+            const nextTotals = { bytes: observed.bytes + added.bytes, images: observed.images + added.images }
+            setObserved(api.conversationId, nextTotals)
+            if (nextTotals.bytes <= policy.budget.highBytes && nextTotals.images <= policy.budget.highImages) {
+              return undefined
+            }
+          }
+
+          const entries = await fetchBoundedActiveEntries(api, context)
           const edits = planPiDurableImageOffloadEdits(entries, {
             protectedEntryIds: new Set([assistant, ...results]),
-            budget: options.getRoutePolicy().budget
+            budget: policy.budget
           })
-          return edits.length > 0
-            ? { tasks: [hookTask(imageOffloadTask, { editsJson: JSON.stringify(edits) })] }
-            : undefined
+          if (edits.length > 0) {
+            if (api.conversationId) observedActiveMedia.delete(api.conversationId)
+            return { tasks: [hookTask(imageOffloadTask, { editsJson: JSON.stringify(edits) })] }
+          }
+
+          if (api.conversationId) {
+            const { resolvedMessages } = resolveActiveWindow(entries)
+            setObserved(api.conversationId, countImageBlocksInMessages(resolvedMessages.flat()))
+          }
+          return undefined
         }
       })
     ]
