@@ -50,6 +50,7 @@ export interface ExtensionsContextValue {
   pluginsCatalogError: Error | null
   truePluginIds: ReadonlySet<string>
   standaloneSkillWrapperIds: ReadonlySet<string>
+  localStandaloneSkillWrapperIds: ReadonlySet<string>
   refreshPluginsCatalog: () => Promise<void>
   counts: {
     plugins: number
@@ -135,19 +136,21 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const nonBrowserMcpServers = useMemo(() => mcpServers.filter((server) => !isBrowserMcpServer(server)), [mcpServers])
   const truePlugins = useMemo(() => pluginsCatalog.filter(isTruePlugin), [pluginsCatalog])
   const truePluginIds = useMemo(() => new Set(truePlugins.map((plugin) => plugin.id)), [truePlugins])
-  const standaloneSkillWrapperIds = useMemo(() => {
+  const { standaloneSkillWrapperIds, localStandaloneSkillWrapperIds } = useMemo(() => {
     const liveSkillCountByPlugin = new Map<string, number>()
     for (const skill of skills) {
       if (!skill.sourcePluginId) continue
       liveSkillCountByPlugin.set(skill.sourcePluginId, (liveSkillCountByPlugin.get(skill.sourcePluginId) ?? 0) + 1)
     }
     const ids = new Set<string>()
+    const localIds = new Set<string>()
     for (const plugin of pluginsCatalog) {
       if (isStandaloneSkillWrapperPlugin(plugin) && (liveSkillCountByPlugin.get(plugin.id) ?? 0) <= 1) {
         ids.add(plugin.id)
+        if (plugin.source === 'local') localIds.add(plugin.id)
       }
     }
-    return ids
+    return { standaloneSkillWrapperIds: ids, localStandaloneSkillWrapperIds: localIds }
   }, [pluginsCatalog, skills])
 
   const counts = useMemo(
@@ -257,6 +260,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
+      localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,
@@ -273,6 +277,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
+      localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,

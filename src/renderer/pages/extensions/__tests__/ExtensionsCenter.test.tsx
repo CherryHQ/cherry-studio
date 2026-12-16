@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -129,7 +130,7 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
 
 import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcpDialog'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
-import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
+import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
@@ -259,6 +260,25 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
       to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' }
     })
+  })
+
+  it('updates local skill origin when a catalog refresh reveals a full plugin', async () => {
+    const id = 'qa-skill-1215'
+    const skill = { source: 'plugin' as const, sourcePluginId: id, sourceUrl: '/tmp/qa-skill-1215' }
+    const entry = {
+      ...mocks.pluginsCatalog[0],
+      id,
+      manifestSource: 'SKILL.md',
+      skills: [{ id, name: 'Weather', relativeDir: '.' }]
+    }
+    mocks.pluginsCatalog = [entry]
+    const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+    const source = () => resolveEffectiveSkillSource(skill, result.current.localStandaloneSkillWrapperIds)
+    await waitFor(() => expect(source()).toBe('local'))
+
+    mocks.pluginsCatalog = [{ ...entry, manifestSource: 'plugin.json' }]
+    await result.current.refreshPluginsCatalog()
+    await waitFor(() => expect(source()).toBe('plugin'))
   })
 
   it('excludes standalone single-skill wrapper plugins from the Plugins count and classifies them as skills in Recent Installs', async () => {
