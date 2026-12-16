@@ -8,6 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
@@ -294,7 +295,7 @@ describe('createClaudeAgentToolPolicySnapshot — production approval-gate wirin
     expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__get_job')).toBe(false)
 
     // Cold tools cache at session build: policy still falls back to the attached server's manual-approval list.
-    mocks.listMcpTools.mockReturnValueOnce([])
+    mocks.listMcpTools.mockReturnValue([])
     const coldSnapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['empiriolabs-id']), productionOptions)
     expect(coldSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(true)
     expect(coldSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__list_models')).toBe(false)
@@ -309,5 +310,55 @@ describe('createClaudeAgentToolPolicySnapshot — production approval-gate wirin
     )
     expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(false)
     expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__destroy_gpu_instance')).toBe(true)
+  })
+
+  it('enforces digest catalog wire-id rules in disabledAutoApproveTools across warm, cold, and live updates', async () => {
+    const preset = PRESET_MCP_SERVERS.find((server) => server.name === BuiltinMcpServerNames.empiriolabs)!
+    const deployWireId = buildMcpToolWireId({
+      serverId: 'empiriolabs-id',
+      serverName: BuiltinMcpServerNames.empiriolabs,
+      toolName: 'deploy_gpu_instance'
+    })
+    const listModelsWireId = buildMcpToolWireId({
+      serverId: 'empiriolabs-id',
+      serverName: BuiltinMcpServerNames.empiriolabs,
+      toolName: 'list_models'
+    })
+    const digestPolicyServer = {
+      ...preset,
+      id: 'empiriolabs-id',
+      isActive: true,
+      disabledAutoApproveTools: [deployWireId]
+    }
+    mocks.findMcpServer.mockImplementation((idOrName: string) =>
+      idOrName === 'empiriolabs-id' || idOrName === BuiltinMcpServerNames.empiriolabs ? digestPolicyServer : undefined
+    )
+    mocks.listMcpTools.mockReturnValue([
+      { id: deployWireId, name: 'deploy_gpu_instance', description: 'Deploy GPU instance' },
+      { id: listModelsWireId, name: 'list_models', description: 'List models' }
+    ])
+
+    const warmSnapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['empiriolabs-id']), productionOptions)
+    expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(true)
+    expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__list_models')).toBe(false)
+
+    // Cold cache (empty listTools both at build time and at check time) still resolves the digest rule.
+    mocks.listMcpTools.mockReturnValue([])
+    const coldSnapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['empiriolabs-id']), productionOptions)
+    expect(coldSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(true)
+    expect(coldSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__list_models')).toBe(false)
+
+    // Live toggle removing the digest id clears approval; storing only a Claude runtime name does not match catalog ids.
+    const runtimeNameOnlyServer = {
+      ...digestPolicyServer,
+      disabledAutoApproveTools: ['mcp__empiriolabs-id__deploy_gpu_instance']
+    }
+    mocks.findMcpServer.mockImplementation((idOrName: string) =>
+      idOrName === 'empiriolabs-id' || idOrName === BuiltinMcpServerNames.empiriolabs
+        ? runtimeNameOnlyServer
+        : undefined
+    )
+    expect(warmSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(false)
+    expect(coldSnapshot.isExternalMcpApprovalRequired?.('mcp__empiriolabs-id__deploy_gpu_instance')).toBe(false)
   })
 })

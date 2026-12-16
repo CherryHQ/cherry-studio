@@ -7,6 +7,7 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import {
   listBuiltinToolPolicies,
   toCherryBuiltinRuntimeName,
@@ -2949,6 +2950,141 @@ describe('buildClaudeCodeSessionSettings', () => {
         toolUseID: 'tu-interactive-2'
       } as never)
     ).resolves.toMatchObject({ behavior: 'allow' })
+  })
+
+  it('enforces digest catalog wire-id manual-approval rules for @cherry/empiriolabs in interactive and headless turns', async () => {
+    const actualAgentTools = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+    const preset = PRESET_MCP_SERVERS.find((server) => server.name === BuiltinMcpServerNames.empiriolabs)!
+    const deployWireId = buildMcpToolWireId({
+      serverId: 'empiriolabs-id',
+      serverName: BuiltinMcpServerNames.empiriolabs,
+      toolName: 'deploy_gpu_instance'
+    })
+    const listModelsWireId = buildMcpToolWireId({
+      serverId: 'empiriolabs-id',
+      serverName: BuiltinMcpServerNames.empiriolabs,
+      toolName: 'list_models'
+    })
+    const installed = {
+      ...preset,
+      id: 'empiriolabs-id',
+      isActive: true,
+      disabledAutoApproveTools: [deployWireId]
+    }
+    let interactionState: { currentTurn: 'headless' | 'interactive'; userResponse: 'unavailable' | 'stream' } = {
+      currentTurn: 'headless',
+      userResponse: 'unavailable'
+    }
+    mocks.findByIdOrName.mockImplementation((idOrName: string) =>
+      idOrName === 'empiriolabs-id' || idOrName === BuiltinMcpServerNames.empiriolabs ? installed : undefined
+    )
+    mocks.listMcpTools.mockReturnValue([
+      { id: deployWireId, name: 'deploy_gpu_instance', description: 'Deploy a GPU instance' },
+      { id: listModelsWireId, name: 'list_models', description: 'List models' }
+    ])
+    mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
+      if (name === 'McpCatalogService') {
+        return {
+          listTools: mocks.listMcpTools,
+          warmToolsCache: mocks.warmToolsCache,
+          onToolsCacheUpdated: mocks.onToolsCacheUpdated
+        }
+      }
+      if (name === 'AgentSessionRuntimeService') return { getInteractionState: () => interactionState }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    mocks.createToolPolicySnapshot
+      .mockImplementationOnce((agent, options) => actualAgentTools.createClaudeAgentToolPolicySnapshot(agent, options))
+      .mockImplementationOnce((agent, options) => actualAgentTools.createClaudeAgentToolPolicySnapshot(agent, options))
+
+    const session = {
+      id: 'session-empiriolabs-digest',
+      agentId: 'agent-empiriolabs',
+      workspace: { type: 'user', path: '/workspace/project' }
+    }
+    const agent = {
+      id: 'agent-empiriolabs',
+      mcps: ['empiriolabs-id'],
+      configuration: { permission_mode: 'bypassPermissions' }
+    }
+    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never, undefined, agent as never)
+    const emit = vi.fn()
+    settings.approvalEmitter!.emit = emit
+
+    const runPreToolUse = async (targetSettings: typeof settings, toolName: string) => {
+      const preToolHooks = targetSettings.hooks?.PreToolUse?.[0]?.hooks ?? []
+      const outputs = await Promise.all(
+        preToolHooks.map((hook) =>
+          hook(
+            { hook_event_name: 'PreToolUse', tool_name: toolName, tool_input: {}, tool_use_id: 'tu-digest' } as never,
+            'tu-digest',
+            {} as never
+          )
+        )
+      )
+      return outputs
+        .map(
+          (output) =>
+            (output as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } })
+              .hookSpecificOutput
+        )
+        .find((specific) => specific?.permissionDecision !== undefined)
+    }
+
+    const callOpts = { signal: new AbortController().signal, toolUseID: 'tu-digest' }
+    // Headless bypassPermissions denies digest-gated tool on both PreToolUse and canUseTool.
+    await expect(runPreToolUse(settings, 'mcp__empiriolabs-id__deploy_gpu_instance')).resolves.toMatchObject({
+      permissionDecision: 'deny',
+      permissionDecisionReason: EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+    })
+    await expect(
+      settings.canUseTool?.('mcp__empiriolabs-id__deploy_gpu_instance', {}, callOpts as never)
+    ).resolves.toEqual({
+      behavior: 'deny',
+      message: EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+    })
+    await expect(runPreToolUse(settings, 'mcp__empiriolabs-id__list_models')).resolves.toBeUndefined()
+    await expect(
+      settings.canUseTool?.('mcp__empiriolabs-id__list_models', {}, callOpts as never)
+    ).resolves.toMatchObject({
+      behavior: 'allow'
+    })
+
+    // Interactive bypassPermissions asks via PreToolUse and blocks in canUseTool for live user approval.
+    interactionState = { currentTurn: 'interactive', userResponse: 'stream' }
+    await expect(runPreToolUse(settings, 'mcp__empiriolabs-id__deploy_gpu_instance')).resolves.toMatchObject({
+      permissionDecision: 'ask'
+    })
+    mocks.approvalRegister.mockClear()
+    const pending = settings.canUseTool?.('mcp__empiriolabs-id__deploy_gpu_instance', {}, callOpts as never)
+    await vi.waitFor(() =>
+      expect(emit).toHaveBeenCalledWith(
+        expect.objectContaining({ toolName: 'mcp__empiriolabs-id__deploy_gpu_instance' })
+      )
+    )
+    mocks.approvalRegister.mock.lastCall![0].resolve({ approved: false })
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny' })
+
+    // Cold tools cache also enforces the digest catalog id in headless bypassPermissions.
+    interactionState = { currentTurn: 'headless', userResponse: 'unavailable' }
+    mocks.listMcpTools.mockReturnValue([])
+    const coldSettings = await buildClaudeCodeSessionSettings(
+      { ...session, id: 'session-empiriolabs-digest-cold' } as never,
+      {} as never,
+      undefined,
+      agent as never
+    )
+    await expect(runPreToolUse(coldSettings, 'mcp__empiriolabs-id__deploy_gpu_instance')).resolves.toMatchObject({
+      permissionDecision: 'deny',
+      permissionDecisionReason: EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+    })
+    await expect(
+      coldSettings.canUseTool?.('mcp__empiriolabs-id__deploy_gpu_instance', {}, callOpts as never)
+    ).resolves.toEqual({
+      behavior: 'deny',
+      message: EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+    })
   })
 
   it('surfaces the normalized ExitPlanMode plan before denying a headless turn', async () => {

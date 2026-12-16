@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { claudeRegistrySdkDescriptors } from '@shared/ai/claudecode/toolRegistry'
 import {
@@ -13,6 +14,7 @@ import {
 import type { Tool } from '@shared/ai/tool'
 import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import type { McpServer } from '@shared/data/types/mcpServer'
 
 function sanitizeDescription(value: string): string {
   let out = ''
@@ -38,6 +40,25 @@ function normalizeClaudeMcpSegment(value: string): string {
 // display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
 function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
   return `mcp__${normalizeClaudeMcpSegment(serverKey)}__${normalizeClaudeMcpSegment(toolName)}`
+}
+
+function matchesLiveExternalMcpApproval(
+  liveServer: McpServer,
+  tool: { sourceToolId?: string; toolName: string }
+): boolean {
+  const currentWireId = buildMcpToolWireId({
+    serverId: liveServer.id,
+    serverName: liveServer.name,
+    toolName: tool.toolName
+  })
+  const catalogId = tool.sourceToolId ?? currentWireId
+  if (resolveMcpSourceToolAccess(liveServer, { id: catalogId, name: tool.toolName }).approval === 'prompt') {
+    return true
+  }
+  if (currentWireId !== catalogId) {
+    return resolveMcpSourceToolAccess(liveServer, { id: currentWireId, name: tool.toolName }).approval === 'prompt'
+  }
+  return false
 }
 
 export function descriptorToTool(descriptor: ClaudeToolDescriptor, policy: ClaudeToolPolicy): Tool {
@@ -82,7 +103,9 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
       const tools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
 
       for (const tool of tools) {
-        const sourceAccess = resolveMcpSourceToolAccess(server, tool)
+        const sourceToolId =
+          tool.id || buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: tool.name })
+        const sourceAccess = resolveMcpSourceToolAccess(server, { id: sourceToolId, name: tool.name })
         if (!sourceAccess.enabled) continue
         descriptors.push({
           id: buildClaudeMcpRuntimeToolName(id, tool.name),
@@ -91,6 +114,7 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
           origin: 'mcp',
           sourceId: server.id,
           sourceName: server.name,
+          sourceToolId,
           sourceToolName: tool.name,
           sourceApproval: sourceAccess.approval
         })
@@ -240,12 +264,10 @@ export async function createClaudeAgentToolPolicySnapshot(
               ? mcpServerService.findByIdOrName(descriptor.sourceName)
               : undefined
           if (liveServer && (!descriptor.sourceId || liveServer.id === descriptor.sourceId)) {
-            return (
-              resolveMcpSourceToolAccess(liveServer, {
-                id: descriptor.id,
-                name: descriptor.sourceToolName ?? descriptor.name
-              }).approval === 'prompt'
-            )
+            return matchesLiveExternalMcpApproval(liveServer, {
+              sourceToolId: descriptor.sourceToolId,
+              toolName: descriptor.sourceToolName ?? descriptor.name
+            })
           }
         } catch {
           // Keep the last-known descriptor policy if the live row is unreadable mid-turn.
@@ -262,8 +284,28 @@ export async function createClaudeAgentToolPolicySnapshot(
         try {
           const liveServer = mcpServerService.findByIdOrName(mcpId)
           if (!liveServer) continue
+          let cachedTool: { id?: string; name: string } | undefined
+          try {
+            const cachedTools = application.get('McpCatalogService').listTools(liveServer.id, { audience: 'model' })
+            if (Array.isArray(cachedTools)) {
+              cachedTool = cachedTools.find((tool) => buildClaudeMcpRuntimeToolName(mcpId, tool.name) === runtimeName)
+            }
+          } catch {
+            // Cache may not be ready yet; fall back to computing the catalog wire id below.
+          }
+          if (cachedTool) {
+            if (
+              matchesLiveExternalMcpApproval(liveServer, {
+                sourceToolId: cachedTool.id,
+                toolName: cachedTool.name
+              })
+            ) {
+              return true
+            }
+            continue
+          }
           if (
-            resolveMcpSourceToolAccess(liveServer, { id: runtimeName, name: rawToolName }).approval === 'prompt' ||
+            matchesLiveExternalMcpApproval(liveServer, { toolName: rawToolName }) ||
             (liveServer.disabledAutoApproveTools?.some((rule) => normalizeClaudeMcpSegment(rule) === rawToolName) ??
               false)
           ) {

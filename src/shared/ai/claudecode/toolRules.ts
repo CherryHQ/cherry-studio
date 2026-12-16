@@ -9,6 +9,7 @@ export interface ClaudeToolDescriptor {
   origin: ToolOrigin
   sourceId?: string
   sourceName?: string
+  sourceToolId?: string
   sourceToolName?: string
   sourceApproval?: ToolApproval
 }
