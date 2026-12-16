@@ -302,6 +302,7 @@
   "file_processing.errors.open_mineru_unreachable": "Не удалось подключиться к Open MinerU. Убедитесь, что сервер работает и адрес указан верно.",
   "file_processing.errors.pdf_page_limit_exceeded": "Этот PDF превышает ограничение в {{maxPages}} страниц для текущей службы разбора документов. Разделите PDF вручную, затем добавьте его снова.",
   "knowledge.reindex.directory_blocked": "В этой папке есть документы, добавленные по отдельности. Откройте папку и выберите документы для повторной индексации. Документы остались на своих местах.",
+  "knowledge.reindex.schedule_failed": "Не удалось запланировать повторную индексацию после сброса: {{message}}",
   "knowledge.source.invalid_url": "Введите корректный URL, начинающийся с http:// или https://.",
   "local_agent.configuration_required": "Настройте модель и ключ API в терминале агента, затем повторите попытку.",
   "local_agent.host_required": "Для {{agent}} требуется установить {{host}} и добавить его в PATH.",
