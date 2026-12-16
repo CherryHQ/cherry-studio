@@ -54,17 +54,28 @@ export class AgentSessionForkOperations {
     { sourceSessionId: string; operationId: string; promise: Promise<string>; controller: AbortController }
   >()
 
-  fork(sourceSessionId: string, messageId: string, taskRun?: AgentSessionTaskRunForkTarget): Promise<string> {
+  fork(
+    sourceSessionId: string,
+    messageId: string,
+    taskRun?: AgentSessionTaskRunForkTarget,
+    signal?: AbortSignal
+  ): Promise<string> {
     const operationId = randomUUID()
     // Each task run owns its fork; only user forks of one reply share an operation.
     const key = JSON.stringify([sourceSessionId, messageId, taskRun ? operationId : null])
     const current = this.pending.get(key)
     if (current) return current.promise
     const controller = new AbortController()
+    const onAbort = () => controller.abort(signal?.reason ?? new AgentSessionForkError('cancelled'))
+    if (signal?.aborted) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
     // Register before any asynchronous work can escape the host's backup/shutdown drain.
     const promise = Promise.resolve()
       .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal, taskRun))
-      .finally(() => this.pending.delete(key))
+      .finally(() => {
+        signal?.removeEventListener('abort', onAbort)
+        this.pending.delete(key)
+      })
     this.pending.set(key, { sourceSessionId, operationId, promise, controller })
     return promise
   }

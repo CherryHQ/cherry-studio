@@ -587,11 +587,16 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   /** Fork a reply into a new conversation, or, for a task run, into the run's background session. */
-  forkSession(sourceSessionId: string, messageId: string, taskRun?: AgentSessionTaskRunForkTarget): Promise<string> {
+  forkSession(
+    sourceSessionId: string,
+    messageId: string,
+    taskRun?: AgentSessionTaskRunForkTarget,
+    signal?: AbortSignal
+  ): Promise<string> {
     if (this.failedClosures.has(sourceSessionId)) throw new AgentSessionEditError('close_failed')
     this.assertSessionWritable(sourceSessionId)
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
-    const forking = this.forks.fork(sourceSessionId, messageId, taskRun)
+    const forking = this.forks.fork(sourceSessionId, messageId, taskRun, signal)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
   }
