@@ -1,3 +1,4 @@
+import { githubServerPlugin } from '@cherrystudio/plugin-github/server'
 import { assertValidPluginId, PLUGIN_ID_PATTERN } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { vcsServerPlugin } from '@cherrystudio/plugin-vcs/server'
@@ -17,5 +18,5 @@ export function parseServerPluginManifest(source: unknown) {
  * concrete `@cherrystudio/plugin-*` packages.
  */
 export function getBuiltinServerPlugins(): readonly ServerPluginModule[] {
-  return [vcsServerPlugin]
+  return [vcsServerPlugin, githubServerPlugin]
 }
