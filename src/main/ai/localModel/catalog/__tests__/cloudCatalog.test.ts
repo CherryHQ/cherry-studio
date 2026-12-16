@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,21 +6,27 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  type CloudCatalogRequest,
+  CLOUD_CATALOG_URL_GITCODE,
+  CLOUD_CATALOG_URL_GITHUB,
+  type CloudCatalogHostInfo,
+  type CloudOfficialProfile,
   LocalModelCloudCatalog,
+  matchOfficialProfile,
   materializeDynamicChatModel,
   parseCloudCatalogResponse,
-  resolveEffectiveChatFit
+  resolveEffectiveChatFit,
+  resolveRemoteCatalogUrl
 } from '../cloudCatalog'
 
-const BASE_REQUEST: CloudCatalogRequest = {
-  appVersion: '2.2.8',
+const GIB = 1024 ** 3
+
+const BASE_HOST: CloudCatalogHostInfo = {
   platform: 'darwin',
   arch: 'arm64',
   cpu: 'Apple M4',
   gpu: 'Apple M4',
-  ramBytes: 34_359_738_368,
-  vramBytes: 26_800_603_136
+  ramBytes: 32 * GIB,
+  vramBytes: 25 * GIB
 }
 
 const VALID_PAYLOAD = {
@@ -40,17 +47,55 @@ const VALID_PAYLOAD = {
       priority: 3,
       contextSize: 32768
     }
+  ],
+  officialProfiles: [
+    {
+      profileId: 'apple-m4-32g',
+      label: 'Apple M4 · 32GB',
+      match: {
+        platform: 'darwin',
+        arch: 'arm64',
+        cpuPattern: 'M4',
+        minRamGB: 28,
+        maxRamGB: 40
+      },
+      models: [
+        {
+          id: 'qwen3.5-4b-q4_k_m',
+          fit: 'recommended',
+          priority: 1,
+          contextSize: 16384
+        },
+        {
+          id: 'qwen4-35b-a3b-ud-q4_k_m',
+          fit: 'recommended',
+          priority: 2,
+          contextSize: 8192
+        }
+      ]
+    }
   ]
 }
 
+describe('resolveRemoteCatalogUrl', () => {
+  it('routes CN egress to GitCode and non-CN egress to GitHub', () => {
+    expect(resolveRemoteCatalogUrl('CN')).toBe(CLOUD_CATALOG_URL_GITCODE)
+    expect(resolveRemoteCatalogUrl('cn')).toBe(CLOUD_CATALOG_URL_GITCODE)
+    expect(resolveRemoteCatalogUrl('US')).toBe(CLOUD_CATALOG_URL_GITHUB)
+    expect(resolveRemoteCatalogUrl('JP')).toBe(CLOUD_CATALOG_URL_GITHUB)
+  })
+})
+
 describe('parseCloudCatalogResponse', () => {
-  it('accepts direct payloads, unwraps { code: 0, data }, rejects non-zero codes, and skips malformed entries', () => {
+  it('accepts direct payloads, unwraps { code: 0, data }, parses officialProfiles, and skips malformed entries', () => {
     const direct = parseCloudCatalogResponse(VALID_PAYLOAD)
     expect(direct?.version).toBe('2026-12-15.1')
     expect(direct?.models).toHaveLength(2)
+    expect(direct?.officialProfiles).toHaveLength(1)
 
     const wrapped = parseCloudCatalogResponse({ code: 0, message: 'ok', data: VALID_PAYLOAD })
     expect(wrapped?.models[0]).toMatchObject({ id: 'qwen3.5-4b-q4_k_m', fit: 'recommended', priority: 1 })
+    expect(wrapped?.officialProfiles[0]?.profileId).toBe('apple-m4-32g')
 
     expect(parseCloudCatalogResponse({ code: 500, message: 'error', data: VALID_PAYLOAD })).toBeNull()
 
@@ -68,6 +113,10 @@ describe('parseCloudCatalogResponse', () => {
             reason: { 'zh-CN': '实测流畅' }
           }
         }
+      ],
+      officialProfiles: [
+        { profileId: '', match: {}, models: [] },
+        { profileId: 'valid-prof', match: { platform: 'win32' }, models: [{ id: 'qwen3.5-9b-q4_k_m', priority: 1 }] }
       ]
     })
     expect(partial?.models).toEqual([
@@ -79,6 +128,132 @@ describe('parseCloudCatalogResponse', () => {
         reason: { 'zh-CN': '实测流畅' }
       }
     ])
+    expect(partial?.officialProfiles).toHaveLength(1)
+    expect(partial?.officialProfiles[0]?.profileId).toBe('valid-prof')
+  })
+})
+
+describe('matchOfficialProfile', () => {
+  const PROFILES: CloudOfficialProfile[] = [
+    {
+      profileId: 'invalid-regex-should-skip',
+      match: { gpuPattern: '[unclosed' },
+      models: []
+    },
+    {
+      profileId: 'amd-880m-32g',
+      match: { platform: 'win32', arch: 'x64', gpuPattern: '880M', minRamGB: 28, maxRamGB: 47 },
+      models: []
+    },
+    {
+      profileId: 'nvidia-rtx5080-16g',
+      match: { platform: 'win32', arch: 'x64', gpuPattern: 'RTX 5080', minVramGB: 14, maxVramGB: 20 },
+      models: []
+    },
+    {
+      profileId: 'nvidia-rtx-spark-128g',
+      match: { gpuPattern: 'Spark|GB10|N1X', minRamGB: 96 },
+      models: []
+    },
+    {
+      profileId: 'apple-m5-ultra-256g',
+      match: { platform: 'darwin', arch: 'arm64', cpuPattern: 'M5 Ultra', minRamGB: 192 },
+      models: []
+    },
+    {
+      profileId: 'intel-arc-b60-24g',
+      match: { gpuPattern: 'Arc.*B60', minVramGB: 20, maxVramGB: 32 },
+      models: []
+    }
+  ]
+
+  it('matches representative hardware specs cleanly and skips unmatched or invalid-regex profiles', () => {
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'win32',
+          arch: 'x64',
+          cpu: 'AMD Ryzen AI 9 365',
+          gpu: 'AMD Radeon(TM) 880M',
+          ramBytes: 32 * GIB,
+          vramBytes: null
+        },
+        PROFILES
+      )?.profileId
+    ).toBe('amd-880m-32g')
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'win32',
+          arch: 'x64',
+          cpu: 'Intel Core Ultra 9',
+          gpu: 'NVIDIA GeForce RTX 5080',
+          ramBytes: 64 * GIB,
+          vramBytes: 16 * GIB
+        },
+        PROFILES
+      )?.profileId
+    ).toBe('nvidia-rtx5080-16g')
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'linux',
+          arch: 'arm64',
+          cpu: 'NVIDIA Grace',
+          gpu: 'NVIDIA GB10',
+          ramBytes: 128 * GIB,
+          vramBytes: null
+        },
+        PROFILES
+      )?.profileId
+    ).toBe('nvidia-rtx-spark-128g')
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'darwin',
+          arch: 'arm64',
+          cpu: 'Apple M5 Ultra',
+          gpu: 'Apple M5 Ultra',
+          ramBytes: 256 * GIB,
+          vramBytes: 220 * GIB
+        },
+        PROFILES
+      )?.profileId
+    ).toBe('apple-m5-ultra-256g')
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'win32',
+          arch: 'x64',
+          cpu: 'Intel Xeon',
+          gpu: 'Intel Arc Pro B60 Graphics',
+          ramBytes: 64 * GIB,
+          vramBytes: 24 * GIB
+        },
+        PROFILES
+      )?.profileId
+    ).toBe('intel-arc-b60-24g')
+
+    // Missing VRAM fails minVramGB constraint.
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'win32',
+          arch: 'x64',
+          cpu: 'Intel Core Ultra 9',
+          gpu: 'NVIDIA GeForce RTX 5080',
+          ramBytes: 64 * GIB,
+          vramBytes: null
+        },
+        PROFILES
+      )
+    ).toBeNull()
+
+    expect(matchOfficialProfile(BASE_HOST, PROFILES)).toBeNull()
   })
 })
 
@@ -219,67 +394,106 @@ describe('LocalModelCloudCatalog', () => {
     await rm(tempDir, { recursive: true, force: true })
   })
 
-  it('fetches, persists atomically, reloads from disk, and respects TTL', async () => {
-    const fetchFn = vi.fn(async () => new Response(JSON.stringify(VALID_PAYLOAD), { status: 200 }))
+  it('fetches via static GET, supports ETag/304 refresh, reloads from disk, and scopes overrides by local profile', async () => {
+    const dynamicFiles = [
+      {
+        relPath: 'Qwen4-35B-A3B-UD-Q4_K_M.gguf',
+        sha256: 'b'.repeat(64),
+        sizeBytes: 19_000_000_000,
+        sources: [{ source: 'modelscope', repo: 'unsloth/Qwen4-35B-A3B-GGUF' }]
+      }
+    ]
+    const payload = {
+      ...VALID_PAYLOAD,
+      models: [
+        ...VALID_PAYLOAD.models,
+        {
+          id: 'qwen4-35b-a3b-ud-q4_k_m',
+          capability: 'llm',
+          name: 'Qwen4-35B-A3B',
+          files: dynamicFiles
+        }
+      ]
+    }
+
+    const fetchFn = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200, headers: { etag: '"v1-etag"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"v1-etag"' } }))
+
     const catalog = new LocalModelCloudCatalog({
       getCachePath: () => cachePath,
-      getEndpointUrl: () => 'https://api.example.com/v1/local-models/catalog',
+      getEndpointUrl: async () => CLOUD_CATALOG_URL_GITCODE,
       fetchFn,
       ttlMs: 60_000,
       now: () => currentTime
     })
 
-    expect(catalog.getCachedOverrides(BASE_REQUEST).size).toBe(0)
-    expect(await catalog.maybeRefresh(BASE_REQUEST)).toBe(true)
+    expect(catalog.getCachedOverrides(BASE_HOST).size).toBe(0)
+    expect(await catalog.maybeRefresh()).toBe(true)
     expect(fetchFn).toHaveBeenCalledTimes(1)
-    expect(fetchFn).toHaveBeenCalledWith(
-      'https://api.example.com/v1/local-models/catalog',
+    expect(fetchFn).toHaveBeenNthCalledWith(
+      1,
+      CLOUD_CATALOG_URL_GITCODE,
       expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify(BASE_REQUEST)
+        method: 'GET',
+        headers: expect.objectContaining({
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache'
+        })
       })
     )
 
     // Within TTL: does not re-fetch.
     currentTime += 30_000
-    expect(await catalog.maybeRefresh(BASE_REQUEST)).toBe(false)
+    expect(await catalog.maybeRefresh()).toBe(false)
     expect(fetchFn).toHaveBeenCalledTimes(1)
 
-    // New instance picks up persisted file immediately and honors existing TTL.
+    // New instance picks up persisted file immediately and resolves matched profile overrides.
     const reloaded = new LocalModelCloudCatalog({
       getCachePath: () => cachePath,
-      getEndpointUrl: () => 'https://api.example.com/v1/local-models/catalog',
+      getEndpointUrl: async () => CLOUD_CATALOG_URL_GITCODE,
       fetchFn,
       ttlMs: 60_000,
       now: () => currentTime
     })
-    expect(reloaded.getCachedOverrides(BASE_REQUEST).get('qwen3.5-4b-q4_k_m')?.fit).toBe('recommended')
-    expect(reloaded.getCachedEntry('qwen3.5-4b-q4_k_m')?.contextSize).toBe(65536)
-    expect(await reloaded.maybeRefresh(BASE_REQUEST)).toBe(false)
-    expect(fetchFn).toHaveBeenCalledTimes(1)
+    const matchedOverrides = reloaded.getCachedOverrides(BASE_HOST)
+    expect(matchedOverrides.get('qwen3.5-4b-q4_k_m')).toMatchObject({
+      fit: 'recommended',
+      priority: 1,
+      contextSize: 16384
+    })
+    expect(matchedOverrides.get('qwen4-35b-a3b-ud-q4_k_m')).toMatchObject({
+      fit: 'recommended',
+      priority: 2,
+      contextSize: 8192
+    })
+    expect(reloaded.getCachedEntry('qwen3.5-4b-q4_k_m')?.contextSize).toBe(16384)
+    expect(reloaded.getDynamicModels(BASE_HOST).map((m) => m.id)).toEqual(['qwen4-35b-a3b-ud-q4_k_m'])
 
-    // Past TTL: re-fetches.
+    // Unmatched host does not activate profile-scoped dynamic models.
+    const unmatchedHost: CloudCatalogHostInfo = { ...BASE_HOST, cpu: 'Intel Celeron', gpu: null }
+    expect(reloaded.getDynamicModels(unmatchedHost)).toEqual([])
+    expect(reloaded.getDynamicModels().map((m) => m.id)).toEqual(['qwen4-35b-a3b-ud-q4_k_m'])
+
+    // Past TTL: sends If-None-Match and extends TTL cleanly on 304.
     currentTime += 60_000
-    expect(await reloaded.maybeRefresh(BASE_REQUEST)).toBe(true)
+    expect(await reloaded.maybeRefresh()).toBe(true)
     expect(fetchFn).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(await readFile(cachePath, 'utf8')).version).toBe('2026-12-15.1')
-  })
-
-  it('invalidates cached overrides and re-fetches when static hardware fingerprint changes', async () => {
-    const fetchFn = vi.fn(async () => new Response(JSON.stringify(VALID_PAYLOAD), { status: 200 }))
-    const catalog = new LocalModelCloudCatalog({
-      getCachePath: () => cachePath,
-      getEndpointUrl: () => 'https://api.example.com/v1/local-models/catalog',
-      fetchFn,
-      ttlMs: 60_000,
-      now: () => currentTime
-    })
-
-    await catalog.maybeRefresh(BASE_REQUEST)
-    const upgradedRam = { ...BASE_REQUEST, ramBytes: 68_719_476_736 }
-    expect(catalog.getCachedOverrides(upgradedRam).size).toBe(0)
-    expect(await catalog.maybeRefresh(upgradedRam)).toBe(true)
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(fetchFn).toHaveBeenNthCalledWith(
+      2,
+      CLOUD_CATALOG_URL_GITCODE,
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          'If-None-Match': '"v1-etag"'
+        })
+      })
+    )
+    const persisted = JSON.parse(await readFile(cachePath, 'utf8'))
+    expect(persisted.version).toBe('2026-12-15.1')
+    expect(persisted.etag).toBe('"v1-etag"')
+    expect(persisted.fetchedAt).toBe(currentTime)
   })
 
   it('coalesces concurrent refreshes and keeps valid disk cache on HTTP error, timeout, or corrupt file', async () => {
@@ -291,22 +505,22 @@ describe('LocalModelCloudCatalog', () => {
 
     const catalog = new LocalModelCloudCatalog({
       getCachePath: () => cachePath,
-      getEndpointUrl: () => 'https://api.example.com/v1/local-models/catalog',
+      getEndpointUrl: () => CLOUD_CATALOG_URL_GITHUB,
       fetchFn,
       ttlMs: 1_000,
       now: () => currentTime
     })
 
-    const [first, second] = await Promise.all([catalog.maybeRefresh(BASE_REQUEST), catalog.maybeRefresh(BASE_REQUEST)])
+    const [first, second] = await Promise.all([catalog.maybeRefresh(), catalog.maybeRefresh()])
     expect(first).toBe(true)
     expect(second).toBe(true)
     expect(fetchFn).toHaveBeenCalledTimes(1)
 
     currentTime += 5_000
-    expect(await catalog.maybeRefresh(BASE_REQUEST)).toBe(false)
+    expect(await catalog.maybeRefresh()).toBe(false)
     currentTime += 5_000
-    expect(await catalog.maybeRefresh(BASE_REQUEST)).toBe(false)
-    expect(catalog.getCachedOverrides(BASE_REQUEST).get('qwen3.5-4b-q4_k_m')?.fit).toBe('recommended')
+    expect(await catalog.maybeRefresh()).toBe(false)
+    expect(catalog.getCachedOverrides(BASE_HOST).get('qwen3.5-4b-q4_k_m')?.fit).toBe('recommended')
 
     // Corrupt file on disk is ignored cleanly by a fresh instance.
     await writeFile(cachePath, '{not-json', 'utf8')
@@ -315,7 +529,51 @@ describe('LocalModelCloudCatalog', () => {
       getEndpointUrl: () => '',
       now: () => currentTime
     })
-    expect(broken.getCachedOverrides(BASE_REQUEST).size).toBe(0)
-    expect(await broken.maybeRefresh(BASE_REQUEST)).toBe(false)
+    expect(broken.getCachedOverrides(BASE_HOST).size).toBe(0)
+    expect(await broken.maybeRefresh()).toBe(false)
+  })
+})
+
+describe('checked-in cloudCatalog.json seed contract', () => {
+  it('parses all models and officialProfiles cleanly and materializes every dynamic cloud model', () => {
+    const seedPath = path.resolve(import.meta.dirname, '..', 'cloudCatalog.json')
+    const raw = JSON.parse(readFileSync(seedPath, 'utf8'))
+    const parsed = parseCloudCatalogResponse(raw)
+    expect(parsed).not.toBeNull()
+    expect(parsed!.models).toHaveLength(25)
+    expect(parsed!.officialProfiles).toHaveLength(7)
+
+    const dynamic = parsed!.models
+      .map((entry) => materializeDynamicChatModel(entry))
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+    expect(dynamic).toHaveLength(10)
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'win32',
+          arch: 'x64',
+          cpu: 'AMD Ryzen AI 9 365',
+          gpu: 'AMD Radeon 880M',
+          ramBytes: 32 * GIB,
+          vramBytes: null
+        },
+        parsed!.officialProfiles
+      )?.profileId
+    ).toBe('amd-880m-32g')
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'darwin',
+          arch: 'arm64',
+          cpu: 'Apple M5 Ultra',
+          gpu: 'Apple M5 Ultra',
+          ramBytes: 256 * GIB,
+          vramBytes: 220 * GIB
+        },
+        parsed!.officialProfiles
+      )?.profileId
+    ).toBe('apple-m5-ultra-256g')
   })
 })

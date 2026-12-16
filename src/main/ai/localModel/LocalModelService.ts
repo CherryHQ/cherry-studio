@@ -2,8 +2,6 @@ import { statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { app } from 'electron'
-
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -33,7 +31,7 @@ import {
   getModelBundle,
   getSharedArtifact
 } from './catalog/catalog'
-import { type CloudCatalogRequest, localModelCloudCatalog, resolveEffectiveChatFit } from './catalog/cloudCatalog'
+import { type CloudCatalogHostInfo, localModelCloudCatalog, resolveEffectiveChatFit } from './catalog/cloudCatalog'
 import type { ModelBundle, SharedArtifactId } from './catalog/types'
 import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
@@ -42,14 +40,6 @@ import { isLocalInferenceHardwareAccelerationSupported } from './runtime/inferen
 const logger = loggerService.withContext('LocalModelService')
 
 type ChatBackend = ChatModelHost['backend']
-
-function readAppVersion(): string {
-  try {
-    return app?.getVersion?.() || '0.0.0'
-  } catch {
-    return '0.0.0'
-  }
-}
 
 /** Every backend this platform can run chat models on, and which one is in use. */
 function chatBackends(active: ChatBackend) {
@@ -158,8 +148,7 @@ export class LocalModelService extends BaseService {
       cpu: os.cpus()[0]?.model ?? '',
       backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
     }
-    const cloudRequest: CloudCatalogRequest = {
-      appVersion: readAppVersion(),
+    const cloudHost: CloudCatalogHostInfo = {
       platform: process.platform,
       arch: process.arch,
       cpu: host.cpu,
@@ -173,16 +162,16 @@ export class LocalModelService extends BaseService {
             : null
     }
     // Always read the persisted local cloud cache synchronously and refresh in the background.
-    const cloudOverrides = localModelCloudCatalog.getCachedOverrides(cloudRequest)
-    const activeDynamic = localModelCloudCatalog.getDynamicModels(cloudRequest)
+    const cloudOverrides = localModelCloudCatalog.getCachedOverrides(cloudHost)
+    const activeDynamic = localModelCloudCatalog.getDynamicModels(cloudHost)
     const dynamicById = new Map(activeDynamic.map((item) => [item.id, item]))
-    // Keep already-installed dynamic cloud models visible even if host fingerprint drifted.
+    // Keep already-installed dynamic cloud models visible even if hardware or profile changed.
     for (const item of localModelCloudCatalog.getDynamicModels()) {
       if (!dynamicById.has(item.id) && localModelStorageService.scanBundleFiles(item.bundle).status === 'installed') {
         dynamicById.set(item.id, item)
       }
     }
-    void localModelCloudCatalog.maybeRefresh(cloudRequest)
+    void localModelCloudCatalog.maybeRefresh()
     const totalMemoryPoolBytes =
       host.totalBytes + (host.gpuMemory?.kind === 'dedicated' ? (host.gpuMemory.totalBytes ?? 0) : 0)
 

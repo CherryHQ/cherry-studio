@@ -208,7 +208,7 @@ it('reports the machine the fit ratings were computed for, falling back to CPU w
   ])
 })
 
-it('prefers cached cloud recommendations with OOM safety floor, falls back locally for unrated models, and triggers 7-field refresh', async () => {
+it('prefers cached cloud recommendations with OOM safety floor, falls back locally for unrated models, and triggers background refresh', async () => {
   const cachedSpy = vi.spyOn(localModelCloudCatalog, 'getCachedOverrides').mockReturnValueOnce(
     new Map([
       ['qwen3.5-9b-q4_k_m', { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 }],
@@ -223,9 +223,7 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
 
   const { models } = await localModelService.listModels()
 
-  expect(cachedSpy).toHaveBeenCalledOnce()
-  expect(refreshSpy).toHaveBeenCalledWith({
-    appVersion: expect.any(String),
+  expect(cachedSpy).toHaveBeenCalledWith({
     platform: process.platform,
     arch: process.arch,
     cpu: expect.any(String),
@@ -233,6 +231,7 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
     ramBytes: os.totalmem(),
     vramBytes: process.platform === 'darwin' ? 25_769_803_776 : null
   })
+  expect(refreshSpy).toHaveBeenCalledWith()
 
   const cloudNineB = models.find((m) => m.id === 'qwen3.5-9b-q4_k_m')
   expect(cloudNineB).toMatchObject({
