@@ -9,7 +9,7 @@ import { Input } from './input'
  * `"-"` or `"3.9"` survives while the caret is in it.
  *
  * Because it owns that text it must settle it when the caret leaves: on
- * blur/Enter the field normalizes what was typed — clamped into `[min, max]`,
+ * blur/Enter the field normalizes what was typed — clamped into `[min, max]` by default,
  * truncated when `step` is an integer — and hands the result to `onBlur`.
  * **Settling is not configurable**; a field cannot be left showing `"1."`.
  * An incomplete numeric prefix that is still not a number on commit restores
@@ -31,7 +31,8 @@ import { Input } from './input'
  * where the number is a magnitude — where larger and smaller say something, so a
  * bound is a sensible answer to a value beyond it. Where the number is an
  * identifier (a port, an id) its size means nothing and clamping would invent a
- * value nobody chose: pass no range and validate in the caller instead.
+ * value nobody chose. Use `clampOnBlur={false}` to validate typed values in the
+ * caller while keeping arrow keys within the declared range.
  *
  * A minus sign is therefore always typable. Whether the value may be negative is
  * a range question, settled on commit like any other, not a keystroke question.
@@ -94,9 +95,11 @@ interface InputNumberProps extends Omit<
    * without it.
    */
   onBlur?: (value: number | null) => void | Promise<unknown>
-  /** The floor a committed or stepped value is clamped up to, negatives included. Also published as `aria-valuemin`. */
+  /** Clamp typed values on commit. Defaults to true. Arrow keys always respect the bounds. */
+  clampOnBlur?: boolean
+  /** Lower bound for stepping and optional clamping. Also published as `aria-valuemin`. */
   min?: number
-  /** The ceiling a committed or stepped value is clamped down to. Also published as `aria-valuemax`. */
+  /** Upper bound for stepping and optional clamping. Also published as `aria-valuemax`. */
   max?: number
   /**
    * The spacing of the grid the arrows move along, anchored at `min` when one is
@@ -149,13 +152,14 @@ function isTypable(raw: string): boolean {
 /** `min > max` admits no value at all, so the field can settle on none — see `InputNumberProps`. */
 const isEmptyRange = (min?: number, max?: number) => min !== undefined && max !== undefined && min > max
 
-/** Normalizes on commit only: an integer `step` truncates, then the value is clamped into range. */
-function parse(raw: string, min?: number, max?: number, step?: number): number | null {
+/** Normalizes on commit only: an integer `step` truncates, then optionally clamps into range. */
+function parse(raw: string, min?: number, max?: number, step?: number, clamp = true): number | null {
   const parsed = Number(raw)
   if (raw === '' || !Number.isFinite(parsed) || isEmptyRange(min, max)) {
     return null
   }
   const normalized = allowsDecimal(step) ? parsed : Math.trunc(parsed)
+  if (!clamp) return normalized
   if (min !== undefined && normalized < min) return min
   if (max !== undefined && normalized > max) return max
   return normalized
@@ -206,6 +210,7 @@ function stepFrom(base: number, step: number, min?: number, max?: number): numbe
 function InputNumber({
   value,
   onValueChange,
+  clampOnBlur,
   min,
   max,
   step,
@@ -256,7 +261,7 @@ function InputNumber({
 
   const handleBlur = () => {
     const isIncomplete = text !== '' && !Number.isFinite(Number(text))
-    const settled = discarding.current || isIncomplete ? preEdit.current : parse(text, min, max, step)
+    const settled = discarding.current || isIncomplete ? preEdit.current : parse(text, min, max, step, clampOnBlur)
     discarding.current = false
     const commit = onBlur?.(settled)
     if (!isPromise(commit)) {
