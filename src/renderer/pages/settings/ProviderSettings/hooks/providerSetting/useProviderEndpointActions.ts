@@ -94,6 +94,35 @@ export function useProviderEndpointActions({
     [primaryEndpoint, provider]
   )
 
+  // Rebuild a Host payload from a fresh row read when another Host save is
+  // mid-flight. `provider` still holds the pre-edit snapshot until SWR
+  // refreshes, so without this both payloads echo the same stale sibling
+  // (e.g. autosave A racing blur B on a fresh seed both carry preset P) and
+  // the second permanently pins it. Waiting for the earlier write to land
+  // first turns the echo into the post-write sibling, which the write-time
+  // delta already drops. Falls back to the prop snapshot when the row cannot
+  // be read — no worse than today.
+  const buildNextApiEndpointConfigsForHost = useCallback(
+    async (baseUrl: string) => {
+      const inFlight = inflightApiHostPersistRef.current
+      if (!provider || !inFlight) {
+        return buildNextApiEndpointConfigs(baseUrl)
+      }
+      try {
+        await inFlight
+      } catch {
+        // The fresh read below still reflects the latest committed row.
+      }
+      const fresh = await dataApiService.get(`/providers/${provider.id}`).catch(() => null)
+      const snapshot = fresh?.endpointConfigs ?? provider.endpointConfigs
+      return {
+        ...snapshot,
+        [primaryEndpoint]: { ...snapshot?.[primaryEndpoint], baseUrl }
+      }
+    },
+    [buildNextApiEndpointConfigs, primaryEndpoint, provider]
+  )
+
   const persistApiHostDraft = useCallback(
     async (nextApiHost: string) => {
       if (!provider) {
@@ -109,7 +138,7 @@ export function useProviderEndpointActions({
         return false
       }
 
-      const nextEndpointConfigs = buildNextApiEndpointConfigs(trimmedApiHost)
+      const nextEndpointConfigs = await buildNextApiEndpointConfigsForHost(trimmedApiHost)
       if (!nextEndpointConfigs) {
         return false
       }
@@ -136,7 +165,7 @@ export function useProviderEndpointActions({
       }
       return true
     },
-    [buildNextApiEndpointConfigs, patchProvider, provider]
+    [buildNextApiEndpointConfigsForHost, patchProvider, provider]
   )
 
   const debouncedPersistApiHost = useMemo(
@@ -194,7 +223,7 @@ export function useProviderEndpointActions({
           return false
         }
 
-        const nextEndpointConfigs = buildNextApiEndpointConfigs(trimmedApiHost)
+        const nextEndpointConfigs = await buildNextApiEndpointConfigsForHost(trimmedApiHost)
         if (!nextEndpointConfigs) {
           return false
         }
@@ -243,7 +272,7 @@ export function useProviderEndpointActions({
     },
     [
       apiHost,
-      buildNextApiEndpointConfigs,
+      buildNextApiEndpointConfigsForHost,
       debouncedPersistApiHost,
       patchProvider,
       provider,

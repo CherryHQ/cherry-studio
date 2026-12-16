@@ -238,6 +238,86 @@ describe('useProviderEndpointActions', () => {
     expect(patchProviderMock).toHaveBeenCalledTimes(1)
   })
 
+  it('rebases an overlapping host save on the fresh row instead of echoing the stale sibling', async () => {
+    const PRESET_HOST = 'https://preset.example.com'
+    const staleProvider = {
+      id: 'cohost',
+      name: 'Cohost',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: PRESET_HOST },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: PRESET_HOST }
+      },
+      settings: {}
+    } as any
+
+    let resolveFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve
+    })
+    patchProviderMock.mockImplementationOnce(() => firstGate)
+    // Row after the first write lands: the sibling inherits host A.
+    getProviderMock.mockResolvedValue({
+      ...staleProvider,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example.com' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://a.example.com' }
+      }
+    })
+
+    const { result } = renderHook(() =>
+      useProviderEndpointActions({
+        provider: staleProvider,
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost: 'https://b.example.com',
+        setApiHost: setApiHostMock,
+        providerApiHost: PRESET_HOST,
+        anthropicApiHost: '',
+        setAnthropicApiHost: setAnthropicApiHostMock,
+        defaultApiHost: PRESET_HOST,
+        apiVersion: '',
+        patchProvider: patchProviderMock
+      })
+    )
+
+    let first!: Promise<boolean>
+    let second!: Promise<boolean>
+    await act(async () => {
+      first = result.current.commitApiHost('https://a.example.com')
+      await flushEndpointAction()
+      // Blur with a corrected host while the autosave is still in flight.
+      // The payload must not echo the stale preset sibling from the
+      // pre-edit snapshot, or the row would pin it permanently.
+      second = result.current.commitApiHost('https://b.example.com')
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveFirst()
+      await expect(first).resolves.toBe(true)
+      await expect(second).resolves.toBe(true)
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(2)
+    expect(patchProviderMock).toHaveBeenNthCalledWith(1, {
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example.com' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: PRESET_HOST }
+      }
+    })
+    // Rebased on the fresh row: sibling A is a stale echo the write-time
+    // delta drops, instead of the stale preset P the snapshot carried.
+    expect(patchProviderMock).toHaveBeenNthCalledWith(2, {
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://b.example.com' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://a.example.com' }
+      }
+    })
+  })
+
   it('adopts a pending autosave failure on blur instead of reporting success', async () => {
     patchProviderMock.mockRejectedValueOnce(
       DataApiErrorFactory.validation({ endpointConfigs: ['Host is not allowed'] }, 'This API host is not allowed')
