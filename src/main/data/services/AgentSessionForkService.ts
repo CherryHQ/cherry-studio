@@ -14,6 +14,7 @@ import { agentSessionContextService } from './AgentSessionContextService'
 import { agentSessionMessageService } from './AgentSessionMessageService'
 import { agentSessionPathIds } from './agentSessionMessageTree'
 import type { AgentSessionMessageRecord } from './agentSessionMessageTree'
+import type { RunHistoryBoundary } from './agentSessionRunHistory'
 import { agentSessionService } from './AgentSessionService'
 
 export class AgentSessionForkSourceError extends Error {
@@ -22,6 +23,9 @@ export class AgentSessionForkSourceError extends Error {
     this.name = 'AgentSessionForkSourceError'
   }
 }
+
+/** A task run's fork: a background session of the task that works in the source's workspace, not a copy. */
+export type AgentSessionTaskRunForkTarget = { taskId: string; name: string }
 
 export class AgentSessionForkService {
   readBindingsTx(tx: DbOrTx, sessionId: string, messageId: string) {
@@ -71,6 +75,12 @@ export class AgentSessionForkService {
       const resolved = history.inspect(id)
       return resolved ? [resolved] : []
     })
+  }
+
+  /** The newest placed row on the session's active branch that `accept` takes. */
+  findLatestHistoryBoundary(sessionId: string, accept: (boundary: RunHistoryBoundary) => boolean) {
+    const db = application.get('DbService').getDb()
+    return agentSessionMessageService.readRunHistoryTx(db, sessionId).findLatest(accept)
   }
 
   private readTx(tx: DbOrTx, sourceSessionId: string, messageId: string, excludedIds: readonly string[]) {
@@ -129,6 +139,7 @@ export class AgentSessionForkService {
         }
       >
       checkpoints?: ReadonlyArray<{ contextId: string; messageId: string; checkpoint: unknown }>
+      taskRun?: AgentSessionTaskRunForkTarget
     }
   ): void {
     const { source } = input
@@ -148,41 +159,24 @@ export class AgentSessionForkService {
       JSON.stringify(current.contexts) !== JSON.stringify(source.contexts)
     )
       throw new AgentSessionForkSourceError('source_changed')
-    // Allocate the suffix in the publishing transaction so concurrent forks cannot claim the same name.
-    const names = new Set(
-      tx
-        .select({ name: agentSessionTable.name })
-        .from(agentSessionTable)
-        .where(eq(agentSessionTable.agentId, current.agent.id))
-        .all()
-        .map((row) => row.name)
-    )
-    const suffixPattern = /^(.*?)(\s*)\((\d+)\)$/s
-    const suffix = current.session.name.match(suffixPattern)
-    const baseName = suffix ? suffix[1] : current.session.name
-    const separator = suffix ? suffix[2] : ' '
-    let number = 1n
-    for (const name of names) {
-      const existing = name.match(suffixPattern)
-      if (existing?.[1] === baseName) {
-        const next = BigInt(existing[3]) + 1n
-        if (next > number) number = next
-      }
-    }
+    const { taskRun } = input
     agentSessionService.createTx(
       tx,
       input.targetSessionId,
       {
         agentId: source.agent.id,
-        name: `${baseName}${separator}(${number})`,
+        name: taskRun?.name ?? this.forkNameTx(tx, current.agent.id, current.session.name),
         description: source.session.description,
         model: (source.session.model ?? undefined) as UniqueModelId | undefined,
-        workspace:
-          source.workspace.type === 'system' ? { type: 'system' } : { type: 'user', workspaceId: source.workspace.id }
+        workspace: taskRun
+          ? { type: 'shared', workspaceId: source.workspace.id }
+          : source.workspace.type === 'system'
+            ? { type: 'system' }
+            : { type: 'user', workspaceId: source.workspace.id }
       },
-      'conversation',
+      taskRun ? 'background' : 'conversation',
       input.createdAt,
-      null,
+      taskRun?.taskId ?? null,
       source.session.localModel ?? null,
       source.environment?.id ?? null
     )
@@ -216,6 +210,31 @@ export class AgentSessionForkService {
     for (const entry of input.checkpoints ?? []) {
       agentSessionContextService.saveCheckpointTx(tx, entry.contextId, entry.messageId, entry.checkpoint)
     }
+  }
+
+  /** Allocate the suffix in the publishing transaction so concurrent forks cannot claim the same name. */
+  private forkNameTx(tx: DbOrTx, agentId: string, sessionName: string): string {
+    const names = new Set(
+      tx
+        .select({ name: agentSessionTable.name })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.agentId, agentId))
+        .all()
+        .map((row) => row.name)
+    )
+    const suffixPattern = /^(.*?)(\s*)\((\d+)\)$/s
+    const suffix = sessionName.match(suffixPattern)
+    const baseName = suffix ? suffix[1] : sessionName
+    const separator = suffix ? suffix[2] : ' '
+    let number = 1n
+    for (const name of names) {
+      const existing = name.match(suffixPattern)
+      if (existing?.[1] === baseName) {
+        const next = BigInt(existing[3]) + 1n
+        if (next > number) number = next
+      }
+    }
+    return `${baseName}${separator}(${number})`
   }
 }
 
