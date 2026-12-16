@@ -55,8 +55,8 @@ export const aiErrorCodes = {
    */
   AI_AGENT_TASK_TRIGGER_INVALID: 'AI_AGENT_TASK_TRIGGER_INVALID',
   /**
-   * An `ai.agent.delivery.read` / `ai.agent.delegation.read` referenced a
-   * delivery whose row is gone (or never belonged to the origin session). The
+   * An `ai.agent.delegation.read` referenced a
+   * delegation whose row is gone (or never belonged to the origin session). The
    * sender cards branch on it to stop polling and error-retries and fall back
    * to the frozen accept-time presentation instead of retrying a row that can
    * never come back.

@@ -4857,16 +4857,33 @@ export class AgentSessionMessageService {
       // predates admission.
       if (!hasPreAdmissionFailureProof(request.delivery)) return null
       if (request.delivery.retriedAsRequestId) return null
-      // The sender must still exist: a pre-admission failure survives deletion
-      // of its sending session (recoverable rows are not cancelled), but
-      // retrying would recreate delegated work whose owner is gone.
-      const [sender] = tx
-        .select({ id: sessionTable.id })
+      // The sender must still be bound to the same agent: a pre-admission
+      // failure survives deletion of its sending session (recoverable rows are
+      // not cancelled), but retrying would recreate delegated work whose owner
+      // is gone. After a pre-admission failure the target session is settled
+      // again, so it (or the sender) may also have been reassigned to a
+      // different agent: retrying would then execute under the current agent
+      // while the copied envelope still presents the old identities as
+      // host-authored metadata. Refuse when either side moved or lost its agent.
+      const [senderRow] = tx
+        .select({ id: sessionTable.id, agentId: sessionTable.agentId, agentName: agentTable.name })
         .from(sessionTable)
+        .leftJoin(agentTable, and(eq(sessionTable.agentId, agentTable.id), isNull(agentTable.deletedAt)))
         .where(and(eq(sessionTable.id, request.delivery.sender.sessionId), isNull(sessionTable.deletedAt)))
         .limit(1)
         .all()
-      if (!sender) return null
+      if (!senderRow || senderRow.agentId !== request.delivery.sender.agentId || senderRow.agentName === null)
+        return null
+      if (request.delivery.receiver.sessionId !== sessionId) return null
+      const [receiverRow] = tx
+        .select({ id: sessionTable.id, agentId: sessionTable.agentId, agentName: agentTable.name })
+        .from(sessionTable)
+        .leftJoin(agentTable, and(eq(sessionTable.agentId, agentTable.id), isNull(agentTable.deletedAt)))
+        .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!receiverRow || receiverRow.agentId !== request.delivery.receiver.agentId || receiverRow.agentName === null)
+        return null
       const [stamped] = tx
         .update(sessionMessagesTable)
         .set({

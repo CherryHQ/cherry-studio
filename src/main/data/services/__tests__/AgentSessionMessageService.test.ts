@@ -2441,6 +2441,59 @@ describe('AgentSessionMessageService', () => {
       expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
     })
 
+    it('refuses retry when the target session was reassigned to a different agent', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedAgent('agent-c', 'Agent C')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      // The failure settles the session, so it can be reassigned. Retrying would
+      // then execute under agent-c while the copied envelope still presents the
+      // old agent-b binding as host-authored metadata.
+      await dbh.db.update(agentSessionTable).set({ agentId: 'agent-c' }).where(eq(agentSessionTable.id, 'target'))
+
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(
+        agentSessionMessageService.getSessionMessage('target', request.id).delivery?.retriedAsRequestId ?? null
+      ).toBeNull()
+    })
+
+    it('refuses retry when the sender session was reassigned to a different agent', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedAgent('agent-c', 'Agent C')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      await dbh.db.update(agentSessionTable).set({ agentId: 'agent-c' }).where(eq(agentSessionTable.id, 'sender'))
+
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(
+        agentSessionMessageService.getSessionMessage('target', request.id).delivery?.retriedAsRequestId ?? null
+      ).toBeNull()
+    })
+
     it('delivers a completion retry onto a follow-up request and supersedes the stale failure', async () => {
       await seedAgent('agent-a', 'Agent A')
       await seedAgent('agent-b', 'Agent B')

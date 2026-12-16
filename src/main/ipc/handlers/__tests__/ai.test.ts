@@ -77,7 +77,7 @@ const aiService = {
   respondToolApproval: vi.fn()
 }
 const agentDelegationService = { read: vi.fn() }
-const agentSessionDeliveryService = { readDelivery: vi.fn(), retryDelivery: vi.fn() }
+const agentSessionDeliveryService = { retryDelivery: vi.fn() }
 
 const aiStreamManager = {
   dispatchCommand: vi.fn(),
@@ -293,19 +293,6 @@ describe('aiHandlers', () => {
     await expect(aiHandlers['ai.agent.session.restore']({ sessionId: 'session-1' }, ctx)).rejects.toMatchObject({
       code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND
     })
-  })
-
-  it('translates a deleted delivery row into a branchable not-found error', async () => {
-    agentSessionDeliveryService.readDelivery.mockImplementation(() => {
-      throw DataApiErrorFactory.notFound('Agent Session delivery', 'request-1')
-    })
-
-    await expect(
-      aiHandlers['ai.agent.delivery.read']({ originSessionId: 'sender', requestId: 'request-1' }, ctx)
-    ).rejects.toMatchObject({
-      code: aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND
-    })
-    expect(agentSessionDeliveryService.readDelivery).toHaveBeenCalledWith('sender', 'request-1')
   })
 
   it('translates a deleted delegation row into a branchable not-found error', async () => {
