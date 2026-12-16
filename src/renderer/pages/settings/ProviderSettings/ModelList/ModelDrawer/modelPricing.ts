@@ -21,6 +21,7 @@ export interface ModelPricingTierDraft {
   outputPrice: string
   cacheReadPrice: string
   cacheWritePrice: string
+  committed: boolean
 }
 
 export interface ModelPricingDraft {
@@ -52,7 +53,8 @@ function createTierDraft(
     inputPrice: priceToDraft(prices?.input),
     outputPrice: priceToDraft(prices?.output),
     cacheReadPrice: priceToDraft(prices?.cacheRead),
-    cacheWritePrice: priceToDraft(prices?.cacheWrite)
+    cacheWritePrice: priceToDraft(prices?.cacheWrite),
+    committed: true
   }
 }
 
@@ -69,7 +71,7 @@ export function appendModelPricingTier(draft: ModelPricingDraft): ModelPricingDr
   const previousTier = draft.tiers.at(-1) ?? createModelPricingDraft(undefined).tiers[0]
   return {
     ...draft,
-    tiers: [...draft.tiers, { ...previousTier, minInputTokens: '' }]
+    tiers: [...draft.tiers, { ...previousTier, minInputTokens: '', committed: false }]
   }
 }
 
@@ -160,7 +162,9 @@ function parseModelPricingDraft(draft: ModelPricingDraft): {
   tiers?: ParsedModelPricingTier[]
 } {
   const errors: ModelPricingDraftErrors = draft.tiers.map(() => ({}))
-  const lastActiveTier = draft.tiers.findLastIndex((tier, index) => index === 0 || tier.minInputTokens.trim() !== '')
+  const lastActiveTier = draft.tiers.findLastIndex(
+    (tier, index) => index === 0 || tier.committed || tier.minInputTokens.trim() !== ''
+  )
   const parsedTiers: ParsedModelPricingTier[] = []
   let previousMinInputTokens = 0
 

@@ -50,6 +50,7 @@ type Props = {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
@@ -85,6 +86,7 @@ const AgentSessionMessages = ({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   openBrowserUrl,
   openExternalUrl,
   openDiagnosticReport,
@@ -176,6 +178,7 @@ const AgentSessionMessages = ({
   )
   const messageList = useAgentMessageListProviderValue({
     topic: derivedTopic,
+    forkSource: session,
     projectionTarget: target,
     messages,
     historyActions,
@@ -196,6 +199,7 @@ const AgentSessionMessages = ({
     isAgentToolFlowActive,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     openBrowserUrl,
     openExternalUrl,
     openDiagnosticReport,
@@ -220,7 +224,7 @@ const AgentSessionMessages = ({
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
       <ProjectionReaderProvider reader={partReader}>
         <MessageListProvider value={messageList} taskRows={partsByMessageId} taskTarget={target}>
-          <MessageList enableSearch />
+          <MessageList enableSearch showAiDisclaimer />
         </MessageListProvider>
       </ProjectionReaderProvider>
     </AskUserQuestionOptimisticInputProvider>

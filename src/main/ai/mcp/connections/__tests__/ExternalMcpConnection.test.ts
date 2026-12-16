@@ -30,7 +30,11 @@ import { classifyMcpFailure } from '../../failureFacts'
 import { McpAuthorizationCompleted, McpOAuthCoordinator } from '../../oauth/McpOAuthCoordinator'
 import { McpOAuthClientProvider } from '../../oauth/provider'
 import { oauthServerUrlHash } from '../../oauth/storage'
-import { createExternalMcpConnection, externalMcpConnectionInternals } from '../ExternalMcpConnection'
+import {
+  authorizeExternalMcpScope,
+  createExternalMcpConnection,
+  externalMcpConnectionInternals
+} from '../ExternalMcpConnection'
 import { fetchMcpHandler } from './fetchMcpHandler'
 
 const probeRejectionBody = JSON.stringify({
@@ -1294,5 +1298,17 @@ describe('ExternalMcpConnection OAuth + fallback composition', () => {
       getPathSpy.mockRestore()
       await fs.rm(pluginDataRoot, { recursive: true, force: true })
     }
+  })
+
+  it('rejects authorizeExternalMcpScope for servers using static Authorization headers', async () => {
+    await expect(
+      authorizeExternalMcpScope({
+        server: {
+          ...server,
+          headers: { authorization: 'Bearer static-secret' }
+        },
+        requiredScope: 'write:repo'
+      })
+    ).rejects.toThrow(/static Authorization header/i)
   })
 })

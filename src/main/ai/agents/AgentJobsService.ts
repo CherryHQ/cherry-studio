@@ -3,13 +3,16 @@ import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
+import { agentTaskRunService, MISSED_TASK_RUN_IDEMPOTENCY_PREFIX } from '@data/services/AgentTaskRunService'
 import {
   agentTaskService,
   clearMissedTask,
   HEARTBEAT_PROMPT_SENTINEL,
+  isCircuitBreakerPaused,
   isMissedTask,
   normalizeTaskSessionReuseRevision,
   readTaskSessionReuse,
+  writeCircuitBreakerPaused,
   writeTaskSessionReuse
 } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -30,7 +33,12 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import { agentArchiveWorkspaceJobHandler } from './agentArchiveWorkspaceJobHandler'
 import { agentDataDirectoryPath, assertAgentStorageDirectory } from './agentDataDirectory'
-import { agentTaskJobHandler } from './agentTaskJobHandler'
+import { agentTaskJobHandler, runManualFire } from './agentTaskJobHandler'
+import {
+  AGENT_TASK_RUN_RETENTION_JOB,
+  agentTaskRunRetentionJobHandler,
+  deleteRunSession
+} from './agentTaskRunRetentionJobHandler'
 import { readHeartbeat } from './heartbeat'
 import { readHeartbeatDocument, writeHeartbeatDocument } from './heartbeatDocument'
 import {
@@ -202,6 +210,7 @@ export class AgentJobsService extends BaseService {
     this.heartbeatAbort = new AbortController()
     application.get('JobManager').registerHandler('agent.task', agentTaskJobHandler)
     application.get('JobManager').registerHandler('agent.archive-system-workspace', agentArchiveWorkspaceJobHandler)
+    application.get('JobManager').registerHandler(AGENT_TASK_RUN_RETENTION_JOB, agentTaskRunRetentionJobHandler)
 
     // Creation events cover both new agents and restored built-ins.
     this.registerDisposable(
@@ -229,6 +238,8 @@ export class AgentJobsService extends BaseService {
   }
 
   protected override onAllReady(): void {
+    this.reconcileRunAudit()
+    this.registerRunRetention()
     // Startup repair pass for migrated rows and producer-less agents (#19203) —
     // scheduled, not run: onAllReady is fire-and-forget for the framework.
     const handle = setTimeout(() => {
@@ -236,6 +247,44 @@ export class AgentJobsService extends BaseService {
       this.repairHeartbeats()
     }, STARTUP_REPAIR_QUIET_WINDOW_MS)
     this.registerDisposable(() => clearTimeout(handle))
+  }
+
+  /** Repair audit records whose writes were lost to a crash, and backfill runs from before the audit. */
+  private reconcileRunAudit(): void {
+    try {
+      const changed = application.get('DbService').withWriteTx((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
+      if (changed > 0) logger.info('Reconciled task run audit records', { changed })
+    } catch (error) {
+      logger.warn('Task run audit reconciliation failed', { error })
+    }
+  }
+
+  private registerRunRetention(): void {
+    const jobs = application.get('JobManager')
+    // registerJobSchedule persists a row per call, so register only once.
+    if (jobs.getJobSchedule(AGENT_TASK_RUN_RETENTION_JOB)) return
+    jobs.registerJobSchedule({
+      type: AGENT_TASK_RUN_RETENTION_JOB,
+      trigger: { kind: 'cron', expr: '30 3 * * *' },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'after-startup', minutes: 5 }
+    })
+  }
+
+  /**
+   * Delete a completed run's session in the background once its report was accepted for
+   * delivery or the run ended without one. A busy session is left to the retention sweep.
+   */
+  releaseRunSession(runId: string): void {
+    if (this.isShuttingDown) return
+    const released = agentTaskRunService.getReleasableRunSession(runId)
+    if (released) this.trackWork(deleteRunSession(released.sessionId, released))
+  }
+
+  /** Delete a run session its run no longer links to. */
+  discardRunSession(sessionId: string): void {
+    if (this.isShuttingDown) return
+    this.trackWork(deleteRunSession(sessionId))
   }
 
   protected async onStop(): Promise<void> {
@@ -393,6 +442,14 @@ export class AgentJobsService extends BaseService {
     // State-aware no-op: resuming an already-enabled task would re-register
     // the SchedulerService timer and reset an interval's phase.
     if (existing.enabled) return existing
+    // Resuming ends a breaker pause, so a later pause reads as the user's own.
+    application.get('DbService').withWriteTx((tx) => {
+      const metadata = jobScheduleService.getByIdTx(tx, taskId)?.metadata
+      if (!isCircuitBreakerPaused(metadata)) return
+      application
+        .get('JobManager')
+        .updateJobScheduleTx(tx, taskId, { metadata: writeCircuitBreakerPaused(metadata, false) })
+    })
     try {
       application.get('JobManager').resumeJobScheduleById(taskId)
     } catch (error) {
@@ -491,7 +548,10 @@ export class AgentJobsService extends BaseService {
     if (jobService.list({ scheduleId: schedule.id, status: ['pending', 'delayed', 'running'], limit: 1 }).length) {
       return 'busy'
     }
-    return (await application.get('JobManager').triggerJobScheduleNowById(schedule.id)) ? 'started' : 'paused'
+    const fired = await runManualFire(schedule.id, () =>
+      application.get('JobManager').triggerJobScheduleNowById(schedule.id)
+    )
+    return fired ? 'started' : 'paused'
   }
 
   /** Run a scheduled agent task now (`ai.agent.task.run`). @returns whether the trigger fired (`false` = not found / not owned). */
@@ -509,7 +569,7 @@ export class AgentJobsService extends BaseService {
           const missed = schedule.metadata.missed as { reason: string; at: number; jobId?: string }
           const job = application.get('JobManager').enqueueTx(tx, AGENT_TASK_TYPE, template, {
             scheduleId: taskId,
-            idempotencyKey: `agent-task-missed:${taskId}:${missed.at}`
+            idempotencyKey: `${MISSED_TASK_RUN_IDEMPOTENCY_PREFIX}${taskId}:${missed.at}`
           })
           jobScheduleService.updateTx(tx, taskId, {
             metadata: { ...schedule.metadata, missed: { ...missed, jobId: job.id } }
@@ -519,7 +579,7 @@ export class AgentJobsService extends BaseService {
         if (enqueued) agentTaskService.notifyReadModelChange([taskId])
         return enqueued
       }
-      return application.get('JobManager').triggerJobScheduleNowById(taskId)
+      return runManualFire(taskId, () => application.get('JobManager').triggerJobScheduleNowById(taskId))
     })
   }
 
@@ -559,17 +619,6 @@ export class AgentJobsService extends BaseService {
     })
     if (bound) agentTaskService.notifyReadModelChange([params.scheduleId])
     return bound
-  }
-
-  releaseTaskSessionReuse(binding: { scheduleId: string; reuseRevision: number }, sessionId: string): void {
-    const cleared = application.get('DbService').withWriteTx((tx) => {
-      const schedule = jobScheduleService.getByIdTx(tx, binding.scheduleId)
-      const reuse = readTaskSessionReuse(schedule?.metadata)
-      if (!reuse.enabled || reuse.revision !== binding.reuseRevision) return false
-      if (agentSessionService.getByTaskScheduleIdTx(tx, binding.scheduleId)?.id !== sessionId) return false
-      return agentSessionService.clearTaskScheduleTx(tx, binding.scheduleId)
-    })
-    if (cleared) agentTaskService.notifyReadModelChange([binding.scheduleId])
   }
 
   // Plain Errors on purpose: no renderer branch consumes an agent/channel

@@ -1,7 +1,9 @@
 import React, { Suspense, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
+import { formatLocalizedGenUiIssues, resolveGenUiStructuralIssues } from '../genUi/genUiIssues'
 import { MessageGenUi } from '../genUi/MessageGenUi'
 import { MessageKnowledgeSearchToolTitle } from '../knowledge/MessageKnowledgeSearch'
 import MessageMcpTool from '../mcp/MessageMcpTool'
@@ -24,6 +26,13 @@ const LazyMessageChannelConfigTool = React.lazy(async () => {
   const module = await import('../agent/MessageChannelConfigTool')
   return { default: module.MessageChannelConfigTool }
 })
+
+function GenUiErrorTool({ view }: { view: ToolCallView }) {
+  const { t } = useTranslation()
+  const issues = useMemo(() => resolveGenUiStructuralIssues(view), [view])
+  const responseText = issues ? formatLocalizedGenUiIssues(issues, t) : undefined
+  return <MessageMcpTool view={view} responseText={responseText} />
+}
 
 function InlineCardWithPreview({ view }: { view: ToolCallView }) {
   const { view: previewView } = useToolCallPreview(view)
@@ -107,7 +116,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
   switch (route.kind) {
     case 'gen-ui':
       if (view.execution.phase === 'error') {
-        return <MessageMcpTool view={view} />
+        return <GenUiErrorTool view={view} />
       }
       return <MessageGenUi view={view} />
 

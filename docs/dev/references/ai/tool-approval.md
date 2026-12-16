@@ -7,7 +7,7 @@ sources:
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
-  - src/renderer/pages/settings/McpSettings/McpSettings.tsx
+  - src/renderer/pages/extensions/mcp/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/sandboxSettings.ts
   - src/main/ai/toolApproval/sandboxPolicy.ts
@@ -29,6 +29,10 @@ sources:
   - src/main/ai/runtime/piDurable/piApprovalFacts.ts
   - packages/agent-behavior/src/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
+  - src/main/ai/toolApproval/toolGuards.ts
+  - src/main/ai/toolApproval/dependencyGuard.ts
+  - src/main/ai/toolApproval/userDataSqliteGuard.ts
+  - src/main/ai/runtime/claudeCode/guardRules.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
   - src/main/ai/mcp/McpRuntimeService.ts
   - src/main/ai/mcp/mcpRequestOptions.ts
@@ -156,6 +160,13 @@ it from persisted parts after reconnecting. A host refusal remains `output-denie
 a permitted call can still finish with a genuine execution error.
 
 ## Shell command policy
+
+Claude Code checks the effective mode in `system/init` before enabling approvals.
+A live switch must confirm the requested mode. While either check is pending,
+the guard and permission callback deny tool calls. A mismatch stops the session.
+The mandatory guard blocks execution on callback failure. Advisory callbacks
+run separately. Skill shell expansions use `PreSkillShellCommand` and the same
+guard rules. An expansion that needs approval cannot run inline.
 
 Claude Code, Pi and Pi Durable evaluate the complete shell invocation before execution.
 In `auto`, ordinary commands run without a first-use Shell grant. A matching risk rule or
@@ -328,7 +339,7 @@ even when the channel uses Full Access.
 
 MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
 Users toggle them in MCP Settings
-(`src/renderer/pages/settings/McpSettings/McpSettings.tsx`), which persists the server's
+(`src/renderer/pages/extensions/mcp/McpSettings.tsx`), which persists the server's
 `disabledAutoApproveTools` list, while chat message leaves read that setting through
 `useMessageLeafCapabilities`
 (`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
@@ -395,7 +406,7 @@ carries only IDs, the card uses earlier streamed tool input, and a configured
 `src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts`,
 `src/renderer/components/chat/messages/tools/model/projectToolCall.ts`,
 `src/main/ai/runtime/claudeCode/settingsBuilder.ts:335`). The pinned
-`@anthropic-ai/claude-agent-sdk` 0.3.311 (`package.json`) permits this through
+`@anthropic-ai/claude-agent-sdk` permits this through
 `PreToolUseHookSpecificOutput.updatedInput`. The renderer also
 cannot distinguish every JSON value type: the string `"false"` and boolean
 `false` render identically
@@ -479,6 +490,17 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 | Explicit `updatedInput` from another caller | The decision adapter accepts replacement input; argument fidelity above describes this dialog, not every possible approval sender (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`). |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |
 
+## Shared built-in tool guards
+
+Claude Code and Pi Durable share the implementations for dependency-install checks
+and protection against writes to user SQLite data. Each runtime supplies its own
+invocation context to these checks; the rules run in-process, not as user shell hooks.
+
+| Check | Shared implementation | Claude Code adapter | Pi Durable adapter |
+|---|---|---|---|
+| Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
+| User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
+
 ## Why this design
 
 - **No renderer writes** — the renderer cannot PATCH approval state. If
@@ -496,5 +518,5 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 - IpcApi route: `src/main/ipc/handlers/ai.ts` (`ai.tool.respond_approval`)
 - Main decision owner: `src/main/ai/AiService.ts` (`respondToolApproval`)
 - Renderer bridge: `src/renderer/pages/home/hooks/useToolApprovalBridge.ts`
-- Persistent decisions: `src/renderer/pages/settings/McpSettings/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
+- Persistent decisions: `src/renderer/pages/extensions/mcp/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
 - Status broadcast: [Stream Manager](./stream-manager.md)

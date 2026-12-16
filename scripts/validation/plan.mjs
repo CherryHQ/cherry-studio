@@ -54,7 +54,8 @@ export const testProjects = [
   'system-speech',
   'sandbox',
   'protocol',
-  'plugin-sdk'
+  'plugin-sdk',
+  'plugins'
 ]
 
 export const checkTasks = {
@@ -108,6 +109,7 @@ export const checkTasks = {
   'types-cherry-avatar': { group: 'types', args: ['--filter', '@cherrystudio/cherry-avatar', 'typecheck'] },
   'types-protocol': { group: 'types', args: ['--filter', '@cherrystudio/protocol', 'typecheck'] },
   'types-plugin-sdk': { group: 'types', args: ['--filter', '@cherrystudio/plugin-sdk', 'typecheck'] },
+  'types-plugin-vcs': { group: 'types', args: ['--filter', '@cherrystudio/plugin-vcs', 'typecheck'] },
   'i18n-catalog': { group: 'i18n', args: ['i18n:check'] },
   'i18n-unused': { group: 'i18n', args: ['i18n:unused:check'] },
   'i18n-hardcoded': { group: 'i18n', args: ['i18n:hardcoded:strict'] }
@@ -147,8 +149,9 @@ const consumers = {
   'gen-ui-protocol': ['gen-ui-protocol', 'ui', 'file-preview', 'renderer'],
   'system-speech': ['system-speech', 'main', 'preload'],
   sandbox: ['sandbox', 'main', 'preload'],
-  protocol: ['protocol', 'plugin-sdk', 'main', 'renderer'],
-  'plugin-sdk': ['plugin-sdk', 'main', 'renderer'],
+  protocol: ['protocol', 'plugin-sdk', 'plugins', 'main', 'renderer'],
+  'plugin-sdk': ['plugin-sdk', 'plugins', 'main', 'renderer'],
+  plugins: ['plugins'],
   scripts: ['scripts']
 }
 
@@ -190,6 +193,7 @@ function scopeFor(file) {
     return 'renderer'
   if (file.startsWith('scripts/validation/') || file.startsWith('.github/')) return 'all'
   if (file.startsWith('scripts/')) return 'scripts'
+  if (file.startsWith('plugins/')) return 'plugins'
   const process = /^src\/(main|renderer|shared)\//.exec(file)?.[1]
   if (process) return process
   if (file.startsWith('native/system-speech/')) return 'system-speech'
@@ -260,6 +264,11 @@ export function createPlan(files, fullReason) {
     if (affected.includes('cherry-avatar')) add('types-cherry-avatar', file)
     if (affected.includes('protocol')) add('types-protocol', file)
     if (affected.includes('plugin-sdk')) add('types-plugin-sdk', file)
+    if (affected.includes('plugins')) {
+      add('types-plugin-vcs', file)
+      add('types-node', file)
+      add('types-web', file)
+    }
     if (scope === 'main' || scope === 'shared') add('migrations', file)
     const inTestDirectory = file.split('/').includes('__tests__')
     const testFile = inTestDirectory || /\.(?:test|spec)\.tsx?$/.test(file)

@@ -579,12 +579,6 @@ export const useUpdateSession = () => {
     // '/agent-sessions/undefined' (which would miss every cache entry).
     refresh: ({ args }) => ['/agent-sessions', `/agent-sessions/${args!.params.sessionId}`]
   })
-  const { trigger: setWorkspaceTrigger } = useMutation('PUT', '/agent-sessions/:sessionId/workspace', {
-    // Switching workspace creates/deletes a backing system workspace row, so
-    // refresh the workspace list alongside the session caches.
-    refresh: ({ args }) => ['/agent-sessions', `/agent-sessions/${args!.params.sessionId}`, '/agent-workspaces']
-  })
-
   const updateSession = useCallback(
     async (form: UpdateSessionForm, options?: UpdateAgentBaseOptions): Promise<AgentSessionEntity | undefined> => {
       try {
@@ -610,13 +604,15 @@ export const useUpdateSession = () => {
   const setSessionWorkspace = useCallback(
     async (id: string, workspace: SetAgentSessionWorkspaceDto): Promise<AgentSessionEntity | undefined> => {
       try {
-        return await setWorkspaceTrigger({ params: { sessionId: id }, body: workspace })
+        const session = await ipcApi.request('ai.agent.session.workspace.set', { sessionId: id, workspace })
+        await invalidate(['/agent-sessions', `/agent-sessions/${id}`, '/agent-workspaces'])
+        return session
       } catch (error) {
         toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
         return undefined
       }
     },
-    [setWorkspaceTrigger, t]
+    [invalidate, t]
   )
 
   const reassignSessionAgent = useCallback(

@@ -389,6 +389,8 @@ class BackupManager {
         const jobManager = application.get('JobManager')
         const agentJobs = application.get('AgentJobsService')
         const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         const writerHolds: Array<{ dispose(): void }> = []
         try {
           writerHolds.push(aiStreamManager.pause(quiesceReason))
@@ -396,13 +398,17 @@ class BackupManager {
           writerHolds.push(agentJobs.pause(quiesceReason))
           writerHolds.push(jobManager.pause(quiesceReason))
           writerHolds.push(artifactBackfill.pause())
+          writerHolds.push(mcpTaskService.pause(quiesceReason))
+          writerHolds.push(mcpEvents.pause(quiesceReason))
 
           const writerVerdicts = await Promise.all([
             agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             jobManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
           signal?.throwIfAborted()
           this.assertWritersDrained(writerVerdicts)
@@ -976,14 +982,20 @@ class BackupManager {
         this.assertWritersDrained([await agentLifecycle.drainIngress({ timeoutMs: QUIESCE_TIMEOUT_MS })])
         const aiStreamManager = application.get('AiStreamManager')
         const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         writerHolds.push(aiStreamManager.pause('backup restore'))
         writerHolds.push(agentLifecycle.pauseExecution('backup restore'))
         writerHolds.push(artifactBackfill.pause())
+        writerHolds.push(mcpTaskService.pause('backup restore'))
+        writerHolds.push(mcpEvents.pause('backup restore'))
         this.assertWritersDrained(
           await Promise.all([
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
         )
         this.assertNoActiveDataWriters()

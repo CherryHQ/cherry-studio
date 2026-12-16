@@ -168,7 +168,7 @@ function EntryFooter({
   const canAuto = (name?.trim().length ?? 0) > 0 && Boolean(modelId) && catalogsReady
 
   return (
-    <div className="flex shrink-0 items-center justify-end gap-2 px-6 pb-5">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 pb-5">
       {rootError ? (
         <span role="alert" className="mr-auto text-destructive text-xs">
           {rootError}
@@ -229,7 +229,7 @@ function WizardFooter({
   const canProceed = (stepIndex !== 0 || basicValid) && (stepId !== 'channels' || channelsValid)
 
   return (
-    <div className="flex shrink-0 items-center justify-end gap-2 border-border-subtle border-t px-6 py-3">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-border-subtle border-t px-5 py-3">
       {rootError ? <span className="mr-auto text-destructive text-xs">{rootError}</span> : null}
       <Button type="button" variant="ghost" disabled={submitting} className="text-muted-foreground" onClick={onCancel}>
         {t('common.cancel')}
@@ -693,7 +693,7 @@ export function ResourceCreateWizard({
           size="xl"
           className={cn(
             // Narrows with the window instead of filling a small one edge to edge.
-            'flex flex-col gap-0 p-0',
+            'flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0',
             view === 'entry' ? 'sm:max-w-[min(560px,85vw)]' : 'sm:max-w-[min(720px,85vw)]',
             view === 'steps' && 'h-[min(600px,76vh)]',
             resourceDialogCloseButtonClassName
@@ -710,7 +710,7 @@ export function ResourceCreateWizard({
             <form onSubmit={(event) => event.preventDefault()} className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {view === 'entry' ? (
                 <>
-                  <div className="px-6 pt-6 pb-5">
+                  <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
                     <AutoCreateEntry
                       kind={kind}
                       form={form}
@@ -753,7 +753,7 @@ export function ResourceCreateWizard({
                 <>
                   <div className="flex min-h-0 flex-1">
                     {/* Step rail */}
-                    <ol className="w-48 shrink-0 space-y-1 border-border border-r-[0.5px] bg-background-subtle p-3">
+                    <ol className="w-44 shrink-0 space-y-1 overflow-y-auto border-border-subtle border-r-[0.5px] bg-background-subtle p-2">
                       {steps.map((step, index) => {
                         const active = index === stepIndex
                         const done = index < stepIndex
@@ -787,7 +787,7 @@ export function ResourceCreateWizard({
 
                     {/* Active step */}
                     <ScrollArea
-                      contentProps={{ className: cn('px-6 py-5', currentStep.id === 'system-prompt' && 'h-full') }}
+                      contentProps={{ className: cn('px-5 py-4', currentStep.id === 'system-prompt' && 'h-full') }}
                       className="min-w-0 flex-1">
                       {currentStep.id === 'basic' ? (
                         <BasicInfoStep

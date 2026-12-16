@@ -81,8 +81,18 @@ async function externalServer(title: string) {
   return `http://127.0.0.1:${address.port}/`
 }
 
-it('reuses a recorded CodeBuddy Web UI without stopping the external service', async () => {
-  const url = await externalServer('CodeBuddy Code Remote Control')
+it('does not offer the recorded port of a different WorkBuddy product', async () => {
+  await externalServer('WorkBuddy Calendar Dashboard')
+  expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+it.each([
+  'CodeBuddy Code Remote Control',
+  'WorkBuddy Code Remote Control',
+  '  WorkBuddy Code Remote Control',
+  '\nWorkBuddy Code Remote Control\t '
+])('reuses a recorded %s Web UI without stopping the external service', async (title) => {
+  const url = await externalServer(title)
   expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
   expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
   await service.stop()

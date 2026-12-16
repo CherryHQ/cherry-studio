@@ -6,8 +6,8 @@ import type { Components } from 'streamdown'
 import { Flex, type MarkdownSource } from '@cherrystudio/ui'
 import type { ChatInputTokenKind, ChatTokenView } from '@renderer/components/composer/chatTokenView'
 import { ComposerToken, type ReadOnlyComposerFileTokenPreview } from '@renderer/components/composer/tokenView'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
-import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
 import type { Citation } from '@renderer/types/message'
 import type { Model } from '@renderer/types/model'
 import { determineCitationSource, toTooltipCitation, withCitationTags } from '@renderer/utils/citation'
@@ -33,6 +33,7 @@ import { useScrollAnchor } from './useScrollAnchor'
 interface Props {
   id: string
   content: string
+  codeLanguage?: string
   livePart?: CherryMessagePart
   inlineHtmlPreviewMode?: InlineHtmlPreviewMode
   isStreaming: boolean
@@ -349,6 +350,7 @@ function CollapsibleUserMessageContent({
 const MainTextBlock: React.FC<Props> = ({
   id,
   content: initialContent,
+  codeLanguage,
   livePart,
   inlineHtmlPreviewMode,
   isStreaming: streaming,
@@ -391,20 +393,10 @@ const MainTextBlock: React.FC<Props> = ({
 
   const userDisplayContent = isUserContentCollapsible && !isUserContentExpanded ? userMessagePreview.content : content
 
-  const [smoothedContent, setSmoothedContent] = useState(content)
-  const { update: updateSmoothStream } = useSmoothStream({
-    onUpdate: setSmoothedContent,
-    streamDone: !isStreaming,
-    initialText: content
-  })
-  useEffect(() => {
-    updateSmoothStream(content, !isStreaming)
-  }, [content, isStreaming, updateSmoothStream])
-
-  const isPlayoutSettled = !isStreaming && smoothedContent === content
-  useEffect(() => {
-    onPlayoutSettledChange?.(id, isPlayoutSettled)
-  }, [id, isPlayoutSettled, onPlayoutSettledChange])
+  const onSettled = useCallback(
+    (settled: boolean) => onPlayoutSettledChange?.(id, settled),
+    [id, onPlayoutSettledChange]
+  )
   useEffect(
     () => () => {
       onPlayoutSettledChange?.(id, true)
@@ -414,14 +406,9 @@ const MainTextBlock: React.FC<Props> = ({
 
   const block: MarkdownSource = {
     id,
-    content: role === 'user' ? userDisplayContent : smoothedContent,
+    content: role === 'user' ? userDisplayContent : content,
     status: isStreaming ? 'streaming' : 'success'
   }
-  // Upstream completion can precede the smooth-stream tail. Keep the iframe unmounted
-  // until its first srcDoc contains the complete artifact.
-  const resolvedInlineHtmlPreviewMode =
-    inlineHtmlPreviewMode === 'ready' && smoothedContent !== content ? 'generating' : inlineHtmlPreviewMode
-
   // Legacy reference metadata (migrated v1 messages) wins; otherwise resolve
   // [cite:id] markers against the message's own tool/source parts and earlier turns'.
   const toolCitations = useMemo(
@@ -521,13 +508,27 @@ const MainTextBlock: React.FC<Props> = ({
           )}
         </CollapsibleUserMessageContent>
       ) : (
-        <ChatMarkdown
-          block={block}
-          inlineHtmlPreviewMode={resolvedInlineHtmlPreviewMode}
-          linkifyFilePaths={role === 'assistant'}
-          postProcess={processContent}
-          trustedCitations={trustedCitations}
-        />
+        <StreamText
+          wait={!!content}
+          source={content}
+          live={isStreaming}
+          markdown={codeLanguage === undefined}
+          settings={codeLanguage === undefined ? undefined : sourceCode}
+          onSettled={onSettled}>
+          {(shown, busy) => (
+            <ChatMarkdown
+              block={{
+                ...block,
+                content: codeLanguage === undefined ? shown : `\`\`\`${codeLanguage}\n${shown}\n\`\`\``,
+                status: busy ? 'streaming' : block.status
+              }}
+              inlineHtmlPreviewMode={busy && inlineHtmlPreviewMode === 'ready' ? 'generating' : inlineHtmlPreviewMode}
+              linkifyFilePaths={role === 'assistant'}
+              postProcess={processContent}
+              trustedCitations={trustedCitations}
+            />
+          )}
+        </StreamText>
       )}
       {/* Parts data stores citation refs per text part, so the list is scoped to the text segment that produced it. */}
       {footerCitations.length > 0 && <CitationsList citations={footerCitations} />}

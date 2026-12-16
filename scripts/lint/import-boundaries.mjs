@@ -289,7 +289,17 @@ const baseRendererImportPatterns = [
   },
   BAN_PLUGIN_SERVER_IN_RENDERER
 ]
-const rendererImportPatterns = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
+const rendererImports = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
+const commandIsolation = {
+  regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*(?:^|/)services/plugins(?:/|$)|(?:[.]+/)+plugins(?:/|$))',
+  message: 'Keep the host command kernel and workspace catalog independent of plugin implementations and the SDK.'
+}
+const commandWriter = {
+  regex: '(?:^|/)(?:command(?:/index)?|contributions)(?:[.][jt]s)?$',
+  importNames: ['pluginCommandHost'],
+  message: 'Only the window plugin registry publishes command entries.'
+}
+const rendererImportPatterns = [...rendererImports, commandWriter]
 const baseMainImportPatterns = [
   ...workspaceImportPatterns,
   BAN_RENDERER_FROM_MAIN,
@@ -471,7 +481,14 @@ export const overrides = [
       'eslint/no-restricted-imports': [
         'error',
         {
-          patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
+          patterns: [
+            BAN_MCP_SDK_V1,
+            BAN_WEB_SEARCH_INTERNALS,
+            {
+              group: ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/**', '**/packages/plugin-sdk/**'],
+              message: 'Shared code must depend on protocol types, not the plugin SDK.'
+            }
+          ]
         }
       ]
     }
@@ -1398,12 +1415,53 @@ export const overrides = [
     }
   },
   {
+    files: ['src/renderer/{services,hooks,components}/command/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...rendererImportPatterns, BAN_RENDERER_CHECKPOINT, commandIsolation]
+        }
+      ]
+    }
+  },
+  {
+    files: ['src/renderer/services/agents/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            ...rendererImportPatterns,
+            BAN_RENDERER_CHECKPOINT,
+            {
+              regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*/(?:command|plugins)(?:/|$))',
+              message: 'The workspace catalog depends only on IPC and domain data.'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ['src/renderer/services/command/index.ts', 'src/renderer/services/command/__tests__/fixtures.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [...rendererImports, BAN_RENDERER_CHECKPOINT, commandIsolation] }]
+    }
+  },
+  {
+    files: ['src/renderer/services/plugins/uiPluginRegistry.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [...rendererImports, BAN_RENDERER_CHECKPOINT] }]
+    }
+  },
+  {
     files: ['src/renderer/services/plugins/registerBuiltinUiPlugins.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...baseRendererImportPatterns, BAN_RENDERER_CHECKPOINT]
+          patterns: [...baseRendererImportPatterns, commandWriter, BAN_RENDERER_CHECKPOINT]
         }
       ]
     }
@@ -1504,7 +1562,15 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...PLUGIN_COMMON_ISOLATION_PATTERNS, PLUGIN_UI_BAN]
+          patterns: [
+            ...PLUGIN_COMMON_ISOLATION_PATTERNS,
+            PLUGIN_UI_BAN,
+            {
+              group: ['@pierre/diffs', '@pierre/diffs/**'],
+              message:
+                'Plugins must not import @pierre/diffs directly. Contribute a DiffSourceProvider through agentDiffSourcePoint instead.'
+            }
+          ]
         }
       ]
     }

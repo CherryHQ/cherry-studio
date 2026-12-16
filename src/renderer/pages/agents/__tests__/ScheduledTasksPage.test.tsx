@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   active: true,
   navigate: vi.fn(),
   visible: true,
+  taskId: 'task' as string | undefined,
   notificationId: undefined as string | undefined,
   runStatus: 'failed' as 'failed' | 'completed'
 }))
@@ -28,7 +29,7 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
   useIsActiveTab: () => state.active
 }))
 vi.mock('@tanstack/react-router', () => ({
-  getRouteApi: () => ({ useSearch: () => ({ taskId: 'task', notificationId: state.notificationId }) }),
+  getRouteApi: () => ({ useSearch: () => ({ taskId: state.taskId, notificationId: state.notificationId }) }),
   useNavigate: () => state.navigate
 }))
 vi.mock('@renderer/hooks/agent/useTasks', () => ({
@@ -52,12 +53,16 @@ vi.mock('../AgentChat', () => ({
     locateMessageId,
     locateToEnd,
     onLocateMessageHandled,
+    pane,
     paneOpen,
     conversationToolbar,
-    onStartNewTaskConversation
+    onStartNewTaskConversation,
+    centerSurface
   }: ComponentProps<typeof AgentChat>) => (
     <>
       <header>{conversationToolbar}</header>
+      <aside>{pane}</aside>
+      <main>{centerSurface?.content}</main>
       <button type="button" onClick={() => onStartNewTaskConversation?.('task-agent')}>
         New conversation
       </button>
@@ -72,10 +77,12 @@ afterEach(() => {
   clearConversationLocate('task-tab')
   state.visible = true
   state.active = true
+  state.taskId = 'task'
   state.notificationId = undefined
   state.runStatus = 'failed'
   state.navigate.mockReset()
   MockUseDataApiUtils.resetMocks()
+  vi.restoreAllMocks()
 })
 
 it('opens the newly created conversation by ID instead of routing to the existing conversations', async () => {

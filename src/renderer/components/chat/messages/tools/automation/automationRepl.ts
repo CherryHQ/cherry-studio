@@ -1,33 +1,18 @@
 import * as z from 'zod'
 
+import { getAutomationReplToolKind } from '@shared/ai/tools/cherryToolIdentity'
+
 import { parseCallToolResult } from '../model/normalizeToolOutput'
 import type { ToolCallIdentity } from '../model/toolCallView'
 
 export function getAutomationReplKind(
   identity: Pick<ToolCallIdentity, 'wireName' | 'displayName' | 'toolType' | 'mcp'>
 ): 'execute' | 'reset' | undefined {
-  const name = identity.mcp?.toolName ?? identity.displayName
-  if (
-    name === 'automation_repl' ||
-    name === 'mcp__automation__js' ||
-    identity.wireName === 'automation_repl' ||
-    identity.wireName === 'mcp__automation__js'
-  ) {
-    return 'execute'
-  }
-  if (
-    name === 'automation_repl_reset' ||
-    name === 'mcp__automation__reset' ||
-    identity.wireName === 'automation_repl_reset' ||
-    identity.wireName === 'mcp__automation__reset'
-  ) {
-    return 'reset'
-  }
-  if (identity.toolType === 'mcp' && identity.mcp?.serverId === 'automation') {
-    if (name === 'js') return 'execute'
-    if (name === 'reset') return 'reset'
-  }
-  return undefined
+  return getAutomationReplToolKind(
+    identity.wireName,
+    identity.toolType === 'mcp' ? identity.mcp?.serverId : undefined,
+    identity.mcp?.toolName ?? identity.displayName
+  )
 }
 
 export function parseAutomationReplOutput(response: unknown): { text: string; isError: boolean } {

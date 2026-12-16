@@ -177,11 +177,26 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'fd -HX rm'],
       ['Bash', 'fd -xrm'],
       ['Bash', 'fd -Xrm'],
+      ['Bash', 'git grep --open-files-in-pager="$CMD" foo'],
+      ['Bash', 'git grep -O"$CMD" foo'],
+      ['Bash', 'git grep --op{,en}=sh foo'],
+      ['Bash', 'git diff "--output=$FILE"'],
+      ['Bash', 'git diff {--output=evil.txt,--stat}'],
+      ['Bash', 'rg "--pre=$CMD" foo .'],
+      ['Bash', 'rg --pr{e,e-glob}=sh foo .'],
+      ['Bash', 'fd "--exec=$CMD"'],
+      ['Bash', 'fd "-x$CMD"'],
+      ['Bash', 'find . {-delete,-print}'],
+      ['Bash', 'find . "$ACTION"'],
+      ['Bash', 'tree "--output=$FILE"'],
+      ['Bash', 'sed -n 1,$p README.md'],
       ['Bash', '> empty.txt'],
       ['Bash', "python -c \"open('x', 'w').write('y')\""],
       ['Bash', '"$DYNAMIC_CMD" status'],
       ['PowerShell', "Set-Content ./new-file.txt 'x'"],
-      ['PowerShell', 'Remove-Item ./old.txt']
+      ['PowerShell', 'Remove-Item ./old.txt'],
+      ['PowerShell', 'git grep "--open-files-in-pager=$cmd" foo'],
+      ['PowerShell', 'rg "--pre=$cmd" foo .']
     ] as const)('denies non-read-only %s in Plan Only: %s', async (toolName, command) => {
       const decision = await evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))
       expect(decision).toMatchObject({
@@ -243,6 +258,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'rtk ls -la'],
       ['Bash', 'sort input.txt | uniq'],
       ['Bash', "sed -n -e '1p' --expression=3p README.md"],
+      ['Bash', "sed -n '1,$p' ./README.md"],
       ['Bash', 'uniq input.txt'],
       ['Bash', 'date'],
       ['Bash', 'LC_ALL=C git status'],
@@ -1006,4 +1022,47 @@ describe('Browser control permission', () => {
       expect(await evaluate(context)).toMatchObject({ effect: 'deny' })
     }
   )
+})
+
+describe('readonly-event-turn guard', () => {
+  it('blocks mutating and external tools even under bypassPermissions while allowing read-only and notify tools', async () => {
+    const readonlyInteraction = { ...HEADLESS, readonlyEventTurn: true as const }
+
+    for (const toolName of [
+      'Bash',
+      'Write',
+      'Edit',
+      'mcp__cherry-tools__mcp_task_cancel',
+      'mcp__cherry-tools__mcp_events_unwatch',
+      'mcp__external__mutate'
+    ]) {
+      const decision = await evaluate(
+        makeCtx({
+          toolName,
+          permissionMode: 'bypassPermissions',
+          interaction: readonlyInteraction
+        })
+      )
+      expect(decision?.ruleId).toBe('readonly-event-turn')
+      expect(decision?.effect).toBe('deny')
+    }
+
+    for (const allowedTool of [
+      'Read',
+      'Glob',
+      'Grep',
+      'mcp__cherry-tools__mcp_task_list',
+      'mcp__cherry-tools__notify'
+    ]) {
+      await expect(
+        evaluate(
+          makeCtx({
+            toolName: allowedTool,
+            permissionMode: 'bypassPermissions',
+            interaction: readonlyInteraction
+          })
+        )
+      ).resolves.toBeUndefined()
+    }
+  })
 })
