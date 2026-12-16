@@ -8,7 +8,10 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
-import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
+import {
+  resolveRawCustomMaxOutputTokens,
+  resolveRequestedMaxOutputTokens
+} from '@main/ai/contextBuild/resolveOutputReservation'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -289,9 +292,14 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     }
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
+  // A raw `max_tokens` custom wire field bypasses the standard slot but still bills output room.
+  const customMaxOutputTokens =
+    typeof customParameters.standardParams.maxOutputTokens === 'number'
+      ? customParameters.standardParams.maxOutputTokens
+      : resolveRawCustomMaxOutputTokens(customParameters.providerParams)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
-    customParameters.standardParams.maxOutputTokens,
+    customMaxOutputTokens,
     assistant,
     model,
     endpointType

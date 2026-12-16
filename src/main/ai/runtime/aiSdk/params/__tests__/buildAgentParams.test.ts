@@ -1640,6 +1640,57 @@ describe('buildAgentParams standard model parameters', () => {
     expect(result.options.maxOutputTokens).toBe(32_000)
   })
 
+  it('reserves a raw custom max_tokens wire cap for output room on chat completions', async () => {
+    const { provider, model } = makeSetup(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: { ...model, customParameters: [{ name: 'max_tokens', type: 'number', value: 40_000 }] },
+      assistant
+    })
+
+    expect(result.options.maxOutputTokens).toBe(40_000)
+  })
+
+  it('prefers the standard custom maxOutputTokens over a raw wire cap', async () => {
+    const { provider, model } = makeSetup(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: {
+        ...model,
+        customParameters: [
+          { name: 'maxOutputTokens', type: 'number', value: 24_000 },
+          { name: 'max_tokens', type: 'number', value: 40_000 }
+        ]
+      },
+      assistant
+    })
+
+    expect(result.options.maxOutputTokens).toBe(24_000)
+  })
+
+  it('applies call override over a raw custom max_tokens wire cap', async () => {
+    const { provider, model } = makeSetup(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const assistant = makeAssistant({ settings: { enableMaxTokens: false, maxTokens: 4096 } })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, callOverrides: { maxOutputTokens: 32_000 } },
+      signal: undefined,
+      provider,
+      model: { ...model, customParameters: [{ name: 'max_tokens', type: 'number', value: 40_000 }] },
+      assistant
+    })
+
+    expect(result.options.maxOutputTokens).toBe(32_000)
+  })
+
   describe('DashScope serialized temperatures', () => {
     it.each([
       { apiModelId: 'qwen-long', source: 'assistant', temperature: 2, expected: 1.9 },
