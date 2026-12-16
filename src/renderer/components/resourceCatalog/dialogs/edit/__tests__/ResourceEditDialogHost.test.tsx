@@ -227,6 +227,63 @@ describe('ResourceEditDialogHost', () => {
     await waitFor(() => expect(opener).toHaveFocus())
   })
 
+  it('returns focus to the pre-menu trigger when opened from a closing menu', () => {
+    vi.useFakeTimers()
+    try {
+      function Workspace() {
+        const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
+        return (
+          <>
+            <button type="button" onClick={() => setTarget({ kind: 'assistant', id: 'assistant-1' })}>
+              More
+            </button>
+            <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+          </>
+        )
+      }
+
+      render(<Workspace />)
+      const trigger = screen.getByRole('button', { name: 'More' })
+      trigger.focus()
+      fireEvent.focusIn(trigger)
+
+      // The menu takes focus; the deferred edit action opens the dialog while
+      // the exiting menu content is still mounted and focused.
+      const menuItem = document.createElement('div')
+      menuItem.setAttribute('role', 'menuitem')
+      menuItem.tabIndex = -1
+      document.body.appendChild(menuItem)
+      menuItem.focus()
+      fireEvent.focusIn(menuItem)
+
+      fireEvent.click(trigger)
+      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
+      expect(menuItem).toHaveFocus()
+
+      // The menu finishes unmounting while the dialog is open, so the focused
+      // item would go stale. Focus the dialog close control as in production.
+      menuItem.remove()
+      const close = screen.getByRole('button', { name: 'close' })
+      close.focus()
+      fireEvent.click(close)
+      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'false')
+
+      act(() => {
+        vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS)
+      })
+      expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
+      expect(document.activeElement).toBe(document.body)
+
+      act(() => {
+        vi.advanceTimersByTime(50)
+      })
+      expect(trigger).toHaveFocus()
+      expect(document.activeElement).not.toBe(document.body)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('renders nothing without a target', () => {
     render(<ResourceEditDialogHost target={null} onOpenChange={mocks.onOpenChange} />)
 

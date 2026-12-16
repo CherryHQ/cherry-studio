@@ -21,10 +21,25 @@ type ResourceEditDialogHostProps = {
 }
 
 const logger = loggerService.withContext('ResourceEditDialogHost')
+
+// Focus inside a menu or dialog unmounts with its surface, so it must never
+// become the opener. Menu items stay presence-mounted through the exit
+// animation while the deferred edit action already opens the dialog.
+function isTransientFocusTarget(element: HTMLElement): boolean {
+  return Boolean(
+    element.closest(
+      '[data-slot="dialog-content"],[data-slot="dropdown-menu-content"],[data-slot="dropdown-menu-sub-content"],[data-slot="context-menu-content"],[data-slot="context-menu-sub-content"],[role="menu"],[role="menuitem"]'
+    )
+  )
+}
+
 export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDialogHostProps) {
   const [open, setOpen] = useState(target !== null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  // Last focus outside transient surfaces (e.g. the More trigger before its
+  // menu opened). Opener fallback when the dialog opens from a menu.
+  const lastStableFocusRef = useRef<HTMLElement | null>(null)
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current === null) return
@@ -43,13 +58,30 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
     setOpen(target !== null)
     if (target && typeof document !== 'undefined') {
       const active = document.activeElement
-      if (active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]')) {
+      if (active instanceof HTMLElement && !isTransientFocusTarget(active)) {
         openerRef.current = active
+      } else {
+        // Menu-opened: the focused item belongs to the still-mounted exiting
+        // menu and unmounts right after. Keep the pre-menu focus instead.
+        const stable = lastStableFocusRef.current
+        openerRef.current = stable && stable.isConnected ? stable : null
       }
     }
   }, [clearCloseTimer, target])
 
   useEffect(() => clearCloseTimer, [clearCloseTimer])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const onFocusIn = (event: FocusEvent) => {
+      const focusTarget = event.target
+      if (focusTarget instanceof HTMLElement && !isTransientFocusTarget(focusTarget)) {
+        lastStableFocusRef.current = focusTarget
+      }
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [])
 
   // Radix returns focus to the opener on close, but the sidebar "More" menu
   // indirection (menu close -> rAF -> dialog open) can leave it on <body>.
