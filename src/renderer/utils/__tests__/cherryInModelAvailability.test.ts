@@ -90,6 +90,14 @@ describe('classifyCherryInUnavailable', () => {
     ).toBe('unknown')
   })
 
+  it('keeps scoped availability wording unknown instead of retired', () => {
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'This model models/gemini-2.5-flash is no longer available to new users'
+      })
+    ).toBe('unknown')
+  })
+
   it('prefers structured status over misleading text', () => {
     // A 503 carrying "model unavailable" is a server failure, not a retirement.
     expect(

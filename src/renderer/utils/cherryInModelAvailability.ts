@@ -75,6 +75,12 @@ function hasRetiredSignal(text: string): boolean {
   // A free `model` + `no longer supported` check misfires on parameter errors
   // such as "top_p is no longer supported for this model" (bad_request): there
   // the model phrase trails the parameter complaint instead of leading it.
+  // Scoped availability (e.g. "is no longer available to new users") describes
+  // access limits, not retirement: the provider response for such wording says
+  // the models "are not deprecated". Keep those unknown rather than guessed.
+  if (/\bno\s+longer\s+(?:available|supported|exists)\s+(?:to|for|in|on|among|within)\b/.test(msg)) {
+    return false
+  }
   return /\bmodel(?:\s+(?:`[^`\r\n]+`|'[^'\r\n]+'|"[^"\r\n]+"|[^\s`'",;]+))?\s+(?:has\s+been\s+removed|have\s+been\s+removed|is\s+no\s+longer\s+(?:available|supported)|are\s+no\s+longer\s+(?:available|supported)|was\s+removed|were\s+removed|has\s+been\s+discontinued|is\s+discontinued|no\s+longer\s+exists)\b/.test(
     msg
   )

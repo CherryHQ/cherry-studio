@@ -69,9 +69,14 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
   // outdated evidence while the persistent selector summary is updated by the
   // single-check hook itself.
   useEffect(() => {
-    if (single.singleModelResult) {
-      writeModelHealthStatus(single.singleModelResult)
+    if (!single.singleModelResult) return
+    // A single-key failure while other keys are enabled is key-specific, not
+    // model-wide: it must not overwrite a prior complete failure in the row
+    // cache while the persistent summary (and selector) still disables the row.
+    if (single.singleModelResult.kind === 'failed' && single.singleModelResult.allEnabledCredentialsChecked === false) {
+      return
     }
+    writeModelHealthStatus(single.singleModelResult)
   }, [single.singleModelResult])
 
   const openModelCheck = useCallback(() => {

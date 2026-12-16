@@ -79,8 +79,14 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   // Otherwise the persistent summary backs the row when the volatile result is
   // gone (e.g. after a provider switch), so guidance never disappears while the
   // selector still disables the model.
+  const fallbackStatus = isCherryInTarget ? getCherryInFallbackStatus(model, provider) : undefined
+  // A single-key failure while other keys are enabled is key-specific, not
+  // model-wide: it must not shadow a persistent complete failure that still
+  // disables the row in the selector. Prefer the persistent summary then.
+  const volatileIsIncompleteFailure =
+    modelStatus?.kind === 'failed' && modelStatus.allEnabledCredentialsChecked === false
   const effectiveModelStatus: ModelWithStatus | undefined =
-    modelStatus ??
+    (volatileIsIncompleteFailure && fallbackStatus ? fallbackStatus : modelStatus) ??
     (isCherryInTarget && model.isDeprecated === true
       ? {
           kind: 'failed',
@@ -90,7 +96,7 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
           checking: false
         }
       : undefined) ??
-    (isCherryInTarget ? getCherryInFallbackStatus(model, provider) : undefined)
+    fallbackStatus
 
   const isCherryInFailedStatus =
     effectiveModelStatus != null &&
