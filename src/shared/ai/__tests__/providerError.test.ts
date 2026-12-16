@@ -411,6 +411,34 @@ describe('response processing diagnostics', () => {
     const frame = `data: ${body}`
     const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
 
+    it.each(['\r\n\r\ndata: [DONE]\r\n\r\n', '\r\ndata: [DONE]', '\n\ndata:[DONE]', '\r data: [DONE]  '])(
+      'preserves the moderation reason through serialization and execution failure with %j',
+      (suffix) => {
+        const data = { error: { message: frame + suffix, type: 'invalid_request_error', code: 'bad_request' } }
+        const error = wrapper({ message: 'Bad Request', statusCode: 400, responseBody: JSON.stringify(data), data })
+        const serialized = serializeNestedProviderError(error) as SerializedError
+
+        expect(serialized).toMatchObject({
+          providerErrorCategory: 'content',
+          message: sentence,
+          responseBody: null,
+          data: null
+        })
+        expect(toExecutionFailure(serialized, 'dashscope::qwen')).toMatchObject({
+          message: sentence,
+          failure: { reasonCode: 'content_filter' }
+        })
+      }
+    )
+
+    it('recognizes a moderation frame carried only by the SDK message', () => {
+      const message = `data: ${JSON.stringify({ error: { type: code, message: 'Request declined.' } })}\r\n\r\ndata: [DONE]`
+      expect(serializeNestedProviderError(wrapper({ message, statusCode: 400 }))).toMatchObject({
+        providerErrorCategory: 'content',
+        message: 'Request declined.'
+      })
+    })
+
     it('extracts the provider explanation from the Work envelope', () => {
       expect(getSafeProviderErrorMessage({ message: workError })).toBe(sentence)
     })
@@ -423,6 +451,8 @@ describe('response processing diagnostics', () => {
         'Request declined.',
         'content'
       ],
+      ['{"error":{"message":"Invalid parameter"}}', 'Invalid parameter', 'bad_request'],
+      ['data: {"error":{"message":"Invalid parameter: timeout"}}\r\n\r\ndata: [DONE]', 'Bad Request', 'bad_request'],
       ['data: {"error":{"message":"Invalid parameter: timeout"}}', 'Bad Request', 'bad_request']
     ])('preserves the diagnosis and safe message for %s', (responseBody, message, providerErrorCategory) => {
       const error = wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
@@ -438,6 +468,10 @@ describe('response processing diagnostics', () => {
 
     it.each([
       'data: {"error":{"code":"data_inspection_failed",',
+      'data: {"error":{"code":"data_inspection_failed",\r\n\r\ndata: [DONE]',
+      'data: {"prompt":"private"}\r\n\r\ndata: [DONE]',
+      `${frame} data: [DONE]`,
+      `${frame}\r\n\r\ndata: [DONE]\r\n\r\ndata: {"prompt":"private"}`,
       'data: {"prompt":"private"}',
       `data: ${JSON.stringify({ error: { code, message: JSON.stringify({ prompt: 'private' }) } })}`
     ])('does not expose malformed or private frames for %s', (responseBody) => {
