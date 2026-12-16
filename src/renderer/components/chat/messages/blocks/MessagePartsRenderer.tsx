@@ -170,6 +170,9 @@ const MessageVideo = React.lazy(() => import('../frame/MessageVideo'))
 // a render-budget guard, independent of the default.
 const COMPLETED_HISTORY_AUTO_EXPAND_MAX_ENTRIES = 80
 const COMPLETED_HISTORY_AUTO_EXPAND_MAX_TEXT_CHARS = 100 * 1024
+// Armed in the message UI store while the turn is active, consumed on
+// completion, so a background turn end still collapses on the next mount.
+const THOUGHT_AUTO_COLLAPSE_ARMED_KEY = 'thought-auto-collapse-armed'
 
 /**
  * Bounded string-length estimate for a tool part payload. Walks objects without
@@ -2088,45 +2091,64 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       return !shouldAbsorbSubagentControlInStream(view, ownSubagentIds)
     })
   }, [displayProjection.entries, message.id, openAgentToolFlow, ownSubagentIds, subagentEntries])
-  const prevActiveTurnRef = React.useRef(isActiveTurnProcessing)
   React.useEffect(() => {
-    if (prevActiveTurnRef.current && !isActiveTurnProcessing && thoughtAutoCollapse) {
-      try {
-        const completed = projectCompletedMessageParts(displayEntries, { keepIntermediateAssistantText })
-        const keysToCollapse = new Set<string>()
-        for (const item of completed.items) {
-          if (item.kind !== 'process') continue
-          // Match the mount-time sync predicate: tool-intent-hidden reasoning
-          // leaves the outer fold state alone, so the reset must too.
-          if (hasVisibleReasoningInCompletedHistory(item.entries, message.id)) {
-            keysToCollapse.add(`completed-process:${String(item.key)}`)
-          }
-        }
-        for (const entry of displayEntries) {
-          if (isReasoningMessagePart(entry.part)) {
-            const partId = entry.partId ?? `${message.id}-part-${entry.index}`
-            keysToCollapse.add(`reasoning:${partId}`)
-          }
-        }
-        if (keysToCollapse.size > 0) {
-          updateCachedMessageUiState(message.id, (current) => {
-            const disclosures = { ...current.disclosures }
-            let changed = false
-            for (const key of keysToCollapse) {
-              if (disclosures[key] !== false) {
-                disclosures[key] = false
-                changed = true
-              }
-            }
-            if (!changed) return current
-            return { ...current, disclosures }
-          })
-        }
-      } catch {
-        // Ignore layout errors during turn finalization; defaults already collapse.
+    if (!thoughtAutoCollapse) {
+      const cached = getCachedMessageUiState(message.id)
+      if (cached.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) {
+        updateCachedMessageUiState(message.id, (current) => {
+          if (!current.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return current
+          const disclosures = { ...current.disclosures }
+          delete disclosures[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]
+          return { ...current, disclosures }
+        })
       }
+      return
     }
-    prevActiveTurnRef.current = isActiveTurnProcessing
+    if (isActiveTurnProcessing) {
+      const cached = getCachedMessageUiState(message.id)
+      if (!cached.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) {
+        updateCachedMessageUiState(message.id, (current) => {
+          if (current.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return current
+          return {
+            ...current,
+            disclosures: { ...current.disclosures, [THOUGHT_AUTO_COLLAPSE_ARMED_KEY]: true }
+          }
+        })
+      }
+      return
+    }
+    const cached = getCachedMessageUiState(message.id)
+    if (!cached.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return
+    try {
+      const completed = projectCompletedMessageParts(displayEntries, { keepIntermediateAssistantText })
+      const keysToCollapse = new Set<string>()
+      for (const item of completed.items) {
+        if (item.kind !== 'process') continue
+        // Match the mount-time sync predicate: tool-intent-hidden reasoning
+        // leaves the outer fold state alone, so the reset must too.
+        if (hasVisibleReasoningInCompletedHistory(item.entries, message.id)) {
+          keysToCollapse.add(`completed-process:${String(item.key)}`)
+        }
+      }
+      for (const entry of displayEntries) {
+        if (isReasoningMessagePart(entry.part)) {
+          const partId = entry.partId ?? `${message.id}-part-${entry.index}`
+          keysToCollapse.add(`reasoning:${partId}`)
+        }
+      }
+      updateCachedMessageUiState(message.id, (current) => {
+        if (!current.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return current
+        const disclosures = { ...current.disclosures }
+        for (const key of keysToCollapse) {
+          // Only fold keys the user actually opened; absent keys keep the mount default.
+          if (disclosures[key] === true) disclosures[key] = false
+        }
+        delete disclosures[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]
+        return { ...current, disclosures }
+      })
+    } catch {
+      // Ignore layout errors during turn finalization; defaults already collapse.
+    }
   }, [displayEntries, isActiveTurnProcessing, keepIntermediateAssistantText, message.id, thoughtAutoCollapse])
   const hasVisibleNonArtifactEntry = useMemo(
     () =>
