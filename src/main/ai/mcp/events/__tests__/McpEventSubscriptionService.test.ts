@@ -27,7 +27,6 @@ import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
-import { mcpEventCursorTable } from '@main/data/db/schemas/mcpEventCursor'
 
 import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
 import type { McpConnectionEvents } from '../../connections/McpConnection'
@@ -257,7 +256,12 @@ describe('McpEventSubscriptionService', () => {
     expect(h.service.pauseSubscription(sub.id)).toBe(true)
     await new Promise((resolve) => setTimeout(resolve, 20))
 
-    dbh.db.update(mcpEventCursorTable).set({ cursor: '0' }).where(eq(mcpEventCursorTable.scheduleId, sub.id)).run()
+    const pollRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ metadata: { ...pollRow?.metadata, cursor: '0' } })
+      .where(eq(jobScheduleTable.id, sub.id))
+      .run()
 
     // Emit 65 events with buffer cap 60 -> 5 evicted (truncated=true), 60 remain (>50 limit -> hasMore=true).
     for (let i = 1; i <= 65; i++) {
@@ -327,33 +331,39 @@ describe('McpEventSubscriptionService', () => {
       debounceMs: 200,
       instruction: 'Watch'
     })
-    dbh.db.update(mcpEventCursorTable).set({ cursor: '42' }).where(eq(mcpEventCursorTable.scheduleId, sub.id)).run()
+    const subRowBeforeReconfig = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ metadata: { ...subRowBeforeReconfig?.metadata, cursor: '42' } })
+      .where(eq(jobScheduleTable.id, sub.id))
+      .run()
 
     h.setServerKey('key-ext-2')
     mcpServerService.update('srv-ext', { baseUrl: 'https://changed.example/mcp' })
 
     const updatedSchedule = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
-    const updatedCursor = dbh.db
-      .select()
-      .from(mcpEventCursorTable)
-      .where(eq(mcpEventCursorTable.scheduleId, sub.id))
-      .get()
-    expect((updatedSchedule?.metadata as { status?: string } | undefined)?.status).toBe('paused')
-    expect(updatedCursor?.cursor).toBeNull()
+    const updatedMeta = (updatedSchedule?.metadata as { status?: string; cursor?: string | null } | undefined) ?? {}
+    expect(updatedMeta.status).toBe('paused')
+    expect(updatedMeta.cursor).toBeNull()
 
     expect(h.service.resumeSubscription(sub.id)).toBe(true)
     expect(h.service.killAll()).toBe(1)
     const afterKill = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
     expect((afterKill?.metadata as { status?: string } | undefined)?.status).toBe('paused')
 
-    // Deleting the external mcp_server row cascades to remove its mcp_event_cursor satellite row.
-    expect(
-      dbh.db.select().from(mcpEventCursorTable).where(eq(mcpEventCursorTable.scheduleId, sub.id)).all()
-    ).toHaveLength(1)
-    dbh.db.delete(mcpServerTable).where(eq(mcpServerTable.id, 'srv-ext')).run()
-    expect(
-      dbh.db.select().from(mcpEventCursorTable).where(eq(mcpEventCursorTable.scheduleId, sub.id)).all()
-    ).toHaveLength(0)
+    // Deleting the external mcp_server via McpServerService fires onChanged to pause the schedule and clear its cursor.
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+    const beforeDelete = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ metadata: { ...beforeDelete?.metadata, cursor: '99' } })
+      .where(eq(jobScheduleTable.id, sub.id))
+      .run()
+    mcpServerService.delete('srv-ext')
+    const afterDelete = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    const afterDeleteMeta = (afterDelete?.metadata as { status?: string; cursor?: string | null } | undefined) ?? {}
+    expect(afterDeleteMeta.status).toBe('paused')
+    expect(afterDeleteMeta.cursor).toBeNull()
   })
 
   it('dispatches persistent cherry-events triggers through startAgentSessionRun with readonly_notify default', async () => {
@@ -421,7 +431,6 @@ describe('McpEventSubscriptionService', () => {
       })
     ).rejects.toThrow(/target must be a string/)
     expect(dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.type, 'mcp.event')).all()).toHaveLength(0)
-    expect(dbh.db.select().from(mcpEventCursorTable).all()).toHaveLength(0)
 
     const now = Date.now()
     dbh.db
@@ -454,21 +463,12 @@ describe('McpEventSubscriptionService', () => {
           status: 'active',
           lastError: null,
           consecutiveAutoFires: 0,
-          stickySessionId: null
+          stickySessionId: null,
+          serverKey: 'cherry-events:v1',
+          cursor: null,
+          recentEventIds: [],
+          pendingBatch: null
         },
-        createdAt: now,
-        updatedAt: now
-      })
-      .run()
-    dbh.db
-      .insert(mcpEventCursorTable)
-      .values({
-        scheduleId: 'late-provider-sub',
-        serverId: null,
-        serverKey: 'cherry-events:v1',
-        cursor: null,
-        recentEventIds: [],
-        pendingBatch: null,
         createdAt: now,
         updatedAt: now
       })
@@ -686,13 +686,12 @@ describe('McpEventSubscriptionService', () => {
     expect(Array.isArray(call0?.listeners) && call0.listeners.length >= 1).toBe(true)
 
     const afterBusySchedule = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()
-    const afterBusyCursor = dbh.db
-      .select()
-      .from(mcpEventCursorTable)
-      .where(eq(mcpEventCursorTable.scheduleId, standing.id))
-      .get()
-    expect((afterBusySchedule?.metadata as { consecutiveAutoFires?: number } | undefined)?.consecutiveAutoFires).toBe(0)
-    expect(afterBusyCursor?.pendingBatch?.events.map((e) => e.eventId)).toEqual(['ev-busy-1'])
+    const afterBusyMeta =
+      (afterBusySchedule?.metadata as
+        | { consecutiveAutoFires?: number; pendingBatch?: { events: Array<{ eventId: string }> } | null }
+        | undefined) ?? {}
+    expect(afterBusyMeta.consecutiveAutoFires).toBe(0)
+    expect(afterBusyMeta.pendingBatch?.events.map((e) => e.eventId)).toEqual(['ev-busy-1'])
 
     // Recovering active subscriptions on a fresh service instance flushes durable pendingBatch across restart (#9).
     startRunMock.mockResolvedValueOnce({ mode: 'started' })
@@ -709,17 +708,16 @@ describe('McpEventSubscriptionService', () => {
       .from(jobScheduleTable)
       .where(eq(jobScheduleTable.id, standing.id))
       .get()
-    const afterFlushedCursor = dbh.db
-      .select()
-      .from(mcpEventCursorTable)
-      .where(eq(mcpEventCursorTable.scheduleId, standing.id))
-      .get()
     const afterFlushedMeta =
       (afterFlushedSchedule?.metadata as
-        | { consecutiveAutoFires?: number; stickySessionId?: string | null }
+        | {
+            consecutiveAutoFires?: number
+            stickySessionId?: string | null
+            pendingBatch?: unknown
+          }
         | undefined) ?? {}
     expect(afterFlushedMeta.consecutiveAutoFires).toBe(1)
-    expect(afterFlushedCursor?.pendingBatch).toBeNull()
+    expect(afterFlushedMeta.pendingBatch).toBeNull()
 
     // Human turn on sticky session resets consecutiveAutoFires (#21).
     if (afterFlushedMeta.stickySessionId) {
@@ -751,13 +749,11 @@ describe('McpEventSubscriptionService', () => {
     expect(trippedMeta?.status).toBe('circuit_open')
     expect(trippedSchedule?.enabled).toBe(false)
 
-    // Verify job run rows were recorded and ON DELETE CASCADE removes mcp_event_cursor on schedule delete.
+    // Verify job run rows were recorded and deleteSubscription removes the job_schedule row.
     expect(
       dbh.db.select().from(jobTable).where(eq(jobTable.scheduleId, standing.id)).all().length
     ).toBeGreaterThanOrEqual(1)
     expect(restartedService.deleteSubscription(standing.id)).toBe(true)
-    expect(
-      dbh.db.select().from(mcpEventCursorTable).where(eq(mcpEventCursorTable.scheduleId, standing.id)).all()
-    ).toHaveLength(0)
+    expect(dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).all()).toHaveLength(0)
   })
 })

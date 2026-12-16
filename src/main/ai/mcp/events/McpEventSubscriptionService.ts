@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { eq } from 'drizzle-orm'
 
 import { application } from '@application'
+import { jobScheduleTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
@@ -29,11 +30,6 @@ import {
 } from '@main/ai/mcp/servers/cherryInternalEvents'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import {
-  type McpEventCursorRow,
-  mcpEventCursorTable,
-  type McpEventPendingBatch
-} from '@main/data/db/schemas/mcpEventCursor'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { JobScheduleSnapshot, McpEventTrigger } from '@shared/data/api/schemas/jobs'
 import type {
@@ -45,6 +41,11 @@ import type {
   McpEventSubscriptionStatus,
   McpEventSubscriptionSummary
 } from '@shared/types/mcpEvents'
+
+export interface McpEventPendingBatch {
+  events: Array<{ eventId: string; timestamp?: string; data?: unknown }>
+  truncated: boolean
+}
 
 export interface McpEventRunJobInput {
   eventName: string
@@ -86,6 +87,10 @@ interface McpEventScheduleMetadata extends Record<string, unknown> {
   lastError: string | null
   consecutiveAutoFires: number
   stickySessionId: string | null
+  serverKey: string
+  cursor: string | null
+  recentEventIds: string[]
+  pendingBatch: McpEventPendingBatch | null
 }
 
 interface ProjectedMcpEventRecord {
@@ -94,7 +99,6 @@ interface ProjectedMcpEventRecord {
   agentId: string
   sessionId: string | null
   serverId: string
-  dbServerId: string | null
   serverName: string
   serverKey: string
   eventName: string
@@ -167,6 +171,24 @@ export interface CreateMcpEventSubscriptionInput {
   permissionProfile?: McpEventPermissionProfile
 }
 
+function parsePendingBatch(raw: unknown): McpEventPendingBatch | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as { events?: unknown; truncated?: unknown }
+  if (!Array.isArray(obj.events) || typeof obj.truncated !== 'boolean') return null
+  const events: McpEventPendingBatch['events'] = []
+  for (const item of obj.events) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const entry = item as { eventId?: unknown; timestamp?: unknown; data?: unknown }
+    if (typeof entry.eventId !== 'string') continue
+    events.push({
+      eventId: entry.eventId,
+      ...(typeof entry.timestamp === 'string' ? { timestamp: entry.timestamp } : {}),
+      ...(entry.data !== undefined ? { data: entry.data } : {})
+    })
+  }
+  return { events, truncated: obj.truncated }
+}
+
 function readScheduleMetadata(schedule: Pick<JobScheduleSnapshot, 'enabled' | 'metadata'>): McpEventScheduleMetadata {
   const raw =
     schedule.metadata && typeof schedule.metadata === 'object' && !Array.isArray(schedule.metadata)
@@ -189,7 +211,13 @@ function readScheduleMetadata(schedule: Pick<JobScheduleSnapshot, 'enabled' | 'm
       typeof raw.consecutiveAutoFires === 'number' && Number.isFinite(raw.consecutiveAutoFires)
         ? raw.consecutiveAutoFires
         : 0,
-    stickySessionId: typeof raw.stickySessionId === 'string' ? raw.stickySessionId : null
+    stickySessionId: typeof raw.stickySessionId === 'string' ? raw.stickySessionId : null,
+    serverKey: typeof raw.serverKey === 'string' ? raw.serverKey : '',
+    cursor: typeof raw.cursor === 'string' ? raw.cursor : null,
+    recentEventIds: Array.isArray(raw.recentEventIds)
+      ? raw.recentEventIds.filter((id): id is string => typeof id === 'string')
+      : [],
+    pendingBatch: parsePendingBatch(raw.pendingBatch)
   }
 }
 
@@ -208,10 +236,7 @@ function readScheduleTemplate(raw: unknown): McpEventScheduleTemplate | null {
   }
 }
 
-function projectRecord(
-  schedule: JobScheduleSnapshot,
-  cursorRow: McpEventCursorRow | undefined
-): ProjectedMcpEventRecord | null {
+function projectRecord(schedule: JobScheduleSnapshot): ProjectedMcpEventRecord | null {
   if (schedule.type !== MCP_EVENT_SCHEDULE_TYPE || schedule.trigger.kind !== 'mcp_event') return null
   const tmpl = readScheduleTemplate(schedule.jobInputTemplate)
   if (!tmpl) return null
@@ -225,9 +250,8 @@ function projectRecord(
     agentId: tmpl.agentId,
     sessionId: tmpl.sessionId,
     serverId: trigger.serverId,
-    dbServerId: isInternal ? null : (cursorRow?.serverId ?? trigger.serverId),
     serverName: tmpl.serverName || trigger.serverId,
-    serverKey: cursorRow?.serverKey ?? (isInternal ? CHERRY_INTERNAL_EVENTS_SERVER_KEY : ''),
+    serverKey: meta.serverKey || (isInternal ? CHERRY_INTERNAL_EVENTS_SERVER_KEY : ''),
     eventName: trigger.eventName,
     arguments: trigger.arguments ?? null,
     deliveryMode: trigger.deliveryMode,
@@ -238,9 +262,9 @@ function projectRecord(
     reuseSession: tmpl.reuseSession,
     stickySessionId: meta.stickySessionId,
     permissionProfile: tmpl.permissionProfile,
-    cursor: cursorRow?.cursor ?? null,
-    recentEventIds: Array.isArray(cursorRow?.recentEventIds) ? cursorRow.recentEventIds : [],
-    pendingBatch: cursorRow?.pendingBatch ?? null,
+    cursor: meta.cursor,
+    recentEventIds: meta.recentEventIds,
+    pendingBatch: meta.pendingBatch,
     consecutiveAutoFires: meta.consecutiveAutoFires,
     status: meta.status,
     lastError: meta.lastError,
@@ -277,8 +301,8 @@ function recordToSummary(record: ProjectedMcpEventRecord): McpEventSubscriptionS
 
 /**
  * Persistent coordinator for SEP-3415 MCP Events subscriptions backed by
- * `job_schedule` (`type = 'mcp.event'`, `trigger.kind = 'mcp_event'`),
- * `mcp_event_cursor` (1:1 protocol checkpoint satellite), and `job` run logs:
+ * `job_schedule` (`type = 'mcp.event'`, `trigger.kind = 'mcp_event'`, including
+ * protocol checkpoint state in `metadata`) and `job` run logs:
  * auto-connects push streams with heartbeat watchdogs and polling fallback (>= 1,000 ms floor),
  * deduplicates and debounces event bursts into tainted batches, enforces consecutive-turn
  * circuit breaking (limit 15), and tears down cleanly on server disable or `serverKey` change.
@@ -477,7 +501,11 @@ export class McpEventSubscriptionService extends BaseService {
       status: 'active',
       lastError: null,
       consecutiveAutoFires: 0,
-      stickySessionId: null
+      stickySessionId: null,
+      serverKey: identity.serverKey,
+      cursor: null,
+      recentEventIds: [],
+      pendingBatch: null
     }
 
     const record = application.get('DbService').withWriteTx((tx) => {
@@ -490,19 +518,7 @@ export class McpEventSubscriptionService extends BaseService {
         enabled: true,
         metadata
       })
-      const cursorRow = tx
-        .insert(mcpEventCursorTable)
-        .values({
-          scheduleId: schedule.id,
-          serverId: identity.dbServerId,
-          serverKey: identity.serverKey,
-          cursor: null,
-          recentEventIds: [],
-          pendingBatch: null
-        })
-        .returning()
-        .get()
-      return projectRecord(schedule, cursorRow)!
+      return projectRecord(schedule)!
     })
 
     this.emitUpdated(record)
@@ -536,16 +552,11 @@ export class McpEventSubscriptionService extends BaseService {
       const nextMeta: McpEventScheduleMetadata = {
         ...meta,
         status: 'paused',
+        pendingBatch: null,
         ...(reason !== undefined ? { lastError: reason } : {})
       }
       const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, { enabled: false, metadata: nextMeta })
-      const cursorRow = tx
-        .update(mcpEventCursorTable)
-        .set({ pendingBatch: null })
-        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-        .returning()
-        .get()
-      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+      return nextSchedule ? projectRecord(nextSchedule) : null
     })
     if (!updated) return false
     this.stopRunner(subscriptionId)
@@ -571,42 +582,16 @@ export class McpEventSubscriptionService extends BaseService {
         ...meta,
         status: 'active',
         consecutiveAutoFires: 0,
-        lastError: null
+        lastError: null,
+        serverKey: identity.serverKey,
+        ...(resetCursor ? { cursor: null } : {})
       }
       const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, {
         enabled: true,
         jobInputTemplate: { ...tmpl, serverName: identity.name },
         metadata: nextMeta
       })
-      const existingCursor = tx
-        .select()
-        .from(mcpEventCursorTable)
-        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-        .get()
-      const cursorRow = existingCursor
-        ? tx
-            .update(mcpEventCursorTable)
-            .set({
-              serverId: identity.dbServerId,
-              serverKey: identity.serverKey,
-              ...(resetCursor ? { cursor: null } : {})
-            })
-            .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-            .returning()
-            .get()
-        : tx
-            .insert(mcpEventCursorTable)
-            .values({
-              scheduleId: subscriptionId,
-              serverId: identity.dbServerId,
-              serverKey: identity.serverKey,
-              cursor: null,
-              recentEventIds: [],
-              pendingBatch: null
-            })
-            .returning()
-            .get()
-      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+      return nextSchedule ? projectRecord(nextSchedule) : null
     })
     if (!updated) return false
     this.emitUpdated(updated)
@@ -684,12 +669,7 @@ export class McpEventSubscriptionService extends BaseService {
             metadata: { ...meta, consecutiveAutoFires: 0 }
           })
           if (nextSchedule) {
-            const cursorRow = tx
-              .select()
-              .from(mcpEventCursorTable)
-              .where(eq(mcpEventCursorTable.scheduleId, schedule.id))
-              .get()
-            const projected = projectRecord(nextSchedule, cursorRow)
+            const projected = projectRecord(nextSchedule)
             if (projected) changed.push(projected)
           }
         }
@@ -768,16 +748,9 @@ export class McpEventSubscriptionService extends BaseService {
       const meta = readScheduleMetadata(schedule)
       if (meta.status !== 'active') return null
 
-      const cursorRow = tx
-        .select()
-        .from(mcpEventCursorTable)
-        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-        .get()
-      if (!cursorRow) return null
-
-      const existingBatch = cursorRow.pendingBatch
+      const existingBatch = meta.pendingBatch
       const seen = new Set<string>([
-        ...(cursorRow.recentEventIds ?? []),
+        ...meta.recentEventIds,
         ...(existingBatch?.events.map((item) => item.eventId) ?? [])
       ])
       const fresh: EventOccurrence[] = []
@@ -801,19 +774,18 @@ export class McpEventSubscriptionService extends BaseService {
             ],
             truncated: Boolean(existingBatch?.truncated || opts?.truncated)
           }
-        : (existingBatch ?? null)
+        : meta.pendingBatch
 
-      const updatedCursor = tx
-        .update(mcpEventCursorTable)
-        .set({
-          ...(opts?.cursor !== undefined ? { cursor: opts.cursor } : {}),
-          recentEventIds: updatedRecent,
-          ...(hasNewPayload ? { pendingBatch: nextPendingBatch } : {})
-        })
-        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-        .returning()
-        .get()
-      return projectRecord(schedule, updatedCursor)
+      const nextMeta: McpEventScheduleMetadata = {
+        ...meta,
+        ...(opts?.cursor !== undefined ? { cursor: opts.cursor } : {}),
+        recentEventIds: updatedRecent,
+        ...(hasNewPayload ? { pendingBatch: nextPendingBatch } : {})
+      }
+
+      // Silent direct update avoids bumping `updatedAt` or logging on high-frequency event checkpoints.
+      tx.update(jobScheduleTable).set({ metadata: nextMeta }).where(eq(jobScheduleTable.id, subscriptionId)).run()
+      return projectRecord({ ...schedule, metadata: nextMeta })
     })
 
     if (!updated) return
@@ -843,6 +815,7 @@ export class McpEventSubscriptionService extends BaseService {
       ...meta,
       consecutiveAutoFires: nextFires,
       status: nextStatus,
+      pendingBatch: null,
       ...(isBreakerTripped
         ? { lastError: `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires` }
         : {})
@@ -853,13 +826,6 @@ export class McpEventSubscriptionService extends BaseService {
       metadata: nextMeta
     })
     jobScheduleService.markFiredTx(tx, subscriptionId, now, null)
-
-    const updatedCursor = tx
-      .update(mcpEventCursorTable)
-      .set({ pendingBatch: null })
-      .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-      .returning()
-      .get()
 
     jobService.createTx(tx, {
       type: MCP_EVENT_SCHEDULE_TYPE,
@@ -883,7 +849,7 @@ export class McpEventSubscriptionService extends BaseService {
     })
 
     const nextSchedule = jobScheduleService.getByIdTx(tx, subscriptionId)
-    return nextSchedule ? projectRecord(nextSchedule, updatedCursor) : null
+    return nextSchedule ? projectRecord(nextSchedule) : null
   }
 
   private finalizeCommittedFire(committed: ProjectedMcpEventRecord | null): void {
@@ -1286,11 +1252,17 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   private updateCursor(subscriptionId: string, cursor: string): void {
-    application
-      .get('DbService')
-      .withWriteTx((tx) =>
-        tx.update(mcpEventCursorTable).set({ cursor }).where(eq(mcpEventCursorTable.scheduleId, subscriptionId)).run()
-      )
+    application.get('DbService').withWriteTx((tx) => {
+      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return
+      const meta = readScheduleMetadata(schedule)
+      if (meta.cursor === cursor) return
+      // Silent direct update avoids bumping `updatedAt` or logging on cursor advances.
+      tx.update(jobScheduleTable)
+        .set({ metadata: { ...meta, cursor } })
+        .where(eq(jobScheduleTable.id, subscriptionId))
+        .run()
+    })
   }
 
   private handleStreamNotification(serverId: string, notification: McpEventStreamNotification): void {
@@ -1369,15 +1341,9 @@ export class McpEventSubscriptionService extends BaseService {
       const meta = readScheduleMetadata(schedule)
       const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, {
         enabled: false,
-        metadata: { ...meta, status: 'paused', lastError: reason }
+        metadata: { ...meta, status: 'paused', lastError: reason, cursor: null, pendingBatch: null }
       })
-      const cursorRow = tx
-        .update(mcpEventCursorTable)
-        .set({ cursor: null, pendingBatch: null })
-        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-        .returning()
-        .get()
-      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+      return nextSchedule ? projectRecord(nextSchedule) : null
     })
     if (updated) this.emitUpdated(updated)
   }
@@ -1394,16 +1360,11 @@ export class McpEventSubscriptionService extends BaseService {
         metadata: {
           ...meta,
           status: 'circuit_open',
+          pendingBatch: null,
           lastError: `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires`
         }
       })
-      const cursorRow = tx
-        .update(mcpEventCursorTable)
-        .set({ pendingBatch: null })
-        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-        .returning()
-        .get()
-      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+      return nextSchedule ? projectRecord(nextSchedule) : null
     })
     if (updated) this.emitUpdated(updated)
   }
@@ -1417,15 +1378,9 @@ export class McpEventSubscriptionService extends BaseService {
       const meta = readScheduleMetadata(schedule)
       const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, {
         enabled: false,
-        metadata: { ...meta, status: 'completed' }
+        metadata: { ...meta, status: 'completed', pendingBatch: null }
       })
-      const cursorRow = tx
-        .update(mcpEventCursorTable)
-        .set({ pendingBatch: null })
-        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-        .returning()
-        .get()
-      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+      return nextSchedule ? projectRecord(nextSchedule) : null
     })
     if (updated) this.emitUpdated(updated)
   }
@@ -1449,7 +1404,6 @@ export class McpEventSubscriptionService extends BaseService {
 
   private resolveServerIdentity(serverId: string): {
     id: string
-    dbServerId: string | null
     name: string
     serverKey: string
     isActive: boolean
@@ -1457,7 +1411,6 @@ export class McpEventSubscriptionService extends BaseService {
     if (serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
       return {
         id: CHERRY_INTERNAL_EVENTS_SERVER_ID,
-        dbServerId: null,
         name: CHERRY_INTERNAL_EVENTS_SERVER_NAME,
         serverKey: CHERRY_INTERNAL_EVENTS_SERVER_KEY,
         isActive: true
@@ -1469,7 +1422,6 @@ export class McpEventSubscriptionService extends BaseService {
       if (!identity) return null
       return {
         id: identity.id,
-        dbServerId: server.id,
         name: identity.name,
         serverKey: identity.serverKey,
         isActive: server.isActive
@@ -1480,22 +1432,13 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   private listAllRecords(enabledOnly = false): ProjectedMcpEventRecord[] {
-    const db = application.get('DbService').getDb()
     const schedules = jobScheduleService.listAll({
       type: MCP_EVENT_SCHEDULE_TYPE,
       ...(enabledOnly ? { enabled: true } : {})
     })
-    if (schedules.length === 0) return []
-    const cursorsById = new Map(
-      db
-        .select()
-        .from(mcpEventCursorTable)
-        .all()
-        .map((c) => [c.scheduleId, c])
-    )
     const records: ProjectedMcpEventRecord[] = []
     for (const schedule of schedules) {
-      const record = projectRecord(schedule, cursorsById.get(schedule.id))
+      const record = projectRecord(schedule)
       if (record) records.push(record)
     }
     return records
@@ -1504,14 +1447,7 @@ export class McpEventSubscriptionService extends BaseService {
   private findRecord(subscriptionId: string): ProjectedMcpEventRecord | undefined {
     const schedule = jobScheduleService.getById(subscriptionId)
     if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return undefined
-    const cursorRow = application
-      .get('DbService')
-      .getDb()
-      .select()
-      .from(mcpEventCursorTable)
-      .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
-      .get()
-    return projectRecord(schedule, cursorRow) ?? undefined
+    return projectRecord(schedule) ?? undefined
   }
 
   private emitUpdated(row: ProjectedMcpEventRecord): void {
