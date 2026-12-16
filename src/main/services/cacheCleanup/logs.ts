@@ -4,7 +4,6 @@ import path from 'node:path'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { parseLogFileName } from '@main/core/logger/logFileName'
-import { isSameOrInside } from '@main/utils/file'
 import type { CacheCleanupGroupResult, CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 
 import {
@@ -56,11 +55,11 @@ async function collectLogTargets(minAgeDays: number): Promise<{
   // Mini apps keep their newest activity days however old those are — a monthly app must
   // still show its last session — so calendar retention stays off that tree. Only the
   // manual sweep, which the user asked for explicitly, takes those files.
-  const miniAppLogsDir = minAgeDays === 0 ? null : application.getPath('feature.mini_app.logs')
+  const miniAppLogsDir = minAgeDays === 0 ? application.getPath('feature.mini_app.logs') : null
 
   let entries
   try {
-    entries = await fs.readdir(logsDir, { recursive: true, withFileTypes: true })
+    entries = await fs.readdir(logsDir, { recursive: minAgeDays === 0, withFileTypes: true })
   } catch (error) {
     if (isNodeError(error, 'ENOENT')) return { targets: [], issues: [] }
     logger.warn('Failed to enumerate log files', { path: logsDir, error })
@@ -73,8 +72,10 @@ async function collectLogTargets(minAgeDays: number): Promise<{
         (entry) =>
           entry.isFile() &&
           isRemovable(entry.name, minAgeDays) &&
-          (minAgeDays === 0 || (entry.parentPath === logsDir && !!parseLogFileName(entry.name))) &&
-          !(miniAppLogsDir && isSameOrInside(entry.parentPath, miniAppLogsDir))
+          ((entry.parentPath === logsDir && !!parseLogFileName(entry.name)) ||
+            (miniAppLogsDir !== null &&
+              path.dirname(entry.parentPath) === miniAppLogsDir &&
+              /^activity\.\d{4}-\d{2}-\d{2}\.log$/.test(entry.name)))
       )
       .map((entry): CleanupTarget => ({ item: 'logs', path: path.join(entry.parentPath, entry.name), kind: 'file' }))
   )

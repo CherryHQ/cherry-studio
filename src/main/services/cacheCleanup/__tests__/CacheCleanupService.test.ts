@@ -618,6 +618,13 @@ describe('CacheCleanupService', () => {
     const oldLog = path.join(logsPath, 'app.2020-01-01.log')
     const oldShard = path.join(logsPath, 'app.2020-01-01.log.1')
     const oldMiniAppLog = path.join(logsPath, 'mini-apps', 'app-1', 'activity.2020-01-01.log')
+    const unrelated = [
+      path.join(logsPath, 'other-service.2020-01-01.log'),
+      path.join(logsPath, 'unrelated', 'service.log'),
+      path.join(logsPath, 'unrelated', 'app.2020-01-01.log'),
+      path.join(logsPath, 'mini-apps', 'app-1', 'other-service.2020-01-01.log')
+    ]
+    for (const filePath of unrelated) await writeTestFile(filePath, 'preserve')
     const auditFile = path.join(logsPath, '.1234-audit.json')
     const sizes = [
       [activeLog, 3],
@@ -638,7 +645,7 @@ describe('CacheCleanupService', () => {
     expect(inspection.results[0]?.size).toMatchObject({ bytes: 19, accuracy: 'exact', completeness: 'complete' })
     expect(cleanup.results[0]?.status).toBe('cleared')
     await expectMissing(oldLog, oldShard, oldMiniAppLog)
-    await expectExisting(activeLog, activeShard, activeMiniAppLog, auditFile)
+    await expectExisting(activeLog, activeShard, activeMiniAppLog, auditFile, ...unrelated)
   })
 
   it('sweeps only logs past the retention window, keeping undated files', async () => {
@@ -669,6 +676,28 @@ describe('CacheCleanupService', () => {
 
     await expectMissing(...expired)
     await expectExisting(...kept)
+  })
+
+  it('sweeps root logs without enumerating unrelated inaccessible descendants', async () => {
+    const expired = path.join(logsPath, 'app.2020-01-01.log')
+    const unrelated = path.join(logsPath, 'unrelated')
+    await writeTestFile(expired, 'expired')
+    await fs.mkdir(unrelated)
+    const readdir = fs.readdir.bind(fs)
+    vi.spyOn(fs, 'readdir').mockImplementation(async (...args: Parameters<typeof fs.readdir>) => {
+      const [target, options] = args
+      if (target === unrelated || (target === logsPath && typeof options === 'object' && options?.recursive)) {
+        throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+      }
+      return readdir(...args)
+    })
+    try {
+      await expect(cacheCleanupService.sweepLogs(7)).resolves.toBe(1)
+      await expectMissing(expired)
+      await expectExisting(unrelated)
+    } finally {
+      vi.mocked(fs.readdir).mockRestore()
+    }
   })
 
   it('removes exact owned files and directory trees without inspecting their contents', async () => {

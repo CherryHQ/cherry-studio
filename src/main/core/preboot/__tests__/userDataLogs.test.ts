@@ -24,9 +24,11 @@ it.for([
   'date-token',
   'readonly',
   'linked-log',
+  'future-linked-log',
+  'future-linked-shard',
   'audit-regex'
 ] as const)('writes through preboot logger contexts to the active %s profile log paths', async (platform, { skip }) => {
-  if (process.platform === 'win32' && (platform === 'pipe' || platform === 'linked-log')) skip()
+  if (process.platform === 'win32' && (platform === 'pipe' || platform.includes('linked'))) skip()
   if (platform === 'readonly' && process.getuid?.() === 0) skip()
   vi.resetModules()
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-profile-logs-'))
@@ -57,7 +59,15 @@ it.for([
         value:
           portable || platform === 'blocked'
             ? 'win32'
-            : ['pipe', 'date-token', 'readonly', 'linked-log', 'audit-regex'].includes(platform)
+            : [
+                  'pipe',
+                  'date-token',
+                  'readonly',
+                  'linked-log',
+                  'future-linked-log',
+                  'future-linked-shard',
+                  'audit-regex'
+                ].includes(platform)
               ? 'linux'
               : platform
       },
@@ -87,14 +97,19 @@ it.for([
   fs.mkdirSync(path.dirname(BOOT_CONFIG_PATH))
   fs.writeFileSync(BOOT_CONFIG_PATH, JSON.stringify({ 'app.user_data_path': portable ? {} : { [paths.exe]: profile } }))
   let readonlyFile: string | undefined
-  if (platform === 'readonly' || platform === 'linked-log') {
+  if (platform === 'readonly' || platform.includes('linked')) {
     const now = new Date()
+    if (platform.startsWith('future-')) now.setDate(now.getDate() + 1)
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
     fs.mkdirSync(path.join(profile, 'logs'))
-    const errorLog = path.join(profile, 'logs', `app-error.${today}.log`)
-    readonlyFile = platform === 'linked-log' ? path.join(root, 'other.log') : errorLog
+    const errorLog = path.join(
+      profile,
+      'logs',
+      `app-error.${today}${platform === 'future-linked-shard' ? '.1' : ''}.log`
+    )
+    readonlyFile = platform.includes('linked') ? path.join(root, 'other.log') : errorLog
     fs.writeFileSync(readonlyFile, 'preserve this log')
-    if (platform === 'linked-log') fs.symlinkSync(readonlyFile, errorLog)
+    if (platform.includes('linked')) fs.symlinkSync(readonlyFile, errorLog)
     else fs.chmodSync(readonlyFile, 0o444)
   }
   if (platform === 'audit-regex') {
@@ -123,9 +138,17 @@ it.for([
     early.info('after profile selection')
     early.warn('warning after selection')
     const registry = buildPathRegistry()
-    const expected = ['darwin', 'blocked', 'pipe', 'date-token', 'readonly', 'linked-log', 'audit-regex'].includes(
-      platform
-    )
+    const expected = [
+      'darwin',
+      'blocked',
+      'pipe',
+      'date-token',
+      'readonly',
+      'linked-log',
+      'future-linked-log',
+      'future-linked-shard',
+      'audit-regex'
+    ].includes(platform)
       ? original
       : path.join(profile, 'logs')
     expect(registry['app.userdata']).toBe(profile)

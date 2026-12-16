@@ -226,9 +226,10 @@ export class LoggerService {
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
     const names = new Set([`app.${today}.log`, `app-error.${today}.log`])
     for (const entry of fs.readdirSync(LOGS_DIR, { withFileTypes: true })) {
-      if (parseLogFileName(entry.name)?.date !== today) continue
+      const logFile = parseLogFileName(entry.name)
+      if (!logFile) continue
       if (!entry.isFile()) throw new Error('Expected a regular profile log file')
-      names.add(entry.name)
+      if (logFile.date === today) names.add(entry.name)
     }
     // Opening the actual files catches read-only files inside an otherwise writable directory.
     for (const name of names) fs.closeSync(fs.openSync(path.join(LOGS_DIR, name), 'a'))
