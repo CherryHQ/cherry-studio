@@ -1,15 +1,17 @@
-import { ShieldCheck } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Loader2, ShieldCheck, XCircle } from 'lucide-react'
 import type { ComponentPropsWithoutRef, FC } from 'react'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
+import { Badge, Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { useToolResult } from '@renderer/hooks/useToolResult'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
+import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
 import {
   useMessageRenderConfig,
@@ -33,6 +35,7 @@ import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
 import { useToolOutputReference } from '../useToolCallPreview'
+import { type DetachedMcpTaskRef, parseDetachedMcpTask } from './mcpTaskCard'
 
 interface Props {
   view: ToolCallView
@@ -43,6 +46,118 @@ const TOOL_RESPONSE_RENDER_DELAY_MS = 40
 const TOOL_ARGS_RENDER_DELAY_MS = 120
 const TOOL_RESPONSE_HIGHLIGHT_DELAY_MS = 220
 const logger = loggerService.withContext('MessageTools')
+
+function detachedTaskLabelKey(status: McpTaskStatus): string {
+  switch (status) {
+    case 'working':
+      return 'settings.mcp.tasks.working'
+    case 'input_required':
+      return 'settings.mcp.tasks.input_required'
+    case 'completed':
+      return 'settings.mcp.tasks.completed'
+    case 'failed':
+      return 'settings.mcp.tasks.failed'
+    case 'cancelled':
+      return 'settings.mcp.tasks.cancelled'
+  }
+}
+
+const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) => {
+  const { t } = useTranslation()
+  const [status, setStatus] = useState<McpTaskStatus>(initial.status)
+  const [statusMessage, setStatusMessage] = useState<string | null>(initial.statusMessage)
+  const [errorText, setErrorText] = useState<string | null>(null)
+  const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+    void ipcApi
+      .request('mcp.task.get', { taskId: initial.taskId })
+      .then((detail) => {
+        if (!mounted || !detail) return
+        setStatus(detail.status)
+        setStatusMessage(detail.statusMessage)
+        setErrorText(detail.errorText)
+      })
+      .catch((error) => logger.warn('Failed to fetch detached MCP task state', error as Error))
+    return () => {
+      mounted = false
+    }
+  }, [initial.taskId])
+
+  useIpcOn('mcp.task.updated', (updated) => {
+    if (updated.id !== initial.taskId) return
+    setStatus(updated.status)
+    setStatusMessage(updated.statusMessage)
+  })
+
+  const openRespond = async () => {
+    setBusy(true)
+    try {
+      const detail = await ipcApi.request('mcp.task.get', { taskId: initial.taskId })
+      if (detail && detail.status === 'input_required') setReviewDetail(detail)
+    } catch (error) {
+      logger.warn('Failed to inspect detached MCP task', error as Error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const cancelTask = async () => {
+    setBusy(true)
+    try {
+      await ipcApi.request('mcp.task.cancel', { taskId: initial.taskId })
+    } catch (error) {
+      logger.warn('Failed to cancel detached MCP task', error as Error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const active = status === 'working' || status === 'input_required'
+  const detailText = errorText ?? statusMessage
+
+  return (
+    <>
+      <div
+        className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-card px-2.5 py-1.5 text-xs"
+        data-testid={`detached-mcp-task-${initial.taskId}`}>
+        <div className="flex min-w-0 items-center gap-2">
+          {status === 'working' ? (
+            <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
+          ) : status === 'input_required' ? (
+            <AlertCircle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+          ) : status === 'completed' ? (
+            <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+          ) : (
+            <XCircle
+              aria-hidden="true"
+              className={`size-3.5 shrink-0 ${status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}
+            />
+          )}
+          <Badge variant={status === 'input_required' || status === 'failed' ? 'destructive' : 'secondary'}>
+            {t(detachedTaskLabelKey(status))}
+          </Badge>
+          {detailText && <span className="truncate text-muted-foreground">{detailText}</span>}
+        </div>
+        {active && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {status === 'input_required' && (
+              <Button type="button" size="sm" variant="default" disabled={busy} onClick={() => void openRespond()}>
+                {t('settings.mcp.tasks.respond')}
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void cancelTask()}>
+              {t('settings.mcp.tasks.cancel')}
+            </Button>
+          </div>
+        )}
+      </div>
+      {reviewDetail && <McpTaskRespondDialog detail={reviewDetail} onClose={() => setReviewDetail(null)} />}
+    </>
+  )
+}
 
 const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const rawOutput = getToolCallRawOutput(view)
@@ -91,6 +206,11 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
       setExpanded(false)
     }
   }, [isStreaming, isDone, isError])
+
+  const detachedTaskRef = useMemo(
+    () => (isDone || isError ? parseDetachedMcpTask(rawOutput) : null),
+    [isDone, isError, rawOutput]
+  )
 
   if (isWaitingApproval) {
     return null
@@ -197,6 +317,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
           </ToolResponseContainer>
         )}
       />
+      {detachedTaskRef && <DetachedMcpTaskRow initial={detachedTaskRef} />}
     </ToolContainer>
   )
 }

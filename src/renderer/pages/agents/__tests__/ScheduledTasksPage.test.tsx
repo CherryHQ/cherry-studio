@@ -10,6 +10,8 @@ import type * as TabHooks from '@renderer/hooks/tab'
 import { TabIdContext } from '@renderer/hooks/tab/useCurrentTab'
 import { clearConversationLocate, requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { ipcApi } from '@renderer/ipc'
+import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import type AgentChat from '../AgentChat'
 import ScheduledTasksPage from '../ScheduledTasksPage'
@@ -20,6 +22,7 @@ const state = vi.hoisted(() => ({
   active: true,
   navigate: vi.fn(),
   visible: true,
+  taskId: 'task' as string | undefined,
   notificationId: undefined as string | undefined,
   runStatus: 'failed' as 'failed' | 'completed'
 }))
@@ -28,7 +31,7 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
   useIsActiveTab: () => state.active
 }))
 vi.mock('@tanstack/react-router', () => ({
-  getRouteApi: () => ({ useSearch: () => ({ taskId: 'task', notificationId: state.notificationId }) }),
+  getRouteApi: () => ({ useSearch: () => ({ taskId: state.taskId, notificationId: state.notificationId }) }),
   useNavigate: () => state.navigate
 }))
 vi.mock('@renderer/hooks/agent/useTasks', () => ({
@@ -52,12 +55,16 @@ vi.mock('../AgentChat', () => ({
     locateMessageId,
     locateToEnd,
     onLocateMessageHandled,
+    pane,
     paneOpen,
     conversationToolbar,
-    onStartNewTaskConversation
+    onStartNewTaskConversation,
+    centerSurface
   }: ComponentProps<typeof AgentChat>) => (
     <>
       <header>{conversationToolbar}</header>
+      <aside>{pane}</aside>
+      <main>{centerSurface?.content}</main>
       <button type="button" onClick={() => onStartNewTaskConversation?.('task-agent')}>
         New conversation
       </button>
@@ -72,10 +79,12 @@ afterEach(() => {
   clearConversationLocate('task-tab')
   state.visible = true
   state.active = true
+  state.taskId = 'task'
   state.notificationId = undefined
   state.runStatus = 'failed'
   state.navigate.mockReset()
   MockUseDataApiUtils.resetMocks()
+  vi.restoreAllMocks()
 })
 
 it('opens the newly created conversation by ID instead of routing to the existing conversations', async () => {
@@ -189,4 +198,51 @@ it('toggles the task sidebar through the command only while its tab is active', 
   view.rerender(page())
   act(() => screen.getByRole('button', { name: 'toggle sidebar' }).click())
   expect(pane()).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('selects an MCP event trigger from the sidebar and renders its detail view', async () => {
+  state.taskId = undefined
+  state.visible = false
+  const now = Date.now()
+  const sub: McpEventSubscriptionSummary = {
+    id: 'sub-ui-1',
+    scope: 'agent',
+    agentId: 'agent-1',
+    sessionId: 'sess-99',
+    serverId: 'cherry-events',
+    serverName: 'Cherry Studio Events',
+    eventName: 'workspace.file_changed',
+    deliveryMode: 'push',
+    lifecycle: 'persistent',
+    expiresAt: null,
+    debounceMs: 3000,
+    instruction: 'Summarize workspace changes and notify me.',
+    reuseSession: false,
+    permissionProfile: 'readonly_notify',
+    consecutiveAutoFires: 3,
+    status: 'active',
+    lastError: null,
+    lastFiredAt: now,
+    createdAt: now,
+    updatedAt: now
+  }
+  vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
+    if (route === 'mcp.events.list_subscriptions') return [sub]
+    return null
+  })
+  vi.spyOn(ipcApi, 'on').mockImplementation(() => () => {})
+
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+
+  const rowBtn = await screen.findByRole('button', { name: /Cherry Studio Events · workspace\.file_changed/ })
+  act(() => rowBtn.click())
+
+  const detail = await screen.findByTestId('mcp-event-trigger-detail-sub-ui-1')
+  expect(detail).toBeInTheDocument()
+  expect(detail).toHaveTextContent('Summarize workspace changes and notify me.')
+  expect(detail).toHaveTextContent('3 / 15')
 })

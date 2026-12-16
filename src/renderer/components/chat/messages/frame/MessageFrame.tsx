@@ -15,6 +15,7 @@ import { createUniqueModelId, type Model } from '@shared/data/types/model'
 
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
 import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
+import { McpWakeupMessageCard, parseMcpWakeupMessage } from '../blocks/McpWakeupMessageCard'
 import MessageImageBlock from '../blocks/MessageImageBlock'
 import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePartsContext'
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
@@ -126,8 +127,15 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isApprovalAnchor = activityState.isApprovalAnchor
   const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
+  const firstUserTextPart = isUserMessage
+    ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
+    : undefined
+  const mcpWakeup =
+    isUserMessage && !isMultiSelectMode && !isEditing && firstUserTextPart?.text
+      ? parseMcpWakeupMessage(firstUserTextPart.text)
+      : null
   const isUserBubbleMessage =
-    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage
+    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
   const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
@@ -336,7 +344,12 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       aria-disabled={isEditing ? true : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
-      {isDeliveredAgentMessage && message.delivery ? (
+      {mcpWakeup ? (
+        <div className="flex w-full flex-col items-center">
+          <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
+          <UserMessageNotice message={message} />
+        </div>
+      ) : isDeliveredAgentMessage && message.delivery ? (
         <DeliveredAgentMessage
           message={message}
           delivery={message.delivery}
