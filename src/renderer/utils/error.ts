@@ -298,8 +298,16 @@ function getCircularReplacer() {
   }
 }
 
+export function getErrorDetailStatusCode({ statusCode }: SerializedError): number | undefined {
+  return typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
+    ? statusCode
+    : undefined
+}
+
 export function formatError(error: SerializedError): string {
-  return `${t('error.name')}: ${error.name}\n${t('error.message')}: ${error.message}\n${t('error.stack')}: ${error.stack}`
+  const statusCode = getErrorDetailStatusCode(error)
+  const text = `${t('error.name')}: ${error.name}\n${t('error.message')}: ${error.message}\n${t('error.stack')}: ${error.stack}`
+  return statusCode === undefined ? text : `${text}\n${t('error.statusCode')}: ${statusCode}`
 }
 
 export function formatAiSdkError(error: SerializedAiSdkError): string {
@@ -308,9 +316,6 @@ export function formatAiSdkError(error: SerializedAiSdkError): string {
     text += `${t('error.cause')}: ${error.cause}\n`
   }
   if (isSerializedAiSdkApiCallError(error)) {
-    if (error.statusCode) {
-      text += `${t('error.statusCode')}: ${error.statusCode}\n`
-    }
     if (error.url) {
       text += `${t('error.requestUrl')}: ${error.url}\n`
     }
