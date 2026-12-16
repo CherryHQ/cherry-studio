@@ -318,7 +318,7 @@ function StyledDiffItem<TAnnotation = unknown>({
   const lineAnnotations = useMemo<PierreDiffLineAnnotation<TAnnotation | undefined>[]>(() => {
     if (externalAnnotations !== undefined) {
       return externalAnnotations.length > 0
-        ? (externalAnnotations as PierreDiffLineAnnotation<TAnnotation | undefined>[])
+        ? ([...externalAnnotations] as PierreDiffLineAnnotation<TAnnotation | undefined>[])
         : EMPTY_LINE_ANNOTATIONS
     }
     return activeDraft
