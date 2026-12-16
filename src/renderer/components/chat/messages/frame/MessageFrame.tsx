@@ -190,7 +190,10 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const handleMessageSelectClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (!isMultiSelectMode) return
-      if ((event.target as HTMLElement | null)?.closest('[role="checkbox"]')) return
+      // React also captures clicks from portaled dialogs outside the message.
+      const target = event.target
+      if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest('[role="checkbox"]'))
+        return
 
       event.preventDefault()
       event.stopPropagation()

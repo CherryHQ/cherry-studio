@@ -1,9 +1,11 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
+import ImageViewer from '@renderer/components/ImageViewer'
 import { TabIdContext } from '@renderer/hooks/tab'
 import { getCachedMessageUiState, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import { PartOverrides } from '@renderer/utils/message/messagePartRows'
@@ -1483,6 +1485,31 @@ describe('MessageGroup', () => {
     expect(messageElement).toHaveClass('message-user')
     expect(messageElement).not.toHaveClass('message-delivered')
     expect(bubbleContainer).toHaveClass('bg-[var(--chat-user)]', 'self-end')
+  })
+
+  it.each(['{Enter}', ' ', 'pointer'])('closes an image preview with %s without selecting its message', async (key) => {
+    const user = userEvent.setup()
+    const selectMessage = vi.fn()
+    mocks.messageListActions.mockReturnValue({ selectMessage, updateMessageUiState: vi.fn() })
+    mocks.messageListSelection.mockReturnValue({ enabled: true, isMultiSelectMode: true, selectedMessageIds: [] })
+    mocks.MessageContent.mockReturnValueOnce(<ImageViewer alt="Chart" src="https://example.com/chart.png" />)
+    render(<MessageGroup messages={[createMessage('msg-1', 0, 'vertical')]} />)
+
+    const image = screen.getByRole('button', { name: 'Chart' })
+    image.focus()
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog')
+    const close = within(dialog).getByRole('button', { name: 'preview.close' })
+    if (key === 'pointer') {
+      await user.click(close)
+    } else {
+      close.focus()
+      await user.keyboard(key)
+    }
+
+    expect(selectMessage).not.toHaveBeenCalled()
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(image).toHaveFocus()
   })
 
   it('selects a message when clicking message content in multi-select mode', () => {
