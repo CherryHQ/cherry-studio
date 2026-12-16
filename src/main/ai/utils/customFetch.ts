@@ -48,6 +48,13 @@ export interface HttpTraceFinalBodySlot {
   body?: BodyInit | null
 }
 
+// Manual redirect hops are invisible to the final Response.redirected flag.
+export const CUSTOM_FETCH_FINAL_URL_SLOT: unique symbol = Symbol('customFetch.finalUrl')
+export interface CustomFetchFinalUrlSlot {
+  finalUrl?: string
+  redirected?: boolean
+}
+
 /**
  * Resolve the effective `User-Agent` from a {@link HeadersInit} with
  * case-insensitive last-writer-wins.
@@ -101,7 +108,8 @@ function shouldRedirectWithGet(status: number, method: string): boolean {
 async function fetchFollowingRedirects(
   target: string,
   initialInit: RequestInit | undefined,
-  sendRequest: (target: string, init: RequestInit) => Promise<Response>
+  sendRequest: (target: string, init: RequestInit) => Promise<Response>,
+  slot?: CustomFetchFinalUrlSlot
 ): Promise<Response> {
   let url = target
   let requestInit = initialInit
@@ -109,10 +117,14 @@ async function fetchFollowingRedirects(
 
   while (true) {
     const response = await sendRequest(url, { ...requestInit, redirect: 'manual' })
-    if (!REDIRECT_STATUSES.has(response.status)) return response
-
-    const location = response.headers.get('location')
-    if (!location) return response
+    const location = REDIRECT_STATUSES.has(response.status) && response.headers.get('location')
+    if (!location) {
+      if (slot) {
+        slot.finalUrl = url
+        slot.redirected = redirectCount > 0
+      }
+      return response
+    }
     if (redirectCount === MAX_REDIRECTS) {
       await response.body?.cancel()
       throw new Error('fetch: too many redirects')
@@ -140,6 +152,11 @@ async function fetchFollowingRedirects(
   }
 }
 
+interface CustomFetchInit extends RequestInit {
+  [HTTP_TRACE_FINAL_BODY_SLOT]?: HttpTraceFinalBodySlot
+  [CUSTOM_FETCH_FINAL_URL_SLOT]?: CustomFetchFinalUrlSlot
+}
+
 /**
  * Base `fetch` for AI provider HTTP calls.
  *
@@ -155,20 +172,22 @@ async function fetchFollowingRedirects(
  * request signing) take an inner `FetchFunction` and delegate the actual network
  * call to this one.
  */
-export const customFetch: FetchFunction = (input: RequestInfo | URL, init?: RequestInit) => {
+export const customFetch: FetchFunction = (input: RequestInfo | URL, init?: CustomFetchInit) => {
   // `net.fetch` accepts only `string | Request`; FetchFunction may hand us a URL.
   const target = input instanceof URL ? input.href : input
 
-  // Record the final on-wire body for the HTTP-trace layer (see
-  // HTTP_TRACE_FINAL_BODY_SLOT). Innermost means the body here is the one really
-  // sent — after every provider transform — so the trace can correct its span.
-  const finalBodySlot = (init as { [HTTP_TRACE_FINAL_BODY_SLOT]?: HttpTraceFinalBodySlot } | undefined)?.[
-    HTTP_TRACE_FINAL_BODY_SLOT
-  ]
+  const finalBodySlot = init?.[HTTP_TRACE_FINAL_BODY_SLOT]
+  const finalUrlSlot = init?.[CUSTOM_FETCH_FINAL_URL_SLOT]
+  const followRedirects = typeof target === 'string' && (!init?.redirect || init.redirect === 'follow')
   const sendRequest = async (requestTarget: string | Request, requestInit?: RequestInit) => {
     if (finalBodySlot) finalBodySlot.body = requestInit?.body ?? null
     try {
-      return await net.fetch(requestTarget, requestInit)
+      const response = await net.fetch(requestTarget, requestInit)
+      if (finalUrlSlot && !followRedirects) {
+        finalUrlSlot.finalUrl = typeof requestTarget === 'string' ? requestTarget : requestTarget.url
+        finalUrlSlot.redirected = response.redirected
+      }
+      return response
     } catch (error) {
       if (error instanceof Error && error.name === 'Error' && /^net::ERR_[A-Z0-9_]+$/.test(error.message)) {
         const reason = classifyErrorCategory({ text: error.message })
@@ -188,15 +207,10 @@ export const customFetch: FetchFunction = (input: RequestInfo | URL, init?: Requ
   if (userAgent) {
     const headers = new Headers(init?.headers)
     headers.set(PROVIDER_USER_AGENT_HEADER, userAgent)
-    const requestInit = { ...init, headers }
-    return typeof target === 'string' && (!init?.redirect || init.redirect === 'follow')
-      ? fetchFollowingRedirects(target, requestInit, sendRequest)
-      : sendRequest(target, requestInit)
+    init = { ...init, headers }
   }
 
-  return typeof target === 'string' && (!init?.redirect || init.redirect === 'follow')
-    ? fetchFollowingRedirects(target, init, sendRequest)
-    : sendRequest(target, init)
+  return followRedirects ? fetchFollowingRedirects(target, init, sendRequest, finalUrlSlot) : sendRequest(target, init)
 }
 
 /**

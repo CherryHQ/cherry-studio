@@ -9,7 +9,9 @@ import {
 } from '../../observability'
 import { clearHttpTracePayloads } from '../../observability/httpTracePayloads'
 import {
+  CUSTOM_FETCH_FINAL_URL_SLOT,
   customFetch,
+  type CustomFetchFinalUrlSlot,
   HTTP_TRACE_FINAL_BODY_SLOT,
   type HttpTraceFinalBodySlot,
   installProviderUserAgentInterceptor
@@ -23,6 +25,20 @@ describe('customFetch', () => {
   })
 
   afterEach(clearHttpTracePayloads)
+
+  it.each([false, true])('records the final URL without replacing the response (redirected=%s)', async (redirected) => {
+    const target = 'https://api.test/v1/models'
+    const finalUrl = redirected ? 'https://api.test/other/v1/models' : target
+    const response = new Response('ok')
+    if (redirected) vi.mocked(net.fetch).mockResolvedValueOnce(Response.redirect(finalUrl, 302))
+    vi.mocked(net.fetch).mockResolvedValueOnce(response)
+    const slot: CustomFetchFinalUrlSlot = {}
+    const init = { method: 'GET', [CUSTOM_FETCH_FINAL_URL_SLOT]: slot }
+
+    expect(await customFetch(target, init)).toBe(response)
+    expect(response.url).toBe('')
+    expect(slot).toEqual({ finalUrl, redirected })
+  })
 
   it('delegates to net.fetch so the request uses the proxy-aware network stack', async () => {
     const response = new Response('ok')

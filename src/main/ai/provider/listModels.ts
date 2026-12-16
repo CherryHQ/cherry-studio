@@ -47,7 +47,7 @@ import {
 import { resolveModelListingRoute } from '@shared/utils/providerTopology'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
-import { customFetch } from '../utils/customFetch'
+import { CUSTOM_FETCH_FINAL_URL_SLOT, customFetch, type CustomFetchFinalUrlSlot } from '../utils/customFetch'
 import {
   defaultHeaders,
   getBaseUrl,
@@ -173,6 +173,7 @@ async function getFromApi<T>({
   headers,
   responseSchema,
   abortSignal,
+  onResponse,
   fetch = modelListFetch
 }: {
   url: string
@@ -180,11 +181,16 @@ async function getFromApi<T>({
   responseSchema: z.ZodType<T>
   abortSignal?: AbortSignal
   fetch?: FetchFunction
+  onResponse?: (response: Response) => void
 }): Promise<T> {
+  const parseResponse = createJsonResponseHandler(zodSchema(responseSchema))
   const { value } = await aiSdkGetFromApi({
     url,
     headers,
-    successfulResponseHandler: createJsonResponseHandler(zodSchema(responseSchema)),
+    successfulResponseHandler: (context) => {
+      onResponse?.(context.response)
+      return parseResponse(context)
+    },
     failedResponseHandler: createJsonErrorResponseHandler({
       errorSchema: zodSchema(ApiErrorSchema),
       errorToMessage: (error: ApiError) => error.error?.message || error.message || 'Unknown error'
@@ -1095,16 +1101,38 @@ function resolveOpenAICompatibleEndpoints(provider: Provider, paths?: string[]):
   return capabilities.size ? { endpointTypes, capabilities: [...capabilities] } : null
 }
 
+function isRedirectedResponse(requestUrl: string, finalUrl: string, redirected: boolean): boolean {
+  if (redirected) return true
+  if (!finalUrl) return false
+  try {
+    return new URL(finalUrl).href !== new URL(requestUrl).href
+  } catch {
+    return true
+  }
+}
+
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
   signal?: AbortSignal
 ): Promise<ListedModels> {
+  const listingBaseUrl = withoutTrailingSlash(baseUrl.trim())
+  const requestUrl = `${listingBaseUrl}/models`
+  const finalUrlSlot: CustomFetchFinalUrlSlot = {}
+  const observedResponse = { url: '', redirected: false }
   const response = await getFromApi({
-    url: `${baseUrl}/models`,
+    url: requestUrl,
     headers: defaultHeaders(provider),
     responseSchema: OpenAIModelsResponseSchema,
-    abortSignal: signal
+    abortSignal: signal,
+    fetch: (input, init) => {
+      const requestInit = { ...init, [CUSTOM_FETCH_FINAL_URL_SLOT]: finalUrlSlot }
+      return modelListFetch(input, requestInit)
+    },
+    onResponse: (response) => {
+      observedResponse.url = finalUrlSlot.finalUrl || response.url
+      observedResponse.redirected = Boolean(finalUrlSlot.redirected || response.redirected)
+    }
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
   const models: Partial<Model>[] = []
@@ -1138,8 +1166,14 @@ async function listOpenAICompatibleModels(
   }
   if (!unsupportedModelIds.length) return listing(models)
 
+  // Only a complete catalog from the original serving path can authorize cleanup.
+  if (
+    response.skippedModelCount > 0 ||
+    isRedirectedResponse(requestUrl, observedResponse.url, observedResponse.redirected)
+  ) {
+    return { models, unsupportedModelIds }
+  }
   const route = resolveModelListingRoute(provider)
-  const listingBaseUrl = withoutTrailingSlash(baseUrl.trim())
   const unsupportedModelSource =
     route && listingBaseUrl ? { providerId: provider.id, endpoint: route.endpoint, baseUrl: listingBaseUrl } : undefined
   return { models, unsupportedModelIds, ...(unsupportedModelSource ? { unsupportedModelSource } : {}) }

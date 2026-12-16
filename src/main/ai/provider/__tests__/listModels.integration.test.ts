@@ -80,6 +80,81 @@ afterEach(async () => {
   )
 })
 
+describe('OpenAI-compatible catalog cleanup', () => {
+  const decision = { id: 'x', supported_endpoints: ['/v1/decisions'] }
+  const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+
+  async function serveCatalog(data: unknown[]) {
+    const port = await listen(
+      createServer((request, response) => {
+        if (request.url === '/tenant-a/v1/models') {
+          response.writeHead(302, { location: '/tenant-b/v1/models' })
+          return response.end()
+        }
+        if (request.url !== '/tenant-b/v1/models') {
+          response.writeHead(404)
+          return response.end()
+        }
+        response.setHeader('content-type', 'application/json')
+        return response.end(JSON.stringify({ data }))
+      })
+    )
+    return `http://127.0.0.1:${port}`
+  }
+
+  function listAt(baseUrl: string) {
+    const provider = makeProvider({
+      id: 'custom',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { baseUrl } }
+    })
+    return listModels(provider, undefined, { throwOnError: true })
+  }
+
+  it('authorizes cleanup only for the tenant serving the catalog directly', async () => {
+    const origin = await serveCatalog([decision])
+    const baseUrl = `${origin}/tenant-b/v1`
+    const direct = await listAt(baseUrl)
+    expect(direct.unsupportedModelSource).toEqual({ providerId: 'custom', endpoint, baseUrl })
+
+    const redirected = await listAt(`${origin}/tenant-a/v1`)
+    expect(redirected.models).toEqual([])
+    expect(redirected.unsupportedModelIds).toEqual(['x'])
+    expect(redirected.unsupportedModelSource).toBeUndefined()
+  })
+
+  it('keeps a duplicate chat route with nullable metadata', async () => {
+    const origin = await serveCatalog([
+      decision,
+      {
+        id: 'x',
+        name: null,
+        owned_by: null,
+        created: null,
+        supported_endpoints: ['/v1/chat/completions']
+      }
+    ])
+    const result = await listAt(`${origin}/tenant-b/v1`)
+    expect.soft(result.models).toMatchObject([{ apiModelId: 'x' }])
+    expect.soft(result.unsupportedModelIds).toBeUndefined()
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith(
+      'Skipped malformed OpenAI-compatible model entries',
+      expect.anything()
+    )
+  })
+
+  it('withholds cleanup when the parser skipped a row', async () => {
+    const origin = await serveCatalog([decision, 'malformed-row-payload'])
+    const result = await listAt(`${origin}/tenant-b/v1`)
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('Skipped malformed OpenAI-compatible model entries', {
+      providerId: 'custom',
+      skippedModelCount: 1
+    })
+    expect(result.unsupportedModelIds).toEqual(['x'])
+    expect(result.unsupportedModelSource).toBeUndefined()
+  })
+})
+
 describe('listModels - Gemini pagination token compatibility', () => {
   const models = [
     { name: 'models/gemini-test', displayName: 'Gemini Test', supportedGenerationMethods: ['generateContent'] }

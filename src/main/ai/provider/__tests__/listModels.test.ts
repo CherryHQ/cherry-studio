@@ -1,6 +1,7 @@
 import type * as AiSdkProviderUtils from '@ai-sdk/provider-utils'
 import { setupTestDatabase } from '@test-helpers/db'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Use bundled registry data rather than the application mock's /mock paths.
@@ -200,6 +201,34 @@ describe('OpenAI-compatible endpoint declarations', () => {
     id: 'nvidia',
     defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
     endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.test' } }
+  })
+
+  it('withholds cleanup after a manual redirect even with an empty response URL', async () => {
+    const sdk = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const { customFetch } = await vi.importActual<typeof CustomFetchModule>('@main/ai/utils/customFetch')
+    aiSdkGetFromApiMock.mockImplementationOnce(sdk.getFromApi)
+    vi.stubGlobal('fetch', customFetch)
+    const target = 'https://example.test/tenant-b/v1/models'
+    const response = Response.json({ data: [{ id: 'x', supported_endpoints: ['/v1/decisions'] }] })
+    vi.mocked(net.fetch).mockResolvedValueOnce(Response.redirect(target, 302)).mockResolvedValueOnce(response)
+    try {
+      const result = await listModels(provider, undefined, { throwOnError: true })
+      expect(net.fetch).toHaveBeenLastCalledWith(target, expect.objectContaining({ redirect: 'manual' }))
+      expect(response.url).toBe('')
+      expect(result.unsupportedModelIds).toEqual(['x'])
+      expect(result.unsupportedModelSource).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.mocked(net.fetch).mockReset()
+    }
+  })
+
+  it('retains rows with nullable metadata and skips rows without a string id', () => {
+    const parsed = OpenAIModelsResponseSchema.parse({
+      data: [{ id: 'x', name: null, object: null, created: null, owned_by: null }, { name: 'no-id' }, null]
+    })
+    expect(parsed.data).toEqual([{ id: 'x', object: 'model' }])
+    expect(parsed.skippedModelCount).toBe(2)
   })
 
   it.each([

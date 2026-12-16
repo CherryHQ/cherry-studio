@@ -11,10 +11,10 @@ import * as z from 'zod'
 
 const OpenAIModelSchema = z.looseObject({
   id: z.string(),
-  name: z.string().optional(),
-  object: z.string().optional().default('model'),
-  created: z.number().optional(),
-  owned_by: z.string().optional(),
+  name: z.string().optional().catch(undefined),
+  object: z.string().optional().default('model').catch('model'),
+  created: z.number().optional().catch(undefined),
+  owned_by: z.string().optional().catch(undefined),
   supported_endpoints: z.array(z.string().trim().min(1)).optional().catch(undefined)
 })
 
@@ -39,7 +39,12 @@ export const OpenAIModelsResponseSchema = z
 
 // === Poe (OpenAI-compatible with declared endpoint paths) ===
 
-const PoeModelSchema = OpenAIModelSchema.extend({
+const PoeModelSchema = z.looseObject({
+  id: z.string(),
+  name: z.string().optional(),
+  object: z.string().optional().default('model'),
+  created: z.number().optional(),
+  owned_by: z.string().optional(),
   supported_endpoints: z.array(z.string()).optional()
 })
 
