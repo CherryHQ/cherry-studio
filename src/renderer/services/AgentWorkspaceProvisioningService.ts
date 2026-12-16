@@ -60,8 +60,9 @@ export function getUserWorkspaceId(
 /**
  * Owns per-session workspace environment drafts (`pendingProvision`) and
  * in-flight provisioning transactions outside React view lifecycles so tab
- * hiding (`<Activity>`), component remounts, and session round-trips never lose
- * active progress, cancellation, or first-turn dispatch.
+ * hiding (`<Activity>`), transient center surfaces, component remounts, and
+ * session switches never lose active progress, cancellation, session updates,
+ * or first-turn dispatch.
  */
 export class AgentWorkspaceProvisioningService {
   private readonly records = new Map<string, SessionProvisioningRecord>()
@@ -171,11 +172,10 @@ export class AgentWorkspaceProvisioningService {
   async selectEnvironment(params: {
     readonly sessionId: string
     readonly environmentId: string | null
-    readonly isStillActive?: () => boolean
     readonly onSessionUpdated?: (session: AgentSessionEntity) => void
     readonly onError?: (error: unknown) => void
   }): Promise<boolean> {
-    const { sessionId, environmentId, isStillActive, onSessionUpdated, onError } = params
+    const { sessionId, environmentId, onSessionUpdated, onError } = params
     const existing = this.records.get(sessionId)
     if (existing && (existing.activeOp !== null || existing.snapshot.environmentSwitching)) {
       return false
@@ -201,18 +201,14 @@ export class AgentWorkspaceProvisioningService {
       }
       this.pruneIfIdle(sessionId)
       this.notifySession(sessionId)
-      if (!isStillActive || isStillActive()) {
-        onSessionUpdated?.(updated)
-      }
+      onSessionUpdated?.(updated)
       return true
     } catch (error) {
       logger.error('Failed to update session workspace environment', error as Error)
       record.snapshot = { ...record.snapshot, environmentSwitching: false }
       this.pruneIfIdle(sessionId)
       this.notifySession(sessionId)
-      if (!isStillActive || isStillActive()) {
-        onError?.(error)
-      }
+      onError?.(error)
       return false
     }
   }
@@ -220,12 +216,11 @@ export class AgentWorkspaceProvisioningService {
   async sendWithProvision(params: {
     readonly session: AgentSessionEntity
     readonly isEmptyConversation: boolean
-    readonly isStillActive?: () => boolean
     readonly onSessionUpdated?: (session: AgentSessionEntity) => void
     readonly onProvisionError?: (error: unknown) => void
     readonly dispatch: () => Promise<boolean>
   }): Promise<boolean> {
-    const { session, isEmptyConversation, isStillActive, onSessionUpdated, onProvisionError, dispatch } = params
+    const { session, isEmptyConversation, onSessionUpdated, onProvisionError, dispatch } = params
     const record = this.records.get(session.id)
     if (record && (record.activeOp !== null || record.snapshot.environmentSwitching)) {
       return false
@@ -279,7 +274,6 @@ export class AgentWorkspaceProvisioningService {
           this.notifySession(session.id)
         }
         if (!stillOwned) return false
-        if (isStillActive && !isStillActive()) return false
         onSessionUpdated?.(updated)
       } catch (error) {
         const stillOwned = record.activeOp?.operationId === operationId
@@ -294,11 +288,7 @@ export class AgentWorkspaceProvisioningService {
           this.pruneIfIdle(session.id)
           this.notifySession(session.id)
         }
-        if (
-          stillOwned &&
-          (!isStillActive || isStillActive()) &&
-          (error as { code?: string }).code !== WORKSPACE_ENVIRONMENT_CANCELLED_CODE
-        ) {
+        if (stillOwned && (error as { code?: string }).code !== WORKSPACE_ENVIRONMENT_CANCELLED_CODE) {
           logger.error('Failed to create workspace environment session', error as Error)
           onProvisionError?.(error)
         }

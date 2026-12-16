@@ -237,6 +237,43 @@ describe('AgentWorkspaceProvisioningService', () => {
     expect(service.getSnapshot(session1.id).pendingProvision).toEqual(worktreeDraft)
   })
 
+  it('reports non-cancelled create_session errors via onProvisionError while clearing operationId and keeping draft', async () => {
+    let rejectCreate!: (error: unknown) => void
+    const onSessionUpdated = vi.fn()
+    const onProvisionError = vi.fn()
+    const dispatch = vi.fn(async () => true)
+    const failure = new Error('git worktree add failed')
+
+    vi.spyOn(ipcApi, 'on').mockImplementation(() => () => {})
+    vi.spyOn(ipcApi, 'request').mockImplementation((route) => {
+      if (route === 'agent.workspace.environment.create_session') {
+        return new Promise((_resolve, reject) => {
+          rejectCreate = reject
+        })
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    service.setPendingProvision(session1.id, workspace.id, worktreeDraft)
+    const pending = service.sendWithProvision({
+      session: session1,
+      isEmptyConversation: true,
+      onSessionUpdated,
+      onProvisionError,
+      dispatch
+    })
+
+    expect(service.getSnapshot(session1.id).operationId).not.toBeNull()
+    rejectCreate(failure)
+
+    expect(await pending).toBe(false)
+    expect(onProvisionError).toHaveBeenCalledWith(failure)
+    expect(onSessionUpdated).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.getSnapshot(session1.id).operationId).toBeNull()
+    expect(service.getSnapshot(session1.id).pendingProvision).toEqual(worktreeDraft)
+  })
+
   it('reconcileSession invalidates active op and draft when workspace changes, preserving state when unchanged', async () => {
     let resolveCreate!: (value: AgentSessionEntity) => void
     const unsubscribeIpc = vi.fn()

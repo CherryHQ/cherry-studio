@@ -85,7 +85,11 @@ import {
 } from './components/WorkspaceEnvironmentAction'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { CreateAgentSessionDefaults } from './types'
-import { type AgentChatRuntimeState, useAgentChatRuntimeState } from './useAgentChatRuntimeState'
+import {
+  type AgentChatRuntimeState,
+  dispatchAgentSessionTurnInBackground,
+  useAgentChatRuntimeState
+} from './useAgentChatRuntimeState'
 import type { AgentConversationBootstrap } from './useAgentConversationBootstrap'
 
 const EMPTY_MESSAGES: CherryUIMessage[] = []
@@ -319,7 +323,7 @@ const AgentChat = ({
   )
 
   const isInitializing = !sessionSnapshot && conversationBootstrap.sessionLoading
-  const activeSessionId = !centerSurface && !isInitializing && sessionSnapshot ? sessionSnapshot.id : null
+  const activeSessionId = sessionSnapshot?.id ?? null
   const activeUserWorkspaceId = sessionSnapshot ? getUserWorkspaceId(sessionSnapshot) : null
   const provisioning = useAgentWorkspaceProvisioning(activeSessionId)
   const environmentBusy = provisioning.operationId !== null || provisioning.environmentSwitching
@@ -499,13 +503,15 @@ const AgentChat = ({
   }, [activeUserWorkspaceId, isEmptyConversation, sessionSnapshot])
 
   const liveSessionRef = useRef({
-    session: !centerSurface && !isInitializing ? sessionSnapshot : null,
+    session: sessionSnapshot ?? null,
+    runtimeSessionId: runtime.sessionId,
     isEmptyConversation,
     sendMessage: runtime.sendMessage,
     onEnvironmentSessionUpdated
   })
   liveSessionRef.current = {
-    session: !centerSurface && !isInitializing ? sessionSnapshot : null,
+    session: sessionSnapshot ?? null,
+    runtimeSessionId: runtime.sessionId,
     isEmptyConversation,
     sendMessage: runtime.sendMessage,
     onEnvironmentSessionUpdated
@@ -519,12 +525,14 @@ const AgentChat = ({
       return agentWorkspaceProvisioningService.sendWithProvision({
         session: targetSession,
         isEmptyConversation: live.isEmptyConversation,
-        isStillActive: () => liveSessionRef.current.session?.id === targetSession.id,
         onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
         onProvisionError: () => {
           toast.error({ title: t('agent.session.derived_workspace.create_failed') })
         },
-        dispatch: () => liveSessionRef.current.sendMessage(message, options)
+        dispatch: () =>
+          liveSessionRef.current.runtimeSessionId === targetSession.id
+            ? liveSessionRef.current.sendMessage(message, options)
+            : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
       })
     },
     [t]
@@ -549,7 +557,6 @@ const AgentChat = ({
       await agentWorkspaceProvisioningService.selectEnvironment({
         sessionId: targetSession.id,
         environmentId,
-        isStillActive: () => liveSessionRef.current.session?.id === targetSession.id,
         onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
         onError: () => {
           toast.error({ title: t('agent.session.derived_workspace.create_failed') })
