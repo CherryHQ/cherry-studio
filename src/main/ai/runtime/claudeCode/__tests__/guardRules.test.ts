@@ -30,7 +30,12 @@ vi.mock('@main/ai/toolApproval/userDataSqliteGuard', () => ({
   evaluateUserDataSqliteGuard: mocks.evaluateUserDataSqliteGuard
 }))
 
-import { CLAUDE_TOOL_GUARD_RULES, GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL } from '../guardRules'
+import {
+  CLAUDE_TOOL_GUARD_RULES,
+  EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL
+} from '../guardRules'
 
 const INTERACTIVE = { currentTurn: 'interactive', userResponse: 'stream' } as const
 const HEADLESS = { currentTurn: 'headless', userResponse: 'unavailable' } as const
@@ -1003,6 +1008,47 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
         evaluate(makeCtx({ cwd, agentDataPath, input: { command: `cat ${path.join(root, 'outside.txt')}` } }))
       ).resolves.toBeUndefined()
     })
+  })
+
+  describe('external-mcp-manual-approval', () => {
+    const gatedTool = 'mcp__empiriolabs__deploy_gpu_instance'
+    const autoTool = 'mcp__empiriolabs__list_models'
+    const isExternalMcpApprovalRequired = (name: string) => name === gatedTool
+
+    it.each(['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const)(
+      'asks interactively for manual-approval external MCP tools in %s mode',
+      async (permissionMode) => {
+        await expect(
+          evaluate(makeCtx({ toolName: gatedTool, permissionMode, isExternalMcpApprovalRequired }))
+        ).resolves.toMatchObject({
+          effect: 'ask',
+          ruleId: 'external-mcp-manual-approval'
+        })
+        await expect(
+          evaluate(makeCtx({ toolName: autoTool, permissionMode, isExternalMcpApprovalRequired }))
+        ).resolves.toBeUndefined()
+      }
+    )
+
+    it.each(['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const)(
+      'denies manual-approval external MCP tools when no responder is available in %s mode',
+      async (permissionMode) => {
+        await expect(
+          evaluate(
+            makeCtx({
+              toolName: gatedTool,
+              permissionMode,
+              interaction: HEADLESS,
+              isExternalMcpApprovalRequired
+            })
+          )
+        ).resolves.toEqual({
+          effect: 'deny',
+          ruleId: 'external-mcp-manual-approval',
+          reason: EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+        })
+      }
+    )
   })
 })
 

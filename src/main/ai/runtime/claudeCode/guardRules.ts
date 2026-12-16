@@ -59,6 +59,8 @@ export const SHELL_PLAN_DENIAL =
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
+export const EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
+  'This MCP tool requires manual approval in MCP settings and cannot run in an unattended turn. Turn on Auto Approve for this tool in MCP settings so unattended runs can use it when the agent permission mode allows, or retry interactively.'
 export const WORKSPACE_PATH_FIELDS = {
   Edit: 'file_path',
   Glob: 'path',
@@ -349,6 +351,20 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     effect: 'ask',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool requires live per-call user approval.`,
     headless: { predicate: 'responder-unavailable', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
+  },
+  {
+    // External MCP tools configured for manual approval (`disabledAutoApproveTools`) must prompt
+    // interactively in every permission mode (matching `toolRules.ts` `sourceDecision`) and fail
+    // closed on unattended/headless turns where no responder is available.
+    id: 'external-mcp-manual-approval',
+    bypassBehavior: 'enforce',
+    match: { when: (ctx) => (ctx.isExternalMcpApprovalRequired?.(ctx.toolName) ? {} : null) },
+    effect: 'ask',
+    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires manual approval in MCP settings.`,
+    headless: {
+      predicate: 'responder-unavailable',
+      reason: EXTERNAL_MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+    }
   },
   {
     // The explicit per-call approval list (kb_manage / generate_image / cli_install + mounted

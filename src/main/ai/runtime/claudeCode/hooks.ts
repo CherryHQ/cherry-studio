@@ -105,6 +105,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       fromSubagent: input.agent_id !== undefined,
       sandboxed: ctx.sandboxed,
       isDisabled: (name) => snapshot?.isDisabled(name) ?? false,
+      isExternalMcpApprovalRequired: (name) => snapshot?.isExternalMcpApprovalRequired?.(name) ?? false,
       bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
     })
     if (!decision) {

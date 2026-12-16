@@ -77,6 +77,86 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   )
 
+  it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
+    const server = preset(BuiltinMcpServerNames.empiriolabs)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.empiriolabs.ai/mcp',
+      isActive: false
+    })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(Object.keys(server.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('authorization')
+    const installed = { ...server, id: 'empiriolabs', isActive: true }
+    for (const tool of [
+      'chat',
+      'embeddings',
+      'rerank',
+      'decide',
+      'web_search',
+      'web_research',
+      'web_answer',
+      'analyze_image',
+      'detect_ai_text',
+      'transcribe_audio',
+      'read_document',
+      'run_agent_task',
+      'stop_agent_task',
+      'generate_image',
+      'edit_image',
+      'generate_video',
+      'compose_video',
+      'generate_3d',
+      'text_to_speech',
+      'generate_audio',
+      'delete_voice',
+      'remove_face_data',
+      'remove_verified_portrait',
+      'upload_batch_file',
+      'delete_batch_file',
+      'create_batch',
+      'cancel_batch',
+      'cancel_job',
+      'order_gpu_cluster',
+      'create_gpu_volume',
+      'delete_gpu_volume',
+      'deploy_gpu_instance',
+      'destroy_gpu_instance',
+      'create_gpu_ssh_key',
+      'delete_gpu_ssh_key',
+      'add_gpu_ssh_key',
+      'run_gpu_command',
+      'gpu_instance_action',
+      'set_gpu_instance_max_runtime',
+      'gpu_workload_send',
+      'create_hosted_agent',
+      'delete_hosted_agent',
+      'rename_hosted_agent',
+      'hosted_agent_action',
+      'message_hosted_agent',
+      'save_hosted_agent_integration',
+      'disconnect_hosted_agent_integration',
+      'set_hosted_agent_channel_behavior',
+      'set_hosted_agent_model',
+      'set_hosted_agent_access',
+      'add_hosted_agent_skill',
+      'remove_hosted_agent_skill',
+      'add_hosted_agent_mcp_connector',
+      'remove_hosted_agent_mcp_connector'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'list_models',
+      'get_model',
+      'list_jobs',
+      'get_job',
+      'get_account_usage',
+      'get_platform_status'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.

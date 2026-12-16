@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { claudeRegistrySdkDescriptors } from '@shared/ai/claudecode/toolRegistry'
 import {
@@ -13,6 +14,7 @@ import {
 import type { Tool } from '@shared/ai/tool'
 import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import type { McpServer } from '@shared/data/types/mcpServer'
 
 function sanitizeDescription(value: string): string {
   let out = ''
@@ -30,11 +32,33 @@ function sanitizeDescription(value: string): string {
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
 
+function normalizeClaudeMcpSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '_')
+}
+
 // Claude Code keys an SDK MCP tool by its `mcpServers` record key (the `agent.mcps` entry, not the
 // display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
 function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
-  const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
-  return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
+  return `mcp__${normalizeClaudeMcpSegment(serverKey)}__${normalizeClaudeMcpSegment(toolName)}`
+}
+
+function matchesLiveExternalMcpApproval(
+  liveServer: McpServer,
+  tool: { sourceToolId?: string; toolName: string }
+): boolean {
+  const currentWireId = buildMcpToolWireId({
+    serverId: liveServer.id,
+    serverName: liveServer.name,
+    toolName: tool.toolName
+  })
+  const catalogId = tool.sourceToolId ?? currentWireId
+  if (resolveMcpSourceToolAccess(liveServer, { id: catalogId, name: tool.toolName }).approval === 'prompt') {
+    return true
+  }
+  if (currentWireId !== catalogId) {
+    return resolveMcpSourceToolAccess(liveServer, { id: currentWireId, name: tool.toolName }).approval === 'prompt'
+  }
+  return false
 }
 
 export function descriptorToTool(descriptor: ClaudeToolDescriptor, policy: ClaudeToolPolicy): Tool {
@@ -79,7 +103,9 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
       const tools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
 
       for (const tool of tools) {
-        const sourceAccess = resolveMcpSourceToolAccess(server, tool)
+        const sourceToolId =
+          tool.id || buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: tool.name })
+        const sourceAccess = resolveMcpSourceToolAccess(server, { id: sourceToolId, name: tool.name })
         if (!sourceAccess.enabled) continue
         descriptors.push({
           id: buildClaudeMcpRuntimeToolName(id, tool.name),
@@ -88,6 +114,7 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
           origin: 'mcp',
           sourceId: server.id,
           sourceName: server.name,
+          sourceToolId,
           sourceToolName: tool.name,
           sourceApproval: sourceAccess.approval
         })
@@ -151,6 +178,7 @@ function injectedRuntimeToolRequiringApproval(runtimeName: string): Tool {
 export interface ClaudeAgentToolPolicySnapshot {
   resolve(runtimeName: string): Tool | undefined
   isDisabled(runtimeName: string): boolean
+  isExternalMcpApprovalRequired?(runtimeName: string): boolean
   getPermissionMode(): AgentPermissionMode | undefined
   setPermissionMode(permissionMode: AgentPermissionMode | undefined): void
   update(agent: Pick<AgentEntity, 'mcps' | 'disabledTools'>): Promise<void>
@@ -168,6 +196,7 @@ export async function createClaudeAgentToolPolicySnapshot(
   } = {}
 ): Promise<ClaudeAgentToolPolicySnapshot> {
   let descriptors: ClaudeToolDescriptor[] = []
+  let attachedMcpIds: readonly string[] = []
   let policy = buildClaudeToolPolicy(agent)
   let disallowed = new Set<string>()
   let rebuildSequence = 0
@@ -177,6 +206,7 @@ export async function createClaudeAgentToolPolicySnapshot(
     // sequence so an older slow rebuild that resolves AFTER a newer one can't clobber the newer
     // policy's `disallowed`/`descriptors` (which would re-enable a just-disabled tool).
     const sequence = ++rebuildSequence
+    const nextMcpIds = [...(nextAgent.mcps ?? [])]
     const catalog = await listClaudeAgentToolDescriptors(nextAgent)
     if (sequence !== rebuildSequence) return
     const nextDescriptors = [...catalog.descriptors]
@@ -192,6 +222,7 @@ export async function createClaudeAgentToolPolicySnapshot(
         existingIds.add(descriptor.id)
       }
     }
+    attachedMcpIds = nextMcpIds
     descriptors = nextDescriptors
     // Same derivation as the build-time SDK `disallowedTools`, recomputed on every live update so a
     // mid-session disable is honored by `canUseTool` on the warm connection (registry exposure +
@@ -220,6 +251,71 @@ export async function createClaudeAgentToolPolicySnapshot(
 
     isDisabled(runtimeName) {
       return disallowed.has(runtimeName) || disallowed.has(normalizeClaudeBuiltinName(runtimeName))
+    },
+
+    isExternalMcpApprovalRequired(runtimeName) {
+      const descriptor = findRuntimeDescriptor(descriptors, runtimeName)
+      if (descriptor) {
+        if (descriptor.origin !== 'mcp') return false
+        try {
+          const liveServer = descriptor.sourceId
+            ? mcpServerService.findByIdOrName(descriptor.sourceId)
+            : descriptor.sourceName
+              ? mcpServerService.findByIdOrName(descriptor.sourceName)
+              : undefined
+          if (liveServer && (!descriptor.sourceId || liveServer.id === descriptor.sourceId)) {
+            return matchesLiveExternalMcpApproval(liveServer, {
+              sourceToolId: descriptor.sourceToolId,
+              toolName: descriptor.sourceToolName ?? descriptor.name
+            })
+          }
+        } catch {
+          // Keep the last-known descriptor policy if the live row is unreadable mid-turn.
+        }
+        return descriptor.sourceApproval === 'prompt'
+      }
+
+      if (!runtimeName.startsWith('mcp__')) return false
+      for (const mcpId of attachedMcpIds) {
+        const prefix = `mcp__${normalizeClaudeMcpSegment(mcpId)}__`
+        if (!runtimeName.startsWith(prefix)) continue
+        const rawToolName = runtimeName.slice(prefix.length)
+        if (!rawToolName) continue
+        try {
+          const liveServer = mcpServerService.findByIdOrName(mcpId)
+          if (!liveServer) continue
+          let cachedTool: { id?: string; name: string } | undefined
+          try {
+            const cachedTools = application.get('McpCatalogService').listTools(liveServer.id, { audience: 'model' })
+            if (Array.isArray(cachedTools)) {
+              cachedTool = cachedTools.find((tool) => buildClaudeMcpRuntimeToolName(mcpId, tool.name) === runtimeName)
+            }
+          } catch {
+            // Cache may not be ready yet; fall back to computing the catalog wire id below.
+          }
+          if (cachedTool) {
+            if (
+              matchesLiveExternalMcpApproval(liveServer, {
+                sourceToolId: cachedTool.id,
+                toolName: cachedTool.name
+              })
+            ) {
+              return true
+            }
+            continue
+          }
+          if (
+            matchesLiveExternalMcpApproval(liveServer, { toolName: rawToolName }) ||
+            (liveServer.disabledAutoApproveTools?.some((rule) => normalizeClaudeMcpSegment(rule) === rawToolName) ??
+              false)
+          ) {
+            return true
+          }
+        } catch {
+          // Ignore transient lookup failures for unrelated server entries.
+        }
+      }
+      return false
     },
 
     getPermissionMode() {
