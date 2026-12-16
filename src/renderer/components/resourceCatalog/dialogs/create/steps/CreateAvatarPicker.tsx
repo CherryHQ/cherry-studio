@@ -12,7 +12,10 @@ import {
   CherryIpAvatar,
   pickRandomCherryIpOutfit
 } from '@renderer/components/Avatar/CherryIpAvatar'
-import { AvatarPicker } from '@renderer/components/resourceCatalog/dialogs/components/AvatarPicker'
+import {
+  AvatarPicker,
+  UNSELECTED_COLOR_SWATCH_CLASS
+} from '@renderer/components/resourceCatalog/dialogs/components/AvatarPicker'
 import { prepareAvatarImage } from '@renderer/components/resourceCatalog/dialogs/components/prepareAvatarImage'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
@@ -183,7 +186,7 @@ export function CreateAvatarPicker({
                     'size-5 cursor-pointer rounded-full transition-transform hover:scale-110',
                     isColorSelected
                       ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
-                      : 'border border-foreground/40 focus-visible:border-ring'
+                      : UNSELECTED_COLOR_SWATCH_CLASS
                   )}
                 />
               </Tooltip>
