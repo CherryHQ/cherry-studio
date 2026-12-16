@@ -267,6 +267,7 @@ describe('headless Ghostty engine', () => {
     try {
       let result = query.step(core.revision)
       for (let n = 0; n < 30 && result.status === 'searching'; n++) result = query.step(core.revision)
+      expect(result.status).toBe('caught-up')
       expect(result.count).toBe(3)
       const navigate = (direction: 'next' | 'previous') => {
         const next = query.navigate(result.resultRevision, direction, core.revision)
@@ -279,7 +280,10 @@ describe('headless Ghostty engine', () => {
         { x: 7, y: 1 },
         { x: 0, y: 2 }
       ].entries()) {
-        expect(navigate('next')).toMatchObject({ index: position, range: { start: point } })
+        expect(position === 0 ? result.selected : navigate('next')).toMatchObject({
+          index: position,
+          range: { start: point }
+        })
         result = query.step(core.revision)
         expect(result.selected).toMatchObject({ index: position, range: { start: point } })
       }
@@ -298,7 +302,7 @@ describe('headless Ghostty engine', () => {
     const query = new TerminalSearch('scheduled-query', 1, { kind: 'terminal' }, 'find', core, index)
     let result = query.step(core.revision)
     for (let n = 0; n < 200 && result.status === 'searching'; n++) result = query.step(core.revision)
-    expect(result).toMatchObject({ status: 'caught-up', count: 5000 })
+    expect(result).toMatchObject({ status: 'caught-up', count: 5000, selected: { index: 0 } })
     query.close()
     index.dispose()
   })
