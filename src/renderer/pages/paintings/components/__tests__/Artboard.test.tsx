@@ -371,11 +371,77 @@ describe('Artboard', () => {
   })
 
   describe('prompt bar', () => {
-    it('shows the recorded model with the requested size alongside returned pixels', () => {
+    it('keeps 1792×1024 after switching away and back twice without submitting', () => {
+      const outputModel = { providerId: 'openai', model: 'dall-e-3' }
+      const painting = makePainting({ ...outputModel, requestedSize: '1792x1024' })
+      const board = <Artboard painting={painting} isLoading={false} outputModel={outputModel} />
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1.75, sizeLabel: '1792×1024' })
+      const { rerender } = render(board)
+      loadDisplayedImage(1792, 1024)
+      const image = document.querySelector('img')
+      expect(screen.getByText('dall-e-3 · 1792×1024')).toBeVisible()
+
+      for (let i = 0; i < 2; i++) {
+        mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1664 / 928, sizeLabel: '1664×928' })
+        rerender(
+          <Artboard
+            painting={{ ...painting, providerId: 'alibaba', model: 'qwen-image' }}
+            isLoading={false}
+            outputModel={outputModel}
+          />
+        )
+        expect(screen.getByText('dall-e-3 · 1792×1024')).toBeVisible()
+        mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+        rerender(board)
+        expect(document.querySelector('img')).toBe(image)
+        expect(screen.getByText('dall-e-3 · 1792×1024')).toBeVisible()
+      }
+    })
+
+    it.each([
+      [1792, 1024, '1792×1024'],
+      [4096, 2048, '1792×1024 → 4096×2048']
+    ] as const)('ignores same-model draft edits and reopened defaults for %s×%s', (width, height, label) => {
+      const outputModel = { providerId: 'openai', model: 'dall-e-3' }
+      const painting = makePainting({ ...outputModel, requestedSize: '1792x1024' })
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1.75, sizeLabel: '1792×1024' })
+      const board = <Artboard painting={painting} isLoading={false} outputModel={outputModel} />
+      const { rerender, unmount } = render(board)
+      loadDisplayedImage(width, height)
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1024 / 1792, sizeLabel: '1024×1792' })
+      rerender(
+        <Artboard
+          painting={{ ...painting, params: { size: '1024x1792' } }}
+          isLoading={false}
+          outputModel={outputModel}
+        />
+      )
+      expect(screen.getByText('dall-e-3 · ' + label)).toBeVisible()
+      rerender(
+        <Artboard
+          painting={{ ...painting, providerId: 'alibaba', model: 'qwen-image' }}
+          isLoading={false}
+          outputModel={outputModel}
+        />
+      )
+      expect(screen.getByText('dall-e-3 · ' + label)).toBeVisible()
+      unmount()
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+      render(board)
+      loadDisplayedImage(width, height)
+      expect(screen.getByText('dall-e-3 · ' + label)).toBeVisible()
+    })
+
+    it('shows the recorded model with the requested size alongside returned pixels', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1792' })
       render(
         <Artboard
-          painting={makePainting({ prompt: 'a landscape' })}
+          painting={makePainting({
+            requestedSize: '1024x1024',
+            prompt: 'a landscape',
+            providerId: 'silicon',
+            model: 'flux-schnell'
+          })}
           isLoading={false}
           outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
         />
@@ -386,11 +452,29 @@ describe('Artboard', () => {
       expect(screen.getByText('Flux Schnell · 1024×1024 → 4096×2048')).toBeVisible()
     })
 
+    it.each([
+      ['silicon', 'other-model'],
+      ['other-provider', 'flux-schnell']
+    ])('keeps the displayed pixels when the next request switches to %s/%s', (providerId, model) => {
+      const outputModel = { providerId: 'silicon', model: 'flux-schnell' }
+      const painting = makePainting(outputModel)
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+      const { rerender } = render(<Artboard painting={painting} isLoading={false} outputModel={outputModel} />)
+      loadDisplayedImage(1024, 1024)
+      expect(screen.getByText('Flux Schnell · 1024×1024')).toBeVisible()
+
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: 'Auto' })
+      rerender(<Artboard painting={{ ...painting, providerId, model }} isLoading={false} outputModel={outputModel} />)
+
+      expect(screen.getByText('Flux Schnell · 1024×1024')).toBeVisible()
+      expect(screen.queryByText(/Auto →/)).not.toBeInTheDocument()
+    })
+
     it('shows matching requested and returned sizes only once without an arrow', () => {
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '4096×2048' })
       render(
         <Artboard
-          painting={makePainting({ prompt: 'a landscape' })}
+          painting={makePainting({ prompt: 'a landscape', providerId: 'silicon', model: 'flux-schnell' })}
           isLoading={false}
           outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
         />
@@ -419,6 +503,7 @@ describe('Artboard', () => {
     })
 
     it('shows only returned pixels when there is no recorded output model', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
       render(<Artboard painting={makePainting({ prompt: 'a landscape', model: 'flux-schnell' })} isLoading={false} />)
 
       loadDisplayedImage(4096, 2048)
@@ -429,15 +514,18 @@ describe('Artboard', () => {
 
     it('clears returned pixels when switching files until the next image loads', async () => {
       const user = userEvent.setup()
-      render(<Artboard painting={makePainting({ prompt: 'a landscape' })} isLoading={false} />)
+      render(
+        <Artboard painting={makePainting({ prompt: 'a landscape', requestedSize: '1792x1024' })} isLoading={false} />
+      )
       loadDisplayedImage(4096, 2048)
-      expect(screen.getByText('4096×2048')).toBeVisible()
+      expect(screen.getByText('1792×1024 → 4096×2048')).toBeVisible()
 
       await user.click(screen.getByRole('button', { name: 'preview.next' }))
 
-      expect(screen.queryByText('4096×2048')).not.toBeInTheDocument()
+      expect(screen.queryByText(/4096×2048/)).not.toBeInTheDocument()
+      expect(screen.getByText('1792×1024')).toBeVisible()
       loadDisplayedImage(2048, 4096)
-      expect(screen.getByText('2048×4096')).toBeVisible()
+      expect(screen.getByText('1792×1024 → 2048×4096')).toBeVisible()
     })
 
     it('shows output metadata without an empty prompt trigger', () => {

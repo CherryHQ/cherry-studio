@@ -10,6 +10,7 @@ import {
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -116,22 +117,25 @@ export function projectGrokToolCall(tool: AcpToolCallState, output?: unknown): C
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     case 'edit_file':
-    case 'replace':
+    case 'replace': {
+      const oldString = asString(args.old_string ?? args.old_text ?? args.oldString)
+      const newString = asString(args.new_string ?? args.new_text ?? args.newString)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.old_string ?? args.old_text ?? args.oldString) !== undefined && {
-          oldString: asString(args.old_string ?? args.old_text ?? args.oldString)
-        }),
-        ...(asString(args.new_string ?? args.new_text ?? args.newString) !== undefined && {
-          newString: asString(args.new_string ?? args.new_text ?? args.newString)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.replace_all ?? args.replaceAll) !== undefined && {
           replaceAll: asBoolean(args.replace_all ?? args.replaceAll)
         }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'glob':
     case 'find_files':
       return {

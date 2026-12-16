@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
 
 import { application } from '@application'
 import {
@@ -42,18 +42,59 @@ function authorizationFor(row: ApiGatewayPairedDeviceRow): RemoteAuthorization {
   return { grants }
 }
 
+const activeNoiseGrant = and(
+  isNotNull(apiGatewayPairedDeviceTable.peerIdentity),
+  or(isNotNull(apiGatewayPairedDeviceTable.agentGrantId), isNotNull(apiGatewayPairedDeviceTable.configurationGrantId))
+)
+
 export class ApiGatewayPairedDeviceService {
   private get db() {
     return application.get('DbService').getDb()
   }
 
-  list(): ApiGatewayPairedDevice[] {
+  list({ includeRetired = false }: { includeRetired?: boolean } = {}): ApiGatewayPairedDevice[] {
     return this.db
       .select()
       .from(apiGatewayPairedDeviceTable)
       .orderBy(desc(apiGatewayPairedDeviceTable.createdAt))
       .all()
+      .filter((row) => includeRetired || !row.peerIdentity || row.agentGrantId || row.configurationGrantId)
       .map(rowToApiGatewayPairedDevice)
+  }
+
+  activeRemoteGrants() {
+    const { id, peerIdentity, agentGrantId, configurationGrantId } = apiGatewayPairedDeviceTable
+    return this.db
+      .select({ id, peerIdentity, agentGrantId, configurationGrantId })
+      .from(apiGatewayPairedDeviceTable)
+      .where(activeNoiseGrant)
+      .orderBy(asc(id))
+      .all()
+  }
+
+  revokeAllRemoteGrants(): void {
+    // Keep the device rows: deletion cascades to command receipts.
+    const rows = application
+      .get('DbService')
+      .withWriteTx((tx) =>
+        tx
+          .update(apiGatewayPairedDeviceTable)
+          .set({ agentGrantId: null, configurationGrantId: null })
+          .where(activeNoiseGrant)
+          .returning({ id: apiGatewayPairedDeviceTable.id })
+          .all()
+      )
+    if (rows.length)
+      notifyDataApiDataChange([
+        {
+          endpoint: '/api-gateway/paired-devices',
+          kind: 'membership',
+          entityIds: rows.map(({ id }) => id)
+        }
+      ])
+    // WAL/NORMAL can lose a committed revocation on power loss. A retry may update zero rows
+    // while the earlier commit still needs a checkpoint before the identity can be published.
+    application.get('DbService').checkpointTruncate()
   }
 
   approveRemote(input: ApiGatewayPairedDeviceMetadata & { peerIdentity: string; capabilities: RemoteCapability[] }): {
@@ -117,10 +158,17 @@ export class ApiGatewayPairedDeviceService {
     notifyDataApiDataChange([{ endpoint: '/api-gateway/paired-devices', kind: 'membership', entityIds: [deviceId] }])
   }
 
-  delete(id: string): void {
+  delete(id: string, { retiredOnly = false }: { retiredOnly?: boolean } = {}): void {
+    // A phone may have been approved again while its cleanup dialog was open.
+    const { peerIdentity, agentGrantId, configurationGrantId } = apiGatewayPairedDeviceTable
     const [row] = this.db
       .delete(apiGatewayPairedDeviceTable)
-      .where(eq(apiGatewayPairedDeviceTable.id, id))
+      .where(
+        and(
+          eq(apiGatewayPairedDeviceTable.id, id),
+          retiredOnly ? and(isNotNull(peerIdentity), isNull(agentGrantId), isNull(configurationGrantId)) : undefined
+        )
+      )
       .returning()
       .all()
     if (!row) throw DataApiErrorFactory.notFound('ApiGatewayPairedDevice', id)

@@ -1,6 +1,7 @@
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { mcpServerService, type PluginProjectedMcpServerInput } from '@data/services/McpServerService'
+import { pluginComponentService, type UpsertPluginComponentInput } from '@data/services/PluginComponentService'
 import { loggerService } from '@logger'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -19,11 +20,12 @@ export interface DeletedProjectedMcpServer {
 }
 
 export interface StagedPluginMcpProjection extends SyncPluginMcpResult {
+  readonly createdIds: readonly string[]
   readonly updatedIds: readonly string[]
   readonly deletedStaleServers: readonly DeletedProjectedMcpServer[]
 }
 
-function makePluginServerRef(pluginId: string, serverKey: string): string {
+function makeLegacyPluginServerRef(pluginId: string, serverKey: string): string {
   return `plugin:${pluginId}:${serverKey}`
 }
 
@@ -36,63 +38,126 @@ function toProjectedInput(
     name: server.name,
     type: server.type,
     isActive: enabled,
+    description: server.description,
+    logoUrl: server.logoUrl,
+    provider: server.provider,
+    providerUrl: server.providerUrl,
+    tags: server.tags,
     command: server.command,
     args: server.args,
     env: server.env,
     cwd: server.cwd,
     baseUrl: server.baseUrl,
     headers: server.headers,
-    reference: makePluginServerRef(pluginId, server.key),
+    reference: null,
     sourcePluginId: pluginId
   }
 }
 
 /**
- * Apply plugin-projected `mcp_server` creates, in-place updates, and stale-server
- * deletions synchronously inside the caller's SQLite transaction so installation and
- * MCP projection rows commit or roll back atomically.
+ * Apply plugin-projected `mcp_server` creates, in-place updates, `plugin_component` anchor sync,
+ * and stale-server deletions synchronously inside the caller's SQLite transaction so installation
+ * and MCP projection rows commit or roll back atomically.
  */
 export function applyPluginMcpProjectionTx(
   tx: DbOrTx,
   pluginId: string,
   servers: readonly ParsedPluginMcpServer[],
-  enabled: boolean
+  enabled: boolean,
+  options?: { readonly preserveServerKeys?: readonly string[] }
 ): StagedPluginMcpProjection {
   const existing = mcpServerService.listBySourcePluginIdTx(tx, pluginId)
-  const existingByRef = new Map(existing.map((row) => [row.reference ?? row.name, row]))
+  const existingById = new Map(existing.map((row) => [row.id, row]))
+  const existingComponents = pluginComponentService.listByPluginAndKindTx(tx, pluginId, 'mcp')
+  const existingByComponentKey = new Map<string, McpServer>()
+  const componentByTargetId = new Map(existingComponents.map((comp) => [comp.targetId, comp]))
+  for (const comp of existingComponents) {
+    const matched = existingById.get(comp.targetId)
+    if (matched) existingByComponentKey.set(comp.componentKey, matched)
+  }
+  const existingByLegacyRef = new Map(existing.filter((row) => row.reference).map((row) => [row.reference!, row]))
+
+  const preservedKeys = new Set(options?.preserveServerKeys ?? [])
+  const preservedTargetIds = new Set<string>()
+  for (const key of preservedKeys) {
+    const matched = existingByComponentKey.get(key) ?? existingByLegacyRef.get(makeLegacyPluginServerRef(pluginId, key))
+    if (matched) preservedTargetIds.add(matched.id)
+  }
+
   const desiredIds = new Set<string>()
   const serverIds: string[] = []
+  const createdIds: string[] = []
   const updatedIds: string[] = []
+  const componentEntries: Array<Omit<UpsertPluginComponentInput, 'pluginId' | 'kind'>> = []
 
   for (const server of servers) {
-    const ref = makePluginServerRef(pluginId, server.key)
-    const prev = existingByRef.get(ref)
+    const prev =
+      existingByComponentKey.get(server.key) ?? existingByLegacyRef.get(makeLegacyPluginServerRef(pluginId, server.key))
     const input = toProjectedInput(pluginId, server, enabled)
+    let targetId: string
 
     if (prev) {
       desiredIds.add(prev.id)
       mcpServerService.updatePluginProjectedTx(tx, prev.id, input)
       updatedIds.push(prev.id)
       serverIds.push(prev.id)
+      targetId = prev.id
     } else {
       const created = mcpServerService.createPluginProjectedTx(tx, input)
       desiredIds.add(created.id)
+      createdIds.push(created.id)
       serverIds.push(created.id)
+      targetId = created.id
+    }
+
+    componentEntries.push({
+      componentKey: server.key,
+      targetId,
+      relativePath: server.relativeDir ?? null
+    })
+  }
+
+  for (const preservedId of preservedTargetIds) {
+    if (desiredIds.has(preservedId)) continue
+    const prevComp = componentByTargetId.get(preservedId)
+    if (prevComp) {
+      componentEntries.push({
+        componentKey: prevComp.componentKey,
+        targetId: prevComp.targetId,
+        relativePath: prevComp.relativePath
+      })
     }
   }
 
   const deletedStaleServers: DeletedProjectedMcpServer[] = []
   for (const stale of existing) {
-    if (desiredIds.has(stale.id)) continue
+    if (desiredIds.has(stale.id) || preservedTargetIds.has(stale.id)) continue
     const affectedAgentIds = mcpServerService.deleteTx(tx, stale.id)
     deletedStaleServers.push({ server: stale, affectedAgentIds })
   }
 
+  pluginComponentService.syncKindTx(tx, pluginId, 'mcp', componentEntries)
+
   return {
     serverIds,
     count: serverIds.length,
+    createdIds,
     updatedIds,
     deletedStaleServers
+  }
+}
+
+function triggerServerToolsRefresh(
+  catalog: ReturnType<typeof application.get<'McpCatalogService'>>,
+  pluginId: string,
+  serverId: string
+): void {
+  try {
+    void catalog.refreshTools(serverId).catch((error) => {
+      logger.warn('Failed to refresh tools for plugin MCP server', { pluginId, serverId, error })
+    })
+  } catch (error) {
+    logger.warn('Failed to schedule tools refresh for plugin MCP server', { pluginId, serverId, error })
   }
 }
 
@@ -108,6 +173,13 @@ export async function finalizePluginMcpProjection(
   const runtime = application.get('McpRuntimeService')
   const catalog = application.get('McpCatalogService')
 
+  for (const id of staged.createdIds) {
+    mcpServerService.notifyChanged(id)
+    if (enabled) {
+      triggerServerToolsRefresh(catalog, pluginId, id)
+    }
+  }
+
   for (const id of staged.updatedIds) {
     mcpServerService.notifyChanged(id)
     if (!enabled) {
@@ -115,11 +187,11 @@ export async function finalizePluginMcpProjection(
         logger.warn('Failed to stop updated disabled plugin MCP server', { pluginId, serverId: id, error })
       })
     } else {
-      try {
-        catalog.clearSharedToolsCache(id)
-      } catch (error) {
-        logger.warn('Failed to clear shared tools cache for plugin MCP server', { pluginId, serverId: id, error })
-      }
+      // The package dir path is version-independent, so the launch config (and connection key) is unchanged;
+      // without an explicit restart the runtime keeps the process that loaded the old package files.
+      void runtime.restartServer(id, null).catch((error) => {
+        logger.warn('Failed to restart upgraded plugin MCP server', { pluginId, serverId: id, error })
+      })
     }
   }
 
@@ -157,14 +229,22 @@ export async function syncPluginMcpProjection(
 export async function setPluginMcpProjectionEnabled(pluginId: string, enabled: boolean): Promise<void> {
   const servers = mcpServerService.listBySourcePluginId(pluginId)
   const runtime = application.get('McpRuntimeService')
+  const catalog = application.get('McpCatalogService')
 
   for (const server of servers) {
     mcpServerService.update(server.id, { isActive: enabled })
-    if (!enabled) {
-      await runtime.stopServer(server.id).catch((error) => {
-        logger.warn('Failed to stop disabled plugin MCP server', { pluginId, serverId: server.id, error })
-      })
+    if (enabled) {
+      triggerServerToolsRefresh(catalog, pluginId, server.id)
     }
+  }
+  if (!enabled && servers.length > 0) {
+    await Promise.allSettled(
+      servers.map((server) =>
+        runtime.stopServer(server.id).catch((error) => {
+          logger.warn('Failed to stop disabled plugin MCP server', { pluginId, serverId: server.id, error })
+        })
+      )
+    )
   }
   logger.info('Updated plugin MCP servers enabled state', { pluginId, count: servers.length, enabled })
 }
@@ -174,7 +254,7 @@ export async function removePluginMcpProjection(pluginId: string): Promise<void>
   const runtime = application.get('McpRuntimeService')
 
   for (const server of servers) {
-    await runtime.removeServer(server.id).catch((error) => {
+    await runtime.removeServer(server.id, { allowPluginManaged: true }).catch((error) => {
       logger.warn('Failed to remove plugin MCP server via runtime; deleting DB row directly', {
         pluginId,
         serverId: server.id,
