@@ -1,7 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { streamFrameService } from '@renderer/services/StreamFrameService'
-import { type Continuation, type RevealChunk, type RevealUnit, splitStream } from '@renderer/utils/streamUnits'
+import {
+  type Continuation,
+  type RevealChunk,
+  type RevealUnit,
+  splitStream,
+  streamFenceMarker
+} from '@renderer/utils/streamUnits'
 
 interface UseSmoothStreamOptions {
   onUpdate: (text: string) => void
@@ -45,6 +51,21 @@ function enqueue(q: ReturnType<typeof createQueue>, split: ReturnType<typeof spl
   }
 }
 
+// Keep splitStream's Markdown boundaries intact. Inside a fence only possible delimiters are held.
+function hasIncompleteMarkdown(rest: string, fence: string) {
+  if (fence) return true
+  const newline = rest.indexOf('\n')
+  const line = newline < 0 ? rest : rest.slice(0, newline + 1)
+  if (newline < 0 && /^ {0,3}(`{1,2}|~{1,2})$/.test(line)) return true
+  if (streamFenceMarker(line, fence)) return newline < 0 || rest.indexOf('\n', newline + 1) < 0
+  return newline < 0 && /^\s*\|/.test(line)
+}
+
+function canStallFlush(q: ReturnType<typeof createQueue>, { unit, markdown }: UseSmoothStreamOptions) {
+  if (unit !== 'word' || q.done || q.backlog || !q.rest) return false
+  return !markdown || !hasIncompleteMarkdown(q.rest, q.fence)
+}
+
 export function useSmoothStream(options: UseSmoothStreamOptions) {
   const [pending, setPending] = useState(false)
   const config = useRef(options)
@@ -60,14 +81,11 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
 
   const scheduleStallFlush = useCallback((advance: (now: number) => void) => {
     const q = state.current!
-    if (stallTimer.current !== undefined || config.current.unit !== 'word' || q.done || q.backlog || !q.rest) return
+    if (stallTimer.current !== undefined || !canStallFlush(q, config.current)) return
     stallTimer.current = setTimeout(function flushStalled() {
       stallTimer.current = undefined
-      const { unit, markdown } = config.current
-      if (unit !== 'word' || q.done || q.backlog || !q.rest) return
-      // A partial fence must stay together so the next arrival can establish its delimiter.
-      if (markdown && /^ {0,3}(?:`+|~+)$/.test(q.rest)) return
-      enqueue(q, splitStream(q.rest, unit, true, q.fence, markdown, q.continuation))
+      if (!canStallFlush(q, config.current)) return
+      enqueue(q, splitStream(q.rest, 'word', true, q.fence, config.current.markdown, q.continuation))
       setPending(true)
       streamFrameService.request(advance)
     }, WORD_STALL_FLUSH_MS)

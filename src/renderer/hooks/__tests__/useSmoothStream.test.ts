@@ -249,6 +249,72 @@ describe('useSmoothStream', () => {
       })
       expect(lastText(onUpdate)).toBe('```ts\ncode\nnext')
     })
+
+    it('resumes word playback after a pause midway through an empty block’s closing fence', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => result.current.addChunk('~~~txt\n~~'))
+      expect.soft(vi.getTimerCount()).toBe(0)
+      act(() => {
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect.soft(onUpdate).not.toHaveBeenCalled()
+      act(() => {
+        result.current.addChunk('~\nNext sentence ')
+        result.current.addChunk('more')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('~~~txt\n~~~\nNext sentence ')
+    })
+
+    it('waits for the opening fence and first code line to finish across pauses', () => {
+      const { result, onUpdate } = wordStream()
+      for (const chunk of ['```ts', '\nconst x = 3.14']) {
+        act(() => {
+          result.current.addChunk(chunk)
+          vi.advanceTimersByTime(500)
+          tick(16, 60)
+        })
+        expect.soft(onUpdate).not.toHaveBeenCalled()
+      }
+      act(() => {
+        result.current.addChunk('\nnext')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('```ts\nconst x = 3.14\nnext')
+    })
+
+    it('keeps code playback when a possible closing fence gains a nonblank suffix', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('```ts\ncode\n')
+        tick(16, 60)
+        result.current.addChunk('``` ')
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect.soft(lastText(onUpdate)).toBe('```ts\ncode\n')
+      act(() => {
+        result.current.addChunk('not closer\nnext')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('```ts\ncode\n``` not closer\nnext')
+    })
+
+    it('holds a partial table header across a pause until the newline', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('| City | Name')
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect(onUpdate).not.toHaveBeenCalled()
+      act(() => {
+        result.current.addChunk(' |\n')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('| City | Name |\n')
+    })
   })
 
   it('waits for a phrase boundary and releases the final unpunctuated phrase', () => {
