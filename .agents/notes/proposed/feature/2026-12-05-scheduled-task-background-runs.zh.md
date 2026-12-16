@@ -60,7 +60,7 @@ Status: proposed
 
 - 报告通过 [AgentSessionDeliveryService.ts](../../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts) 作为持久的会话投递进入目标对话。发送方是运行会话。接收方是绑定的对话（`accept`，`replyPolicy: 'none'`）或一个新对话（`acceptWithNewSession`）。已接受的投递在重启后仍然存在，并在接收方空闲时派发，与现在的跨会话投递一致。
 - 派发会唤醒接收方智能体执行一轮转述：它把报告当作发给自己的投递消息读取，并回复用户。用户读的是这条回复，而不是报告。投递消息和转述回复都进入对话的原生历史，因此用户的下一条消息和下一次 fork 都能看到这份报告。绑定的对话积累的是报告和转述，而不是运行过程。
-- 投递信封新增一个带类型的定时运行判别字段，携带任务 id 和运行 id，与现有的委托判别字段并列。渲染层把这类投递显示为一行标记，写明任务和触发时间并链接到运行记录，从不显示报告原文。标记读取的是信封快照，因此运行会话被删除后仍可阅读；已完成运行的会话在投递后立即删除（§7）。
+- 投递信封新增一个带类型的定时运行判别字段，携带任务 id 和运行 id，与现有的委托判别字段并列。渲染层把这类投递显示为一行标记，写明任务和触发时间并链接到运行记录，从不显示报告原文。全局搜索不收录报告，搜索的对话预览把报告显示为标记。标记读取的是信封快照，因此运行会话被删除后仍可阅读；已完成运行的会话在投递后立即删除（§7）。
 - 新建会话：只有存在报告时才创建对话。对话以任务名和触发时间命名，作为该智能体的普通对话出现在列表中。它共享运行的工作区（§6）。它的 `taskId` 为空，由审计行把它和那次运行关联起来，并由一条任务对话关联（§6）把它和任务关联起来。
 - 转述轮失败时，投递消息及其错误留在对话中，与其他失败的投递一致，审计记录 `relay-failed`。转述轮被中断（例如用户点了停止，或应用退出时转述还在进行）时记录 `relayed`，因为报告已经送到对话里。
 - 投递未被接受的报告（目标对话已被删除，或投递写入因备份、回收站清除或生命周期操作而暂停）记为 `undelivered`。运行会话保存着它唯一的副本，并按 7 天保留期处理。
@@ -246,7 +246,7 @@ Status: proposed
 - AC1 — 任务的每次触发（包括补跑和立即运行）都在新的、归属任务的后台会话中运行，不向任何对话写入运行过程。(verification: unit; owner: implementation author)
 - AC2 — Claude Code 或 Pi Durable 上使用已有会话的运行，从绑定对话最近一条可 fork 回复处的 fork 开始，并在绑定对话的工作区和工作区环境中进行；不产生工作区副本。(verification: unit + Electron; owner: implementation author)
 - AC3 — 在没有 fork 的 runtime 上、没有可 fork 的回复时，或 fork 准备失败后，使用已有会话的运行从空上下文开始、在同一工作区中进行，记录 `fresh` 及其原因，且仍把报告投递到绑定的对话。(verification: unit + Electron with a local Agent; owner: implementation author)
-- AC4 — 报告作为带定时运行判别字段的持久会话投递送达，在空闲的接收方中恰好启动一轮转述，等待期间可跨越重启，对用户的下一轮和在其转述之后开始的每次 fork 可见，并显示为链接到运行记录的一行标记、不显示原文。(verification: unit + Electron; owner: implementation author)
+- AC4 — 报告作为带定时运行判别字段的持久会话投递送达，在空闲的接收方中恰好启动一轮转述，等待期间可跨越重启，对用户的下一轮和在其转述之后开始的每次 fork 可见，并显示为链接到运行记录的一行标记、不显示原文，也不进入全局搜索。(verification: unit + Electron; owner: implementation author)
 - AC5 — 报告为 null 或最终回复为空的已完成运行，以及所有失败、取消、超时、跳过、合并或错过的运行，都不投递任何内容，也不创建对话。(verification: unit; owner: implementation author)
 - AC6 — 每个给出有效结果的已完成运行都把概要存入其审计行；Claude Code、Codex 和 Pi Durable 的运行在回合结束时强制结果 schema；没有有效结果的运行（包括用尽结构化输出重试次数的 Claude Code 回合）把最终回复保留为报告且不存概要；概要文本从不进入对话。(verification: unit; owner: implementation author)
 - AC7 — 有报告的新建会话运行恰好创建一个该智能体的普通对话，其第一条消息是该投递，位于运行的工作区中，并由其审计行关联。(verification: unit + renderer; owner: implementation author)
