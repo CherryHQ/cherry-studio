@@ -3,16 +3,18 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { PiRuntimeDriver } from '@main/ai/runtime/pi/PiRuntimeDriver'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
+import { BaseService } from '@main/core/lifecycle'
 
 const { restoreJournalMock, closeSessionForArchive } = vi.hoisted(() => ({
   restoreJournalMock: { hasPendingRestore: vi.fn(() => false) },
@@ -42,10 +44,14 @@ describe('sweepAgentOrphans', () => {
   const applicationGet = application.get as Mock
   const originalApplicationGet = applicationGet.getMockImplementation()!
   const runtimeClaimedResumeTokens = new Set<string>()
+  let storage: AgentWorkspaceStorageService
   let root: string
   let workspacesRoot: string
 
   beforeEach(() => {
+    BaseService.resetInstances()
+    storage = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
     restoreJournalMock.hasPendingRestore.mockReturnValue(false)
     runtimeClaimedResumeTokens.clear()
     closeSessionForArchive.mockResolvedValue(undefined)
@@ -62,8 +68,8 @@ describe('sweepAgentOrphans', () => {
     // Mirrors pathRegistry: system workspaces live *inside* the agents data root.
     root = mkdtempSync(path.join(tmpdir(), 'cs-agent-sweep-'))
     workspacesRoot = path.join(root, 'system')
-    ;(application.getPath as Mock).mockImplementation((key: string) => {
-      if (key === 'feature.agents.data') return root
+    ;(application.getPath as Mock).mockImplementation((key: string, file?: string) => {
+      if (key === 'feature.agents.data') return file ? path.join(root, file) : root
       if (key === 'feature.agents.system_workspaces') return workspacesRoot
       return `/mock/${key}`
     })
@@ -93,15 +99,27 @@ describe('sweepAgentOrphans', () => {
     await dbh.db
       .insert(agentSessionTable)
       .values({ id: sessionId, agentId: null, name: sessionId, workspaceId: `ws-${sessionId}`, orderKey: 'a0' })
+    const ctx = dbh.db
+      .insert(agentSessionContextTable)
+      .values({
+        sessionId,
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: `/tmp/${sessionId}` },
+        nativeThreadId: resumeToken,
+        status: 'active'
+      })
+      .returning()
+      .get()
+    const msgId = `msg-${sessionId}`
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, sessionId),
-      id: `msg-${sessionId}`,
+      id: msgId,
       sessionId,
+      contextId: ctx.id,
       role: 'user',
       data: { parts: [{ type: 'text', text: 'hi' }] },
       searchableText: 'hi',
-      status: 'success',
-      runtimeResumeToken: resumeToken
+      status: 'success'
     })
   }
 
@@ -185,16 +203,21 @@ describe('sweepAgentOrphans', () => {
     expect(existsSync(dateDir)).toBe(false)
   })
 
-  it('retains orphan files and deletion intent until native shutdown succeeds', async () => {
+  it('defers reclaim for retained work without closing the conversation by its old directory name', async () => {
     const orphan = path.join(workspacesRoot, '2026-08-19', 'session-purged')
     mkdirSync(orphan, { recursive: true })
     writeFileSync(path.join(orphan, 'output.txt'), 'recoverable output')
     makeStale(orphan)
-    closeSessionForArchive.mockRejectedValueOnce(new Error('native process still open'))
+    const usageId = await storage.acquireUsage({
+      sessionId: 'session-purged',
+      cwd: orphan,
+      owner: { kind: 'runtime', contextId: 'retained' }
+    })
+    closeSessionForArchive.mockRejectedValue(new Error('GC must not close a conversation'))
     await sweepAgentOrphans()
     expect(existsSync(path.join(orphan, 'output.txt'))).toBe(true)
-    expect(existsSync(`${orphan}.storage.json`)).toBe(true)
-    makeStale(`${orphan}.storage.json`)
+    expect(closeSessionForArchive).not.toHaveBeenCalled()
+    storage.releaseUsage(usageId)
     await sweepAgentOrphans()
     expect(existsSync(orphan)).toBe(false)
     expect(existsSync(`${orphan}.storage.json`)).toBe(false)
@@ -248,7 +271,7 @@ describe('sweepAgentOrphans', () => {
     it('hands each driver the resume tokens of surviving sessions', async () => {
       await seedSessionWithToken('session-live', 'token-live')
       let seen: ReadonlySet<string> | undefined
-      registerDriver('pi', async (tokens) => {
+      registerDriver('claude-code', async (tokens) => {
         seen = tokens
         return { removed: ['/tmp/reclaimed.jsonl'] }
       })
@@ -259,73 +282,16 @@ describe('sweepAgentOrphans', () => {
       expect(removed).toContain('/tmp/reclaimed.jsonl')
     })
 
-    it('keeps a trashed session’s runtime state and reclaims it once the session row is purged', async () => {
-      const piSessions = path.join(root, 'pi-sessions')
-      mkdirSync(piSessions, { recursive: true })
-      const transcript = path.join(piSessions, '2026-08-19T00-00-00-000Z_token-live.jsonl')
-      writeFileSync(transcript, 'x')
-      utimesSync(transcript, STALE_SECONDS, STALE_SECONDS)
-      ;(application.getPath as Mock).mockImplementation((key: string) => {
-        if (key === 'feature.agents.data') return root
-        if (key === 'feature.agents.system_workspaces') return workspacesRoot
-        if (key === 'feature.agents.pi.sessions') return piSessions
-        return path.join(root, `unused-${key}`)
-      })
-      runtimeDriverRegistry.register(new PiRuntimeDriver())
-
-      // Trashed (soft-deleted) session: its message rows — and so its token — survive.
-      await seedSessionWithToken('session-trashed', 'token-live')
-      await dbh.db
-        .update(agentSessionTable)
-        .set({ deletedAt: Date.now() })
-        .where(eq(agentSessionTable.id, 'session-trashed'))
-
-      await sweepAgentOrphans()
-      expect(existsSync(transcript)).toBe(true)
-
-      // Purge drops the session row; the FK cascade takes its token with it.
-      await dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, 'session-trashed'))
-      const { removed } = await sweepAgentOrphans()
-
-      expect(removed).toContain(transcript)
-      expect(existsSync(transcript)).toBe(false)
-    })
-
-    it('keeps a runtime-claimed pi transcript until a later snapshot releases it', async () => {
-      const piSessions = path.join(root, 'pi-sessions')
-      mkdirSync(piSessions, { recursive: true })
-      const transcript = path.join(piSessions, '2026-08-19T00-00-00-000Z_token-runtime-only.jsonl')
-      writeFileSync(transcript, 'x')
-      utimesSync(transcript, STALE_SECONDS, STALE_SECONDS)
-      ;(application.getPath as Mock).mockImplementation((key: string) => {
-        if (key === 'feature.agents.data') return root
-        if (key === 'feature.agents.system_workspaces') return workspacesRoot
-        if (key === 'feature.agents.pi.sessions') return piSessions
-        return path.join(root, `unused-${key}`)
-      })
-      runtimeDriverRegistry.register(new PiRuntimeDriver())
-      runtimeClaimedResumeTokens.add('token-runtime-only')
-
-      await sweepAgentOrphans()
-      expect(existsSync(transcript)).toBe(true)
-
-      runtimeClaimedResumeTokens.clear()
-      const { removed } = await sweepAgentOrphans()
-
-      expect(removed).toContain(transcript)
-      expect(existsSync(transcript)).toBe(false)
-    })
-
     it('isolates a failing runtime so the others still reclaim', async () => {
       registerDriver('failing-runtime', async () => {
         throw new Error('runtime reclaim exploded')
       })
-      registerDriver('pi', async () => ({ removed: ['/tmp/pi.jsonl'] }))
+      registerDriver('claude-code', async () => ({ removed: ['/tmp/claude.jsonl'] }))
 
       const { removed, failedDrivers } = await sweepAgentOrphans()
 
       expect(failedDrivers).toEqual(['failing-runtime'])
-      expect(removed).toContain('/tmp/pi.jsonl')
+      expect(removed).toContain('/tmp/claude.jsonl')
     })
   })
 })

@@ -10,14 +10,9 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
+import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
-import {
-  createOutputTail,
-  crossPlatformSpawn,
-  executeCommand,
-  terminateProcessTree,
-  waitForProcessExit
-} from '@main/utils/processRunner'
+import { createOutputTail, executeCommand } from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -54,8 +49,6 @@ import {
 const logger = loggerService.withContext('DeepSeekHarnessService')
 
 const START_TIMEOUT_MS = 30_000
-const GRACEFUL_STOP_TIMEOUT_MS = 3000
-const FORCE_STOP_TIMEOUT_MS = 1000
 const OUTPUT_CAPTURE_LIMIT = 32 * 1024
 const DIAGNOSTIC_LIMIT = 2000
 const NO_KEY_PLACEHOLDER = 'no-key-required'
@@ -79,6 +72,7 @@ interface GatewayLaunch {
   apiKey: string
   env: NodeJS.ProcessEnv
   dispose: () => Promise<void>
+  setModel: (modelId: string) => boolean
 }
 
 interface GatewayTarget {
@@ -86,14 +80,24 @@ interface GatewayTarget {
   modelId: string
 }
 
-interface DeepSeekHarnessAcpLaunch {
-  nativeModel: string
-  gateway?: Omit<GatewayLaunch, 'apiKey'>
+interface PreparedAgentGateway {
+  patchPath: string
+  env: NodeJS.ProcessEnv
+  dispose: () => Promise<void>
+  contextWindow?: number
+  modelSwitch?: {
+    contextWindow?: number
+    pending(): { id: string; contextWindow?: number; authorize(): boolean } | undefined
+  }
 }
+
+export type DeepSeekHarnessModelOverride =
+  | { kind: 'native'; modelId: string }
+  | { kind: 'cherry'; modelId: UniqueModelId }
 
 @Injectable('DeepSeekHarnessService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['ApiGatewayService'])
+@DependsOn(['ApiGatewayService', 'ProcessManager'])
 export class DeepSeekHarnessService extends BaseService {
   private readonly operationMutex = new Mutex()
   private status: ManagedToolStatus = 'stopped'
@@ -162,9 +166,32 @@ export class DeepSeekHarnessService extends BaseService {
     })
   }
 
-  async prepareAgent(sessionId?: string): Promise<DeepSeekHarnessAcpLaunch | undefined> {
+  async prepareAgent(
+    sessionId?: string,
+    overrideSelection?: DeepSeekHarnessModelOverride
+  ): Promise<{ nativeModel: string; gateway?: PreparedAgentGateway } | undefined> {
     return this.operationMutex.runExclusive(async () => {
-      const state = application.get('PreferenceService').get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
+      if (overrideSelection?.kind === 'native') return undefined
+      const preferences = application.get('PreferenceService')
+      const state = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
+      if (overrideSelection?.kind === 'cherry') {
+        // Only the shipped ACP profile has the `acp` entry the gateway patch selects the model through.
+        if (!sessionId) throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
+        const settings = normalizeDeepSeekHarnessSettings(state?.providers[CLI_API_GATEWAY_PROVIDER_ID]?.config)
+        const target = this.resolveGatewayTarget(overrideSelection.modelId)
+        const { patchPath, env, dispose } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId, {
+          includeCatalog: false
+        })
+        return {
+          nativeModel: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, target.modelId]),
+          gateway: {
+            patchPath,
+            env,
+            dispose,
+            contextWindow: target.model.contextWindow
+          }
+        }
+      }
       if (!state?.current) return
       const selected = state.providers[state.current]
       const uniqueModelId = selected?.modelId
@@ -177,10 +204,33 @@ export class DeepSeekHarnessService extends BaseService {
       // Only the shipped ACP profile has the `acp` entry the gateway patch selects the model through.
       if (!sessionId) throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
       const target = await this.applyGatewaySelection({ uniqueModelId, ...settings })
-      const { patchPath, env, dispose } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId)
+      const { patchPath, env, dispose, setModel } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId)
+      let authorizedModel = uniqueModelId
       return {
         nativeModel: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, target.modelId]),
-        gateway: { patchPath, env, dispose }
+        gateway: {
+          patchPath,
+          env,
+          dispose,
+          modelSwitch: {
+            contextWindow: target.model.contextWindow,
+            pending: () => {
+              const selection = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
+              const modelId = selection?.providers[CLI_API_GATEWAY_PROVIDER_ID]?.modelId
+              if (selection?.current !== CLI_API_GATEWAY_PROVIDER_ID || !modelId || modelId === authorizedModel) return
+              const next = this.resolveGatewayTarget(modelId)
+              return {
+                id: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, next.modelId]),
+                contextWindow: next.model.contextWindow,
+                authorize: () => {
+                  if (!setModel(next.modelId)) return false
+                  authorizedModel = modelId
+                  return true
+                }
+              }
+            }
+          }
+        }
       }
     })
   }
@@ -200,7 +250,8 @@ export class DeepSeekHarnessService extends BaseService {
     target: GatewayTarget,
     settings: DeepSeekHarnessSettings,
     plugin: 'acp' | 'agent-default-model',
-    sessionId?: string
+    sessionId?: string,
+    options?: { includeCatalog?: boolean }
   ): Promise<GatewayLaunch> {
     const dir = await mkdtemp(application.getPath('app.temp', 'dsh-gateway-'))
     const cleanup = () =>
@@ -228,7 +279,9 @@ export class DeepSeekHarnessService extends BaseService {
             agentPreset: settings.agentPreset
           },
           plugin,
-          LAUNCH_GATEWAY_CREDENTIAL_REF
+          LAUNCH_GATEWAY_CREDENTIAL_REF,
+          (options?.includeCatalog ?? plugin === 'acp') ? await getGatewayModelCatalog() : undefined,
+          { replaceRouteModels: options?.includeCatalog === false }
         )
         const patchPath = path.join(dir, 'gateway.patch.yml')
         await writeFile(patchPath, patch, { mode: 0o600 })
@@ -236,6 +289,7 @@ export class DeepSeekHarnessService extends BaseService {
           patchPath,
           apiKey: lease.apiKey,
           env: { [LAUNCH_GATEWAY_CREDENTIAL_REF]: lease.apiKey },
+          setModel: lease.setModel,
           dispose: () => {
             lease.dispose()
             return cleanup()
@@ -482,16 +536,14 @@ export class DeepSeekHarnessService extends BaseService {
     })
     const patch = gateway ? ['--patch', gateway.patchPath] : []
 
-    const child = crossPlatformSpawn(
-      runtime.path,
-      ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'],
-      {
+    const child = application
+      .get('ProcessManager')
+      .spawn('deepseek-harness', runtime.path, ['web', ...patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
         cwd: application.getPath('feature.deepseek_harness.workspace'),
         env,
         detached: !isWin,
         stdio: ['ignore', 'pipe', 'pipe']
-      }
-    )
+      })
     this.child = child
     const handleTermination = (code: number | null, signal: NodeJS.Signals | null) =>
       this.handleChildTermination(child, code, signal)
@@ -533,21 +585,7 @@ export class DeepSeekHarnessService extends BaseService {
     const child = this.child
     if (!child) return
     this.stoppingChild = child
-    if (process.platform === 'win32') {
-      // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on stop.
-      await terminateProcessTree(child, true, 'DeepSeek Harness')
-      if (!(await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS))) {
-        throw new Error('DeepSeek Harness did not exit after forced termination')
-      }
-      return
-    }
-    await terminateProcessTree(child, false, 'DeepSeek Harness')
-    if (await waitForProcessExit(child, GRACEFUL_STOP_TIMEOUT_MS)) return
-
-    await terminateProcessTree(child, true, 'DeepSeek Harness')
-    if (!(await waitForProcessExit(child, FORCE_STOP_TIMEOUT_MS))) {
-      throw new Error('DeepSeek Harness did not exit after forced termination')
-    }
+    await application.get('ProcessManager').get('deepseek-harness')?.stop()
   }
 }
 

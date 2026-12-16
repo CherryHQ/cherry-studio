@@ -21,7 +21,7 @@ import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -64,23 +64,31 @@ export function buildAgentMcpServers(
   mountedServers: ReadonlySet<string>,
   mcpServerSnapshots?: McpServerSnapshotMap,
   linkedChannelSnapshot?: LinkedChannelSnapshot,
-  agentDataPath = session.workspace.path,
+  agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  contextId?: string
 ): Record<string, AgentMcpServer> {
+  const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,
-    roots: [{ uri: pathToFileURL(session.workspace.path).toString(), name: session.workspace.name }]
+    roots: [
+      { uri: pathToFileURL(workingDirectory).toString(), name: session.environment?.name ?? session.workspace.name }
+    ]
   }
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
-  const { hostTools, resourceCreateEnabled, selfConfigEnabled } = resolveAgentMcpToolExposure(agent, { channelLinked })
+  const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } = resolveAgentMcpToolExposure(agent, {
+    channelLinked,
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
+  })
 
+  const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
       const serverSnapshot = mcpServerSnapshots?.get(mcpId)
@@ -95,6 +103,16 @@ export function buildAgentMcpServers(
         throw new Error(`MCP server not found in request snapshot: ${mcpId}`)
       }
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
+      const existingMount = mountedMcpServerIds.get(legacyServer.id)
+      if (existingMount !== undefined) {
+        logger.warn('Skipping duplicate MCP server mount with the same server id', {
+          serverId: legacyServer.id,
+          mcpId,
+          existingMount
+        })
+        continue
+      }
+      mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,
@@ -122,12 +140,14 @@ export function buildAgentMcpServers(
         agentId: agent.id,
         agentDataPath,
         sessionId: session.id,
+        contextId,
         workspaceSource,
-        workspacePath: session.workspace.path,
+        workspacePath: workingDirectory,
         trustedNotifyChannels: notificationContext.channels,
         allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
         resourceCreateEnabled,
         selfConfigEnabled,
+        genUiEnabled,
         getKnowledgeAccess: () => {
           const liveAgent = agentService.getAgent(agent.id)
           return {
@@ -169,7 +189,7 @@ export function buildAgentMcpServers(
       connect: serveAgentMcpServer(() =>
         createAssistantFileToolsServer({
           sessionId: session.id,
-          workspacePath: session.workspace.path,
+          workspacePath: workingDirectory,
           workspaceType: session.workspace.type
         })
       )

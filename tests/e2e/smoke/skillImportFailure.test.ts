@@ -45,7 +45,12 @@ test('local skill import reports complete Chinese failures and installs valid ZI
   const fixtureRoot = testInfo.outputPath('fixtures')
   await mkdir(fixtureRoot, { recursive: true })
   const unique = `skill-import-${Date.now()}`
-  const names = { root: `${unique}-root`, nested: `${unique}-nested`, directory: `${unique}-directory` }
+  const names = {
+    root: `${unique}-root`,
+    nested: `${unique}-nested`,
+    directory: `${unique}-directory`,
+    delayedDirectory: `${unique}-delayed-directory`
+  }
   const descriptor = (name: string) =>
     Buffer.from(`---\nname: ${name}\ndescription: Local import smoke fixture ${name}\n---\n# Skill\n`)
   const archives = [
@@ -59,17 +64,18 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await writeFile(path.join(fixtureRoot, fixture.name), await archive.generateAsync({ type: 'nodebuffer' }))
   }
   const directories = [
-    { name: 'empty-dir', entry: null },
-    { name: 'parent-only-dir', entry: `${unique}/SKILL.md` },
-    { name: 'valid-dir', entry: 'SKILL.md' }
+    { name: 'empty-dir', entry: null, skill: null },
+    { name: 'parent-only-dir', entry: `${unique}/SKILL.md`, skill: `${unique}-parent-only` },
+    { name: 'valid-dir', entry: 'SKILL.md', skill: names.directory },
+    { name: 'delayed-dir', entry: 'SKILL.md', skill: names.delayedDirectory }
   ]
   for (const fixture of directories) {
     const folder = path.join(fixtureRoot, fixture.name)
     await mkdir(folder, { recursive: true })
-    if (fixture.entry) {
+    if (fixture.entry && fixture.skill) {
       const file = path.join(folder, fixture.entry)
       await mkdir(path.dirname(file), { recursive: true })
-      await writeFile(file, descriptor(fixture.name === 'valid-dir' ? names.directory : `${unique}-parent-only`))
+      await writeFile(file, descriptor(fixture.skill))
     }
   }
   const manifest = testInfo.outputPath('fixtures.json')
@@ -101,7 +107,10 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await testInfo.attach(name, { path: file, contentType: 'image/png' })
   }
   const openImport = async () => {
-    await settings.getByRole('button', { name: '添加技能', exact: true }).first().click({ timeout: 15_000 })
+    await settings
+      .getByRole('button', { name: /^(添加|添加技能)$/ })
+      .first()
+      .click({ timeout: 15_000 })
     await page.getByRole('menuitem', { name: '本地导入', exact: true }).first().click({ timeout: 15_000 })
     await expect(dialog).toBeVisible({ timeout: 15_000 })
     await expect(results).toHaveCount(0, { timeout: 15_000 })
@@ -148,6 +157,7 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await expect(toast).toHaveText(message, { timeout: 15_000 })
     await screenshot(evidenceName)
     await expect(dialog).toBeHidden({ timeout: 15_000 })
+    await expect(settings.getByRole('heading', { name, exact: true })).toBeVisible()
   }
 
   try {
@@ -177,7 +187,7 @@ test('local skill import reports complete Chinese failures and installs valid ZI
       .filter({ hasText: /^技能$/ })
       .first()
       .click({ timeout: 15_000 })
-    await expect(settings.getByRole('button', { name: '添加技能', exact: true }).first()).toBeVisible({
+    await expect(settings.getByRole('button', { name: /^(添加|添加技能)$/ }).first()).toBeVisible({
       timeout: 15_000
     })
 
@@ -196,6 +206,30 @@ test('local skill import reports complete Chinese failures and installs valid ZI
 
     await pick('valid-dir', '从文件夹安装')
     await assertSuccess(names.directory, 'skill-import-success-directory-zh')
+
+    await openImport()
+    const delayedPick = await electronApp.evaluateHandle(
+      ({ dialog }, folder) => {
+        const selection = Promise.withResolvers<{ canceled: boolean; filePaths: string[] }>()
+        const opened = Promise.withResolvers<void>()
+        dialog.showOpenDialog = () => {
+          opened.resolve()
+          return selection.promise
+        }
+        return { opened: opened.promise, select: () => selection.resolve({ canceled: false, filePaths: [folder] }) }
+      },
+      path.join(fixtureRoot, 'delayed-dir')
+    )
+    try {
+      await dialog.getByRole('button', { name: '从文件夹安装', exact: true }).click()
+      await electronApp.evaluate((_, pick) => pick.opened, delayedPick)
+      await expect(dialog).toBeVisible()
+      await electronApp.evaluate((_, pick) => pick.select(), delayedPick)
+      await assertSuccess(names.delayedDirectory, 'skill-import-success-delayed-directory-zh')
+    } finally {
+      await delayedPick.dispose()
+    }
+
     for (const layout of ['root', 'nested'] as const) {
       await openImport()
       await pick(`${layout}-skill.zip`, '从 ZIP 文件安装')

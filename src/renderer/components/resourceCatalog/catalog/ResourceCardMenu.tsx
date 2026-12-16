@@ -1,15 +1,17 @@
-import { Archive, Copy, Download, MoreHorizontal, Tag, Trash2 } from 'lucide-react'
+import { Archive, Copy, Download, ExternalLink, MoreHorizontal, Tag, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { Group } from '@shared/data/types/group'
+import { isPluginManagedSkill } from '@shared/utils/pluginClassification'
 
 const logger = loggerService.withContext('ResourceCardMenu')
 
@@ -23,6 +25,7 @@ interface ResourceCardMenuProps {
   onDuplicate: (r: ResourceItem) => void
   onDelete: (r: ResourceItem) => void
   onExport: (r: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
   allGroups: Group[]
   triggerClassName?: string
 }
@@ -33,9 +36,11 @@ function useResourceCardMenuItems({
   onDuplicate,
   onDelete,
   onExport,
+  onManagePlugin,
   allGroups
 }: Omit<ResourceCardMenuProps, 'triggerClassName'>): readonly CommandContextMenuExtraItem[] {
   const { t } = useTranslation()
+  const extensionsCtx = useOptionalExtensionsContext()
   const resourceGroupId = resource.type === 'assistant' ? (resource.groupId ?? null) : null
   const [localGroupId, setLocalGroupId] = useState<string | null>(() =>
     resource.type === 'assistant' ? (resource.groupId ?? null) : null
@@ -155,6 +160,10 @@ function useResourceCardMenuItems({
     }
 
     const isOwner = resource.type === 'assistant' || resource.type === 'agent'
+    const standaloneWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
+    const isPluginSkill =
+      resource.type === 'skill' &&
+      isPluginManagedSkill(resource.raw, standaloneWrapperIds ? { standaloneWrapperIds } : undefined)
     const protectedAgent =
       resource.type === 'agent' && isProtectedBuiltinAgentRole(resource.raw.configuration?.builtin_role)
     if (isOwner)
@@ -168,7 +177,18 @@ function useResourceCardMenuItems({
           onClose?.()
         }
       })
-    if (!isOwner)
+    if (isPluginSkill)
+      items.push({
+        type: 'item',
+        id: 'manage-plugin',
+        label: t('settings.skills.manageInPlugins'),
+        icon: <ExternalLink size={14} />,
+        onSelect: () => {
+          onManagePlugin?.(resource.raw.sourcePluginId ?? undefined)
+          onClose?.()
+        }
+      })
+    if (!isOwner && !isPluginSkill)
       items.push({
         type: 'item',
         id: 'delete',
@@ -188,12 +208,14 @@ function useResourceCardMenuItems({
     canAssignGroup,
     canDuplicate,
     canExport,
+    extensionsCtx?.standaloneSkillWrapperIds,
     hasActionsBeforeDelete,
     localGroupId,
     onClose,
     onDelete,
     onDuplicate,
     onExport,
+    onManagePlugin,
     resource,
     t,
     selectGroup
@@ -212,7 +234,7 @@ export function ResourceCardMenu({ triggerClassName, ...props }: ResourceCardMen
       side="bottom"
       sideOffset={6}
       presentationMode="cherry"
-      contentClassName="min-w-32 rounded-xl border-border p-1.5">
+      contentClassName="min-w-32">
       <Button
         variant="ghost"
         size="icon-sm"

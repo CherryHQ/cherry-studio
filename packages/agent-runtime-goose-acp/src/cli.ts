@@ -8,6 +8,8 @@ export const gooseCli = {
     labels: { auto: 'bypassPermissions' }
   },
   modelEndpoints: ['anthropic-messages', 'openai-responses', 'openai-chat-completions'],
+  modelSupport: { endpoints: ['anthropic-messages', 'openai-responses', 'openai-chat-completions'] },
+  launchBinding: { kind: 'environment' },
   terminalArgs: ['session'],
   modelConfig: {
     tool: 'goose',

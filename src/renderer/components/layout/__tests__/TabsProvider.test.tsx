@@ -358,7 +358,6 @@ function CloseHomeAfterSecondTabOpens() {
   return <TabSnapshot />
 }
 
-// Opens the same URL as the initial tab with forceNew, the way the tab bar's + button does.
 function ForceNewSameUrlOpener() {
   const { openTab } = useTabsContext()
   const didOpenRef = useRef(false)

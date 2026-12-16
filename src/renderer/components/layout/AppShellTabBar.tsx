@@ -1,29 +1,23 @@
-import { ArrowLeft, Plus, X } from 'lucide-react'
-import {
-  cloneElement,
-  isValidElement,
-  type ReactElement,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { Slot } from '@radix-ui/react-slot'
+import { ArrowLeft, ArrowLeftToLine, CopyX, PanelRightClose, Pin, PinOff, Plus, X } from 'lucide-react'
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd, Tooltip } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
-import type { OpenTabOptions, Tab } from '@renderer/hooks/tab'
+import type { Tab, TabsContextValue } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { MINI_APP_ROUTE_PREFIX } from '@renderer/utils/miniAppKeepAlive'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
+import { getSidebarLayout } from '../Sidebar'
 import { WindowControls } from '../WindowControls'
-import { ShellTabBarActions } from './ShellTabBarActions'
+import { openLaunchpadInNewTab } from './launchpadTab'
+import { ShellTabBarActions, TabBarAccountMenu } from './ShellTabBarActions'
 import { TabIcon } from './TabIcon'
 import { useTabDrag } from './useTabDrag'
 
@@ -37,15 +31,15 @@ type AppShellTabBarProps = {
   activeTabId: string
   isFullscreen?: boolean
   isFocusedTab?: boolean
+  hasWorkspaceNavigation?: boolean
   setActiveTab: (id: string) => void
   closeTab: (id: string) => void
   closeTabs: (ids: readonly string[], activateId?: string) => void
-  addTab?: (tab: Tab) => void
+  openTab?: TabsContextValue['openTab']
   reorderTabs: (type: 'pinned' | 'normal', oldIndex: number, newIndex: number) => void
   pinTab: (id: string) => void
   unpinTab: (id: string) => void
   detachTab?: (id: string) => void
-  openTab: (url: string, options?: OpenTabOptions) => string
 }
 
 // ─── Drag item props (grouped to reduce sub-component prop count) ─────────────
@@ -60,34 +54,38 @@ interface DragItemProps {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-/**
- * Tab divider. Chrome's own separator measures 2×16px at 8% white on its dark
- * strip; ours keeps that height and tint but runs a step thinner (1.5px), which
- * reads lighter against our narrower 4px tab gap. `--border` is 10%, one step
- * too strong here — the dim is a one-off tint private to this file, not a
- * shared alias.
- */
-const TAB_DIVIDER_CLASS = 'h-4 w-[1.5px] bg-border/80'
+function TabBarLaunchpadButton({
+  openTab,
+  ref
+}: {
+  openTab: TabsContextValue['openTab']
+  ref: React.Ref<HTMLButtonElement>
+}) {
+  const { t } = useTranslation()
+  const label = t('title.launchpad')
+  return (
+    <Tooltip content={label} placement="bottom" delay={800}>
+      <Button
+        ref={ref}
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={label}
+        onClick={() => openLaunchpadInNewTab(label, openTab)}
+        className="shell-navigation-item sticky right-0 size-7 shrink-0 rounded-[10px] [-webkit-app-region:no-drag]">
+        <Plus className="size-3.5" />
+      </Button>
+    </Tooltip>
+  )
+}
+
+const TAB_DIVIDER_CLASS = 'h-3 w-px bg-border/80'
 const DEFAULT_TAB_ICON_SIZE = 14
 const MINI_APP_TAB_ICON_SIZE = 18
 
 function getTabIconSize(tab: Pick<Tab, 'url'>): number {
   return tab.url.startsWith(MINI_APP_ROUTE_PREFIX) ? MINI_APP_TAB_ICON_SIZE : DEFAULT_TAB_ICON_SIZE
 }
-
-// Pinned/normal zone split — same hairline as the per-tab divider, and it
-// disappears on the same rule, so the two never behave differently side by side.
-const Separator = ({ hidden }: { hidden?: boolean }) => (
-  <div
-    data-tab-divider
-    data-visible={!hidden || undefined}
-    className={cn(
-      'mx-0.5 shrink-0 transition-opacity duration-150',
-      TAB_DIVIDER_CLASS,
-      hidden ? 'opacity-0' : 'opacity-100'
-    )}
-  />
-)
 
 type PinnedTabButtonProps = {
   tab: Tab
@@ -138,7 +136,7 @@ const PinnedTabButton = ({
           opacity: drag.isGhost ? 0.3 : 1
         }}
         className={cn(
-          'shell-navigation-item nodrag flex h-7 w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
+          'shell-navigation-item nodrag relative flex h-(--shell-pinned-tab-height) w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
           drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
           rest.className
         )}>
@@ -188,7 +186,7 @@ const FocusedTabButton = ({ tab, onBack, drag, tabRef, ref, ...rest }: FocusedTa
         opacity: drag.isGhost ? 0.3 : 1
       }}
       className={cn(
-        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 border-0 bg-transparent px-2.5 text-muted-foreground text-sm shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
+        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-sm text-muted-foreground shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-pointer',
         rest.className
       )}>
@@ -311,8 +309,7 @@ const NormalTabButton = ({
         // units so unfreezing animates smoothly (px→auto/percent widths cannot).
         // A closing tab collapses to zero width so its right siblings slide over.
         flex: isClosing ? '0 0 0px' : frozenWidth != null ? `0 0 ${frozenWidth}px` : '1 1 0px',
-        // Cancels the strip's gap-1 so the finished collapse leaves no 4px jump.
-        marginRight: isClosing ? -4 : undefined,
+        borderInlineWidth: isClosing ? 0 : undefined,
         pointerEvents: isClosing ? 'none' : undefined,
         transform: `translateX(${drag.translateX}px)`,
         // Inline transition overrides the class `transition-all`, so every property
@@ -327,9 +324,9 @@ const NormalTabButton = ({
             : `var(--app-nav-state-transition), ${
                 isClosing || isThawing
                   ? isClosing
-                    ? 'transform 200ms ease, flex 200ms ease, margin 200ms ease, padding 200ms ease, opacity 40ms linear 140ms'
-                    : 'transform 200ms ease, flex 200ms ease, margin 200ms ease, padding 200ms ease, opacity 200ms ease'
-                  : 'transform 200ms ease, margin 200ms ease, padding 200ms ease, opacity 200ms ease'
+                    ? 'transform 200ms ease, flex 200ms ease, margin 200ms ease, padding-inline 200ms ease, opacity 40ms linear 140ms'
+                    : 'transform 200ms ease, flex 200ms ease, margin 200ms ease, padding-inline 200ms ease, opacity 200ms ease'
+                  : 'transform 200ms ease, margin 200ms ease, padding-inline 200ms ease, opacity 200ms ease'
               }`,
         zIndex: drag.isDragging ? 50 : 'auto',
         // Keep the tab opaque through most of the collapse, then fade only near
@@ -337,31 +334,24 @@ const NormalTabButton = ({
         opacity: drag.isGhost ? 0.3 : isClosing ? 0 : 1
       }}
       className={cn(
-        'shell-navigation-item nodrag group relative flex h-[30px] min-w-[56px] max-w-[160px] items-center gap-1.5 rounded-[10px] px-2 [-webkit-app-region:no-drag]',
+        'shell-navigation-item shell-tab nodrag group relative flex h-(--shell-tab-height) max-w-[160px] min-w-[56px] items-center gap-1.5 rounded-(--shell-tab-radius) px-2 [-webkit-app-region:no-drag]',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
-        isClosing && 'min-w-0 overflow-hidden px-0'
+        isClosing && '-mr-(--shell-tab-gap) min-w-0 overflow-hidden px-0'
       )}>
-      {/* Chrome-style divider (see TAB_DIVIDER_CLASS), centred in the strip's 4px
-          gap so it reads as belonging to neither tab. The bar hides it whenever a
-          neighbour lights up (active / hover / closing / dragging) — fading on the
-          same 150ms as the tab tints it hands over to, so the boundary is never
-          missing mid-swap. */}
+      {/* Offset the gap midpoint by the tab border and half the divider width. */}
       <span
         aria-hidden
         data-tab-divider
         data-visible={showDivider || undefined}
         className={cn(
-          '-left-[3px] -translate-y-1/2 pointer-events-none absolute top-1/2 transition-opacity duration-150',
+          'pointer-events-none absolute top-1/2 -left-[calc(var(--shell-tab-gap)/2+1px)] -translate-y-1/2 transition-opacity duration-150',
           TAB_DIVIDER_CLASS,
           showDivider ? 'opacity-100' : 'opacity-0'
         )}
       />
       <TabIcon tab={tab} size={iconSize} className="shrink-0" />
       <span
-        className={cn(
-          'min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left text-xs/(--line-height-body-xs)',
-          (isClosing ? closingWasActive : isActive) ? 'font-medium' : 'font-normal'
-        )}
+        className="min-w-0 flex-1 overflow-hidden text-left font-normal text-xs/(--line-height-body-xs) whitespace-nowrap"
         style={{
           maskImage: 'linear-gradient(to right, black 80%, transparent 100%)',
           WebkitMaskImage: 'linear-gradient(to right, black 80%, transparent 100%)'
@@ -400,12 +390,12 @@ const NormalTabButton = ({
             className={cn(
               // Width collapses with the opacity so a hidden X frees its space for the
               // title instead of reserving a blank slot at the tab's right edge.
-              'nodrag ml-auto flex h-[18px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm transition-all duration-150 hover:bg-foreground/10',
+              'nodrag ml-auto flex h-[18px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm text-muted-foreground transition-all duration-150 hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground',
               // A closing tab keeps its X visible (Chrome-style) — hover no longer
               // matches once pointer events are off, and the handover cleared isActive.
               isActive || isClosing
                 ? 'w-[18px] opacity-100'
-                : 'pointer-events-none w-0 opacity-0 focus-visible:pointer-events-auto focus-visible:w-[18px] focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:w-[18px] group-hover:opacity-100'
+                : 'pointer-events-none w-0 opacity-0 group-hover:pointer-events-auto group-hover:w-[18px] group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:w-[18px] focus-visible:opacity-100'
             )}>
             <X size={10} />
           </div>
@@ -515,6 +505,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.move-to-first',
           label: t('tab.move_to_first'),
+          icon: <ArrowLeftToLine size={14} />,
           onSelect: onMoveToFirst
         }
       },
@@ -524,6 +515,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.pin',
           label: isPinned ? t('tab.unpin') : t('tab.pin'),
+          icon: isPinned ? <PinOff size={14} /> : <Pin size={14} />,
           onSelect: onTogglePin
         }
       },
@@ -533,6 +525,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.open-in-new-window',
           label: t('tab.open_in_new_window'),
+          icon: <OpenInNewWindowIcon size={14} />,
           onSelect: onDetach
         }
       },
@@ -546,6 +539,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.close',
           label: t('tab.close'),
+          icon: <X size={14} />,
           onSelect: onClose
         }
       },
@@ -555,6 +549,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.close-others',
           label: t('tab.close_others'),
+          icon: <CopyX size={14} />,
           onSelect: onCloseOthers
         }
       },
@@ -564,6 +559,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.close-to-right',
           label: t('tab.close_to_right'),
+          icon: <PanelRightClose size={14} />,
           onSelect: onCloseToRight
         }
       }
@@ -583,11 +579,7 @@ const TabRightClickMenu = ({
       onOpenChange={handleOpenChange}>
       {/* data-menu-open drives the tab's menu-open highlight. Unlike Radix's
           data-state, it is also set when the menu shows as a native OS popup. */}
-      {isValidElement(children)
-        ? cloneElement(children as ReactElement<{ 'data-menu-open'?: boolean }>, {
-            'data-menu-open': menuOpen || undefined
-          })
-        : children}
+      {isValidElement(children) ? <Slot data-menu-open={menuOpen || undefined}>{children}</Slot> : children}
     </CommandContextMenu>
   )
 }
@@ -600,16 +592,19 @@ export const AppShellTabBar = ({
   activeTabId,
   isFullscreen = false,
   isFocusedTab = false,
+  hasWorkspaceNavigation = false,
   setActiveTab,
   closeTab,
   closeTabs,
+  openTab,
   reorderTabs,
   pinTab,
   unpinTab,
-  detachTab,
-  openTab
+  detachTab
 }: AppShellTabBarProps) => {
   const { t } = useTranslation()
+  const [sidebarWidth] = usePersistCache('ui.sidebar.width')
+  const isSidebarHidden = getSidebarLayout(sidebarWidth) === 'hidden'
   const isMacTransparentWindow = useMacTransparentWindow()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
   const [macWindowControls, setMacWindowControls] = useState<{
@@ -646,6 +641,13 @@ export const AppShellTabBar = ({
   }, [])
   const leadingWindowControlsWidth =
     isMac && macWindowControls ? `${macWindowControls.width}px` : 'env(titlebar-area-x, 0px)'
+  const tabLeadingInset = hasWorkspaceNavigation
+    ? 'var(--workspace-navigation-tab-inset)'
+    : (isMac || hasLeadingWindowControls) && !isFullscreen
+      ? isFocusedTab
+        ? `calc(${leadingWindowControlsWidth} + 2px)`
+        : `max(0px, calc(${leadingWindowControlsWidth} - max(0.375rem, var(--sidebar-width, 0px)) + 2px))`
+      : undefined
   // Chrome-style close-in-place: a pointer-initiated close freezes every normal
   // tab at the closed tab's width, so the next tab's X lands under the cursor for
   // repeated closing. Tabs re-flex once the mouse leaves the strip.
@@ -806,6 +808,44 @@ export const AppShellTabBar = ({
     setActiveTab
   })
 
+  useLayoutEffect(() => {
+    const shell = tabBarRef.current?.closest<HTMLElement>('[data-ui~="app.shell"]')
+    if (!shell || !tabLeadingInset) return
+    shell.style.setProperty('--shell-tab-leading-inset', tabLeadingInset)
+    return () => {
+      shell.style.removeProperty('--shell-tab-leading-inset')
+    }
+  }, [tabBarRef, tabLeadingInset])
+
+  useLayoutEffect(() => {
+    const strip = stripRef.current
+    if (!strip) return
+
+    const revealActiveTab = () => {
+      const activeTab = tabRefs.current.get(activeTabId)
+      if (!activeTab || strip.scrollWidth <= strip.clientWidth) return
+
+      const { left, right } = strip.getBoundingClientRect()
+      const { paddingLeft, paddingRight } = window.getComputedStyle(strip)
+      const tabRect = activeTab.getBoundingClientRect()
+      const visibleLeft = left + (Number.parseFloat(paddingLeft) || 0)
+      const visibleRight =
+        Math.min(right, rightInsetRef.current?.getBoundingClientRect().left ?? right) -
+        (Number.parseFloat(paddingRight) || 0)
+      if (tabRect.left < visibleLeft) {
+        strip.scrollLeft += tabRect.left - visibleLeft
+      } else if (tabRect.right > visibleRight) {
+        strip.scrollLeft += tabRect.right - visibleRight
+      }
+    }
+
+    // Page zoom changes the strip's usable width without changing the selected tab.
+    revealActiveTab()
+    const observer = new ResizeObserver(revealActiveTab)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [activeTabId, rightInsetRef, stripRef, tabRefs])
+
   const handleSelectTab = useCallback(
     (tab: Tab) => {
       handleTabClick(tab.id)
@@ -829,12 +869,6 @@ export const AppShellTabBar = ({
   // predict the visual order, drop every divider until the drag settles.
   const isReordering = normalTabs.some((tab) => isDragging(tab.id))
 
-  // ─── Action handlers ────────────────────────────────────────────────────────
-
-  const handleOpenLaunchpad = () => {
-    openTab('/app/launchpad', { title: t('title.launchpad'), forceNew: true, position: 'end' })
-  }
-
   // ─── Close-in-place freeze/thaw ─────────────────────────────────────────────
 
   /**
@@ -851,12 +885,13 @@ export const AppShellTabBar = ({
     // A scrolled overflowing strip breaks the viewport-rect math below (the first
     // tab sits behind the strip's left edge) — fall back to the instant unfreeze.
     if (strip.scrollLeft > 0) return null
-    const gap = 4 // strip gap-1
-    const launchpad = strip.querySelector<HTMLElement>('[data-launchpad-button]')
+    const stripStyle = window.getComputedStyle(strip)
+    const gap = Number.parseFloat(stripStyle.columnGap) || 0
+    const launchpad = rightInsetRef.current
     const rightLimit =
       strip.getBoundingClientRect().right -
-      4 /* pr-1 */ -
-      (launchpad ? launchpad.offsetWidth + gap + 2 /* ml-0.5 */ : 0)
+      Number.parseFloat(stripStyle.paddingRight) -
+      (launchpad ? launchpad.offsetWidth + gap : 0)
     // Tabs still collapsing left of the first alive tab shift its rect right by
     // their transient width; that space belongs to the post-close layout.
     const firstAliveIndex = normalTabs.findIndex((tab) => tab.id === aliveTabs[0].id)
@@ -911,9 +946,7 @@ export const AppShellTabBar = ({
   }
   handleStripMouseLeaveRef.current = handleStripMouseLeave
 
-  // Opening tabs while frozen (keyboard, launchpad `+` — the cursor never leaves
-  // the strip) would render the newcomers at the stale frozen width; a growing
-  // tab set unfreezes immediately instead, like Chrome's relayout-on-open.
+  // A growing tab set unfreezes immediately so new tabs use the current strip width.
   const prevNormalCountRef = useRef(normalTabs.length)
   useEffect(() => {
     if (normalTabs.length > prevNormalCountRef.current && frozenTabWidth != null) {
@@ -934,20 +967,25 @@ export const AppShellTabBar = ({
       <header
         ref={tabBarRef}
         data-ui="app.tab-bar"
+        data-macos={isMac || undefined}
         style={{
           minHeight: isWin ? 'env(titlebar-area-height, 0px)' : undefined,
-          paddingLeft:
-            (isMac || hasLeadingWindowControls) && !isFullscreen
-              ? isFocusedTab
-                ? `calc(${leadingWindowControlsWidth} + 2px)`
-                : `max(0px, calc(${leadingWindowControlsWidth} - max(0.375rem, var(--sidebar-width, 0px)) + 2px))`
-              : undefined
+          paddingLeft: tabLeadingInset
         }}
         className={cn(
-          'shell-navigation relative flex h-11 w-full shrink-0 select-none items-center gap-2 [-webkit-app-region:drag]',
-          isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar',
+          'shell-navigation relative flex h-(--app-top-chrome-height) w-full shrink-0 items-center gap-2 select-none',
+          !hasWorkspaceNavigation && '[-webkit-app-region:drag]',
+          isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface',
           'pl-0'
         )}>
+        {/* Keep Electron's draggable region clear of the workspace buttons to its left. */}
+        {hasWorkspaceNavigation && (
+          <div
+            aria-hidden="true"
+            className="shell-tab-bar-drag-region pointer-events-none absolute inset-y-0 right-0 left-(--workspace-navigation-tab-inset) [-webkit-app-region:drag]"
+          />
+        )}
+        {!isMac && isSidebarHidden && !isFocusedTab && <TabBarAccountMenu align="start" />}
         {/* Tab buttons are no-drag; empty tabbar space remains available for moving the window. */}
         <div
           ref={stripRef}
@@ -957,10 +995,11 @@ export const AppShellTabBar = ({
             thawAfterCollapseRef.current = false
           }}
           onMouseLeave={handleStripMouseLeave}
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1 [&::-webkit-scrollbar]:hidden">
+          // Padding keeps the tabs' halos inside the scroll clip; the margin cancels it.
+          className="-my-[3px] -mr-2 -ml-3 flex min-w-0 flex-1 items-center gap-x-(--shell-tab-gap) self-stretch overflow-x-auto px-3 py-[3px] [&::-webkit-scrollbar]:hidden">
           {/* Pinned tabs */}
           {pinnedTabs.length > 0 && (
-            <div className="flex shrink-0 items-center gap-0 rounded-full bg-sidebar-accent/50 p-0 [-webkit-app-region:no-drag]">
+            <div className="shell-pinned-tabs flex h-(--shell-pinned-tab-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
               {pinnedTabs.map((tab) => {
                 const caps = getTabCapabilities(tab, tabContext)
                 return (
@@ -1006,9 +1045,7 @@ export const AppShellTabBar = ({
           )}
 
           {pinnedTabs.length > 0 && hasUnpinnedTabs && (
-            <Separator
-              hidden={isReordering || isTabLit(pinnedTabs[pinnedTabs.length - 1].id) || isTabLit(normalTabs[0].id)}
-            />
+            <div aria-hidden data-tab-divider data-visible className={cn('mx-0.5 shrink-0', TAB_DIVIDER_CLASS)} />
           )}
 
           {/* Normal tabs — affordances come entirely from getTabCapabilities. */}
@@ -1175,23 +1212,8 @@ export const AppShellTabBar = ({
               </TabRightClickMenu>
             )
           })}
-
-          {/* Launchpad button — sticky so it hugs the last tab but never scrolls away */}
-          {!isFocusedTab && (
-            <Tooltip placement="bottom" content={t('title.launchpad')} delay={800}>
-              <button
-                ref={rightInsetRef}
-                type="button"
-                data-launchpad-button
-                aria-label={t('title.launchpad')}
-                onClick={handleOpenLaunchpad}
-                className={cn(
-                  'sticky right-0 ml-0.5 flex h-7 w-7 shrink-0 appearance-none items-center justify-center rounded-[10px] border-0 bg-transparent p-0 text-muted-foreground shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-sidebar-foreground',
-                  isMacTransparentWindow ? 'hover:bg-white/50 dark:hover:bg-white/8' : 'hover:bg-sidebar-accent'
-                )}>
-                <Plus size={14} />
-              </button>
-            </Tooltip>
+          {!isFocusedTab && isSidebarHidden && openTab && (
+            <TabBarLaunchpadButton openTab={openTab} ref={rightInsetRef} />
           )}
         </div>
 

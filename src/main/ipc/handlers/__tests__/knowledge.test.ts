@@ -1,6 +1,8 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DirectoryRebuildBlockedError } from '@main/features/knowledge'
+import { IpcRouter } from '@main/ipc/IpcRouter'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import {
   KnowledgeAddItemInputSchema,
@@ -9,10 +11,11 @@ import {
 } from '@shared/data/types/knowledge'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
+import { knowledgeRequestSchemas } from '@shared/ipc/schemas/knowledge'
 
 import { knowledgeHandlers } from '../knowledge'
 
-const knowledgeService = { addItems: vi.fn(), getFilePath: vi.fn() }
+const knowledgeService = { addItems: vi.fn(), getFilePath: vi.fn(), reindexItems: vi.fn() }
 const ctx = { senderId: 'w1' }
 
 beforeEach(() => {
@@ -58,6 +61,41 @@ describe('knowledgeHandlers', () => {
     expect(UrlItemDataSchema.parse(data)).toEqual(data)
     expect(KnowledgeRestoreUrlItemInputSchema.parse({ type: 'url', data })).toEqual({ type: 'url', data })
     expect(KnowledgeAddItemInputSchema.safeParse({ type: 'url', data }).success).toBe(false)
+  })
+
+  describe('knowledge.reindex_items dispatch', () => {
+    const router = new IpcRouter(knowledgeRequestSchemas, knowledgeHandlers)
+    const itemIds = Array.from({ length: 101 }, (_, index) => `private-item-${index}`)
+    const payload = { baseId: 'base-1', itemIds }
+
+    it('forwards all 101 IDs to the service together', async () => {
+      await expect(router.dispatch('knowledge.reindex_items', payload, ctx)).resolves.toBeUndefined()
+      expect(knowledgeService.reindexItems).toHaveBeenCalledTimes(1)
+      expect(knowledgeService.reindexItems).toHaveBeenCalledWith('base-1', itemIds)
+    })
+
+    it('reports a protected directory among 101 items without exposing its ID', async () => {
+      knowledgeService.reindexItems.mockRejectedValueOnce(new DirectoryRebuildBlockedError(itemIds[100]))
+      const error = await router.dispatch('knowledge.reindex_items', payload, ctx).catch((cause) => cause)
+
+      assert.instanceOf(error, IpcError)
+      expect(error).toMatchObject({ code: knowledgeErrorCodes.DIRECTORY_REBUILD_BLOCKED })
+      expect(error.message).not.toContain('private-item-')
+    })
+  })
+
+  it('reports a protected directory rebuild with recovery guidance and without exposing its id', async () => {
+    knowledgeService.reindexItems.mockRejectedValueOnce(new DirectoryRebuildBlockedError('private-item-id'))
+
+    const error = await knowledgeHandlers['knowledge.reindex_items'](
+      { baseId: 'base-1', itemIds: ['private-item-id'] },
+      ctx
+    ).catch((cause) => cause)
+
+    expect(error).toMatchObject({ code: knowledgeErrorCodes.DIRECTORY_REBUILD_BLOCKED })
+    expect(error.message).toContain('Open the folder and select individual documents before reindexing')
+    expect(error.message).not.toContain('Move them')
+    expect(error.message).not.toContain('private-item-id')
   })
 
   it('get_file_path maps data-layer failures to a stable domain error without leaking the item id', async () => {

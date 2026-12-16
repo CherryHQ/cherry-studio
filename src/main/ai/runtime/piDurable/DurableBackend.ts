@@ -18,23 +18,25 @@ import type { DurableFollowup, DurableRecoveryWork, PiDurableRuntime } from '@ch
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
-import { createPiGatewayModelBinding } from '../pi/gatewayModelBinding'
-import { createPiBehaviorHost } from '../pi/piBehaviorHost'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { readDurableRequest } from './durableRequest'
+import { createPiGatewayModelBinding } from './gatewayModelBinding'
+import { createPiBehaviorHost } from './piBehaviorHost'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
@@ -59,6 +61,7 @@ const logger = loggerService.withContext('DurableBackend')
 /** One Harness and its host resources for a native store; connections only borrow root accesses. */
 export class DurableBackend {
   runtime!: PiDurableRuntime
+  private readonly recoveryUsage = new Set<string>()
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
   private readonly nativeRoots = new Map<ThreadId, string>()
@@ -74,15 +77,23 @@ export class DurableBackend {
 
   private constructor(private readonly registry: Registry) {}
 
+  get isStopping(): boolean {
+    return this.stopping
+  }
+
   static async restoredInput(context: AgentSessionContextRow, storage: Storage): Promise<AgentRuntimeConnectInput> {
     const session = agentSessionService.getById(context.sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const saved = context.nativeThreadId && (await readDurableRequest(storage, context.nativeThreadId))
     const modelId = (saved && saved.modelId) || session.model || agent?.model
     if (!agent || !modelId) throw new Error('Durable root has no executable product configuration')
+    const db = application.get('DbService').getDb()
     return {
       sessionId: session.id,
-      branchHead: context.anchorMessageId ?? undefined,
+      branchHead:
+        contexts.latestMessageIdForContextTx(db, context.sessionId, context.id) ??
+        getAgentSessionHead(db, context.sessionId) ??
+        undefined,
       agentId: agent.id,
       modelId,
       ...saved
@@ -97,7 +108,8 @@ export class DurableBackend {
   static async open(
     input: AgentRuntimeConnectInput,
     context: AgentSessionContextRow,
-    discovered?: DurableRecoveryWork
+    discovered: DurableRecoveryWork | undefined,
+    retainFailedOwner: (owner: DurableBackend) => void
   ) {
     const [{ BACKGROUND_CONTEXT }, { createRegistry }, { createPiDurableRuntime }] = await Promise.all([
       import('@earendil-works/chord/context'),
@@ -105,20 +117,45 @@ export class DurableBackend {
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
     const owner = new DurableBackend(createRegistry())
-    const root = await prepareDurableRoot(context.id)
+    // Store preparation precedes all workspace access by the runtime.
+    const root = await prepareDurableRoot(context.id).catch((error: unknown) => {
+      input.onStartupReleased?.()
+      throw error
+    })
     if ('status' in root) return root
+    const closeFailedOpen = async () => {
+      try {
+        await owner.shutdown()
+      } catch (error) {
+        if (owner.recoveryUsage.size) retainFailedOwner(owner)
+        throw error
+      }
+    }
     let storageOwned = true
+    const durableStoreId = context.durableStoreId!
     try {
-      const recovery = discovered ?? (await DurableBackend.readWork(context.backendId, root.storage))
+      const recovery = discovered ?? (await DurableBackend.readWork(durableStoreId, root.storage))
       const pending: DurableRoot[] = []
       const rootContexts = new Map<ThreadId, string>()
       for (const nativeId of new Set(recovery.roots.values())) {
-        const binding = contexts.rootForThread(context.backendId, nativeId)
+        const binding = contexts.rootForThread(durableStoreId, nativeId)
         if (!binding) throw new Error('Unfinished Durable conversation has no product host')
         const request =
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
             ? input
             : await DurableBackend.restoredInput(binding, root.storage)
+        // connect() already protects its requested root. Recovery can also start other roots in this store.
+        if (discovered || binding.id !== context.id) {
+          const usageId = await application.get('AgentWorkspaceStorageService').acquireUsage(
+            {
+              sessionId: binding.sessionId,
+              cwd: getSessionWorkingDirectory(agentSessionService.getById(binding.sessionId)),
+              owner: { kind: 'runtime', contextId: binding.id }
+            },
+            { waitForReclaim: true }
+          )
+          owner.recoveryUsage.add(usageId)
+        }
         const prepared = await owner.prepare(request, binding, recovery.modelRefs.get(nativeId))
         rootContexts.set(nativeId, binding.id)
         pending.push(prepared)
@@ -127,7 +164,7 @@ export class DurableBackend {
       for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
       storageOwned = false
       const created = await createPiDurableRuntime({
-        backendId: runtimeId(context.backendId),
+        backendId: runtimeId(durableStoreId),
         openStorage: async () => root.storage,
         harness: {
           settings: {
@@ -158,12 +195,14 @@ export class DurableBackend {
           recovery,
           owns: (thread) => owner.nativeRoots.has(thread),
           configureRoot: (thread) => owner.forThread(thread).agent,
-          configureChild: async ({ thread, parent, modelKey }) => {
+          configureChild: async ({ thread, parent, modelKey, fork }) => {
             const host = owner.forThread(parent.id)
             owner.nativeRoots.set(thread.id, host.context.id)
             const binding = await host.behavior.configureChild({ thread, modelKey })
+            const inheritParentContext =
+              fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
             return {
-              ...host.desktop.agentConfig,
+              ...(inheritParentContext ? host.desktop.agentConfig : host.desktop.childAgentConfig),
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
@@ -180,7 +219,7 @@ export class DurableBackend {
           if (root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
         },
         // A diagnostic only: Durable keeps its work and records a real failure as the input's outcome.
-        onError: (error) => logger.error('Durable backend failed', { backendId: context.backendId, error })
+        onError: (error) => logger.error('Durable backend failed', { durableStoreId, error })
       })
       if (created.status !== 'confirmed') {
         const { operation, code, message } = created.error
@@ -216,7 +255,7 @@ export class DurableBackend {
             throw new Error('Durable checkpoint model binding is unavailable')
       const host = owner.roots.get(context.id)!
       const opened = root.nativeId
-        ? await owner.runtime.open({ backendId: runtimeId(context.backendId), id: runtimeId(root.nativeId) })
+        ? await owner.runtime.open({ backendId: runtimeId(durableStoreId), id: runtimeId(root.nativeId) })
         : await owner.runtime.create({
             ownership: { kind: 'ownerless' },
             agent: host.agent,
@@ -226,15 +265,18 @@ export class DurableBackend {
             }
           })
       if (opened.status === 'rejected' && opened.error.code === 'not-found')
-        return owner.shutdown().then(() => unavailableNativeContext(context, opened.error.message))
+        return closeFailedOpen().then(() => unavailableNativeContext(context, opened.error.message))
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
       return { owner, pending, root: host, recovery }
     } catch (error) {
-      if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
-      if (owner.runtime) await owner.shutdown()
-      else await owner.closeHosts()
+      try {
+        if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
+      } finally {
+        await closeFailedOpen()
+      }
+      input.onStartupReleased?.()
       throw error
     }
   }
@@ -300,7 +342,7 @@ export class DurableBackend {
         emit: (event) => host.sink?.event(event),
         observe: (event) => host.sink?.behavior(event),
         usageSessionId: (thread) => this.usageSessionId(thread),
-        toolCallIdentity: (call) => this.toolCallIdentity(context.backendId, call)
+        toolCallIdentity: (call) => this.toolCallIdentity(context.durableStoreId!, call)
       })
       const host: DurableRoot = {
         context,
@@ -337,7 +379,7 @@ export class DurableBackend {
       prepared.attaching ||
       !prepared.root.sink ||
       prepared.root.context.nativeThreadId !== ref.id ||
-      prepared.root.context.backendId !== ref.backendId
+      prepared.root.context.durableStoreId !== ref.backendId
     ) {
       return runtime.open(ref)
     }
@@ -411,6 +453,32 @@ export class DurableBackend {
     this.nativeRoots.set(thread, rootContextId)
   }
 
+  registerRootThread(thread: ThreadId, contextId: string): void {
+    this.nativeRoots.set(thread, contextId)
+  }
+
+  retireRoot(root: DurableRoot): Promise<void> {
+    return this.hostOperations.queue(async () => {
+      root.sink = undefined
+      if (this.roots.get(root.context.id) === root) this.roots.delete(root.context.id)
+      for (const [thread, contextId] of this.nativeRoots) {
+        if (contextId === root.context.id) this.nativeRoots.delete(thread)
+      }
+      for (const extension of root.desktop.registry.snapshot().installed()) {
+        this.registry.uninstall(extension)
+      }
+      try {
+        await root.desktop.close()
+      } catch (error) {
+        this.retired.add(root)
+        logger.warn('Failed to close retired durable desktop; retaining for shutdown', {
+          contextId: root.context.id,
+          error
+        })
+      }
+    })
+  }
+
   private forThread(thread: ThreadId): DurableRoot {
     const id = this.nativeRoots.get(thread)
     const root = id && this.roots.get(id)
@@ -422,7 +490,7 @@ export class DurableBackend {
     const root = this.forThread(thread)
     const find = async (id: ThreadId): Promise<AgentSessionContextRow> => {
       if (id === root.context.nativeThreadId) return root.context
-      const opened = await this.runtime.open({ backendId: runtimeId(root.context.backendId), id })
+      const opened = await this.runtime.open({ backendId: runtimeId(root.context.durableStoreId!), id })
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       try {
         const relation = await opened.value.durable.relation()
@@ -483,7 +551,7 @@ export class DurableBackend {
     ])
     const closed = this.shutdownPromise
     if (closed) await closed
-    const reopened = closed ? createSession(await openDurableStorage(contexts.backend(backendId))) : undefined
+    const reopened = closed ? createSession(await openDurableStorage(contexts.durableStore(backendId))) : undefined
     const session = reopened ?? this.runtime.durable
     try {
       await session.commit(
@@ -521,18 +589,18 @@ export class DurableBackend {
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
 
-    const retiredExtensionNames = new Set(
-      candidates.flatMap((candidate) =>
-        candidate.desktop.registry
-          .snapshot()
-          .installed()
-          .map((extension) => extension.name)
-      )
+    const currentByBase = new Map(
+      root.desktop.registry
+        .snapshot()
+        .installed()
+        .map((extension) => [extensionBaseName(extension.name), extension.name] as const)
     )
-    const currentExtensionNames = root.desktop.registry
-      .snapshot()
-      .installed()
-      .map((extension) => extension.name)
+    const retiredReplacements = new Map<string, string | undefined>()
+    for (const candidate of candidates) {
+      for (const extension of candidate.desktop.registry.snapshot().installed()) {
+        retiredReplacements.set(extension.name, currentByBase.get(extensionBaseName(extension.name)))
+      }
+    }
     const rootConversationId = Number(rootThreadId) as ConversationId
 
     const reclaimed = await this.runtime.durable.commit(async (tx) => {
@@ -569,7 +637,7 @@ export class DurableBackend {
       for (const conversationId of subtree) {
         if (conversationId === rootConversationId) continue
         const doc = await tx.doc(AgentDoc, conversationId)
-        const updated = rewriteRetiredExtensions(doc.extensions, retiredExtensionNames, currentExtensionNames)
+        const updated = rewriteRetiredExtensions(doc.extensions, retiredReplacements)
         if (updated !== undefined) doc.extensions = updated
       }
       return true
@@ -595,17 +663,23 @@ export class DurableBackend {
     }
   }
 
+  ownsRecoveryUsage(id: string): boolean {
+    return this.stopping && this.recoveryUsage.has(id)
+  }
+
   shutdown(): Promise<void> {
     return (this.shutdownPromise ??= this.hostOperations
       .queue(() => this.stop())
       .catch((error) => {
         this.shutdownPromise = undefined
+        for (const id of this.recoveryUsage) application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(id)
         throw error
       }))
   }
   private async stop(): Promise<void> {
     this.stopping = true
     this.deferredReclaims.clear()
+    if (!this.runtime) return this.closeHosts()
     const result = await this.runtime.shutdown()
     if (result.status !== 'confirmed') {
       if (!this.nativeStopped) throw new Error(result.error.message)
@@ -629,16 +703,24 @@ export class DurableBackend {
       }
     }
     if (errors.length) throw errors[0]
+    // The shared scheduler retains desktops across individual connection releases.
+    for (const id of this.recoveryUsage) {
+      application.get('AgentWorkspaceStorageService').releaseUsage(id)
+      this.recoveryUsage.delete(id)
+    }
   }
+}
+
+function extensionBaseName(name: string): string {
+  const slash = name.indexOf('/')
+  return slash === -1 ? name : name.slice(slash + 1)
 }
 
 function replaceExtensionList(
   names: readonly string[],
-  retired: ReadonlySet<string>,
-  replacement: readonly string[]
+  retired: ReadonlyMap<string, string | undefined>
 ): string[] | undefined {
   let matched = false
-  let inserted = false
   const result: string[] = []
   const seen = new Set<string>()
   const pushUnique = (name: string) => {
@@ -652,23 +734,20 @@ function replaceExtensionList(
       continue
     }
     matched = true
-    if (!inserted) {
-      inserted = true
-      for (const nextName of replacement) pushUnique(nextName)
-    }
+    const replacement = retired.get(name)
+    if (replacement) pushUnique(replacement)
   }
   return matched ? result : undefined
 }
 
 function rewriteRetiredExtensions(
   extensions: readonly string[] | { readonly add?: readonly string[]; readonly remove?: readonly string[] } | undefined,
-  retired: ReadonlySet<string>,
-  replacement: readonly string[]
+  retired: ReadonlyMap<string, string | undefined>
 ): string[] | { add?: string[]; remove?: string[] } | undefined {
-  if (Array.isArray(extensions)) return replaceExtensionList(extensions, retired, replacement)
+  if (Array.isArray(extensions)) return replaceExtensionList(extensions, retired)
   if (!extensions || typeof extensions !== 'object') return undefined
   const patch = extensions as { readonly add?: readonly string[]; readonly remove?: readonly string[] }
-  const nextAdd = patch.add ? replaceExtensionList(patch.add, retired, replacement) : undefined
+  const nextAdd = patch.add ? replaceExtensionList(patch.add, retired) : undefined
   const nextRemove = patch.remove?.some((name) => retired.has(name))
     ? patch.remove.filter((name) => !retired.has(name))
     : undefined

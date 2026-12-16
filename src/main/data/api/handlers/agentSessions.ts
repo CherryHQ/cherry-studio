@@ -17,7 +17,7 @@ import {
   GetAgentSessionQuerySchema,
   LatestAgentSessionQuerySchema,
   ListAgentSessionsQuerySchema,
-  SetAgentSessionWorkspaceSchema,
+  MoveAgentSessionSchema,
   UpdateAgentSessionSchema
 } from '@shared/data/api/schemas/agentSessions'
 import type { HandlersFor } from '@shared/data/api/types'
@@ -61,12 +61,12 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     }
   },
 
-  '/agent-sessions/:sessionId/workspace': {
-    PUT: async ({ params, body }) => {
+  '/agent-sessions/:sessionId/move': {
+    POST: async ({ params, body }) => {
       agentSessionService.getConversationById(params.sessionId)
-      const parsed = SetAgentSessionWorkspaceSchema.safeParse(body)
+      const parsed = MoveAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionService.setWorkspace(params.sessionId, parsed.data)
+      return agentSessionService.move(params.sessionId, parsed.data)
     }
   },
 

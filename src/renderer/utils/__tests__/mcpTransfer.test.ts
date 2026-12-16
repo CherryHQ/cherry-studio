@@ -3,13 +3,23 @@ import { describe, expect, it } from 'vitest'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-import { DuplicateMcpServerNameError, isExportableMcpServer, serializeMcpServersForExport } from '../mcpTransfer'
+import { isExportableMcpServer, serializeMcpServersForExport } from '../mcpTransfer'
 
 function server(name: string, overrides: Partial<McpServer> = {}): McpServer {
   return { id: 'synthetic-id', name, isActive: false, ...overrides }
 }
 
 describe('MCP export transfer', () => {
+  it.each(['@cherry/kling', '@cherry/kling-cn'])('preserves manual HTTP servers named %s', (name) => {
+    const manual = server(name, { type: 'streamableHttp', baseUrl: 'https://example.org/mcp', installSource: 'manual' })
+    expect(isExportableMcpServer(manual)).toBe(true)
+    expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
+  })
+
+  it.each(['@cherry/kling', '@cherry/kling-cn'])('rejects %s as an in-memory implementation', (name) => {
+    expect(safeValidateMcpConfig({ name, type: 'inMemory' }).success).toBe(false)
+  })
+
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {
     const content = serializeMcpServersForExport([
       server(' 本地工具 ', {
@@ -130,13 +140,24 @@ describe('MCP export transfer', () => {
     expect(() => serializeMcpServersForExport([])).toThrow()
   })
 
-  it('refuses exact duplicates but preserves case-distinct names', () => {
-    expect(() => serializeMcpServersForExport([server('same'), server('same')])).toThrow(DuplicateMcpServerNameError)
-    try {
-      serializeMcpServersForExport([server('same'), server('same')])
-    } catch (error) {
-      expect(error).toMatchObject({ serverName: 'same' })
-    }
+  it('exports servers that share a name under distinct keys that re-import as separate servers', () => {
+    const payload = JSON.parse(
+      serializeMcpServersForExport([
+        server('same', { command: 'a' }),
+        server('same', { command: 'b' }),
+        server('same-2', { command: 'c' })
+      ])
+    )
+    expect(payload.mcpServers).toEqual({
+      same: { name: 'same', type: 'stdio', command: 'a' },
+      'same-3': { name: 'same', type: 'stdio', command: 'b' },
+      'same-2': { name: 'same-2', type: 'stdio', command: 'c' }
+    })
+    const parsed = safeValidateMcpConfig(payload)
+    expect(parsed.success && Object.keys(parsed.data.mcpServers)).toHaveLength(3)
+  })
+
+  it('preserves case-distinct names', () => {
     expect(Object.keys(JSON.parse(serializeMcpServersForExport([server('Same'), server('same')])).mcpServers)).toEqual([
       'Same',
       'same'

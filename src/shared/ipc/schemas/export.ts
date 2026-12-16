@@ -15,10 +15,10 @@ export const exportRequestSchemas = {
   }),
   'export.obsidian.get_vaults': defineRoute({
     input: z.void(),
-    output: z.array(z.object({ path: z.string(), name: z.string() }))
+    output: z.array(z.object({ id: z.string(), path: z.string(), name: z.string() }))
   }),
   'export.obsidian.get_files': defineRoute({
-    input: z.object({ vaultName: z.string() }),
+    input: z.object({ vaultId: z.string() }),
     output: z.array(z.object({ path: z.string(), type: z.enum(['folder', 'markdown']), name: z.string() }))
   })
 }

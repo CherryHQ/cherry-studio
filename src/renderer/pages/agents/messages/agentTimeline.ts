@@ -9,6 +9,8 @@ export interface AgentTimelineRow {
   parts: CherryMessagePart[]
   partIds?: readonly string[]
   sourceMessageId?: string
+  /** True only when the source message was split into multiple or non-content timeline rows. */
+  isFilteredSlice?: boolean
   isBeforeLatestRunInput?: boolean
   isRunBoundary?: boolean
 }
@@ -34,6 +36,14 @@ export function projectAgentTimeline(
   messages.forEach((message, index) => {
     const current = read(message)
     const ids = current.partIds
+    if (message.role === 'system' && current.parts.length === 1 && isTimelineMarkerPart(current.parts[0])) {
+      rows.push({
+        row: { id: message.id, kind: 'marker', message, parts: current.parts, partIds: ids },
+        anchor: index,
+        order: -1
+      })
+      return
+    }
     if (message.role !== 'assistant' || message.metadata?.provenance || !ids || ids.length !== current.parts.length) {
       rows.push({ row: { id: message.id, message, parts: current.parts, partIds: ids }, anchor: index, order: -1 })
       return
@@ -65,7 +75,8 @@ export function projectAgentTimeline(
     const firstContent = contents[0]
     const visible = contents.filter((group) => group.parts.some((part) => !isHiddenPart(part)))
     const latestInput = latestRunInputs.get(message.id) ?? index
-    groups.forEach((group) =>
+    groups.forEach((group) => {
+      const isFilteredSlice = groups.length > 1 || group.kind !== 'content'
       rows.push({
         anchor: group.anchor,
         order: index,
@@ -82,11 +93,12 @@ export function projectAgentTimeline(
           parts: group.parts,
           partIds: group.ids,
           sourceMessageId: message.id,
+          ...(isFilteredSlice && { isFilteredSlice: true }),
           isBeforeLatestRunInput: group.kind === 'content' && group.anchor < latestInput,
           isRunBoundary: group === visible.at(-1)
         }
       })
-    )
+    })
     if (message.metadata?.status === 'paused')
       rows.push({
         anchor: Math.max(groups.at(-1)?.anchor ?? index, latestRunInputs.get(message.id) ?? index),
@@ -99,6 +111,7 @@ export function projectAgentTimeline(
           parts: [],
           partIds: [],
           sourceMessageId: message.id,
+          isFilteredSlice: true,
           isRunBoundary: false
         }
       })
@@ -109,6 +122,7 @@ export function projectAgentTimeline(
       const before = old.get(row.id)
       return before &&
         before.message === row.message &&
+        before.isFilteredSlice === row.isFilteredSlice &&
         before.isBeforeLatestRunInput === row.isBeforeLatestRunInput &&
         before.isRunBoundary === row.isRunBoundary &&
         before.kind === row.kind &&

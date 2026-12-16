@@ -17,7 +17,7 @@
   },
   "devDependencies": {
     "@cherrystudio/agent-runtime-acp": "workspace:*",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2"
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc"
   }
 }

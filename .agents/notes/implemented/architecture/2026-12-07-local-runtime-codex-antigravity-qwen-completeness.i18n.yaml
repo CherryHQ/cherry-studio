@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-07-local-runtime-codex-antigravity-qwen-completeness.md
+2026-12-07-local-runtime-codex-antigravity-qwen-completeness.md: 6724e5395dcc5abea3a35ebfcca8343028f3f5ce
+2026-12-07-local-runtime-codex-antigravity-qwen-completeness.zh.md: a61b7a05aecbc2302167c492034d58fb02af2d60

@@ -1,7 +1,9 @@
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { describe, expect, it } from 'vitest'
 
 import type { FileProcessingTaskId } from '@main/features/fileProcessing'
+import { t } from '@main/i18n'
 import { KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED } from '@shared/data/types/knowledge'
 import { KeyedMutex } from '@shared/utils/async'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
@@ -35,7 +37,110 @@ import {
   writeFileIntoKnowledgeBaseAtMock
 } from './jobHandlerTestUtils'
 
+// Real directory expansion creates files, never notes.
+function createExpandedFile(id: string, parent: string, status: 'processing' | 'deleting' = 'processing') {
+  const file = createFileItem(id, status)
+  return { ...file, groupId: parent, data: { ...file.data, source: `/${parent}/${id}.pdf` } }
+}
+
 describe('reindex-subtree job handler', () => {
+  it.each(['note', 'hidden-file', 'hidden-directory'])(
+    'preserves an independently added note before any reindex mutation: %s',
+    async (kind) => {
+      const root = createDirectoryItem('dir-1')
+      const note =
+        kind === 'note' ? createNoteItem('independent-note', 'dir-1') : createExpandedFile('independent-note', 'dir-1')
+      if (kind !== 'note')
+        note.data.source = kind === 'hidden-file' ? '/dir-1/.independent.md' : '/dir-1/.private/independent.md'
+      knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
+        options.includeRoots ? [root, note] : [note]
+      )
+      const handler = createReindexSubtreeJobHandler(
+        knowledgeLockManager as never,
+        ingestionService,
+        new FileProcessingWaitManager()
+      )
+      await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toThrow(
+        'independently added documents'
+      )
+      expect(MockMainCacheServiceExport.cacheService.setShared).toHaveBeenCalledWith(
+        'knowledge.item.reindex_blocked.dir-1',
+        expect.stringContaining('before reindexing'),
+        expect.any(Number)
+      )
+      expect(deleteMaterialsMock).not.toHaveBeenCalled()
+      expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+      expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+      expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
+      expect(note.type === 'note' ? note.data.content : note.data.source).toBe(
+        kind === 'note'
+          ? 'hello independent-note'
+          : kind === 'hidden-file'
+            ? '/dir-1/.independent.md'
+            : '/dir-1/.private/independent.md'
+      )
+    }
+  )
+
+  it('preserves a file explicitly placed in a parent folder before any reindex mutation', async () => {
+    const root = createDirectoryItem('dir-1')
+    const nested = { ...createDirectoryItem('nested'), groupId: 'dir-1', data: { source: '/dir-1/nested' } }
+    const placedFile = {
+      ...createFileItem('approved-doc', 'completed'),
+      groupId: 'dir-1',
+      data: { source: '/dir-1/nested/doc.md', relativePath: 'doc.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
+      options.includeRoots ? [root, nested, placedFile] : [nested, placedFile]
+    )
+    const handler = createReindexSubtreeJobHandler(
+      knowledgeLockManager as never,
+      ingestionService,
+      new FileProcessingWaitManager()
+    )
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toThrow(
+      'independently added documents'
+    )
+    expect(MockMainCacheServiceExport.cacheService.setShared).toHaveBeenCalledWith(
+      'knowledge.item.reindex_blocked.dir-1',
+      expect.stringContaining('before reindexing'),
+      expect.any(Number)
+    )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
+  })
+
+  it('rechecks a note added between activation and the reset lock', async () => {
+    const root = createDirectoryItem('dir-1')
+    const note = createNoteItem('late-note', 'dir-1')
+    let activated = false
+    knowledgeItemUpdateStatusMock.mockImplementation(() => {
+      activated = true
+      return root
+    })
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
+      options.includeRoots ? [root] : activated ? [note] : []
+    )
+    const handler = createReindexSubtreeJobHandler(
+      knowledgeLockManager as never,
+      ingestionService,
+      new FileProcessingWaitManager()
+    )
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toThrow(
+      'independently added documents'
+    )
+    expect(MockMainCacheServiceExport.cacheService.setShared).toHaveBeenCalledWith(
+      'knowledge.item.reindex_blocked.dir-1',
+      expect.stringContaining('before reindexing'),
+      expect.any(Number)
+    )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+  })
+
   it('clears old artifacts, resets selected roots, and schedules selected roots', async () => {
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,
@@ -43,7 +148,7 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1')
-    const child = createNoteItem('note-1', 'dir-1')
+    const child = createExpandedFile('note-1', 'dir-1')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
         if (options.leafOnly) return [child]
@@ -70,7 +175,7 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1')
-    const child = createNoteItem('note-1', 'dir-1')
+    const child = createExpandedFile('note-1', 'dir-1')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
         if (options.leafOnly) return [child]
@@ -97,7 +202,7 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1')
-    const child = createNoteItem('note-1', 'dir-1')
+    const child = createExpandedFile('note-1', 'dir-1')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
         if (options.leafOnly) return [child]
@@ -126,7 +231,7 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1', 'deleting')
-    const child = createNoteItem('note-1', 'dir-1', 'deleting')
+    const child = createExpandedFile('note-1', 'dir-1', 'deleting')
     const ctx = createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }, 'reindex-job')
     knowledgeItemGetSubtreeItemsMock.mockReturnValue([root, child])
 
@@ -148,11 +253,14 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1')
-    const child = createNoteItem('note-1', 'dir-1')
+    const child = createExpandedFile('note-1', 'dir-1')
     const ctx = createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }, 'reindex-job')
     knowledgeItemGetSubtreeItemsMock
       .mockReturnValueOnce([root, child])
-      .mockReturnValueOnce([createDirectoryItem('dir-1', 'deleting'), createNoteItem('note-1', 'dir-1', 'deleting')])
+      .mockReturnValueOnce([
+        createDirectoryItem('dir-1', 'deleting'),
+        createExpandedFile('note-1', 'dir-1', 'deleting')
+      ])
 
     await handler.execute(ctx)
 
@@ -170,7 +278,7 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1')
-    const deletingChild = createNoteItem('note-1', 'dir-1', 'deleting')
+    const deletingChild = createExpandedFile('note-1', 'dir-1', 'deleting')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) =>
         options.includeRoots && !options.leafOnly ? [root, deletingChild] : [deletingChild]
@@ -191,7 +299,7 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1')
-    const child = createNoteItem('note-1', 'dir-1')
+    const child = createExpandedFile('note-1', 'dir-1')
     const ctx = createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }, 'reindex-job')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
@@ -225,9 +333,9 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const presentRoot = createDirectoryItem('dir-1')
-    const presentChild = createNoteItem('note-1', 'dir-1')
+    const presentChild = createExpandedFile('note-1', 'dir-1')
     const missingRoot = createDirectoryItem('dir-2')
-    const missingChild = createNoteItem('note-2', 'dir-2')
+    const missingChild = createExpandedFile('note-2', 'dir-2')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
         if (options.includeRoots && options.leafOnly) return rootIds.includes('dir-1') ? [presentChild] : []
@@ -572,13 +680,13 @@ describe('reindex-subtree job handler', () => {
     )
     const firstRoot = createDirectoryItem('dir-1')
     const secondRoot = createDirectoryItem('dir-2')
-    const firstChild = createNoteItem('note-1', 'dir-1')
-    const secondChild = createNoteItem('note-2', 'dir-2')
+    const firstChild = createExpandedFile('note-1', 'dir-1')
+    const secondChild = createExpandedFile('note-2', 'dir-2')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
-      (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
-        if (options.leafOnly) return [firstChild, secondChild]
+      (_baseId: string, rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
+        if (options.leafOnly) return [firstChild, secondChild].filter((child) => rootIds.includes(child.groupId))
         if (options.includeRoots) return [firstRoot, firstChild, secondRoot, secondChild]
-        return [firstChild, secondChild]
+        return [firstChild, secondChild].filter((child) => rootIds.includes(child.groupId))
       }
     )
     scheduleItemMock.mockResolvedValueOnce({ id: 'job-dir-1' }).mockRejectedValueOnce(new Error('enqueue failed'))
@@ -601,9 +709,9 @@ describe('reindex-subtree job handler', () => {
       new FileProcessingWaitManager()
     )
     const presentRoot = createDirectoryItem('dir-1')
-    const presentChild = createNoteItem('note-1', 'dir-1')
+    const presentChild = createExpandedFile('note-1', 'dir-1')
     const missingRoot = createDirectoryItem('dir-2')
-    const missingChild = createNoteItem('note-2', 'dir-2')
+    const missingChild = createExpandedFile('note-2', 'dir-2')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
         if (options.includeRoots && options.leafOnly) return rootIds.includes('dir-1') ? [presentChild] : []
@@ -633,14 +741,43 @@ describe('reindex-subtree job handler', () => {
     )
   })
 
+  it.each([
+    ['zh-CN', '重置后调度重新索引失败：', '请前往「设置 → 本地模型 → 本地 OCR 模型」下载'],
+    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → OCR to download it']
+  ] as const)('stores the reindex failure and OCR guidance in %s', async (language, prefix, guidance) => {
+    const handler = createReindexSubtreeJobHandler(
+      knowledgeLockManager as never,
+      ingestionService,
+      new FileProcessingWaitManager()
+    )
+    const root = { ...createFileItem(), status: 'failed', error: 'Previous failure' }
+    knowledgeItemGetSubtreeItemsMock.mockImplementation(
+      (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) =>
+        options.includeRoots || options.leafOnly ? [root] : []
+    )
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+    const message = t('file_processing.errors.local_ocr_model_not_downloaded')
+    scheduleItemMock.mockRejectedValueOnce(new Error(message))
+
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: [root.id] }, 'reindex-job'))).rejects.toThrow(
+      message
+    )
+
+    expect(message).toContain(guidance)
+    expect(knowledgeItemSetSubtreeStatusMock).toHaveBeenCalledWith('kb-1', [root.id], 'failed', {
+      error: prefix + message
+    })
+  })
+
   it('stores the localized interruption code when a shutdown abort interrupts rescheduling', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,
       ingestionService,
       new FileProcessingWaitManager()
     )
     const root = createDirectoryItem('dir-1')
-    const child = createNoteItem('note-1', 'dir-1')
+    const child = createExpandedFile('note-1', 'dir-1')
     knowledgeItemGetSubtreeItemsMock.mockImplementation(
       (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) => {
         if (options.leafOnly) return [child]

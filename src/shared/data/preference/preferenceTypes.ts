@@ -40,6 +40,8 @@ export type PreferenceShortcutType = {
 /** Global menu presentation mode: native system menus or Cherry custom menus. */
 export type MenuPresentationMode = 'native' | 'cherry'
 
+export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
+
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
 
@@ -147,6 +149,7 @@ export type TopicTabPosition = 'left' | 'right'
 export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
+export type RemoteRelayMode = 'auto' | 'official' | 'custom'
 
 export const SIDEBAR_FAVORITES = [
   'assistants',
@@ -161,6 +164,7 @@ export const SIDEBAR_FAVORITES = [
   'code_tools',
   'notes',
   'api_gateway',
+  'usage',
   'openclaw'
 ] as const
 
@@ -388,6 +392,7 @@ export const CODE_CLI_IDS = [...Object.values(CodeCli), 'gemini-cli'] as unknown
   'qoder-cli',
   'github-copilot-cli',
   'pi',
+  'omp',
   'hermes',
   'minimax-code'
 ]
@@ -513,3 +518,5 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type ContextUsageDisplayFormat = 'compact' | 'exact'
