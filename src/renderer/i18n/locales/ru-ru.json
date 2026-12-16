@@ -3096,7 +3096,7 @@
   "local_agents.auth_zcode_zai_setup_hint": "Сохраните API-ключ Z.AI Coding Plan в терминале через zcode-acp setup.",
   "local_agents.badge": "Локальный",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Сервисы агентов находятся в стадии бета-тестирования. Функциональность и совместимость с CLI постоянно улучшаются.",
+  "local_agents.beta_tooltip": "Агенты находятся в стадии бета-тестирования. Функциональность и совместимость с CLI постоянно улучшаются.",
   "local_agents.browser_control": "Управление встроенным браузером",
   "local_agents.browser_control_custom_hint": "Пользовательские исполняемые файлы ACP по умолчанию отключают управление браузером до ручного включения.",
   "local_agents.browser_control_disabled": "Отключено",
