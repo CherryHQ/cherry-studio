@@ -188,6 +188,9 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
+    if (req.validateDispatchContext && !req.validateDispatchContext()) {
+      throw DataApiErrorFactory.resourceLocked('Session', sessionId, 'branch changed before dispatch')
+    }
     await driver.validateSession(session, { useAgentDefaultModel })
 
     const resendId = req.trigger === 'submit-message' ? req.resendUnsentMessageId : undefined

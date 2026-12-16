@@ -205,6 +205,36 @@ describe('Pi Durable runtime contract', () => {
       .toBe('completed')
   })
 
+  it('does not wake a queued follow-up left after a failed turn when appending passive reference context', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'durable-append-failed-queue-'))
+    onTestFinished(() => rm(dir, { recursive: true, force: true }))
+    const { runtime, faux } = await setup(() => openNodeSqliteStorage(join(dir, 'session.sqlite')))
+    const handle = confirmed(await runtime.create(sessionOptions))
+    const events = await observe(handle)
+    const blockFirst = gate()
+    faux.setResponses([
+      async () => {
+        await blockFirst.promise
+        throw new Error('simulated model failure')
+      },
+      () => fauxAssistantMessage('Unexpected wakeup')
+    ])
+
+    await handle.input.submit!(draft('First turn that fails'))
+    await handle.input.followUp!.submit(draft('Queued follow-up'))
+    blockFirst.resolve()
+    await expect
+      .poll(() => current(events)?.inputs.find((input) => input.inputId === 'First turn that fails')?.outcome)
+      .toBe('failed')
+    const callsBeforeAppend = faux.state.callCount
+
+    await handle.durable.appendReferenceContext('cherry.voice:after-fail', 'Voice context after failure')
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    expect(faux.state.callCount).toBe(callsBeforeAppend)
+    expect(current(events)?.inputs.find((input) => input.inputId === 'Queued follow-up')?.outcome).toBeUndefined()
+  })
+
   it('pairs final content, input failure and foreground completion at one native revision for a delayed observer', async () => {
     const { runtime, faux } = await setup()
     const provider = gate()

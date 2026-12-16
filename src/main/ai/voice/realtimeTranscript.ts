@@ -122,9 +122,24 @@ export function createRealtimeTranscript() {
       for (const turn of final ?? []) recordTurn(turn)
       flushUser()
       add(order.finishAssistant())
-      const storedTurns = turns
-        .filter((t) => t.text.trim())
-        .map(({ role, text, interrupted }) => ({ role, text: text.trim(), ...(interrupted && { interrupted }) }))
+      const storedTurns: VoiceSessionTurnData[] = []
+      let previousBaseId: string | undefined
+      for (const turn of turns) {
+        const splitMatch = /^(.*)#(\d+)$/.exec(turn.id)
+        const baseId = (splitMatch ? splitMatch[1] : turn.id).slice(0, 112)
+        const last = storedTurns.at(-1)
+        // Reassemble consecutive IPC chunks belonging to the same long WebRTC turn.
+        if (splitMatch && last && previousBaseId === baseId && last.role === turn.role) {
+          last.text += turn.text
+          if (turn.interrupted) last.interrupted = true
+          continue
+        }
+        const text = turn.text.trim()
+        if (!text) continue
+        previousBaseId = baseId
+        storedTurns.push({ role: turn.role, text, ...(turn.interrupted && { interrupted: true }) })
+      }
+      for (const turn of storedTurns) turn.text = turn.text.trim()
       const endedAt = Date.now()
       const durationMs = Math.max(0, endedAt - startedAt)
       const summary = buildTranscriptSummary(storedTurns, submittedInstructions)

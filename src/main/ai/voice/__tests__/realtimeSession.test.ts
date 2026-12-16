@@ -665,6 +665,7 @@ describe('Realtime Main transport', () => {
       topicId,
       userMessageParts: [{ type: 'text', text: 'Run pnpm test' }],
       followUp: true,
+      validateDispatchContext: expect.any(Function),
       interactionWindowId: 'win-1'
     })
 

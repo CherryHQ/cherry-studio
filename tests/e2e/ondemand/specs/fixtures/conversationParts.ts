@@ -38,6 +38,20 @@ export function conversationParts(origin: string, attachment: string, forkSource
     },
     'knowledge-scope': { type: 'data-knowledge-scope', data: { baseIds: [] } },
     clear: { type: 'data-clear', data: {} },
+    'voice-session': {
+      type: 'data-voice-session',
+      data: {
+        status: 'stopped',
+        startedAt: 1_700_000_000_000,
+        endedAt: 1_700_000_045_000,
+        durationMs: 45_000,
+        modelName: 'GPT Realtime',
+        turns: [
+          { role: 'user', text: 'Summarize workspace status.' },
+          { role: 'assistant', text: 'All fixture packages are ready.' }
+        ]
+      }
+    },
     code: {
       type: 'data-code',
       data: {

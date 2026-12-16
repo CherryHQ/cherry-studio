@@ -469,17 +469,39 @@ export class VoiceService {
     return this.invoke(() => this.ipc.request('ai.voice.microphone.open_settings'))
   }
 
-  startRealtime(input: InputFor<'ai.voice.realtime.start'>) {
+  startRealtime(input: InputFor<'ai.voice.realtime.start'>, signal?: AbortSignal) {
     return this.invoke(async () => {
+      if (signal?.aborted) throw new VoiceDomainError('aborted')
       if (input.reconnect) {
         const { sessionId, modelId, preferWebRtc } = input
         return this.ipc.request('ai.voice.realtime.start', { sessionId, modelId, preferWebRtc, reconnect: true })
       }
-      const preferences = await preferenceService.getMultiple({
+      const preferencesPromise = preferenceService.getMultiple({
         language: 'feature.voice.realtime.language',
         vadEagerness: 'feature.voice.realtime.vad_eagerness',
         noiseReduction: 'feature.voice.realtime.noise_reduction'
       })
+      const preferences = signal
+        ? await new Promise<Awaited<typeof preferencesPromise>>((resolve, reject) => {
+            if (signal.aborted) {
+              reject(new VoiceDomainError('aborted'))
+              return
+            }
+            const onAbort = () => reject(new VoiceDomainError('aborted'))
+            signal.addEventListener('abort', onAbort, { once: true })
+            void preferencesPromise.then(
+              (value) => {
+                signal.removeEventListener('abort', onAbort)
+                resolve(value)
+              },
+              (error) => {
+                signal.removeEventListener('abort', onAbort)
+                reject(error)
+              }
+            )
+          })
+        : await preferencesPromise
+      if (signal?.aborted) throw new VoiceDomainError('aborted')
       const language =
         input.language ?? (preferences.language || getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language))
       return this.ipc.request('ai.voice.realtime.start', {

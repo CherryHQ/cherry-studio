@@ -72,14 +72,27 @@ type Call = {
   pendingAnnouncement?: WorkAnnouncement
   pendingTurns: Map<string, VoiceRealtimeTurn>
   pendingTurnSyncs: Set<Promise<void>>
+  lastDraftId?: string
+  lastDraftSyncedAt: number
+  draftSyncTimer?: ReturnType<typeof setTimeout>
 }
 
-function sanitizeTurnForIpc(turn: VoiceRealtimeTurn): VoiceRealtimeTurn | null {
+const DRAFT_CHECKPOINT_INTERVAL_MS = 350
+
+function splitTurnForIpc(turn: VoiceRealtimeTurn): VoiceRealtimeTurn[] {
   const trimmed = turn.text.trim()
-  if (!trimmed) return null
-  const text =
-    trimmed.length > REALTIME_TURN_MAX_TEXT_LENGTH ? `${trimmed.slice(0, REALTIME_TURN_MAX_TEXT_LENGTH - 1)}…` : trimmed
-  return { ...turn, text }
+  if (!trimmed) return []
+  if (trimmed.length <= REALTIME_TURN_MAX_TEXT_LENGTH) return [{ ...turn, text: trimmed }]
+  const chunks: VoiceRealtimeTurn[] = []
+  const baseId = turn.id.slice(0, 112)
+  for (let offset = 0, part = 0; offset < trimmed.length; offset += REALTIME_TURN_MAX_TEXT_LENGTH, part += 1) {
+    chunks.push({
+      ...turn,
+      id: part === 0 ? turn.id : `${baseId}#${part}`,
+      text: trimmed.slice(offset, offset + REALTIME_TURN_MAX_TEXT_LENGTH)
+    })
+  }
+  return chunks
 }
 
 const initialSnapshot: RealtimeVoiceSnapshot = {
@@ -98,6 +111,7 @@ export class RealtimeVoiceController {
   private readonly listeners = new Set<() => void>()
   private call?: Call
   private ending?: Promise<OutputFor<'ai.voice.realtime.end'>>
+  private lastSessionId?: string
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -106,9 +120,12 @@ export class RealtimeVoiceController {
 
   getSnapshot = (): RealtimeVoiceSnapshot => this.snapshot
 
+  getSessionId = (): string | undefined => this.call?.input.sessionId ?? this.lastSessionId
+
   async start({ microphoneDeviceId, outputDeviceId, ...input }: RealtimeVoiceOptions): Promise<void> {
     if (this.call || this.ending) throw new VoiceDomainError('busy')
     const sessionId = crypto.randomUUID()
+    this.lastSessionId = sessionId
     const abort = new AbortController()
     const call: Call = {
       input: { ...input, sessionId },
@@ -127,7 +144,8 @@ export class RealtimeVoiceController {
       userSpeaking: false,
       chimePlayed: false,
       pendingTurns: new Map(),
-      pendingTurnSyncs: new Set()
+      pendingTurnSyncs: new Set(),
+      lastDraftSyncedAt: 0
     }
     this.call = call
     this.snapshot = initialSnapshot
@@ -138,8 +156,14 @@ export class RealtimeVoiceController {
     let stage = 'start_ipc'
     try {
       call.abort.signal.throwIfAborted()
-      const setup = await voiceService.startRealtime(call.input)
-      call.abort.signal.throwIfAborted()
+      const setup = await voiceService.startRealtime(call.input, call.abort.signal)
+      if (call.abort.signal.aborted) {
+        // Release Main's newly acquired lease when hang-up raced the in-flight start IPC.
+        await voiceService
+          .endRealtime({ sessionId })
+          .catch(() => voiceService.discardSession(sessionId).catch(() => undefined))
+        throw new VoiceDomainError('aborted')
+      }
       call.admitted = true
       if (setup.transport === 'ws') {
         // Initialize WebAudio graphs before getUserMedia switches Bluetooth profiles on macOS.
@@ -162,11 +186,20 @@ export class RealtimeVoiceController {
           call.generation = 0
           this.publish({ phase: 'reconnecting' })
           stage = 'ws_fallback'
-          const fallback = await voiceService.startRealtime({
-            ...call.input,
-            preferWebRtc: false,
-            reconnect: true
-          })
+          const fallback = await voiceService.startRealtime(
+            {
+              ...call.input,
+              preferWebRtc: false,
+              reconnect: true
+            },
+            call.abort.signal
+          )
+          if (call.abort.signal.aborted) {
+            await voiceService
+              .endRealtime({ sessionId })
+              .catch(() => voiceService.discardSession(sessionId).catch(() => undefined))
+            throw new VoiceDomainError('aborted')
+          }
           stage = 'ws_audio'
           await this.openWebSocket(call, Boolean(fallback.supportsWork))
           return
@@ -192,7 +225,7 @@ export class RealtimeVoiceController {
     }
   }
 
-  end(): Promise<OutputFor<'ai.voice.realtime.end'>> {
+  end(terminalError?: VoiceErrorReason): Promise<OutputFor<'ai.voice.realtime.end'>> {
     if (this.ending) return this.ending
     const call = this.call
     if (!call) return Promise.resolve({})
@@ -213,7 +246,7 @@ export class RealtimeVoiceController {
       this.ending = undefined
     })
     this.release(call)
-    this.publish({ phase: 'closed' })
+    this.publish(terminalError ? { phase: 'error', error: terminalError } : { phase: 'closed' })
     return this.ending
   }
 
@@ -297,19 +330,53 @@ export class RealtimeVoiceController {
 
   private syncTurnToMain(call: Call | undefined, turn: VoiceRealtimeTurn): void {
     if (!call?.admitted || this.snapshot.transport !== 'webrtc') return
-    const safeTurn = sanitizeTurnForIpc(turn)
-    if (!safeTurn) return
-    call.pendingTurns.set(turn.id, safeTurn)
-    const sync = voiceService
-      .recordRealtimeTurn({ sessionId: call.input.sessionId, turn: safeTurn })
-      .then(() => {
-        if (call.pendingTurns.get(turn.id) === safeTurn) call.pendingTurns.delete(turn.id)
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        call.pendingTurnSyncs.delete(sync)
-      })
-    call.pendingTurnSyncs.add(sync)
+    const chunks = splitTurnForIpc(turn)
+    for (const safeTurn of chunks) {
+      call.pendingTurns.set(safeTurn.id, safeTurn)
+      const sync = voiceService
+        .recordRealtimeTurn({ sessionId: call.input.sessionId, turn: safeTurn })
+        .then(() => {
+          if (call.pendingTurns.get(safeTurn.id) === safeTurn) call.pendingTurns.delete(safeTurn.id)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          call.pendingTurnSyncs.delete(sync)
+        })
+      call.pendingTurnSyncs.add(sync)
+    }
+  }
+
+  private clearDraftSyncTimer(call: Call): void {
+    if (call.draftSyncTimer) {
+      clearTimeout(call.draftSyncTimer)
+      call.draftSyncTimer = undefined
+    }
+  }
+
+  // Checkpoint partial WebRTC captions to Main so unexpected sleep/window-close preserves displayed text.
+  private checkpointAssistantDraft(call: Call, draft?: VoiceRealtimeTurn): void {
+    if (!draft || !call.admitted || this.snapshot.transport !== 'webrtc') return
+    const now = Date.now()
+    const isNewDraft = call.lastDraftId !== draft.id
+    if (isNewDraft || now - call.lastDraftSyncedAt >= DRAFT_CHECKPOINT_INTERVAL_MS) {
+      this.clearDraftSyncTimer(call)
+      call.lastDraftId = draft.id
+      call.lastDraftSyncedAt = now
+      this.syncTurnToMain(call, draft)
+      return
+    }
+    if (!call.draftSyncTimer) {
+      const waitMs = Math.max(0, DRAFT_CHECKPOINT_INTERVAL_MS - (now - call.lastDraftSyncedAt))
+      call.draftSyncTimer = setTimeout(() => {
+        call.draftSyncTimer = undefined
+        if (this.call !== call) return
+        const latest = call.order.currentAssistant()
+        if (!latest) return
+        call.lastDraftId = latest.id
+        call.lastDraftSyncedAt = Date.now()
+        this.syncTurnToMain(call, latest)
+      }, waitMs)
+    }
   }
 
   private async flushPendingTurns(call: Call, keep: number) {
@@ -341,6 +408,8 @@ export class RealtimeVoiceController {
   }
 
   private finishAssistant(call: Call, interrupted = false, turnId?: string): void {
+    this.clearDraftSyncTimer(call)
+    call.lastDraftId = undefined
     this.addTurn(call.order.finishAssistant(interrupted, turnId))
     if (this.snapshot.assistantTranscript) this.publish({ assistantTranscript: '' })
   }
@@ -548,13 +617,21 @@ export class RealtimeVoiceController {
         if (event.final) this.commitUser(event.itemId)
         else call.order.reserve(event.itemId)
         break
-      case 'assistant_transcript':
+      case 'assistant_transcript': {
         this.publish({
           assistantTranscript: event.final ? '' : event.fullText,
           ...(this.snapshot.error && { error: undefined })
         })
-        this.addTurn(call.order.updateAssistant(event))
+        const finalTurn = call.order.updateAssistant(event)
+        if (finalTurn) {
+          this.clearDraftSyncTimer(call)
+          call.lastDraftId = undefined
+          this.addTurn(finalTurn)
+        } else {
+          this.checkpointAssistantDraft(call, call.order.currentAssistant())
+        }
         break
+      }
       case 'work_update': {
         const workState = { status: event.status, ...(event.summary && { summary: event.summary }) }
         this.publish({ workState })
@@ -593,11 +670,20 @@ export class RealtimeVoiceController {
             // Main stops accepting renderer turns as soon as the socket takes ownership.
             if (call.pendingTurns.size) await this.flushPendingTurns(call, 0)
             if (call.abort.signal.aborted) return
-            const setup = await voiceService.startRealtime({
-              ...call.input,
-              preferWebRtc: false,
-              reconnect: true
-            })
+            const setup = await voiceService.startRealtime(
+              {
+                ...call.input,
+                preferWebRtc: false,
+                reconnect: true
+              },
+              call.abort.signal
+            )
+            if (call.abort.signal.aborted) {
+              await voiceService
+                .endRealtime({ sessionId: call.input.sessionId })
+                .catch(() => voiceService.discardSession(call.input.sessionId).catch(() => undefined))
+              return
+            }
             await this.openWebSocket(call, Boolean(setup.supportsWork))
             return
           } catch (error) {
@@ -619,8 +705,7 @@ export class RealtimeVoiceController {
   private fail(call: Call, reason: VoiceErrorReason): void {
     if (this.call !== call) return
     logger.warn('Realtime voice call failed', { reason, transport: this.snapshot.transport })
-    void this.end().catch(() => undefined)
-    this.publish({ phase: 'error', error: reason })
+    void this.end(reason).catch(() => undefined)
   }
 
   private closeLink(call: Call): void {
@@ -634,6 +719,7 @@ export class RealtimeVoiceController {
   }
 
   private release(call: Call): void {
+    this.clearDraftSyncTimer(call)
     this.call = undefined
     call.unsubscribe?.()
     call.abort.abort(new VoiceDomainError('aborted'))

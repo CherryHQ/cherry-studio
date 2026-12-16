@@ -625,7 +625,7 @@ describe('RealtimeVoiceController', () => {
     expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.end', { sessionId })
   })
 
-  it('clamps >20,000-char turns and incrementally flushes >200 unsynced turns before endRealtime', async () => {
+  it('splits >20,000-char turns without truncation and incrementally flushes >200 unsynced turns before endRealtime', async () => {
     let attempts = 0
     mocks.request.mockImplementation(async (name, input) => {
       if (name === 'ai.voice.realtime.start') {
@@ -637,7 +637,7 @@ describe('RealtimeVoiceController', () => {
           clientSecret: 'ephemeral'
         }
       }
-      if (name === 'ai.voice.realtime.turn' && ++attempts <= 205) throw new Error('temporary sync failure')
+      if (name === 'ai.voice.realtime.turn' && ++attempts <= 206) throw new Error('temporary sync failure')
       return undefined
     })
     vi.stubGlobal(
@@ -653,11 +653,15 @@ describe('RealtimeVoiceController', () => {
 
     await controller.end()
 
-    const overflowCalls = mocks.request.mock.calls.filter(([name]) => name === 'ai.voice.realtime.turn').slice(205)
+    const overflowCalls = mocks.request.mock.calls.filter(([name]) => name === 'ai.voice.realtime.turn').slice(206)
     const endCall = mocks.request.mock.calls.find(([name]) => name === 'ai.voice.realtime.end')
-    expect(overflowCalls).toHaveLength(5)
-    expect((overflowCalls[0][1] as { turn: { text: string } }).turn.text.length).toBe(20_000)
-    expect((overflowCalls[0][1] as { turn: { text: string } }).turn.text.endsWith('…')).toBe(true)
+    expect(overflowCalls).toHaveLength(6)
+    const part0 = (overflowCalls[0][1] as { turn: { id: string; text: string; sequence?: number } }).turn
+    const part1 = (overflowCalls[1][1] as { turn: { id: string; text: string; sequence?: number } }).turn
+    expect(part0.text.length).toBe(20_000)
+    expect(part1.text.length).toBe(500)
+    expect(part1.id).toBe(`${part0.id}#1`)
+    expect(part1.sequence).toBe(part0.sequence)
     expect(endCall).toBeDefined()
     expect((endCall![1] as { turns: unknown[] }).turns).toHaveLength(200)
   })
@@ -912,5 +916,67 @@ describe('RealtimeVoiceController', () => {
     hungDefault.resolve(lateStream)
     await Promise.resolve()
     expect(lateStream.track.stop).toHaveBeenCalledOnce()
+  })
+
+  it('aborts cleanly before start IPC or releases Main lease when end() races startRealtime()', async () => {
+    const startDeferred = Promise.withResolvers<Record<string, unknown>>()
+    mocks.request.mockImplementation((name, input) => {
+      if (name === 'ai.voice.realtime.start') {
+        sessionId = input.sessionId
+        return startDeferred.promise
+      }
+      return Promise.resolve({})
+    })
+
+    const starting = controller.start({ modelId })
+    await vi.waitFor(() =>
+      expect(mocks.request.mock.calls.some(([name]) => name === 'ai.voice.realtime.start')).toBe(true)
+    )
+    await controller.end()
+
+    startDeferred.resolve({ sessionId, transport: 'ws', supportsWork: true })
+    await expect(starting).rejects.toMatchObject({ reason: 'aborted' })
+    expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.end', { sessionId })
+  })
+
+  it('checkpoints partial WebRTC assistant captions to Main before final arrives', async () => {
+    getUserMedia.mockResolvedValueOnce(new Stream('audio'))
+    mocks.request.mockImplementation(async (name, input) => {
+      if (name === 'ai.voice.realtime.start') {
+        sessionId = input.sessionId
+        return {
+          sessionId,
+          transport: 'webrtc',
+          callsUrl: 'https://api.openai.com/v1/realtime/calls',
+          clientSecret: 'k'
+        }
+      }
+      return undefined
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('remote-answer'))
+    )
+
+    await controller.start({ modelId })
+    Peer.latest.channel.receive({ type: 'response.created', response: { id: 'resp-1' } })
+    Peer.latest.channel.receive({
+      type: 'response.output_audio_transcript.delta',
+      response_id: 'resp-1',
+      item_id: 'item-1',
+      delta: 'Checking the repo'
+    })
+
+    await vi.waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith(
+        'ai.voice.realtime.turn',
+        expect.objectContaining({
+          sessionId,
+          turn: expect.objectContaining({ id: 'resp-1', role: 'assistant', text: 'Checking the repo' })
+        })
+      )
+    )
+    expect(controller.getSnapshot().turns).toHaveLength(0)
+    expect(controller.getSnapshot().assistantTranscript).toBe('Checking the repo')
   })
 })

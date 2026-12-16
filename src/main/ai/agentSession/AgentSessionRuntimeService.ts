@@ -2267,7 +2267,15 @@ export class AgentSessionRuntimeService extends BaseService {
     const head = getAgentSessionHead(db, sessionId)
     if (!head) return expected.expectedHeadId === null && expected.expectedContextId === null
     const branch = childContexts.resolveBranchContextTx(db, sessionId, head, undefined, expected.expectedHeadId)
-    return !branch.staleAnchor && (branch.branchContext?.row.id ?? null) === expected.expectedContextId
+    return agentSessionMessageService.isReferenceContextCompatibleTx(
+      db,
+      sessionId,
+      head,
+      expected.expectedHeadId,
+      expected.expectedContextId,
+      branch.branchContext?.row.id ?? null,
+      Boolean(branch.staleAnchor)
+    )
   }
 
   private saveReference(
@@ -2368,28 +2376,33 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!saved) return null
     const { id: messageId, native } = saved
     if (!native || saved.status === 'success') return { messageId, syncedToNative: Boolean(native) }
-    let syncedToNative = false
-    try {
-      const connection = await this.ensureSessionConnection(sessionId, native)
-      if (
-        connection?.contextId === native.id &&
-        connection.appendReferenceContext &&
-        this.isVoiceContextCurrent(sessionId, { expectedContextId: native.id, expectedHeadId: messageId })
-      ) {
-        // On retry the already committed transcript owns the content, even if the caller's snapshot changed.
-        const previous = saved.previousParts?.find((part) => part.type === 'data-voice-session')?.data
-        const modelContext =
-          previous?.status === 'stopped' && previous.turns?.length
-            ? formatVoiceModelContext(previous.turns, previous.durationMs, previous.modelName)
-            : input.modelContext
-        await connection.appendReferenceContext(requestId, modelContext)
-        syncedToNative = true
-      }
-    } catch (error) {
-      logger.warn('Failed to sync external context to native runtime', { sessionId, error })
-    }
-    agentSessionMessageService.finishReferenceSync(sessionId, messageId, syncedToNative ? 'success' : 'error')
-    return { messageId, syncedToNative, ...(!syncedToNative && { syncFailed: true as const }) }
+    return this.trackSessionWrite(
+      sessionId,
+      (async () => {
+        let syncedToNative = false
+        try {
+          const connection = await this.ensureSessionConnection(sessionId, native)
+          if (
+            connection?.contextId === native.id &&
+            connection.appendReferenceContext &&
+            this.isVoiceContextCurrent(sessionId, { expectedContextId: native.id, expectedHeadId: messageId })
+          ) {
+            // On retry the already committed transcript owns the content, even if the caller's snapshot changed.
+            const previous = saved.previousParts?.find((part) => part.type === 'data-voice-session')?.data
+            const modelContext =
+              previous?.status === 'stopped' && previous.turns?.length
+                ? formatVoiceModelContext(previous.turns, previous.durationMs, previous.modelName)
+                : input.modelContext
+            await connection.appendReferenceContext(requestId, modelContext)
+            syncedToNative = true
+          }
+        } catch (error) {
+          logger.warn('Failed to sync external context to native runtime', { sessionId, error })
+        }
+        agentSessionMessageService.finishReferenceSync(sessionId, messageId, syncedToNative ? 'success' : 'error')
+        return { messageId, syncedToNative, ...(!syncedToNative && { syncFailed: true as const }) }
+      })()
+    )
   }
 
   // ── Write quiesce (backup restore) ───────────────────────────────

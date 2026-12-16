@@ -1534,6 +1534,40 @@ export class AgentSessionMessageService {
     })
   }
 
+  hasClearAfterAnchorTx(
+    tx: DbOrTx,
+    sessionId: string,
+    head: string,
+    expectedHeadId: string | null | undefined
+  ): boolean {
+    const path = readAgentSessionPath(tx, sessionId, head)
+    const anchorIndex = expectedHeadId ? path.findIndex((row) => row.id === expectedHeadId) : -1
+    if (expectedHeadId && anchorIndex < 0) return true
+    for (let i = anchorIndex + 1; i < path.length; i += 1) {
+      if (path[i].data.parts?.some((part) => part.type === 'data-clear')) return true
+    }
+    return false
+  }
+
+  isReferenceContextCompatibleTx(
+    tx: DbOrTx,
+    sessionId: string,
+    head: string,
+    expectedHeadId: string | null | undefined,
+    expectedContextId: string | null | undefined,
+    contextId: string | null,
+    staleAnchor: boolean
+  ): boolean {
+    if (staleAnchor) return false
+    if (expectedContextId === undefined) return true
+    if (contextId === expectedContextId) return true
+    // Allow a cold branch (null) to promote into its first context unless /clear happened after the anchor.
+    if (expectedContextId === null && contextId !== null) {
+      return !this.hasClearAfterAnchorTx(tx, sessionId, head, expectedHeadId)
+    }
+    return false
+  }
+
   saveReferenceMessage(input: {
     sessionId: string
     expectedContextId?: string | null
@@ -1555,11 +1589,22 @@ export class AgentSessionMessageService {
         expectedHeadId
       )
       const context = branchContext?.row
-      if (staleAnchor || (expectedContextId !== undefined && (context?.id ?? null) !== expectedContextId)) return null
+      if (
+        !this.isReferenceContextCompatibleTx(
+          tx,
+          sessionId,
+          head,
+          expectedHeadId,
+          expectedContextId,
+          context?.id ?? null,
+          Boolean(staleAnchor)
+        )
+      )
+        return null
       const native =
         context &&
         input.supportsReferenceContext(context.runtimeKind) &&
-        this.hasContextModelInputTx(tx, sessionId, context.id)
+        (this.hasContextModelInputTx(tx, sessionId, context.id) || context.handoffStatus === 'delivered')
           ? context
           : undefined
       const existing = message.id && this.findExistingMessageRow(tx, sessionId, message.id)
@@ -2237,7 +2282,7 @@ export class AgentSessionMessageService {
    */
   hasSessionMessages(sessionId: string, excludingMessageId?: string): boolean {
     const database = application.get('DbService').getDb()
-    return (
+    const hasConversationRow =
       database
         .select({ id: sessionMessagesTable.id })
         .from(sessionMessagesTable)
@@ -2245,12 +2290,46 @@ export class AgentSessionMessageService {
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
             ne(sessionMessagesTable.role, 'root'),
+            ne(sessionMessagesTable.role, 'system'),
             excludingMessageId ? ne(sessionMessagesTable.id, excludingMessageId) : undefined
           )
         )
         .limit(1)
         .all().length > 0
-    )
+    if (hasConversationRow) return true
+    const systemRows = database
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'system'),
+          excludingMessageId ? ne(sessionMessagesTable.id, excludingMessageId) : undefined
+        )
+      )
+      .all()
+    if (!systemRows.length) return false
+    const systemIds = systemRows.map((row) => row.id)
+    const partsByMessageId = new Map<string, CherryMessagePart[]>()
+    for (const partRow of database
+      .select({ messageId: sessionMessagePartsTable.messageId, payload: sessionMessagePartsTable.payload })
+      .from(sessionMessagePartsTable)
+      .where(inArray(sessionMessagePartsTable.messageId, systemIds))
+      .all()) {
+      const list = partsByMessageId.get(partRow.messageId) ?? []
+      list.push(partRow.payload)
+      partsByMessageId.set(partRow.messageId, list)
+    }
+    return systemIds.some((id) => {
+      const parts = partsByMessageId.get(id) ?? []
+      // Empty voice call lifecycle markers must not suppress first-turn auto-naming.
+      return (
+        !parts.length ||
+        !parts.every(
+          (part) => part.type === 'data-voice-session' && (part.data.status === 'started' || !part.data.turns?.length)
+        )
+      )
+    })
   }
 
   hasSessionMessage(sessionId: string, messageId: string): boolean {

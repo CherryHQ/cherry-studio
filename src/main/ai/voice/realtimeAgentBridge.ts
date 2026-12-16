@@ -48,7 +48,8 @@ export const REALTIME_WORK_TOOLS: readonly RealtimeToolDefinition[] = [
   },
   {
     name: 'stop_work',
-    description: 'Cancel the active Agent run and clear all queued follow-up work in this session.',
+    description:
+      'Cancel the active Agent run and pause any queued follow-up work in this session so it can be resumed later.',
     parameters: {
       type: 'object',
       properties: {},
@@ -63,7 +64,7 @@ const AGENT_REALTIME_GUIDE =
   'Answer quick questions, general knowledge, conceptual explanations, brainstorming, and follow-ups from prior context directly by voice WITHOUT calling submit_work, so the message timeline stays clean. ' +
   'ONLY call submit_work when the request genuinely requires tools or deep execution — such as reading, searching, or editing workspace files, running terminal commands or tests, fetching live web/external data, using MCP/skills, writing code/reports into the session, or when the user explicitly asks to perform an action. ' +
   'When you do call submit_work, give a brief 1-sentence spoken acknowledgment, never claim you already completed the work, and briefly summarize completed work updates aloud when they arrive. ' +
-  'Use get_work_status to check progress and stop_work to cancel the active run and clear queued follow-ups.'
+  'Use get_work_status to check progress and stop_work to cancel the active run and pause queued follow-ups.'
 
 function recentSessionContext(sessionId: string): string | undefined {
   // Read the selected path without hydrating tool outputs. Native history may already exist on this branch.
@@ -182,10 +183,17 @@ export function createRealtimeAgentBridge(
   const binding = { sessionId, ...runtime.readVoiceContext(sessionId) }
   let firstReplyId: string | undefined
   const currentBinding = () => {
-    // A cold session can acquire its first context through this call's own delegated turn.
-    if (!binding.expectedContextId && binding.expectedHeadId && firstReplyId) {
-      const first = runtime.readVoiceContext(sessionId, { markerId: binding.expectedHeadId, replyId: firstReplyId })
-      if (first.expectedContextId) Object.assign(binding, first)
+    // A cold session can acquire its first context via either voice delegation or an ordinary composer turn.
+    if (!binding.expectedContextId && binding.expectedHeadId) {
+      if (firstReplyId) {
+        const first = runtime.readVoiceContext(sessionId, { markerId: binding.expectedHeadId, replyId: firstReplyId })
+        if (first.expectedContextId) Object.assign(binding, first)
+      } else if (runtime.isVoiceContextCurrent(sessionId, binding)) {
+        const current = runtime.readVoiceContext(sessionId)
+        if (current.expectedContextId) {
+          binding.expectedContextId = current.expectedContextId
+        }
+      }
     }
     return binding
   }
@@ -247,10 +255,14 @@ export function createRealtimeAgentBridge(
               topicId,
               userMessageParts: [{ type: 'text', text: instruction }],
               followUp,
+              validateDispatchContext: () => !closed && isCurrent(),
               ...(interactionWindowId && { interactionWindowId })
             })
           )
           if (response.mode === 'blocked') {
+            if (closed || !isCurrent()) {
+              return { ok: false, status: 'error', error: 'Agent session not attached.' }
+            }
             return {
               ok: false,
               status: 'blocked',

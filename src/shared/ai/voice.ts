@@ -155,6 +155,10 @@ export class RealtimeTurnOrder {
     return event.final ? turn : undefined
   }
 
+  currentAssistant(): VoiceRealtimeTurn | undefined {
+    return this.assistant?.turn
+  }
+
   finishAssistant(interrupted = false, turnId?: string) {
     const current = this.assistant
     if (!current || (turnId && current.key && current.key !== turnId)) return

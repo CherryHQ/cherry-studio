@@ -615,6 +615,12 @@ export class AiStreamManager extends BaseService {
           reason: 'paused' as const
         }
       }
+      if (req.validateDispatchContext && !req.validateDispatchContext()) {
+        return {
+          mode: 'blocked' as const,
+          reason: 'paused' as const
+        }
+      }
       const admission = dispatchStreamRequest(this, subscriber, req)
       this.inFlightDispatches.set(admission, req.topicId)
       try {

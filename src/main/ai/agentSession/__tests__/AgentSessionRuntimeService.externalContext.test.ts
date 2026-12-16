@@ -332,3 +332,179 @@ it('binds the first delegated reply only when its branch still contains the star
     service.readVoiceContext('first', { replyId: next.messageId, markerId: marker.messageId }).expectedContextId
   ).toBeNull()
 })
+
+it('preserves voice transcript when an untouched session gets its first ordinary composer turn before hang-up', async () => {
+  seedSession('cold-composer')
+  const appendReferenceContext = vi.fn(async () => {})
+  let activeContextId = ''
+  runtimeDriverRegistry.register({
+    type: 'pi-durable',
+    supportsReferenceContext: true,
+    validateSession: () => {},
+    connect: async () => {
+      const events = new AsyncEventQueue<never>()
+      return {
+        contextId: activeContextId,
+        events,
+        reconcile: async () => 'current',
+        appendReferenceContext,
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {
+          events.close()
+        }
+      } as unknown as AgentRuntimeConnection
+    }
+  })
+
+  const service = new AgentSessionRuntimeService()
+  const marker = service.recordVoiceSessionMarker({ sessionId: 'cold-composer', status: 'started', startedAt: 1 })!
+  const binding = service.readVoiceContext('cold-composer')
+  expect(binding).toEqual({ expectedContextId: null, expectedHeadId: marker.messageId })
+
+  // An ordinary composer text turn creates the session's first durable context on the same branch.
+  const context = prepareDurableBranch('cold-composer')
+  activeContextId = context.id
+  const firstUser = messages.saveMessage({
+    sessionId: 'cold-composer',
+    contextId: context.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'First typed message' }] } }
+  })
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ inputContextId: context.id })
+    .where(eq(agentSessionMessageTable.id, firstUser.id))
+    .run()
+
+  expect(service.isVoiceContextCurrent('cold-composer', binding)).toBe(true)
+  const recorded = await service.recordExternalContext({
+    ...binding,
+    sessionId: 'cold-composer',
+    requestId: 'cherry.voice:cold-composer',
+    modelContext: 'User: Hello by voice',
+    voiceSession: {
+      status: 'stopped',
+      startedAt: 1,
+      endedAt: 2000,
+      durationMs: 1999,
+      modelName: 'GPT Realtime',
+      turns: [{ role: 'user', text: 'Hello by voice' }]
+    }
+  })
+
+  expect(recorded).toEqual({ messageId: expect.any(String), syncedToNative: true })
+  expect(appendReferenceContext).toHaveBeenCalledWith('cherry.voice:cold-composer', 'User: Hello by voice')
+})
+
+it('syncs voice calls immediately after /clear into the delivered cleared context and tracks backup drain', async () => {
+  seedSession('post-clear')
+  const connectGate = Promise.withResolvers<void>()
+  const appendReferenceContext = vi.fn(async () => {})
+  runtimeDriverRegistry.register({
+    type: 'pi-durable',
+    supportsReferenceContext: true,
+    validateSession: () => {},
+    connect: async () => {
+      await connectGate.promise
+      const events = new AsyncEventQueue<never>()
+      return {
+        contextId: 'ctx-cleared-delivered',
+        events,
+        reconcile: async () => 'current',
+        appendReferenceContext,
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {
+          events.close()
+        }
+      } as unknown as AgentRuntimeConnection
+    }
+  })
+
+  const service = new AgentSessionRuntimeService()
+  const firstContext = prepareDurableBranch('post-clear')
+  const firstMsg = messages.saveMessage({
+    sessionId: 'post-clear',
+    contextId: firstContext.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Before clear' }] } }
+  })
+  // Simulate /clear producing a delivered active pi-durable context with zero model inputs yet.
+  const clearedContext = messages.persistContextBoundary('post-clear', firstMsg.id, () =>
+    prepareDurableBranch('post-clear')
+  )
+  // Mark cleared context as delivered (matching reserveClearedDurableContextTx).
+  const { agentSessionContextService } = await import('@data/services/AgentSessionContextService')
+  const { reserveClearedDurableContextTx } = await import('@main/ai/runtime/piDurable/durableContext')
+  const delivered = dbh.db.transaction((tx) => {
+    const head = messages.captureHead('post-clear')
+    return reserveClearedDurableContextTx(tx, {
+      id: 'ctx-cleared-delivered',
+      sessionId: 'post-clear',
+      durableStoreId: firstContext.durableStoreId!,
+      nativeThreadId: '2',
+      handoffCutoffMessageId: head
+    })
+  })
+  expect(clearedContext).toBeDefined()
+  expect(agentSessionContextService.context(delivered.id)?.handoffStatus).toBe('delivered')
+
+  const binding = service.readVoiceContext('post-clear')
+  expect(binding.expectedContextId).toBe(delivered.id)
+
+  const recording = service.recordExternalContext({
+    ...binding,
+    sessionId: 'post-clear',
+    requestId: 'cherry.voice:post-clear',
+    modelContext: 'User: Discussed after clear',
+    voiceSession: {
+      status: 'stopped',
+      startedAt: 10,
+      endedAt: 5000,
+      durationMs: 4990,
+      modelName: 'GPT Realtime',
+      turns: [{ role: 'user', text: 'Discussed after clear' }]
+    }
+  })
+
+  // drainInFlight must observe and wait for the tracked reference sync.
+  const pause = service.pause()
+  let drained = false
+  const draining = service.drainInFlight({ timeoutMs: 2_000 }).then((res) => {
+    drained = true
+    return res
+  })
+  await Promise.resolve()
+  expect(drained).toBe(false)
+  connectGate.resolve()
+  const [recorded, drainResult] = await Promise.all([recording, draining])
+  pause.dispose()
+
+  expect(drainResult.stragglerIds).toEqual([])
+  expect(recorded).toEqual({ messageId: expect.any(String), syncedToNative: true })
+  expect(appendReferenceContext).toHaveBeenCalledWith('cherry.voice:post-clear', 'User: Discussed after clear')
+})
+
+it('does not let empty voice lifecycle markers suppress first-turn session naming', () => {
+  seedSession('empty-voice')
+  const service = new AgentSessionRuntimeService()
+  service.recordVoiceSessionMarker({ sessionId: 'empty-voice', status: 'started', startedAt: 1 })
+  service.recordVoiceSessionMarker({
+    sessionId: 'empty-voice',
+    status: 'stopped',
+    startedAt: 1,
+    endedAt: 1000,
+    durationMs: 999
+  })
+  expect(messages.hasSessionMessages('empty-voice')).toBe(false)
+
+  // Once a stopped marker carries real transcript turns, the session is no longer empty.
+  service.recordVoiceSessionMarker({
+    sessionId: 'empty-voice',
+    status: 'stopped',
+    startedAt: 2000,
+    endedAt: 5000,
+    durationMs: 3000,
+    turns: [{ role: 'user', text: 'Hello' }]
+  })
+  expect(messages.hasSessionMessages('empty-voice')).toBe(true)
+})
