@@ -277,22 +277,19 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
   const [draft, setDraft] = useState<ModelPricingDraft>(() => createModelPricingDraft(pricing))
   const [errors, setErrors] = useState<ModelPricingDraftErrors>(() => draft.tiers.map(() => ({})))
 
-  const commitImagePrice = (nextPrice?: string, nextCurrencySymbol = currencySymbol) => {
-    const result = buildModelImagePricing(pricing, nextCurrencySymbol, nextPrice)
-    if (nextPrice !== undefined) setImageError(result.error)
-    if (result.pricing) onCommit(result.pricing)
+  const commitImagePrice = (nextPrice: string) => {
+    const result = buildModelImagePricing(pricing, currencySymbol, nextPrice)
+    setImageError(result.error)
+    if (result.pricing) {
+      setBlockedCurrency(null)
+      onCommit(result.pricing)
+    }
   }
 
-  const commitDraft = useCallback(
-    (nextDraft: ModelPricingDraft, nextCurrencySymbol: ModelPricingCurrencySymbol = currencySymbol) => {
-      const result = buildModelPricingFromDraft(pricing, nextDraft, nextCurrencySymbol)
-      setErrors(result.errors)
-      if (!result.pricing) {
-        return false
-      }
-
+  const savePricing = useCallback(
+    (nextPricing: NonNullable<Model['pricing']>, nextDraft: ModelPricingDraft, forceSave = false) => {
       setBlockedCurrency(null)
-      const normalizedDraft = createModelPricingDraft(result.pricing)
+      const normalizedDraft = createModelPricingDraft(nextPricing)
       if (nextDraft.tiers.slice(0, normalizedDraft.tiers.length).some((tier) => !tier.committed)) {
         setDraft({
           ...nextDraft,
@@ -300,17 +297,38 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
         })
       }
 
-      if (
-        retrySave ||
-        nextCurrencySymbol !== currencySymbol ||
-        !isEqual(normalizedDraft, createModelPricingDraft(pricing))
-      ) {
-        onCommit(result.pricing)
+      if (retrySave || forceSave || !isEqual(normalizedDraft, createModelPricingDraft(pricing))) {
+        onCommit(nextPricing)
       }
-      return true
     },
-    [currencySymbol, onCommit, pricing, retrySave]
+    [onCommit, pricing, retrySave]
   )
+
+  const commitDraft = useCallback(
+    (nextDraft: ModelPricingDraft) => {
+      const result = buildModelPricingFromDraft(pricing, nextDraft, currencySymbol)
+      setErrors(result.errors)
+      if (result.pricing) savePricing(result.pricing, nextDraft)
+    },
+    [currencySymbol, pricing, savePricing]
+  )
+
+  const commitCurrency = (nextCurrencySymbol: ModelPricingCurrencySymbol) => {
+    const tokenResult = buildModelPricingFromDraft(pricing, draft, nextCurrencySymbol)
+    setErrors(tokenResult.errors)
+    // An unchanged empty image field can represent a stored pixel rate.
+    const nextImagePrice = imagePrice === getModelImagePriceDraft(pricing) ? undefined : imagePrice
+    const imageResult = buildModelImagePricing(tokenResult.pricing ?? pricing, nextCurrencySymbol, nextImagePrice)
+    if (nextImagePrice !== undefined) setImageError(imageResult.error)
+
+    if (!tokenResult.pricing || !imageResult.pricing) {
+      setBlockedCurrency(nextCurrencySymbol !== currencySymbol ? nextCurrencySymbol : null)
+      return false
+    }
+
+    savePricing(imageResult.pricing, draft, nextCurrencySymbol !== currencySymbol || nextImagePrice !== undefined)
+    return true
+  }
 
   const handleTierChange = useCallback((tierIndex: number, field: ModelPricingDraftField, value: string) => {
     setDraft((current) => updateModelPricingTier(current, tierIndex, field, value))
@@ -362,16 +380,7 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
           <Select
             value={currencySymbol}
             onValueChange={(nextValue) => {
-              if (!isModelPricingCurrencySymbol(nextValue)) {
-                return
-              }
-
-              if (unit === 'image') {
-                commitImagePrice(undefined, nextValue)
-                setBlockedCurrency(null)
-              } else if (!commitDraft(draft, nextValue)) {
-                setBlockedCurrency(nextValue !== currencySymbol ? nextValue : null)
-              }
+              if (isModelPricingCurrencySymbol(nextValue)) commitCurrency(nextValue)
             }}>
             <SelectTrigger
               aria-label={t('models.price.currency')}
