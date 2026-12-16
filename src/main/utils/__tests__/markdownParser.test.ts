@@ -134,6 +134,24 @@ Body`)
     expect(plugin.description).toBe('Use when: the user asks for a review')
   })
 
+  it.each(['{version: "1.2.3"}', '!!map {version: "1.2.3"}', '&meta {version: "1.2.3"}'])(
+    'keeps an inline flow mapping %s while recovering a description with a colon',
+    async (metadata) => {
+      vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: review
+description: Use when: the user asks for a review
+metadata: ${metadata}
+---
+
+Body`)
+
+      const skill = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/review', 'skills')
+
+      expect(skill.description).toBe('Use when: the user asks for a review')
+      expect(skill.version).toBe('1.2.3')
+    }
+  )
+
   it.each([
     { frontmatter: 'disable-model-invocation: true\n', expected: true },
     { frontmatter: 'disable-model-invocation: True\n', expected: true },

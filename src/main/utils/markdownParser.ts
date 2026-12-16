@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 
 import matter from 'gray-matter'
-import { parse } from 'yaml'
+import { isMap, parse, parseDocument } from 'yaml'
 
 import { loggerService } from '@logger'
 import type { PluginMetadata } from '@main/utils/plugin'
@@ -112,10 +112,9 @@ function parseLooseValue(raw: string): unknown {
 }
 
 function parseLooseInlineValue(raw: string): unknown {
-  const parsed = parseLooseValue(raw)
-  // "Use when: the user asks" re-parses as a mapping; only a {...} flow mapping is one.
-  const isMapping = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-  return isMapping && !raw.startsWith('{') ? raw : parsed
+  // "Use when: the user asks" re-parses as a block mapping; an inline value can only hold a flow one.
+  const node = parseDocument(raw, YAML_PARSE_OPTIONS).contents
+  return isMap(node) && !node.flow ? raw : parseLooseValue(raw)
 }
 
 function parseFrontmatterLoose(content: string): Record<string, unknown> {
