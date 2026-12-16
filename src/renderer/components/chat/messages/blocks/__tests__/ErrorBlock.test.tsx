@@ -1377,8 +1377,8 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
-  describe('DashScope Work errors', () => {
-    function renderRejection(detail: string) {
+  describe('DashScope errors', () => {
+    function renderRejection(detail: string, source: 'Work' | 'Chat' = 'Work') {
       mocks.actions = { navigateErrorTarget: vi.fn() }
       for (const key of [
         'error.diagnosis.content',
@@ -1389,17 +1389,25 @@ required service tier.`
       }
       mocks.translations.set('HTTP 400', enUS['error.http.400'])
       const model = { id: 'qwen4-max', name: 'Qwen4 Max', provider: 'dashscope' }
-      const rejection = `400: ${JSON.stringify({ message: detail, error: { message: detail, type: 'invalid_request_error', code: 'bad_request' } })}`
-      render(
-        <ErrorBlock
-          partId="message-1-part-0"
-          error={serializeError(new Error(rejection))}
-          message={{ ...message, model }}
-        />
-      )
+      const error = { message: detail, type: 'invalid_request_error', code: 'bad_request' }
+      const rejection =
+        source === 'Work'
+          ? new Error(`400: ${JSON.stringify({ message: detail, error })}`)
+          : new APICallError({
+              message: 'Bad Request',
+              url: 'https://provider.invalid',
+              requestBodyValues: {},
+              statusCode: 400,
+              responseBody: JSON.stringify({ error })
+            })
+      render(<ErrorBlock partId="message-1-part-0" error={serializeError(rejection)} message={{ ...message, model }} />)
     }
 
-    it('shows the moderation explanation and edit guidance without settings recovery', () => {
+    it.each([
+      ['Work', ''],
+      ['Work', '\r\n\r\ndata: [DONE]'],
+      ['Chat', '\r\n\r\ndata: [DONE]']
+    ] as const)('shows moderation guidance without settings recovery for %s with suffix %j', (source, suffix) => {
       const sentence = 'Input text data may contain inappropriate content.'
       const code = 'data_inspection_failed'
       const body = JSON.stringify({
@@ -1407,13 +1415,20 @@ required service tier.`
         id: 'chatcmpl-<redacted>'
       })
       const frame = `data: ${body}`
-      renderRejection(frame)
+      renderRejection(frame + suffix, source)
 
       expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
       expect(screen.getByText(sentence)).toBeVisible()
       expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
       expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    })
+
+    it('keeps settings recovery for a non-moderation frame ending in DONE', () => {
+      renderRejection('data: {"error":{"message":"Invalid parameter: timeout"}}\r\n\r\ndata: [DONE]', 'Chat')
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
     })
 
     it('keeps settings recovery for an ordinary validation error', () => {

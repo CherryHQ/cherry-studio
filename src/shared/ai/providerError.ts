@@ -107,13 +107,40 @@ function validationIssueText(...containers: Array<Record<string, unknown> | null
 }
 
 const DATA_OBJECT_PREFIX = /^\s*data:[ \t]*(?=\{)/
+const TRAILING_SSE_DONE_FRAME = /(?:\r\n|\r|\n)[ \t]*data:[ \t]*\[DONE\]$/
 
 function parseProviderJson(value: string): unknown {
   const prefix = DATA_OBJECT_PREFIX.exec(value)
   if (!prefix) return JSON.parse(value)
+  const frame = value.slice(prefix[0].length).trimEnd().replace(TRAILING_SSE_DONE_FRAME, '').trimEnd()
   // Decoding unrelated frames could turn validation messages mentioning timeout into network errors.
-  if (!isDashScopeModerationError(value.toLowerCase())) return null
-  return JSON.parse(value.slice(prefix[0].length))
+  if (!isDashScopeModerationError(frame.toLowerCase())) return null
+  return JSON.parse(frame)
+}
+
+function providerPayloadFields(value: object) {
+  const payload = value as Record<string, unknown>
+  const error = payload.error && typeof payload.error === 'object' ? (payload.error as Record<string, unknown>) : null
+  const detail =
+    payload.detail && typeof payload.detail === 'object' ? (payload.detail as Record<string, unknown>) : null
+  const detailError =
+    detail?.error && typeof detail.error === 'object' ? (detail.error as Record<string, unknown>) : null
+
+  return {
+    error,
+    payload,
+    detailError,
+    detail,
+    messages: [
+      error?.message,
+      payload.message,
+      detailError?.message,
+      detail?.message,
+      payload.msg,
+      payload.detail,
+      payload.error
+    ]
+  }
 }
 
 function payloadText(value: unknown, decodeDepth = 0): string {
@@ -127,17 +154,11 @@ function payloadText(value: unknown, decodeDepth = 0): string {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
 
-  const payload = value as Record<string, unknown>
-  const error = payload.error && typeof payload.error === 'object' ? (payload.error as Record<string, unknown>) : null
-  const detail =
-    payload.detail && typeof payload.detail === 'object' ? (payload.detail as Record<string, unknown>) : null
-  const detailError =
-    detail?.error && typeof detail.error === 'object' ? (detail.error as Record<string, unknown>) : null
-
+  const { error, payload, detailError, detail, messages } = providerPayloadFields(value)
   const issueText = validationIssueText(error, payload, detailError, detail)
   if (issueText) return issueText
   return (
-    [error?.message, payload.message, detailError?.message, detail?.message, payload.msg, payload.detail, payload.error]
+    messages
       .map((candidate) =>
         typeof candidate === 'string' && DATA_OBJECT_PREFIX.test(candidate)
           ? payloadText(candidate, decodeDepth)
@@ -157,18 +178,17 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
     }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
-  const payload = value as Record<string, unknown>
-  const detail =
-    payload.detail && typeof payload.detail === 'object' ? (payload.detail as Record<string, unknown>) : null
-  return [payload, payload.error, detail, detail?.error]
+  const { payload, error, detail, detailError, messages } = providerPayloadFields(value)
+  const nestedCodes = messages.map((candidate) => providerErrorCodes(framedMessagePayload(candidate), decodeDepth))
+  return [payload, error, detail, detailError]
     .flatMap((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
-      const record = entry as Record<string, unknown>
-      return [record.code, record.type].filter(
+      if (!entry || Array.isArray(entry)) return []
+      return [entry.code, entry.type].filter(
         (code): code is string => typeof code === 'string' && code.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH
       )
     })
     .map((code) => code.trim())
+    .concat(nestedCodes)
     .filter(Boolean)
     .join('\n')
 }
@@ -195,11 +215,17 @@ function prefixedPayload(value: unknown): string | undefined {
   return stripped !== trimmed ? stripped : undefined
 }
 
+function framedMessagePayload(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length <= MAX_PROVIDER_ERROR_INPUT_LENGTH && DATA_OBJECT_PREFIX.test(value)
+    ? value
+    : undefined
+}
+
 export function getProviderErrorCodes(source: ProviderErrorSource): string {
   return [
     providerErrorCodes(source.responseBody),
     providerErrorCodes(source.data),
-    providerErrorCodes(prefixedPayload(source.message))
+    providerErrorCodes(prefixedPayload(source.message) ?? framedMessagePayload(source.message))
   ]
     .filter(Boolean)
     .join('\n')
@@ -214,7 +240,7 @@ export function getSafeProviderErrorMessage(source: ProviderErrorSource): string
   const text =
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
-    payloadText(prefixedPayload(source.message)) ||
+    payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
     providerPayloadText(source.message)
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
 }
@@ -327,6 +353,7 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
   if (depth >= MAX_NESTED_PROVIDER_ERROR_DEPTH) return null
   if (APICallError.isInstance(value)) {
     const safeMessage = getSafeProviderErrorMessage(value)
+    const frame = framedMessagePayload(value.message)
     const diagnostic = apiResponseDiagnostic(value, depth)
     const message = diagnostic ?? safeMessage
     const category =
@@ -338,7 +365,9 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
               payloadText(value.data),
               providerPayloadText(value.message),
               providerErrorCodes(value.responseBody),
-              providerErrorCodes(value.data)
+              providerErrorCodes(value.data),
+              payloadText(frame),
+              providerErrorCodes(frame)
             ].join('\n'),
             status: value.statusCode
           })
