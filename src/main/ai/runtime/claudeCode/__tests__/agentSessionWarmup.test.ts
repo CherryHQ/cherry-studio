@@ -1755,6 +1755,36 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     }
   })
 
+  it.each(['primary', 'plan', 'small'])(
+    'rejects direct external-cli routing when the %s model has active overrides',
+    async (slot) => {
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-1',
+        model: 'claude-code::primary',
+        planModel: 'claude-code::plan',
+        smallModel: 'claude-code::small'
+      })
+      mocks.getProviderByProviderId.mockReturnValue({
+        id: 'claude-code',
+        authMethods: ['external-cli'],
+        endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://api.anthropic.com' } }
+      })
+      mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+        id: modelId,
+        apiModelId: `claude-${modelId}`,
+        ...(modelId === slot ? { reasoningOverrides: { model: { levels: ['high'] } } } : {})
+      }))
+      mocks.resolveReasoningProfile.mockImplementation((_provider, model) => ({
+        format: 'anthropic',
+        wire: REASONING_FORMAT_PROFILES.anthropic.wire,
+        overrides: model.reasoningOverrides?.model
+      }))
+      await expect(buildClaudeCodeQueryRequestForAgentSession('session-1')).rejects.toThrow(
+        'cannot apply model reasoning overrides'
+      )
+    }
+  )
+
   it('rebuilds for a changed Gateway Fast selection independently of model support', async () => {
     mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'claude-sonnet', supportsFastMode: false })
     const request = await buildClaudeCodeQueryRequestForAgentSession(
@@ -1873,6 +1903,22 @@ describe('deriveConnectionConfig', () => {
     expect(result.ok).toBe(true)
     expect(mocks.apiGatewayEnsureInternal).not.toHaveBeenCalled()
     expect(mocks.apiGatewayStart).not.toHaveBeenCalled()
+  })
+
+  it('rebuilds a gateway connection when a model reasoning override changes', async () => {
+    mocks.getProviderByProviderId.mockReturnValue({ id: 'provider-1', defaultChatEndpoint: 'openai-chat-completions' })
+    mocks.resolveReasoningProfile.mockImplementation((_provider, model) => ({
+      format: 'openai-chat',
+      wire: REASONING_FORMAT_PROFILES['openai-chat'].wire,
+      overrides: model.reasoningOverrides?.model
+    }))
+    const first = await deriveSignature()
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: `${modelId}-api`,
+      reasoningOverrides: { model: { levels: ['high'] } }
+    }))
+    expect((await deriveSignature()).rebuildSignature).not.toBe(first.rebuildSignature)
   })
 
   it('changes a Cloud route rebuild signature when the internal gateway restarts', async () => {

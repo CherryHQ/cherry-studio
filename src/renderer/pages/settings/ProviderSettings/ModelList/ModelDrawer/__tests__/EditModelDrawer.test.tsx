@@ -91,6 +91,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
+  useModelById: () => ({ model: undefined }),
   useModelMutations: () => ({
     updateModel: (...args: any[]) => updateModelMock(...args)
   })

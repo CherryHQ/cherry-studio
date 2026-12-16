@@ -759,9 +759,10 @@ const AgentComposerInner = ({
   const localInfo = localView?.info ?? null
   const localPresetId = localView?.providerId ? localView.presetId : localRuntime?.presetId
   const configuredReasoningEffort = agent?.configuration?.reasoning_effort ?? 'default'
-  const canonicalReasoningEffort = model
-    ? (resolveReasoningEffortForModel(model, configuredReasoningEffort) ?? 'default')
-    : configuredReasoningEffort
+  const canonicalReasoningEffort =
+    model && !model.reasoningOverrides
+      ? (resolveReasoningEffortForModel(model, configuredReasoningEffort) ?? 'default')
+      : configuredReasoningEffort
   const [reasoningOverride, setReasoningOverride] = useState<{
     agentId: string
     value: ThinkingOption
@@ -1603,7 +1604,9 @@ const AgentComposerInner = ({
       const nextReasoningEffort =
         explicitReasoningEffort !== undefined
           ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
-          : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
+          : nextModel.reasoningOverrides
+            ? reasoningEffort
+            : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
       const pendingReasoningEdit =
         pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
       const previousReasoningOverride = activeReasoningOverride
@@ -1744,7 +1747,10 @@ const AgentComposerInner = ({
         files,
         fileTokenId: agentComposerTokenId.file,
         extra: () => ({
-          reasoningEffort: model ? resolveSupportedReasoningEffort(model, reasoningEffort) : reasoningEffort,
+          reasoningEffort:
+            model && !model.reasoningOverrides
+              ? resolveSupportedReasoningEffort(model, reasoningEffort)
+              : reasoningEffort,
           serviceTier: model ? resolveSupportedServiceTier(model, serviceTier) : serviceTier,
           ...(fastMode && model?.supportsFastMode === true ? { fastMode: true } : {})
         })

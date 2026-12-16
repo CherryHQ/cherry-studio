@@ -36,6 +36,7 @@ import {
 } from '@main/services/proxy/agentProxyEnvironment'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { EDITABLE_PROMPT_SECTIONS } from '@shared/ai/agentPromptSections'
+import { REASONING_SELECTION_HEADER } from '@shared/ai/reasoning'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -105,6 +106,7 @@ interface ClaudeCodeRouteFacts {
    * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
    */
   toolSearchCompatible: boolean
+  reasoningOverrides: Record<string, ReturnType<typeof providerRegistryService.resolveReasoningProfile>['overrides']>
   /** Configured model identities keyed by every SDK alias that can appear in `result.modelUsage`. */
   usageModels: Extract<AgentSessionUsageCapture, { owner: 'agent-sdk' }>['frozenModels']
 }
@@ -239,7 +241,7 @@ function buildUsageModels(
 
 function buildRebuildRouteFacts(routeFacts: ClaudeCodeRouteFacts) {
   return {
-    ...routeFacts,
+    ...toConnectionRouteFacts(routeFacts),
     usageModels: routeFacts.usageModels.map((usageModel) => ({
       ...usageModel,
       pricingSnapshot: usageModel.pricingSnapshot
@@ -601,6 +603,11 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       icon: agent.configuration?.avatar ?? null
     }
   )
+  if (route.branch === 'gateway' && Object.values(route.reasoningOverrides).some(Boolean)) {
+    route.customHeaders = mergeAnthropicCustomHeaders(route.customHeaders, {
+      [REASONING_SELECTION_HEADER]: reasoningEffort
+    })
+  }
   const resumeSessionId =
     (effectiveResume === undefined
       ? agentSessionMessageService.getLastRuntimeResumeToken(session.id)
@@ -710,7 +717,7 @@ function resolveClaudeCodeThinkingOptions(
     ENDPOINT_TYPE.ANTHROPIC_MESSAGES
   )
   const invocationModel = profile.support
-    ? { ...model, reasoning: projectRuntimeReasoning(profile.support, profile.wire) }
+    ? { ...model, reasoning: projectRuntimeReasoning(profile.support, profile.wire, profile.overrides) }
     : model
   const invocation = resolveReasoningInvocation({
     selection: reasoningEffort,
@@ -753,6 +760,22 @@ function deriveRouteFacts(
   // Captured turns pin background slots to their original primary; later edits cannot redirect them.
   const sonnetRef = resolveRuntimeModelRef(planModel, primaryRef)
   const haikuRef = resolveRuntimeModelRef(smallModel, primaryRef)
+  const captureReasoningOverrides = (refs: RuntimeModelRef[]) =>
+    Object.fromEntries(
+      refs.map((ref) => [
+        `${ref.providerId}::${ref.modelId}`,
+        ref.provider && ref.model?.reasoningOverrides
+          ? providerRegistryService.resolveReasoningProfile(ref.provider, ref.model).overrides
+          : undefined
+      ])
+    )
+  const assertDirectReasoning = (overrides: ClaudeCodeRouteFacts['reasoningOverrides']) => {
+    if (Object.values(overrides).some(Boolean)) {
+      throw new Error(
+        'Claude direct transport cannot apply model reasoning overrides. Use a model routed through the internal gateway or reset its reasoning overrides.'
+      )
+    }
+  }
 
   // ToolSearch is gated on the *primary* model only: it is the only one that can emit ToolSearch
   // calls, and every dynamically-loaded tool declaration lands in the shared conversation the
@@ -771,6 +794,8 @@ function deriveRouteFacts(
       sonnet: pinToPrimary(sonnetRef),
       haiku: pinToPrimary(haikuRef)
     }
+    const reasoningOverrides = captureReasoningOverrides(Object.values(externalRefs))
+    assertDirectReasoning(reasoningOverrides)
     const modelIds = {
       primary: externalRefs.primary.apiModelId,
       opus: externalRefs.opus.apiModelId,
@@ -779,6 +804,7 @@ function deriveRouteFacts(
     }
     return {
       branch: 'external-cli',
+      reasoningOverrides,
       credentialsFingerprint: 'external-cli',
       toolSearchCompatible,
       modelIds,
@@ -791,10 +817,12 @@ function deriveRouteFacts(
     }
   }
 
+  const reasoningOverrides = captureReasoningOverrides([primaryRef, sonnetRef, haikuRef])
   const slotModelId = (ref: RuntimeModelRef) =>
     toGatewayModelId(ref, isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl))
   return {
     branch: 'gateway',
+    reasoningOverrides,
     baseUrl: application.get('ApiGatewayService').getInternalGatewayOrigin(),
     credentialsFingerprint: gatewayCredentialsFingerprint(),
     toolSearchCompatible,
@@ -847,14 +875,15 @@ async function resolveClaudeCodeRuntimeRoute(
   }
 }
 
-function toConnectionRouteFacts(route: ClaudeCodeRuntimeRoute): ClaudeCodeRouteFacts {
+function toConnectionRouteFacts(route: ClaudeCodeRouteFacts): ClaudeCodeRouteFacts {
   return {
     branch: route.branch,
     baseUrl: route.baseUrl,
     credentialsFingerprint: route.credentialsFingerprint,
     toolSearchCompatible: route.toolSearchCompatible,
     modelIds: route.modelIds,
-    usageModels: route.usageModels
+    usageModels: route.usageModels,
+    reasoningOverrides: route.reasoningOverrides
   }
 }
 

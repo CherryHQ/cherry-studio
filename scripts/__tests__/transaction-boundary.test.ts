@@ -67,17 +67,17 @@ describe('transaction boundary lint gate', () => {
           const context = providerService.getReasoningContextsByProviderIdsTx(tx, [id]).get(id)
           return this.enrich(context, id)
         }
-        enrich(context, id) { return providerRegistryService.resolveModel(context, id) }
+        enrich(context, id) { return [providerRegistryService.resolveModel(context, id), providerRegistryService.resolveReasoningProfile(context, model)] }
       }
     `)
     ).toEqual([])
   })
 
-  it('blocks reintroducing a service lookup behind the explicit-context resolver', () => {
+  it.each(['resolveModel', 'resolveReasoningProfile'])('blocks ambient lookup behind %s', (method) => {
     const messages = diagnostics(
       `
       class ProviderRegistryService {
-        resolveModel(context, id) { return this.getContext(context.id) }
+        ${method}(context, id) { return this.getContext(context.id) }
         getContext(id) { return getDataService('ProviderService').getByProviderId(id) }
       }
     `,

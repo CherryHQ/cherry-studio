@@ -262,6 +262,7 @@ Implemented in `normalizeModelId()` (`packages/provider-registry/src/utils/norma
 | `inputModalitiesExplicit` | Provenance flag for explicit input-modality values |
 | `contextWindow` / `maxOutputTokens` | Complete custom config or nullable preset deltas |
 | `reasoning` | Custom-model intrinsic controls/token limits and user `defaultEffort` overrides; preset controls resolve from the registry |
+| `reasoningOverrides` | Nullable user intent for this provider/model, with model-wide fields and endpoint-specific overrides; never overwritten by registry refresh |
 | `pricing` | Complete custom config or nullable preset delta |
 | `parameters` | Complete custom config or nullable preset delta |
 | `orderKey` | Fractional order key in the provider's model list |
@@ -388,3 +389,11 @@ See [Reasoning Control](../../../../packages/provider-registry/docs/reasoning-co
 | Registry/model baseline merge | `src/main/data/services/ProviderRegistryService.ts` |
 | User model delta overlay | `src/main/data/services/ModelService.ts` |
 | DB schemas | `src/main/data/db/schemas/userModel.ts`, `userProvider.ts` |
+
+### User reasoning configuration
+
+The model editor stores closed reasoning intent separately from inferred `reasoning`. Endpoint fields take precedence
+over model-wide fields; omission preserves a PATCH field and `null` resumes inheritance. ModelService validates the
+merged latest row for every enabled endpoint inside the write transaction, so disjoint edits are preserved and invalid
+changes roll back together. Reads retain invalid settings with `reasoningConfigurationError`; sends fail validation
+until corrected or reset. Preview uses the local `provider.preview_reasoning` IpcApi route and never persists its draft.

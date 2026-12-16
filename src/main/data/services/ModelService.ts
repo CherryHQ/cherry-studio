@@ -60,6 +60,7 @@ import type {
   RuntimeReasoning
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
+import { patchReasoningOverrides, REASONING_ENDPOINTS } from '@shared/data/types/reasoningOverrides'
 import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
 import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
@@ -348,6 +349,7 @@ function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
     maxOutputTokens: dto.maxOutputTokens ?? null,
     supportsStreaming: dto.supportsStreaming ?? true,
     reasoning: null,
+    reasoningOverrides: dto.reasoningOverrides ?? null,
     parameters: dto.parameterSupport ?? null,
     pricing: dto.pricing ?? null,
     customParameters: dto.customParameters ?? null,
@@ -414,6 +416,7 @@ function presetDeltaToNewUserModel(
     maxOutputTokens: fields.has('maxOutputTokens') ? (dto.maxOutputTokens ?? null) : null,
     supportsStreaming: fields.has('supportsStreaming') ? (dto.supportsStreaming ?? null) : null,
     reasoning: mergeUserReasoning(null, dto.reasoning),
+    reasoningOverrides: dto.reasoningOverrides ?? null,
     parameters: fields.has('parameters') ? (dto.parameterSupport ?? null) : null,
     pricing: fields.has('pricing') ? (dto.pricing ?? null) : null,
     customParameters: dto.customParameters ?? null,
@@ -507,6 +510,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
     isEnabled: row.isEnabled,
     isHidden: row.isHidden,
     isDeprecated: row.isDeprecated,
+    reasoningOverrides: row.reasoningOverrides,
     notes: row.notes ?? undefined
   }
 }
@@ -527,6 +531,7 @@ function applyStoredModelState(model: Model, row: UserModelRow): Model {
     isEnabled: row.isEnabled,
     isHidden: row.isHidden,
     isDeprecated: row.isDeprecated,
+    reasoningOverrides: row.reasoningOverrides,
     notes: row.notes ?? undefined
   }
 }
@@ -649,6 +654,12 @@ class ModelService {
       }
     }
     if (dto.inputModalities !== undefined) updates.inputModalitiesExplicit = true
+    if (dto.reasoningOverrides !== undefined) {
+      updates.reasoningOverrides = patchReasoningOverrides(existing.reasoningOverrides, dto.reasoningOverrides)
+    }
+    if (existing.reasoningOverrides || updates.reasoningOverrides) {
+      this.validateReasoningRowTx(tx, { ...existing, ...updates })
+    }
     return updates
   }
 
@@ -916,13 +927,51 @@ class ModelService {
         return model
       }
     })
+    const enrichedModels = models.map((model) => {
+      if (!model.reasoningOverrides) return model
+      const provider = providerContexts.get(model.providerId)
+      if (!provider) return model
+      try {
+        const profile = providerRegistryService.resolveReasoningProfile(provider, model)
+        return {
+          ...model,
+          reasoning: profile.support
+            ? {
+                ...projectRuntimeReasoning(profile.support, profile.wire, profile.overrides),
+                controls: model.reasoning?.controls,
+                thinkingTokenLimits: profile.support.thinkingTokenLimits ?? model.reasoning?.thinkingTokenLimits
+              }
+            : model.reasoning
+        }
+      } catch (error) {
+        return { ...model, reasoningConfigurationError: error instanceof Error ? error.message : String(error) }
+      }
+    })
 
-    return models.map((model) => {
+    return enrichedModels.map((model) => {
       const provider = providerContexts.get(model.providerId)
       return provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))
         ? { ...model, isEnabled: false, supportsChat: false }
         : model
     })
+  }
+
+  private validateReasoningRowTx(tx: Pick<DbType, 'select'>, row: UserModelRow): void {
+    const model = this.enrichRowsFromRegistryTx(tx, [row])[0]
+    if (!model) return
+    const provider = providerService.getReasoningContextsByProviderIdsTx(tx, [row.providerId]).get(row.providerId)
+    if (!provider) return
+    const endpoints = model.endpointTypes?.length ? model.endpointTypes : [provider.defaultChatEndpoint]
+    for (const endpoint of endpoints) {
+      if (endpoint !== undefined && !REASONING_ENDPOINTS.some((candidate) => candidate === endpoint)) continue
+      try {
+        providerRegistryService.resolveReasoningProfile(provider, model, endpoint)
+      } catch (error) {
+        throw DataApiErrorFactory.validation({
+          reasoningOverrides: [error instanceof Error ? error.message : String(error)]
+        })
+      }
+    }
   }
 
   /**
@@ -1046,6 +1095,7 @@ class ModelService {
             }) as UserModelRow[]
             results.push(...inserted)
           }
+          for (const row of results) if (row.reasoningOverrides) this.validateReasoningRowTx(tx, row)
           return results
         }),
       createModelsSqliteHandlers(values)
@@ -1084,36 +1134,36 @@ class ModelService {
     providerService.assertAvailable(providerId)
     assertManagedCherryAiDefaultModelPatchAllowed(providerId, modelId, dto)
 
-    const db = application.get('DbService').getDb()
+    return application.get('DbService').withWriteTx((db) => {
+      // Fetch existing row (also verifies existence)
+      const [existing] = db
+        .select()
+        .from(userModelTable)
+        .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+        .limit(1)
+        .all()
 
-    // Fetch existing row (also verifies existence)
-    const [existing] = db
-      .select()
-      .from(userModelTable)
-      .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-      .limit(1)
-      .all()
+      if (!existing) {
+        throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
+      }
 
-    if (!existing) {
-      throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
-    }
+      const updates = this.buildUpdatesTx(db, existing, dto)
 
-    const updates = this.buildUpdatesTx(db, existing, dto)
+      if (Object.keys(updates).length === 0) {
+        return this.enrichRowsFromRegistryTx(db, [existing])[0]
+      }
 
-    if (Object.keys(updates).length === 0) {
-      return this.enrichRowsFromRegistryTx(db, [existing])[0]
-    }
+      const [row] = db
+        .update(userModelTable)
+        .set(updates)
+        .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+        .returning()
+        .all()
 
-    const [row] = db
-      .update(userModelTable)
-      .set(updates)
-      .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-      .returning()
-      .all()
+      logger.info('Updated model', { providerId, modelId, changes: Object.keys(dto) })
 
-    logger.info('Updated model', { providerId, modelId, changes: Object.keys(dto) })
-
-    return this.enrichRowsFromRegistryTx(db, [row])[0]
+      return this.enrichRowsFromRegistryTx(db, [row])[0]
+    })
   }
 
   /**

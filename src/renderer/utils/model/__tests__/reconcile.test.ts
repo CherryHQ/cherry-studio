@@ -127,3 +127,11 @@ describe('reconcile reasoning effort (descriptor-driven, #16598)', () => {
     expect(resolveReasoningEffortForModel(reasoningModel(TOGGLE_ONLY), 'high')).toBe('auto')
   })
 })
+
+// A local capability ceiling must not erase the selection needed when returning to a max-capable endpoint.
+it('preserves stored intent when a model has reasoning overrides', () => {
+  const model = { ...reasoningModel(EFFORT_MAX), reasoningOverrides: { model: { levels: ['low', 'high'] as const } } }
+  expect(
+    reconcileReasoningEffortForModel({ ...model, reasoningOverrides: { model: { levels: ['low', 'high'] } } }, 'max')
+  ).toBeNull()
+})

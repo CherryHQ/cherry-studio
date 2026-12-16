@@ -4546,3 +4546,179 @@ describe('assistant automation tool selection', () => {
     expectDescription(automation?.function.description, false, true)
   })
 })
+
+// Catch SDK filtering and stale-shape fields by inspecting the final serialized request, not just providerOptions.
+describe('configured reasoning HTTP requests', () => {
+  const cases = [
+    {
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      shape: { type: 'flat-effort' },
+      selection: 'max',
+      expected: { reasoning_effort: 'xhigh' }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      shape: { type: 'nested-effort' },
+      selection: 'max',
+      expected: { reasoning: { effort: 'xhigh' } }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      shape: { type: 'chat-template', flag: 'enable_thinking' },
+      selection: 'auto',
+      expected: { chat_template_kwargs: { enable_thinking: true } }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      shape: { type: 'chat-template', flag: 'thinking' },
+      selection: 'none',
+      expected: { chat_template_kwargs: { thinking: false } }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      shape: { type: 'adaptive' },
+      selection: 'high',
+      expected: { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: 'high' } }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      shape: { type: 'budget' },
+      selection: 'high',
+      expected: { thinking: { type: 'enabled', budget_tokens: 4097 } }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      shape: { type: 'level' },
+      selection: 'high',
+      expected: { generationConfig: { thinkingConfig: { thinkingLevel: 'high', includeThoughts: true } } }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      shape: { type: 'budget' },
+      selection: 'high',
+      expected: { generationConfig: { thinkingConfig: { thinkingBudget: 4097, includeThoughts: true } } }
+    },
+    {
+      endpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      shape: undefined,
+      selection: 'max',
+      expected: { reasoning: { effort: 'xhigh' } }
+    }
+  ] as const
+  it.each(cases)(
+    'encodes $endpoint / $shape / $selection without fields from another shape',
+    async ({ endpoint, shape, selection, expected }) => {
+      const { ReasoningOverridesSchema } = await import('@shared/data/types/reasoningOverrides')
+      let body: Record<string, unknown> | undefined
+      const settings = {
+        apiKey: 'test',
+        baseURL: 'https://reasoning.test/v1',
+        fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+          body = JSON.parse(String(init?.body))
+          throw new Error('captured reasoning request')
+        }
+      }
+      const sdk =
+        endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+          ? 'anthropic'
+          : endpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+            ? 'google'
+            : 'openai'
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: sdk, providerSettings: settings },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const toggle = shape?.type === 'chat-template'
+      const overrides = ReasoningOverridesSchema.parse({
+        endpoints: {
+          [endpoint]: {
+            ...(shape ? { shape } : {}),
+            levels: toggle
+              ? []
+              : shape?.type === 'level'
+                ? ['minimal', 'low', 'medium', 'high']
+                : ['low', 'medium', 'high', 'xhigh'],
+            ...(toggle ? { auto: { mode: 'profile' }, offEnabled: true } : {}),
+            ...(shape?.type === 'budget' ? { budget: { min: 1024, max: 16384, byLevel: { high: 4097 } } } : {})
+          }
+        }
+      })
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION, reasoningEffort: selection },
+        signal: undefined,
+        provider: makeProvider({ id: 'relay', defaultChatEndpoint: endpoint }),
+        model: makeModel({
+          apiModelId: 'custom-reasoner',
+          capabilities: ['reasoning'],
+          maxOutputTokens: 32768,
+          reasoning: {
+            controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max', 'none', 'auto'] }],
+            selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'none', 'auto']
+          },
+          reasoningOverrides: overrides
+        })
+      })
+      const config = { ...settings, fetch: result.sdkConfig.providerSettings.fetch }
+      const sdkModel =
+        endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+          ? createAnthropic(config).languageModel('custom-reasoner')
+          : endpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+            ? createGoogleGenerativeAI(config).languageModel('custom-reasoner')
+            : endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES
+              ? createOpenAI(config).responses('custom-reasoner')
+              : createOpenAI(config).chat('custom-reasoner')
+      await expect(
+        sdkModel.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+          maxOutputTokens: result.options.maxOutputTokens,
+          providerOptions: result.options.providerOptions
+        })
+      ).rejects.toThrow('captured reasoning request')
+      const reasoningFields = Object.fromEntries(
+        Object.entries(body ?? {}).filter(([key]) =>
+          [
+            'reasoning',
+            'reasoning_effort',
+            'thinking',
+            'output_config',
+            'generationConfig',
+            'chat_template_kwargs'
+          ].includes(key)
+        )
+      )
+      // The Google container also carries ordinary generation settings; compare the reasoning subtree only.
+      if (endpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+        expect(body).toMatchObject(expected)
+        expect(reasoningFields).not.toHaveProperty('thinking')
+        const config = z
+          .object({ generationConfig: z.object({ thinkingConfig: z.record(z.string(), z.unknown()) }) })
+          .parse(body)
+        expect(config.generationConfig.thinkingConfig).toEqual(expected.generationConfig.thinkingConfig)
+      } else expect(reasoningFields).toEqual(expected)
+    }
+  )
+  it('rejects conflicting raw model reasoning before constructing a request', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    await expect(
+      buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider: makeProvider({ id: 'relay', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+        model: makeModel({
+          capabilities: ['reasoning'],
+          reasoningOverrides: { model: { levels: ['high'] } },
+          reasoning: { controls: [{ kind: 'effort', values: ['high', 'max'] }], selectableEfforts: ['high', 'max'] },
+          customParameters: [{ name: 'reasoning_effort', type: 'string', value: 'max' }]
+        }),
+        assistant: makeAssistant({
+          settings: {
+            reasoning_effort: 'high'
+          }
+        })
+      })
+    ).rejects.toThrow('model customParameters')
+  })
+})

@@ -50,6 +50,7 @@ export type ContextOwner = 'cherry' | 'caller'
  * renderer/IPC path — same constraint as `AbortSignal` (see `AsInProcess`).
  */
 export interface CallOverrides {
+  reasoning?: { kind: 'selection'; value: ReasoningEffortOption } | { kind: 'budget'; tokens: number }
   temperature?: number
   maxOutputTokens?: number
   topP?: number

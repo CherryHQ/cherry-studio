@@ -393,20 +393,21 @@ Registry Services:
 - Primary data source is static preset data (JSON files, TS constants)
 - All methods are read-only (no inserts, updates, or deletes)
 
-Provider model resolution has two explicit entry points:
+Provider model and reasoning resolution use explicit-context entry points:
 
 - `ProviderRegistryService.resolveModel(context, modelId)` resolves registry
   metadata without querying SQLite. `ModelService` obtains the context through
   `ProviderService.getReasoningContextsByProviderIdsTx(tx, ids)` using its caller's
   handle, then calls this resolver. Missing/unavailable provider rows are filtered
   before resolution.
+- `ProviderRegistryService.resolveReasoningProfile(context, model, endpoint)` also resolves only from supplied context and registry data. Model writes use it to validate effective user overrides before committing.
 - `ProviderRegistryService.lookupModel(providerId, modelId)` is a runtime
   convenience wrapper that reads provider context before calling `resolveModel`.
   It must not be called from a transaction-scoped path.
 
 The `tx-boundary/no-ambient-db-in-tx` lint rule is an error. In `ModelService` and
 `ProviderRegistryService`, it also follows same-class helpers/getters and protects
-`resolveModel` as a database-free entry point. It does not infer arbitrary
+`resolveModel` and `resolveReasoningProfile` as database-free entry points. It does not infer arbitrary
 cross-module call graphs; database-free behavior is additionally covered by
 regressions that make the global accessor throw.
 

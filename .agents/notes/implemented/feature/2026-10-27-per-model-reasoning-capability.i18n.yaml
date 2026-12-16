@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-10-27-per-model-reasoning-capability.md
+2026-10-27-per-model-reasoning-capability.md: bdda3650836540e5dce4244818942d2f59e9faa0
+2026-10-27-per-model-reasoning-capability.zh.md: 1778ef4652aef5709556dab8bf3618d9c6e387db

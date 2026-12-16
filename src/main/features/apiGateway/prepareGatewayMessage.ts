@@ -1,6 +1,7 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
@@ -11,7 +12,9 @@ import {
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
+import { REASONING_SELECTION_HEADER } from '@shared/ai/reasoning'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
 import { readClaudeCodeReplay, saveClaudeCodeReplay } from './claudeCodeReplay'
@@ -31,6 +34,7 @@ import {
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
+import { normalizeGatewayReasoning } from './utils/reasoning'
 
 const logger = loggerService.withContext('GatewayMessage')
 
@@ -211,14 +215,26 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   }
 
   // Provider options (reasoning/thinking) use the same enabled provider resolved above.
-  const extractedProviderOptions =
-    converter.extractProviderOptions(
-      provider,
-      model,
-      effectiveParams,
-      streamOptions.maxOutputTokens,
-      reasoning.success
-    ) ?? {}
+  const reasoningProfile = model.reasoningOverrides
+    ? providerRegistryService.resolveReasoningProfile(provider, model, endpoint.endpointType)
+    : undefined
+  const internalSelection = internal ? config.requestHeaders?.get(REASONING_SELECTION_HEADER) : undefined
+  const configuredReasoning = reasoningProfile?.overrides
+    ? internalSelection
+      ? { kind: 'selection' as const, value: ReasoningEffortOptionSchema.parse(internalSelection) }
+      : config.agentContext
+        ? { kind: 'selection' as const, value: config.agentContext.reasoningEffort }
+        : normalizeGatewayReasoning(inputFormat, effectiveParams)
+    : undefined
+  const extractedProviderOptions = reasoningProfile?.overrides
+    ? {}
+    : (converter.extractProviderOptions(
+        provider,
+        model,
+        effectiveParams,
+        streamOptions.maxOutputTokens,
+        reasoning.success
+      ) ?? {})
   if (responsesInstructions !== undefined) {
     const key = resolveEndpointProviderOptionsKey(provider, endpoint)
     extractedProviderOptions[key] = { ...extractedProviderOptions[key], instructions: responsesInstructions }
@@ -230,6 +246,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
   const callOverrides: CallOverrides = {
     ...streamOptions,
+    ...(configuredReasoning ? { reasoning: configuredReasoning } : {}),
     ...(tools ? { tools } : {}),
     ...(Object.keys(providerOptions).length > 0 ? { providerOptions } : {})
   }

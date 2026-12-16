@@ -357,7 +357,7 @@ The OpenAI, Anthropic, and Gemini generation routes call
    - `extractStreamOptions(params)` → sampling (`temperature`, `topP`,
      `topK`, `maxOutputTokens`, `stopSequences`).
    - `extractProviderOptions(provider, params)` → reasoning/thinking options
-     (the `Provider` is loaded best-effort from `ProviderService`).
+     (the `Provider` is loaded best-effort from `ProviderService`). When the model has active reasoning overrides, the gateway instead carries a canonical selection or exact numeric budget to the shared request builder. Only authenticated internal requests (or internal object transports) may supply the internal selection; external requests derive intent from their body. See [model reasoning overrides](../ai/params-pipeline.md#model-reasoning-overrides).
 
    For authenticated internal requests, `utils/imageHistoryBudget.ts` then bounds
    the inline images against the upstream's request body limit

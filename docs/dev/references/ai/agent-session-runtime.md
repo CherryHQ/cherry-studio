@@ -1473,6 +1473,10 @@ transcript's user-visible history, or the renderer. Native subscription requests
 bypass the gateway, and external gateway requests remain unchanged so their
 callers can intentionally use assistant prefill.
 
+## Model reasoning overrides
+
+Model reasoning overrides participate in connection reuse: changed effective configuration invalidates a warm connection across Claude (primary, plan, and small model slots) and Pi Durable. Direct external-CLI transports reject active overrides they cannot enforce; Gateway HTTP and object-transport routes carry the submitted selection to the shared request builder. Configuration does not automatically change the selected transport. See [Reasoning control](../../../../packages/provider-registry/docs/reasoning-control.md#user-reasoning-overrides) for formats and validation.
+
 ## Native resume failures
 
 Claude Code and Pi first try the selected branch's binding. If the binding is

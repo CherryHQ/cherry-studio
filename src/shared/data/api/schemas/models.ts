@@ -21,6 +21,7 @@ import {
   type UniqueModelId,
   UniqueModelIdSchema
 } from '../../types/model'
+import { ReasoningOverridesPatchSchema, ReasoningOverridesSchema } from '../../types/reasoningOverrides'
 
 /** Query parameters for listing models */
 export const ListModelsQuerySchema = z.object({
@@ -37,6 +38,7 @@ export type ListModelsQuery = z.infer<typeof ListModelsQuerySchema>
 const PositiveModelTokenLimitSchema = z.number().int().positive()
 
 export const CreateModelSchema = z.strictObject({
+  reasoningOverrides: ReasoningOverridesSchema.nullable().optional(),
   /** Provider ID */
   providerId: z.string().min(1),
   /** Model ID (used in API calls) */
@@ -101,6 +103,7 @@ export const UpdateModelSchema = CreateModelSchema.omit({
   .partial()
   .extend({
     /** `null` explicitly clears a stored limit; `undefined` or an absent key leaves it unchanged. */
+    reasoningOverrides: ReasoningOverridesPatchSchema.nullable().optional(),
     contextWindow: PositiveModelTokenLimitSchema.nullable().optional(),
     maxInputTokens: PositiveModelTokenLimitSchema.nullable().optional(),
     maxOutputTokens: PositiveModelTokenLimitSchema.nullable().optional(),

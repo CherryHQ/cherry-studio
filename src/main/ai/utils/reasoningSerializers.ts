@@ -13,7 +13,7 @@ import type {
 } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
 import { DEFAULT_MAX_TOKENS } from '@main/ai/constants'
-import { nearestThinkingOption, resolveBudgetTokens } from '@shared/ai/reasoning'
+import { nearestThinkingOption, resolveBudgetTokens, resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import type { Model } from '@shared/data/types/model'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -42,6 +42,7 @@ export interface ResolveReasoningInvocationInput {
   profile: ReasoningWireProfile
   maxTokens?: number
   assistantSummary?: string | null
+  budgetTokens?: number
 }
 
 const OMIT: ResolvedReasoningInvocation = {
@@ -157,9 +158,10 @@ function resolveModeBudget(
   selection: CanonicalReasoningSelection,
   model: Model,
   policy: Extract<ReasoningWireMode, { budget: unknown }>['budget'],
-  maxTokens: number | undefined
+  maxTokens: number | undefined,
+  requestedBudget?: number
 ): number | undefined | null {
-  let budget = selection === 'auto' ? policy.autoValue : undefined
+  let budget = requestedBudget ?? (selection === 'auto' ? policy.autoValue : undefined)
   budget ??= resolveBudgetTokens(selection, model.reasoning)
 
   if (budget === undefined && policy.missing.type === 'fallback') {
@@ -167,12 +169,14 @@ function resolveModeBudget(
   }
   if (budget === undefined) return undefined
 
+  const override = model.reasoning?.effectiveOverrides?.budget
+  if (override && budget >= 0) budget = Math.min(override.max, Math.max(override.min, budget))
   if (policy.min !== undefined) {
     budget = Math.max(policy.min, budget)
   }
 
   if (policy.clampToMaxTokens) {
-    const minimum = policy.min ?? 1024
+    const minimum = Math.max(policy.min ?? 1024, override?.min ?? 0)
     const outputLimit = maxTokens ?? DEFAULT_MAX_TOKENS
     const maximumBudget = outputLimit - 1
     if (maximumBudget < minimum) return null
@@ -188,20 +192,36 @@ export function resolveReasoningInvocation(input: ResolveReasoningInvocationInpu
     return omit('the model declares no reasoning, or its profile is disabled', input.model, requested)
   }
 
-  const selection = resolveSelection(input.selection, input.model)
+  const active = input.model.reasoning.effectiveOverrides
+  const effectiveRequested =
+    requested === 'default' && input.model.userDefaultReasoningEffort !== undefined
+      ? input.model.userDefaultReasoningEffort
+      : requested
+  const selection =
+    input.budgetTokens !== undefined
+      ? 'auto'
+      : active
+        ? (resolveReasoningEffortForModel(input.model, effectiveRequested) ?? 'default')
+        : resolveSelection(input.selection, input.model)
   if (!selection) return omit('the model does not declare this effort', input.model, requested)
 
-  const mode = resolveMode(selection, input.profile)
+  const mode = input.budgetTokens !== undefined ? input.profile.effort : resolveMode(selection, input.profile)
+  if (input.budgetTokens !== undefined && (!mode || !('budget' in mode))) {
+    throw new Error('This reasoning profile cannot encode a numeric token budget')
+  }
   if (!mode) return omit('the profile has no wire mode for this effort', input.model, selection)
 
   const effort = resolveModeEffort(selection, mode, input.model)
   const budgetTokens =
-    'budget' in mode ? resolveModeBudget(selection, input.model, mode.budget, input.maxTokens) : undefined
+    'budget' in mode
+      ? resolveModeBudget(selection, input.model, mode.budget, input.maxTokens, input.budgetTokens)
+      : undefined
 
   // `null` means the request's output cap cannot satisfy the wire contract
   // (for example Anthropic requires budget_tokens < max_tokens). Omit the
   // whole mode instead of emitting an invalid or partially enabled request.
   if (budgetTokens === null) {
+    if (active) throw new Error('Reasoning budget cannot fit the final output-token limit')
     return omit("the request's output cap cannot satisfy the wire's budget contract", input.model, selection)
   }
 

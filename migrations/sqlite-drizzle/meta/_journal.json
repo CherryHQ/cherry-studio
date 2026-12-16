@@ -420,6 +420,13 @@
       "when": 1797370594179,
       "tag": "0059_agent_session_workspace_index",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797457878784,
+      "tag": "0060_dazzling_quasimodo",
+      "breakpoints": true
     }
   ],
   "version": "7"

@@ -339,3 +339,15 @@ through request-body passthrough.
 - Tool defer: [Tool Registry](./tool-registry.md)
 - Endpoint routing: [Adapter Family](./adapter-family.md)
 - Hooks: [Agent Loop](./agent-loop.md)
+
+## Model reasoning overrides
+
+The pipeline resolves model and endpoint reasoning overrides after registry inference, then freezes one invocation
+for options, sampling gates and the request trace. Configured maps and allowed levels affect the effective value,
+without rewriting the stored selection. Gateway numeric budgets remain numeric and must fit the final output limit.
+
+With an active override, raw assistant and call reasoning parameters must agree with the invocation. Equivalent
+aliases are removed before merging; unrelated parameters keep their normal precedence. Explicit Chat format fields
+use the existing body passthrough after SDK serialization. Without overrides the previous merge behavior is unchanged.
+See [Reasoning control architecture](../../../../packages/provider-registry/docs/reasoning-control.md) for the typed
+configuration, local preview and direct Agent SDK restrictions.

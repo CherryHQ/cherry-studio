@@ -144,6 +144,12 @@ describe('capturePiConnectionSnapshot', () => {
         }),
       () => mocks.getProvider.mockReturnValueOnce({ id: 'provider', updatedAt: 2 }),
       () => mocks.getModel.mockReturnValueOnce({ id: 'provider::model', updatedAt: 2 }),
+      () =>
+        mocks.getModel.mockReturnValueOnce({
+          id: 'provider::model',
+          updatedAt: 1,
+          reasoningOverrides: { model: { levels: ['high'] } }
+        }),
       () => mocks.getApiKeys.mockReturnValueOnce([{ id: 'key-2', key: 'rotated', enabled: true }]),
       () => mocks.listSkills.mockResolvedValueOnce([{ id: 'skill-2', isEnabled: true, updatedAt: 1 }]),
       () => mocks.listLocalSkillPaths.mockResolvedValueOnce(['/workspace/.agents/skills/review']),

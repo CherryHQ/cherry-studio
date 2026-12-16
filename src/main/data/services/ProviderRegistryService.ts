@@ -67,9 +67,14 @@ import type {
 } from '@shared/data/types/model'
 import { createUniqueModelId, CURRENCY, ReasoningSummarySchema } from '@shared/data/types/model'
 import type { EndpointConfig, Provider, ProviderWebsites } from '@shared/data/types/provider'
+import {
+  ReasoningParameterOverridesSchema,
+  type ReasoningEndpointOverride
+} from '@shared/data/types/reasoningOverrides'
 import { projectModelParameterSupport } from '@shared/utils/model'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
+import { applyReasoningOverrides } from './utils/modelReasoning'
 import { resolveRegistryPaths } from './utils/registryDataPaths'
 import { describeRegistryLoadFailure } from './utils/registryLoadFailure'
 
@@ -142,6 +147,7 @@ const DEFAULT_FORMAT_BY_ENDPOINT: Partial<Record<EndpointType, ReasoningFormatTy
 }
 
 export interface ResolvedReasoningProfile {
+  overrides?: ReasoningEndpointOverride
   wireDialect?: ReasoningWireDialect
   format: ReasoningFormatType
   wire: ReasoningWireProfile
@@ -723,10 +729,16 @@ function resolveChatEndpointType(
 /** Convert proto reasoning data to the provider-neutral runtime form. */
 export function projectRuntimeReasoning(
   reasoning: ProtoReasoningSupport,
-  profile: ReasoningWireProfile
+  profile: ReasoningWireProfile,
+  overrides?: ReasoningEndpointOverride
 ): RuntimeReasoning {
   const derived = reasoning.controls ? deriveLegacyReasoningFields(reasoning.controls) : undefined
   return {
+    effectiveOverrides: overrides
+      ? ReasoningParameterOverridesSchema.parse(
+          Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== 'shape'))
+        )
+      : undefined,
     controls: reasoning.controls,
     selectableEfforts: deriveSelectableEfforts(reasoning, profile),
     summaryOptions: deriveSummaryOptions(profile),
@@ -1117,8 +1129,16 @@ class ProviderRegistryService {
     endpointType?: EndpointType
   ): ResolvedReasoningProfile {
     const profileProvider = this.findProfileProvider(provider)
-    if (profileProvider?.modelResolution?.source === 'provider')
+    if (profileProvider?.modelResolution?.source === 'provider') {
+      if (
+        model.reasoningOverrides &&
+        (Object.keys(model.reasoningOverrides.model ?? {}).length ||
+          Object.keys(model.reasoningOverrides.endpoints ?? {}).length)
+      ) {
+        throw new Error('This provider manages reasoning itself and cannot apply model reasoning overrides')
+      }
       return resolveReasoningProfileFromRegistry({ endpointType: undefined, format: { type: 'none' } })
+    }
     const effectiveEndpoint = endpointType ?? resolveChatEndpointType(model.endpointTypes, provider.defaultChatEndpoint)
     const providerIds = Array.from(
       new Set([provider.id, profileProvider?.id, provider.presetProviderId].filter((value): value is string => !!value))
@@ -1162,7 +1182,28 @@ class ProviderRegistryService {
         ? provider.endpointConfigs?.[effectiveEndpoint]?.dialect?.reasoningSummary
         : undefined
     })
-    return { ...resolved, support }
+    const base = { ...resolved, support }
+    const effective = applyReasoningOverrides(
+      model,
+      base,
+      effectiveEndpoint,
+      support ? deriveSelectableEfforts(support, resolved.wire) : []
+    )
+    if (effective.overrides?.shape && effectiveEndpoint) {
+      const adapter = inferAdapterFamily(
+        effectiveEndpoint,
+        provider.endpointConfigs?.[effectiveEndpoint] ?? profileProvider?.endpointConfigs?.[effectiveEndpoint]
+      )
+      const allowed =
+        effectiveEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+          ? ['openai', 'openai-compatible', 'newapi', 'dashscope', 'deepseek']
+          : effectiveEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+            ? ['anthropic']
+            : ['google', 'google-vertex']
+      if (!allowed.includes(adapter))
+        throw new Error(`Reasoning format override is unsupported by ${effectiveEndpoint} adapter ${adapter}`)
+    }
+    return effective
   }
 
   /** Resolve the main-only native service-tier mapping for one request model. */

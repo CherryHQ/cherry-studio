@@ -32,7 +32,7 @@ import {
   SERVICE_TIER_LABEL_KEYS
 } from '@renderer/utils/reasoning'
 import { cn } from '@renderer/utils/style'
-import { deriveThinkingOptions } from '@shared/ai/reasoning'
+import { deriveThinkingOptions, resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 
 const SLIDER_EFFORT_ORDER = REASONING_EFFORT_ORDER
@@ -239,6 +239,7 @@ function WheelStepControl({
  * UI. Whether the coerced value is written back is the caller's policy.
  */
 export function resolveSupportedReasoningEffort(model: Model, effort: ThinkingOption): ThinkingOption {
+  if (model.reasoning?.effectiveOverrides) return resolveReasoningEffortForModel(model, effort) ?? 'default'
   const reasoningOptions = deriveThinkingOptions(model) ?? []
 
   return reasoningOptions.includes(effort) ? effort : 'default'
