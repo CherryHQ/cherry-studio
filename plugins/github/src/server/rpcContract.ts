@@ -4,7 +4,7 @@ import { oc } from '@cherrystudio/plugin-sdk/server'
 
 export const PrMergeMethodSchema = z.enum(['squash', 'merge', 'rebase'])
 export type PrMergeMethod = z.infer<typeof PrMergeMethodSchema>
-export const StackedActionKindSchema = z.enum(['commit', 'commit_push', 'commit_push_pr'])
+export const StackedActionKindSchema = z.enum(['commit', 'push', 'commit_push', 'commit_push_pr'])
 export const ReviewEventSchema = z.enum(['APPROVE', 'COMMENT', 'REQUEST_CHANGES'])
 
 export const GhAuthStatusSchema = z.object({
@@ -56,6 +56,9 @@ export const WorkspaceGitHubStatusSchema = z.object({
   ghInstalled: z.boolean(),
   ghAuthenticated: z.boolean(),
   authError: z.string().optional(),
+  prError: z.string().optional(),
+  prDefaultDraft: z.boolean().optional(),
+  prDefaultMergeMethod: PrMergeMethodSchema.optional(),
   pr: PullRequestSummarySchema.nullable()
 })
 export type WorkspaceGitHubStatus = z.infer<typeof WorkspaceGitHubStatusSchema>
@@ -108,7 +111,8 @@ export const PullRequestReviewThreadSchema = z.object({
   startLine: z.number().int().positive().nullable(),
   isResolved: z.boolean(),
   isOutdated: z.boolean(),
-  comments: z.array(PullRequestThreadCommentSchema)
+  comments: z.array(PullRequestThreadCommentSchema),
+  commentsTruncated: z.boolean().optional()
 })
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
@@ -131,9 +135,20 @@ export const PullRequestDetailSchema = z.object({
   checks: z.array(PullRequestCheckSchema),
   reviews: z.array(PullRequestReviewSchema),
   reviewThreads: z.array(PullRequestReviewThreadSchema),
+  reviewThreadsError: z.string().optional(),
+  reviewThreadsTruncated: z.boolean().optional(),
+  allowedMergeMethods: z.array(PrMergeMethodSchema).optional(),
   comments: z.array(PullRequestCommentSchema)
 })
 export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>
+
+export const MergePullRequestOutputSchema = z.object({
+  ok: z.boolean(),
+  status: z.enum(['merged', 'queued', 'accepted']),
+  branchDeleted: z.boolean().optional(),
+  cleanupWarning: z.string().optional()
+})
+export type MergePullRequestOutput = z.infer<typeof MergePullRequestOutputSchema>
 
 export const StackedActionOutputSchema = z.object({
   ok: z.boolean(),
@@ -232,7 +247,7 @@ export const githubRpcContract = {
           deleteBranch: z.boolean().optional()
         })
       )
-      .output(z.object({ ok: z.boolean() }))
+      .output(MergePullRequestOutputSchema)
   },
   action: {
     runStacked: oc
@@ -240,6 +255,7 @@ export const githubRpcContract = {
         z.object({
           workspacePath: z.string().min(1),
           action: StackedActionKindSchema,
+          expectedBranch: z.string().optional(),
           commitMessage: z.string().optional(),
           prTitle: z.string().optional(),
           prBody: z.string().optional(),

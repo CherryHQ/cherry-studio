@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -16,7 +17,7 @@ import {
   Terminal,
   XCircle
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
@@ -59,6 +60,14 @@ import type {
 import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
 
+const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
+  squash: 'pr.merge.squash',
+  merge: 'pr.merge.merge',
+  rebase: 'pr.merge.rebase'
+}
+
+const MERGE_METHODS_ORDER: readonly PrMergeMethod[] = ['squash', 'merge', 'rebase']
+
 function CheckStateIcon({ state }: { readonly state: PullRequestCheck['normalizedState'] }) {
   if (state === 'SUCCESS') return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
   if (state === 'FAILURE' || state === 'CANCELLED') return <XCircle className="size-3.5 shrink-0 text-destructive" />
@@ -95,6 +104,9 @@ export function GitHubPrRightPanel({
   const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
   const [detail, setDetail] = useState<PullRequestDetail | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
+  const loadSeqRef = useRef(0)
+  const createDraftTouchedRef = useRef(false)
 
   const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
   const [newComment, setNewComment] = useState('')
@@ -120,7 +132,9 @@ export function GitHubPrRightPanel({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
 
   const loadData = useCallback(async () => {
-    if (!workspacePath) {
+    const targetWorkspace = workspacePath
+    const seq = ++loadSeqRef.current
+    if (!targetWorkspace) {
       setStatus(null)
       setDetail(null)
       return
@@ -129,15 +143,31 @@ export function GitHubPrRightPanel({
     setErrorMsg(null)
     setPluginDisabled(false)
     try {
-      const nextStatus = await client.workspace.status({ workspacePath })
+      const nextStatus = await client.workspace.status({ workspacePath: targetWorkspace })
+      if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
       setStatus(nextStatus)
+      if (!createDraftTouchedRef.current) {
+        setCreateDraft(Boolean(nextStatus.prDefaultDraft))
+      }
       if (nextStatus.isGitHubRepo && nextStatus.ghInstalled && nextStatus.ghAuthenticated && nextStatus.pr) {
-        const nextDetail = await client.pr.detail({ workspacePath, number: nextStatus.pr.number })
+        const nextDetail = await client.pr.detail({ workspacePath: targetWorkspace, number: nextStatus.pr.number })
+        if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
         setDetail(nextDetail)
+        if (nextDetail) {
+          const validCheckIds = new Set(nextDetail.checks.map((check) => check.id))
+          setExpandedLogs((prev) => {
+            const entries = Object.entries(prev).filter(([checkId]) => validCheckIds.has(checkId))
+            return entries.length === Object.keys(prev).length ? prev : Object.fromEntries(entries)
+          })
+        } else {
+          setExpandedLogs({})
+        }
       } else {
         setDetail(null)
+        setExpandedLogs({})
       }
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
       const code = (err as { code?: string })?.code
       if (code === PluginErrorCode.UNAVAILABLE) {
         setPluginDisabled(true)
@@ -145,13 +175,39 @@ export function GitHubPrRightPanel({
         setErrorMsg(err instanceof Error ? err.message : String(err))
       }
     } finally {
-      setLoading(false)
+      if (latestWorkspaceRef.current === targetWorkspace && loadSeqRef.current === seq) {
+        setLoading(false)
+      }
     }
   }, [client, workspacePath])
 
   useEffect(() => {
+    latestWorkspaceRef.current = workspacePath
+    loadSeqRef.current += 1
+    createDraftTouchedRef.current = false
+    setStatus(null)
+    setDetail(null)
+    setLoading(false)
+    setSubmitting(false)
+    setErrorMsg(null)
+    setPluginDisabled(false)
+    setExpandedLogs({})
     setShowCreatePrForm(false)
-  }, [workspacePath, detail?.number])
+    setCreateDraft(false)
+    setPendingMergeMethod(null)
+  }, [workspacePath])
+
+  useEffect(() => {
+    return () => {
+      latestWorkspaceRef.current = undefined
+      loadSeqRef.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
+    setShowCreatePrForm(false)
+    createDraftTouchedRef.current = false
+  }, [detail?.number])
 
   useEffect(() => {
     if (active) {
@@ -166,101 +222,138 @@ export function GitHubPrRightPanel({
   }, [active, loadData, workspacePath])
 
   const handleCreatePrInline = async () => {
-    if (!workspacePath || !createTitle.trim()) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace || !createTitle.trim()) return
     setSubmitting(true)
     try {
       const res = await client.action.runStacked({
-        workspacePath,
+        workspacePath: targetWorkspace,
         action: 'commit_push_pr',
+        expectedBranch: status?.branch ?? undefined,
         featureBranch: Boolean(status?.isDefaultBranch),
         prTitle: createTitle.trim(),
         prBody: createBody,
         draft: createDraft,
         baseBranch: status?.defaultBranch ?? undefined
       })
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({ level: 'success', title: t('toast.action_success'), description: res.summary })
       setCreateTitle('')
       setCreateBody('')
+      createDraftTouchedRef.current = false
+      setCreateDraft(Boolean(status?.prDefaultDraft))
       setShowCreatePrForm(false)
-      dispatchGitHubWorkspaceRefresh(workspacePath)
-      await loadData()
+      dispatchGitHubWorkspaceRefresh(targetWorkspace)
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setSubmitting(false)
+      if (latestWorkspaceRef.current === targetWorkspace) {
+        setSubmitting(false)
+      }
     }
   }
 
   const handleSubmitReview = async (event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES') => {
-    if (!workspacePath || !detail) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace || !detail) return
     setSubmitting(true)
     try {
-      await client.pr.review({ workspacePath, number: detail.number, event, body: reviewBody })
+      await client.pr.review({ workspacePath: targetWorkspace, number: detail.number, event, body: reviewBody })
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({ level: 'success', title: t('toast.review_submitted') })
       setReviewBody('')
       setReviewPopoverOpen(false)
-      dispatchGitHubWorkspaceRefresh(workspacePath)
-      await loadData()
+      dispatchGitHubWorkspaceRefresh(targetWorkspace)
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setSubmitting(false)
+      if (latestWorkspaceRef.current === targetWorkspace) {
+        setSubmitting(false)
+      }
     }
   }
 
   const handleAddComment = async () => {
-    if (!workspacePath || !detail || !newComment.trim()) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace || !detail || !newComment.trim()) return
     setSubmitting(true)
     try {
-      await client.pr.comment({ workspacePath, number: detail.number, body: newComment.trim() })
+      await client.pr.comment({ workspacePath: targetWorkspace, number: detail.number, body: newComment.trim() })
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       setNewComment('')
       notify({ level: 'success', title: t('toast.comment_posted') })
       await loadData()
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setSubmitting(false)
+      if (latestWorkspaceRef.current === targetWorkspace) {
+        setSubmitting(false)
+      }
     }
   }
 
   const handleMerge = async (method: PrMergeMethod) => {
-    if (!workspacePath || !detail) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace || !detail) return
     setSubmitting(true)
     try {
-      await client.pr.merge({
-        workspacePath,
+      const res = await client.pr.merge({
+        workspacePath: targetWorkspace,
         number: detail.number,
         method,
         deleteBranch: deleteBranchOnMerge
       })
-      notify({ level: 'success', title: t('toast.pr_merged', { number: detail.number }) })
-      dispatchGitHubWorkspaceRefresh(workspacePath)
-      await loadData()
+      if (latestWorkspaceRef.current !== targetWorkspace) return
+      if (res.status === 'queued') {
+        notify({ level: 'info', title: t('toast.pr_merge_queued', { number: detail.number }) })
+      } else if (res.status === 'accepted') {
+        notify({
+          level: res.cleanupWarning ? 'warn' : 'info',
+          title: t('toast.pr_merge_accepted', { number: detail.number }),
+          ...(res.cleanupWarning ? { description: res.cleanupWarning } : {})
+        })
+      } else if (res.cleanupWarning) {
+        notify({
+          level: 'warn',
+          title: t('toast.pr_merged_cleanup_warning', { number: detail.number }),
+          description: res.cleanupWarning
+        })
+      } else {
+        notify({ level: 'success', title: t('toast.pr_merged', { number: detail.number }) })
+      }
+      dispatchGitHubWorkspaceRefresh(targetWorkspace)
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setSubmitting(false)
+      if (latestWorkspaceRef.current === targetWorkspace) {
+        setSubmitting(false)
+      }
     }
   }
 
   const handleToggleCheckLog = async (check: PullRequestCheck) => {
-    if (!workspacePath || !check.runId) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace || !check.runId) return
     const existing = expandedLogs[check.id]
     if (existing) {
       setExpandedLogs((prev) => {
@@ -273,16 +366,18 @@ export function GitHubPrRightPanel({
     setExpandedLogs((prev) => ({ ...prev, [check.id]: { loading: true } }))
     try {
       const res = await client.pr.checkLog({
-        workspacePath,
+        workspacePath: targetWorkspace,
         runId: check.runId,
         jobId: check.jobId,
         jobName: check.name
       })
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       setExpandedLogs((prev) => ({
         ...prev,
         [check.id]: { loading: false, log: res.log, truncated: res.truncated, scope: res.scope }
       }))
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       setExpandedLogs((prev) => ({
         ...prev,
         [check.id]: { loading: false, error: err instanceof Error ? err.message : String(err) }
@@ -292,7 +387,9 @@ export function GitHubPrRightPanel({
 
   const handleAutofixCheck = async (check: PullRequestCheck) => {
     if (!detail) return
-    let logExcerpt = expandedLogs[check.id]?.log
+    const cachedLog = expandedLogs[check.id]
+    let logExcerpt = cachedLog?.log
+    let logScope = cachedLog?.scope
     if (!logExcerpt && check.runId && workspacePath) {
       try {
         const res = await client.pr.checkLog({
@@ -301,7 +398,8 @@ export function GitHubPrRightPanel({
           jobId: check.jobId,
           jobName: check.name
         })
-        logExcerpt = res.log.slice(-6000)
+        logExcerpt = res.log
+        logScope = res.scope
       } catch {
         // Proceed without log excerpt if log fetch fails.
       }
@@ -310,46 +408,65 @@ export function GitHubPrRightPanel({
       prNumber: detail.number,
       prTitle: detail.title,
       check,
-      logExcerpt
+      logExcerpt,
+      logScope
     })
-    await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
+    const sent = await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
+    if (sent === false) {
+      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
+      return
+    }
     notify({ level: 'info', title: t('toast.sent_to_agent') })
   }
 
   const handleReplyThread = async (threadId: string) => {
-    if (!workspacePath || !detail) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace || !detail) return
     const body = replyDrafts[threadId]?.trim()
     if (!body) return
     setSubmitting(true)
     try {
-      await client.pr.replyThread({ workspacePath, number: detail.number, threadId, body })
+      await client.pr.replyThread({ workspacePath: targetWorkspace, number: detail.number, threadId, body })
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
       await loadData()
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setSubmitting(false)
+      if (latestWorkspaceRef.current === targetWorkspace) {
+        setSubmitting(false)
+      }
     }
   }
 
   const handleResolveThread = async (thread: PullRequestReviewThread) => {
-    if (!workspacePath) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace) return
     setSubmitting(true)
     try {
-      await client.pr.resolveThread({ workspacePath, threadId: thread.id, resolved: !thread.isResolved })
+      await client.pr.resolveThread({
+        workspacePath: targetWorkspace,
+        threadId: thread.id,
+        resolved: !thread.isResolved
+      })
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       await loadData()
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setSubmitting(false)
+      if (latestWorkspaceRef.current === targetWorkspace) {
+        setSubmitting(false)
+      }
     }
   }
 
@@ -360,7 +477,11 @@ export function GitHubPrRightPanel({
       prTitle: detail.title,
       thread
     })
-    await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
+    const sent = await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
+    if (sent === false) {
+      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
+      return
+    }
     notify({ level: 'info', title: t('toast.sent_to_agent') })
   }
 
@@ -369,6 +490,11 @@ export function GitHubPrRightPanel({
     return showResolvedThreads ? detail.reviewThreads : detail.reviewThreads.filter((thread) => !thread.isResolved)
   }, [detail, showResolvedThreads])
 
+  const defaultMergeMethod = status?.prDefaultMergeMethod ?? 'squash'
+  const orderedMergeMethods = useMemo<readonly PrMergeMethod[]>(() => {
+    return [defaultMergeMethod, ...MERGE_METHODS_ORDER.filter((method) => method !== defaultMergeMethod)]
+  }, [defaultMergeMethod])
+
   const mergeBlockReason = useMemo(() => {
     if (!detail) return null
     if (detail.isDraft) return t('pr.merge.blocked_draft')
@@ -376,6 +502,9 @@ export function GitHubPrRightPanel({
       return t('pr.merge.blocked_conflicts')
     }
     if (detail.mergeStateStatus === 'BLOCKED') return t('pr.merge.blocked_status')
+    if (detail.allowedMergeMethods && detail.allowedMergeMethods.length === 0) {
+      return t('pr.merge.blocked_no_methods')
+    }
     return null
   }, [detail, t])
 
@@ -452,6 +581,26 @@ export function GitHubPrRightPanel({
     )
   }
 
+  // Error state when PR status or detail read failed
+  if ((status?.prError && !status.pr) || (!detail && errorMsg)) {
+    const readError = status?.prError || errorMsg
+    return (
+      <div
+        data-testid="github-pr-panel"
+        className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <AlertTriangle className="size-8 text-amber-500" />
+        <div className="space-y-1">
+          <p className="text-sm font-medium text-foreground">{t('panel.pr_error.title')}</p>
+          <p className="max-w-xs text-xs text-muted-foreground">{readError}</p>
+        </div>
+        <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void loadData()}>
+          <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+          <span>{t('common.retry')}</span>
+        </Button>
+      </div>
+    )
+  }
+
   // State 3: Valid GitHub repo + authenticated gh CLI, no open PR on current branch
   if (status && !detail) {
     return (
@@ -497,7 +646,13 @@ export function GitHubPrRightPanel({
               />
             </div>
             <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-              <Checkbox checked={createDraft} onCheckedChange={(checked) => setCreateDraft(Boolean(checked))} />
+              <Checkbox
+                checked={createDraft}
+                onCheckedChange={(checked) => {
+                  createDraftTouchedRef.current = true
+                  setCreateDraft(Boolean(checked))
+                }}
+              />
               <span>{t('dialog.pr_draft_label')}</span>
             </label>
             <Button
@@ -511,7 +666,6 @@ export function GitHubPrRightPanel({
             </Button>
           </div>
         </div>
-        {errorMsg && <p className="text-xs text-destructive">{errorMsg}</p>}
       </div>
     )
   }
@@ -626,7 +780,7 @@ export function GitHubPrRightPanel({
                   <ChevronDown className="size-3" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuContent align="start" className="w-60">
                 <div className="px-2 py-1.5">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                     <Checkbox
@@ -637,15 +791,25 @@ export function GitHubPrRightPanel({
                   </label>
                 </div>
                 <Separator />
-                <DropdownMenuItem onSelect={() => setPendingMergeMethod('squash')}>
-                  {t('pr.merge.squash')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setPendingMergeMethod('merge')}>
-                  {t('pr.merge.merge')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setPendingMergeMethod('rebase')}>
-                  {t('pr.merge.rebase')}
-                </DropdownMenuItem>
+                {orderedMergeMethods.map((method) => {
+                  const supported = !detail.allowedMergeMethods || detail.allowedMergeMethods.includes(method)
+                  return (
+                    <DropdownMenuItem
+                      key={method}
+                      disabled={!supported}
+                      title={supported ? undefined : t('pr.merge.method_disabled')}
+                      onSelect={() => {
+                        if (supported) setPendingMergeMethod(method)
+                      }}>
+                      <span className="flex w-full items-center justify-between gap-2">
+                        <span>{t(MERGE_METHOD_LABEL_KEYS[method])}</span>
+                        {method === defaultMergeMethod && supported && (
+                          <span className="text-[10px] text-muted-foreground">{t('pr.merge.default_badge')}</span>
+                        )}
+                      </span>
+                    </DropdownMenuItem>
+                  )
+                })}
               </DropdownMenuContent>
             </DropdownMenu>
             {mergeBlockReason && (
@@ -661,7 +825,12 @@ export function GitHubPrRightPanel({
                 size="sm"
                 className="h-7 gap-1.5 text-xs"
                 disabled={submitting || Boolean(status?.hasConflicts)}
-                onClick={() => setShowCreatePrForm((prev) => !prev)}>
+                onClick={() => {
+                  if (!showCreatePrForm && !createDraftTouchedRef.current) {
+                    setCreateDraft(Boolean(status?.prDefaultDraft))
+                  }
+                  setShowCreatePrForm((prev) => !prev)
+                }}>
                 <GitPullRequest className="size-3.5" />
                 <span>{t('header.menu.create_pr')}</span>
               </Button>
@@ -688,7 +857,13 @@ export function GitHubPrRightPanel({
                   />
                 </div>
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                  <Checkbox checked={createDraft} onCheckedChange={(checked) => setCreateDraft(Boolean(checked))} />
+                  <Checkbox
+                    checked={createDraft}
+                    onCheckedChange={(checked) => {
+                      createDraftTouchedRef.current = true
+                      setCreateDraft(Boolean(checked))
+                    }}
+                  />
                   <span>{t('dialog.pr_draft_label')}</span>
                 </label>
                 <div className="flex items-center justify-end gap-2">
@@ -877,88 +1052,115 @@ export function GitHubPrRightPanel({
           </TabsContent>
 
           <TabsContent value="reviews" className="space-y-3 p-4">
-            {detail.reviewThreads.length > 0 && (
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>
-                  {t('pr.reviews.summary', {
-                    unresolved: unresolvedCount,
-                    total: detail.reviewThreads.length
-                  })}
-                </span>
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <Checkbox
-                    checked={showResolvedThreads}
-                    onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
-                  />
-                  <span>{t('pr.reviews.show_resolved')}</span>
-                </label>
+            {detail.reviewThreadsError ? (
+              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="font-medium text-foreground">{t('pr.reviews.load_error')}</p>
+                <p className="text-muted-foreground">{detail.reviewThreadsError}</p>
+                <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void loadData()}>
+                  <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+                  <span>{t('common.retry')}</span>
+                </Button>
               </div>
-            )}
-
-            {visibleThreads.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{t('pr.reviews.empty')}</p>
             ) : (
-              visibleThreads.map((thread) => (
-                <div key={thread.id} className="space-y-2 rounded-lg border border-border/70 bg-card/40 p-3 text-xs">
-                  <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      title={thread.line ? `${thread.path}:${thread.line}` : thread.path}
-                      className="flex w-full min-w-0 items-center gap-1.5 text-left font-mono text-[11px] text-primary hover:underline"
-                      onClick={() => sessionActions.openFileInEditor(thread.path, thread.line ?? undefined)}>
-                      <FileCode2 className="size-3.5 shrink-0" />
-                      <span className="truncate">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
-                    </button>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-6 gap-1 px-2 text-[11px]"
-                        onClick={() => void handleAddressThread(thread)}>
-                        <Sparkles className="size-3" />
-                        <span>{t('pr.reviews.address_with_agent')}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={submitting}
-                        className="h-6 px-2 text-[11px]"
-                        onClick={() => void handleResolveThread(thread)}>
-                        {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
-                      </Button>
-                    </div>
-                  </div>
+              <>
+                {detail.reviewThreadsTruncated && (
+                  <p className="rounded-md bg-muted/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                    {t('pr.reviews.truncated')}
+                  </p>
+                )}
 
-                  {thread.comments.map((comment) => (
-                    <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
-                      <div className="font-medium text-foreground">@{comment.author}</div>
-                      <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
-                        {comment.body}
-                      </p>
-                    </div>
-                  ))}
-
-                  <div className="flex items-center gap-1.5 pt-1">
-                    <Input
-                      className="h-7 text-xs"
-                      value={replyDrafts[thread.id] ?? ''}
-                      onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))}
-                      placeholder={t('pr.reviews.reply_placeholder')}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 shrink-0"
-                      disabled={submitting || !replyDrafts[thread.id]?.trim()}
-                      onClick={() => void handleReplyThread(thread.id)}>
-                      {t('pr.reviews.reply')}
-                    </Button>
+                {detail.reviewThreads.length > 0 && (
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>
+                      {t('pr.reviews.summary', {
+                        unresolved: unresolvedCount,
+                        total: detail.reviewThreads.length
+                      })}
+                    </span>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <Checkbox
+                        checked={showResolvedThreads}
+                        onCheckedChange={(checked) => setShowResolvedThreads(Boolean(checked))}
+                      />
+                      <span>{t('pr.reviews.show_resolved')}</span>
+                    </label>
                   </div>
-                </div>
-              ))
+                )}
+
+                {visibleThreads.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">{t('pr.reviews.empty')}</p>
+                ) : (
+                  visibleThreads.map((thread) => (
+                    <div
+                      key={thread.id}
+                      className="space-y-2 rounded-lg border border-border/70 bg-card/40 p-3 text-xs">
+                      <div className="space-y-1.5">
+                        <button
+                          type="button"
+                          title={thread.line ? `${thread.path}:${thread.line}` : thread.path}
+                          className="flex w-full min-w-0 items-center gap-1.5 text-left font-mono text-[11px] text-primary hover:underline"
+                          onClick={() => sessionActions.openFileInEditor(thread.path, thread.line ?? undefined)}>
+                          <FileCode2 className="size-3.5 shrink-0" />
+                          <span className="truncate">
+                            {thread.line ? `${thread.path}:${thread.line}` : thread.path}
+                          </span>
+                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            onClick={() => void handleAddressThread(thread)}>
+                            <Sparkles className="size-3" />
+                            <span>{t('pr.reviews.address_with_agent')}</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={submitting}
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => void handleResolveThread(thread)}>
+                            {thread.isResolved ? t('pr.reviews.unresolve') : t('pr.reviews.resolve')}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {thread.comments.map((comment) => (
+                        <div key={comment.id} className="rounded bg-muted/40 px-2.5 py-2">
+                          <div className="font-medium text-foreground">@{comment.author}</div>
+                          <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
+                            {comment.body}
+                          </p>
+                        </div>
+                      ))}
+
+                      {thread.commentsTruncated && (
+                        <p className="text-[11px] text-muted-foreground">{t('pr.reviews.comments_truncated')}</p>
+                      )}
+
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <Input
+                          className="h-7 text-xs"
+                          value={replyDrafts[thread.id] ?? ''}
+                          onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [thread.id]: e.target.value }))}
+                          placeholder={t('pr.reviews.reply_placeholder')}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 shrink-0"
+                          disabled={submitting || !replyDrafts[thread.id]?.trim()}
+                          onClick={() => void handleReplyThread(thread.id)}>
+                          {t('pr.reviews.reply')}
+                        </Button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </>
             )}
           </TabsContent>
         </div>
@@ -972,7 +1174,9 @@ export function GitHubPrRightPanel({
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t('pr.merge.confirm_title', { number: detail.number })}</DialogTitle>
-            {pendingMergeMethod && <DialogDescription>{t(`pr.merge.${pendingMergeMethod}`)}</DialogDescription>}
+            {pendingMergeMethod && (
+              <DialogDescription>{t(MERGE_METHOD_LABEL_KEYS[pendingMergeMethod])}</DialogDescription>
+            )}
           </DialogHeader>
           <DialogFooter className="gap-2 sm:justify-end">
             <Button type="button" variant="ghost" disabled={submitting} onClick={() => setPendingMergeMethod(null)}>

@@ -15,7 +15,7 @@ export function createGitHubAgentContextProvider(
       if (!settings.agentInjectContext) return null
     }
     const status = await adapter.getWorkspaceStatus(workspacePath, signal).catch(() => null)
-    if (!status?.isGitHubRepo || !status.pr) return null
+    if (!status?.isGitHubRepo || status.pr?.state !== 'OPEN') return null
 
     const pr = status.pr
     const parts = [

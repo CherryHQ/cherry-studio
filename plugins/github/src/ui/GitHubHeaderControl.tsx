@@ -8,7 +8,7 @@ import {
   GitPullRequestCreate,
   Loader2
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
@@ -38,7 +38,7 @@ import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcCont
 import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
 import { computeGitActionMenu, type GitActionKind, needsDefaultBranchConfirmation } from './gitActionsLogic'
 
-type StackedMode = 'commit' | 'commit_push' | 'commit_push_pr'
+type StackedMode = 'commit' | 'push' | 'commit_push' | 'commit_push_pr'
 
 function getPrStatusDotClass(status: WorkspaceGitHubStatus): string {
   const pr = status.pr
@@ -58,6 +58,8 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const workspacePath = scope.workspacePath
   const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
   const [busy, setBusy] = useState(false)
+  const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
+  const refreshSeqRef = useRef(0)
 
   // Modal state for Commit / Push / Create PR
   const [actionDialogOpen, setActionDialogOpen] = useState(false)
@@ -73,14 +75,18 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const [defaultBranchGuardAction, setDefaultBranchGuardAction] = useState<GitActionKind | null>(null)
 
   const refreshStatus = useCallback(async () => {
-    if (!workspacePath) {
+    const targetWorkspace = workspacePath
+    const seq = ++refreshSeqRef.current
+    if (!targetWorkspace) {
       setStatus(null)
       return
     }
     try {
-      const next = await client.workspace.status({ workspacePath })
+      const next = await client.workspace.status({ workspacePath: targetWorkspace })
+      if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
       setStatus(next)
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
       const code = (err as { code?: string })?.code
       if (code === PluginErrorCode.UNAVAILABLE) {
         setStatus(null)
@@ -89,8 +95,24 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   }, [client, workspacePath])
 
   useEffect(() => {
+    latestWorkspaceRef.current = workspacePath
+    refreshSeqRef.current += 1
+    setStatus(null)
+    setBusy(false)
+    setActionDialogOpen(false)
+    setDefaultBranchGuardAction(null)
+  }, [workspacePath])
+
+  useEffect(() => {
     void refreshStatus()
   }, [refreshStatus])
+
+  useEffect(() => {
+    return () => {
+      latestWorkspaceRef.current = undefined
+      refreshSeqRef.current += 1
+    }
+  }, [])
 
   useEffect(() => {
     return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
@@ -117,12 +139,14 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       readonly draft?: boolean
       readonly baseBranch?: string
     }) => {
-      if (!workspacePath) return
+      const targetWorkspace = workspacePath
+      if (!targetWorkspace) return
       setBusy(true)
       try {
         const res = await client.action.runStacked({
-          workspacePath,
+          workspacePath: targetWorkspace,
           action: input.action,
+          expectedBranch: status?.branch ?? undefined,
           featureBranch: input.featureBranch,
           commitMessage: input.commitMessage,
           prTitle: input.prTitle,
@@ -130,6 +154,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
           draft: input.draft,
           baseBranch: input.baseBranch?.trim() || undefined
         })
+        if (latestWorkspaceRef.current !== targetWorkspace) return
         notify({
           level: 'success',
           title: t('toast.action_success'),
@@ -139,46 +164,52 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         setCommitMessage('')
         setPrTitle('')
         setPrBody('')
-        dispatchGitHubWorkspaceRefresh(workspacePath)
-        await refreshStatus()
+        dispatchGitHubWorkspaceRefresh(targetWorkspace)
         if (res.prUrl || input.action === 'commit_push_pr') {
           sessionActions.openRightPanel('github-pr')
         }
       } catch (err) {
+        if (latestWorkspaceRef.current !== targetWorkspace) return
         notify({
           level: 'error',
           title: t('toast.action_failed'),
           description: err instanceof Error ? err.message : String(err)
         })
       } finally {
-        setBusy(false)
+        if (latestWorkspaceRef.current === targetWorkspace) {
+          setBusy(false)
+        }
       }
     },
-    [client, notify, refreshStatus, sessionActions, t, workspacePath]
+    [client, notify, sessionActions, status?.branch, t, workspacePath]
   )
 
   const executePull = useCallback(async () => {
-    if (!workspacePath) return
+    const targetWorkspace = workspacePath
+    if (!targetWorkspace) return
     setBusy(true)
     try {
-      const res = await client.action.pull({ workspacePath })
+      const res = await client.action.pull({ workspacePath: targetWorkspace })
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'success',
         title: t('toast.pull_success'),
         description: res.summary
       })
-      dispatchGitHubWorkspaceRefresh(workspacePath)
-      await refreshStatus()
+      dispatchGitHubWorkspaceRefresh(targetWorkspace)
     } catch (err) {
+      if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setBusy(false)
+      if (latestWorkspaceRef.current === targetWorkspace) {
+        setBusy(false)
+      }
     }
-  }, [client, notify, refreshStatus, t, workspacePath])
+  }, [client, notify, t, workspacePath])
 
   const openModalOrRunDirect = useCallback(
     (kind: GitActionKind, featureBranch: boolean) => {
@@ -195,13 +226,14 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         sessionActions.openRightPanel('github-pr')
         return
       }
-      if ((kind === 'push' || kind === 'commit_push') && status.dirtyCount === 0 && !featureBranch) {
-        void executeStacked({ action: 'commit_push', featureBranch: false })
+      if (kind === 'push' || (kind === 'commit_push' && status.dirtyCount === 0)) {
+        void executeStacked({ action: 'push', featureBranch })
         return
       }
       const mode: StackedMode = kind === 'create_pr' ? 'commit_push_pr' : kind === 'commit' ? 'commit' : 'commit_push'
       setDialogMode(mode)
       setDialogFeatureBranch(featureBranch)
+      setPrDraft(Boolean(status.prDefaultDraft))
       setBaseBranch(status.defaultBranch ?? 'main')
       setActionDialogOpen(true)
     },

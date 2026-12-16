@@ -1,5 +1,5 @@
 import { GitPullRequest } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -38,23 +38,41 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
   const workspacePath = scope.workspacePath
   const [pr, setPr] = useState<PullRequestSummary | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
+  const loadSeqRef = useRef(0)
 
   const load = useCallback(async () => {
-    if (!workspacePath) return
+    const targetWorkspace = workspacePath
+    const seq = ++loadSeqRef.current
+    if (!targetWorkspace) return
     try {
-      const status = await client.workspace.status({ workspacePath })
+      const status = await client.workspace.status({ workspacePath: targetWorkspace })
+      if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
       setPr(status.pr)
     } catch {
+      if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
       setPr(null)
     } finally {
-      setLoaded(true)
+      if (latestWorkspaceRef.current === targetWorkspace && loadSeqRef.current === seq) {
+        setLoaded(true)
+      }
     }
   }, [client, workspacePath])
 
   useEffect(() => {
+    latestWorkspaceRef.current = workspacePath
+    loadSeqRef.current += 1
+    setPr(null)
     setLoaded(false)
     void load()
-  }, [load])
+  }, [load, workspacePath])
+
+  useEffect(() => {
+    return () => {
+      latestWorkspaceRef.current = undefined
+      loadSeqRef.current += 1
+    }
+  }, [])
 
   useEffect(() => subscribeGitHubWorkspaceRefresh(workspacePath, () => void load()), [load, workspacePath])
 

@@ -21,7 +21,8 @@ export const githubServerPlugin = defineServerPlugin({
     })
     const adapter = createGhCliGitHubAdapter(cli, {
       getVcsProvider: () => ctx.getProviders(vcsProviderToken)[0] ?? null,
-      getSettings
+      getSettings,
+      memoryCache: ctx.memoryCache
     })
 
     const os = implement(githubRpcContract).$context<CallContext>()
@@ -62,16 +63,9 @@ export const githubServerPlugin = defineServerPlugin({
           await adapter.setReviewThreadResolved(input.workspacePath, input.threadId, input.resolved, context.signal)
           return { ok: true }
         }),
-        merge: os.pr.merge.handler(async ({ input, context }) => {
-          await adapter.mergePullRequest(
-            input.workspacePath,
-            input.number,
-            input.method,
-            input.deleteBranch,
-            context.signal
-          )
-          return { ok: true }
-        })
+        merge: os.pr.merge.handler(({ input, context }) =>
+          adapter.mergePullRequest(input.workspacePath, input.number, input.method, input.deleteBranch, context.signal)
+        )
       },
       action: {
         runStacked: os.action.runStacked.handler(({ input, context }) =>

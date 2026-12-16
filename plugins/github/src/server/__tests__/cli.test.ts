@@ -29,7 +29,7 @@ describe('createGhCliRunner', () => {
     expect(await runner.findGh()).toBeNull()
   })
 
-  it('strips inherited GH_HOST for github.com and sets GH_HOST for enterprise hosts', async () => {
+  it('binds GH_HOST explicitly for github.com and enterprise hosts, and clears inherited GH_HOST when unset', async () => {
     const seenEnvs: Array<Record<string, string | undefined>> = []
     mockedExecFile.mockImplementation((_file, _args, options: any, cb: any) => {
       seenEnvs.push(options.env)
@@ -43,9 +43,12 @@ describe('createGhCliRunner', () => {
     })
 
     await runner.runGh(['--version'], { host: 'github.com' })
-    expect(seenEnvs[0].GH_HOST).toBeUndefined()
+    expect(seenEnvs[0].GH_HOST).toBe('github.com')
 
     await runner.runGh(['--version'], { host: 'ghe.custom.example' })
     expect(seenEnvs[1].GH_HOST).toBe('ghe.custom.example')
+
+    await runner.runGh(['--version'])
+    expect(seenEnvs[2].GH_HOST).toBeUndefined()
   })
 })
