@@ -11,7 +11,14 @@ import { loggerService } from '@logger'
 
 import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
 import { currentPlatformKey } from '../catalog/types'
-import { MIRROR_PROBE_MIN_BYTES, rankMirrorsBySpeed, streamToFileVerified, withMirrorFallback } from './downloadEngine'
+import {
+  MIRROR_PROBE_MIN_BYTES,
+  type RangeDownloadOptions,
+  rankMirrorsBySpeed,
+  resumablePartialBytesSync,
+  streamToFileVerified,
+  withMirrorFallback
+} from './downloadEngine'
 import { detectLlamaAcceleration, selectedLlamaAcceleration, selectCpuFallback } from './llamaAcceleration'
 import {
   applyGithubMirror,
@@ -136,13 +143,15 @@ export async function installArtifact(
   artifact: SharedArtifact,
   signal: AbortSignal,
   onProgress: ((fraction: number) => void) | undefined,
-  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
+  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]],
+  rangeOptions?: RangeDownloadOptions
 ): Promise<void> {
   const platform = artifactPlatformFiles(artifact)
   if (!platform) return // nothing ships for this platform
 
   const tmpDir = artifactStagingDir(artifact)
   await fs.promises.mkdir(tmpDir, { recursive: true })
+  let completedInstall = false
 
   try {
     const backend = platform.accelerators && (await detectLlamaAcceleration())
@@ -164,6 +173,7 @@ export async function installArtifact(
             sha256: item.tarballSha256,
             signal,
             sizeBytes: item.downloadBytes,
+            rangeOptions,
             onProgress: (fraction) => onProgress?.((completed + fraction * size) / total)
           })
         )
@@ -171,6 +181,8 @@ export async function installArtifact(
         await extractPlatformFiles(tarballPath, extractDir, item, signal)
         signal.throwIfAborted()
         await installExtractedFiles(extractDir, artifactInstallDir(artifact, item), item)
+        await fs.promises.rm(tarballPath, { force: true }).catch(() => {})
+        await fs.promises.rm(extractDir, { recursive: true, force: true }).catch(() => {})
       } catch (error) {
         if (signal.aborted || item === platform) throw error
         selectCpuFallback()
@@ -182,11 +194,14 @@ export async function installArtifact(
       completed += size
     }
     signal.throwIfAborted()
+    completedInstall = true
     logger.info('shared artifact installed', { artifact: artifact.id, platform: currentPlatformKey() })
   } finally {
-    // Drop the whole staging dir rather than its contents: a cancelled download would
-    // otherwise leave an empty `.tmp` behind.
-    await fs.promises.rm(tmpDir, { recursive: true, force: true })
+    if (completedInstall) {
+      await fs.promises.rm(tmpDir, { recursive: true, force: true })
+    } else {
+      await sweepArtifactStaging(artifact, { chunkBytes: rangeOptions?.chunkBytes })
+    }
   }
 }
 
@@ -264,6 +279,58 @@ async function installExtractedFiles(
 /** Where {@link installArtifact} stages the tarball and its extracted files. */
 export function artifactStagingDir(artifact: SharedArtifact): string {
   return application.getPath(artifact.installDirKey, '.tmp')
+}
+
+/**
+ * Clean stale extraction/temp files in `artifact`'s staging dir while keeping validated
+ * resumable `.part` + `.part.json` files for pending archives.
+ */
+export async function sweepArtifactStaging(
+  artifact: SharedArtifact,
+  options?: { tmpDir?: string; installed?: boolean; chunkBytes?: number }
+): Promise<void> {
+  const tmpDir = options?.tmpDir ?? artifactStagingDir(artifact)
+  const platform = artifactPlatformFiles(artifact)
+  const installed = options?.installed ?? isArtifactInstalled(artifact)
+  if (!platform || installed) {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true })
+    return
+  }
+
+  let entries: string[]
+  try {
+    entries = await fs.promises.readdir(tmpDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      await fs.promises.rm(tmpDir, { recursive: true, force: true })
+      return
+    }
+    throw error
+  }
+
+  const candidateArchives = [platform, ...Object.values(platform.accelerators ?? {}).flat()].filter(
+    (item) => !platformFilesInstalled(artifact, item)
+  )
+  const validShas = [...new Set(candidateArchives.map((item) => item.tarballSha256))]
+  const retainedParts = new Set<string>()
+  for (const entry of entries) {
+    if (!entry.endsWith('.part')) continue
+    const target = path.join(tmpDir, entry.slice(0, -'.part'.length))
+    if (validShas.some((sha256) => resumablePartialBytesSync(target, sha256, options?.chunkBytes) > 0)) {
+      retainedParts.add(entry)
+    }
+  }
+
+  for (const entry of entries) {
+    if (retainedParts.has(entry)) continue
+    if (entry.endsWith('.part.json') && retainedParts.has(entry.slice(0, -'.json'.length))) continue
+    await fs.promises.rm(path.join(tmpDir, entry), { recursive: true, force: true })
+  }
+
+  const remaining = await fs.promises.readdir(tmpDir).catch(() => [])
+  if (remaining.length === 0) {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true })
+  }
 }
 
 const WINDOWS_ARTIFACT_REMOVAL_RETRY_DELAYS_MS = [50, 100, 200, 400] as const

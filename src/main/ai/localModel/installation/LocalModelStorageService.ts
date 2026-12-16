@@ -15,7 +15,8 @@ import {
   pendingArtifactArchives,
   isArtifactInstalled,
   isArtifactSupported,
-  removeArtifact
+  removeArtifact,
+  sweepArtifactStaging
 } from '../acquisition/tarballArtifact'
 import { getSharedArtifact } from '../catalog/catalog'
 import { type BundleFile, type InstallState, type ModelBundle, type SharedArtifactId } from '../catalog/types'
@@ -276,9 +277,11 @@ export class LocalModelStorageService {
         start = () => {
           if (started) return
           started = true
-          void fs.promises
-            .rm(artifactStagingDir(getSharedArtifact(id)), { recursive: true, force: true })
-            .then(resolve, reject)
+          const artifact = getSharedArtifact(id)
+          void sweepArtifactStaging(artifact, {
+            tmpDir: artifactStagingDir(artifact),
+            installed: isArtifactInstalled(artifact)
+          }).then(resolve, reject)
         }
       })
       const sweep = operation.finally(() => {

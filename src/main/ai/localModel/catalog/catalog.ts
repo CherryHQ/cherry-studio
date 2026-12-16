@@ -523,6 +523,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
         remoteFile: 'onnx/model_quantized.onnx',
         sha256: '87cd124e0ef1fd1f223ebc283efccbaeac386d0b08344701c46975d0657b591f',
+        sizeBytes: 613_527_631,
         minBytes: 100_000_000,
         weight: 585
       }
@@ -542,6 +543,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'PaddlePaddle/PP-OCRv6_medium_det_onnx',
         remoteFile: 'inference.onnx',
         sha256: 'eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1',
+        sizeBytes: 62_032_837,
         minBytes: 1_000_000,
         weight: 59
       },
@@ -551,6 +553,7 @@ export const LOCAL_MODEL_BUNDLES = {
         repo: 'PaddlePaddle/PP-OCRv6_medium_rec_onnx',
         remoteFile: 'inference.onnx',
         sha256: '9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba',
+        sizeBytes: 76_554_979,
         minBytes: 1_000_000,
         weight: 73
       },

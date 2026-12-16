@@ -37,7 +37,7 @@ export interface StreamDownloadOptions {
   sizeBytes?: number
   stallTimeoutMs?: number
   onProgress?: (fraction: number) => void
-  onBytes?: (deltaBytes: number) => void
+  onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void
   onVerifying?: () => void
   onDiscardPartial?: () => Promise<void>
   rangeOptions?: RangeDownloadOptions
@@ -350,7 +350,7 @@ async function streamResponseToFileVerified(
   signal: AbortSignal,
   onProgress?: (fraction: number) => void,
   stallTimeoutMs = RANGE_STALL_TIMEOUT_MS,
-  onBytes?: (deltaBytes: number) => void
+  onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void
 ): Promise<void> {
   const total = Number(response.headers.get('content-length')) || 0
   const hash = crypto.createHash('sha256')
@@ -378,7 +378,7 @@ async function streamResponseToFileVerified(
       armStall()
       received += chunk.length
       hash.update(chunk)
-      onBytes?.(chunk.length)
+      onBytes?.(chunk.length, chunk.length)
       if (total > 0) onProgress?.(received / total)
       callback(null, chunk)
     }
@@ -399,6 +399,9 @@ async function streamResponseToFileVerified(
     const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
     await pipeline(Readable.fromWeb(webStream), meter, writer, { signal: streamController.signal })
     onProgress?.(1)
+  } catch (error) {
+    if (received > 0) onBytes?.(0, -received)
+    throw error
   } finally {
     if (stallTimer) clearTimeout(stallTimer)
     signal.removeEventListener('abort', onCallerAbort)
@@ -530,7 +533,7 @@ async function parallelRangeDownload(
     initialChunk: { index: number; body: ReadableStream<Uint8Array> } | null
     completedChunks?: ReadonlySet<number>
     onProgress?: (fraction: number) => void
-    onBytes?: (deltaBytes: number) => void
+    onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void
     onVerifying?: () => void
   }
 ): Promise<void> {
@@ -595,13 +598,15 @@ async function parallelRangeDownload(
     if (delta <= 0) return
     chunkReceived[chunkIndex] += delta
     totalReceived += delta
-    onBytes?.(delta)
+    onBytes?.(delta, delta)
     reportFraction(Math.min(0.99, totalReceived / total))
   }
 
   const resetChunkProgress = (chunkIndex: number) => {
-    totalReceived -= chunkReceived[chunkIndex]
+    const rolledBack = chunkReceived[chunkIndex]
+    totalReceived -= rolledBack
     chunkReceived[chunkIndex] = 0
+    if (rolledBack > 0) onBytes?.(0, -rolledBack)
   }
 
   let metaWriteChain: Promise<void> = Promise.resolve()

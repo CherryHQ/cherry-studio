@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
 import type { ModelBundle } from '../../catalog/types'
 
 let installDir: string
@@ -25,7 +26,8 @@ vi.mock('@application', async () => {
   return result
 })
 
-vi.mock('../../acquisition/tarballArtifact', () => ({
+vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
+  ...(await importOriginal<typeof TarballArtifactModule>()),
   artifactEntryPath: () => '/binding.node',
   artifactStagingDir: () => path.join(installDir, 'runtime', '.tmp'),
   installArtifact,
@@ -157,6 +159,28 @@ describe('sweepStaleDownloads', () => {
     expect(readdirSync(installDir).filter((entry) => entry.includes('.tmp-'))).toEqual([])
     expect(readdirSync(path.join(installDir, 'nested')).filter((entry) => entry.includes('.tmp-'))).toEqual([])
     expect(existsSync(path.join(installDir, 'runtime', '.tmp'))).toBe(false)
+  })
+
+  it('keeps validated artifact .part files during startup sweep while deleting extract and .tmp leftovers', async () => {
+    const { getSharedArtifact } = await import('../../catalog/catalog')
+    const platform = getSharedArtifact('onnxruntime-node').platforms[`${process.platform}-${process.arch}`]
+    if (!platform) return
+    const chunkBytes = 8 * 1024 * 1024
+    const total = chunkBytes + 1024
+    writeBundleFile('runtime/.tmp/onnxruntime-node.tgz.part', total)
+    writeFileSync(
+      path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.part.json'),
+      JSON.stringify({ sha256: platform.tarballSha256, total, chunkBytes, completed: [0] })
+    )
+    writeBundleFile('runtime/.tmp/extract/stale.txt', 5)
+    writeBundleFile('runtime/.tmp/onnxruntime-node.tgz.tmp-1234', 5)
+
+    await localModelStorageService.sweepStaleDownloads(BUNDLE)
+
+    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.part'))).toBe(true)
+    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.part.json'))).toBe(true)
+    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'extract'))).toBe(false)
+    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.tmp-1234'))).toBe(false)
   })
 
   it('is a no-op for a bundle whose directories were never created', async () => {

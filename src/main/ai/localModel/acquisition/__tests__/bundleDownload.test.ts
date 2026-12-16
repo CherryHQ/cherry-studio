@@ -171,3 +171,19 @@ it('fetches a pinned distribution URL without rewriting it as a model registry U
     'https://github.com/CherryHQ/cherry-studio/releases/download/runtime/model.safetensors'
   )
 })
+
+it('passes catalog sizeBytes for qwen3-embedding-0.6b weights so range resume is enabled', async () => {
+  const { getModelBundle } = await import('../../catalog/catalog')
+  const { PARALLEL_RANGE_MIN_BYTES } = await import('../downloadEngine')
+  const embedding = getModelBundle('qwen3-embedding-0.6b')
+  const weights = embedding.files.find((file) => file.key === 'weights')!
+
+  await downloadBundleFiles(embedding, [weights], options())
+
+  expect(streamToFileVerified).toHaveBeenCalledWith(
+    expect.any(String),
+    path.join(INSTALL_DIR, weights.relPath),
+    expect.objectContaining({ sizeBytes: expect.any(Number) })
+  )
+  expect(streamToFileVerified.mock.calls[0][2].sizeBytes).toBeGreaterThanOrEqual(PARALLEL_RANGE_MIN_BYTES)
+})

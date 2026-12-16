@@ -324,14 +324,14 @@ export class BundleInstaller {
           }, 0)
         : undefined
       const samples: Array<{ at: number; bytes: number }> = []
-      let transferredBytes = 0
+      let reusableTransferredBytes = 0
       let lastSpeedPublishAt = 0
       const SPEED_WINDOW_MS = 2_000
       const SPEED_PUBLISH_INTERVAL_MS = 500
-      const onBytes = (delta: number) => {
+      const onBytes = (delta: number, reusableDelta = delta) => {
+        reusableTransferredBytes = Math.max(0, reusableTransferredBytes + reusableDelta)
         if (delta <= 0) return
         const now = Date.now()
-        transferredBytes += delta
         samples.push({ at: now, bytes: delta })
         while (samples.length > 0 && now - samples[0].at > SPEED_WINDOW_MS) samples.shift()
         if (now - lastSpeedPublishAt < SPEED_PUBLISH_INTERVAL_MS) return
@@ -339,7 +339,8 @@ export class BundleInstaller {
         if (windowSpanMs < 250) return
         const windowBytes = samples.reduce((sum, sample) => sum + sample.bytes, 0)
         const bytesPerSecond = Math.round((windowBytes * 1000) / windowSpanMs)
-        const remainingBytes = totalPendingBytes !== undefined ? Math.max(0, totalPendingBytes - transferredBytes) : 0
+        const remainingBytes =
+          totalPendingBytes !== undefined ? Math.max(0, totalPendingBytes - reusableTransferredBytes) : 0
         const etaSeconds =
           totalPendingBytes !== undefined && bytesPerSecond > 0 && remainingBytes > 0
             ? Math.ceil(remainingBytes / bytesPerSecond)

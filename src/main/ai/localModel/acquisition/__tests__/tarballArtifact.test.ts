@@ -72,10 +72,12 @@ const { localModelStorageService } = await import('../../installation/LocalModel
 const {
   artifactEntryPath,
   artifactRegistryOrder,
+  artifactStagingDir,
   installArtifact,
   isArtifactSupported,
   platformFilesInstalled,
-  removeArtifact
+  removeArtifact,
+  sweepArtifactStaging
 } = await import('../tarballArtifact')
 const { default: llamaServerRelease } = await import('../../catalog/llamaServerRelease.json', {
   with: { type: 'json' }
@@ -626,5 +628,112 @@ describe('shared artifact acquisition', () => {
     }
 
     expect(platformFilesInstalled(FIXTURE_ARTIFACT, linuxPlatform)).toBe(true)
+  })
+
+  it('preserves validated FFmpeg archive partials on cancel and resumes without redownloading completed chunks', async () => {
+    const payload = Buffer.alloc(40, 0x61)
+    const { createHash } = await import('node:crypto')
+    const sha256 = createHash('sha256').update(payload).digest('hex')
+    const archive = new JSZip()
+    archive.file('ffmpeg', 'ffmpeg-bin')
+    archive.file('ffprobe', 'ffprobe-bin')
+    const zipBytes = await archive.generateAsync({ type: 'nodebuffer' })
+    const zipSha = createHash('sha256').update(zipBytes).digest('hex')
+
+    const ffmpegArtifact = {
+      id: 'ffmpeg' as const,
+      version: '8.0',
+      installDirKey: 'feature.onnxruntime.binary' as const,
+      platforms: {
+        'linux-x64': {
+          packageName: 'ffmpeg',
+          tarballSha256: zipSha,
+          tarballPrefix: '',
+          installSubdir: 'ffmpeg-bin',
+          entryFile: 'ffmpeg',
+          supportFiles: ['ffprobe'],
+          downloadBytes: zipBytes.length,
+          tarballUrls: ['https://example.com/ffmpeg.zip']
+        }
+      }
+    }
+
+    const chunkBytes = Math.ceil(zipBytes.length / 2)
+    const firstAttemptRanges: string[] = []
+    const retryAttemptRanges: string[] = []
+    const cancelController = new AbortController()
+    let attempt = 0
+
+    vi.mocked(net.fetch).mockImplementation((async (_url, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string>)?.Range ?? ''
+      if (attempt === 1) firstAttemptRanges.push(range)
+      else retryAttemptRanges.push(range)
+
+      const m = /^bytes=(\d+)-(\d+)$/.exec(range)
+      if (!m) return { ...tarballResponse(zipBytes), status: 200 }
+      const start = Number(m[1])
+      const end = Number(m[2])
+      if (attempt === 1 && start > 0) {
+        cancelController.abort(new Error('cancelled after chunk 0'))
+        throw cancelController.signal.reason
+      }
+      const slice = zipBytes.subarray(start, end + 1)
+      return {
+        ok: true,
+        status: 206,
+        headers: {
+          get: (h: string) => {
+            if (h.toLowerCase() === 'content-range') return `bytes ${start}-${end}/${zipBytes.length}`
+            if (h.toLowerCase() === 'content-length') return String(slice.length)
+            return null
+          }
+        },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(slice)
+            controller.close()
+          }
+        })
+      }
+    }) as unknown as typeof net.fetch)
+
+    // Attempt 1 cancels after chunk 0 completes; staging keeps .part + .part.json.
+    attempt = 1
+    await expect(
+      installArtifact(ffmpegArtifact, cancelController.signal, undefined, ['npmjs', 'npmmirror'], {
+        minBytes: 1,
+        chunkBytes,
+        concurrency: 1
+      })
+    ).rejects.toThrow('cancelled after chunk 0')
+
+    const staging = artifactStagingDir(ffmpegArtifact)
+    expect(fs.existsSync(path.join(staging, 'ffmpeg.zip.part'))).toBe(true)
+    expect(fs.existsSync(path.join(staging, 'ffmpeg.zip.part.json'))).toBe(true)
+
+    // Simulated startup sweep keeps validated partials while removing stale extract/tmp artifacts.
+    fs.mkdirSync(path.join(staging, 'extract'), { recursive: true })
+    fs.writeFileSync(path.join(staging, 'ffmpeg.zip.tmp-deadbeef'), 'stale')
+    fs.writeFileSync(path.join(staging, 'unrelated.part'), 'junk')
+    await sweepArtifactStaging(ffmpegArtifact, { chunkBytes })
+    expect(fs.existsSync(path.join(staging, 'extract'))).toBe(false)
+    expect(fs.existsSync(path.join(staging, 'ffmpeg.zip.tmp-deadbeef'))).toBe(false)
+    expect(fs.existsSync(path.join(staging, 'unrelated.part'))).toBe(false)
+    expect(fs.existsSync(path.join(staging, 'ffmpeg.zip.part'))).toBe(true)
+    expect(fs.existsSync(path.join(staging, 'ffmpeg.zip.part.json'))).toBe(true)
+
+    // Attempt 2 resumes from chunk 1 (never re-requesting chunk 0) and completes install.
+    attempt = 2
+    await installArtifact(ffmpegArtifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'], {
+      minBytes: 1,
+      chunkBytes,
+      concurrency: 1
+    })
+
+    expect(firstAttemptRanges).toContain(`bytes=0-${chunkBytes - 1}`)
+    expect(retryAttemptRanges).toEqual([`bytes=${chunkBytes}-${zipBytes.length - 1}`])
+    expect(fs.existsSync(path.join(toolchainDir, 'ffmpeg-bin', 'ffmpeg'))).toBe(true)
+    expect(fs.existsSync(staging)).toBe(false)
+    expect(sha256).toHaveLength(64)
   })
 })

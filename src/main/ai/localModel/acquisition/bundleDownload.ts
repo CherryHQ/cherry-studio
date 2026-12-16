@@ -33,7 +33,7 @@ export interface BundleDownloadOptions {
   /** Host of each mirror as a file starts fetching from it, including fallbacks. */
   onSource?: (host: string) => void
   /** Byte delta transferred from the network for speed/ETA tracking. */
-  onBytes?: (deltaBytes: number) => void
+  onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void
   /** Called right before hashing a completed large download file. */
   onVerifying?: () => void
   /** Re-validates disk space when a fallback discards a partial file. */
@@ -104,7 +104,7 @@ async function writeBundleFile(
   dest: string,
   signal: AbortSignal,
   onProgress: (fraction: number) => void,
-  onBytes?: (deltaBytes: number) => void,
+  onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void,
   onVerifying?: () => void,
   onDiscardPartial?: () => Promise<void>
 ): Promise<void> {

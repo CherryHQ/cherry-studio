@@ -55,6 +55,10 @@ vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
 
 vi.mock('../../acquisition/bundleDownload', () => ({ downloadBundleFiles }))
 
+vi.mock('../../acquisition/llamaAcceleration', () => ({
+  detectLlamaAcceleration: vi.fn(async () => undefined)
+}))
+
 // Pin the artifact support matrix to a supported platform; unsupported inference has its own test.
 vi.mock('../../catalog/types', async (importOriginal) => {
   const actual = await importOriginal<typeof CatalogTypesModule>()
@@ -144,7 +148,7 @@ beforeEach(() => {
   terminateRuntimeThen = vi.fn(async <T>(after: () => Promise<T>) => after())
   artifactInstalled.mockReturnValue(true)
   installArtifact.mockResolvedValue(undefined)
-  downloadBundleFiles.mockImplementation(async () => installComplete())
+  downloadBundleFiles.mockReset().mockImplementation(async () => installComplete())
   manager = newManager()
 })
 
@@ -662,5 +666,39 @@ describe('chat download space preflight with resumable partials', () => {
 
     await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
     expect(statusUpdates().some((s) => (s as { stage?: string }).stage === 'verifying')).toBe(true)
+  })
+
+  it('keeps ETA valid after a partial chunk retry instead of counting discarded bytes twice', async () => {
+    const sizedBundle: CatalogTypesModule.ModelBundle = {
+      ...BUNDLE,
+      files: [{ ...FILES[1], sizeBytes: 1_000 }]
+    }
+    const sizedManager = new BundleInstaller(
+      sizedBundle,
+      { terminateRuntimeThen: terminateRuntimeThen as CapabilityHooks['terminateRuntimeThen'] },
+      publishStatus,
+      finalizeSharedArtifacts
+    )
+
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000)
+      downloadBundleFiles.mockImplementationOnce(
+        async (_bundle, _files, options: { onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void }) => {
+          // 600 bytes arrive, fail and roll back; then 600 bytes arrive again (total network = 1200 > 1000).
+          options.onBytes?.(600, 600)
+          vi.advanceTimersByTime(300)
+          options.onBytes?.(0, -600)
+          vi.advanceTimersByTime(300)
+          options.onBytes?.(600, 600)
+          expect(sizedManager.getStatusSnapshot().etaSeconds).toBeGreaterThan(0)
+          writeFiles('onnx/model.onnx')
+        }
+      )
+
+      await expect(sizedManager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

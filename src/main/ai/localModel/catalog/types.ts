@@ -111,7 +111,7 @@ interface BundleFileBase {
 
 export type BundleFile = BundleFileBase &
   (
-    | { repo: string; remoteFile: string; sources?: never; urls?: never }
+    | { repo: string; remoteFile: string; sizeBytes?: number; sources?: never; urls?: never }
     | { urls: DownloadUrls; sizeBytes: number; repo?: never; remoteFile?: never; sources?: never }
     | {
         urls?: never
