@@ -4,7 +4,7 @@ Status: proposed
 
 English | [中文](2026-11-12-remote-task-api.zh.md)
 
-Partially superseded by [Scheduled task background runs](2026-12-05-scheduled-task-background-runs.md): the run list reads the run audit, a completed run points at its report conversation, and the heartbeat exclusion ends with the heartbeat.
+Partially superseded by [Scheduled task background runs](2026-12-05-scheduled-task-background-runs.md): the run list reads the run audit, a completed run points at its report conversation, a cancelled run's `finishedAt` is when its stop was requested, and the heartbeat exclusion ends with the heartbeat.
 
 ## Problem
 
