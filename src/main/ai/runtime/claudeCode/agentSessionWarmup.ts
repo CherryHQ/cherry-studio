@@ -970,12 +970,16 @@ function mergeRuntimeSettings(
   if (route.branch === 'gateway' && !env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()) {
     env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = route.modelIds.primary
   }
-  // `buildEnvironment` force-enables the SDK's ToolSearch via `ENABLE_TOOL_SEARCH=auto` before the
-  // per-turn model is known, and the var is in the blocked list so agents cannot override it. When
-  // the effective connection model rejects dynamically-loaded tool declarations (e.g. Kimi models
-  // other than K3 on Moonshot's Anthropic endpoint → `400 Invalid request: tokenization failed`),
-  // drop it here so the SDK falls back to loading every tool upfront.
+  // `buildEnvironment` defaults the SDK's ToolSearch to `auto` (explicit agent/login-shell
+  // values win there) before the per-turn model is known. When the effective connection
+  // model rejects dynamically-loaded tool declarations (e.g. Kimi models other than K3 on
+  // Moonshot's Anthropic endpoint → `400 Invalid request: tokenization failed`), drop it here
+  // so the SDK falls back to loading every tool upfront. The same fallback applies when the
+  // agent disabled the loader itself: a bare `ToolSearch` entry in `disallowedTools` removes
+  // it from context, so keeping deferral on would leave deferred MCP tools unreachable (#26728).
   if (!route.toolSearchCompatible) {
+    delete env.ENABLE_TOOL_SEARCH
+  } else if (settings.disallowedTools?.includes('ToolSearch')) {
     delete env.ENABLE_TOOL_SEARCH
   }
   return {

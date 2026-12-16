@@ -437,6 +437,20 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request?.settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
   })
 
+  it('falls back to upfront tools when the agent disabled the ToolSearch loader', async () => {
+    // A bare ToolSearch entry removes the loader from context; keeping deferral on would leave
+    // deferred MCP tools unreachable (#26728).
+    mocks.buildSessionSettings.mockResolvedValue({
+      env: { ENABLE_TOOL_SEARCH: 'auto' },
+      disallowedTools: ['ToolSearch']
+    })
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'claude-sonnet', contextWindow: 262_144 })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+
+    expect(request?.settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
+  })
+
   it('captures the baseline from the same agent snapshot that materializes the request', async () => {
     const materializedAgent = {
       id: 'agent-1',
