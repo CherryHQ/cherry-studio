@@ -878,6 +878,7 @@
   "assistants.presets.import.action": "Assistente de Importação",
   "assistants.presets.import.error.fetch_failed": "Falha ao obter dados do URL",
   "assistants.presets.import.error.invalid_format": "Formato de assistente inválido: campos obrigatórios em falta",
+  "assistants.presets.import.error.name_required": "O nome do assistente não pode ficar em branco",
   "assistants.presets.import.file_filter": "Ficheiros JSON",
   "assistants.presets.import.title": "Importar do exterior",
   "assistants.presets.manage.title": "Gerir assistentes",

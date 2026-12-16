@@ -878,6 +878,7 @@
   "assistants.presets.import.action": "어시스턴트 가져오기",
   "assistants.presets.import.error.fetch_failed": "URL에서 가져오지 못했습니다",
   "assistants.presets.import.error.invalid_format": "잘못된 어시스턴트 형식: 필수 필드가 없습니다",
+  "assistants.presets.import.error.name_required": "어시스턴트 이름을 입력하세요",
   "assistants.presets.import.file_filter": "JSON 파일",
   "assistants.presets.import.title": "외부에서 가져오기",
   "assistants.presets.manage.title": "어시스턴트 관리",

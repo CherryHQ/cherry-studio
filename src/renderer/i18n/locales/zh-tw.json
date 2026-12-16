@@ -878,6 +878,7 @@
   "assistants.presets.import.action": "匯入助理",
   "assistants.presets.import.error.fetch_failed": "從 URL 取得資料失敗",
   "assistants.presets.import.error.invalid_format": "無效的助理格式：缺少必填欄位",
+  "assistants.presets.import.error.name_required": "助手名稱不能為空",
   "assistants.presets.import.file_filter": "JSON 檔案",
   "assistants.presets.import.title": "從外部匯入",
   "assistants.presets.manage.title": "管理助理",

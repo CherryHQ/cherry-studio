@@ -878,6 +878,7 @@
   "assistants.presets.import.action": "Trợ lý Nhập khẩu",
   "assistants.presets.import.error.fetch_failed": "Không thể tải từ URL",
   "assistants.presets.import.error.invalid_format": "Định dạng trợ lý không hợp lệ: thiếu các trường bắt buộc",
+  "assistants.presets.import.error.name_required": "Tên trợ lý không được để trống",
   "assistants.presets.import.file_filter": "Tệp JSON",
   "assistants.presets.import.title": "Nhập từ bên ngoài",
   "assistants.presets.manage.title": "Quản lý Trợ lý",

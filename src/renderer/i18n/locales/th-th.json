@@ -878,6 +878,7 @@
   "assistants.presets.import.action": "นำเข้าผู้ช่วย",
   "assistants.presets.import.error.fetch_failed": "ไม่สามารถดึงข้อมูลจาก URL",
   "assistants.presets.import.error.invalid_format": "รูปแบบผู้ช่วยไม่ถูกต้อง: ฟิลด์ที่จำเป็นหายไป",
+  "assistants.presets.import.error.name_required": "ต้องระบุชื่อผู้ช่วย",
   "assistants.presets.import.file_filter": "ไฟล์ JSON",
   "assistants.presets.import.title": "นำเข้าจากภายนอก",
   "assistants.presets.manage.title": "จัดการผู้ช่วย",
