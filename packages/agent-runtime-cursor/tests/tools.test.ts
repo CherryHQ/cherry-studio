@@ -58,6 +58,19 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
     })
   })
 
+  it('skips malformed nullish todo entries instead of throwing', () => {
+    const dirtyTodos = [null, { content: 'Keep me', status: 'inProgress' }, { status: 'pending' }]
+    expect(
+      projectCursorToolCall({
+        type: 'updateTodos',
+        args: { todos: dirtyTodos as never }
+      })
+    ).toMatchObject({
+      kind: 'todo_write',
+      todos: [{ content: 'Keep me', status: 'in_progress' }]
+    })
+  })
+
   it('normalizes Cursor edit diffString into edit or multi_edit canonical calls', () => {
     const singleDiff = [
       '--- a/src/a.ts',
@@ -129,6 +142,57 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
     ).toMatchObject({
       kind: 'edit',
       filePath: '/repo/src/a.ts'
+    })
+  })
+
+  it('preserves deleted -- and added ++ lines inside Cursor diffString hunks', () => {
+    const diffWithMarkers = [
+      '--- a/src/query.sql',
+      '+++ b/src/query.sql',
+      '@@ -1,4 +1,4 @@',
+      ' SELECT 1',
+      '--- old comment',
+      '+++ count',
+      ' FROM items',
+      '@@ -10,1 +10,1 @@',
+      '--- tail',
+      '+++ next',
+      '--- a/src/query.sql',
+      '+++ b/src/query.sql',
+      '@@ -20,1 +20,1 @@',
+      '-x',
+      '+y'
+    ].join('\n')
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/query.sql' },
+        result: { status: 'success', value: { diffString: diffWithMarkers } } as never
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/src/query.sql',
+      edits: [
+        {
+          oldString: 'SELECT 1\n-- old comment\nFROM items',
+          newString: 'SELECT 1\n++ count\nFROM items',
+          oldStartLine: 1,
+          newStartLine: 1
+        },
+        {
+          oldString: '-- tail',
+          newString: '++ next',
+          oldStartLine: 10,
+          newStartLine: 10
+        },
+        {
+          oldString: 'x',
+          newString: 'y',
+          oldStartLine: 20,
+          newStartLine: 20
+        }
+      ]
     })
   })
 })

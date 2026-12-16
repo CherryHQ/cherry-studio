@@ -10,7 +10,9 @@ import { createFileEntryHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { isOptionsConfigItem } from '../form/baseConfigItem'
 import { imageGenerationToFields } from '../form/imageGenerationToFields'
+import { SIZE_PREVIEW_KEYS } from '../form/paintingSize'
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
 import { generatePainting } from './generatePainting'
@@ -27,7 +29,21 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
   return `data:${mime || 'image/png'};base64,${btoa(binary)}`
 }
 
+export interface PaintingGenerationResult {
+  files: FileMetadata[]
+  requestedSize?: string
+}
+
+function requestedSizeFromParams(params: Record<string, unknown>): string | undefined {
+  for (const key of SIZE_PREVIEW_KEYS) {
+    const value = params[key]
+    if (typeof value === 'string' && value.trim() && value !== 'auto' && value !== 'custom') return value
+  }
+  return undefined
+}
+
 export interface CanonicalGenerateOptions<T extends PaintingData> {
+  model?: GenerateInput['model']
   /**
    * Throw a vendor-specific validation error before the generate call
    * fires. Use for cross-field rules that can't fit a single resolver.
@@ -67,7 +83,7 @@ export interface CanonicalGenerateOptions<T extends PaintingData> {
 export async function canonicalGenerate<T extends PaintingData>(
   input: GenerateInput<T>,
   options: CanonicalGenerateOptions<T> = {}
-): Promise<FileMetadata[]> {
+): Promise<PaintingGenerationResult> {
   const { painting, provider, abortController } = input
 
   validateSeedreamPaintingProvider(painting.model, provider)
@@ -185,17 +201,23 @@ export async function canonicalGenerate<T extends PaintingData>(
       : undefined
 
   // A mask only applies to an edit of the first input image.
-  const mask = mode === 'edit' && inputImageFiles.length > 0 ? painting.maskDataUrl : undefined
+  const mask =
+    mode === 'edit' && inputImageFiles.length > 0 && supportsMaskedEditing(modelId, provider, options.model)
+      ? painting.maskDataUrl
+      : undefined
 
-  return generatePainting({
+  const submittedParams = isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues
+  const requestedSize = requestedSizeFromParams(submittedParams)
+  const files = await generatePainting({
     provider,
     signal: abortController.signal,
     modelId,
     prompt,
     ...(options.mode && { mode: options.mode }),
-    paramValues: isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues,
+    paramValues: submittedParams,
     ...(painting.requestTimeoutMs && { requestTimeoutMs: painting.requestTimeoutMs }),
     ...(inputImages && { inputImages }),
     ...(mask && { mask })
   })
+  return { files, requestedSize }
 }

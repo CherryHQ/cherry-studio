@@ -1,0 +1,471 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { createGit } from '../git'
+import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from '../refs'
+import { readRepo } from '../repo'
+
+const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-refs-xdg-'))
+afterAll(() => {
+  rmSync(cleanXdgConfigHome, { recursive: true, force: true })
+})
+
+const env: Record<string, string | undefined> = {
+  ...process.env,
+  XDG_CONFIG_HOME: cleanXdgConfigHome,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t'
+}
+for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) {
+  delete env[key]
+}
+const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim()
+const shExact = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' })
+const shWithEnv = (cwd: string, extraEnv: Record<string, string>, ...args: string[]) =>
+  execFileSync('git', args, { cwd, env: { ...env, ...extraEnv }, encoding: 'utf8' }).trim()
+const gitPath = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' })
+  .split(/\r?\n/)[0]
+  .trim()
+
+const cleanShellEnv = Object.fromEntries(
+  Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)
+)
+
+const git = createGit({
+  shellEnv: async () => cleanShellEnv,
+  findExecutable: async (name) => (name === 'git' ? gitPath : null)
+})
+
+describe('listGitRefs and getWorkspaceCurrentBranch', () => {
+  let tmp: string
+  let repo: string
+  let remote: string
+
+  beforeEach(async () => {
+    tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'vcs-refs-')))
+    remote = path.join(tmp, 'origin.git')
+    repo = path.join(tmp, 'repo')
+    await mkdir(remote)
+    await mkdir(repo)
+
+    sh(remote, 'init', '--bare', '-b', 'main')
+    sh(repo, 'init', '-b', 'main')
+    await writeFile(path.join(repo, 'a.txt'), 'a')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'init')
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    sh(repo, 'checkout', '-b', 'origin-only')
+    await writeFile(path.join(repo, 'b.txt'), 'b')
+    sh(repo, 'add', '.')
+    shWithEnv(
+      repo,
+      { GIT_COMMITTER_DATE: '2030-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2030-01-01T00:00:00Z' },
+      'commit',
+      '-m',
+      'remote branch'
+    )
+    sh(repo, 'push', 'origin', 'origin-only')
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'origin-only')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+
+    sh(repo, 'branch', 'feat/worktree-a')
+    sh(repo, 'worktree', 'add', path.join(tmp, 'wt-a'), 'feat/worktree-a')
+    sh(repo, 'checkout', '-b', 'feat/current')
+  })
+
+  afterEach(() => rm(tmp, { recursive: true, force: true }))
+
+  it('lists local and remote refs without symbolic HEAD, flagging current, default, worktree, and remote', async () => {
+    const res = await listGitRefs(git, repo)
+
+    expect(res.currentBranch).toBe('feat/current')
+    expect(res.items.some((item) => item.ref.endsWith('/HEAD'))).toBe(false)
+    expect(res.items).toEqual([
+      {
+        ref: 'refs/heads/feat/current',
+        name: 'feat/current',
+        kind: 'local',
+        isCurrent: true,
+        isDefault: false,
+        isWorktree: false
+      },
+      {
+        ref: 'refs/heads/main',
+        name: 'main',
+        kind: 'local',
+        isCurrent: false,
+        isDefault: true,
+        isWorktree: false
+      },
+      {
+        ref: 'refs/heads/feat/worktree-a',
+        name: 'feat/worktree-a',
+        kind: 'local',
+        isCurrent: false,
+        isDefault: false,
+        isWorktree: true
+      },
+      {
+        ref: 'refs/remotes/origin/origin-only',
+        name: 'origin/origin-only',
+        kind: 'remote',
+        isCurrent: false,
+        isDefault: false,
+        isWorktree: false
+      },
+      {
+        ref: 'refs/remotes/origin/main',
+        name: 'origin/main',
+        kind: 'remote',
+        isCurrent: false,
+        isDefault: false,
+        isWorktree: false
+      }
+    ])
+    expect(res.totalCount).toBe(res.items.length)
+  })
+
+  it('filters refs case-insensitively and reports totalCount when truncated by limit', async () => {
+    const filtered = await listGitRefs(git, repo, { query: 'ORIGIN' })
+    expect(filtered.items.map((item) => item.ref)).toEqual([
+      'refs/remotes/origin/origin-only',
+      'refs/remotes/origin/main'
+    ])
+    expect(filtered.items.map((item) => item.name)).toEqual(['origin/origin-only', 'origin/main'])
+    expect(filtered.totalCount).toBe(2)
+
+    const limited = await listGitRefs(git, repo, { limit: 2 })
+    expect(limited.items).toHaveLength(2)
+    expect(limited.totalCount).toBe(5)
+  })
+
+  it('returns empty refs and null branch outside a git repository', async () => {
+    const nonGit = path.join(tmp, 'plain')
+    await mkdir(nonGit)
+
+    expect(await listGitRefs(git, nonGit)).toEqual({ items: [], totalCount: 0, currentBranch: null })
+    expect(await getWorkspaceCurrentBranch(git, nonGit)).toEqual({ branch: null })
+    expect(await getWorkspaceCurrentBranch(git, repo)).toEqual({ branch: 'feat/current' })
+  })
+
+  it('inspects dirty working trees and linked worktrees before switching', async () => {
+    expect(await inspectBranchSwitch(git, repo, 'main', 'local')).toEqual({
+      dirtyCount: 0,
+      checkedOutInWorktree: false,
+      targetBranchName: 'main'
+    })
+
+    expect(await inspectBranchSwitch(git, repo, 'feat/worktree-a', 'local')).toEqual({
+      dirtyCount: 0,
+      checkedOutInWorktree: true,
+      targetBranchName: 'feat/worktree-a'
+    })
+
+    await writeFile(path.join(repo, 'untracked.txt'), 'draft')
+    expect(await inspectBranchSwitch(git, repo, 'refs/remotes/origin/origin-only', 'remote')).toEqual({
+      dirtyCount: 1,
+      checkedOutInWorktree: false,
+      targetBranchName: 'origin-only'
+    })
+    expect(await inspectBranchSwitch(git, repo, 'refs/heads/feat/worktree-a', 'local')).toEqual({
+      dirtyCount: 1,
+      checkedOutInWorktree: true,
+      targetBranchName: 'feat/worktree-a'
+    })
+  })
+
+  it('switches clean/remote branches, stashes dirty work on request, and never force-overwrites conflicts', async () => {
+    expect(await switchBranch(git, repo, 'main', 'local', 'normal')).toEqual({ branch: 'main', stashed: false })
+    expect(await switchBranch(git, repo, 'origin/origin-only', 'remote', 'normal')).toEqual({
+      branch: 'origin-only',
+      stashed: false
+    })
+    expect(await switchBranch(git, repo, 'main', 'local', 'normal')).toEqual({ branch: 'main', stashed: false })
+
+    // Untracked file colliding with file added on target branch: non-forced carry fails cleanly without overwriting
+    await writeFile(path.join(repo, 'b.txt'), 'local-uncommitted')
+    await expect(switchBranch(git, repo, 'origin-only', 'local', 'normal')).rejects.toThrow()
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(await readFile(path.join(repo, 'b.txt'), 'utf8')).toBe('local-uncommitted')
+
+    // Stash strategy safely stashes changes (including untracked) and switches cleanly
+    expect(await switchBranch(git, repo, 'origin-only', 'local', 'stash')).toEqual({
+      branch: 'origin-only',
+      stashed: true
+    })
+    expect(sh(repo, 'stash', 'list')).toContain('Cherry Studio: switch to origin-only')
+  })
+
+  it('rejects option-like or nonexistent refs and preserves pre-existing stash on failure', async () => {
+    for (const badRef of ['--force', '-f', 'main..origin/main', 'has space', '']) {
+      await expect(switchBranch(git, repo, badRef, 'local', 'normal')).rejects.toThrow(/Invalid Git ref/)
+    }
+    await expect(switchBranch(git, repo, 'does-not-exist', 'local', 'normal')).rejects.toThrow(/Local branch not found/)
+    await expect(switchBranch(git, repo, 'origin/does-not-exist', 'remote', 'normal')).rejects.toThrow(
+      /Remote branch not found/
+    )
+
+    // Create an existing local target branch tracking `b.txt`, plus a pre-existing stash on `main`.
+    sh(repo, 'checkout', '-b', 'tracks-b')
+    await writeFile(path.join(repo, 'b.txt'), 'tracked-b')
+    sh(repo, 'add', 'b.txt')
+    sh(repo, 'commit', '-m', 'track b.txt')
+    sh(repo, 'checkout', 'main')
+
+    await writeFile(path.join(repo, 'a.txt'), 'preexisting-stash')
+    sh(repo, 'stash', 'push', '-m', 'preexisting')
+    const preexistingOid = sh(repo, 'rev-parse', '--verify', 'refs/stash')
+
+    await writeFile(path.join(repo, '.gitignore'), 'b.txt\n')
+    sh(repo, 'add', '.gitignore')
+    sh(repo, 'commit', '-m', 'ignore b.txt')
+    await writeFile(path.join(repo, 'b.txt'), 'ignored-colliding-file')
+    await writeFile(path.join(repo, 'a.txt'), 'staged-v1')
+    sh(repo, 'add', 'a.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'worktree-v2')
+
+    // Switch fails on ignored file collision; temporary stash pops with `--index`, keeping preexisting stash intact.
+    await expect(switchBranch(git, repo, 'refs/heads/tracks-b', 'local', 'stash')).rejects.toThrow()
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(sh(repo, 'rev-parse', '--verify', 'refs/stash')).toBe(preexistingOid)
+    expect(shExact(repo, 'show', ':a.txt')).toBe('staged-v1')
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('worktree-v2')
+    expect(await readFile(path.join(repo, 'b.txt'), 'utf8')).toBe('ignored-colliding-file')
+  })
+
+  it('rejects switching when current branch ignores a file that target branch tracks and preserves local file', async () => {
+    sh(repo, 'checkout', '-b', 'tracks-env')
+    await writeFile(path.join(repo, '.env'), 'SECRET=from-target\n')
+    sh(repo, 'add', '-f', '.env')
+    sh(repo, 'commit', '-m', 'track .env')
+
+    sh(repo, 'checkout', 'main')
+    await writeFile(path.join(repo, '.gitignore'), '.env\n')
+    sh(repo, 'add', '.gitignore')
+    sh(repo, 'commit', '-m', 'ignore .env')
+    await writeFile(path.join(repo, '.env'), 'LOCAL_SECRET=keep-me\n')
+
+    await expect(switchBranch(git, repo, 'tracks-env', 'local', 'normal')).rejects.toThrow()
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(await readFile(path.join(repo, '.env'), 'utf8')).toBe('LOCAL_SECRET=keep-me\n')
+  })
+
+  it('keeps checkout collision refusal intact even when XDG_CONFIG_HOME git/ignore ignores .env', async () => {
+    const customXdg = path.join(tmp, 'xdg-config')
+    await mkdir(path.join(customXdg, 'git'), { recursive: true })
+    await writeFile(path.join(customXdg, 'git', 'ignore'), '.env\n')
+
+    const xdgGit = createGit({
+      shellEnv: async () => ({ ...cleanShellEnv, XDG_CONFIG_HOME: customXdg }),
+      findExecutable: async (name) => (name === 'git' ? gitPath : null)
+    })
+
+    shWithEnv(repo, { XDG_CONFIG_HOME: customXdg }, 'checkout', '-b', 'xdg-tracks-env')
+    await writeFile(path.join(repo, '.env'), 'SECRET=from-target\n')
+    shWithEnv(repo, { XDG_CONFIG_HOME: customXdg }, 'add', '-f', '.env')
+    shWithEnv(repo, { XDG_CONFIG_HOME: customXdg }, 'commit', '-m', 'track .env under xdg ignore')
+
+    shWithEnv(repo, { XDG_CONFIG_HOME: customXdg }, 'checkout', 'main')
+    await writeFile(path.join(repo, '.env'), 'LOCAL_XDG_SECRET=keep-me\n')
+
+    await expect(switchBranch(xdgGit, repo, 'refs/heads/xdg-tracks-env', 'local', 'normal')).rejects.toThrow()
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(await readFile(path.join(repo, '.env'), 'utf8')).toBe('LOCAL_XDG_SECRET=keep-me\n')
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX shell hook.
+  it.skipIf(process.platform === 'win32')(
+    'preserves the temporary stash without popping onto the new branch when a post-checkout hook fails',
+    async () => {
+      const hookPath = path.join(repo, '.git', 'hooks', 'post-checkout')
+      await writeFile(hookPath, '#!/bin/sh\nexit 1\n')
+      await chmod(hookPath, 0o755)
+
+      await writeFile(path.join(repo, 'a.txt'), 'staged-before-hook')
+      sh(repo, 'add', 'a.txt')
+      await writeFile(path.join(repo, 'a.txt'), 'unstaged-before-hook')
+
+      await expect(switchBranch(git, repo, 'refs/heads/main', 'local', 'stash')).rejects.toThrow(
+        /preserved in Git stash/
+      )
+      expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+      expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('a')
+      expect(sh(repo, 'stash', 'list')).toContain('Cherry Studio: switch to main')
+      expect(shExact(repo, 'show', 'refs/stash:a.txt')).toBe('unstaged-before-hook')
+      expect(shExact(repo, 'show', 'refs/stash^2:a.txt')).toBe('staged-before-hook')
+    }
+  )
+
+  it('ignores inherited GIT_DIR and GIT_WORK_TREE so operations always target workspacePath', async () => {
+    const repoA = path.join(tmp, 'repo-a')
+    const repoB = path.join(tmp, 'repo-b')
+    await mkdir(repoA)
+    await mkdir(repoB)
+
+    sh(repoA, 'init', '-b', 'main')
+    await writeFile(path.join(repoA, 'a.txt'), 'a')
+    sh(repoA, 'add', '.')
+    sh(repoA, 'commit', '-m', 'init a')
+    sh(repoA, 'checkout', '-b', 'branch-a')
+
+    sh(repoB, 'init', '-b', 'branch-b')
+    await writeFile(path.join(repoB, 'b.txt'), 'b')
+    sh(repoB, 'add', '.')
+    sh(repoB, 'commit', '-m', 'init b')
+
+    const compactShellEnv = Object.fromEntries(
+      Object.entries({ ...process.env, ...cleanShellEnv }).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string'
+      )
+    )
+    const envAwareGit = createGit({
+      shellEnv: async () =>
+        Object.fromEntries(
+          Object.entries({ ...compactShellEnv, ...process.env }).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string'
+          )
+        ),
+      findExecutable: async (name) => (name === 'git' ? gitPath : null)
+    })
+
+    const saved = {
+      GIT_DIR: process.env.GIT_DIR,
+      GIT_WORK_TREE: process.env.GIT_WORK_TREE,
+      GIT_COMMON_DIR: process.env.GIT_COMMON_DIR,
+      GIT_INDEX_FILE: process.env.GIT_INDEX_FILE
+    }
+    process.env.GIT_DIR = path.join(repoB, '.git')
+    process.env.GIT_WORK_TREE = repoB
+    process.env.GIT_COMMON_DIR = path.join(repoB, '.git')
+    process.env.GIT_INDEX_FILE = path.join(repoB, '.git', 'index')
+    try {
+      const readA = await readRepo(envAwareGit, repoA)
+      expect(readA?.root).toBe(repoA)
+      expect(await getWorkspaceCurrentBranch(envAwareGit, repoA)).toEqual({ branch: 'branch-a' })
+      expect(await switchBranch(envAwareGit, repoA, 'refs/heads/main', 'local', 'normal')).toEqual({
+        branch: 'main',
+        stashed: false
+      })
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+
+    expect(sh(repoA, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(sh(repoB, 'symbolic-ref', '--short', 'HEAD')).toBe('branch-b')
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires distinct directories with and without trailing spaces.
+  it.skipIf(process.platform === 'win32')(
+    'preserves trailing whitespace in repository directory names across readRepo, currentBranch, and switchBranch',
+    async () => {
+      const siblingRepo = path.join(tmp, 'project')
+      const spacedRepo = path.join(tmp, 'project ')
+      await mkdir(siblingRepo)
+      await mkdir(spacedRepo)
+
+      sh(siblingRepo, 'init', '-b', 'branch-trimmed')
+      await writeFile(path.join(siblingRepo, 'file.txt'), 'trimmed')
+      sh(siblingRepo, 'add', '.')
+      sh(siblingRepo, 'commit', '-m', 'init trimmed')
+
+      sh(spacedRepo, 'init', '-b', 'branch-space')
+      await writeFile(path.join(spacedRepo, 'file.txt'), 'spaced')
+      sh(spacedRepo, 'add', '.')
+      sh(spacedRepo, 'commit', '-m', 'init spaced')
+      sh(spacedRepo, 'branch', 'feature-space')
+
+      expect((await readRepo(git, spacedRepo))?.root).toBe(spacedRepo)
+      expect(await getWorkspaceCurrentBranch(git, spacedRepo)).toEqual({ branch: 'branch-space' })
+      expect(await switchBranch(git, spacedRepo, 'refs/heads/feature-space', 'local', 'normal')).toEqual({
+        branch: 'feature-space',
+        stashed: false
+      })
+      expect(sh(spacedRepo, 'symbolic-ref', '--short', 'HEAD')).toBe('feature-space')
+      expect(sh(siblingRepo, 'symbolic-ref', '--short', 'HEAD')).toBe('branch-trimmed')
+    }
+  )
+
+  it('rejects qualified option-like refs across inspectBranchSwitch and switchBranch without altering staged or unstaged edits', async () => {
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'update-ref', 'refs/heads/-f', sh(repo, 'rev-parse', 'HEAD'))
+    sh(repo, 'update-ref', 'refs/remotes/origin/-f', sh(repo, 'rev-parse', 'HEAD'))
+
+    await writeFile(path.join(repo, 'a.txt'), 'staged-edit')
+    sh(repo, 'add', 'a.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'unstaged-edit')
+
+    for (const [ref, kind] of [
+      ['refs/heads/-f', 'local'],
+      ['refs/remotes/origin/-f', 'remote'],
+      ['origin/-f', 'remote']
+    ] as const) {
+      await expect(inspectBranchSwitch(git, repo, ref, kind)).rejects.toThrow(/Invalid Git ref/)
+      await expect(switchBranch(git, repo, ref, kind, 'normal')).rejects.toThrow(/Invalid Git ref/)
+      await expect(switchBranch(git, repo, ref, kind, 'stash')).rejects.toThrow(/Invalid Git ref/)
+      expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+      expect(shExact(repo, 'show', ':a.txt')).toBe('staged-edit')
+      expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('unstaged-edit')
+    }
+
+    // Also confirm rejection on remote option-like target when no local branch `-f` exists.
+    sh(repo, 'update-ref', '-d', 'refs/heads/-f')
+    await expect(switchBranch(git, repo, 'refs/remotes/origin/-f', 'remote', 'normal')).rejects.toThrow(
+      /Invalid Git ref/
+    )
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(shExact(repo, 'show', ':a.txt')).toBe('staged-edit')
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('unstaged-edit')
+  })
+
+  it('retains real branches ending in /HEAD while filtering symbolic remote HEAD pointers', async () => {
+    sh(repo, 'branch', 'release/HEAD', 'main')
+    sh(repo, 'push', 'origin', 'release/HEAD')
+
+    const res = await listGitRefs(git, repo, { limit: 500 })
+    const refNames = res.items.map((item) => item.ref)
+
+    expect(refNames).toContain('refs/heads/release/HEAD')
+    expect(refNames).toContain('refs/remotes/origin/release/HEAD')
+    expect(refNames).not.toContain('refs/remotes/origin/HEAD')
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX embedded-newline directory names.
+  it.skipIf(process.platform === 'win32')(
+    'preserves embedded newlines in repository paths when another repo exists at the preceding prefix',
+    async () => {
+      const prefixRepo = path.join(tmp, 'prefix')
+      const newlineRepo = path.join(tmp, 'prefix\nnested')
+      await mkdir(prefixRepo)
+      await mkdir(newlineRepo)
+
+      sh(prefixRepo, 'init', '-b', 'repo-a')
+      await writeFile(path.join(prefixRepo, 'a.txt'), 'a')
+      sh(prefixRepo, 'add', '.')
+      sh(prefixRepo, 'commit', '-m', 'init a')
+
+      sh(newlineRepo, 'init', '-b', 'repo-b')
+      await writeFile(path.join(newlineRepo, 'b.txt'), 'b')
+      sh(newlineRepo, 'add', '.')
+      sh(newlineRepo, 'commit', '-m', 'init b')
+
+      const info = await readRepo(git, newlineRepo)
+      expect(info?.root).toBe(newlineRepo)
+      expect(await getWorkspaceCurrentBranch(git, newlineRepo)).toEqual({ branch: 'repo-b' })
+    }
+  )
+})

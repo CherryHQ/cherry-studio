@@ -4,7 +4,6 @@ import type { formatFromExtension, toMarkdownBytes } from '@firecrawl/anydoc'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { t } from '@main/i18n'
 import {
   extractPdfTextLayerMarkdown,
   inspectPdfText,
@@ -12,6 +11,7 @@ import {
   isScannedPdfError
 } from '@main/utils/pdfText'
 
+import { LocalOcrModelNotDownloadedError } from '../../../errors'
 import type { FileProcessingCapabilityHandler } from '../../types'
 import { ocrPdfPagesToMarkdown } from '../pdfPageOcr'
 
@@ -52,7 +52,7 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
       throw new Error(`Local document processing only supports PDF files, got ${file.ext ?? 'no extension'}`)
     }
     if (!application.get('LocalModelService').isDefaultModelReady('ocr')) {
-      throw new Error(t('file_processing.errors.local_ocr_model_not_downloaded'))
+      throw new LocalOcrModelNotDownloadedError()
     }
 
     const pdfBytes = await readFile(file.path)

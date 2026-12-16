@@ -1750,5 +1750,30 @@ describe('AgentExecutionTimeline', () => {
       await user.click(trigger)
       expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
     })
+
+    it('renders ToMarkdown from cherry:to_markdown and strips Cherry prefixes on displayName', () => {
+      const markdownPart = {
+        type: 'dynamic-tool',
+        toolCallId: 'to-md-1',
+        toolName: 'mcp__cherry_tools__to_markdown',
+        state: 'output-available',
+        input: { path: '/docs/spec.pdf' },
+        output: 'ok',
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'custom',
+              customType: 'cherry:to_markdown',
+              payload: { toolName: 'mcp__cherry_tools__to_markdown', input: { path: '/docs/spec.pdf' } },
+              fallback: { kind: 'generic', name: 'to_markdown', title: '/docs/spec.pdf', category: 'file' }
+            }
+          }
+        }
+      } as unknown as CherryMessagePart
+
+      render(<AgentExecutionTimeline view={projectToolCall(markdownPart)!} />)
+      expect(screen.getByText('message.tools.labels.toMarkdown')).toBeInTheDocument()
+      expect(screen.getByText('spec.pdf')).toBeInTheDocument()
+    })
   })
 })

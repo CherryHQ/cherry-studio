@@ -2,6 +2,7 @@ import { createInstance } from 'i18next'
 import { describe, expect, it } from 'vitest'
 
 import enUs from '@renderer/i18n/locales/en-us.json'
+import ptPt from '@renderer/i18n/locales/pt-pt.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 
 import { getKnowledgeBaseFailureReason, getKnowledgeItemFailureReason } from '../knowledgeError'
@@ -37,6 +38,58 @@ describe('getKnowledgeItemFailureReason', () => {
     const diagnostic =
       'Parser error: No indexable text was extracted. Check the source, OCR, or document processing settings, then reindex.'
     expect(getKnowledgeItemFailureReason({ error: diagnostic }, t)).toBe(diagnostic)
+  })
+
+  it('translates stored OCR codes and legacy guidance in the active language without changing other diagnostics', async () => {
+    const english =
+      'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+    const chinese =
+      '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
+    const originalGreek =
+      'Δεν έχει γίνει λήψη του τοπικού μοντέλου OCR. Μεταβείτε στις Ρυθμίσεις → Τοπικά Μοντέλα → Τοπικό OCR για να το κατεβάσετε και έπειτα επιλέξτε «Επανεισαγωγή ευρετηρίου». Οι ρυθμίσεις γλώσσας του OCR του συστήματος δεν επηρεάζουν την τοπική ανάλυση εγγράφων, η οποία χρησιμοποιεί το μοντέλο PaddleOCR.'
+    const originalPortuguese =
+      'O modelo de OCR local ainda não foi transferido. Transfira-o em Configurações → Modelos Locais → OCR Local e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
+    const portuguese =
+      'O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, clique em «Descarregar» e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en-US',
+      fallbackLng: false,
+      keySeparator: false,
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn }, 'pt-PT': { translation: ptPt } }
+    })
+
+    for (const [locale, expected] of [
+      ['zh-CN', chinese],
+      ['en-US', english],
+      ['pt-PT', portuguese]
+    ]) {
+      const translate = i18n.getFixedT(locale)
+      for (const error of [
+        english,
+        chinese,
+        originalGreek,
+        `Failed to schedule reindex after reset: ${originalGreek}`,
+        originalPortuguese,
+        portuguese,
+        'local_ocr_model_not_downloaded',
+        `Failed to schedule reindex after reset: ${english}`,
+        `Failed to schedule knowledge child item job: ${english}`,
+        `Failed to schedule knowledge child item job: ${chinese}`,
+        `Failed to schedule knowledge item job: ${english}`,
+        `File processing task fp-task-1 failed: ${english}`
+      ]) {
+        expect.soft(getKnowledgeItemFailureReason({ error }, translate), `${locale}: ${error}`).toBe(expected)
+      }
+      for (const error of [
+        `Parser error: ${english}`,
+        'Failed to schedule reindex after reset: unknown',
+        'Failed to schedule knowledge child item job: unknown',
+        'File processing task fp-task-1 failed: unknown'
+      ]) {
+        expect(getKnowledgeItemFailureReason({ error }, translate)).toBe(error)
+      }
+    }
   })
 
   it('localizes new and persisted legacy empty-text failures', async () => {

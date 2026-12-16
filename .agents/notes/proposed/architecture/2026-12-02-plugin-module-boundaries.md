@@ -141,6 +141,8 @@ A bare `SlotRegistry` alone is insufficient for physically isolated UI plugins (
 
 The first complete example is tool preview: runtime facts → client tool model → keyed `(kind, version, schema)` preview selection → built-in or isolated plugin view. Unknown types, schema mismatches, disabled plugins and render failures retain a host-owned basic input/output/status view. Preview code cannot decide execution completion or approve a tool.
 
+For the renderer-side unification of `CommandService`, `MenuRegistryService` + `ContextKeyStore`, generic `ExtensionPoint<T>` (retiring `ActionRegistry` and moving non-view sources such as `agentDiffSourcePoint` out of `Slot` semantics), `@cherrystudio/protocol` / `plugin-sdk` / `src/renderer` dependency boundaries, and execution-profile / Hook / HostBridge guardrails, see [unified renderer contribution kernel](2026-12-16-renderer-contribution-architecture.md).
+
 ### 4. Pages, MiniApps and MCP Apps
 
 A view has a source and a placement. Sources are packaged HTML/assets or MCP App resources. Placements include inline results, panels, full pages and file previews. Both sources share view lifecycle and authorized context, while protocol adapters preserve their distinct loading and messaging semantics. A packaged page does not need an MCP server merely to render.

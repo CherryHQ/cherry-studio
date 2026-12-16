@@ -18,6 +18,7 @@ export type RendererCommandContextKey =
   | 'topic.exists'
   | 'input.composing'
   | 'webview.focused'
+  | 'agent.workbench.active'
   | 'chat.messages.focused'
   | PluginCommandContextKey
 

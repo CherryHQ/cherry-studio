@@ -152,6 +152,37 @@ describe('main taskPlanProjection', () => {
     status: 'in_progress'
   })
 
+  it('keeps an explicit title even when it matches the task ID', () => {
+    const projector = createTaskPlanProjector()
+    projector.applyMessage('m0', [
+      toolPart('create', 'TaskCreate', undefined, 'output-available', { subject: 'build' }, { task: { id: 'build' } })
+    ])
+    const updated = projector.applyMessage('m1', [
+      toolPart('update', 'TaskUpdate', undefined, 'output-available', { taskId: 'build', description: 'Check logs' })
+    ])
+    expect(updated.entries).toMatchObject([{ id: 'build', content: 'build', activeForm: 'Check logs' }])
+  })
+
+  it('uses description for an ID-only task and still accepts an explicit rename', () => {
+    const projector = createTaskPlanProjector()
+    projector.applyMessage('m0', [updateSeven])
+    const described = projector.applyMessage('m1', [
+      toolPart('describe', 'TaskUpdate', undefined, 'output-available', { taskId: '7', description: 'Check logs' })
+    ])
+    expect(described.entries).toMatchObject([{ id: '7', content: 'Check logs' }])
+
+    const renamed = projector.applyMessage('m2', [
+      toolPart('rename', 'TaskUpdate', undefined, 'output-available', {
+        taskId: '7',
+        subject: 'Review failures',
+        description: 'Inspect the first error'
+      })
+    ])
+    expect(renamed.entries).toMatchObject([
+      { id: '7', content: 'Review failures', activeForm: 'Inspect the first error' }
+    ])
+  })
+
   it('publishes an empty replacement for an unresolved new plan and recovers from a later list', () => {
     const projector = createTaskPlanProjector()
     projector.applyMessage('m0', [updateSeven])
@@ -456,6 +487,23 @@ describe('main taskPlanProjection', () => {
     })
     expect(mComplete.partIds).toEqual(['p2', 'task-plan:m-a-complete'])
     expect(mComplete.partPositions).toEqual([2, null])
+  })
+
+  it('preserves numeric subjects in task snapshots and ignores ordinal-only task references', () => {
+    const projector = createTaskPlanProjector()
+    const tasks = [
+      { id: '41', subject: '00123' },
+      { id: '42', task: '#42' },
+      { id: '43', task: '43' },
+      { id: '44', task: { subject: '2026' } }
+    ]
+    const listed = projector.applyMessage('m1', [
+      toolPart('list', 'TaskList', undefined, 'output-available', {}, { tasks })
+    ])
+    expect(listed.entries).toEqual([
+      { id: '41', content: '00123', status: 'pending' },
+      { id: '44', content: '2026', status: 'pending' }
+    ])
   })
 
   it('replays incremental and native plans with the same subsequent results as applying messages', () => {

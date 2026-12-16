@@ -515,11 +515,9 @@ const AgentPage = () => {
       })
       if (session.id === visibleSession?.id) {
         setActiveSession(session)
-      } else {
-        activateSession(session)
       }
     },
-    [activateSession, invalidateCache, setActiveSession, visibleSession?.id]
+    [invalidateCache, setActiveSession, visibleSession?.id]
   )
 
   const createAndActivateEmptySession = useCallback(

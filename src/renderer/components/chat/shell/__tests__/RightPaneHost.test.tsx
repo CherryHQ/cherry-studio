@@ -13,17 +13,21 @@ import {
 import { PersistentRightPaneHost } from '../RightPaneHost'
 
 const persistCacheMock = vi.hoisted(() => {
-  const state = { width: 280, byKey: {} as Record<string, number>, windowByKey: {} as Record<string, number> }
+  const state = {
+    width: 280,
+    byKey: {} as Record<string, unknown>,
+    windowByKey: {} as Record<string, unknown>
+  }
 
   return {
     state,
     setWidth: vi.fn((width: number) => {
       state.width = width
     }),
-    setByKey: vi.fn((key: string, width: number) => {
+    setByKey: vi.fn((key: string, width: unknown) => {
       state.byKey[key] = width
     }),
-    setWindowByKey: vi.fn((key: string, width: number) => {
+    setWindowByKey: vi.fn((key: string, width: unknown) => {
       state.windowByKey[key] = width
     })
   }
@@ -845,6 +849,59 @@ describe('RightPaneHost', () => {
       expect(consoleError).not.toHaveBeenCalled()
 
       consoleError.mockRestore()
+    })
+
+    it('delegates baseline width resolution, commit notification, and reset through generic sizingPolicy', () => {
+      persistCacheMock.state.byKey['ui.chat.artifact_pane.width'] = 520
+      const onUserCommitWidth = vi.fn()
+      const onResetWidth = vi.fn()
+
+      const { container } = render(
+        <PersistentRightPaneHost
+          open
+          resizable
+          sizingPolicy={{
+            resolveMinWidth: ({ minWidth }) => Math.max(minWidth, 320),
+            resolveDefaultWidth: ({ storedWidth }) => (storedWidth && storedWidth > 300 ? undefined : 400),
+            resetWidth: ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH,
+            onUserCommitWidth,
+            onResetWidth
+          }}>
+          <div>policy pane</div>
+        </PersistentRightPaneHost>
+      )
+
+      const rightHandle = container.querySelector<HTMLElement>('[data-right-pane-resize-handle]')
+      expect(rightHandle).not.toBeNull()
+      expect(rightHandle).toHaveAttribute('role', 'separator')
+      expect(rightHandle).toHaveAttribute('aria-orientation', 'vertical')
+      expect(rightHandle).toHaveAttribute('aria-valuemin', '320')
+      expect(rightHandle).toHaveAttribute('aria-valuenow', '520')
+
+      fireEvent.keyDown(rightHandle!, { key: 'ArrowLeft' })
+      expect(onUserCommitWidth).toHaveBeenCalledWith(536)
+
+      fireEvent.doubleClick(rightHandle!)
+      expect(onResetWidth).toHaveBeenCalledTimes(1)
+      expect(persistCacheMock.setWidth).toHaveBeenLastCalledWith(ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH)
+    })
+
+    it('honors a custom stored width returned by resolveDefaultWidth without overwriting it on open', () => {
+      persistCacheMock.state.byKey['ui.chat.artifact_pane.width'] = 540
+      const resolveDefaultWidth = vi.fn(({ storedWidth }: { storedWidth: number | null }) =>
+        storedWidth && storedWidth > 300 ? undefined : 380
+      )
+
+      const { container } = render(
+        <PersistentRightPaneHost open resizable sizingPolicy={{ resolveDefaultWidth }}>
+          <div>policy pane</div>
+        </PersistentRightPaneHost>
+      )
+
+      const pane = container.querySelector('[data-right-pane]')
+      expect(pane).toHaveAttribute('data-right-pane-mode', 'docked')
+      expect(resolveDefaultWidth).toHaveBeenCalled()
+      expect(persistCacheMock.state.byKey['ui.chat.artifact_pane.width']).toBe(540)
     })
   })
 })

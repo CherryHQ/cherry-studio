@@ -101,6 +101,41 @@ export function getAgentTurnParts(input: AgentTurnInput): CherryMessagePart[] {
   return parts ?? (input.text ? [{ type: 'text', text: input.text }] : [])
 }
 
+export function buildAgentSubmitStreamRequest(topicId: string, input: AgentTurnInput): AiStreamOpenRequest {
+  return {
+    trigger: 'submit-message',
+    topicId,
+    userMessageParts: getAgentTurnParts(input),
+    reasoningEffort: input.options?.body?.reasoningEffort,
+    serviceTier: input.options?.body?.serviceTier,
+    ...(input.options?.body?.fastMode === true ? { fastMode: true } : {}),
+    ...(input.options?.body?.followUp === true ? { followUp: true } : {}),
+    ...(input.options?.body?.resendUnsentMessageId
+      ? { resendUnsentMessageId: input.options.body.resendUnsentMessageId }
+      : {})
+  }
+}
+
+export async function dispatchAgentSessionTurnInBackground(
+  sessionId: string,
+  message?: { text: string },
+  options?: AgentSendOptions
+): Promise<boolean> {
+  try {
+    const ack = await ipcApi.request(
+      'ai.stream.open',
+      buildAgentSubmitStreamRequest(buildAgentSessionTopicId(sessionId), {
+        text: message?.text ?? '',
+        options
+      })
+    )
+    return ack.mode !== 'blocked'
+  } catch (error) {
+    logger.error('Failed to open stream for background agent session turn', error as Error, { sessionId })
+    return false
+  }
+}
+
 function getToolNameFromPart(part: AskUserQuestionApprovalPart): string {
   if (part.toolName?.trim()) return part.toolName
   if (part.type?.startsWith('tool-')) return part.type.replace(/^tool-/, '')
@@ -327,18 +362,8 @@ export function useAgentChatRuntimeState({
   const { activeExecutions, stop, projection } = useChatWithHistory(streamTopicId, refresh)
   const ensureConversation = useCallback(() => ({ topicId: sessionTopicId }), [sessionTopicId])
   const buildStreamRequest = useCallback(
-    (input: AgentTurnInput, conversation: { topicId: string }): AiStreamOpenRequest => ({
-      trigger: 'submit-message',
-      topicId: conversation.topicId,
-      userMessageParts: getAgentTurnParts(input),
-      reasoningEffort: input.options?.body?.reasoningEffort,
-      serviceTier: input.options?.body?.serviceTier,
-      ...(input.options?.body?.fastMode === true ? { fastMode: true } : {}),
-      ...(input.options?.body?.followUp === true ? { followUp: true } : {}),
-      ...(input.options?.body?.resendUnsentMessageId
-        ? { resendUnsentMessageId: input.options.body.resendUnsentMessageId }
-        : {})
-    }),
+    (input: AgentTurnInput, conversation: { topicId: string }): AiStreamOpenRequest =>
+      buildAgentSubmitStreamRequest(conversation.topicId, input),
     []
   )
   const { send } = useConversationTurnController<AgentTurnInput, { topicId: string }>({

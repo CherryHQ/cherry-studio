@@ -11,7 +11,7 @@ import {
 
 export type { CursorToolCall, CursorToolType }
 
-const CURSOR_DIFF_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/
+const CURSOR_DIFF_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/
 const CURSOR_DIFF_HEADER_RE = new RegExp(CURSOR_DIFF_HUNK_LINE_RE.source, 'm')
 
 function buildCursorDiffHunk(current: {
@@ -32,7 +32,14 @@ function parseCursorDiffString(diffString: string): ToolDiffHunk[] | null {
   if (!CURSOR_DIFF_HEADER_RE.test(diffString)) return null
   const lines = diffString.split(/\r?\n/)
   const hunks: ToolDiffHunk[] = []
-  let current: { oldLines: string[]; newLines: string[]; oldStartLine?: number; newStartLine?: number } | null = null
+  let current: {
+    oldLines: string[]
+    newLines: string[]
+    oldRemaining: number
+    newRemaining: number
+    oldStartLine?: number
+    newStartLine?: number
+  } | null = null
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
@@ -40,10 +47,14 @@ function parseCursorDiffString(diffString: string): ToolDiffHunk[] | null {
     if (headerMatch) {
       if (current) hunks.push(buildCursorDiffHunk(current))
       const oldStart = Number.parseInt(headerMatch[1], 10)
-      const newStart = Number.parseInt(headerMatch[2], 10)
+      const oldCount = headerMatch[2] !== undefined ? Number.parseInt(headerMatch[2], 10) : 1
+      const newStart = Number.parseInt(headerMatch[3], 10)
+      const newCount = headerMatch[4] !== undefined ? Number.parseInt(headerMatch[4], 10) : 1
       current = {
         oldLines: [],
         newLines: [],
+        oldRemaining: oldCount,
+        newRemaining: newCount,
         ...(oldStart >= 1 && { oldStartLine: oldStart }),
         ...(newStart >= 1 && { newStartLine: newStart })
       }
@@ -51,26 +62,33 @@ function parseCursorDiffString(diffString: string): ToolDiffHunk[] | null {
     }
     if (!current) continue
     if (i === lines.length - 1 && line === '') continue
+    if (line === '\\ No newline at end of file') continue
+    // End the active hunk at a new file header without dropping deleted `-- ` or added `++ ` lines inside a hunk.
     if (
       line.startsWith('diff --git ') ||
-      line.startsWith('index ') ||
-      line.startsWith('--- ') ||
-      line.startsWith('+++ ') ||
-      line === '\\ No newline at end of file'
+      line.startsWith('Index: ') ||
+      (current.oldRemaining === 0 &&
+        current.newRemaining === 0 &&
+        line.startsWith('--- ') &&
+        lines[i + 1]?.startsWith('+++ ') &&
+        CURSOR_DIFF_HUNK_LINE_RE.test(lines[i + 2] ?? ''))
     ) {
+      hunks.push(buildCursorDiffHunk(current))
+      current = null
       continue
     }
     if (line.startsWith('-')) {
       current.oldLines.push(line.slice(1))
+      if (current.oldRemaining > 0) current.oldRemaining--
     } else if (line.startsWith('+')) {
       current.newLines.push(line.slice(1))
-    } else if (line.startsWith(' ')) {
-      const text = line.slice(1)
+      if (current.newRemaining > 0) current.newRemaining--
+    } else {
+      const text = line.startsWith(' ') ? line.slice(1) : line
       current.oldLines.push(text)
       current.newLines.push(text)
-    } else {
-      current.oldLines.push(line)
-      current.newLines.push(line)
+      if (current.oldRemaining > 0) current.oldRemaining--
+      if (current.newRemaining > 0) current.newRemaining--
     }
   }
 
@@ -88,11 +106,19 @@ function extractCursorToolResult(result: CursorToolCall['result']): { status?: T
   return { status: isError ? 'failed' : 'completed', output: value }
 }
 
-function mapCursorTodos(todos: Extract<CursorToolCall, { type: 'updateTodos' }>['args']['todos']): ToolTodoItem[] {
-  return todos.map((item) => ({
-    content: item.content,
-    status: item.status === 'inProgress' ? 'in_progress' : item.status === 'completed' ? 'completed' : 'pending'
-  }))
+function mapCursorTodos(todos: unknown): ToolTodoItem[] {
+  if (!Array.isArray(todos)) return []
+  return todos.flatMap((item) => {
+    if (typeof item !== 'object' || item === null) return []
+    const entry = item as { content?: unknown; status?: unknown }
+    if (typeof entry.content !== 'string') return []
+    return [
+      {
+        content: entry.content,
+        status: entry.status === 'inProgress' ? 'in_progress' : entry.status === 'completed' ? 'completed' : 'pending'
+      }
+    ]
+  })
 }
 
 function genericFallback(
@@ -142,7 +168,12 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
       }
     case 'edit': {
       const filePath = nonEmptyString(toolCall.args.path)
-      const diffString = toolCall.result?.status === 'success' ? toolCall.result.value.diffString : undefined
+      const resultValue = toolCall.result?.status === 'success' ? toolCall.result.value : undefined
+      const rawDiff =
+        typeof resultValue === 'object' && resultValue !== null && 'diffString' in resultValue
+          ? resultValue.diffString
+          : undefined
+      const diffString = typeof rawDiff === 'string' ? rawDiff : undefined
       const parsedHunks = diffString !== undefined ? parseCursorDiffString(diffString) : null
       if (parsedHunks && parsedHunks.length > 1) {
         return {
@@ -178,7 +209,6 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
         rawName,
         ...(status && { status }),
         ...(filePath && { filePath }),
-        ...(diffString !== undefined && { hunks: [{ newString: diffString }] }),
         ...(output !== undefined && { output })
       }
     }
@@ -240,7 +270,10 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
       )
     }
     case 'readLints': {
-      const locations = toolCall.args.paths.filter(Boolean).map((path) => ({ path }))
+      const paths = Array.isArray(toolCall.args.paths) ? toolCall.args.paths : []
+      const locations = paths
+        .filter((p): p is string => typeof p === 'string' && p.length > 0)
+        .map((path) => ({ path }))
       return genericFallback(
         rawName,
         locations.length === 1 ? locations[0].path : `Read lints (${locations.length})`,
@@ -306,9 +339,12 @@ export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCa
         ...(output !== undefined && { output })
       }
     case 'task': {
-      const sessionId =
-        nonEmptyString(toolCall.args.agentId) ??
-        (toolCall.result?.status === 'success' ? nonEmptyString(toolCall.result.value.agentId) : undefined)
+      const resultValue = toolCall.result?.status === 'success' ? toolCall.result.value : undefined
+      const resultAgentId =
+        typeof resultValue === 'object' && resultValue !== null && 'agentId' in resultValue
+          ? nonEmptyString(resultValue.agentId)
+          : undefined
+      const sessionId = nonEmptyString(toolCall.args.agentId) ?? resultAgentId
       return {
         kind: 'subagent',
         rawName,

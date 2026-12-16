@@ -98,9 +98,13 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const registryState = useMcpRegistryState(form, () => setIsFormChanged(true), server)
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
+  const [skillsRevision, setSkillsRevision] = useState(0)
   const removalSucceededRef = useRef<Promise<boolean> | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
+  const versionRequestSeqRef = useRef(0)
+  const promptsRequestSeqRef = useRef(0)
+  const resourcesRequestSeqRef = useRef(0)
 
   const { theme } = useTheme()
 
@@ -151,49 +155,68 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
   const fetchPrompts = async () => {
     if (server?.isActive) {
+      const seq = ++promptsRequestSeqRef.current
       try {
         setLoadingServer(server.id)
         const localPrompts = await ipcApi.request('mcp.server.list_prompts', { serverId: server.id })
-        setPrompts(localPrompts)
+        if (promptsRequestSeqRef.current === seq) {
+          setPrompts(localPrompts)
+        }
       } catch (error) {
         logger.error('Failed to list MCP prompts', error as Error)
-        setPrompts([])
-        unmarkCapabilityLoaded('prompts')
+        if (promptsRequestSeqRef.current === seq) {
+          setPrompts([])
+          unmarkCapabilityLoaded('prompts')
+        }
       } finally {
-        setLoadingServer(null)
+        if (promptsRequestSeqRef.current === seq) {
+          setLoadingServer(null)
+        }
       }
     }
   }
 
   const fetchResources = async () => {
     if (server?.isActive) {
+      const seq = ++resourcesRequestSeqRef.current
       try {
         setLoadingServer(server.id)
         const [localResources, localTemplates] = await Promise.all([
           ipcApi.request('mcp.server.list_resources', { serverId: server.id }),
           ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id })
         ])
-        setResources(localResources)
-        setTemplates(localTemplates)
+        if (resourcesRequestSeqRef.current === seq) {
+          setResources(localResources)
+          setTemplates(localTemplates)
+        }
       } catch (error) {
         logger.error('Failed to list MCP resources', error as Error)
-        setResources([])
-        setTemplates([])
-        unmarkCapabilityLoaded('resources')
+        if (resourcesRequestSeqRef.current === seq) {
+          setResources([])
+          setTemplates([])
+          unmarkCapabilityLoaded('resources')
+        }
       } finally {
-        setLoadingServer(null)
+        if (resourcesRequestSeqRef.current === seq) {
+          setLoadingServer(null)
+        }
       }
     }
   }
 
   const fetchServerVersion = async (connect = false) => {
     if (server?.isActive) {
+      const seq = ++versionRequestSeqRef.current
       try {
         const version = await ipcApi.request('mcp.server.get_version', { serverId: server.id, connect })
-        setServerVersion(version)
+        if (versionRequestSeqRef.current === seq) {
+          setServerVersion(version)
+        }
       } catch (error) {
         logger.error('Failed to get MCP server version', error as Error)
-        setServerVersion(null)
+        if (versionRequestSeqRef.current === seq) {
+          setServerVersion(null)
+        }
       }
     }
   }
@@ -225,8 +248,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }
 
   const refreshCatalog = useEffectEvent((kind: 'prompts' | 'resources') => {
-    if (kind === 'prompts') void fetchPrompts()
-    else void fetchResources()
+    if (kind === 'prompts') {
+      if (activeTab === 'prompts' || wasCapabilityLoaded('prompts')) void fetchPrompts()
+      return
+    }
+    if (activeTab === 'resources' || wasCapabilityLoaded('resources')) void fetchResources()
+    if (activeTab === 'skills') setSkillsRevision((value) => value + 1)
   })
   useEffect(() => {
     if (!server.isActive) return
@@ -244,18 +271,31 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [serverId, server.isActive])
 
   useEffect(() => {
+    return () => {
+      versionRequestSeqRef.current += 1
+      promptsRequestSeqRef.current += 1
+      resourcesRequestSeqRef.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
     if (!server?.isActive) {
+      versionRequestSeqRef.current += 1
+      promptsRequestSeqRef.current += 1
+      resourcesRequestSeqRef.current += 1
       setPrompts([])
       setResources([])
       setTemplates([])
       setServerVersion(null)
       loadedCapabilityTabsRef.current = null
-      return
     }
+  }, [server?.id, server?.isActive])
 
+  useEffect(() => {
+    if (!server?.isActive) return
     void fetchServerVersion()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [server?.id, server?.isActive])
+  }, [server?.id, server?.isActive, runtimeStatus.state, runtimeStatus.lastCheckedAt])
 
   useEffect(() => {
     if (!server?.isActive) return
@@ -375,16 +415,21 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
 
           const serverId = serverForUpdate.id
+          const promptsSeq = ++promptsRequestSeqRef.current
+          const resourcesSeq = ++resourcesRequestSeqRef.current
+          const versionSeq = ++versionRequestSeqRef.current
           const [localPrompts, localResources, localTemplates, version] = await Promise.all([
             ipcApi.request('mcp.server.list_prompts', { serverId }),
             ipcApi.request('mcp.server.list_resources', { serverId }),
             ipcApi.request('mcp.server.list_resource_templates', { serverId }),
             ipcApi.request('mcp.server.get_version', { serverId, connect: false })
           ])
-          setPrompts(localPrompts)
-          setResources(localResources)
-          setTemplates(localTemplates)
-          setServerVersion(version)
+          if (promptsRequestSeqRef.current === promptsSeq) setPrompts(localPrompts)
+          if (resourcesRequestSeqRef.current === resourcesSeq) {
+            setResources(localResources)
+            setTemplates(localTemplates)
+          }
+          if (versionRequestSeqRef.current === versionSeq) setServerVersion(version)
 
           markCapabilityLoaded('tools')
           markCapabilityLoaded('prompts')
@@ -401,8 +446,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       } else {
         await updateMcpServer({ body: { isActive: false } })
         await ipcApi.request('mcp.server.stop', { serverId: serverForUpdate.id })
+        versionRequestSeqRef.current += 1
+        promptsRequestSeqRef.current += 1
+        resourcesRequestSeqRef.current += 1
         setPrompts([])
         setResources([])
+        setTemplates([])
         setServerVersion(null)
         loadedCapabilityTabsRef.current = null
       }
@@ -588,7 +637,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     tabs.push({
       key: 'skills',
       label: t('plugins.skills'),
-      children: activeTab === 'skills' ? <McpSkillsSection server={server} updateMcpServer={updateMcpServer} /> : null
+      children:
+        activeTab === 'skills' ? (
+          <McpSkillsSection key={`${server.id}:${skillsRevision}`} server={server} updateMcpServer={updateMcpServer} />
+        ) : null
     })
 
     tabs.push(
@@ -619,7 +671,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       label: t('settings.mcp.instructions.title'),
       children:
         activeTab === 'instructions' ? (
-          <McpInstructions key={server.id} serverId={server.id} connectionState={runtimeStatus.state} />
+          <McpInstructions
+            key={server.id}
+            serverId={server.id}
+            connectionState={runtimeStatus.state}
+            connectionRevision={runtimeStatus.lastCheckedAt}
+          />
         ) : null
     })
   }

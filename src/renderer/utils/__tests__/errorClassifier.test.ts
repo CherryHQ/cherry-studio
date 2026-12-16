@@ -1,11 +1,17 @@
-import { APICallError } from 'ai'
+import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 import { serializeError } from '../../../main/ai/utils/serializeError'
-import { classifyError, getLocalModelResolutionFailure, isUnattributedClaudeCodeExit } from '../errorClassifier'
+import { OAuthAuthenticationRequiredError } from '../../../main/services/oauth/errors'
+import {
+  classifyError,
+  getLocalModelResolutionFailure,
+  getProviderAuthenticationFailure,
+  isUnattributedClaudeCodeExit
+} from '../errorClassifier'
 import { serializeToastError } from '../errorToast'
 
 function makeError(overrides: Partial<SerializedError> = {}): SerializedError {
@@ -357,6 +363,59 @@ describe('classifyError', () => {
   })
 
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  const oauth = new OAuthAuthenticationRequiredError('openai-codex')
+
+  describe.each(['downstream ', ''])('Pi HTTP 400 OAuth quote with marker "%s"', (marker) => {
+    const detail = `${piRefusal}: ${marker}${oauth.message}`
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+    it.each([
+      apiError,
+      makeError({ message: `HTTP 400: ${detail}`, streamStage: 'response-stream' }),
+      makeCopiedRetry(detail, [apiError, apiError])
+    ])('keeps bad request recovery for $name', (error) => {
+      expect(getProviderAuthenticationFailure(error)).toBeNull()
+      expect(classifyError(error, 'aimock')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.bad_request',
+        navTarget: '/settings/provider?id=aimock'
+      })
+    })
+  })
+
+  it.each([
+    serializeError(oauth),
+    makeError({ message: oauth.message }),
+    makeError({ statusCode: 400, message: oauth.message }),
+    makeError({ statusCode: 401, message: `${piRefusal}: ${oauth.message}` }),
+    makeError({ message: `${piRefusal}: ${oauth.message}` }),
+    makeError({ statusCode: 400, message: `${oauth.message} Previous error: ${piRefusal}` })
+  ])('preserves direct Codex sign-in for $statusCode $message', (error) => {
+    expect(classifyError(error, 'aimock')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.chat.provider_sign_in_required',
+      navTarget: '/settings/provider?id=openai-codex'
+    })
+  })
+
+  it('keeps the reporting provider key failure before a quoted Pi OAuth error', () => {
+    const error = makeError({
+      statusCode: 400,
+      message: `Invalid API key. Previous error: ${piRefusal}: downstream ${oauth.message}`
+    })
+    expect(classifyError(error, 'aimock')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth',
+      navTarget: '/settings/provider?id=aimock'
+    })
+  })
 
   it.each([
     [`${piRefusal}: downstream rate limit exceeded`, 'bad_request'],
@@ -371,6 +430,9 @@ describe('classifyError', () => {
     ['downstream invalid api key', 'auth'],
     [`Invalid API key. Previous error: ${piRefusal}`, 'auth'],
     [`Invalid API key. Previous error: ${piRefusal}: downstream invalid api key`, 'auth'],
+    [`${piRefusal}: downstream invalid api key`, 'auth', 'invalid_api_key'],
+    [`${piRefusal}: downstream rate limit exceeded`, 'rate_limit', 'rate_limit_exceeded'],
+    [`${piRefusal}: downstream invalid api key`, 'rate_limit', 'rate_limit_exceeded'],
     [piRefusal, 'auth', 'invalid_api_key'],
     [`${piRefusal}: downstream rate limit exceeded`, 'auth', 'invalid_api_key']
   ] as const)('classifies HTTP 400 "%s" as %s', (message, category, code?: string) => {
@@ -385,6 +447,50 @@ describe('classifyError', () => {
     )
 
     expect(classifyError(error).category).toBe(category)
+  })
+
+  it.each([
+    [400, 'bad_request'],
+    [429, 'rate_limit']
+  ] as const)('classifies a plain inline image error with HTTP %i as %s', (code, category) => {
+    const message = 'Too many requests (image/jpeg inlineData is not valid base64)'
+    expect(classifyError(serializeError({ code, type: 'rate_limit_error', message })).category).toBe(category)
+  })
+
+  it.each([
+    ['invalid_api_key', 'invalid api key', 'auth'],
+    ['rate_limit_exceeded', 'rate limit exceeded', 'rate_limit'],
+    ['invalid_api_key', 'rate limit exceeded', 'auth'],
+    ['rate_limit_exceeded', 'invalid api key', 'rate_limit']
+  ] as const)('preserves plain HTTP 400 code %s when Pi relays %s', (code, downstream, category) => {
+    const message = `${piRefusal}: downstream ${downstream}`
+    expect(classifyError(serializeError({ status: 400, code, message })).category).toBe(category)
+  })
+
+  it('uses the terminal structured type for a retried Pi relay', () => {
+    const message = `${piRefusal}: downstream invalid api key`
+    const attempt = new APICallError({
+      message: 'Bad Request',
+      url: 'https://gateway.example.com',
+      requestBodyValues: {},
+      statusCode: 400,
+      data: { error: { type: 'rate_limit_exceeded', message } }
+    })
+    const retry = new RetryError({ message: 'Failed after retries', reason: 'maxRetriesExceeded', errors: [attempt] })
+    expect(classifyError(serializeError(retry)).category).toBe('rate_limit')
+  })
+
+  it('recovers structured codes from unredacted Pi relay payloads', () => {
+    const message = `${piRefusal}: downstream invalid api key`
+    const data = { error: { message, code: 'invalid_api_key' } }
+    const responseBody = JSON.stringify(data)
+    for (const error of [
+      makeError({ statusCode: 400, message, responseBody }),
+      makeError({ statusCode: 400, message, data }),
+      makeError({ message: `400: ${responseBody}` })
+    ]) {
+      expect(classifyError(error).category).toBe('auth')
+    }
   })
 
   it('recognizes a Pi relay in a 400-prefixed stream without a stored category', () => {

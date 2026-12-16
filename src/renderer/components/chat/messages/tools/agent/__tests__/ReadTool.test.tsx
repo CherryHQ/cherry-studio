@@ -81,6 +81,12 @@ describe('ReadTool', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
+  it('extracts nested ACP content text blocks for Read results', async () => {
+    render(<Harness output={[{ type: 'content', content: { type: 'text', text: 'const x = 1\nconst y = 2' } }]} />)
+
+    expect(await screen.findByText(/const x = 1\s+const y = 2/)).toBeInTheDocument()
+  })
+
   it('keeps error results readable without rendering image content', async () => {
     render(
       <Harness

@@ -281,15 +281,17 @@ export class TerminalBlockIndex {
     }
     while (size(result) > 60 * 1024 && result.mapping.length) result.mapping.pop()
     if (size(result) > 60 * 1024) {
-      result.partial.push('size')
+      if (!result.partial.includes('size')) result.partial.push('size')
       prefix = prefixFor()
       result.mapping = []
+      let segments = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(output)].map(
+        (value) => value.segment
+      )
       let tail = output
-      while (size({ ...result, text: prefix + tail }) > 60 * 1024 && tail.length)
-        tail = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(tail)]
-          .slice(Math.max(1, Math.floor(tail.length / 8)))
-          .map((value) => value.segment)
-          .join('')
+      while (size({ ...result, text: prefix + tail }) > 60 * 1024 && segments.length) {
+        segments = segments.slice(Math.max(1, Math.floor(segments.length / 8)))
+        tail = segments.join('')
+      }
       result.text = prefix + tail
     }
     return result

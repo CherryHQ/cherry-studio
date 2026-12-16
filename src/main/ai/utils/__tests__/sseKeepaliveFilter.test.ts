@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { describe, expect, it, vi } from 'vitest'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT } from '../customFetch'
-import { withSseKeepaliveFilter } from '../sseKeepaliveFilter'
+import { getSseKeepaliveResponseMeta, withSseKeepaliveFilter } from '../sseKeepaliveFilter'
 
 const sdkRequire = createRequire(createRequire(import.meta.url).resolve('@ai-sdk/provider-utils'))
 const { EventSourceParserStream, ParseError } = sdkRequire('eventsource-parser/stream')
@@ -195,5 +195,46 @@ describe('withSseKeepaliveFilter', () => {
       }
     })
     await expect(filter(body)).rejects.toBe(error)
+  })
+})
+
+describe('SSE response metadata', () => {
+  it.each([
+    ['data: 你好\n\n', 'data: 你好\n\n', false],
+    [wrapped + '\n:a\n\n', marker, true],
+    ['\uFEFFdata: OK\n\n', 'data: OK\n\n', true]
+  ] as const)('tracks rewrites through EOF for %j', async (input, output, rewritten) => {
+    const length = String(encoder.encode(input).length)
+    const response = await withSseKeepaliveFilter(
+      async () => new Response(byteSplit(input), { headers: { ...headers, 'content-length': length } })
+    )(url)
+    const meta = getSseKeepaliveResponseMeta(response)
+    expect(meta?.originalHeaders.get('content-length')).toBe(length)
+    expect(meta?.isCompleted()).toBe(false)
+    expect(await response.text()).toBe(output)
+    expect(meta?.isCompleted()).toBe(true)
+    expect(meta?.wasBodyRewritten()).toBe(rewritten)
+  })
+
+  it('flushes an incomplete UTF-8 sequence and detects the replacement', async () => {
+    const response = await withSseKeepaliveFilter(
+      async () => new Response(Uint8Array.of(0xe2), { headers: { ...headers, 'content-length': '1' } })
+    )(url)
+    expect(await response.text()).toBe('\uFFFD')
+    expect(getSseKeepaliveResponseMeta(response)?.wasBodyRewritten()).toBe(true)
+  })
+
+  it('leaves cancelled streams incomplete', async () => {
+    const response = await withSseKeepaliveFilter(
+      async () => new Response(byteSplit('data: hi\n\n'), { headers: { ...headers, 'content-encoding': 'gzip' } })
+    )(url)
+    await response.body!.cancel()
+    expect(getSseKeepaliveResponseMeta(response)?.isCompleted()).toBe(false)
+  })
+
+  it('skips metadata when neither representation header is present', async () => {
+    const response = await filteredResponse('data: hi\n\n')
+    expect(getSseKeepaliveResponseMeta(response)).toBeUndefined()
+    await response.text()
   })
 })

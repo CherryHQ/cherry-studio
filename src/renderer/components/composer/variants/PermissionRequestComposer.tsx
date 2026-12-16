@@ -35,6 +35,7 @@ import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agent
 import { KB_MANAGE_TOOL_NAME, kbManageInputSchema } from '@shared/ai/builtinTools'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
+import { CHERRY_MCP_SERVER, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
@@ -520,7 +521,7 @@ function PermissionPreview({
   const isKnowledgeTool =
     identity.displayName === KB_MANAGE_TOOL_NAME &&
     (identity.toolType === 'builtin' ||
-      (identity.mcp !== undefined && ['cherry-tools', 'cherry_tools'].includes(identity.mcp.serverId)))
+      normalizeCherryMcpServerId(identity.mcp?.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS)
   const knowledgeInput = isKnowledgeTool ? kbManageInputSchema.safeParse(input).data : undefined
   const baseId = knowledgeInput?.action === 'add' ? knowledgeInput.baseId : undefined
   const groupIds = knowledgeInput?.items?.map((item) => item.groupId ?? knowledgeInput.groupId) ?? [

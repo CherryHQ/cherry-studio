@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { CherryMessagePart } from '@shared/data/types/message'
+
+import { projectToolCall } from '../../model/projectToolCall'
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
 import { MessageKnowledgeSearchToolTitle } from '../MessageKnowledgeSearch'
 
@@ -9,6 +12,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
     t: (key: string, params?: Record<string, number>) => {
       if (key === 'message.searching') return 'Searching'
       if (key === 'message.tools.error') return 'Failed'
+      if (key === 'local_agents.tool_result_unknown') return 'Result unknown'
       if (key === 'message.websearch.fetch_complete') return `${params?.count} search results`
       return key
     }
@@ -90,5 +94,117 @@ describe('MessageKnowledgeSearchToolTitle', () => {
 
     fireEvent.click(screen.getByRole('button'))
     expect(await screen.findByText('Cherry Studio')).toBeInTheDocument()
+  })
+
+  it('shows a failed state and expandable message when all targeted knowledge bases fail', async () => {
+    const errorNote =
+      'Knowledge base search failed (the embedding provider or vector store errored); tell the user instead of retrying.'
+    render(
+      <MessageKnowledgeSearchToolTitle
+        view={createKnowledgeView({
+          execution: {
+            phase: 'done',
+            output: { storage: 'inline', raw: errorNote, isError: false }
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.queryByText(/0 search results/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText(errorNote)).toBeInTheDocument()
+  })
+
+  it('shows structured { error } payloads as Failed with expandable details', async () => {
+    render(
+      <MessageKnowledgeSearchToolTitle
+        view={createKnowledgeView({
+          execution: {
+            phase: 'done',
+            output: { storage: 'inline', raw: { error: 'Vector store unavailable' }, isError: false }
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText('Vector store unavailable')).toBeInTheDocument()
+  })
+
+  it('keeps empty-match explanation text inspectable when expanded', async () => {
+    const emptyNote = 'No matches in the requested knowledge bases.'
+    render(
+      <MessageKnowledgeSearchToolTitle
+        view={createKnowledgeView({
+          execution: {
+            phase: 'done',
+            output: { storage: 'inline', raw: emptyNote, isError: false }
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('0 search results')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText(emptyNote)).toBeInTheDocument()
+  })
+
+  it('renders nested ACP content-wrapped kb_search results projected through projectToolCall', async () => {
+    const acpPart: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'acp-kb-1',
+      toolName: 'mcp__cherry-tools__kb_search',
+      state: 'output-available',
+      input: { query: 'Cherry ACP' },
+      output: [
+        {
+          type: 'content',
+          content: { type: 'text', text: JSON.stringify([{ id: 1, content: 'ACP Hit', score: 0.9 }]) }
+        }
+      ],
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'custom',
+            customType: 'cherry:kb_search',
+            payload: { toolName: 'kb_search', input: { query: 'Cherry ACP' } },
+            fallback: { kind: 'generic', name: 'kb_search', title: 'Cherry ACP', category: 'search' }
+          }
+        }
+      }
+    }
+    render(<MessageKnowledgeSearchToolTitle view={projectToolCall(acpPart)!} />)
+
+    expect(screen.getByText('1 search results')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText('ACP Hit')).toBeInTheDocument()
+  })
+
+  it('shows Result unknown instead of spinning when turnEnded is true on unfinished ACP kb_search', () => {
+    const acpUnfinishedPart: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'acp-kb-unfinished',
+      toolName: 'mcp__cherry-tools__kb_search',
+      state: 'input-available',
+      input: { query: 'Cherry ACP' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'custom',
+            customType: 'cherry:kb_search',
+            status: 'in_progress',
+            turnEnded: true,
+            payload: { toolName: 'kb_search', input: { query: 'Cherry ACP' } },
+            fallback: { kind: 'generic', name: 'kb_search', title: 'Cherry ACP', category: 'search' }
+          }
+        }
+      }
+    }
+    render(<MessageKnowledgeSearchToolTitle view={projectToolCall(acpUnfinishedPart)!} />)
+
+    expect(screen.getByText('Result unknown')).toBeInTheDocument()
+    expect(screen.queryByText('Searching')).not.toBeInTheDocument()
   })
 })

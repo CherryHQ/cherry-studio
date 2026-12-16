@@ -54,6 +54,17 @@ const touchSpan = (points: Map<number, { x: number; y: number }>) => {
   }
 }
 
+const getPreviewSize = ({ naturalWidth: width, naturalHeight: height, src }: HTMLImageElement): Size => {
+  // Responsive SVGs can report the browser's small default size. Give them a bounded vector
+  // layout box before fitting so the rendered image and the pan limits share the same scale.
+  const isSvg = /^data:image\/svg\+xml[;,]/i.test(src) || /^[^?#]*\.svg(?:[?#]|$)/i.test(src)
+  const longEdge = Math.max(width, height)
+  if (!isSvg || width <= 0 || height <= 0 || longEdge >= 4096) return { width, height }
+
+  const scale = 4096 / longEdge
+  return { width: Math.max(1, width * scale), height: Math.max(1, height * scale) }
+}
+
 const getGeometry = (
   imageSize: Size,
   viewportSize: Size,
@@ -269,13 +280,7 @@ export function ImagePreviewViewport({
       }}
       onError={onError}
       onLoad={(event) => {
-        setLoadedImage({
-          itemKey,
-          size: {
-            height: event.currentTarget.naturalHeight,
-            width: event.currentTarget.naturalWidth
-          }
-        })
+        setLoadedImage({ itemKey, size: getPreviewSize(event.currentTarget) })
         onLoad?.(event)
       }}
       onPointerCancel={stopDragging}

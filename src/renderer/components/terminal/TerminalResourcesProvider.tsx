@@ -22,7 +22,7 @@ async function lookup(sessionId: string, id: string, generation: string) {
   )
 }
 
-function useTerminalResourcesState(sessionId: string, active: boolean) {
+function useTerminalResourcesState(sessionId: string, active: boolean, extraVisible = false) {
   const { t } = useTranslation()
   const panel = useRightPanelActions()
   const [tabs, setTabs] = useCache(`agent.resource_tabs.${sessionId || 'unbound'}`)
@@ -42,7 +42,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   }
   const closes = useRef(new Map<string, Promise<TerminalCloseResult>>())
   const closeIntents = tabs.closeIntents
-  const visible = useRightPanelState().presentationOpen && active
+  const visible = (useRightPanelState().presentationOpen || extraVisible) && active
   const [closeError, setCloseError] = useState<{ ref: TerminalRef; message: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cleanupTabs, setCleanupTabs] = useState<WorkspaceUsageRecord[]>([])
@@ -213,7 +213,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     [mutate, sessionId]
   )
   const show = useCallback(
-    (id: string, title?: string, generation?: string) => {
+    (id: string, title?: string, generation?: string, options?: { openPanel?: boolean }) => {
       setTabs((current) => ({
         ...current,
         selectedTerminalId: id,
@@ -227,7 +227,9 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
       }))
       setSelectedCleanupId(null)
       void mutate()
-      panel.requestOpen('terminal', { userInitiated: true })
+      if (options?.openPanel !== false) {
+        panel.requestOpen('terminal', { userInitiated: true })
+      }
     },
     [setTabs, mutate, panel, t]
   )
@@ -309,8 +311,8 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     closes.current.set(key, work)
     return work
   }
-  const create = async () => {
-    if (creating) return
+  const create = async (options?: { openPanel?: boolean }): Promise<string | undefined> => {
+    if (creating) return undefined
     setCreating(true)
     try {
       const receipt = await ipcApi.request('terminal.create', {
@@ -322,18 +324,20 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
         throw new Error(
           t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
         )
-      if (currentSession.current !== sessionId || receipt.resource.host.conversationId !== sessionId) return
+      if (currentSession.current !== sessionId || receipt.resource.host.conversationId !== sessionId) return undefined
       update(receipt.resource)
       if (present.current && currentSession.current === sessionId) {
         setClaimId(receipt.resource.id)
-        show(receipt.resource.id, receipt.resource.shell, receipt.resource.host.generation)
+        show(receipt.resource.id, receipt.resource.shell, receipt.resource.host.generation, options)
       }
       if (currentSession.current === sessionId) setError(null)
+      return receipt.resource.id
     } catch (cause) {
       if (currentSession.current === sessionId) {
         setError(String(cause))
         toast.error(String(cause))
       }
+      return undefined
     } finally {
       if (currentSession.current === sessionId) setCreating(false)
     }
@@ -358,10 +362,12 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
       }
     }
   }
-  const openCleanup = (record: WorkspaceUsageRecord) => {
+  const openCleanup = (record: WorkspaceUsageRecord, options?: { openPanel?: boolean }) => {
     setCleanupTabs((current) => (current.some((item) => item.id === record.id) ? current : [...current, record]))
     setSelectedCleanupId(record.id)
-    panel.requestOpen('terminal', { userInitiated: true })
+    if (options?.openPanel !== false) {
+      panel.requestOpen('terminal', { userInitiated: true })
+    }
   }
   return {
     sessionId,
@@ -399,13 +405,15 @@ const TerminalResourcesContext = createContext<ReturnType<typeof useTerminalReso
 export function TerminalResourcesProvider({
   sessionId,
   active,
+  extraVisible = false,
   children
 }: {
   sessionId: string
   active: boolean
+  extraVisible?: boolean
   children: ReactNode
 }) {
-  const value = useTerminalResourcesState(sessionId, active)
+  const value = useTerminalResourcesState(sessionId, active, extraVisible)
   return <TerminalResourcesContext value={value}>{children}</TerminalResourcesContext>
 }
 

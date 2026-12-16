@@ -29,7 +29,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
-import { PluginInstallReviewContent } from './PluginInstallReviewDialog'
+import { PluginInstallReviewContent, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
 export type InstallExtensionScope = 'all' | 'skill'
@@ -356,22 +356,18 @@ export function InstallExtensionDialog({
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
-        <DialogHeader>
-          <DialogTitle>
-            {preview
-              ? t('settings.plugins.installReviewTitle')
-              : isSkillScope
-                ? t('extensions.install.skill.title')
-                : t('extensions.install.title')}
-          </DialogTitle>
-          <DialogDescription>
-            {preview
-              ? t('settings.plugins.installReviewDescription')
-              : isSkillScope
-                ? t('extensions.install.skill.description')
-                : t('extensions.install.description')}
-          </DialogDescription>
-        </DialogHeader>
+        {preview ? (
+          <PluginInstallReviewHeader preview={preview} />
+        ) : (
+          <DialogHeader>
+            <DialogTitle>
+              {isSkillScope ? t('extensions.install.skill.title') : t('extensions.install.title')}
+            </DialogTitle>
+            <DialogDescription>
+              {isSkillScope ? t('extensions.install.skill.description') : t('extensions.install.description')}
+            </DialogDescription>
+          </DialogHeader>
+        )}
 
         {!preview ? (
           <div className="flex flex-col gap-4">

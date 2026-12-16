@@ -27,6 +27,8 @@ export interface ConversationShellProps {
   centerTopOverlay?: ReactNode
   overlay?: ReactNode
   rightPane?: ReactNode
+  bottomPane?: ReactNode
+  bottomPaneMaximized?: boolean
   centerId?: string
   centerRef?: Ref<HTMLDivElement>
   centerClassName?: string
@@ -51,6 +53,8 @@ export default function ConversationShell({
   centerTopOverlay,
   overlay,
   rightPane,
+  bottomPane,
+  bottomPaneMaximized = false,
   centerId,
   centerRef,
   centerClassName,
@@ -62,7 +66,10 @@ export default function ConversationShell({
   const isWindow = mode === 'window'
 
   const resolvedTopBar = topRightTool ? (
-    <ConversationShellTopBar topRightTool={topRightTool} showTopRightToolWhenPaneOpen={showTopRightToolWhenPaneOpen}>
+    <ConversationShellTopBar
+      topRightTool={topRightTool}
+      showTopRightToolWhenPaneOpen={showTopRightToolWhenPaneOpen}
+      bottomPaneMaximized={bottomPaneMaximized}>
       {topBar}
     </ConversationShellTopBar>
   ) : (
@@ -90,6 +97,8 @@ export default function ConversationShell({
             centerOverlay={centerOverlay}
             centerTopOverlay={centerTopOverlay}
             rightPane={rightPane}
+            bottomPane={bottomPane}
+            bottomPaneMaximized={bottomPaneMaximized}
             overlay={overlay}
             centerId={centerId}
             centerRef={centerRef}
@@ -111,12 +120,18 @@ export default function ConversationShell({
 type TopBarProps = {
   topRightTool?: ReactNode
   showTopRightToolWhenPaneOpen: boolean
+  bottomPaneMaximized?: boolean
   children?: ReactNode
 }
 
-const ConversationShellTopBar = ({ topRightTool, showTopRightToolWhenPaneOpen, children }: TopBarProps) => {
+const ConversationShellTopBar = ({
+  topRightTool,
+  showTopRightToolWhenPaneOpen,
+  bottomPaneMaximized = false,
+  children
+}: TopBarProps) => {
   const presentationState = useOptionalRightPanelState()
-  const maximized = presentationState?.presentationMaximized ?? false
+  const maximized = (presentationState?.presentationMaximized ?? false) || bottomPaneMaximized
   const open = presentationState?.presentationOpen ?? false
   const shouldShowTopRightTool = Boolean(topRightTool) && !maximized && (!open || showTopRightToolWhenPaneOpen)
   return (

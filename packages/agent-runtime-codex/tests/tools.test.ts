@@ -97,6 +97,17 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       })
     ).toMatchObject({ kind: 'web_search', query: 'cherry studio acp' })
 
+    expect(
+      projectCodexToolCall('ws-fetch', 'webSearch', {
+        query: 'API docs',
+        action: { type: 'openPage', url: 'https://docs.example.test/api' }
+      })
+    ).toMatchObject({
+      kind: 'web_fetch',
+      url: 'https://docs.example.test/api',
+      prompt: 'API docs'
+    })
+
     expect(projectCodexToolCall('img-1', 'imageView', { path: 'docs/diagram.png' })).toMatchObject({
       kind: 'read',
       filePath: 'docs/diagram.png'
@@ -262,5 +273,101 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       writtenPaths: ['src/math.ts', 'src/ver.ts']
     })
     expect((multiFileWithMultiHunk as { blocks?: unknown[] }).blocks).toHaveLength(3)
+  })
+
+  it('preserves deleted -- and added ++ lines inside fileChange unified diff hunks', () => {
+    const updateDiff = [
+      '--- a/src/query.sql',
+      '+++ b/src/query.sql',
+      '@@ -1,3 +1,3 @@',
+      ' SELECT 1',
+      '--- old comment',
+      '+++ count',
+      ' FROM dual'
+    ].join('\n')
+
+    expect(
+      projectCodexToolCall('fc-double-marker-update', 'fileChange', {
+        changes: [{ path: 'src/query.sql', kind: 'update', diff: updateDiff }],
+        status: 'completed'
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: 'src/query.sql',
+      oldString: 'SELECT 1\n-- old comment\nFROM dual',
+      newString: 'SELECT 1\n++ count\nFROM dual',
+      oldStartLine: 1,
+      newStartLine: 1
+    })
+
+    const multiSectionDiff = [
+      'diff --git a/src/first.sql b/src/first.sql',
+      'index 1111111..2222222 100644',
+      '--- a/src/first.sql',
+      '+++ b/src/first.sql',
+      '@@ -1,1 +1,1 @@',
+      '--- old',
+      '+++ new',
+      '--- a/src/first.sql',
+      '+++ b/src/first.sql',
+      '@@ -10,1 +10,1 @@',
+      '-tail',
+      '+next'
+    ].join('\n')
+
+    expect(
+      projectCodexToolCall('fc-double-marker-multi', 'fileChange', {
+        changes: [{ path: 'src/first.sql', kind: 'update', diff: multiSectionDiff }],
+        status: 'completed'
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: 'src/first.sql',
+      edits: [
+        { oldString: '-- old', newString: '++ new', oldStartLine: 1, newStartLine: 1 },
+        { oldString: 'tail', newString: 'next', oldStartLine: 10, newStartLine: 10 }
+      ]
+    })
+
+    expect(
+      projectCodexToolCall('fc-double-marker-delete', 'fileChange', {
+        changes: [
+          {
+            path: 'src/old.sql',
+            kind: 'delete',
+            diff: '--- a/src/old.sql\n+++ /dev/null\n@@ -1,2 +0,0 @@\n--- legacy comment\n-SELECT 1;'
+          }
+        ],
+        status: 'completed'
+      })
+    ).toMatchObject({
+      kind: 'generic',
+      blocks: [
+        {
+          type: 'diff',
+          path: 'src/old.sql',
+          oldText: '-- legacy comment\nSELECT 1;',
+          newText: '',
+          oldStartLine: 1
+        }
+      ]
+    })
+
+    expect(
+      projectCodexToolCall('fc-double-marker-add', 'fileChange', {
+        changes: [
+          {
+            path: 'src/new.txt',
+            kind: 'add',
+            diff: '--- /dev/null\n+++ b/src/new.txt\n@@ -0,0 +1,2 @@\n+++ header\n+++ body'
+          }
+        ],
+        status: 'completed'
+      })
+    ).toMatchObject({
+      kind: 'write',
+      filePath: 'src/new.txt',
+      content: '++ header\n++ body'
+    })
   })
 })
