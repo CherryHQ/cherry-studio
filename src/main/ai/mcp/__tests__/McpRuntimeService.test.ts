@@ -1780,16 +1780,22 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
   // otherwise the old config's tools would stay visible to agents/chat forever.
   it('clears the shared tools cache and does not refresh when restart fails', async () => {
     const service = new McpRuntimeService()
+    const onCatalogChanged = vi.fn()
+    const sub = service.onCatalogChanged(onCatalogChanged)
     vi.spyOn(service as any, 'getOrCreateConnection').mockRejectedValue(new Error('bad config'))
 
     await expect(service.restartServer('server-1')).rejects.toThrow('bad config')
+    sub.dispose()
 
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(onCatalogChanged).not.toHaveBeenCalled()
   })
 
   it('hides old tools during a slow shutdown and does not reconnect after a stop that supersedes it', async () => {
     const service = new McpRuntimeService()
+    const onCatalogChanged = vi.fn()
+    const sub = service.onCatalogChanged(onCatalogChanged)
     const exited = createDeferred<void>()
     ;(service as any).connections.set(service.getServerKey(getByIdMock('server-1')), { close: () => exited.promise })
     const connect = vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({})
@@ -1801,9 +1807,42 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     const stopping = service.stopServer('server-1')
     exited.resolve()
     await Promise.all([restarting, stopping])
+    sub.dispose()
 
     expect(connect).not.toHaveBeenCalled()
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(onCatalogChanged).not.toHaveBeenCalled()
     expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
+  })
+
+  it('notifies prompt and resource catalog observers after restartServer reconnects', async () => {
+    const service = new McpRuntimeService()
+    const onCatalogChanged = vi.fn()
+    const sub = service.onCatalogChanged(onCatalogChanged)
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({})
+
+    await service.restartServer('server-1', null)
+    sub.dispose()
+
+    expect(mcpCatalogMock.refreshTools).toHaveBeenCalledWith('server-1')
+    expect(onCatalogChanged).toHaveBeenCalledWith({ serverId: 'server-1', kind: 'prompts' })
+    expect(onCatalogChanged).toHaveBeenCalledWith({ serverId: 'server-1', kind: 'resources' })
+  })
+
+  it('advances lastCheckedAt monotonically across rapid status transitions', () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    try {
+      const service = new McpRuntimeService()
+      service.setServerStatus('server-1', 'connected')
+      const first = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as { lastCheckedAt: number }
+
+      service.setServerStatus('server-1', 'connecting')
+      service.setServerStatus('server-1', 'connected')
+      const second = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as { lastCheckedAt: number }
+
+      expect(second.lastCheckedAt).toBeGreaterThan(first.lastCheckedAt)
+    } finally {
+      nowSpy.mockRestore()
+    }
   })
 })
