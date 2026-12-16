@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { streamFrameService } from '@renderer/services/StreamFrameService'
@@ -106,7 +106,12 @@ export function StreamWait({ label }: { label?: string }) {
       <span
         data-testid="message-status-text"
         className="animation-shimmer motion-reduce:animate-none! motion-reduce:text-foreground!"
-        style={{ animationDuration: '1.6s' }}>
+        style={
+          {
+            animationDuration: '1.6s',
+            '--animation-shimmer-end': 'color-mix(in srgb, var(--foreground) 70%, var(--muted-foreground))'
+          } as CSSProperties
+        }>
         {label ?? t('stream.thinking')}
       </span>
     </div>

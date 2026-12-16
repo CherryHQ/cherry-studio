@@ -236,6 +236,12 @@ export function classifyProviderErrorCodes(source: ProviderErrorSource): ErrorCa
   return text ? classifyErrorCategory({ text }) : 'unknown'
 }
 
+export function isAutoToolChoiceUnsupported(message: string): boolean {
+  return /\bauto\s+tool\s+choice\s+requires\b[\s\S]{0,120}--enable-auto-tool-choice\b[\s\S]{0,120}--tool-call-parser\b/i.test(
+    message.replace(/['"`]/g, '')
+  )
+}
+
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
   const text =
     payloadText(source.responseBody) ||

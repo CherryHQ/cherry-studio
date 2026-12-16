@@ -337,11 +337,7 @@ export async function buildClaudeCodeSessionSettings(
 
   // 8. Auto-approve allowlist for injected built-in MCP servers
   // Newer models omit task tracking from the SDK's default tool surface.
-  // `ToolSearch` only loads deferred tool schemas and has no side effects: pre-approve it
-  // so a deferred MCP tool never waits on a loader approval the UI cannot present (#26728).
-  // `allowedTools` only pre-approves; unlisted tools stay available via permissionMode/canUseTool.
   const finalAllowedTools = [
-    ...['ToolSearch'].filter((name) => !disallowedTools.includes(name)),
     ...['TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList'].filter((name) => !disallowedTools.includes(name)),
     ...adjustAllowedToolsForMcp(mountedServers, disallowedTools)
   ]
@@ -746,17 +742,6 @@ async function buildToolPermissions(
           } satisfies PermissionResult
         }
       }
-      // The SDK's deferred-tool loader only fetches tool schemas; it performs no workspace,
-      // network, or side-effecting work itself. Never prompt or fail closed for it — otherwise
-      // every deferred MCP tool becomes unreachable when ToolSearch activates (#26728).
-      // A `disallowedTools` entry still denies above, and the warmup forces upfront tools then.
-      if (toolName === 'ToolSearch') {
-        return {
-          kind: 'allow' as const,
-          result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult
-        }
-      }
-
       const permissionMode = snapshot.getPermissionMode()
       if (permissionMode === 'plan' && CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
         return {

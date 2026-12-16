@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { Archive, Folder, PinIcon } from 'lucide-react'
+import { Folder, PinIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -30,7 +30,6 @@ import { SessionHoverPreview } from '@renderer/components/chat/resourceList/Sess
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
-import { commandService } from '@renderer/services/command'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
@@ -167,12 +166,12 @@ const SessionItem = ({
     onOpenInNewTab?.(session)
   }, [onOpenInNewTab, session])
 
-  const isDeleteDisabled = isStreamPending || showAwaitingApprovalBadge
+  const isBusy = isStreamPending || showAwaitingApprovalBadge
   const forkTargets = useForkTargets(t, session)
   const commands = forkTargets(
     undefined,
-    !isDeleteDisabled && !isDeleting,
-    isDeleteDisabled ? t('agent_session_fork.not_turn_boundary') : undefined
+    !isBusy && !isDeleting,
+    isBusy ? t('agent_session_fork.not_turn_boundary') : undefined
   )!
   const state: SessionActionContext = {
     t,
@@ -184,7 +183,7 @@ const SessionItem = ({
     isRenaming,
     permanentDeleteShortcut,
     isDeleting,
-    isBusy: isDeleteDisabled,
+    isBusy,
     panePosition,
     pinned,
     sidebarPinned,
@@ -366,17 +365,6 @@ const SessionItem = ({
             </ResourceList.ItemAction>
           </Tooltip>
         )}
-        <Tooltip title={t('common.archive')} delay={500}>
-          <ResourceList.ItemAction
-            aria-label={t('common.archive')}
-            disabled={isDeleteDisabled}
-            onClick={(event) => {
-              event.stopPropagation()
-              void commandService.execute('session.delete', target)
-            }}>
-            <Archive size={14} className="size-3.5!" />
-          </ResourceList.ItemAction>
-        </Tooltip>
       </ResourceList.ItemActions>
     </ResourceList.Item>
   )

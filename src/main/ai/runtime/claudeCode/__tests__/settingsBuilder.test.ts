@@ -1116,7 +1116,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.disallowedTools).toContain('TodoWrite')
   })
 
-  it('defaults ENABLE_TOOL_SEARCH to auto and pre-approves the ToolSearch loader', async () => {
+  it('defaults ENABLE_TOOL_SEARCH to auto', async () => {
     mocks.getShellEnv.mockResolvedValue({})
     const settings = await buildClaudeCodeSessionSettings(
       { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
@@ -1124,7 +1124,6 @@ describe('buildClaudeCodeSessionSettings', () => {
     )
 
     expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('auto')
-    expect(settings.allowedTools).toContain('ToolSearch')
   })
 
   it.each([
@@ -1203,51 +1202,6 @@ describe('buildClaudeCodeSessionSettings', () => {
     )
 
     expect(settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
-  })
-
-  it('auto-approves ToolSearch without prompting while still honoring a user disable', async () => {
-    const settings = await buildClaudeCodeSessionSettings(
-      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
-      {} as never
-    )
-    const options = { signal: new AbortController().signal, toolUseID: 'tool-use-1', requestId: 'request-1' }
-
-    await expect(
-      settings.canUseTool!('ToolSearch', { query: 'mcp__cherry-tools__web_search' }, options)
-    ).resolves.toEqual({
-      behavior: 'allow',
-      updatedInput: { query: 'mcp__cherry-tools__web_search' }
-    })
-
-    mocks.getAgent.mockReturnValue({
-      id: 'agent-1',
-      type: 'claude-code',
-      instructions: 'Follow instructions.',
-      model: 'anthropic::claude-sonnet',
-      planModel: 'anthropic::claude-sonnet',
-      smallModel: 'anthropic::claude-haiku',
-      mcps: [],
-      allowedTools: [],
-      disabledTools: ['ToolSearch'],
-      configuration: {}
-    })
-    mocks.createToolPolicySnapshot.mockResolvedValueOnce({
-      resolve: vi.fn(),
-      isDisabled: vi.fn((tool: string) => tool === 'ToolSearch'),
-      getPermissionMode: vi.fn(() => undefined),
-      update: vi.fn(),
-      setPermissionMode: vi.fn()
-    })
-    const disabled = await buildClaudeCodeSessionSettings(
-      { id: 'session-2', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
-      {} as never
-    )
-
-    expect(disabled.disallowedTools).toContain('ToolSearch')
-    expect(disabled.allowedTools).not.toContain('ToolSearch')
-    await expect(
-      disabled.canUseTool!('ToolSearch', { query: 'mcp__cherry-tools__web_search' }, options)
-    ).resolves.toMatchObject({ behavior: 'deny' })
   })
 
   it('skips SDK-incompatible skill names without renaming or dropping valid skills', async () => {

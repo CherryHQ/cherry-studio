@@ -109,7 +109,15 @@ export default function MarketplacePage() {
   )
   const counts: Record<MarketplaceResourceType, number | null> = {
     skill: registrySource ? null : skillSourceId ? (skills.catalog.data?.length ?? null) : skills.curatedCount,
-    agent: agents.isLoading || agents.error || assistants.isLoading || assistants.error ? null : templates.length,
+    agent:
+      !agents.isLoaded ||
+      !assistants.isLoaded ||
+      agents.isLoading ||
+      agents.error ||
+      assistants.isLoading ||
+      assistants.error
+        ? null
+        : templates.length,
     mcp: mcp.presets.length
   }
   const renderCatalog = (type: MarketplaceResourceType) => {

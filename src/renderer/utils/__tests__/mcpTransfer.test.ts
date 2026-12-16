@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import { isExportableMcpServer, serializeMcpServersForExport } from '../mcpTransfer'
 
@@ -10,6 +11,44 @@ function server(name: string, overrides: Partial<McpServer> = {}): McpServer {
 }
 
 describe('MCP export transfer', () => {
+  const kling = server(BuiltinMcpServerNames.kling, {
+    type: 'streamableHttp',
+    baseUrl: 'https://example.test/kling',
+    installSource: 'protocol'
+  })
+
+  it('exports both protocol HTTP servers when one shares a builtin name', () => {
+    const control = server('control', {
+      type: 'streamableHttp',
+      baseUrl: 'https://example.test/control',
+      installSource: 'protocol'
+    })
+    const payload = JSON.parse(serializeMcpServersForExport([kling, control]))
+    expect(payload.mcpServers).toEqual({
+      '@cherry/kling': { name: '@cherry/kling', type: 'streamableHttp', url: kling.baseUrl },
+      control: { name: 'control', type: 'streamableHttp', url: control.baseUrl }
+    })
+    expect(safeValidateMcpConfig(payload).success).toBe(true)
+  })
+
+  it.each(['protocol', 'ai_assisted'] as const)('exports a lone %s Kling server', (installSource) => {
+    const payload = JSON.parse(serializeMcpServersForExport([{ ...kling, installSource }]))
+    expect(payload.mcpServers['@cherry/kling'].url).toBe(kling.baseUrl)
+    expect(safeValidateMcpConfig(payload).success).toBe(true)
+  })
+
+  it('excludes the builtin Kling preset before assigning the protocol server its export key', () => {
+    const builtin = server(kling.name, {
+      type: 'streamableHttp',
+      baseUrl: 'https://example.test/builtin',
+      installSource: 'builtin'
+    })
+    expect(() => serializeMcpServersForExport([builtin])).toThrow('no_exportable_mcp_servers')
+    expect(JSON.parse(serializeMcpServersForExport([builtin, kling])).mcpServers).toEqual({
+      '@cherry/kling': { name: kling.name, type: 'streamableHttp', url: kling.baseUrl }
+    })
+  })
+
   it.each(['@cherry/kling', '@cherry/kling-cn'])('preserves manual HTTP servers named %s', (name) => {
     const manual = server(name, { type: 'streamableHttp', baseUrl: 'https://example.org/mcp', installSource: 'manual' })
     expect(isExportableMcpServer(manual)).toBe(true)
@@ -17,7 +56,11 @@ describe('MCP export transfer', () => {
   })
 
   it.each(['@cherry/kling', '@cherry/kling-cn'])('rejects %s as an in-memory implementation', (name) => {
-    expect(safeValidateMcpConfig({ name, type: 'inMemory' }).success).toBe(false)
+    const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+    expect(result.success).toBe(false)
+    const message = result.error?.issues[0].message
+    expect(message).toContain('built-in MCP preset that only supports the HTTP')
+    expect(message).not.toContain('not a builtin MCP server')
   })
 
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {

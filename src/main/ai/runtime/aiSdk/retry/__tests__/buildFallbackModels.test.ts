@@ -47,11 +47,12 @@ function policy(fallbackModelIds: readonly string[], enabled = true): RetryPolic
 }
 
 /** buildAgentParams stub: returns the fallback model's own plugins + params. */
-function stubBuildAgentParams(modelId: string) {
+function stubBuildAgentParams(modelId: string, endpointType?: string) {
   const plugins = [{ name: `mw-${modelId}` }]
   const repairToolCall = vi.fn()
   const credentialReceipt = { attribution: 'matched' as const, id: 'fallback-key', masked: 'sk-f****back' }
   buildAgentParams.mockResolvedValue({
+    endpointType,
     sdkConfig: { providerId: 'anthropic', providerSettings: {}, modelId },
     credentialReceipt,
     plugins,
@@ -107,6 +108,27 @@ describe('buildFallbackModels', () => {
         retryPolicy: policy(['anthropic::claude'], false)
       })
     ).toEqual([])
+  })
+
+  it.each([
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined, true],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'tool_choice', false],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'tools', false],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, undefined, false]
+  ] as const)('checks auto tool choice repair for fallback %s with custom %s', async (endpointType, name, expected) => {
+    getByKey.mockReturnValue(
+      makeModel({
+        apiModelId: 'local',
+        customParameters: name ? [{ name, type: 'string', value: name === 'tools' ? '[]' : 'auto' }] : []
+      })
+    )
+    stubBuildAgentParams('local', endpointType)
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy(['anthropic::local'])
+    })
+    expect((await resolve())?.repairUnsupportedAutoToolChoice).toBe(expected)
   })
 
   it('resolves a fallback with its model, plugins and repair function', async () => {

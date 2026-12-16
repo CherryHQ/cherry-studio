@@ -2,6 +2,7 @@ import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { CompactThread, OperationResult } from '@cherrystudio/agent-runtime'
+import type { AcpLaunch, AcpModelSelection, AcpModelSelectionContext } from '@cherrystudio/agent-runtime-acp/profile'
 import {
   type AcpBackgroundTask,
   type AcpHarnessAdapter,
@@ -425,5 +426,15 @@ export function createAntigravityAdapter(
 
 export const antigravityPreset = {
   id: antigravityCli.id,
-  protocol: createAntigravityAdapter()
+  protocol: createAntigravityAdapter(),
+  selectModel(
+    configured: string | undefined,
+    launch: AcpLaunch,
+    context?: AcpModelSelectionContext
+  ): AcpModelSelection {
+    if (context?.unsupported && !context.required) return {}
+    return { model: configured ?? launch.nativeModel }
+  }
 }
+
+export { readAntigravitySubscriptionUsage } from './accountUsage'

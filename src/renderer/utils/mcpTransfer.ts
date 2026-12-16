@@ -2,13 +2,15 @@ import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
 
+const USER_INSTALL_SOURCES = new Set<McpServer['installSource']>(['manual', 'protocol', 'ai_assisted'])
+
 export function isExportableMcpServer(server: McpServer): boolean {
   return (
     server.type !== 'inMemory' &&
     server.installSource !== 'builtin' &&
     server.installSource !== 'plugin' &&
     !server.sourcePluginId &&
-    (server.installSource === 'manual' || !isBuiltinMcpServerName(server.name))
+    (USER_INSTALL_SOURCES.has(server.installSource) || !isBuiltinMcpServerName(server.name))
   )
 }
 
