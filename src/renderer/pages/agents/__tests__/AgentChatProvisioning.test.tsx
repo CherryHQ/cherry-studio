@@ -93,9 +93,11 @@ vi.mock('../components/AgentRightPane', () => ({
     },
     DetailsLayout: ({ children }: PropsWithChildren) => <>{children}</>,
     Viewport: () => null,
+    BottomViewport: () => null,
     Shortcuts: () => null
   },
   AgentTaskProgressCapsule: () => null,
+  useOptionalAgentWorkbench: () => null,
   useOptionalAgentRightPaneActions: () => undefined,
   useAgentRightPaneActions: () => ({ openAgentToolFlow: vi.fn(), canOpenAgentToolFlow: false })
 }))

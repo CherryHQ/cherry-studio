@@ -6,3 +6,4 @@ export {
   useOptionalAgentFileNavigation,
   useOptionalAgentRightPaneActions
 } from './AgentRightPane'
+export { useOptionalAgentWorkbench } from './AgentWorkbenchContext'

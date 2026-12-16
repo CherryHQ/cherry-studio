@@ -301,6 +301,7 @@ vi.mock('../components/AgentRightPane', () => {
       Scope: MockAgentRightPaneScope,
       Shell: ({ children }: PropsWithChildren) => <>{children}</>,
       Viewport: () => <div data-testid="agent-right-pane-viewport" />,
+      BottomViewport: () => null,
       Shortcuts: () => <button type="button">Shortcuts</button>
     },
     AgentTaskProgressCapsule: () => null,
@@ -312,7 +313,8 @@ vi.mock('../components/AgentRightPane', () => {
       openArtifactFile: agentRightPanePropsMock.openArtifactFile,
       previewInputFileInRightPane: vi.fn()
     }),
-    useOptionalAgentRightPaneActions: () => undefined
+    useOptionalAgentRightPaneActions: () => undefined,
+    useOptionalAgentWorkbench: () => null
   }
 })
 

@@ -1,4 +1,4 @@
-import { type RefObject, useMemo, useRef } from 'react'
+import { type ComponentType, type RefObject, useMemo, useRef } from 'react'
 
 import {
   PluginScopeProvider,
@@ -23,10 +23,25 @@ function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; r
 
 const logger = loggerService.withContext('PluginRightPanel')
 
+export interface PluginRightPanelLauncherMeta {
+  readonly id: string
+  readonly pluginId: string
+  readonly titleKey?: string
+  readonly icon: ComponentType<{ readonly className?: string }>
+  readonly defaultOrder: number
+}
+
+export interface PluginRightPanelCapability<TScope> extends RightPanelCapability<TScope> {
+  readonly pluginId: string
+  readonly contributionId: string
+  readonly titleKey?: string
+  readonly launcher?: PluginRightPanelLauncherMeta
+}
+
 function createPluginRightPanelCapability<TScope>(
   entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>,
   toSessionScopeRef: RefObject<(scope: TScope) => AgentSessionScope | null>
-): RightPanelCapability<TScope> {
+): PluginRightPanelCapability<TScope> {
   const PluginComponent = entry.contribution.component
 
   function PluginRightPanelSlotWrapper({ active, panelId, scope }: RightPanelComponentProps<TScope>) {
@@ -41,7 +56,21 @@ function createPluginRightPanelCapability<TScope>(
     )
   }
 
+  const launcher = entry.contribution.icon
+    ? {
+        id: entry.contribution.id,
+        pluginId: entry.pluginId,
+        titleKey: entry.contribution.titleKey,
+        icon: entry.contribution.icon,
+        defaultOrder: entry.contribution.order ?? 100
+      }
+    : undefined
+
   return {
+    pluginId: entry.pluginId,
+    contributionId: entry.contribution.id,
+    titleKey: entry.contribution.titleKey,
+    launcher,
     component: PluginRightPanelSlotWrapper,
     widthPreset: entry.contribution.widthPreset,
     resolve: (scope) => {
@@ -78,7 +107,7 @@ function createPluginRightPanelCapability<TScope>(
 export function usePluginRightPanelCapabilities<TScope>(
   toSessionScope: (scope: TScope) => AgentSessionScope | null,
   registry: UiPluginRegistry = uiPluginRegistry
-): readonly RightPanelCapability<TScope>[] {
+): readonly PluginRightPanelCapability<TScope>[] {
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const toSessionScopeRef = useRef(toSessionScope)
   toSessionScopeRef.current = toSessionScope
