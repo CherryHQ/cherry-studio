@@ -30,12 +30,13 @@ Actions:
 - **`remove`** — delete a job.
 
 `reuse_session` on `add` / `update` makes each run start from the context of one bound
-conversation instead of empty context. It defaults to false on add; omission on update
-preserves the setting.
+conversation instead of empty context. A run whose runtime cannot fork that conversation
+starts from empty context instead, so the prompt should not depend on earlier turns. It
+defaults to false on add; omission on update preserves the setting.
 For delivery, omitting `channel_ids` on update preserves recipients; `[]` clears them.
 
 Names are unique across all Agents, including disabled jobs. If a name conflict is
-not visible in `list`, choose a different name or inspect Settings > Scheduled Tasks.
+not visible in `list`, choose a different name or inspect the Scheduled Tasks page in the sidebar.
 Use `update` with an owned job ID when editing an existing task.
 
 Jobs can deliver their results to channels (see notify/config below), so scheduling a

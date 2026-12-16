@@ -171,7 +171,7 @@ const CronInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Start each run from the context of one bound conversation instead of empty context. Default is false on add; omit on update to keep the current setting.'
+      'Start each run from the context of one bound conversation instead of empty context. A run whose runtime cannot fork that conversation starts from empty context. Default is false on add; omit on update to keep the current setting.'
     ),
   id: z.string().min(1).optional().describe('Job ID (required for update and remove)')
 })
