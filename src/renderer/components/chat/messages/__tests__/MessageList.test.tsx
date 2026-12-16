@@ -21,8 +21,8 @@ import {
 
 const turnCommands = vi.hoisted(() => new Map<string, () => void>())
 
-vi.mock('@renderer/hooks/command', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@renderer/hooks/command')>()
+vi.mock(import('@renderer/hooks/command'), async (importOriginal) => {
+  const original = await importOriginal()
   return {
     ...original,
     useCommandHandler: (id: string, handler: () => void) => {
