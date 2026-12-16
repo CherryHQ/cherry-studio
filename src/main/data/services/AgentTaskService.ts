@@ -668,7 +668,8 @@ export class AgentTaskService {
       result: run.summary ?? (status === 'skipped' || status === 'coalesced' ? run.reason : null),
       error: settledWithoutResult ? run.reason : null,
       report: run.report,
-      reportSessionId: run.reportSessionId,
+      // An archived conversation cannot be opened from the run until it is restored.
+      reportSessionId: run.reportSessionOpen ? run.reportSessionId : null,
       reportMessageId: run.reportMessageId
     }
   }

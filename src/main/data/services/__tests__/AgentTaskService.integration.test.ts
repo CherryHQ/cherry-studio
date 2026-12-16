@@ -1,11 +1,14 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { agentHandlers } from '@data/api/handlers/agents'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import {
   agentTaskRunFactsFromJob,
   agentTaskRunOutcomeFromJob,
@@ -14,6 +17,9 @@ import {
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+
+const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 describe('AgentTaskService active-Agent read contract', () => {
   const dbh = setupTestDatabase()
@@ -236,6 +242,43 @@ describe('AgentTaskService active-Agent read contract', () => {
     dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, 'owner')).run()
     expect(() => agentTaskService.listTaskRuns(taskId, { limit: 2 })).toThrow()
     expect(() => agentTaskService.getTaskRun(taskId, 'a')).toThrow()
+  })
+
+  // Catches a run offering a report conversation that is archived, which the user cannot open from it.
+  it('links a run to its report conversation only while that conversation is not archived', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'reported')
+    reconcileRuns()
+    const report = agentSessionService.create({ agentId: 'owner', name: 'report', workspace: { type: 'system' } })
+    const other = agentSessionService.create({ agentId: 'owner', name: 'other', workspace: { type: 'system' } })
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ report: 'relayed', reportSessionId: report.id })
+      .where(eq(agentTaskRunTable.id, 'reported'))
+      .run()
+    const linked = () => [
+      agentTaskService.getTaskLogs(taskId).logs[0].reportSessionId,
+      agentTaskService.listAllRuns({ limit: 10 }).runs[0].reportSessionId
+    ]
+    const refreshedRuns = () =>
+      notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agent-task-runs' || effect.endpoint.endsWith('/logs'))
+    expect(linked()).toEqual([report.id, report.id])
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWithImpact(other.id)
+    expect(refreshedRuns()).toEqual([])
+
+    agentSessionService.deleteWithImpact(report.id)
+    expect(linked()).toEqual([null, null])
+    expect(refreshedRuns()).toHaveLength(2)
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.restore(report.id)
+    expect(linked()).toEqual([report.id, report.id])
+    expect(refreshedRuns()).toHaveLength(2)
   })
 
   it('shows a skipped run as skipped in the desktop summary and history', () => {

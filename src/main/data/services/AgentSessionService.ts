@@ -13,6 +13,7 @@ import {
   agentSessionTable as sessionsTable
 } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import {
   type AgentWorkspaceEnvironmentRow,
@@ -304,6 +305,13 @@ export class AgentSessionService {
     const effects = agentSessionReadModelEffects(sessionIds, kind)
     if (effects.length === 0) return
     if (kind === 'membership') effects.push({ endpoint: '/agent-workspaces', kind: 'membership' })
+    // A run links its report's conversation only while it is not archived.
+    if (kind === 'membership' && this.receivedRunReports(sessionIds)) {
+      effects.push(
+        { endpoint: '/agent-task-runs', kind: 'projection' },
+        { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind: 'projection' }
+      )
+    }
     if (restoredAgentId) {
       effects.push({
         endpoint: '/agents/:agentId/artifacts',
@@ -312,6 +320,19 @@ export class AgentSessionService {
       })
     }
     notifyDataApiDataChange(effects)
+  }
+
+  private receivedRunReports(sessionIds: readonly string[]): boolean {
+    const db = application.get('DbService').getDb()
+    return chunk([...sessionIds], SQLITE_INARRAY_CHUNK).some(
+      (idChunk) =>
+        db
+          .select({ id: agentTaskRunTable.id })
+          .from(agentTaskRunTable)
+          .where(inArray(agentTaskRunTable.reportSessionId, idChunk))
+          .limit(1)
+          .get() !== undefined
+    )
   }
 
   notifyPurged(sessionIds: readonly string[]): void {

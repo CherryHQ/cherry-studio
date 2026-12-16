@@ -74,6 +74,8 @@ export type AgentTaskRunRecord = AgentTaskRunRow & {
   /** A live cancel request on the run's job; a settled run carries its outcome in `status` instead. */
   cancelRequested: boolean
   cancelRequestedAt: number | null
+  /** Whether the conversation the report reached can be opened; an archived one cannot. */
+  reportSessionOpen: boolean
 }
 
 export type AgentTaskRunListOptions = {
@@ -217,9 +219,15 @@ function toRunRecord(row: {
   run: AgentTaskRunRow
   cancelRequested: boolean | null
   cancelRequestedAt: number | null
+  openReportSessionId: string | null
 }): AgentTaskRunRecord {
   const pending = isActiveAgentTaskRunStatus(row.run.status) && row.cancelRequested === true
-  return { ...row.run, cancelRequested: pending, cancelRequestedAt: pending ? row.cancelRequestedAt : null }
+  return {
+    ...row.run,
+    cancelRequested: pending,
+    cancelRequestedAt: pending ? row.cancelRequestedAt : null,
+    reportSessionOpen: row.openReportSessionId !== null
+  }
 }
 
 export function taskReadModelEffects(
@@ -233,6 +241,12 @@ export function taskReadModelEffects(
     { endpoint: '/agents/:agentId/tasks/:taskId', entityIds }
   ]
 }
+
+/** Joins the conversation a run's report reached while it is not archived. */
+const openReportSession = and(
+  eq(agentSessionTable.id, agentTaskRunTable.reportSessionId),
+  isNull(agentSessionTable.deletedAt)
+)
 
 export class AgentTaskRunService {
   /** Record an enqueued run. A job that already has a record keeps it. */
@@ -648,11 +662,13 @@ export class AgentTaskRunService {
         run: agentTaskRunTable,
         cancelRequested: jobTable.cancelRequested,
         cancelRequestedAt: jobTable.cancelRequestedAt,
+        openReportSessionId: agentSessionTable.id,
         taskName: jobScheduleTable.name
       })
       .from(agentTaskRunTable)
       .innerJoin(jobScheduleTable, eq(jobScheduleTable.id, agentTaskRunTable.taskId))
       .leftJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
+      .leftJoin(agentSessionTable, openReportSession)
       .where(where)
       .orderBy(desc(agentTaskRunTable.scheduledAt), desc(agentTaskRunTable.id))
       .limit(options.limit)
@@ -680,10 +696,12 @@ export class AgentTaskRunService {
       .select({
         run: agentTaskRunTable,
         cancelRequested: jobTable.cancelRequested,
-        cancelRequestedAt: jobTable.cancelRequestedAt
+        cancelRequestedAt: jobTable.cancelRequestedAt,
+        openReportSessionId: agentSessionTable.id
       })
       .from(agentTaskRunTable)
       .leftJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
+      .leftJoin(agentSessionTable, openReportSession)
   }
 
   /** Records with a live run session. Only background sessions count, so no conversation is ever a run's to delete. */
