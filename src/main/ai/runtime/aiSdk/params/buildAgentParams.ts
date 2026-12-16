@@ -278,14 +278,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     if (runtimeProviderId === 'deepseek' && isPlainObject(thinking) && thinking.type === undefined) {
       delete providerParams.thinking
     }
-    // @ai-sdk/deepseek rejects blank namespace values that would override the base effort.
-    if (
-      runtimeProviderId === 'deepseek' &&
-      isPlainObject(deepseek) &&
-      typeof deepseek.reasoningEffort === 'string' &&
-      !deepseek.reasoningEffort.trim()
-    ) {
-      providerParams.deepseek = omit(deepseek, ['reasoningEffort'])
+    // The DeepSeek SDK validates effort before sending. Built-in Responses also merges this namespace.
+    if (isPlainObject(deepseek) && typeof deepseek.reasoningEffort === 'string') {
+      const trimmed = deepseek.reasoningEffort.trim()
+      if (!trimmed) providerParams.deepseek = omit(deepseek, ['reasoningEffort'])
+      else if (trimmed !== deepseek.reasoningEffort) {
+        providerParams.deepseek = { ...deepseek, reasoningEffort: trimmed }
+      }
     }
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
