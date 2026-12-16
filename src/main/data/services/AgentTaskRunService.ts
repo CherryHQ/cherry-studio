@@ -39,6 +39,7 @@ import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import type { DbOrTx } from '@data/db/types'
 import { jobService } from '@data/services/JobService'
+import { NOTIFICATION_RETENTION_MS } from '@data/services/NotificationRecordService'
 import type { AgentTaskRunAttention } from '@shared/data/api/schemas/agents'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
@@ -218,15 +219,16 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
 }
 
 /**
- * A delivered report whose run notification is still unread. Reading the notification,
- * or opening the conversation that received the report, clears it.
+ * A delivered report whose run notification is still unread and visible. Reading the notification,
+ * or opening the conversation that received the report, clears it; so does the notification expiring.
  */
 function unreadReport(): SQL {
   const n = notificationRecordTable
   return and(
     eq(agentTaskRunTable.report, 'relayed'),
     sql`exists (select 1 from ${n} where ${n.kind} = 'task-result' and ${n.readAt} is null
-      and ${n.dismissedAt} is null and json_extract(${n.target}, '$.kind') = 'scheduled-task'
+      and ${n.dismissedAt} is null and ${n.createdAt} > ${Date.now() - NOTIFICATION_RETENTION_MS}
+      and json_extract(${n.target}, '$.kind') = 'scheduled-task'
       and json_extract(${n.target}, '$.runId') = ${agentTaskRunTable.id})`
   )!
 }

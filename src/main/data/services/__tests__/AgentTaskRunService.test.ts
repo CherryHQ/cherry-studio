@@ -6,6 +6,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import {
   agentTaskRunFactsFromJob,
   agentTaskRunOutcomeFromJob,
@@ -13,7 +14,7 @@ import {
 } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
-import { notificationRecordService } from '@data/services/NotificationRecordService'
+import { NOTIFICATION_RETENTION_MS, notificationRecordService } from '@data/services/NotificationRecordService'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 
 describe('AgentTaskRunService', () => {
@@ -681,5 +682,14 @@ describe('AgentTaskRunService', () => {
     expect(unread()).toEqual(['in-b'])
     notificationRecordService.markConversationRead({ conversationType: 'assistant', conversationId: 'conv-b' })
     expect(unread()).toEqual(['in-b'])
+
+    // Catches an expired notification, which nothing can mark read, keeping its report unread until the sweep.
+    dbh.db
+      .update(notificationRecordTable)
+      .set({ createdAt: Date.now() - NOTIFICATION_RETENTION_MS - 1 })
+      .where(eq(notificationRecordTable.eventKey, 'task-result:in-b'))
+      .run()
+    expect(unread()).toEqual([])
+    expect(agentTaskRunService.attention().unread).toEqual([])
   })
 })

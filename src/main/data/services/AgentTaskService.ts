@@ -355,8 +355,9 @@ export class AgentTaskService {
     if (entityIds.length === 0) return
     notifyDataApiDataChange([
       ...taskReadModelEffects(entityIds, kind),
-      // Run lists show the task's name, and deleting a task deletes its runs.
+      // Run lists show the task's name, and deleting a task deletes its runs and their badges.
       { endpoint: '/agent-task-runs', kind },
+      { endpoint: '/agent-task-runs/attention' },
       { endpoint: '/agent-workspaces', kind: 'membership' }
     ])
   }

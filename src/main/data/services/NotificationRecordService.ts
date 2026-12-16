@@ -21,8 +21,9 @@ export type CreateNotificationRecordInput = Pick<
   'eventKey' | 'category' | 'kind' | 'title' | 'message' | 'createdAt'
 > & { target?: NotificationTarget | null; readAt?: number | null }
 
-const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
-const visible = () => and(isNull(table.dismissedAt), gt(table.createdAt, Date.now() - RETENTION_MS))
+/** How long a notification stays visible; older records wait for the daily sweep. */
+export const NOTIFICATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const visible = () => and(isNull(table.dismissedAt), gt(table.createdAt, Date.now() - NOTIFICATION_RETENTION_MS))
 const notifyChanged = () =>
   notifyDataApiDataChange([
     { endpoint: '/notifications', kind: 'membership' },
@@ -57,7 +58,7 @@ class NotificationRecordService {
   }
 
   private createTx(db: DbOrTx, input: CreateNotificationRecordInput): NotificationRecord | null {
-    if (input.createdAt <= Date.now() - RETENTION_MS) return null
+    if (input.createdAt <= Date.now() - NOTIFICATION_RETENTION_MS) return null
     const insert = db.insert(table).values({ ...input, target: input.target ?? null })
     const write =
       input.category === 'official' && input.kind === 'announcement'
@@ -174,7 +175,7 @@ class NotificationRecordService {
     if (
       this.db
         .delete(table)
-        .where(lte(table.createdAt, now - RETENTION_MS))
+        .where(lte(table.createdAt, now - NOTIFICATION_RETENTION_MS))
         .run().changes
     )
       notifyChanged()
