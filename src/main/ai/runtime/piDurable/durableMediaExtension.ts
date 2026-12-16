@@ -52,7 +52,7 @@ export interface PiDurableMediaPolicy {
 
 export function resolvePiDurableMediaPolicy(
   provider: Pick<Provider, 'id' | 'presetProviderId'>,
-  model: Pick<Model, 'id' | 'name' | 'capabilities' | 'inputModalities'>
+  model: Model
 ): PiDurableMediaPolicy {
   const bodyLimit = upstreamBodyLimit(provider)
   return {
@@ -62,17 +62,18 @@ export function resolvePiDurableMediaPolicy(
   }
 }
 
-export const imageOffloadTask = defineTask<{ edits: ContextEdit[] }, { phase: 'run' }, null>({
+export const imageOffloadTask = defineTask<{ editsJson: string }, { phase: 'run' }, null>({
   name: IMAGE_OFFLOAD_TASK_NAME,
   version: 1,
   initial: () => ({ phase: 'run' }),
   phases: {
     async run(task, runtime, callContext) {
       await runtime.commit(async (tx) => {
-        if (task.input.edits.length > 0) {
+        const edits = JSON.parse(task.input.editsJson) as ContextEdit[]
+        if (edits.length > 0) {
           await tx.appendEntry(runtime.conversationId, {
             kind: IMAGE_OFFLOAD_TASK_NAME,
-            edits: task.input.edits
+            edits
           })
         }
         return { status: 'terminal', outcome: { status: 'completed', result: null } }
@@ -384,7 +385,9 @@ export function createDurableMediaExtension(options: { getRoutePolicy: () => PiD
             protectedEntryIds: new Set([assistant, ...results]),
             budget: options.getRoutePolicy().budget
           })
-          return edits.length > 0 ? { tasks: [hookTask(imageOffloadTask, { edits })] } : undefined
+          return edits.length > 0
+            ? { tasks: [hookTask(imageOffloadTask, { editsJson: JSON.stringify(edits) })] }
+            : undefined
         }
       })
     ]

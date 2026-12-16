@@ -25,7 +25,8 @@ const BAD_MEDIA_REJECTION_RE =
 type MediaRejectionKind = 'budget' | 'bad-media'
 
 function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined {
-  if (!APICallError.isInstance(error) || isCloudGenerationConflict(error)) return undefined
+  if (isCloudGenerationConflict(error)) return undefined
+  if (!APICallError.isInstance(error)) return undefined
   if (error.statusCode === 413) return 'budget'
   if (error.statusCode !== 400) return undefined
 

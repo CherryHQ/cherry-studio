@@ -10,10 +10,10 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
+import type { UIMessage } from 'ai'
+
 import { application } from '@application'
 import { compactHistoricalImage, reencodeImageSameDimensions } from '@main/utils/image'
-import type { CherryUIMessage } from '@shared/data/types/message'
-import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { matchesPreset } from '@shared/utils/provider'
@@ -67,7 +67,7 @@ export function currentTurnMaxImageBytesFor(bodyLimit: number): number {
   return Math.min(1.5 * MiB, bodyLimit / 8)
 }
 
-export function outboundMediaBudgetFor(bodyLimit: number, model?: Pick<Model, 'id' | 'name'>): OutboundMediaBudget {
+export function outboundMediaBudgetFor(bodyLimit: number, model?: { id?: string; name?: string }): OutboundMediaBudget {
   const bytes =
     bodyLimit <= RADEON_CLOUD_BODY_LIMIT
       ? { highBytes: 3 * MiB, targetBytes: 1.5 * MiB, stepBytes: 768 * KiB }
@@ -309,12 +309,12 @@ export function extractPathFromToolArgs(args: unknown): string | undefined {
 
 const TRACKED_MEDIA_PREFIXES = ['image/', 'application/pdf', 'video/', 'audio/'] as const
 
-export function inlineMediaWireBytes(part: CherryUIMessage['parts'][number]): number {
+export function inlineMediaWireBytes(part: UIMessage['parts'][number]): number {
   if (part.type !== 'file' || !part.url.startsWith('data:')) return 0
   return TRACKED_MEDIA_PREFIXES.some((prefix) => part.mediaType.startsWith(prefix)) ? part.url.length : 0
 }
 
-export function isInlineImagePart(part: CherryUIMessage['parts'][number]): boolean {
+export function isInlineImagePart(part: UIMessage['parts'][number]): boolean {
   return part.type === 'file' && part.mediaType.startsWith('image/') && part.url.startsWith('data:')
 }
 
@@ -322,34 +322,34 @@ export function isInlineImagePart(part: CherryUIMessage['parts'][number]): boole
  * Current-turn boundary invariant: every message after the last assistant message,
  * or the last user message when an assistant message ends history.
  */
-export function resolveProtectedMessageIndex(messages: readonly Pick<CherryUIMessage, 'role'>[]): number {
+export function resolveProtectedMessageIndex(messages: readonly { role: string }[]): number {
   if (messages.length === 0) return 0
   const lastUser = messages.findLastIndex((message) => message.role === 'user')
   const lastAssistant = messages.findLastIndex((message) => message.role === 'assistant')
   return Math.min(lastAssistant + 1, lastUser >= 0 ? lastUser : messages.length - 1)
 }
 
-export async function compactOutboundMedia(
-  messages: CherryUIMessage[],
+export async function compactOutboundMedia<T extends UIMessage>(
+  messages: T[],
   options: { bodyLimit: number }
-): Promise<{ messages: CherryUIMessage[]; reencodedCount: number; savedBytes: number }> {
+): Promise<{ messages: T[]; reencodedCount: number; savedBytes: number }> {
   const protectedIndex = resolveProtectedMessageIndex(messages)
   const currentTurnThreshold = currentTurnMaxImageBytesFor(options.bodyLimit)
   let reencodedCount = 0
   let savedBytes = 0
-  const next: CherryUIMessage[] = []
+  const next: T[] = []
 
   for (const [messageIndex, message] of messages.entries()) {
     const mode: OutboundImageVariantMode = messageIndex >= protectedIndex ? 'current-turn' : 'historical'
     const threshold = mode === 'current-turn' ? currentTurnThreshold : HISTORICAL_IMAGE_COMPACT_THRESHOLD
-    let parts: CherryUIMessage['parts'] | undefined
+    let parts: T['parts'] | undefined
 
     for (const [partIndex, part] of message.parts.entries()) {
       if (part.type !== 'file' || !part.mediaType.startsWith('image/') || !part.url.startsWith('data:')) continue
       if (part.url.length <= threshold || part.mediaType === 'image/svg+xml') continue
       const compacted = await compactOutboundImageDataUrl(part.url, part.mediaType, mode, threshold)
       if (!compacted) continue
-      parts ??= [...message.parts]
+      parts ??= [...message.parts] as T['parts']
       parts[partIndex] = { ...part, mediaType: compacted.mediaType, url: compacted.url }
       reencodedCount++
       savedBytes += compacted.savedBytes
@@ -362,7 +362,7 @@ export async function compactOutboundMedia(
 
 const TOOL_ATTACHMENT_ANCHOR_RE = /^\[tool-result attachment call_id="([^"]+)"/
 
-function collectToolCallPaths(messages: readonly CherryUIMessage[]): Map<string, string> {
+function collectToolCallPaths(messages: readonly UIMessage[]): Map<string, string> {
   const paths = new Map<string, string>()
   for (const message of messages) {
     for (const part of message.parts) {
@@ -374,11 +374,11 @@ function collectToolCallPaths(messages: readonly CherryUIMessage[]): Map<string,
   return paths
 }
 
-export function pruneOutboundMedia(
-  messages: CherryUIMessage[],
+export function pruneOutboundMedia<T extends UIMessage>(
+  messages: T[],
   budget: OutboundMediaBudget,
   options?: { recoveryHint?: 'tool' | 'read_file' }
-): { messages: CherryUIMessage[]; omittedCount: number; omittedBytes: number } {
+): { messages: T[]; omittedCount: number; omittedBytes: number } {
   let totalBytes = 0
   let totalImages = 0
   for (const message of messages) {

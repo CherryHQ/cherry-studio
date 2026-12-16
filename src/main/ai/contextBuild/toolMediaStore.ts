@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto'
 
-import { isToolUIPart } from 'ai'
+import { type DynamicToolUIPart, isToolUIPart, type ToolUIPart } from 'ai'
 import { omit } from 'es-toolkit'
 
 import { application } from '@application'
@@ -121,6 +121,7 @@ async function externalizeInlineMediaNode(value: unknown, sourcePath?: string): 
     const entry = await persistToolOutputMedia(rawBytes, mimeType)
     const nextResource: PersistedToolResourceBlob['resource'] = {
       ...omit(resourceBlob.resource, ['blob']),
+      uri: resourceBlob.resource.uri,
       blobRef: { fileEntryId: entry.id, mimeType, bytes: rawBytes.byteLength }
     }
     return { ...resourceBlob, resource: nextResource }
@@ -177,7 +178,9 @@ export async function externalizeToolOutputMediaInOutput(
   return { output: next, changed }
 }
 
-function isExternalizableToolPart(part: CherryMessagePart) {
+type ExternalizableToolPart = (ToolUIPart | DynamicToolUIPart) & { state: 'output-available' }
+
+function isExternalizableToolPart(part: CherryMessagePart): part is ExternalizableToolPart {
   return (
     isToolUIPart(part) &&
     part.state === 'output-available' &&

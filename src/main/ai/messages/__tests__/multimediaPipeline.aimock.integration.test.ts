@@ -414,6 +414,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       retryPolicy: { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
       requestRepairRetries: 2
     })
+    if (!wrap) throw new Error('Expected retry wrapper')
     const model = wrap(createOpenAI({ baseURL: `${tap.origin}/v1`, apiKey: 'aimock-key' }).chat('aimock-vision'))
 
     // 1. Live HTTP 413 -> drops half of historical images and retries cleanly while preserving current-turn image

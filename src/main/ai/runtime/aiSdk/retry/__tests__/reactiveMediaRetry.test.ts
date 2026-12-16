@@ -26,7 +26,10 @@ function okResult(text = 'ok') {
   return {
     content: [{ type: 'text' as const, text }],
     finishReason: { unified: 'stop' as const, raw: 'stop' },
-    usage: { inputTokens: { total: 10 }, outputTokens: { total: 5 } },
+    usage: {
+      inputTokens: { total: 10, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 5, text: undefined, reasoning: undefined }
+    },
     warnings: []
   }
 }
