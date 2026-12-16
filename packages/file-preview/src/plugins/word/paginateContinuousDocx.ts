@@ -74,28 +74,53 @@ function getComputedStyleSafe(element: HTMLElement): CSSStyleDeclaration | null 
   }
 }
 
-/** Outer height of a flow block: layout height plus vertical margins. */
-export function getBlockOuterHeight(element: HTMLElement): number {
-  let layoutHeight = 0
+function getLayoutHeight(element: HTMLElement): number {
   try {
     const offsetHeight = (element as { offsetHeight?: number }).offsetHeight
     if (typeof offsetHeight === 'number' && offsetHeight > 0) {
-      layoutHeight = offsetHeight
-    } else if (typeof element.getBoundingClientRect === 'function') {
+      return offsetHeight
+    }
+    if (typeof element.getBoundingClientRect === 'function') {
       const rectHeight = element.getBoundingClientRect().height
       if (typeof rectHeight === 'number' && Number.isFinite(rectHeight) && rectHeight > 0) {
-        layoutHeight = rectHeight
+        return rectHeight
       }
     }
   } catch {
-    layoutHeight = 0
+    // ignore
   }
+  return 0
+}
+
+function readVerticalMargins(element: HTMLElement): { top: number; bottom: number } {
+  const computed = getComputedStyleSafe(element)
+  const top = readLength(undefined, computed?.marginTop ?? null) ?? 0
+  const bottom = readLength(undefined, computed?.marginBottom ?? null) ?? 0
+  return { top, bottom }
+}
+
+/** Collapse adjoining margins: max when same sign, sum when mixed. */
+function collapseMargins(previous: number, next: number): number {
+  if (previous >= 0 && next >= 0) return Math.max(previous, next)
+  if (previous <= 0 && next <= 0) return Math.min(previous, next)
+  return previous + next
+}
+
+function getColumnCount(article: HTMLElement | null | undefined): number {
+  if (!article) return 1
+  const raw = article.style?.columnCount || getComputedStyleSafe(article)?.columnCount || ''
+  const count = Number.parseInt(String(raw), 10)
+  return Number.isFinite(count) && count > 1 ? count : 1
+}
+
+/** Outer height: layout plus margins, with negative offsets included. */
+export function getBlockOuterHeight(element: HTMLElement): number {
+  const layoutHeight = getLayoutHeight(element)
   if (layoutHeight <= 0) return 0
 
-  const computed = getComputedStyleSafe(element)
-  const marginTop = readLength(undefined, computed?.marginTop ?? null) ?? 0
-  const marginBottom = readLength(undefined, computed?.marginBottom ?? null) ?? 0
-  return layoutHeight + Math.max(0, marginTop) + Math.max(0, marginBottom)
+  const { top, bottom } = readVerticalMargins(element)
+  // Negative margins (headers/footers) offset the height inside padding.
+  return Math.max(0, layoutHeight + top + bottom)
 }
 
 /**
@@ -186,6 +211,7 @@ function cloneEmptySection(section: HTMLElement): HTMLElement {
  * Never throws: on any unexpected structure it returns the input unchanged.
  */
 export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
+  let restoreFlowNodes: (() => void) | null = null
   try {
     const sections = Array.from(body.querySelectorAll<HTMLElement>('section'))
     if (sections.length !== 1) return sections
@@ -200,15 +226,6 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
     const usableHeight = getSectionUsableHeight(section)
     if (usableHeight == null) return sections
 
-    const heights = flowNodes.map((node) => (node instanceof HTMLElement ? getBlockOuterHeight(node) : 0))
-    // jsdom has no layout: every height is 0. That means "cannot measure",
-    // not "fits on one page" — but without mocks there is nothing to split
-    // on, so leave the DOM untouched (preserves existing jsdom behaviour).
-    if (heights.every((height) => height <= 0)) return sections
-
-    const totalHeight = heights.reduce((sum, height) => sum + height, 0)
-    if (totalHeight <= usableHeight) return sections
-
     const directChildren = Array.from(section.children)
     const headerSource = directChildren.find(
       (child): child is HTMLElement => child instanceof HTMLElement && child.tagName.toUpperCase() === 'HEADER'
@@ -222,8 +239,56 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
     const firstArticle = directChildren.find(
       (child): child is HTMLElement => child instanceof HTMLElement && child.tagName.toUpperCase() === 'ARTICLE'
     )
+    // Multi-column articles balance content across columns.
+    const pageCapacity = usableHeight * getColumnCount(firstArticle)
     const hasArticles = firstArticle != null
     const articleTemplate = hasArticles ? (firstArticle.cloneNode(false) as HTMLElement) : null
+
+    // Snapshot positions so the overflow guard can restore moved nodes.
+    const placements = flowNodes.map((node) => ({ node, parent: node.parentNode, next: node.nextSibling }))
+    restoreFlowNodes = () => {
+      for (let index = placements.length - 1; index >= 0; index -= 1) {
+        const { node, parent, next } = placements[index]
+        if (!parent || !parent.isConnected || node.parentNode === parent) continue
+        try {
+          if (next && next.parentNode === parent) parent.insertBefore(node, next)
+          else parent.appendChild(node)
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const metrics = flowNodes.map((node) => {
+      if (!(node instanceof HTMLElement)) return { layout: 0, top: 0, bottom: 0 }
+      const layout = getLayoutHeight(node)
+      if (layout <= 0) return { layout: 0, top: 0, bottom: 0 }
+      const { top, bottom } = readVerticalMargins(node)
+      return { layout, top, bottom }
+    })
+    // jsdom has no layout: every height is 0. That means "cannot measure",
+    // not "fits on one page" — but without mocks there is nothing to split
+    // on, so leave the DOM untouched (preserves existing jsdom behaviour).
+    if (metrics.every((metric) => metric.layout <= 0)) return sections
+
+    // Collapse adjoining margins instead of summing both sides.
+    let totalHeight = 0
+    let firstTop: number | null = null
+    let previousBottom: number | null = null
+    let lastBottom = 0
+    for (const metric of metrics) {
+      if (metric.layout <= 0) continue
+      if (firstTop == null) {
+        firstTop = metric.top
+        totalHeight += metric.layout
+      } else {
+        totalHeight += collapseMargins(previousBottom ?? 0, metric.top) + metric.layout
+      }
+      previousBottom = metric.bottom
+      lastBottom = metric.bottom
+    }
+    totalHeight += (firstTop ?? 0) + lastBottom
+    if (totalHeight <= pageCapacity) return sections
 
     const sectionTemplate = cloneEmptySection(section)
 
@@ -247,18 +312,39 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
 
     let current = newPage()
     let currentHeight = 0
+    let previousBottomOnPage: number | null = null
+    let hasBlocksOnPage = false
 
     flowNodes.forEach((node, index) => {
-      const nodeHeight = heights[index] ?? 0
-      const isFirstOnPage = current.container.childNodes.length === 0
+      const metric = metrics[index] ?? { layout: 0, top: 0, bottom: 0 }
+      if (!(node instanceof HTMLElement) || metric.layout <= 0) {
+        current.container.appendChild(node)
+        return
+      }
+      let nextHeight: number
+      if (!hasBlocksOnPage || previousBottomOnPage == null) {
+        nextHeight = Math.max(0, metric.layout + metric.top + metric.bottom)
+      } else {
+        nextHeight =
+          currentHeight -
+          previousBottomOnPage +
+          collapseMargins(previousBottomOnPage, metric.top) +
+          metric.layout +
+          metric.bottom
+      }
       // Oversized single blocks get their own page instead of forcing an
       // empty page before them.
-      if (!isFirstOnPage && currentHeight + nodeHeight > usableHeight) {
+      if (hasBlocksOnPage && nextHeight > pageCapacity) {
         current = newPage()
-        currentHeight = 0
+        currentHeight = Math.max(0, metric.layout + metric.top + metric.bottom)
+        previousBottomOnPage = metric.bottom
+        hasBlocksOnPage = true
+      } else {
+        currentHeight = nextHeight
+        previousBottomOnPage = metric.bottom
+        hasBlocksOnPage = true
       }
       current.container.appendChild(node)
-      currentHeight += nodeHeight
     })
 
     // Keep footnotes/endnotes with the last page, before its footer.
@@ -279,10 +365,16 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
       parent.insertBefore(page.section, section)
     }
     parent.removeChild(section)
+    restoreFlowNodes = null
 
     return pages.map((page) => page.section)
   } catch {
     // Pagination must never break the preview itself.
+    try {
+      restoreFlowNodes?.()
+    } catch {
+      // ignore
+    }
     try {
       return Array.from(body.querySelectorAll<HTMLElement>('section'))
     } catch {
