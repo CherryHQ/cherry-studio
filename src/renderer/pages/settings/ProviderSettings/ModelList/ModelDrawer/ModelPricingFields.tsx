@@ -42,7 +42,7 @@ interface ModelPricingFieldsProps {
   retrySave: boolean
   pricing: Model['pricing']
   tierIds: (symbol | undefined)[]
-  savedTierIds: ReadonlySet<symbol>
+  protectedTierIds: ReadonlySet<symbol>
   onCommit: (pricing: NonNullable<Model['pricing']>, ids: (symbol | undefined)[]) => void
 }
 
@@ -266,7 +266,13 @@ function translateErrors(errors: ModelPricingDraftErrors, t: TFunction) {
   )
 }
 
-export function ModelPricingFields({ pricing, retrySave, tierIds, savedTierIds, onCommit }: ModelPricingFieldsProps) {
+export function ModelPricingFields({
+  pricing,
+  retrySave,
+  tierIds,
+  protectedTierIds,
+  onCommit
+}: ModelPricingFieldsProps) {
   const { t } = useTranslation()
   const [unit, setUnit] = useState<'token' | 'image'>(() =>
     getModelImagePriceDraft(pricing) === '' ? 'token' : 'image'
@@ -288,9 +294,9 @@ export function ModelPricingFields({ pricing, retrySave, tierIds, savedTierIds, 
 
   const commitDraft = useCallback(
     (nextDraft: ModelPricingDraft, nextCurrencySymbol: ModelPricingCurrencySymbol = currencySymbol) => {
-      // Protect saved and in-flight tiers, but allow clearing a new tier after its write failed.
+      // A timed-out tier can still be saved by the main process. Only discard definite failures.
       const tiers = nextDraft.tiers.map((tier) =>
-        tier.draftId && (savedTierIds.has(tier.draftId) || (!retrySave && tierIds.includes(tier.draftId)))
+        tier.draftId && (protectedTierIds.has(tier.draftId) || (!retrySave && tierIds.includes(tier.draftId)))
           ? { ...tier, draftId: undefined }
           : tier
       )
@@ -323,7 +329,7 @@ export function ModelPricingFields({ pricing, retrySave, tierIds, savedTierIds, 
       }
       return true
     },
-    [currencySymbol, onCommit, pricing, retrySave, savedTierIds, tierIds]
+    [currencySymbol, onCommit, pricing, retrySave, protectedTierIds, tierIds]
   )
 
   const handleTierChange = useCallback((tierIndex: number, field: ModelPricingDraftField, value: string) => {

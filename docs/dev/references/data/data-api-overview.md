@@ -152,8 +152,8 @@ DataApi must not be used as a general-purpose RPC layer. It is the **data** busi
 - Factory methods for consistent error creation
 
 ### Request Timeout
-- Configurable per-request timeouts
-- Automatic cancellation of stale requests
+- GET attempts share a deadline. Each write attempt has a three-second timeout.
+- A timeout leaves the IPC request running, so a write may still commit. If a retry fails, check both the final error and its `cause` for `TIMEOUT` before discarding edits.
 
 ### Dynamic Paths & Cache Invalidation
 - `useQuery` / `useMutation` / `useInfiniteQuery` / `usePaginatedQuery` accept either concrete paths (`/providers/abc`) or template paths with `params` (`/providers/:providerId`)
