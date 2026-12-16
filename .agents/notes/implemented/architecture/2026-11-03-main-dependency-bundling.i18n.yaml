@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-03-main-dependency-bundling.md
-2026-11-03-main-dependency-bundling.md: 4392d2583081d26fcd1586ce713901006f7f2345
-2026-11-03-main-dependency-bundling.zh.md: 028543a66ec5681461d1a12e315632092a1ad128
+2026-11-03-main-dependency-bundling.md: bbcc54a5172db206d4881383e55a3ae4779d3631
+2026-11-03-main-dependency-bundling.zh.md: 7f54799aa2fd9a7604ca0acc2c3f2ff1650c2ffb

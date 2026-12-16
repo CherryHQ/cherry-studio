@@ -19,9 +19,12 @@ import type { CodeBuddyWebUiStatus, ManagedToolStatusState } from '@shared/types
 import type { SelectionAgentCapsule } from '@shared/types/selection'
 import type { MarketplaceSkillMember, SkillSubscriptionSnapshot } from '@shared/types/skillMarketplace'
 import type { StorageHealth } from '@shared/types/storageMonitor'
+import type { TerminalResourceView } from '@shared/types/terminal'
 
 import type { TopicStatusSnapshotEntry } from '../../ai/transport'
 import type * as CacheValueTypes from './cacheValueTypes'
+
+export type RemoteIdentityFailure = { status: 'retry' } | { status: 'reset'; revision: string; devices: number }
 
 export type RemoteRelayState =
   | { status: 'connected'; endpoint: RelayEndpoint }
@@ -154,6 +157,14 @@ export type UseCacheSchema = {
   // Message-list scroll position memory, keyed per topic / agent session.
   // `null` = follow the latest message (at bottom or never scrolled).
   'chat.scroll_anchor.${topicId}': CacheValueTypes.ChatScrollAnchor | null
+  'agent.resource_tabs.${sessionId}': {
+    order: string[]
+    fileBrowserOpen: boolean
+    terminals: { id: string; title: string; generation?: string }[]
+    closeIntents: Pick<TerminalResourceView, 'id' | 'host'>[]
+    hiddenTerminalIds: string[]
+    selectedTerminalId: string | null
+  }
   // Detached Chat/Agent windows keep pane state within their renderer process. These values are
   // seeded from the matching persisted preference but never sync back to the main window.
   'ui.window.chat.sidebar.width': number
@@ -258,6 +269,14 @@ export const DefaultUseCache: UseCacheSchema = {
   },
   'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
   'chat.scroll_anchor.${topicId}': null,
+  'agent.resource_tabs.${sessionId}': {
+    order: [],
+    fileBrowserOpen: false,
+    terminals: [],
+    closeIntents: [],
+    hiddenTerminalIds: [],
+    selectedTerminalId: null
+  },
   'ui.window.chat.sidebar.width': 275,
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
@@ -364,6 +383,7 @@ export type SharedCacheSchema = {
   // API gateway  runtime running state.
   'feature.api_gateway.running': boolean
   'feature.api_gateway.endpoint': { host: string; port: number } | null
+  'feature.remote_access.identity_failure': RemoteIdentityFailure | null
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
   'feature.remote_access.relay_status': RemoteRelayState
   'feature.api_gateway.lan_running': boolean
@@ -407,6 +427,8 @@ export type SharedCacheSchema = {
   // Directory copy progress for a knowledge item, main -> all windows. Like
   // embedding progress, the prepare job owns this runtime-only value.
   'knowledge.item.directory_copy_progress.${itemId}': number | null
+  // Last blocked directory rebuild, owned by main and cleared when a new rebuild is accepted.
+  'knowledge.item.reindex_blocked.${itemId}': string | null
   // File-processing progress for a knowledge item, main -> all windows. KnowledgeService
   // mirrors the progress of the task the item waits on here when it changes, so the row can
   // show a percentage during the 'processing' wait; absence means the conversion has not started.
@@ -459,6 +481,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.hermes_dashboard.status': { status: 'stopped' },
   'feature.api_gateway.running': false,
   'feature.api_gateway.endpoint': null,
+  'feature.remote_access.identity_failure': null,
   'feature.remote_access.discovery_status': 'inactive',
   'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
@@ -478,6 +501,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'storage.health': { level: 'ok', freeBytes: 0, totalBytes: 0, checkedAt: 0 },
   'backup.auto_sync.state.${type}': null,
   'knowledge.item.directory_copy_progress.${itemId}': null,
+  'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
   'file_processing.task.${taskId}': null
 }
@@ -502,6 +526,7 @@ export type RendererPersistCacheSchema = {
   'ui.global_search.recent_items': CacheValueTypes.GlobalSearchRecentEntry[]
   'ui.sidebar.docked_tabs': CacheValueTypes.Tab[]
   'ui.sidebar.width': number
+  'ui.sidebar.last_visible_width': number
   'ui.chat.sidebar.width': number
   'ui.chat.artifact_pane.width': number
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
@@ -575,12 +600,16 @@ export type RendererPersistCacheSchema = {
   'ui.screenshot.annotation_font_size': number
   // Set once any Subscribe touchpoint is used; hides the account-avatar subscription dot for good.
   'ui.cherry_cloud.subscribe_prompt_seen': boolean
+  // Set once the one-time Extensions navigation Spotlight guide is dismissed or confirmed inapplicable.
+  'ui.extensions.nav_guide_seen': boolean
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
   // Disposable plugin UI persist cache partitioned by pluginId -> key.
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
+
+const DEFAULT_SIDEBAR_ICON_WIDTH = 48
 
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'local_agent.model_catalogs': {},
@@ -594,7 +623,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.tab.active_tab_id': '',
   'ui.global_search.recent_items': [],
   'ui.sidebar.docked_tabs': [],
-  'ui.sidebar.width': 50, // keep in sync with SIDEBAR_ICON_WIDTH (renderer Sidebar/constants.ts)
+  'ui.sidebar.last_visible_width': DEFAULT_SIDEBAR_ICON_WIDTH,
+  'ui.sidebar.width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.chat.sidebar.width': 275,
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
@@ -644,6 +674,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.screenshot.annotation_stroke_width': 4,
   'ui.screenshot.annotation_font_size': 20,
   'ui.cherry_cloud.subscribe_prompt_seen': false,
+  'ui.extensions.nav_guide_seen': false,
   'ui.cherry_cloud.plan_models': [],
   'plugin.ui_persist_cache': {}
 }
@@ -666,6 +697,8 @@ export type MainPersistCacheSchema = {
   // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
   'cherry_cloud.notification_cursors': Record<string, string>
   'cherryin.models.last_attempt_at': number | null
+  // Latest Codex CLI release on npm; losing it falls back to the built-in version until the next lookup.
+  'codex.client_version': { version: string | null; checkedAt: number | null }
   // Persist-layer self-test key: exercises the typed persist API and round-trip
   // tests for the generic mechanism, independent of any real consumer.
   'internal.persist_probe': number
@@ -688,6 +721,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
   'cherry_cloud.notification_cursors': {},
   'cherryin.models.last_attempt_at': null,
+  'codex.client_version': { version: null, checkedAt: null },
   'internal.persist_probe': 0,
   'window.bounds': {},
   'local_agent.session_overrides': {},

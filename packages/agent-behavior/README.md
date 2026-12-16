@@ -376,7 +376,9 @@ The host must also:
 - Answer `Settings.attendance`, `Settings.permissionMode` and `Approvals.facts` for a child's thread as for its root
   conversation: the gate asks with the thread of the conversation that made the call, a child's included, and a
   child's calls follow the root conversation's interaction state, permission mode and agent tool policy. Return
-  `'unavailable'` only when nobody can respond: it blocks every call that needs approval.
+  `'unavailable'` only when nobody can respond. Calls requiring approval then block by default.
+  The host can set `ApprovalHostFacts.allowUnattended` for a specific call that passes the `auto` checks
+  and has no non-bypassable restriction.
 - Recompute the views with the exported `subagentViews` when a child's approval state changes (an ask starts or is
   answered): the package emits views only after its own steps, and no step of the parent sees that change.
 

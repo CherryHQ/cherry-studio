@@ -46,7 +46,7 @@
       },
       {
         "id": "code_tools",
-        "path": "/settings/local-agents"
+        "path": "/app/local-agents"
       },
       {
         "id": "notes",
@@ -73,6 +73,7 @@
       "/app/files",
       "/app/knowledge",
       "/app/launchpad",
+      "/app/local-agents",
       "/app/marketplace",
       "/app/notes",
       "/app/release-notes",
@@ -115,6 +116,8 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
+      "/app/marketplace/scan",
+      "/app/marketplace/sources",
       "/app/mini-app/$appId",
       "/app/paintings/$",
       "/settings/mcp/$",
@@ -128,7 +131,13 @@
       "/settings/skills/$skillId",
       "/app/mini-app",
       "/app/paintings",
-      "/settings/mcp/settings/$serverId"
+      "/app/marketplace/mcp/$serverId",
+      "/app/marketplace/plugins/$pluginId",
+      "/app/marketplace/skills/$skillId",
+      "/settings/mcp/settings/$serverId",
+      "/app/marketplace/mcp",
+      "/app/marketplace/plugins",
+      "/app/marketplace/skills"
     ]
   },
   "commands": [
@@ -905,7 +914,7 @@
     }
   ],
   "providers": {
-    "version": "30518558c1636167",
+    "version": "62fc3b9b203e6d18",
     "count": 69,
     "entries": [
       {
@@ -1295,7 +1304,7 @@
       "once"
     ],
     "codeCli": {
-      "route": "/settings/local-agents",
+      "route": "/app/local-agents",
       "tools": [
         "claude-code",
         "openai-codex",

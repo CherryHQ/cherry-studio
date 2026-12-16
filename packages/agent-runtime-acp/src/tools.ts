@@ -85,7 +85,18 @@ export function resolveAcpSubagentSessionId(tool: AcpToolCallState, output?: unk
   return undefined
 }
 
-const RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
+const RAW_INPUT_PATH_KEYS = [
+  'path',
+  'Path',
+  'file_path',
+  'filePath',
+  'TargetFile',
+  'target_file',
+  'old_path',
+  'oldPath',
+  'new_path',
+  'newPath'
+] as const
 const RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
 const ASK_USER_QUESTION_NAMES = new Set(['askuserquestion', 'askuser', 'askquestion', 'question'])
 
@@ -416,16 +427,18 @@ export function extractAcpTextFromOutput(value: unknown): string | undefined {
 export function normalizeAcpTodoItems(raw: unknown): ToolTodoItem[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
-    if (!isPlainRecord(entry) || typeof entry.content !== 'string') return []
+    if (!isPlainRecord(entry)) return []
+    const content = nonEmptyString(entry.content) ?? nonEmptyString(entry.title) ?? nonEmptyString(entry.subject)
+    if (!content) return []
     const status =
       entry.status === 'in_progress' || entry.status === 'inProgress'
         ? 'in_progress'
-        : entry.status === 'completed'
+        : entry.status === 'completed' || entry.status === 'done'
           ? 'completed'
           : 'pending'
     return [
       {
-        content: entry.content,
+        content,
         status,
         ...(typeof entry.activeForm === 'string' && { activeForm: entry.activeForm }),
         ...(typeof entry.priority === 'string' && { priority: entry.priority })
@@ -449,6 +462,56 @@ export function extractAcpFirstString(record: Record<string, unknown>, keys: rea
     if (value) return value
   }
   return undefined
+}
+
+export function projectAcpSameFileDiffFallback(
+  tool: AcpToolCallState,
+  common: ReturnType<typeof commonAcpToolFields>,
+  filePath: string | undefined,
+  resolvedOutput: unknown
+): CanonicalToolCall | undefined {
+  const diffBlocks = mapAcpContentBlocks(tool, tool.content).filter(
+    (b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff'
+  )
+  if (diffBlocks.length === 0) return undefined
+  if (diffBlocks.length > 1) {
+    const firstPath = diffBlocks[0].path
+    if (!diffBlocks.every((block) => block.path === firstPath)) return undefined
+    const targetPath = filePath ?? nonEmptyString(firstPath)
+    return {
+      kind: 'multi_edit',
+      ...common,
+      ...(targetPath && { filePath: targetPath }),
+      edits: diffBlocks.map((block) => ({
+        oldString: block.oldText ?? '',
+        newString: block.newText,
+        ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+        ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+      })),
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+  const only = diffBlocks[0]
+  const targetPath = filePath ?? nonEmptyString(only.path)
+  if (only.oldText == null) {
+    return {
+      kind: 'write',
+      ...common,
+      ...(targetPath && { filePath: targetPath }),
+      content: only.newText,
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+  return {
+    kind: 'edit',
+    ...common,
+    ...(targetPath && { filePath: targetPath }),
+    oldString: only.oldText,
+    newString: only.newText,
+    ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+    ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+    ...(resolvedOutput !== undefined && { output: resolvedOutput })
+  }
 }
 
 export function resolveAcpShellFields(tool: AcpToolCallState, output?: unknown) {
@@ -540,12 +603,43 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
 
   if (tool.kind === 'edit' && blocks.length === diffBlocks.length && diffBlocks.length === 1) {
     const only = diffBlocks[0]
+    if (only.oldText == null) {
+      return {
+        kind: 'write',
+        ...common,
+        filePath: only.path,
+        content: only.newText,
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
     return {
       kind: 'edit',
       ...common,
       filePath: only.path,
-      ...(only.oldText != null && { oldString: only.oldText }),
+      oldString: only.oldText,
       newString: only.newText,
+      ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+      ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+
+  if (
+    tool.kind === 'edit' &&
+    blocks.length === diffBlocks.length &&
+    diffBlocks.length > 1 &&
+    diffBlocks.every((block) => block.path === diffBlocks[0].path)
+  ) {
+    return {
+      kind: 'multi_edit',
+      ...common,
+      filePath: diffBlocks[0].path,
+      edits: diffBlocks.map((block) => ({
+        oldString: block.oldText ?? '',
+        newString: block.newText,
+        ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+        ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+      })),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }
@@ -561,7 +655,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
   }
 
   const writtenPaths: string[] = []
-  if (tool.status !== 'failed') {
+  if (tool.status !== 'failed' && tool.kind !== 'delete') {
     const seen = new Set<string>()
     const add = (value: string | undefined) => {
       const trimmed = value?.trim()
@@ -586,7 +680,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     ...(tool.locations?.length && {
       locations: tool.locations.map((loc) => ({ path: loc.path, ...(loc.line != null && { line: loc.line }) }))
     }),
-    ...(writtenPaths.length > 0 && { writtenPaths }),
+    ...((writtenPaths.length > 0 || (tool.kind === 'delete' && diffBlocks.length > 0)) && { writtenPaths }),
     ...(blocks.length > 0 && { blocks }),
     ...(tool.rawInput !== undefined && { args: tool.rawInput }),
     ...(tool.rawOutput !== undefined

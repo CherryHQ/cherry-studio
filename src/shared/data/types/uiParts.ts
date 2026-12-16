@@ -529,8 +529,7 @@ export function readCherryMeta<P extends CherryMessagePart>(part: P): CherryMeta
   const schema = schemaForPartType(part.type)
   if (!schema) return undefined
   const result = schema.safeParse(raw)
-  if (!result.success) return undefined
-  return result.data as CherryMetaForPartType<P['type']>
+  return result.success ? (result.data as CherryMetaForPartType<P['type']>) : undefined
 }
 
 /**

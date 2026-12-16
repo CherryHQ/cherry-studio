@@ -350,6 +350,46 @@ describe('AiStreamManager', () => {
     vi.useRealTimers()
   })
 
+  it('keeps the exchange that requested approval when the resumed turn fails before a provider call', async () => {
+    const { createHttpTraceFetch, resolveHttpTraceAttempt, readFailedHttpTrace } =
+      await import('@main/ai/observability')
+    const topicId = 'approval-trace'
+    const messageId = 'same-reply'
+    const modelId = 'provider::model'
+    const request = { ...req(topicId), messageId }
+    const before = new FakeListener('before-approval')
+    const after = new FakeListener('after-approval')
+    const feed = controlledStream()
+    mockStreamText.mockImplementationOnce(async () => {
+      const attempt = resolveHttpTraceAttempt(topicId, messageId)
+      const fetch = createHttpTraceFetch(async () => new Response('approval tool call'), { topicId, attempt })
+      await (await fetch('https://provider.test/chat', { method: 'POST', body: 'before approval' })).text()
+      return feed.stream
+    })
+    mockStreamText.mockRejectedValueOnce(new Error('failed before calling provider'))
+
+    startSingle(mgr, { topicId, modelId, request, listeners: [before], isPersistentConversation: true })
+    mgr.onChunk(topicId, modelId, { type: 'tool-approval-request', toolCallId: 'write', approvalId: 'confirm' })
+    feed.close()
+    await vi.waitFor(() => expect(mgr.inspect(topicId)?.status).toBe('awaiting-approval'))
+    await vi.waitFor(() => expect(before.doneResults).toHaveLength(1))
+
+    mgr.send({
+      topicId,
+      models: [{ modelId, request }],
+      listeners: [after],
+      isPersistentConversation: true,
+      resumeApproval: true
+    })
+    await vi.waitFor(() => expect(after.errorResults).toHaveLength(1))
+    const id = after.errorResults[0].error.traceAttemptId
+    assert(typeof id === 'string')
+    expect(readFailedHttpTrace(topicId, messageId, id)?.spans[0]).toMatchObject({
+      request: { body: 'before approval' },
+      response: { body: 'approval tool call' }
+    })
+  })
+
   // The projection terminal must follow the archive barrier and contain the SDK's final accumulated text.
   it.each([false, true])('publishes SDK snapshots and respects persistence failure=%s', async (failWrite) => {
     const feed = controlledStream()

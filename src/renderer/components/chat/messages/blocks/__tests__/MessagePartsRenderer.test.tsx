@@ -201,31 +201,43 @@ vi.mock('../ImageBlock', () => ({
   )
 }))
 
-vi.mock('../../tools/MessageTools', () => {
-  const canRender = (toolResponse: any) => {
-    const name = toolResponse?.tool?.name ?? ''
-    return name !== 'report_artifacts' && !name.endsWith('__report_artifacts') && name !== 'unknown_provider_tool'
+vi.mock('../../tools/registry/resolveToolRoute', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, any>>()
+  return {
+    ...actual,
+    canRenderToolCall: (view: any) =>
+      view?.identity?.displayName !== 'unknown_provider_tool' && actual.canRenderToolCall(view)
   }
+})
 
+vi.mock('../../tools/frame/ToolPartRenderer', async () => {
+  const { getToolCallRawOutput } = await import('../../tools/model/toolCallView')
+  const { toolPhaseToStatus } = await import('../../tools/shared/GenericTools')
   return {
     __esModule: true,
-    canRenderMessageTool: canRender,
-    default: ({ toolResponse }: any) => {
-      mockMessageToolsRender(toolResponse)
-      const answers = toolResponse?.arguments?.answers ?? toolResponse?.response?.answers
+    default: ({ view }: any) => {
+      mockMessageToolsRender(view)
+      const name = view?.identity?.displayName ?? ''
+      const status = toolPhaseToStatus(view.execution.phase)
+      const canRender =
+        name !== 'report_artifacts' && !name.endsWith('__report_artifacts') && name !== 'unknown_provider_tool'
+      const rawOutput = getToolCallRawOutput(view) as Record<string, unknown> | undefined
+      const answers =
+        (view?.input as Record<string, unknown> | undefined)?.answers ??
+        (rawOutput && typeof rawOutput === 'object' ? rawOutput.answers : undefined)
       const isTransientUnansweredAskUserQuestion =
-        toolResponse?.tool?.name === 'AskUserQuestion' &&
-        ['pending', 'invoking', 'streaming'].includes(toolResponse?.status) &&
-        Object.keys(answers ?? {}).length === 0
+        name === 'AskUserQuestion' &&
+        ['pending', 'invoking', 'streaming'].includes(status) &&
+        Object.keys((answers as Record<string, unknown>) ?? {}).length === 0
 
-      return canRender(toolResponse) && !isTransientUnansweredAskUserQuestion ? (
+      return canRender && !isTransientUnansweredAskUserQuestion ? (
         <div
           data-testid="mock-message-tools"
-          data-status={toolResponse?.status}
-          data-tool-type={toolResponse?.tool?.type}
-          data-tool-name={toolResponse?.tool?.name}
-          data-description={toolResponse?.arguments?.description}
-          data-server-name={toolResponse?.tool?.serverName ?? ''}
+          data-status={status}
+          data-tool-type={view.identity.toolType}
+          data-tool-name={name}
+          data-description={(view.input as Record<string, unknown> | undefined)?.description}
+          data-server-name={view.identity.mcp?.serverName ?? ''}
         />
       ) : null
     }
@@ -273,6 +285,7 @@ vi.mock('../../frame/MessageAttachments', () => ({
 vi.mock('../ToolBlockGroup', async (importOriginal) => {
   const original = await importOriginal<typeof ToolBlockGroupModule>()
   const { digestToolItems, formatToolGroupDigest } = await import('../toolGroupDigest')
+  const { toolPhaseToStatus } = await import('../../tools/shared/GenericTools')
   const { useTranslation } = await import('react-i18next')
 
   return {
@@ -288,7 +301,7 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
             data-testid="child-tool-group-trigger"
             aria-expanded={isExpanded}
             onClick={() => setIsExpanded((expanded) => !expanded)}>
-            {items?.at(-1)?.toolResponse?.tool?.name ?? `${items?.length ?? 0} tool calls`}
+            {items?.at(-1)?.view?.identity?.displayName ?? `${items?.length ?? 0} tool calls`}
           </button>
           {isExpanded &&
             (children ?? (
@@ -297,8 +310,8 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
                   <div
                     key={item.id}
                     data-testid="mock-message-tools"
-                    data-status={item.toolResponse?.status}
-                    data-tool-name={item.toolResponse?.tool?.name}
+                    data-status={toolPhaseToStatus(item.view.execution.phase)}
+                    data-tool-name={item.view.identity.displayName}
                   />
                 ))}
               </div>
@@ -312,8 +325,8 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
           <div
             key={item.id}
             data-testid="mock-message-tools"
-            data-status={item.toolResponse?.status}
-            data-tool-name={item.toolResponse?.tool?.name}
+            data-status={toolPhaseToStatus(item.view.execution.phase)}
+            data-tool-name={item.view.identity.displayName}
           />
         ))}
       </div>
@@ -335,20 +348,23 @@ vi.mock('../ToolBlockGroup', async (importOriginal) => {
       const label = preferSummary
         ? (summary ?? `${digest.total || items.length} tool calls`)
         : digest.waitingItem
-          ? `Waiting for approval · ${digest.waitingItem.toolResponse.tool.name}`
+          ? `Waiting for approval · ${digest.waitingItem.view.identity.displayName}`
           : digest.runningItem
-            ? digest.runningItem.toolResponse.tool.name
+            ? digest.runningItem.view.identity.displayName
             : (activityLabel ??
               (digest.visibleCount >= 2 || (digest.visibleCount === 0 && digest.planCount > 0)
                 ? digestSummary
                 : undefined) ??
               (showLatestWhenComplete
-                ? (digest.firstVisibleItem?.toolResponse?.tool?.name ?? items.at(-1)?.toolResponse?.tool?.name)
+                ? (digest.firstVisibleItem?.view?.identity?.displayName ?? items.at(-1)?.view?.identity?.displayName)
                 : undefined) ??
               summary ??
               `${items.length} tool calls`)
+      const latestItem = items?.at(-1)
       return (
-        <span data-testid="mock-tool-group-header" data-header-status={items?.at(-1)?.toolResponse?.status}>
+        <span
+          data-testid="mock-tool-group-header"
+          data-header-status={latestItem ? toolPhaseToStatus(latestItem.view.execution.phase) : undefined}>
           {label}
           {!suppressErrorBadge && !isLiveProgress && errorLabel && (
             <>
@@ -599,7 +615,7 @@ describe('MessagePartsRenderer', () => {
       expect(updateCommits.get('msg-2') ?? 0).toBe(0)
     })
 
-    it('lets the provider activeTurnStatus renderer replace the processing placeholder', () => {
+    it('lets the provider activeTurnStatus renderer replace the processing placeholder', async () => {
       const message = msg({ status: 'pending' })
       const treeWith = (activeTurnStatus: MessageListProviderValue['state']['activeTurnStatus']) => (
         <MessageListProvider
@@ -643,20 +659,21 @@ describe('MessagePartsRenderer', () => {
 
       // Active + renderer falls back to the placeholder → the placeholder shows.
       render(treeWith((placeholder) => <>{placeholder}</>))
-      expect(screen.getByRole('status')).toBeInTheDocument()
+      expect(await screen.findByRole('status')).toBeInTheDocument()
     })
 
-    it('keeps the loading indicator below streamed content until the reply stops streaming', () => {
+    it('retires the wait once the answer starts, including after an approval', async () => {
       activateTurn('streaming')
-      renderParts([{ type: 'text', text: 'Partial reply', state: 'streaming' }], msg({ status: 'pending' }))
+      renderParts([{ type: 'text', text: 'Partial reply ', state: 'streaming' }], msg({ status: 'pending' }))
 
-      expectNodeBefore(screen.getByText('Partial reply'), screen.getByRole('status'))
+      expect(await screen.findByText('Partial reply')).toBeVisible()
+      expect(screen.queryByRole('status')).toBeNull()
 
       activateTurn('awaiting-approval')
       expect(screen.queryByRole('status')).toBeNull()
 
       activateTurn('streaming')
-      expect(screen.getByRole('status')).toBeInTheDocument()
+      expect(screen.queryByRole('status')).toBeNull()
 
       finishTurn('done')
       expect(screen.queryByRole('status')).toBeNull()
@@ -664,7 +681,7 @@ describe('MessagePartsRenderer', () => {
 
     it.each([false, true])(
       'hands off the reply placeholder with intermediate prose set to %s',
-      (keepIntermediateAssistantText) => {
+      async (keepIntermediateAssistantText) => {
         activateTurn('streaming')
         const message = msg({ status: 'pending' })
         const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText }
@@ -683,7 +700,8 @@ describe('MessagePartsRenderer', () => {
 
         const settledReasoning = { ...reasoning, state: 'done' } satisfies CherryMessagePart
         rerender(renderPartsTree([settledReasoning, prose], message, {}, config))
-        expectNodeBefore(screen.getByText(prose.text), screen.getByRole('status'))
+        expect(screen.getByText(prose.text)).toBeInTheDocument()
+        expect(screen.queryByRole('status')).toBeNull()
 
         const process = [settledReasoning, prose, tool]
         rerender(renderPartsTree([...process, { type: 'text', text: '', state: 'streaming' }], message, {}, config))
@@ -691,13 +709,14 @@ describe('MessagePartsRenderer', () => {
 
         rerender(
           renderPartsTree(
-            [...process, { type: 'text', text: 'Here is the result.', state: 'streaming' }],
+            [...process, { type: 'text', text: 'Here is the result. ', state: 'streaming' }],
             message,
             {},
             config
           )
         )
-        expectNodeBefore(screen.getByText('Here is the result.'), screen.getByRole('status'))
+        expect(await screen.findByText('Here is the result.')).toBeVisible()
+        expect(screen.queryByRole('status')).toBeNull()
       }
     )
 
@@ -747,6 +766,7 @@ describe('MessagePartsRenderer', () => {
                     msg({
                       id: row.id,
                       sourceMessageId: row.sourceMessageId,
+                      isFilteredSlice: row.isFilteredSlice,
                       isBeforeLatestRunInput: row.isBeforeLatestRunInput,
                       partIds: row.partIds,
                       status: 'pending'
@@ -776,7 +796,7 @@ describe('MessagePartsRenderer', () => {
           revision: 1,
           patches: [
             { type: 'part-open', messageId: 'msg-1', partId: 'after', kind: 'text', pos: 5 },
-            { type: 'part-append', partId: 'after', text: 'Answer after steer' }
+            { type: 'part-append', partId: 'after', text: 'Answer after steer ' }
           ]
         })
       )
@@ -784,7 +804,7 @@ describe('MessagePartsRenderer', () => {
       expect(trigger).toHaveFocus()
       expect(trigger).toHaveAttribute('aria-expanded', 'true')
       expectNodeBefore(trigger, screen.getByText('Steer now'))
-      expectNodeBefore(screen.getByText('Steer now'), screen.getByText('Answer after steer'))
+      expectNodeBefore(screen.getByText('Steer now'), await screen.findByText('Answer after steer'))
       act(() => trigger.blur())
       act(() =>
         ipc.emit(attachment.subscriptionId, {
@@ -917,11 +937,11 @@ describe('MessagePartsRenderer', () => {
             revision: 2,
             patches: [
               { type: 'part-open', kind: 'text', messageId: 'msg-1', pos: count + 2, partId: 'answer' },
-              { type: 'part-append', partId: 'answer', text: 'Result' }
+              { type: 'part-append', partId: 'answer', text: 'Result ' }
             ]
           })
         )
-        expect(screen.getByTestId('mock-markdown')).toHaveTextContent('Result')
+        await waitFor(() => expect(screen.getByTestId('mock-markdown')).toHaveTextContent('Result'))
         expect(settledReads).toBe(0)
         tree.unmount()
         stop()
@@ -1111,7 +1131,7 @@ describe('MessagePartsRenderer', () => {
       }
     )
 
-    it('replaces an empty addressed block’s placeholder on its first suffix without a whole-row refresh', async () => {
+    it('keeps the addressed placeholder until the first complete word is presented', async () => {
       const ipc = projectionIpc()
       const store = new MessageProjectionService()
       const target = { kind: 'topic', topicId: 't' } as const
@@ -1132,17 +1152,27 @@ describe('MessagePartsRenderer', () => {
           {renderPartsTree(parts, msg({ partIds: ['answer'], status: 'pending' }))}
         </ProjectionReaderProvider>
       )
-      expect(screen.getByRole('status')).toBeVisible()
+      expect(await screen.findByRole('status')).toBeVisible()
       act(() =>
         ipc.emit(attachment.subscriptionId, {
           kind: 'topic',
           type: 'parts',
           revision: 1,
-          patches: [{ type: 'part-append', partId: 'answer', text: 'First words' }]
+          patches: [{ type: 'part-append', partId: 'answer', text: 'Hello' }]
         })
       )
-      expectNodeBefore(screen.getByTestId('mock-markdown'), screen.getByRole('status'))
-      expect(screen.getByTestId('mock-markdown')).toHaveTextContent('First words')
+      expect(screen.getByRole('status')).toBeVisible()
+      expect(screen.queryByText('Hello')).toBeNull()
+      act(() =>
+        ipc.emit(attachment.subscriptionId, {
+          kind: 'topic',
+          type: 'parts',
+          revision: 2,
+          patches: [{ type: 'part-append', partId: 'answer', text: ' world' }]
+        })
+      )
+      await waitFor(() => expect(screen.getByTestId('mock-markdown')).toHaveTextContent('Hello'))
+      expect(screen.queryByRole('status')).toBeNull()
       tree.unmount()
       stop()
     })
@@ -2778,7 +2808,7 @@ describe('MessagePartsRenderer', () => {
       expectInOrder()
     })
 
-    it('shows intermediate prose between live tool folds', () => {
+    it('shows intermediate prose between live tool folds', async () => {
       activateTurn('streaming')
       renderParts(
         [
@@ -2787,7 +2817,7 @@ describe('MessagePartsRenderer', () => {
           { type: 'text', text: 'Second update' },
           { type: 'reasoning', text: 'Checking result', state: 'done' },
           toolPart('edit'),
-          { type: 'text', text: 'Final answer', state: 'streaming' }
+          { type: 'text', text: 'Final answer ', state: 'streaming' }
         ] as unknown as CherryMessagePart[],
         msg({ status: 'pending' }),
         {},
@@ -2795,7 +2825,7 @@ describe('MessagePartsRenderer', () => {
       )
 
       for (const text of ['First update', 'Second update', 'Final answer']) {
-        expect(screen.getByText(text).closest('[data-testid="live-tool-group"]')).toBeNull()
+        expect((await screen.findByText(text)).closest('[data-testid="live-tool-group"]')).toBeNull()
       }
       expect(
         screen.getByText('First update').compareDocumentPosition(screen.getByText('Second update')) &
@@ -3201,7 +3231,7 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByText('Final answer')).toBeInTheDocument()
     })
 
-    it('settles a standalone awaiting AskUser tool in a terminal snapshot', () => {
+    it('preserves a standalone awaiting AskUser tool in a terminal snapshot', () => {
       renderParts([
         {
           ...toolPart('ask', 'approval-requested', 'AskUserQuestion'),
@@ -3209,7 +3239,7 @@ describe('MessagePartsRenderer', () => {
         }
       ] as unknown as CherryMessagePart[])
 
-      expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'cancelled')
+      expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'waiting')
     })
 
     it('keeps completed reasoning visible when thinking auto-collapse is disabled', () => {

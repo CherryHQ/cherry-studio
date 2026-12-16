@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildToolResponseFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { agentInlineResultPresentationRegistry } from '../agentInlineResultPresentationRegistry'
@@ -32,9 +32,9 @@ describe('agentInlineResultPresentationRegistry', () => {
       callProviderMetadata: { cherry: { tool: metadata } },
       output: { content: 'Navigate link created: /settings/provider?id=provider-1', metadata }
     } as CherryMessagePart
-    const response = buildToolResponseFromPart(part)
-    expect(response?.tool.type).toBe('provider')
+    const view = projectToolCall(part)
+    expect(view?.identity.toolType).toBe('provider')
     expect(agentInlineResultPresentationRegistry.isResultPart(part)).toBe(false)
-    expect(agentInlineResultPresentationRegistry.renderResult(response!)).toBeUndefined()
+    expect(agentInlineResultPresentationRegistry.renderResult(view!)).toBeUndefined()
   })
 })

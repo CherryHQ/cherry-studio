@@ -49,7 +49,8 @@ export const pluginSkillSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),
-  relativeDir: z.string()
+  relativeDir: z.string(),
+  installedSkillId: z.string().optional()
 })
 
 export const pluginMcpServerSummarySchema = z.object({
@@ -59,7 +60,8 @@ export const pluginMcpServerSummarySchema = z.object({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   baseUrl: z.string().optional(),
-  sourceFile: z.string()
+  sourceFile: z.string(),
+  installedServerId: z.string().optional()
 })
 
 export const pluginDiagnosticSchema = z.object({
@@ -108,6 +110,26 @@ export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>
 export type PluginInstallPreview = z.infer<typeof pluginInstallPreviewSchema>
 export type PluginInstallSourceRequest = z.infer<typeof pluginInstallSourceInputSchema>
 
+export const localPluginPlacementSchema = z.object({
+  sourceName: z.string(),
+  directoryPath: z.string()
+})
+
+export const localPluginCandidateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  version: z.string(),
+  description: z.string().optional(),
+  directoryPath: z.string(),
+  skillCount: z.number().int().nonnegative(),
+  mcpServerCount: z.number().int().nonnegative(),
+  status: z.enum(['available', 'installed']),
+  placements: z.array(localPluginPlacementSchema)
+})
+
+export type LocalPluginPlacement = z.infer<typeof localPluginPlacementSchema>
+export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
+
 export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
@@ -135,6 +157,14 @@ export const pluginRequestSchemas = {
     input: z.void(),
     output: z.array(pluginCatalogItemSchema)
   }),
+  'plugin.discover_local': defineRoute({
+    input: z.void(),
+    output: z.array(localPluginCandidateSchema)
+  }),
+  'plugin.get': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    output: pluginCatalogItemSchema.nullable()
+  }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
     output: pluginDescriptorSummarySchema
@@ -154,6 +184,10 @@ export const pluginRequestSchemas = {
   }),
   'plugin.install.preview': defineRoute({
     input: pluginInstallSourceInputSchema,
+    output: pluginInstallPreviewSchema
+  }),
+  'plugin.install.preview_archive': defineRoute({
+    input: z.object({ buffer: z.instanceof(ArrayBuffer), fileName: z.string().min(1).max(255) }).strict(),
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({
