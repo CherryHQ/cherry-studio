@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "Das Archiv sollte ein Verzeichnis mit SKILL.md enthalten",
   "extensions.install.skill.dropzone_label": ".zip-Skill-Archiv hierher ziehen oder auswählen",
   "extensions.install.skill.local_folder_placeholder": "Lokales Skill-Verzeichnis auswählen oder eingeben",
+  "extensions.install.skill.no_skills": "Diese Quelle enthält keine Skills (SKILL.md) und kann nicht über „Skills“ installiert werden.",
+  "extensions.install.skill.no_skills_mcp_only": "Diese Quelle enthält keine Skills (SKILL.md). Sie definiert nur MCP-Server. Installieren Sie sie über „Plugins“.",
   "extensions.install.skill.title": "Skill installieren",
   "extensions.install.skill.unsupported_file": "Nicht unterstützter Dateityp. Wählen Sie einen Ordner oder ein .zip-Archiv.",
   "extensions.install.source_file": "Archiv / JSON",

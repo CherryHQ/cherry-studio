@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "L’archivio deve contenere una directory SKILL.md",
   "extensions.install.skill.dropzone_label": "Trascina o scegli un archivio .zip della competenza",
   "extensions.install.skill.local_folder_placeholder": "Seleziona o inserisci una directory locale della competenza",
+  "extensions.install.skill.no_skills": "Questa fonte non contiene competenze (SKILL.md) e non può essere installata da Competenze.",
+  "extensions.install.skill.no_skills_mcp_only": "Questa fonte non contiene competenze (SKILL.md). Definisce solo server MCP. Installala da Plugin.",
   "extensions.install.skill.title": "Installa competenza",
   "extensions.install.skill.unsupported_file": "Tipo di file non supportato. Scegli una cartella o un archivio .zip.",
   "extensions.install.source_file": "Archivio / JSON",

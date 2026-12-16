@@ -1177,6 +1177,40 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(reloaded?.skills[0]?.installedSkillId).toBe(projectedSkills[0]?.id)
   })
 
+  it('rejects an MCP-only Skills confirmation, cleans up and allows a fresh plugin install', async () => {
+    const target = path.join(tempRoot, 'docs-tools')
+    writeFile(target, 'mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'node', args: ['docs.js'] } } }))
+    const source = { kind: 'local_dir', target } as const
+    const preview = await manager.previewInstall(source, 'win-1')
+    expect(preview.skills).toHaveLength(0)
+    expect(preview.mcpServers).toHaveLength(1)
+
+    await expect(manager.confirmInstall(preview.previewId, 'win-1', { minProjectedSkills: 1 })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+    expect(pluginInstallationService.getById(preview.pluginId)).toBeNull()
+    expect(mcpServerService.listBySourcePluginId(preview.pluginId)).toHaveLength(0)
+    expect(fs.existsSync(path.join(tempRoot, 'staging', preview.previewId))).toBe(false)
+
+    const retry = await manager.previewInstall(source, 'win-1')
+    const installed = await manager.confirmInstall(retry.previewId, 'win-1')
+    expect(installed.skills).toHaveLength(0)
+    expect(installed.mcpServers).toHaveLength(1)
+    expect(mcpServerService.listBySourcePluginId(installed.id)).toHaveLength(1)
+  })
+
+  it('projects both skills and MCP servers when confirming a mixed package from Skills', async () => {
+    const target = path.join(tempRoot, 'mixed-tools')
+    writeFile(target, 'skills/lint/SKILL.md', '---\nname: lint\ndescription: Run lint\n---\n# Lint')
+    writeFile(target, 'mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'node', args: ['docs.js'] } } }))
+    const preview = await manager.previewInstall({ kind: 'local_dir', target }, 'win-1')
+    const installed = await manager.confirmInstall(preview.previewId, 'win-1', { minProjectedSkills: 1 })
+    expect(installed.skills).toHaveLength(1)
+    expect(installed.skills[0]?.installedSkillId).toBeTruthy()
+    expect(installed.mcpServers).toHaveLength(1)
+    expect(installed.mcpServers[0]?.installedServerId).toBeTruthy()
+  })
+
   it('installs standalone mcp.json without plugin.json, hydrates via plugin_component, and uninstalls cleanly', async () => {
     const dir = path.join(tempRoot, 'standalone-mcp-config-bundle')
     writeFile(

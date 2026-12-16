@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "压缩包内应包含 SKILL.md 目录",
   "extensions.install.skill.dropzone_label": "拖入或选择 .zip 技能压缩包",
   "extensions.install.skill.local_folder_placeholder": "选择或输入本地技能目录路径",
+  "extensions.install.skill.no_skills": "此来源不含任何技能（SKILL.md），无法从“技能”安装。",
+  "extensions.install.skill.no_skills_mcp_only": "此来源不含任何技能（SKILL.md），仅定义了 MCP 服务器。请从“插件”安装。",
   "extensions.install.skill.title": "安装技能",
   "extensions.install.skill.unsupported_file": "不支持的文件类型。请选择文件夹或 .zip 压缩包。",
   "extensions.install.source_file": "压缩包 / 文件",

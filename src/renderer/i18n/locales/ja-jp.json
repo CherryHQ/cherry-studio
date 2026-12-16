@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "アーカイブには SKILL.md を含むディレクトリが必要です",
   "extensions.install.skill.dropzone_label": ".zip スキルアーカイブをドロップまたは選択",
   "extensions.install.skill.local_folder_placeholder": "ローカルスキルディレクトリを選択または入力",
+  "extensions.install.skill.no_skills": "このソースにはスキル（SKILL.md）が含まれていないため、「スキル」からはインストールできません。",
+  "extensions.install.skill.no_skills_mcp_only": "このソースにはスキル（SKILL.md）が含まれていません。MCP サーバーのみが定義されています。「プラグイン」からインストールしてください。",
   "extensions.install.skill.title": "スキルをインストール",
   "extensions.install.skill.unsupported_file": "未対応のファイル形式です。フォルダまたは .zip アーカイブを選択してください。",
   "extensions.install.source_file": "アーカイブ / JSON",

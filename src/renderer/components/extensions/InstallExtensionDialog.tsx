@@ -70,6 +70,7 @@ export function InstallExtensionDialog({
   const [installing, setInstalling] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
+  const isMissingRequiredSkills = isSkillScope && preview?.skills.length === 0
   const previewRef = useRef<PluginInstallPreview | null>(null)
   previewRef.current = preview
 
@@ -327,11 +328,14 @@ export function InstallExtensionDialog({
   }
 
   const handleConfirm = async () => {
-    if (!preview) return
+    if (!preview || isMissingRequiredSkills) return
     setInstalling(true)
     setErrorMessage(null)
     try {
-      const installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
+      const installed = await ipcApi.request('plugin.install.confirm', {
+        previewId: preview.previewId,
+        ...(isSkillScope && { requireSkills: true })
+      })
       await Promise.allSettled([
         invalidateCache('/mcp-servers'),
         installed.skills.length > 0 ? invalidateSkills() : Promise.resolve()
@@ -532,7 +536,20 @@ export function InstallExtensionDialog({
             {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
           </div>
         ) : (
-          <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
+          <>
+            {isMissingRequiredSkills && (
+              <Alert
+                type="error"
+                showIcon
+                description={
+                  preview.mcpServers.length > 0
+                    ? t('extensions.install.skill.no_skills_mcp_only')
+                    : t('extensions.install.skill.no_skills')
+                }
+              />
+            )}
+            <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
+          </>
         )}
 
         <DialogFooter>
@@ -586,7 +603,7 @@ export function InstallExtensionDialog({
                 type="button"
                 size="sm"
                 className="h-8"
-                disabled={installing}
+                disabled={installing || isMissingRequiredSkills}
                 onClick={() => void handleConfirm()}>
                 {installing
                   ? t('settings.plugins.installing')
