@@ -1,7 +1,7 @@
 import { CircleXIcon, ArrowUpRight } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { FallbackProps } from '@cherrystudio/ui'
@@ -37,6 +37,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
   const [loading, setLoading] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
+  const versionRequestSeqRef = useRef(0)
   const runtimeStatus = useMcpRuntimeStatus(server.id, server.isActive)
   const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
 
@@ -48,11 +49,22 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   // The list only reads existing connections; connecting here would start OAuth for every card.
   const fetchServerVersion = useCallback(async (s: McpServer, connect = false) => {
     if (!s.isActive) return
+    const seq = ++versionRequestSeqRef.current
     try {
       const v = await ipcApi.request('mcp.server.get_version', { serverId: s.id, connect })
-      setVersion(v)
+      if (versionRequestSeqRef.current === seq) {
+        setVersion(v)
+      }
     } catch {
-      setVersion(null)
+      if (versionRequestSeqRef.current === seq) {
+        setVersion(null)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      versionRequestSeqRef.current += 1
     }
   }, [])
 
@@ -60,10 +72,11 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
     if (server.isActive) {
       void fetchServerVersion(server)
     } else {
+      versionRequestSeqRef.current += 1
       setVersion(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [server.isActive, server.id, runtimeStatus.state, fetchServerVersion])
+  }, [server.isActive, server.id, runtimeStatus.state, runtimeStatus.lastCheckedAt, fetchServerVersion])
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
