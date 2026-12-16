@@ -40,6 +40,7 @@ import { oauthHandlers } from './oauth'
 import { openclawHandlers } from './openclaw'
 import { ovmsHandlers } from './ovms'
 import { pdfjsHandlers } from './pdfjs'
+import { pluginHandlers } from './plugin'
 import { printHandlers } from './print'
 import { profileHandlers } from './profile'
 import { providerHandlers } from './provider'
@@ -51,6 +52,7 @@ import { selectionHandlers } from './selection'
 import { skillHandlers } from './skill'
 import { systemHandlers } from './system'
 import { tabHandlers } from './tab'
+import { terminalHandlers } from './terminal'
 import { toolResultHandlers } from './toolResult'
 import { traceHandlers } from './trace'
 import { translateHandlers } from './translate'
@@ -109,6 +111,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...openclawHandlers,
   ...ovmsHandlers,
   ...pdfjsHandlers,
+  ...pluginHandlers,
   ...printHandlers,
   ...assistantHandlers,
   ...profileHandlers,
@@ -120,6 +123,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...selectionHandlers,
   ...skillHandlers,
   ...systemHandlers,
+  ...terminalHandlers,
   ...tabHandlers,
   ...translateHandlers,
   ...toolResultHandlers,

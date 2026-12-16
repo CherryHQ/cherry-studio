@@ -99,9 +99,9 @@ export function AgentSubscriptionUsage({
   const refreshLabel = t('common.refresh')
 
   return (
-    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-3">
-      <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
-        <h3 id={titleId} className="text-xs font-medium text-muted-foreground">
+    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-2">
+      <div className="mb-2 flex min-h-7 items-center gap-1">
+        <h3 id={titleId} className="text-xs font-medium text-popover-foreground">
           {t('agent.right_pane.info.subscription_quota')}
         </h3>
         <Tooltip content={refreshLabel}>

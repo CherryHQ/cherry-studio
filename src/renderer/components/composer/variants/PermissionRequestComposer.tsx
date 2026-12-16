@@ -4,35 +4,41 @@ import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
+import {
+  formatShellCommandArgv,
+  isAllowApprovalDecision,
+  type ToolApprovalOption
+} from '@cherrystudio/agent-runtime/tools'
 import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Kbd, Textarea } from '@cherrystudio/ui'
+import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { MessageDisclosure } from '@renderer/components/chat/messages/blocks/MessageDisclosure'
+import { TerminalOutput } from '@renderer/components/chat/messages/tools/agent/TerminalOutput'
 import {
-  getAgentConfigToolKind,
-  getExternalToolDisclosure,
   isValidAgentToolsType,
-  readExternalTool,
-  renderTool,
-  TerminalOutput,
-  UnknownToolRenderer
-} from '@renderer/components/chat/messages/tools/agent'
+  resolveAgentToolPresentation,
+  resolveCanonicalToolPresentation
+} from '@renderer/components/chat/messages/tools/agent/toolRendererRegistry'
+import { UnknownToolRenderer } from '@renderer/components/chat/messages/tools/agent/UnknownToolRenderer'
+import { getAgentConfigToolKind } from '@renderer/components/chat/messages/tools/model/agentConfigTool'
+import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
-import { ToolDisclosure, type ToolDisclosureItem } from '@renderer/components/chat/messages/tools/shared/ToolDisclosure'
-import type { ToolResponseLike } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import CopyButton from '@renderer/components/CopyButton'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
+import { KB_MANAGE_TOOL_NAME, kbManageInputSchema } from '@shared/ai/builtinTools'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
-import type { ExternalToolPresentation } from '@shared/ai/externalTool'
-import { isLocalAllowDecision, type LocalPermissionOption, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
+import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import type { ComposerOverride } from '../ComposerContext'
 import { AgentConfigChangePreview } from './AgentConfigChangePreview'
@@ -69,7 +75,7 @@ const LOCAL_PERMISSION_LABEL_KEYS = {
 
 type TranslateFn = ReturnType<typeof useTranslation>['t']
 
-function resolveLocalPermissionLabel(option: LocalPermissionOption, t: TranslateFn): string {
+function resolveLocalPermissionLabel(option: ToolApprovalOption, t: TranslateFn): string {
   if (!option.label) return option.name
   switch (option.label) {
     case 'allow_always_target':
@@ -99,7 +105,7 @@ function measureLabelColumns(text: string): number {
 }
 
 function shouldStackLocalPermissionOptions(
-  entries: readonly { option: LocalPermissionOption; buttonLabel: string }[],
+  entries: readonly { option: ToolApprovalOption; buttonLabel: string }[],
   {
     keyboardShortcuts,
     primaryAllowOption,
@@ -107,8 +113,8 @@ function shouldStackLocalPermissionOptions(
     containerWidth
   }: {
     keyboardShortcuts: boolean
-    primaryAllowOption: LocalPermissionOption | undefined
-    primaryRejectOption: LocalPermissionOption | undefined
+    primaryAllowOption: ToolApprovalOption | undefined
+    primaryRejectOption: ToolApprovalOption | undefined
     containerWidth: number
   }
 ): boolean {
@@ -119,7 +125,7 @@ function shouldStackLocalPermissionOptions(
   if (entries.some((entry) => measureLabelColumns(entry.buttonLabel) > COMPACT_PERMISSION_LABEL_MAX_COLUMNS)) {
     return true
   }
-  const hasShortcutBadge = (option: LocalPermissionOption) =>
+  const hasShortcutBadge = (option: ToolApprovalOption) =>
     keyboardShortcuts && (option === primaryAllowOption || option === primaryRejectOption)
   const totalColumns = entries.reduce(
     (sum, entry) => sum + measureLabelColumns(entry.buttonLabel) + 4 + (hasShortcutBadge(entry.option) ? 4 : 0),
@@ -144,12 +150,12 @@ function shouldStackLocalPermissionOptions(
 }
 
 function orderLocalPermissionOptions(
-  options: readonly LocalPermissionOption[],
-  primaryAllowOption: LocalPermissionOption | undefined,
-  primaryRejectOption: LocalPermissionOption | undefined,
+  options: readonly ToolApprovalOption[],
+  primaryAllowOption: ToolApprovalOption | undefined,
+  primaryRejectOption: ToolApprovalOption | undefined,
   stacked: boolean
-): LocalPermissionOption[] {
-  const isAllow = (option: LocalPermissionOption) => isLocalAllowDecision(option.decision)
+): ToolApprovalOption[] {
+  const isAllow = (option: ToolApprovalOption) => isAllowApprovalDecision(option.decision)
   const secondaryAllows = options.filter((option) => isAllow(option) && option !== primaryAllowOption)
   const otherRejects = options.filter((option) => !isAllow(option) && option !== primaryRejectOption)
 
@@ -190,13 +196,14 @@ type PermissionRequestComposerOverrideOptions = {
   agentName?: string
 }
 
-function isMcpToolResponse(toolResponse: ToolResponseLike): toolResponse is McpToolResponse {
-  return toolResponse.tool.type === 'mcp'
+function isMcpToolCall(toolCall: ToolCallView): boolean {
+  return toolCall.identity.toolType === 'mcp' && toolCall.identity.mcp !== undefined
 }
 
-function normalizeArgs(args: ToolResponseLike['arguments']): Record<string, unknown> | unknown[] | null {
+function normalizeArgs(args: unknown): Record<string, unknown> | unknown[] | null {
   if (args === undefined || args === null) return null
-  if (typeof args === 'object') return args
+  if (Array.isArray(args)) return args
+  if (isPlainRecord(args)) return args
   return { value: args }
 }
 
@@ -210,9 +217,10 @@ const BUILTIN_TOOLS_WITH_OWN_PREVIEW_SCROLL = new Set<string>([
   AgentToolsType.Write
 ])
 
-function renderBuiltinPreviewChildren(toolName: string, children: ToolDisclosureItem['children']) {
+function BuiltinPreviewContent({ toolName, renderBody }: { toolName: string; renderBody: () => React.ReactNode }) {
+  const children = renderBody()
   if (children === undefined || children === null || BUILTIN_TOOLS_WITH_OWN_PREVIEW_SCROLL.has(toolName)) {
-    return children
+    return <>{children}</>
   }
 
   return (
@@ -239,77 +247,120 @@ export function createPermissionRequestComposerOverride({
   }
 }
 
-function stripLocalPermissionEnvelope(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('localPermissionOptions' in value)) {
-    return value
-  }
-  const rest = { ...(value as Record<string, unknown>) }
-  delete rest.localPermissionOptions
-  return rest
-}
-
-function BuiltinPermissionPreview({ toolResponse }: { toolResponse: NormalToolResponse }) {
-  const toolName = toolResponse.tool.name
-  const rawInput = toolResponse.arguments as Record<string, unknown> | string | undefined
-  const externalTool = readExternalTool(toolName, rawInput)
-  const input = stripLocalPermissionEnvelope(rawInput) as Record<string, unknown> | string | undefined
-  return (
-    <BuiltinPermissionToolDisclosure
-      key={externalTool ? 'external' : `tool:${toolName}`}
-      externalTool={externalTool}
-      input={input}
-      toolName={toolName}
-    />
-  )
-}
-
-function BuiltinPermissionToolDisclosure({
-  toolName,
-  input,
-  externalTool
-}: {
-  toolName: string
-  input: Record<string, unknown> | string | undefined
-  externalTool: ExternalToolPresentation | undefined
-}) {
-  const renderedItem = externalTool
-    ? getExternalToolDisclosure({ tool: externalTool })
+function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
+  const toolName = toolCall.identity.displayName
+  const input = toolCall.input as Record<string, unknown> | string | undefined
+  const canonicalTool = toolCall.canonical
+  const presentation = canonicalTool
+    ? resolveCanonicalToolPresentation(canonicalTool, { toolCallId: undefined })
     : isValidAgentToolsType(toolName)
-      ? renderTool(toolName, input)
+      ? resolveAgentToolPresentation(toolName, input)
       : UnknownToolRenderer({ toolName, input })
 
-  const item: ToolDisclosureItem = {
-    ...renderedItem,
-    label: externalTool ? renderedItem.label : <PermissionPreviewHeader toolName={toolName} />,
-    children: renderBuiltinPreviewChildren(toolName, renderedItem.children),
-    classNames: {
-      ...renderedItem.classNames,
-      header: cn('px-3 py-2', renderedItem.classNames?.header),
-      body: cn('max-h-none overflow-visible bg-transparent p-2 text-foreground', renderedItem.classNames?.body)
-    }
-  }
+  const hasCustomLabel = canonicalTool?.kind === 'generic' || canonicalTool?.kind === 'custom'
+  const canonicalDescription =
+    canonicalTool && 'filePath' in canonicalTool
+      ? canonicalTool.filePath
+      : canonicalTool && 'title' in canonicalTool
+        ? canonicalTool.title
+        : canonicalTool?.kind === 'custom'
+          ? canonicalTool.fallback.title
+          : undefined
+  const canExpand = Boolean(presentation.renderBody)
 
   return (
-    <ToolDisclosure
-      className="w-full"
-      variant="light"
-      defaultActiveKey={[String(renderedItem.key ?? toolName)]}
-      items={[item]}
-    />
+    <div className="w-full overflow-clip bg-transparent [overflow-clip-margin:3px]">
+      <MessageDisclosure.Root defaultExpanded className="border-none">
+        <MessageDisclosure.Header className="w-fit gap-0">
+          <MessageDisclosure.Trigger
+            chevron="none"
+            expandable={canExpand}
+            className={cn(
+              'min-h-7 w-fit justify-start gap-2 rounded-md border-0 bg-transparent px-3 py-2 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
+              presentation.headerClassName
+            )}>
+            {hasCustomLabel ? (
+              presentation.header
+            ) : (
+              <PermissionPreviewHeader toolName={toolName} description={canonicalDescription} />
+            )}
+          </MessageDisclosure.Trigger>
+          {presentation.actions ? <div className="shrink-0">{presentation.actions}</div> : null}
+        </MessageDisclosure.Header>
+        {canExpand && presentation.renderBody && (
+          <MessageDisclosure.Content
+            lazy
+            deferMount
+            data-testid={`collapse-content-${presentation.key}`}
+            className={cn(
+              'mt-1.5 max-h-none overflow-visible rounded-xl bg-transparent p-2 text-[13px] leading-5 text-foreground',
+              presentation.bodyClassName
+            )}>
+            <BuiltinPreviewContent toolName={toolName} renderBody={presentation.renderBody} />
+          </MessageDisclosure.Content>
+        )}
+      </MessageDisclosure.Root>
+    </div>
   )
 }
 
 type ConfigPreviewProps = { data?: ConfigPreview; failed: boolean }
 
+function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupId?: string }) {
+  const { t } = useTranslation()
+  const {
+    data: item,
+    isLoading,
+    error
+  } = useQuery('/knowledge-items/:id', {
+    params: { id: groupId ?? '' },
+    enabled: groupId !== undefined
+  })
+
+  if (groupId === undefined) {
+    return <li className="break-all">{t('agent.toolPermission.knowledge.root')}</li>
+  }
+
+  if (isLoading) {
+    return <li className="break-all">{t('common.loading')}</li>
+  }
+
+  const folder =
+    !error && item?.baseId === baseId && item.type === 'directory'
+      ? item.data.relativePath || getKnowledgeItemDisplayTitle(item)
+      : undefined
+
+  if (folder) {
+    return <li className="break-all">{folder}</li>
+  }
+
+  const unresolvedText = error
+    ? isDataApiResourceNotFoundError(error, 'KnowledgeItem')
+      ? t('agent.toolPermission.knowledge.unresolvedNotFound')
+      : t('agent.toolPermission.knowledge.unresolved')
+    : item && item.baseId !== baseId
+      ? t('agent.toolPermission.knowledge.unresolvedWrongBase')
+      : t('agent.toolPermission.knowledge.unresolved')
+
+  return (
+    <li className="break-words text-warning-subtle-foreground">
+      <span className="inline-flex items-start gap-1 align-top">
+        <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+        <span>{unresolvedText}</span>
+      </span>
+    </li>
+  )
+}
+
 function McpPermissionPreview({
-  toolResponse,
+  toolCall,
   configPreview
 }: {
-  toolResponse: McpToolResponse
+  toolCall: ToolCallView
   configPreview: ConfigPreviewProps | null
 }) {
   const { t } = useTranslation()
-  const args = normalizeArgs(stripLocalPermissionEnvelope(toolResponse.arguments) as ToolResponseLike['arguments'])
+  const args = normalizeArgs(toolCall.input)
   const argsPreview = args ? (
     <ScrollArea
       viewportProps={{ className: 'overflow-x-hidden', 'data-testid': 'permission-mcp-args-scroll' }}
@@ -327,7 +378,10 @@ function McpPermissionPreview({
         <AgentConfigChangePreview {...configPreview} args={argsPreview} />
       ) : (
         <>
-          <PermissionPreviewHeader toolName={toolResponse.tool.name} description={toolResponse.tool.description} />
+          <PermissionPreviewHeader
+            toolName={toolCall.identity.displayName}
+            description={toolCall.identity.mcp?.description}
+          />
           {argsPreview}
         </>
       )}
@@ -335,14 +389,35 @@ function McpPermissionPreview({
   )
 }
 
-function getShellCommand(toolResponse: ToolResponseLike): string | undefined {
-  if (isMcpToolResponse(toolResponse) || !['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)) {
+function getShellPreview(
+  toolCall: ToolCallView,
+  commandPolicy?: CommandApprovalDetails
+): { command: string; cwd?: string } | undefined {
+  const canonicalTool = toolCall.canonical
+  const isShellName = ['Bash', 'bash', 'pwsh', 'powershell'].includes(toolCall.identity.displayName)
+  if (isMcpToolCall(toolCall) || (!isShellName && canonicalTool?.kind !== 'shell')) {
     return undefined
   }
-  const args = toolResponse.arguments
-  return args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' && args.command
-    ? args.command
-    : undefined
+  const args = isPlainRecord(toolCall.input) ? toolCall.input : undefined
+  const rawCommand = nonEmptyString(args?.command)
+  let command: string | undefined
+  if (rawCommand) {
+    const argv =
+      Array.isArray(args?.args) && args.args.every((item): item is string => typeof item === 'string')
+        ? args.args
+        : undefined
+    command = argv?.length ? formatShellCommandArgv(rawCommand, argv) : rawCommand
+  } else if (canonicalTool?.kind === 'shell') {
+    command = nonEmptyString(canonicalTool.command)
+  }
+  if (!command) return undefined
+
+  const cwd =
+    nonEmptyString(commandPolicy?.cwd) ??
+    (canonicalTool?.kind === 'shell' ? nonEmptyString(canonicalTool.cwd) : undefined) ??
+    nonEmptyString(args?.cwd)
+
+  return { command, ...(cwd && { cwd }) }
 }
 
 function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }) {
@@ -434,22 +509,52 @@ function CommandPolicySummary({
 }
 
 function PermissionPreview({
-  toolResponse,
+  toolCall,
   configPreview
 }: {
-  toolResponse: ToolResponseLike
+  toolCall: ToolCallView
   configPreview: ConfigPreviewProps | null
 }) {
-  if (isMcpToolResponse(toolResponse)) {
-    return <McpPermissionPreview toolResponse={toolResponse} configPreview={configPreview} />
-  }
+  const { t } = useTranslation()
+  const { identity, canonical, input } = toolCall
+  const isKnowledgeTool =
+    identity.displayName === KB_MANAGE_TOOL_NAME &&
+    (identity.toolType === 'builtin' ||
+      (identity.mcp !== undefined && ['cherry-tools', 'cherry_tools'].includes(identity.mcp.serverId)))
+  const knowledgeInput = isKnowledgeTool ? kbManageInputSchema.safeParse(input).data : undefined
+  const baseId = knowledgeInput?.action === 'add' ? knowledgeInput.baseId : undefined
+  const groupIds = knowledgeInput?.items?.map((item) => item.groupId ?? knowledgeInput.groupId) ?? [
+    knowledgeInput?.groupId
+  ]
+  const destinationsLabel = t('agent.toolPermission.knowledge.destinations')
+  const showMcpPreview =
+    isMcpToolCall(toolCall) &&
+    (!canonical || canonical.kind === 'generic' || canonical.kind === 'custom' || configPreview !== null)
 
-  return <BuiltinPermissionPreview toolResponse={toolResponse} />
+  return (
+    <>
+      {baseId ? (
+        <ScrollArea className="max-h-28 border-b border-border text-xs" contentProps={{ className: 'px-3 py-2' }}>
+          <div className="mb-1 font-medium">{destinationsLabel}</div>
+          <ol aria-label={destinationsLabel} className={cn(groupIds.length > 1 && 'list-decimal ps-5')}>
+            {groupIds.map((groupId, index) => (
+              <KnowledgeWriteDestination key={index} baseId={baseId} groupId={groupId} />
+            ))}
+          </ol>
+        </ScrollArea>
+      ) : null}
+      {showMcpPreview ? (
+        <McpPermissionPreview toolCall={toolCall} configPreview={configPreview} />
+      ) : (
+        <BuiltinPermissionPreview toolCall={toolCall} />
+      )}
+    </>
+  )
 }
 
 function getPermissionRequestSubtitle(request: PermissionRequestComposerRequest): string | null {
   const title = request.title.trim()
-  const toolName = request.toolResponse.tool.name.trim()
+  const toolName = request.toolCall.identity.displayName.trim()
 
   if (!title || title === toolName) return null
   return title
@@ -532,8 +637,7 @@ export default function PermissionRequestComposer({
   const rejectionReason = rejectionDraft.approvalId === request.approvalId ? rejectionDraft.value : ''
   // A typed reason means the user is denying — Enter must not approve behind their back.
   const hasRejectionReason = rejectionReason.trim().length > 0
-  const parsedOptions = LocalPermissionOptionsSchema.safeParse(request.toolResponse.arguments)
-  const localOptions = parsedOptions.success ? parsedOptions.data.localPermissionOptions : undefined
+  const localOptions = request.approvalOptions ?? request.toolCall.approvalPrompt?.options
   const optionWarnings = localOptions
     ? [...new Set(localOptions.flatMap((option) => (option.warning?.trim() ? [option.warning.trim()] : [])))]
     : []
@@ -543,7 +647,7 @@ export default function PermissionRequestComposer({
     : undefined
   const temporaryRejects = localOptions?.filter(
     (option) =>
-      !isLocalAllowDecision(option.decision) &&
+      !isAllowApprovalDecision(option.decision) &&
       !option.persistent &&
       option.label !== 'deny_always' &&
       option.label !== 'deny_always_host'
@@ -570,7 +674,7 @@ export default function PermissionRequestComposer({
         (option) => resolvedLocalOptions!.find((entry) => entry.option === option)!
       )
     : undefined
-  const configKind = getAgentConfigToolKind(request.toolResponse)
+  const configKind = getAgentConfigToolKind(request.toolCall)
   const { data: configPreview, error: configPreviewError } = useSWRImmutable(
     configKind ? ['ai.agent.preview_config_change', request.approvalId] : null,
     ([, approvalId]) => ipcApi.request('ai.agent.preview_config_change', { approvalId })
@@ -578,7 +682,7 @@ export default function PermissionRequestComposer({
   const cannotApprove = isSubmitting || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
   // The preview already shows the description, so an Agent config call needs no subtitle.
   const subtitle = configKind ? null : getPermissionRequestSubtitle(request)
-  const shellCommand = getShellCommand(request.toolResponse)
+  const shellPreview = getShellPreview(request.toolCall, request.commandPolicy)
 
   const respond = useCallback(
     async (input: MessageToolApprovalInput, action: 'approve' | 'deny') => {
@@ -724,22 +828,36 @@ export default function PermissionRequestComposer({
           ) : null}
         </div>
         {request.commandPolicy ? null : (
-          <PermissionRiskSummary toolName={request.toolResponse.tool.name} args={request.toolResponse.arguments} />
+          <PermissionRiskSummary
+            toolName={request.toolCall.identity.displayName}
+            args={
+              shellPreview
+                ? {
+                    ...(isPlainRecord(request.toolCall.input) ? request.toolCall.input : {}),
+                    command: shellPreview.command
+                  }
+                : request.toolCall.input
+            }
+          />
         )}
-        {shellCommand ? (
-          <ShellCommandPreview command={shellCommand} cwd={request.commandPolicy?.cwd} />
+        {shellPreview ? (
+          <ShellCommandPreview command={shellPreview.command} cwd={shellPreview.cwd} />
         ) : (
           <div
             className="mt-2 overflow-hidden rounded-[12px] bg-muted dark:bg-muted/30"
             data-testid="permission-preview">
             <PermissionPreview
-              toolResponse={request.toolResponse}
+              toolCall={request.toolCall}
               configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
             />
           </div>
         )}
         {request.commandPolicy ? (
-          <CommandPolicySummary policy={request.commandPolicy} command={shellCommand} showCwd={!shellCommand} />
+          <CommandPolicySummary
+            policy={request.commandPolicy}
+            command={shellPreview?.command}
+            showCwd={!shellPreview?.cwd}
+          />
         ) : null}
 
         {!localOptions && (
@@ -804,7 +922,7 @@ export default function PermissionRequestComposer({
             orderedLocalOptions.map(({ option, buttonLabel }) => {
               const isPrimaryAllow = option === primaryAllowOption
               const isPrimaryReject = option === primaryRejectOption
-              const isAllow = isLocalAllowDecision(option.decision)
+              const isAllow = isAllowApprovalDecision(option.decision)
               const buttonTitle = option.warning
                 ? `${buttonLabel}\n${option.warning}`
                 : isStackedLocalLayout

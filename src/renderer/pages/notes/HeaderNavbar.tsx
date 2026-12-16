@@ -303,7 +303,7 @@ const HeaderNavbar = ({
   }, [activeNode, notesTree])
 
   return (
-    <NavbarHeader className="home-navbar shrink-0 justify-start [border-bottom:1px_solid_var(--border)]">
+    <NavbarHeader className="home-navbar shrink-0 justify-start border-b-[0.5px] border-border">
       <RowFlex className="flex-[0_0_auto] items-center">
         {showWorkspace && (
           <Tooltip title={t('navbar.hide_sidebar')} delay={800}>
@@ -328,7 +328,7 @@ const HeaderNavbar = ({
           </Tooltip>
         )}
       </RowFlex>
-      <NavbarCenter className="min-w-0 flex-1">
+      <NavbarCenter className="min-w-0 flex-1 pl-2 font-medium">
         <div className="w-full overflow-hidden">
           <Breadcrumb className="**:data-[slot=breadcrumb-list]:flex-nowrap **:data-[slot=breadcrumb-list]:overflow-hidden **:data-[slot=breadcrumb-list]:whitespace-nowrap [&_[data-slot=breadcrumb-item]:last-child]:min-w-0 [&_[data-slot=breadcrumb-item]:last-child]:flex-1">
             <BreadcrumbList className="flex-nowrap gap-0 overflow-hidden">
@@ -372,7 +372,7 @@ const HeaderNavbar = ({
           </Breadcrumb>
         </div>
       </NavbarCenter>
-      <NavbarRight className="pr-0">
+      <NavbarRight className="min-w-0 flex-none gap-0.5 pr-0 pl-2">
         {canShowStarButton && (
           <Tooltip title={activeNode.isStarred ? t('notes.unstar') : t('notes.star')} delay={800}>
             <BaseNavbarIcon
