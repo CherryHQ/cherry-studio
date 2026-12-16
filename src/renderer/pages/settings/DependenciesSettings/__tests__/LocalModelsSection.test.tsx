@@ -589,7 +589,7 @@ describe('LocalModelsSection', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
   })
 
-  it('offers deployment for an unrated model and sorts by total weights even when a larger model is cached', async () => {
+  it('offers deployment for an unrated model and places a larger downloaded model ahead of it', async () => {
     const id = 'lfm2.5-1.2b-q4_k_m'
     const larger = 'qwen3.5-4b-q4_k_m'
     mockRequest.mockImplementation(async (route) =>
@@ -604,7 +604,7 @@ describe('LocalModelsSection', () => {
     )
     publishLocalModelStatus(larger, { status: 'ready', percent: 100, remainingDownloadBytes: 0 })
     render(<LocalModelsSection />)
-    const [card, cached] = await screen.findAllByRole('listitem')
+    const [cached, card] = await screen.findAllByRole('listitem')
     expect(within(card).getByText('LFM2.5-1.2B-Instruct')).toBeInTheDocument()
     expect(within(card).getByText('settings.dependencies.localModels.fit.unverified')).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.download' })).toBeEnabled()
@@ -669,46 +669,64 @@ describe('LocalModelsSection', () => {
     ).toBeDisabled()
   })
 
-  it('groups chat models by the vendor they are tuned for, marks this machine and explains an empty vendor', async () => {
+  it('sorts downloaded models before non-downloaded models, drops the vendor/status dropdown, and shows vendor-tuned models when matched, downloaded, or searched', async () => {
     const user = userEvent.setup()
+    publishLocalModelStatus('qwen3.5-9b-q4_k_m', { status: 'ready', percent: 100 })
+    publishLocalModelStatus('qwen3.5-9b-q4_0', { status: 'ready', percent: 100 })
     mockRequest.mockImplementation(async (route) =>
       route === 'local_model.list'
         ? {
-            host: { ...HOST, gpuVendor: 'amd' },
+            host: { ...HOST, gpuVendor: 'apple' },
             models: [
-              { id: 'qwen3.5-4b-q4_k_m', capability: 'llm', memory: { fit: 'recommended' } },
-              { id: 'qwen3.5-4b-q4_0', capability: 'llm', tunedFor: 'amd', memory: { fit: 'recommended' } }
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'qwen3.5-9b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 6_200_000_000,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'qwen3.5-4b-q4_0',
+                capability: 'llm',
+                tunedFor: 'amd',
+                weightBytes: 3_000_000_000,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'qwen3.5-9b-q4_0',
+                capability: 'llm',
+                tunedFor: 'amd',
+                weightBytes: 6_000_000_000,
+                memory: { fit: 'recommended' }
+              }
             ]
           }
         : undefined
     )
     render(<LocalModelsSection />)
-    const quants = () => screen.queryAllByRole('listitem').map((card) => within(card).queryByText(/^Q4_/)?.textContent)
 
     await screen.findAllByRole('listitem')
-    expect(quants()).toEqual(['Q4_K_M'])
+    expect(screen.queryByRole('button', { name: /vendor\./ })).not.toBeInTheDocument()
 
-    const openFilter = () => user.click(screen.getByRole('button', { name: /vendor\.|AMD|NVIDIA/ }))
-    await openFilter()
-    const amd = screen.getByRole('menuitemradio', { name: /AMD/ })
-    expect(within(amd).getByText('settings.dependencies.localModels.vendor.thisMachine')).toBeInTheDocument()
-    expect(screen.getByRole('menuitemradio', { name: /NVIDIA/ })).not.toHaveTextContent('thisMachine')
-    await user.click(amd)
-    expect(quants()).toEqual(['Q4_0'])
-    // A model tuned for another vendor still offers its download here.
-    expect(within(screen.getByRole('listitem')).getByRole('button', { name: /download/ })).toBeEnabled()
+    const namesAndQuants = () =>
+      screen.queryAllByRole('listitem').map((row) => {
+        const title = within(row).getByText(/^Qwen3\.5/).textContent
+        const quant = within(row).queryByText(/^Q4_/)?.textContent
+        return `${title} ${quant}`
+      })
 
-    await openFilter()
-    await user.click(screen.getByRole('menuitemradio', { name: /NVIDIA/ }))
-    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
-    expect(screen.getByText(/settings\.dependencies\.localModels\.vendor\.empty/)).toBeInTheDocument()
+    // Downloaded models (both generic Qwen3.5 9B Q4_K_M and downloaded AMD-tuned 9B Q4_0) sort ahead of lighter Q4_K_M 4B.
+    expect(namesAndQuants()).toEqual(['Qwen3.5 9B Q4_0', 'Qwen3.5 9B Q4_K_M', 'Qwen3.5 4B Q4_K_M'])
 
-    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'qwen')
-    expect(quants().sort()).toEqual(['Q4_0', 'Q4_K_M'])
-
-    await user.clear(screen.getByRole('searchbox', { name: 'models.search.placeholder' }))
-    await user.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.vendor.showRecommended' }))
-    expect(quants()).toEqual(['Q4_K_M'])
+    // Searching surfaces non-downloaded vendor-tuned models too.
+    const searchInput = screen.getByRole('searchbox', { name: 'models.search.placeholder' })
+    await user.type(searchInput, 'Q4_0')
+    expect(namesAndQuants()).toEqual(['Qwen3.5 9B Q4_0', 'Qwen3.5 4B Q4_0'])
   })
 
   it('lists a detected NPU as not enabled and leaves the row out when none was found', async () => {
@@ -732,133 +750,48 @@ describe('LocalModelsSection', () => {
     expect(screen.queryByText('settings.dependencies.localModels.machine.npu')).not.toBeInTheDocument()
   })
 
-  it('narrows to downloaded models, which is where a full disk sends the user to free space', async () => {
+  it('switches to All and clears search on Free up space so downloaded models sorted at the top are visible', async () => {
     const user = userEvent.setup()
+    const recommendedId = 'qwen3.5-4b-q4_k_m'
+    const amdId = 'qwen3.5-4b-q4_0'
     publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 })
     publishLocalModelStatus(OCR, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
-    mockRoutes(() => undefined)
+    publishLocalModelStatus(recommendedId, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
+    publishLocalModelStatus(amdId, { status: 'ready', percent: 100 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'apple' },
+            models: [
+              { id: EMBEDDING, capability: 'embedding', weightBytes: 600_000_000 },
+              { id: OCR, capability: 'ocr', weightBytes: 130_000_000 },
+              { id: recommendedId, capability: 'llm', weightBytes: 3_200_000_000, memory: { fit: 'recommended' } },
+              {
+                id: amdId,
+                capability: 'llm',
+                tunedFor: 'amd',
+                weightBytes: 3_000_000_000,
+                memory: { fit: 'recommended' }
+              }
+            ]
+          }
+        : undefined
+    )
     render(<LocalModelsSection />)
 
     await screen.findAllByRole('listitem')
-    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    await user.click(screen.getByRole('radio', { name: /settings\.dependencies\.localModels\.category\.ocr/ }))
+    expect(screen.queryByText('Q4_0')).not.toBeInTheDocument()
+
     await user.click(
       within(cardNamed('settings.dependencies.localModels.ocr.name')).getByRole('button', {
         name: 'settings.dependencies.localModels.freeSpace'
       })
     )
 
-    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
-    expect(
-      within(screen.getByRole('listitem')).getByText('settings.dependencies.localModels.embedding.name')
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', {
-        name: 'settings.dependencies.localModels.filter.downloaded'
-      })
-    ).toBeInTheDocument()
-  })
-
-  it('reveals ready models from other hardware vendors on Free up space and restores vendor filtering afterwards', async () => {
-    const user = userEvent.setup()
-    const recommendedId = 'qwen3.5-4b-q4_k_m'
-    const amdId = 'qwen3.5-4b-q4_0'
-    publishLocalModelStatus(recommendedId, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
-    publishLocalModelStatus(amdId, { status: 'ready', percent: 100 })
-    mockRequest.mockImplementation(async (route) =>
-      route === 'local_model.list'
-        ? {
-            host: { ...HOST, gpuVendor: 'amd' },
-            models: [
-              { id: recommendedId, capability: 'llm', memory: { fit: 'recommended' } },
-              { id: amdId, capability: 'llm', tunedFor: 'amd', memory: { fit: 'recommended' } }
-            ]
-          }
-        : undefined
-    )
-    render(<LocalModelsSection />)
-
-    await screen.findAllByRole('listitem')
-    expect(screen.queryByText('Q4_0')).not.toBeInTheDocument()
-
-    await user.click(
-      within(screen.getByRole('listitem')).getByRole('button', {
-        name: 'settings.dependencies.localModels.freeSpace'
-      })
-    )
-
     await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
-    expect(
-      screen.getByRole('button', { name: 'settings.dependencies.localModels.filter.downloaded' })
-    ).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.filter.downloaded' }))
-    await user.click(
-      screen.getByRole('menuitemradio', { name: /settings\.dependencies\.localModels\.vendor\.recommended/ })
-    )
-
-    await waitFor(() => expect(screen.queryByText('Q4_0')).not.toBeInTheDocument())
-  })
-
-  it('restores vendor filtering after Free up space when switching categories or clearing search', async () => {
-    const user = userEvent.setup()
-    const recommendedId = 'qwen3.5-4b-q4_k_m'
-    const amdId = 'qwen3.5-4b-q4_0'
-    publishLocalModelStatus(recommendedId, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
-    publishLocalModelStatus(amdId, { status: 'ready', percent: 100 })
-    mockRequest.mockImplementation(async (route) =>
-      route === 'local_model.list'
-        ? {
-            host: { ...HOST, gpuVendor: 'amd' },
-            models: [
-              { id: recommendedId, capability: 'llm', memory: { fit: 'recommended' } },
-              { id: amdId, capability: 'llm', tunedFor: 'amd', memory: { fit: 'recommended' } }
-            ]
-          }
-        : undefined
-    )
-    render(<LocalModelsSection />)
-
-    await screen.findAllByRole('listitem')
-    await user.click(
-      within(screen.getByRole('listitem')).getByRole('button', {
-        name: 'settings.dependencies.localModels.freeSpace'
-      })
-    )
-    await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
-
-    // Entering a search keeps cross-vendor matches visible, then clearing restores vendor filtering.
-    const searchInput = screen.getByRole('searchbox', { name: 'models.search.placeholder' })
-    await user.type(searchInput, 'Qwen3.5')
-    expect(screen.getByText('Q4_0')).toBeInTheDocument()
-    await user.clear(searchInput)
-    await waitFor(() => expect(screen.queryByText('Q4_0')).not.toBeInTheDocument())
-    expect(
-      screen.getByRole('button', {
-        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
-      })
-    ).toBeInTheDocument()
-
-    // Reset filter, re-enter Free up space, then switch category to restore vendor filtering.
-    await user.click(
-      screen.getByRole('button', {
-        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
-      })
-    )
-    await user.click(screen.getByRole('menuitem', { name: 'settings.dependencies.localModels.filter.reset' }))
-    await user.click(
-      await screen.findByRole('button', {
-        name: 'settings.dependencies.localModels.freeSpace'
-      })
-    )
-    await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
-
-    await user.click(screen.getByRole('radio', { name: /settings\.dependencies\.localModels\.category\.llm/ }))
-    await waitFor(() => expect(screen.queryByText('Q4_0')).not.toBeInTheDocument())
-    expect(
-      screen.getByRole('button', {
-        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
-      })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /common\.all/ })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('settings.dependencies.localModels.embedding.name')).toBeInTheDocument()
   })
 
   it('holds a loading placeholder instead of an empty result until the model list arrives', async () => {

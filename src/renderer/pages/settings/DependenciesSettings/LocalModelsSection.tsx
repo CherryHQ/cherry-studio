@@ -3,7 +3,6 @@ import {
   type LucideIcon,
   Boxes,
   Check,
-  ChevronDown,
   CircleAlert,
   CircleHelp,
   CirclePause,
@@ -34,9 +33,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
   HelpTooltip,
   InputGroup,
@@ -76,18 +72,17 @@ import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
-  LOCAL_MODEL_HARDWARE_VENDORS,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
   type LocalModelBundleId,
-  type LocalModelCapability,
-  type LocalModelHardwareVendor
+  type LocalModelCapability
 } from '@shared/data/presets/localModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
+// Align with settingsFlatGroupClassName (`px-4` + header `actionLayout="toolbar"`) when rebasing onto #27000.
 const flatGroupClassName = 'mt-10 border-t-0 pt-0 first:mt-0'
 const rowDividerClassName = 'my-0 border-t-0 bg-border/70'
 
@@ -188,9 +183,6 @@ const ENGINE_STATUS_KEYS = {
 } as const
 
 const BACKEND_LABELS = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU' } as const
-
-/** Brand names stay untranslated. */
-const VENDOR_LABELS = { amd: 'AMD', nvidia: 'NVIDIA', intel: 'Intel', apple: 'Apple' } as const
 
 /** Display metadata belongs to the installed model, not its capability. */
 const MODEL_CARDS = {
@@ -324,9 +316,6 @@ type ListedModels = OutputFor<'local_model.list'>
 type ListedModel = ListedModels['models'][number]
 type Host = ListedModels['host']
 type CategoryTab = 'all' | Category
-type StatusFilter = 'all' | 'downloaded' | 'notDownloaded'
-/** Chat models tuned for no vendor are the recommended set. */
-type VendorFilter = 'recommended' | LocalModelHardwareVendor
 
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
@@ -822,9 +811,6 @@ const LocalModelsSection: FC = () => {
   const [models, setModels] = useState<ListedModel[]>([])
   const [host, setHost] = useState<Host>()
   const [tab, setTab] = useState<CategoryTab>('all')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [vendor, setVendor] = useState<VendorFilter>('recommended')
-  const [freeSpaceActive, setFreeSpaceActive] = useState(false)
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
@@ -858,32 +844,29 @@ const LocalModelsSection: FC = () => {
 
   const unsupported =
     models.length > 0 && models.every((model) => model.capability !== 'llm' && statusOf(model.id) === 'unsupported')
+  const isDownloaded = (model: ListedModel) => statusOf(model.id) === 'ready'
   const available = models
     .filter((model) => model.capability === 'llm' || statusOf(model.id) !== 'unsupported')
-    .sort((a, b) => (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity))
+    .sort((a, b) => {
+      const aDownloaded = Number(isDownloaded(a))
+      const bDownloaded = Number(isDownloaded(b))
+      if (aDownloaded !== bDownloaded) return bDownloaded - aDownloaded
+      return (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity)
+    })
   // Language models come first: they are what most people open this page for.
   const categories = (Object.keys(CATEGORY_LABEL_KEYS) as Category[]).filter((category) =>
     available.some((model) => categoryOf(model.capability) === category)
   )
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
   const normalizedQuery = query.trim().toLowerCase()
-  // The vendor groups only chat models; search and Free up space look across every vendor.
-  const scoped =
-    normalizedQuery || (freeSpaceActive && statusFilter === 'downloaded')
-      ? available
-      : available.filter(
-          (model) =>
-            model.capability !== 'llm' || (vendor === 'recommended' ? !model.tunedFor : model.tunedFor === vendor)
-        )
+  // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded or searched explicitly.
+  const scoped = normalizedQuery
+    ? available
+    : available.filter(
+        (model) =>
+          model.capability !== 'llm' || !model.tunedFor || model.tunedFor === host?.gpuVendor || isDownloaded(model)
+      )
   const inTab = scoped.filter((model) => activeTab === 'all' || categoryOf(model.capability) === activeTab)
-  const emptyVendor =
-    !freeSpaceActive &&
-    vendor !== 'recommended' &&
-    (activeTab === 'all' || activeTab === 'llm') &&
-    !scoped.some((model) => model.capability === 'llm')
-      ? vendor
-      : undefined
-  const isDownloaded = (model: ListedModel) => statusOf(model.id) === 'ready'
   const incompatible = (model: ListedModel) =>
     model.capability === 'llm' &&
     !isDownloaded(model) &&
@@ -898,49 +881,12 @@ const LocalModelsSection: FC = () => {
     ]
     return text.join(' ').toLowerCase().includes(normalizedQuery)
   }
-  const matchesStatus = (model: ListedModel) =>
-    statusFilter === 'all' || (statusFilter === 'downloaded') === isDownloaded(model)
-  const filtered = inTab.filter((model) => matchesStatus(model) && matchesQuery(model))
-  // Searching or filtering by status is an explicit ask, so it never hides incompatible models.
-  const hidesIncompatible = !showIncompatible && !normalizedQuery && statusFilter !== 'downloaded'
+  const filtered = inTab.filter(matchesQuery)
+  // Searching is an explicit ask, so it never hides incompatible models.
+  const hidesIncompatible = !showIncompatible && !normalizedQuery
   const hiddenCount = hidesIncompatible ? filtered.filter(incompatible).length : 0
   const visible = hidesIncompatible ? filtered.filter((model) => !incompatible(model)) : filtered
   const anyIncompatible = filtered.some(incompatible)
-
-  const statusOptions = [
-    { value: 'all', label: t('settings.dependencies.localModels.filter.all'), count: inTab.length },
-    {
-      value: 'downloaded',
-      label: t('settings.dependencies.localModels.filter.downloaded'),
-      count: inTab.filter(isDownloaded).length
-    },
-    {
-      value: 'notDownloaded',
-      label: t('settings.dependencies.localModels.filter.notDownloaded'),
-      count: inTab.filter((model) => !isDownloaded(model)).length
-    }
-  ] as const
-
-  const statusLabel = statusOptions.find((option) => option.value === statusFilter)?.label
-  const vendorLabel = (option: VendorFilter) =>
-    option === 'recommended' ? t('settings.dependencies.localModels.vendor.recommended') : VENDOR_LABELS[option]
-
-  const vendorEmptyNote = emptyVendor && (
-    <p className="py-6 text-center text-muted-foreground text-sm">
-      {t('settings.dependencies.localModels.vendor.empty', { vendor: VENDOR_LABELS[emptyVendor] })}{' '}
-      <Button
-        type="button"
-        variant="link"
-        size="sm"
-        className="h-auto p-0 text-link text-sm"
-        onClick={() => {
-          setVendor('recommended')
-          setFreeSpaceActive(false)
-        }}>
-        {t('settings.dependencies.localModels.vendor.showRecommended')}
-      </Button>
-    </p>
-  )
 
   const renderRows = (list: ListedModel[]) =>
     list.map((model) => (
@@ -959,8 +905,14 @@ const LocalModelsSection: FC = () => {
         }}
         onFreeSpace={() => {
           setTab('all')
-          setStatusFilter('downloaded')
-          setFreeSpaceActive(true)
+          setQuery('')
+          const firstDownloaded = available.find(isDownloaded)
+          if (firstDownloaded) {
+            const targetId = firstDownloaded.id === 'funasr-nano-int8' ? 'voice-resources' : firstDownloaded.id
+            requestAnimationFrame(() => {
+              document.getElementById(targetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+            })
+          }
         }}
       />
     ))
@@ -1040,10 +992,7 @@ const LocalModelsSection: FC = () => {
             <SegmentedControl<CategoryTab>
               size="sm"
               value={activeTab}
-              onValueChange={(value) => {
-                setTab(value)
-                setFreeSpaceActive(false)
-              }}
+              onValueChange={setTab}
               options={[
                 {
                   value: 'all',
@@ -1067,92 +1016,20 @@ const LocalModelsSection: FC = () => {
                 }))
               ]}
             />
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 font-normal">
-                    {[
-                      !(freeSpaceActive && statusFilter === 'downloaded') && vendorLabel(vendor),
-                      statusFilter !== 'all' && statusLabel
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    <ChevronDown className="size-3.5 text-muted-foreground" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="min-w-[max(12rem,var(--radix-dropdown-menu-trigger-width))]">
-                  <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
-                    {t('settings.dependencies.localModels.filter.hardware')}
-                  </DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={vendor}
-                    onValueChange={(value) => {
-                      setVendor(value as VendorFilter)
-                      setFreeSpaceActive(false)
-                    }}>
-                    {(['recommended', ...LOCAL_MODEL_HARDWARE_VENDORS] as const).map((option) => (
-                      <DropdownMenuRadioItem key={option} value={option}>
-                        <span className="flex-1">{vendorLabel(option)}</span>
-                        {option === host?.gpuVendor && (
-                          <span className="text-info-subtle-foreground text-xs">
-                            {t('settings.dependencies.localModels.vendor.thisMachine')}
-                          </span>
-                        )}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
-                    {t('settings.dependencies.localModels.filter.downloadState')}
-                  </DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={statusFilter}
-                    onValueChange={(value) => {
-                      setStatusFilter(value as StatusFilter)
-                      setFreeSpaceActive(false)
-                    }}>
-                    {statusOptions.map((option) => (
-                      <DropdownMenuRadioItem key={option.value} value={option.value}>
-                        <span className="flex-1">{option.label}</span>
-                        <span className="text-foreground-tertiary text-xs tabular-nums">{option.count}</span>
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                  {(statusFilter !== 'all' || vendor !== 'recommended') && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          setStatusFilter('all')
-                          setVendor('recommended')
-                          setFreeSpaceActive(false)
-                        }}>
-                        {t('settings.dependencies.localModels.filter.reset')}
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <InputGroup className="h-8 w-56 max-w-full min-w-0">
-                <InputGroupAddon>
-                  <Search className="size-3.5" aria-hidden="true" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  type="search"
-                  value={query}
-                  placeholder={t('models.search.placeholder')}
-                  aria-label={t('models.search.placeholder')}
-                  onChange={(event) => {
-                    setQuery(event.target.value)
-                    setFreeSpaceActive(false)
-                  }}
-                />
-              </InputGroup>
-            </div>
+            <InputGroup className="ml-auto h-8 w-56 max-w-full min-w-0">
+              <InputGroupAddon>
+                <Search className="size-3.5" aria-hidden="true" />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                value={query}
+                placeholder={t('models.search.placeholder')}
+                aria-label={t('models.search.placeholder')}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </InputGroup>
           </div>
-          {visible.length === 0 && hiddenCount === 0 && !vendorEmptyNote ? (
+          {visible.length === 0 && hiddenCount === 0 ? (
             <SettingGroup variant="plain" className={flatGroupClassName}>
               <SettingDivider aria-hidden="true" className={rowDividerClassName} />
               <p className="py-10 text-center text-muted-foreground text-sm">
@@ -1163,9 +1040,8 @@ const LocalModelsSection: FC = () => {
           ) : (
             <div>
               {sections.map((section) => {
-                const showVendorEmpty = section.key === 'llm' && Boolean(vendorEmptyNote)
                 const showReveal = section.key === 'llm' && Boolean(revealRow)
-                if (section.models.length === 0 && !showVendorEmpty && !showReveal) return null
+                if (section.models.length === 0 && !showReveal) return null
                 return (
                   <SettingGroup key={section.key} variant="plain" className={flatGroupClassName}>
                     {section.title && (
@@ -1173,14 +1049,6 @@ const LocalModelsSection: FC = () => {
                     )}
                     <SettingDivider aria-hidden="true" className={rowDividerClassName} />
                     {section.models.length > 0 && <div role="list">{renderRows(section.models)}</div>}
-                    {showVendorEmpty && (
-                      <>
-                        {vendorEmptyNote}
-                        {section.models.length === 0 && (
-                          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-                        )}
-                      </>
-                    )}
                     {showReveal && (
                       <>
                         {revealRow}
