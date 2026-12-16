@@ -1211,7 +1211,9 @@ describe('buildAgentParams standard model parameters', () => {
   async function deepSeekRequestBody(
     apiModelId: string,
     customParameters: Model['customParameters'],
-    reasoningEffort?: AiChatRequest['reasoningEffort']
+    reasoningEffort?: AiChatRequest['reasoningEffort'],
+    providerId = 'deepseek',
+    presetProviderId?: string
   ) {
     const requests: { url: string; body: unknown }[] = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -1224,24 +1226,45 @@ describe('buildAgentParams standard model parameters', () => {
         choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
       })
     }
-    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
-      config: {
-        providerId: 'deepseek',
-        providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
-      },
-      credentialReceipt: { attribution: 'auth', method: 'api-key' }
-    })
+    if (presetProviderId) {
+      const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+        await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(async (p, m, opts) => {
+        const apiKey = vi.spyOn(providerService, 'resolveApiKey').mockReturnValue({
+          value: 'test-key',
+          apiKeySelection: { attribution: 'unknown' }
+        })
+        try {
+          const resolved = await actualResolveProviderAiSdkConfig(p, m, opts)
+          resolved.config.providerSettings.fetch = fetch
+          return resolved
+        } finally {
+          apiKey.mockRestore()
+        }
+      })
+    } else {
+      resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+        config: {
+          providerId: 'deepseek',
+          providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
+        },
+        credentialReceipt: { attribution: 'auth', method: 'api-key' }
+      })
+    }
     const { sdkConfig, options } = await buildAgentParams({
       request: { conversation: CONVERSATION, ...(reasoningEffort !== undefined && { reasoningEffort }) },
       signal: undefined,
       provider: makeProvider({
-        id: 'deepseek',
+        id: providerId,
+        presetProviderId,
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek' } }
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' }
+        }
       }),
       model: makeModel({
-        id: `deepseek::${apiModelId}`,
-        providerId: 'deepseek',
+        id: createUniqueModelId(providerId, apiModelId),
+        providerId,
         apiModelId,
         customParameters
       })
@@ -1447,6 +1470,53 @@ describe('buildAgentParams standard model parameters', () => {
       'low'
     )
     expect(body).toHaveProperty('reasoning_effort', 'low')
+  })
+
+  describe('derived DeepSeek Chat namespace effort (#28139)', () => {
+    const alias = 'custom-deepseek'
+    async function requestBody(parameters: Model['customParameters'], effort?: AiChatRequest['reasoningEffort']) {
+      const body = await deepSeekRequestBody('deepseek-v4-flash', parameters, effort, alias, 'deepseek')
+      expect(body).not.toHaveProperty('reasoningEffort')
+      expect(body).not.toHaveProperty(alias)
+      expect(body).not.toHaveProperty('deepseek')
+      return body
+    }
+
+    it.each(['', '  ', '\t ', '\t\n'])('keeps Max for blank alias effort %j', async (reasoningEffort) => {
+      const body = await requestBody([{ name: alias, type: 'json', value: JSON.stringify({ reasoningEffort }) }], 'max')
+      expect(body).toHaveProperty('reasoning_effort', 'max')
+    })
+
+    it('omits blank alias effort without a selection and preserves siblings and input', async () => {
+      const namespace = { reasoningEffort: '\t ', logprobs: true }
+      const body = await requestBody([{ name: alias, type: 'json', value: namespace }])
+      expect(body).not.toHaveProperty('reasoning_effort')
+      expect(body).toHaveProperty('logprobs', true)
+      expect(namespace).toEqual({ reasoningEffort: '\t ', logprobs: true })
+    })
+
+    it.each([
+      [alias, '{"reasoningEffort":"high"}', 'high'],
+      [alias, '{}', 'max'],
+      ['deepseek', '{"reasoningEffort":"  "}', 'max']
+    ])('sends %s namespace %s with effort %s', async (name, value, expected) => {
+      const body = await requestBody([{ name, type: 'json', value }], 'max')
+      expect(body).toHaveProperty('reasoning_effort', expected)
+    })
+
+    it.each([
+      [alias, 'deepseek'],
+      ['deepseek', alias]
+    ])('keeps valid %s effort when %s is blank', async (valid, blank) => {
+      const body = await requestBody(
+        [
+          { name: valid, type: 'json', value: { reasoningEffort: 'high' } },
+          { name: blank, type: 'json', value: { reasoningEffort: ' ' } }
+        ],
+        'max'
+      )
+      expect(body).toHaveProperty('reasoning_effort', 'high')
+    })
   })
 
   it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {
