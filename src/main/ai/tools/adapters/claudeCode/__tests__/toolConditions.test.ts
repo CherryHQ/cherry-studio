@@ -49,13 +49,6 @@ describe('resolveDisallowedTools', () => {
     expect(withAgent).toEqual(base)
   })
 
-  it('honors an explicit ToolSearch disable so the warmup can force upfront tools', () => {
-    // ToolSearch is internal/hidden, but an explicit disable must still take effect — otherwise
-    // the SDK could defer MCP tools without a loader (#26728).
-    expect(new Set(resolveDisallowedTools({})).has('ToolSearch')).toBe(false)
-    expect(new Set(resolveDisallowedTools({ disabledTools: ['ToolSearch'] })).has('ToolSearch')).toBe(true)
-  })
-
   it('passes external MCP and PowerShell disabled entries through to the SDK disallowedTools list', () => {
     const disallowed = new Set(
       resolveDisallowedTools({ disabledTools: ['mcp__docs__search_docs', 'mcp__docs__*', 'PowerShell', 'Agent'] })

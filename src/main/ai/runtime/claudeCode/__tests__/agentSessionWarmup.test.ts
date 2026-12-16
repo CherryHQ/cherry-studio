@@ -402,9 +402,8 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
   })
 
   it('forces ENABLE_TOOL_SEARCH=false when the connection model rejects dynamically-loaded tools', async () => {
-    // The settings builder force-enables ToolSearch for every agent; the route must undo that for
-    // models whose provider rejects dynamic tool declarations (Kimi non-K3 → tokenization failed).
-    // Forced to `false`, not deleted: CLI 2.1.311 defaults to enabled when absent.
+    // Kimi non-K3 rejects dynamic tool declarations; explicit false prevents the CLI default
+    // from enabling search when the variable is absent.
     mocks.buildSessionSettings.mockResolvedValue({ env: { ENABLE_TOOL_SEARCH: 'auto' } })
     mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'kimi-for-coding', contextWindow: 262_144 })
 
@@ -436,22 +435,6 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
 
     expect(request?.settings.env).toMatchObject({ ANTHROPIC_MODEL: 'provider-1:kimi-for-coding' })
     expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
-  })
-
-  it('falls back to upfront tools when the agent disabled the ToolSearch loader', async () => {
-    // A bare ToolSearch entry removes the loader from context; keeping deferral on would leave
-    // deferred MCP tools unreachable (#26728). Forced to `false`, not deleted, so the CLI
-    // does not fall back to its enabled default when the variable is absent.
-    mocks.buildSessionSettings.mockResolvedValue({
-      env: { ENABLE_TOOL_SEARCH: 'auto' },
-      disallowedTools: ['ToolSearch']
-    })
-    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'claude-sonnet', contextWindow: 262_144 })
-
-    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
-
-    expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
-    expect(request?.settings.disallowedTools).toContain('ToolSearch')
   })
 
   it('preserves an explicit ENABLE_TOOL_SEARCH=false through model routing', async () => {

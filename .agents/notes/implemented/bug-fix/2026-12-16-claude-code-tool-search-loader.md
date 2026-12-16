@@ -1,4 +1,4 @@
-# Agent Note: Keep Claude Code deferred MCP tools reachable through ToolSearch
+# Agent Note: Honor Claude Code tool-search environment overrides
 
 Status: implemented
 
@@ -6,29 +6,27 @@ English | [中文](2026-12-16-claude-code-tool-search-loader.zh.md)
 
 ## Problem
 
-Claude Code agent sessions forced `ENABLE_TOOL_SEARCH=auto` and blocked every override, so a user-level `false` never reached the SDK subprocess. When the SDK deferred MCP tools, the `ToolSearch` loader went through the normal approval path instead of being pre-approved, and an explicit `ToolSearch` disable was ignored. A deferred session could therefore name `ToolSearch` as the loader while no usable loader existed, leaving every deferred MCP tool unreachable with no user-side remedy (#26728).
+Claude Code agent sessions forced `ENABLE_TOOL_SEARCH=auto` and blocked every override, so a user-level `false` never reached the SDK subprocess. Issue #26728 reports unreachable deferred MCP tools; the forced environment value prevented users from disabling deferral as a workaround. The original Windows/provider failure has not been reproduced.
 
 ## Decision
 
 Resolve `ENABLE_TOOL_SEARCH` as explicit agent `env_vars` > valid login-shell value > Cherry `auto` default. Accepted values are `true`, `false`, `auto`, and `auto:<percent>` (case-insensitive, surrounding whitespace ignored). An explicit empty string unsets the variable so the SDK default applies; an invalid non-empty value is ignored with a warning and the current value is kept.
 
-Pre-approve the loader: `ToolSearch` is in `allowedTools` unless disallowed, and `canUseTool` allows it immediately after the disabled check. It only fetches tool schemas and performs no workspace, network, or side-effecting work.
+The session warmup sets `ENABLE_TOOL_SEARCH=false` when the connection model rejects dynamically-loaded declarations. Deleting the variable is insufficient: the tested CLI 2.1.311 still enables search when it is absent. Compatible routes preserve the resolved environment value.
 
-Honor an explicit `ToolSearch` disable in `disallowedTools`. The session warmup forces upfront tools by setting `ENABLE_TOOL_SEARCH=false` (not deleting: CLI 2.1.311 defaults to enabled when absent) when the connection model rejects dynamically-loaded declarations or when `disallowedTools` contains `ToolSearch`, preserving the loader-or-upfront invariant and an explicit `false` through routing.
+ToolSearch injection, schema loading, and loader permissions remain SDK-owned. Protocol black-box probes with SDK 0.3.311 / CLI 2.1.311 loaded and called deferred MCP tools without a ToolSearch allow rule; even a denying host permission callback did not receive ToolSearch. Disallowing the loader at the SDK boundary already produced upfront schemas. These observations do not justify Cherry-specific loader approval or an additional disabled-loader fallback.
 
 ## Alternatives considered
 
-- Keep `ENABLE_TOOL_SEARCH` blocked: leaves no user remedy when deferral breaks, which is the reported failure.
+- Keep `ENABLE_TOOL_SEARCH` blocked: prevents users from disabling deferral when their provider or session cannot use it.
 - Force upfront tools for every session: discards the SDK `auto` threshold and pays full schema cost on every turn for large MCP sets.
 - Add a Settings UI toggle now: deferred until the env escape hatch proves insufficient; the toggle would duplicate the same precedence.
 
 ## Consequences
 
-A user can set `ENABLE_TOOL_SEARCH=false` on one agent (or OS-wide) to load all tool definitions upfront when deferral misbehaves. Otherwise sessions keep `auto` behavior with a pre-approved loader that never prompts. Disabling `ToolSearch` explicitly disables deferral rather than producing deferred tools without a loader. Model-incompatible routes keep the existing upfront fallback.
+A user can set `ENABLE_TOOL_SEARCH=false` on one agent (or in the login-shell environment) to load tool definitions upfront. Other sessions retain the SDK's `auto` behavior. Model-incompatible routes explicitly disable search. This provides a configuration remedy without claiming to establish or fix the original missing-loader root cause.
 
 ## Verification
 
-- Regression — `pnpm vitest run src/main/ai/runtime/claudeCode/__tests__/settingsBuilder.test.ts src/main/ai/runtime/claudeCode/__tests__/agentSessionWarmup.test.ts src/main/ai/tools/adapters/claudeCode/__tests__/toolConditions.test.ts src/main/ai/tools/adapters/claudeCode/__tests__/agentTools.test.ts`: covers `auto` default, login-shell and agent overrides, invalid/empty handling, `ToolSearch` pre-approval and disable, and upfront fallback when the loader is disabled.
-- Regression — `pnpm vitest run src/main/services/localRuntime/__tests__/launch.test.ts`: scheduled Claude launch still strips managed `ENABLE_TOOL_SEARCH` from the terminal environment.
-- Regression — `pnpm typecheck:node`: node project typechecks clean.
-- Regression — `pnpm exec oxlint --deny-warnings <touched files>`: lint clean.
+- Regression — `pnpm exec vitest run src/main/ai/runtime/claudeCode/__tests__/settingsBuilder.test.ts src/main/ai/runtime/claudeCode/__tests__/agentSessionWarmup.test.ts src/main/ai/tools/adapters/claudeCode/__tests__/toolConditions.test.ts src/main/ai/tools/adapters/claudeCode/__tests__/agentTools.test.ts src/main/services/localRuntime/__tests__/launch.test.ts`: covers environment defaults and overrides, invalid/empty handling, model-incompatible upfront loading, existing tool policies, and scheduled launch environment isolation.
+- Regression — Protocol black-box probes on macOS with SDK 0.3.311 / CLI 2.1.311: real stdio MCP servers and captured Messages requests verify deferred loading without loader pre-approval, upfront schemas with explicit `false`, and SDK fallback when ToolSearch is disallowed. Model replies and token counts came from a local fixture; Windows, the Cherry gateway, and the original provider remain unverified.
