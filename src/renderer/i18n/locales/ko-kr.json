@@ -3190,6 +3190,7 @@
   "marketplace.category.other": "기타",
   "marketplace.category.productivity": "생산성",
   "marketplace.configure": "설정",
+  "marketplace.copy_description": "설명 복사",
   "marketplace.curated": "추천",
   "marketplace.downloads": "다운로드 수",
   "marketplace.included_skills": "포함된 스킬({{total}}개)",

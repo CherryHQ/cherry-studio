@@ -3190,6 +3190,7 @@
   "marketplace.category.other": "Άλλα",
   "marketplace.category.productivity": "Παραγωγικότητα",
   "marketplace.configure": "Ρύθμιση",
+  "marketplace.copy_description": "Αντιγραφή περιγραφής",
   "marketplace.curated": "Επιλογές",
   "marketplace.downloads": "Λήψεις",
   "marketplace.included_skills": "Περιλαμβανόμενες δεξιότητες ({{total}})",

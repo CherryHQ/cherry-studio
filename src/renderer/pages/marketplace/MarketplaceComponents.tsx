@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { type ComponentProps, memo, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ComponentProps, memo, type MouseEvent, type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -53,6 +53,7 @@ export function MarketplaceCategoryFilter({
 export const MarketplaceCard = memo(function MarketplaceCard({
   name,
   description,
+  selectableDescription = false,
   icon,
   onOpen,
   action,
@@ -60,13 +61,48 @@ export const MarketplaceCard = memo(function MarketplaceCard({
 }: {
   name: string
   description: string
+  selectableDescription?: boolean
   icon: ReactNode
   onOpen: (event: MouseEvent<HTMLButtonElement>) => void
   action: ReactNode
   children?: ReactNode
 }) {
+  const nameId = useId()
+  const descId = useId()
+
+  if (selectableDescription) {
+    return (
+      <div
+        data-testid="marketplace-card"
+        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50 has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
+        {icon}
+        <div className="min-w-0 flex-1">
+          <Button
+            variant="ghost"
+            data-marketplace-card-trigger
+            aria-labelledby={`${nameId} ${descId}`}
+            className="flex h-auto min-h-0 max-w-full justify-start p-0 text-left font-medium hover:bg-transparent focus-visible:bg-transparent focus-visible:outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
+            onClick={onOpen}>
+            <span id={nameId} className="truncate text-sm" title={name}>
+              {name}
+            </span>
+          </Button>
+          <p
+            id={descId}
+            className="relative z-10 mt-0.5 line-clamp-2 cursor-text select-text break-words text-xs font-normal whitespace-normal text-muted-foreground">
+            {description}
+          </p>
+          {children}
+        </div>
+        <div className="relative z-10 flex shrink-0 items-center gap-1.5">{action}</div>
+      </div>
+    )
+  }
+
   return (
-    <div className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50">
+    <div
+      data-testid="marketplace-card"
+      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50">
       <Button
         variant="ghost"
         className="h-auto min-h-20 min-w-0 flex-1 justify-start gap-3 rounded-xl p-3 text-left hover:bg-transparent"

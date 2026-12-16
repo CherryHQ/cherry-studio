@@ -3190,6 +3190,7 @@
   "marketplace.category.other": "Diğer",
   "marketplace.category.productivity": "Üretkenlik",
   "marketplace.configure": "Yapılandır",
+  "marketplace.copy_description": "Açıklamayı kopyala",
   "marketplace.curated": "Seçki",
   "marketplace.downloads": "İndirmeler",
   "marketplace.included_skills": "Dahil edilen beceriler ({{total}})",

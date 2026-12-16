@@ -3190,6 +3190,7 @@
   "marketplace.category.other": "その他",
   "marketplace.category.productivity": "生産性",
   "marketplace.configure": "設定",
+  "marketplace.copy_description": "説明をコピー",
   "marketplace.curated": "おすすめ",
   "marketplace.downloads": "ダウンロード数",
   "marketplace.included_skills": "含まれるスキル（{{total}}）",

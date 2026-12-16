@@ -3193,6 +3193,7 @@
   "marketplace.category.other": "Ostatní",
   "marketplace.category.productivity": "Produktivita",
   "marketplace.configure": "Nastavit",
+  "marketplace.copy_description": "Kopírovat popis",
   "marketplace.curated": "Doporučené",
   "marketplace.downloads": "Staženo",
   "marketplace.included_skills": "Obsažené dovednosti ({{total}})",

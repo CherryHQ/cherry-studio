@@ -3222,6 +3222,7 @@
   "marketplace.category.other": "Другое",
   "marketplace.category.productivity": "Продуктивность",
   "marketplace.configure": "Настроить",
+  "marketplace.copy_description": "Скопировать описание",
   "marketplace.curated": "Выбор",
   "marketplace.downloads": "Загрузки",
   "marketplace.included_skills": "Включённые навыки ({{total}})",

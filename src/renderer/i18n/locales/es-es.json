@@ -3190,6 +3190,7 @@
   "marketplace.category.other": "Otros",
   "marketplace.category.productivity": "Productividad",
   "marketplace.configure": "Configurar",
+  "marketplace.copy_description": "Copiar descripción",
   "marketplace.curated": "Selección",
   "marketplace.downloads": "Descargas",
   "marketplace.included_skills": "Habilidades incluidas ({{total}})",
