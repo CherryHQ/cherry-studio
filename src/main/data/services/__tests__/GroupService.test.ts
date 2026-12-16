@@ -243,6 +243,103 @@ describe('GroupService', () => {
     })
   })
 
+  describe('assistant folder tree', () => {
+    const add = (name: string, parentId?: string) => groupService.create({ entityType: 'assistant', name, parentId })
+
+    it('moves a populated folder between parents, anchors sibling order, and reorders without losing membership', () => {
+      const from = add('From')
+      const to = add('To')
+      const branch = add('Branch', from.id)
+      const child = add('Leaf', branch.id)
+      const sibling = add('Sibling', to.id)
+      dbh.db
+        .insert(assistantTable)
+        .values({
+          id: 'member',
+          name: 'Member',
+          emoji: '🌟',
+          groupId: child.id,
+          settings: DEFAULT_ASSISTANT_SETTINGS,
+          orderKey: 'a0'
+        })
+        .run()
+      const moved = groupService.moveAssistantGroup(branch.id, { parentId: to.id, anchor: { before: sibling.id } })
+      expect(moved.parentId).toBe(to.id)
+      const children = () => groupService.listByEntityType('assistant').filter(({ parentId }) => parentId === to.id)
+      expect(children().map(({ id }) => id)).toEqual([branch.id, sibling.id])
+      expect(groupService.getById(child.id).parentId).toBe(branch.id)
+      expect(dbh.db.select().from(assistantTable).where(eq(assistantTable.id, 'member')).get()?.groupId).toBe(child.id)
+      groupService.reorder(branch.id, { after: sibling.id })
+      expect(children().map(({ id }) => id)).toEqual([sibling.id, branch.id])
+      expect(groupService.moveAssistantGroup(branch.id, { parentId: null }).parentId).toBeNull()
+    })
+
+    it('rejects cross-type, absent, self, descendant, and cross-parent anchors without changing order or ancestry', () => {
+      const root = add('Root')
+      const branch = add('Branch', root.id)
+      const leaf = add('Leaf', branch.id)
+      const topic = groupService.create({ entityType: 'topic', name: 'Topic' })
+      const before = groupService.listByEntityType('assistant')
+      const rejects = (action: () => unknown) =>
+        expect(action).toThrow(expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR }))
+      for (const parentId of [GROUP_ID_MISSING, topic.id, root.id, leaf.id]) {
+        rejects(() => groupService.moveAssistantGroup(root.id, { parentId }))
+      }
+      rejects(() => groupService.reorder(root.id, { after: leaf.id }))
+      rejects(() => groupService.create({ entityType: 'topic', name: 'Invalid', parentId: root.id }))
+      rejects(() => groupService.moveAssistantGroup(branch.id, { parentId: null, anchor: { after: leaf.id } }))
+      expect(groupService.listByEntityType('assistant')).toEqual(before)
+    })
+
+    it('promotes direct children and members on nested deletion while preserving conversation ownership and child order', () => {
+      const root = add('Root')
+      const branch = add('Branch', root.id)
+      const first = add('First', branch.id)
+      const second = add('Second', branch.id)
+      const leaf = add('Leaf', first.id)
+      dbh.db
+        .insert(assistantTable)
+        .values({
+          id: 'member',
+          name: 'Member',
+          emoji: '🌟',
+          groupId: branch.id,
+          settings: DEFAULT_ASSISTANT_SETTINGS,
+          orderKey: 'a0'
+        })
+        .run()
+      dbh.db.insert(topicTable).values({ id: 'history', name: 'History', assistantId: 'member', orderKey: 'a0' }).run()
+      notifyDataApiDataChangeMock.mockClear()
+      groupService.delete(branch.id)
+      expect(
+        groupService
+          .listByEntityType('assistant')
+          .filter(({ parentId }) => parentId === root.id)
+          .map(({ id }) => id)
+      ).toEqual([first.id, second.id])
+      expect(groupService.getById(leaf.id).parentId).toBe(first.id)
+      expect(dbh.db.select().from(assistantTable).where(eq(assistantTable.id, 'member')).get()?.groupId).toBe(root.id)
+      expect(dbh.db.select().from(topicTable).where(eq(topicTable.id, 'history')).get()?.assistantId).toBe('member')
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            endpoint: '/groups',
+            entityIds: expect.arrayContaining([branch.id, first.id, second.id])
+          }),
+          expect.objectContaining({ endpoint: '/assistants', entityIds: ['member'] })
+        ])
+      )
+    })
+
+    it('does not attach legacy name-based imports to a nested folder', () => {
+      const parent = add('Parent')
+      const nested = add('Shared name', parent.id)
+      const imported = dbh.db.transaction((tx) => groupService.findOrCreateByNameTx(tx, 'assistant', 'Shared name'))
+      expect(imported.id).not.toBe(nested.id)
+      expect(imported.parentId).toBeNull()
+    })
+  })
+
   describe('delete', () => {
     it('should clear the groupId of referenced assistants', async () => {
       const group = groupService.create({ entityType: 'assistant', name: 'Assistant Group' })

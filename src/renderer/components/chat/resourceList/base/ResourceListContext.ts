@@ -35,10 +35,12 @@ export type ResourceListSection = {
   id: string
   label: string
   count?: number
+  tree?: { ancestorSectionIds: readonly string[]; path: string }
 }
 
 export type ResourceListGroupSeed = ResourceListGroup & {
   section?: ResourceListSection | null
+  sectionOnly?: boolean
 }
 
 export type ResourceListGroupHeaderIconContext = {

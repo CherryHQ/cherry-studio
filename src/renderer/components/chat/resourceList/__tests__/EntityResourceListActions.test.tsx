@@ -383,6 +383,8 @@ vi.mock('@renderer/hooks/tab', () => ({
 
 vi.mock('@renderer/hooks/useGroups', () => ({
   useGroups: () => ({ groups: [], isLoading: false, error: undefined }),
+  useGroupMutations: () => ({ createGroup: vi.fn(), updateGroup: vi.fn(), deleteGroup: vi.fn() }),
+  useAssistantGroupMove: () => vi.fn(),
   useGroupReorder: () => ({ reorderGroup: vi.fn() })
 }))
 

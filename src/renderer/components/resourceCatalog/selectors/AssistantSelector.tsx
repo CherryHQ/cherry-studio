@@ -12,6 +12,7 @@ import { useGroups } from '@renderer/hooks/useGroups'
 import { usePins } from '@renderer/hooks/usePins'
 import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
+import { projectAssistantGroupTree } from '@renderer/utils/chat/assistantGroupTree'
 import { buildCreateAssistantDto } from '@shared/ai/assistantCreateDto'
 import type { Assistant } from '@shared/data/types/assistant'
 import { isNonChatModel } from '@shared/utils/model'
@@ -153,7 +154,9 @@ export function AssistantSelector(props: AssistantSelectorProps) {
     // Match the legacy tag selector: filter chips come from the listed items,
     // so standalone groups with no assistants are not actionable filters.
     const referencedGroupIds = new Set(items.map((item) => item.groupId).filter((id): id is string => Boolean(id)))
-    return groups.flatMap((group) => (referencedGroupIds.has(group.id) ? [{ id: group.id, name: group.name }] : []))
+    return projectAssistantGroupTree(groups).flatMap(({ group, path }) =>
+      referencedGroupIds.has(group.id) ? [{ id: group.id, name: path }] : []
+    )
   }, [groups, items])
 
   const handleTogglePin = useCallback(

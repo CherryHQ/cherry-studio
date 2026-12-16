@@ -1,7 +1,7 @@
 /**
  * Group Service - handles group CRUD and scoped reorder operations
  *
- * Groups are user-managed flat containers keyed by `entityType`. Ordering within
+ * Groups are user-managed containers keyed by `entityType`. Only assistant groups may nest. Ordering within
  * an entityType bucket is preserved via a fractional-indexing `orderKey`.
  *
  * USAGE GUIDANCE:
@@ -16,11 +16,12 @@
  *   scope inference and enforces "batch stays within one entityType".
  */
 
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { assistantTable } from '@data/db/schemas/assistant'
 import { groupTable } from '@data/db/schemas/group'
 import { topicTable } from '@data/db/schemas/topic'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
@@ -28,7 +29,7 @@ import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
-import type { CreateGroupDto, UpdateGroupDto } from '@shared/data/api/schemas/groups'
+import type { CreateGroupDto, MoveAssistantGroupDto, UpdateGroupDto } from '@shared/data/api/schemas/groups'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { EntityType } from '@shared/data/types/entityType'
 import type { Group } from '@shared/data/types/group'
@@ -46,6 +47,7 @@ function rowToGroup(row: GroupRow): Group {
     id: row.id,
     entityType: row.entityType as EntityType,
     name: row.name,
+    parentId: row.parentId,
     orderKey: row.orderKey,
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
@@ -90,7 +92,12 @@ function notifyGroupChange(
         effects.push({ endpoint: '/agent-sessions/:sessionId', entityIds: memberIds })
       }
     } else if (entityType === 'assistant') {
-      effects.push({ endpoint: '/assistants', kind: 'projection' })
+      effects.push(
+        memberIds.length > 0
+          ? { endpoint: '/assistants', kind: 'projection', entityIds: memberIds }
+          : { endpoint: '/assistants', kind: 'projection' }
+      )
+      if (memberIds.length > 0) effects.push({ endpoint: '/assistants/:id', entityIds: memberIds })
     }
   }
 
@@ -150,7 +157,7 @@ export class GroupService {
     const [existing] = tx
       .select()
       .from(groupTable)
-      .where(and(eq(groupTable.entityType, entityType), eq(groupTable.name, name)))
+      .where(and(eq(groupTable.entityType, entityType), eq(groupTable.name, name), isNull(groupTable.parentId)))
       .orderBy(asc(groupTable.orderKey), asc(groupTable.id))
       .limit(1)
       .all()
@@ -179,17 +186,19 @@ export class GroupService {
   create(dto: CreateGroupDto): Group {
     const row = withSqliteErrors(
       () =>
-        this.db.transaction((tx) =>
-          insertWithOrderKey(
+        this.db.transaction((tx) => {
+          const parentId = dto.parentId ?? null
+          if (parentId !== null) this.validateAssistantParent(tx, dto.entityType, parentId)
+          return insertWithOrderKey(
             tx,
             groupTable,
-            { entityType: dto.entityType, name: dto.name },
+            { entityType: dto.entityType, name: dto.name, parentId },
             {
               pkColumn: groupTable.id,
               scope: eq(groupTable.entityType, dto.entityType)
             }
           )
-        ),
+        }),
       defaultHandlersFor('Group', dto.name)
     )
 
@@ -225,15 +234,80 @@ export class GroupService {
     return mapped
   }
 
+  private validateAssistantParent(tx: DbOrTx, entityType: EntityType, parentId: string | null, movingId?: string) {
+    if (entityType !== 'assistant') {
+      throw DataApiErrorFactory.validation({ parentId: ['Only assistant groups support nesting'] })
+    }
+    const seen = new Set<string>(movingId ? [movingId] : [])
+    let candidateId = parentId
+    while (candidateId !== null) {
+      if (seen.has(candidateId)) {
+        throw DataApiErrorFactory.validation({ parentId: ['An assistant group cannot be nested within itself'] })
+      }
+      seen.add(candidateId)
+      const candidate = this.findByIdTx(tx, candidateId)
+      if (!candidate || candidate.entityType !== 'assistant') {
+        throw DataApiErrorFactory.validation({ parentId: ['Parent must be an existing assistant group'] })
+      }
+      candidateId = candidate.parentId ?? null
+    }
+  }
+
+  private validateAssistantAnchor(tx: DbOrTx, parentId: string | null, anchor: OrderRequest) {
+    if ('position' in anchor) return
+    const anchorId = 'before' in anchor ? anchor.before : anchor.after
+    const target = this.findByIdTx(tx, anchorId)
+    if (target?.entityType === 'assistant' && (target.parentId ?? null) !== parentId) {
+      throw DataApiErrorFactory.validation({ anchor: ['Order anchor must be in the destination folder'] })
+    }
+  }
+
+  moveAssistantGroup(id: string, dto: MoveAssistantGroupDto): Group {
+    const moved = application.get('DbService').withWriteTx((tx) => {
+      const current = this.findByIdTx(tx, id)
+      if (!current) throw DataApiErrorFactory.notFound('Group', id)
+      this.validateAssistantParent(tx, current.entityType, dto.parentId, id)
+      const anchor = dto.anchor ?? { position: 'last' }
+      this.validateAssistantAnchor(tx, dto.parentId, anchor)
+      tx.update(groupTable).set({ parentId: dto.parentId }).where(eq(groupTable.id, id)).run()
+      applyScopedMoves(tx, groupTable, [{ id, anchor }], {
+        pkColumn: groupTable.id,
+        scopeColumn: groupTable.entityType
+      })
+      const result = this.findByIdTx(tx, id)
+      if (!result) throw DataApiErrorFactory.notFound('Group', id)
+      return result
+    })
+    notifyGroupChange('assistant', [id], 'projection')
+    return moved
+  }
+
   /**
    * Delete a group.
    */
   delete(id: string): void {
-    const { group, affectedMemberIds } = application.get('DbService').withWriteTx((tx) => {
+    const { group, affectedMemberIds, childIds } = application.get('DbService').withWriteTx((tx) => {
       const existing = this.findByIdTx(tx, id)
       if (!existing) throw DataApiErrorFactory.notFound('Group', id)
       let memberIds: string[] = []
-      if (existing.entityType === 'knowledge') {
+      let childIds: string[] = []
+      if (existing.entityType === 'assistant') {
+        const parentId = existing.parentId ?? null
+        childIds = tx
+          .update(groupTable)
+          .set({ parentId })
+          .where(eq(groupTable.parentId, id))
+          .returning({ id: groupTable.id })
+          .all()
+          .map((row) => row.id)
+        memberIds = tx
+          .update(assistantTable)
+          .set({ groupId: parentId })
+          .where(eq(assistantTable.groupId, id))
+          .returning({ id: assistantTable.id })
+          .all()
+          .map((row) => row.id)
+      } else if (existing.entityType === 'knowledge') {
         getDataService('KnowledgeBaseService').ungroupTx(tx, id)
       } else if (existing.entityType === 'topic') {
         // Explicit clear satisfies the ALTER TABLE FK constraint and ungroups all topics cleanly.
@@ -254,10 +328,10 @@ export class GroupService {
           .map((row) => row.id)
       }
       tx.delete(groupTable).where(eq(groupTable.id, id)).run()
-      return { group: existing, affectedMemberIds: memberIds }
+      return { group: existing, affectedMemberIds: memberIds, childIds }
     })
 
-    notifyGroupChange(group.entityType, [id], 'membership', true, affectedMemberIds)
+    notifyGroupChange(group.entityType, [id, ...childIds], 'membership', true, affectedMemberIds)
     logger.info('Deleted group', { id })
   }
 
@@ -267,11 +341,13 @@ export class GroupService {
    */
   reorder(id: string, anchor: OrderRequest): void {
     const entityType = this.db.transaction((tx) => {
+      const source = this.findByIdTx(tx, id)
+      if (source?.entityType === 'assistant') this.validateAssistantAnchor(tx, source.parentId ?? null, anchor)
       applyScopedMoves(tx, groupTable, [{ id, anchor }], {
         pkColumn: groupTable.id,
         scopeColumn: groupTable.entityType
       })
-      return this.findByIdTx(tx, id)?.entityType
+      return source?.entityType
     })
     notifyGroupChange(entityType, [id], 'order')
   }
@@ -283,6 +359,17 @@ export class GroupService {
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
     if (moves.length === 0) return
     const entityType = this.db.transaction((tx) => {
+      const parents = new Set<string | null>()
+      for (const { id, anchor } of moves) {
+        const source = this.findByIdTx(tx, id)
+        if (source?.entityType !== 'assistant') continue
+        const parentId = source.parentId ?? null
+        parents.add(parentId)
+        this.validateAssistantAnchor(tx, parentId, anchor)
+      }
+      if (parents.size > 1) {
+        throw DataApiErrorFactory.validation({ _root: ['Assistant group order batch must use one parent'] })
+      }
       applyScopedMoves(tx, groupTable, moves, {
         pkColumn: groupTable.id,
         scopeColumn: groupTable.entityType

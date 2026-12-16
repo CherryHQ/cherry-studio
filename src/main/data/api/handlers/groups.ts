@@ -17,6 +17,7 @@ import {
   CreateGroupSchema,
   GroupIdSchema,
   ListGroupsQuerySchema,
+  MoveAssistantGroupSchema,
   UpdateGroupSchema
 } from '@shared/data/api/schemas/groups'
 import type { HandlersFor } from '@shared/data/api/types'
@@ -51,6 +52,11 @@ export const groupHandlers: HandlersFor<GroupSchemas> = {
       groupService.delete(id)
       return undefined
     }
+  },
+
+  '/groups/:id/move': {
+    PATCH: async ({ params, body }) =>
+      groupService.moveAssistantGroup(GroupIdSchema.parse(params.id), MoveAssistantGroupSchema.parse(body))
   },
 
   '/groups/:id/order': {

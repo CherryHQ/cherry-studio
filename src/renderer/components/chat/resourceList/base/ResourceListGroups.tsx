@@ -179,6 +179,11 @@ export function SectionHeader({ section, className, ref, style, ...props }: Sect
         <button
           type="button"
           aria-expanded={!collapsed}
+          aria-label={section.tree?.path}
+          title={section.tree?.path}
+          style={
+            section.tree ? { paddingInlineStart: Math.min(5, section.tree.ancestorSectionIds.length) * 10 } : undefined
+          }
           data-dnd-row-control
           className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-inherit outline-none"
           onClick={() => actions.toggleGroup(section.id)}>

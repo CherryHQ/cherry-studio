@@ -155,6 +155,46 @@ const EDIT_ACTION: ResolvedAction<unknown> = {
 }
 
 describe('ResourceEntityRail', () => {
+  it('renders the empty nested folder, collapses it with its parent, and routes a drop onto its section', () => {
+    const move = vi.fn()
+    const stamp = '2026-12-16T00:00:00.000Z'
+    const groups = [
+      { id: 'parent', name: 'Parent', orderKey: 'a0' },
+      { id: 'child', name: 'Nested', parentId: 'parent', orderKey: 'a1' },
+      { id: 'home', name: 'Home', orderKey: 'a2' }
+    ].map((group) => ({ ...group, entityType: 'assistant' as const, createdAt: stamp, updatedAt: stamp }))
+    render(
+      <ResourceEntityRail
+        addLabel="New"
+        ariaLabel="Assistants"
+        items={[{ ...ITEMS[0], groupId: 'home', groupName: 'Home' }]}
+        groupByGroup
+        assistantGroups={groups}
+        variant="assistant"
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onAssistantFolderDrop={move}
+      />
+    )
+    const target = screen.getByRole('button', { name: 'Parent / Nested' })
+    expect(target).toBeVisible()
+    virtualListMocks.onDragEnd?.({
+      type: 'item',
+      activeId: ITEMS[0].id,
+      overType: 'group',
+      overId: 'resource-entity-rail:section:["group","child"]',
+      targetGroupId: 'resource-entity-rail:section:["group","child"]',
+      sourceGroupId: 'resource-entity-rail:group:["group","home"]',
+      position: 'after',
+      sourceIndex: 1,
+      targetIndex: 0
+    })
+    expect(move).toHaveBeenCalledWith(ITEMS[0].id, 'child')
+    fireEvent.click(screen.getByRole('button', { name: 'Parent', exact: true }))
+    expect(screen.queryByRole('button', { name: 'Parent / Nested' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Home', exact: true })).toBeVisible()
+  })
+
   it('marks the selected entity and wires context-menu actions', () => {
     const onContextMenuAction = vi.fn()
     const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {

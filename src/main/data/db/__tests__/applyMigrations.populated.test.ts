@@ -79,6 +79,52 @@ describe('applyMigrations over a populated database', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
+  it('upgrades existing assistant groups as roots without changing membership, ordering or topic groups', async () => {
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0058_assistant_group_parent'))
+    sqlite
+      .prepare(`INSERT INTO "group" (id, entity_type, name, order_key, created_at, updated_at)
+      VALUES ('root-a', 'assistant', 'A', 'a0', 1, 1), ('root-b', 'assistant', 'B', 'a1', 1, 1),
+      ('topic-group', 'topic', 'T', 'a0', 1, 1)`)
+      .run()
+    sqlite
+      .prepare(`INSERT INTO assistant (id, name, emoji, settings, group_id, order_key, created_at, updated_at)
+      VALUES ('member', 'Assistant', '', '{}', 'root-b', 'a0', 1, 1)`)
+      .run()
+    sqlite
+      .prepare(`INSERT INTO topic (id, name, assistant_id, group_id, order_key, created_at, updated_at, last_activity_at)
+      VALUES ('conversation', 'Conversation', 'member', 'topic-group', 'a0', 1, 1, 1)`)
+      .run()
+    applyMigrations(db, resolveMigrationsPath())
+    expect(
+      sqlite
+        .prepare(`SELECT id, parent_id, order_key FROM "group" WHERE entity_type = 'assistant' ORDER BY order_key`)
+        .all()
+    ).toEqual([
+      { id: 'root-a', parent_id: null, order_key: 'a0' },
+      { id: 'root-b', parent_id: null, order_key: 'a1' }
+    ])
+    expect(sqlite.prepare(`SELECT id, group_id FROM assistant WHERE id = 'member'`).get()).toEqual({
+      id: 'member',
+      group_id: 'root-b'
+    })
+    expect(sqlite.prepare(`SELECT assistant_id, group_id FROM topic WHERE id = 'conversation'`).get()).toEqual({
+      assistant_id: 'member',
+      group_id: 'topic-group'
+    })
+    sqlite.prepare(`UPDATE "group" SET parent_id = 'root-a' WHERE id = 'root-b'`).run()
+    applyMigrations(db, resolveMigrationsPath())
+    const copyPath = join(tempDir, 'snapshot.db')
+    await sqlite.backup(copyPath)
+    const copy = new Database(copyPath, { readonly: true })
+    try {
+      expect(copy.prepare(`SELECT parent_id FROM "group" WHERE id = 'root-b'`).get()).toEqual({ parent_id: 'root-a' })
+      expect(copy.pragma('integrity_check', { simple: true })).toBe('ok')
+      expect(copy.pragma('foreign_key_check')).toEqual([])
+    } finally {
+      copy.close()
+    }
+  })
+
   it('adds mirror_enabled when upgrading a populated pre-export database', () => {
     applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0030_skill_mirror_export'))
     sqlite

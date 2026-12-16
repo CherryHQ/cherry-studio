@@ -27,6 +27,7 @@ export function AssistantGroupMoreMenu({
   onPermanentDeleteAssistant,
   permanentDeleteShortcut,
   onEdit,
+  onMove,
   onSetAssistantIconType,
   onToggleGrouping,
   onTogglePin,
@@ -45,6 +46,7 @@ export function AssistantGroupMoreMenu({
   onPermanentDeleteAssistant?: (assistantId: string) => void | Promise<void>
   permanentDeleteShortcut?: string
   onEdit: (assistantId: string) => void
+  onMove?: (assistantId: string) => void
   onSetAssistantIconType: (iconType: AssistantIconType) => void | Promise<void>
   onToggleGrouping: () => void | Promise<void>
   onTogglePin: (assistantId: string) => void | Promise<void>
@@ -64,6 +66,7 @@ export function AssistantGroupMoreMenu({
       onPermanentDeleteAssistant,
       permanentDeleteShortcut,
       onEdit,
+      onMove,
       onSetAssistantIconType,
       onToggleGrouping,
       onTogglePin,
@@ -86,6 +89,7 @@ export function AssistantGroupMoreMenu({
     onDeleteAllTopics,
     onDeleteAssistant,
     onEdit,
+    onMove,
     onPermanentDeleteAssistant,
     onSetAssistantIconType,
     onToggleGrouping,

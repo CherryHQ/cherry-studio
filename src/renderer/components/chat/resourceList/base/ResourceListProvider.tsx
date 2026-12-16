@@ -229,9 +229,9 @@ function buildResourceListSections<T extends ResourceListItemBase>({
     }
     const existing = sections.get(section.id)
     if (existing) {
-      existing.groupSeeds.push(group)
+      if (!groupSeed.sectionOnly) existing.groupSeeds.push(group)
     } else {
-      sections.set(section.id, { section, items: [], groupSeeds: [group] })
+      sections.set(section.id, { section, items: [], groupSeeds: groupSeed.sectionOnly ? [] : [group] })
     }
   }
 
@@ -243,36 +243,38 @@ function buildResourceListSections<T extends ResourceListItemBase>({
     if (rightOrder === undefined) return 1
     return leftOrder - rightOrder
   })
-  const showSectionHeaders = sectionEntries.length > 1
+  const showSectionHeaders = sectionEntries.length > 1 || sectionEntries.some(({ section }) => section.tree)
 
-  return sectionEntries.map(({ section, items, groupSeeds }) => {
-    const collapsed = showSectionHeaders && Boolean(section.label) && collapsedIdSet.has(section.id)
-    const groups = buildResourceListGroups({
-      collapsedIds,
-      defaultGroupVisibleCount,
-      groupBy,
-      groupSeeds,
-      groupVisibleCounts,
-      items
+  return sectionEntries
+    .filter(({ section }) => !section.tree?.ancestorSectionIds.some((id) => collapsedIdSet.has(id)))
+    .map(({ section, items, groupSeeds }) => {
+      const collapsed = showSectionHeaders && Boolean(section.label) && collapsedIdSet.has(section.id)
+      const groups = buildResourceListGroups({
+        collapsedIds,
+        defaultGroupVisibleCount,
+        groupBy,
+        groupSeeds,
+        groupVisibleCounts,
+        items
+      })
+      const visibleGroups = collapsed
+        ? groups.map((group) => ({
+            ...group,
+            items: [],
+            visibleCount: 0,
+            hasMore: false,
+            canCollapseToDefault: false
+          }))
+        : groups
+
+      return {
+        section: { ...section, count: section.count ?? items.length },
+        groups: visibleGroups,
+        allItems: items,
+        totalCount: items.length,
+        collapsed
+      }
     })
-    const visibleGroups = collapsed
-      ? groups.map((group) => ({
-          ...group,
-          items: [],
-          visibleCount: 0,
-          hasMore: false,
-          canCollapseToDefault: false
-        }))
-      : groups
-
-    return {
-      section: { ...section, count: section.count ?? items.length },
-      groups: visibleGroups,
-      allItems: items,
-      totalCount: items.length,
-      collapsed
-    }
-  })
 }
 
 function buildSectionStateGroups<T extends ResourceListItemBase>(
@@ -301,10 +303,12 @@ function findResourceListRevealTarget<T extends ResourceListItemBase>({
 }: FindRevealTargetOptions<T>) {
   const targetItem = items.find((item) => getItemId(item) === itemId)
   if (!targetItem) return null
-  const targetSectionId = sectionBy ? (sectionBy(targetItem)?.id ?? UNSECTIONED_RESOURCE_SECTION.id) : null
+  const targetSection = sectionBy?.(targetItem)
+  const targetSectionId = sectionBy ? (targetSection?.id ?? UNSECTIONED_RESOURCE_SECTION.id) : null
+  const ancestorIds = targetSection?.tree?.ancestorSectionIds ?? []
 
   if (!groupBy) {
-    return { targetGroupId: null, targetSectionId, visibleCount: undefined }
+    return { targetGroupId: null, targetSectionId, ancestorIds, visibleCount: undefined }
   }
 
   const targetGroupId = getResourceListGroup(targetItem, groupBy).id
@@ -315,7 +319,7 @@ function findResourceListRevealTarget<T extends ResourceListItemBase>({
   const visibleCount =
     targetIndexInGroup >= 0 && targetVisibleCount > currentVisibleCount ? targetVisibleCount : undefined
 
-  return { targetGroupId, targetSectionId, visibleCount }
+  return { targetGroupId, targetSectionId, ancestorIds, visibleCount }
 }
 
 export type ResourceListProviderProps<T extends ResourceListItemBase> = {
@@ -659,7 +663,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
     const revealGroupIds = [revealTarget.targetGroupId].filter(
       (groupId): groupId is string => typeof groupId === 'string'
     )
-    const revealSectionIds = [revealTarget.targetSectionId].filter(
+    const revealSectionIds = [...revealTarget.ancestorIds, revealTarget.targetSectionId].filter(
       (sectionId): sectionId is string => typeof sectionId === 'string'
     )
     const revealIds = [...revealGroupIds, ...revealSectionIds]

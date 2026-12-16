@@ -25,6 +25,7 @@ import { expect, test } from '../fixture'
 import { sendChatMarker } from '../helpers/chat'
 import { selectVisibleModel } from '../helpers/models'
 import { openConversationListOptions, selectSidebarApp } from '../helpers/navigation'
+import { verifyNestedAssistantFolders } from '../scenarios/nestedAssistantFolders'
 import { switchConversationModel } from '../scenarios/switchConversationModel'
 
 test(...caseDefinition('MP-22'), async ({ app, mainWindow }, testInfo) => {
@@ -499,6 +500,10 @@ test(...caseDefinition('MP-22'), async ({ app, mainWindow }, testInfo) => {
       { assistantIds, topicIds, providerId, agentId, preferences }
     )
   }
+})
+
+test(...caseDefinition('AF-01'), async ({ app, mainWindow }, testInfo) => {
+  await verifyNestedAssistantFolders(app, mainWindow, testInfo)
 })
 
 test(...caseDefinition('MP-23'), async ({ app, mainWindow: page }, testInfo) => {

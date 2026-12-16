@@ -1,4 +1,4 @@
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { type AnySQLiteColumn, index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateTimestamps, orderKeyColumns, scopedOrderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
 
@@ -15,10 +15,11 @@ export const groupTable = sqliteTable(
     id: uuidPrimaryKey(),
     entityType: text().notNull(),
     name: text().notNull(),
+    parentId: text().references((): AnySQLiteColumn => groupTable.id, { onDelete: 'restrict' }),
     ...orderKeyColumns,
     ...createUpdateTimestamps
   },
-  (t) => [scopedOrderKeyIndex('group', 'entityType')(t)]
+  (t) => [scopedOrderKeyIndex('group', 'entityType')(t), index('group_parent_id_idx').on(t.parentId)]
 )
 
 export type InsertGroupRow = typeof groupTable.$inferInsert

@@ -1,6 +1,6 @@
 import { Plus, X } from 'lucide-react'
 import type { FC } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@cherrystudio/ui'
+import { projectAssistantGroupTree } from '@renderer/utils/chat/assistantGroupTree'
 import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
 
@@ -25,6 +26,7 @@ interface Props {
   portalContainer?: HTMLElement | null
   onCreateGroup?: () => void
   triggerClassName?: string
+  labelForGroup?: (group: Group) => string | undefined
 }
 
 const GROUP_SELECT_VALUE_PREFIX = 'group:'
@@ -48,12 +50,14 @@ export const GroupSelector: FC<Props> = ({
   disabled,
   portalContainer,
   onCreateGroup,
-  triggerClassName
+  triggerClassName,
+  labelForGroup
 }) => {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
 
-  const hasGroupOptions = groups.length > 0
+  const choices = useMemo(() => projectAssistantGroupTree(groups), [groups])
+  const hasGroupOptions = choices.length > 0
   const isUnavailable = Boolean(isLoading || error)
   const canOpen = !disabled && !isUnavailable && (hasGroupOptions || Boolean(onCreateGroup))
   const selectOpen = canOpen && open
@@ -98,12 +102,17 @@ export const GroupSelector: FC<Props> = ({
           aria-label={t('library.config.basic.group')}>
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
-        <SelectContent portalContainer={portalContainer ?? undefined}>
-          {groups.map((group) => (
-            <SelectItem key={group.id} value={encodeGroupSelectValue(group.id)}>
-              {group.name}
-            </SelectItem>
-          ))}
+        <SelectContent
+          portalContainer={portalContainer ?? undefined}
+          className={labelForGroup ? 'max-w-[min(24rem,calc(100vw-2rem))]' : undefined}>
+          {choices.map(({ group, path }) => {
+            const label = labelForGroup?.(group) ?? path
+            return (
+              <SelectItem key={group.id} value={encodeGroupSelectValue(group.id)}>
+                {labelForGroup ? <span className="min-w-0 wrap-anywhere whitespace-normal">{label}</span> : label}
+              </SelectItem>
+            )
+          })}
           {onCreateGroup && hasGroupOptions ? <SelectSeparator /> : null}
           {onCreateGroup ? (
             <SelectItem value={CREATE_GROUP_SELECT_VALUE}>

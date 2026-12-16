@@ -24,6 +24,7 @@ export interface AssistantGroupActionContext {
   onPermanentDeleteAssistant?: (assistantId: string) => void | Promise<void>
   permanentDeleteShortcut?: string
   onEdit: (assistantId: string) => void
+  onMove?: (assistantId: string) => void
   onSetAssistantIconType: (iconType: AssistantIconType) => void | Promise<void>
   onToggleGrouping: () => void | Promise<void>
   onTogglePin: (assistantId: string) => void | Promise<void>
@@ -42,6 +43,12 @@ assistantGroupActionRegistry.registerCommand({
   run: ({ assistantId, onEdit }) => {
     onEdit(assistantId)
   }
+})
+
+assistantGroupActionRegistry.registerCommand({
+  id: 'assistant-group.move-to-group',
+  availability: ({ isGroupGrouping, onMove }) => ({ visible: isGroupGrouping && Boolean(onMove) }),
+  run: ({ assistantId, onMove }) => onMove?.(assistantId)
 })
 
 assistantGroupActionRegistry.registerCommand({
@@ -95,6 +102,15 @@ assistantGroupActionRegistry.registerAction(
     label: ({ t }) => t('assistants.edit.title'),
     icon: () => <Edit3 size={14} />,
     order: 10
+  })
+)
+
+assistantGroupActionRegistry.registerAction(
+  buildResourceEntityMenuActionDescriptor({
+    id: 'assistant-group.move-to-group',
+    commandId: 'assistant-group.move-to-group',
+    label: ({ t }) => t('chat.list.custom_groups.move_to'),
+    order: 15
   })
 )
 

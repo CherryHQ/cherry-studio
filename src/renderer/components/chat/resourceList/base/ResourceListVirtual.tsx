@@ -73,6 +73,7 @@ type ResourceListVirtualFooter = {
 type ResourceListVirtualGroupData = ResourceListGroup & {
   __resourceListBoundaryId?: string
   __resourceListKind?: 'section'
+  __resourceListTree?: boolean
 }
 
 type ResourceListVirtualHeader =
@@ -106,7 +107,12 @@ function renderResourceListGroupHeader(header: ResourceListVirtualHeader) {
 }
 
 function toSectionVirtualGroup(section: ResourceListSection): ResourceListVirtualGroupData {
-  return { ...section, __resourceListBoundaryId: section.id, __resourceListKind: 'section' }
+  return {
+    ...section,
+    __resourceListBoundaryId: section.id,
+    __resourceListKind: 'section',
+    __resourceListTree: Boolean(section.tree)
+  }
 }
 
 function isSectionVirtualGroup(group: ResourceListVirtualGroupData) {
@@ -182,7 +188,7 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
   }
 
   if (view.sections.length > 0) {
-    const showSectionHeaders = view.sections.length > 1
+    const showSectionHeaders = view.sections.length > 1 || view.sections.some(({ section }) => section.tree)
 
     for (const section of view.sections) {
       if (showSectionHeaders) {
@@ -700,7 +706,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
     }) => {
       const activeIsSection = isSectionVirtualGroup(payload.activeGroup)
       const overIsSection = isSectionVirtualGroup(payload.overGroup)
-      if (activeIsSection !== overIsSection) return false
+      if (activeIsSection !== overIsSection && !(overIsSection && payload.overGroup.__resourceListTree)) return false
 
       return (
         canDropGroupMeta?.({
@@ -728,7 +734,9 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
       sourceIndex: number
       targetIndex: number
     }) => {
-      if (isSectionVirtualGroup(payload.sourceGroup) || isSectionVirtualGroup(payload.overGroup)) return false
+      const overIsSection = isSectionVirtualGroup(payload.overGroup)
+      if (isSectionVirtualGroup(payload.sourceGroup) || (overIsSection && !payload.overGroup.__resourceListTree))
+        return false
 
       return (
         canDropItemMeta?.({
@@ -743,7 +751,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
           targetGroup: payload.overGroup,
           targetGroupId: String(payload.overGroupId),
           targetIndex: payload.targetIndex
-        }) ?? true
+        }) ?? !overIsSection
       )
     },
     [canDropItemMeta]

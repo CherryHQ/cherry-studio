@@ -13,6 +13,7 @@ import {
   deleteConversationOwnerPopup,
   permanentDeletePopup
 } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
+import { useAssistantFolderActions } from '@renderer/components/chat/resourceList/AssistantFolderActions'
 import {
   renderAssistantEntityIcon,
   resolveDefaultCollapsedGroupIds,
@@ -75,6 +76,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
+import { toAssistantFolderSection } from '@renderer/utils/chat/assistantGroupTree'
 import { getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
 import {
   buildResourceListGroupDropAnchor,
@@ -354,6 +356,8 @@ export function Topics({
     isLoading: isAssistantGroupsLoading,
     error: assistantGroupsError
   } = useGroups('assistant', { enabled: dataEnabled && isGroupGrouping })
+  const folderActions = useAssistantFolderActions(assistantGroups)
+  const showAssistantFolders = isAssistantDisplayMode && isGroupGrouping && !isRightPanel
   const {
     groups: topicGroups,
     isLoading: isTopicGroupsLoading,
@@ -368,7 +372,7 @@ export function Topics({
   } = useGroupMutations('topic', { refreshOnDelete: ['/topics'] })
   const { reorderGroup: reorderGroupOrder } = useGroupReorder()
   const closeConversationTabs = useCloseConversationTabs()
-  const { deleteAssistant, restoreAssistant } = useAssistantMutations()
+  const { deleteAssistant, restoreAssistant, updateAssistant } = useAssistantMutations()
   const listRef = useRef<HTMLDivElement>(null)
   const [deletingAssistantGroupId, setDeletingAssistantGroupId] = useState<string | null>(null)
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
@@ -506,6 +510,16 @@ export function Topics({
   const assistantGroupById = useMemo(
     () => new Map(assistantGroups.map((group) => [group.id, group] as const)),
     [assistantGroups]
+  )
+  const folderSections = useMemo(
+    () =>
+      new Map(
+        (showAssistantFolders ? folderActions.tree : []).map((row) => [
+          row.group.id,
+          toAssistantFolderSection(row, (id) => `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}${id}`)
+        ])
+      ),
+    [folderActions.tree, showAssistantFolders]
   )
   const groupRankById = useMemo(
     () => new Map(assistantGroups.map((group, index) => [group.id, index] as const)),
@@ -884,13 +898,16 @@ export function Topics({
         const group = assistant?.groupId ? assistantGroupById.get(assistant.groupId) : undefined
 
         return group
-          ? { id: `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}${group.id}`, label: group.name }
+          ? (folderSections.get(group.id) ?? {
+              id: `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}${group.id}`,
+              label: group.name
+            })
           : { id: TOPIC_ASSISTANT_UNGROUPED_SECTION_ID, label: t('assistants.groups.ungrouped') }
       }
 
       return { id: TOPIC_ASSISTANT_SECTION_ID, label: t('chat.topics.display.assistant') }
     }
-  }, [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping, t, topicGroupById])
+  }, [assistantById, assistantGroupById, folderSections, isAssistantDisplayMode, isGroupGrouping, t, topicGroupById])
 
   const baseGroupedTopics = useMemo(
     () =>
@@ -947,7 +964,10 @@ export function Topics({
       const assistantGroup = assistant.groupId ? assistantGroupById.get(assistant.groupId) : undefined
       const section = isGroupGrouping
         ? assistantGroup
-          ? { id: `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}${assistantGroup.id}`, label: assistantGroup.name }
+          ? (folderSections.get(assistantGroup.id) ?? {
+              id: `${TOPIC_ASSISTANT_GROUP_SECTION_PREFIX}${assistantGroup.id}`,
+              label: assistantGroup.name
+            })
           : { id: TOPIC_ASSISTANT_UNGROUPED_SECTION_ID, label: t('assistants.groups.ungrouped') }
         : { id: TOPIC_ASSISTANT_SECTION_ID, label: t('chat.topics.display.assistant') }
 
@@ -957,6 +977,20 @@ export function Topics({
         section
       }
     })
+
+    const rootOf = (section: ResourceListSection) => section.tree?.ancestorSectionIds[0] ?? section.id
+    const pinnedRoots = new Set(
+      assistantSeeds.flatMap((seed, index) =>
+        assistantPinnedIdSet.has(assistantsForDisplayOrder[index].id) ? [rootOf(seed.section)] : []
+      )
+    )
+    const visibleFolderSections = [...folderSections.values()].sort(
+      (a, b) => Number(pinnedRoots.has(rootOf(b))) - Number(pinnedRoots.has(rootOf(a)))
+    )
+    const pinnedFlatSeeds = assistantSeeds.filter(
+      (seed) => !('tree' in seed.section) && pinnedRoots.has(seed.section.id)
+    )
+    const afterFolders = assistantSeeds.filter((seed) => 'tree' in seed.section || !pinnedRoots.has(seed.section.id))
 
     return [
       ...(hasPinnedTopics
@@ -969,11 +1003,20 @@ export function Topics({
           ]
         : []),
       ...customSeeds,
-      ...assistantSeeds
+      ...pinnedFlatSeeds,
+      ...visibleFolderSections.map((section) => ({
+        id: `${section.id}:seed`,
+        label: '',
+        section,
+        sectionOnly: true
+      })),
+      ...afterFolders
     ]
   }, [
     assistantGroupById,
+    assistantPinnedIdSet,
     assistantsForDisplayOrder,
+    folderSections,
     hasPinnedTopics,
     isAssistantDisplayMode,
     isGroupGrouping,
@@ -1048,6 +1091,14 @@ export function Topics({
         : 'idle'
   const dragReady = isFullyLoaded && !isLoadingAll && !isRefreshing
   const hasActiveCenterSurface = manageAssistantsActive || historyRecordsActive
+  const openMoveAssistant = useCallback(
+    (id: string) => {
+      const source = assistantByIdRef.current.get(id)
+      if (source && showAssistantFolders)
+        folderActions.openMove(source.groupId ?? null, (groupId) => updateAssistant(id, { groupId }))
+    },
+    [folderActions.openMove, showAssistantFolders, updateAssistant]
+  )
   const openAssistantEditor = useCallback((assistantId: string) => {
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
   }, [])
@@ -1364,6 +1415,7 @@ export function Topics({
                 pinned={assistantPinnedIdSet.has(assistantGroupId)}
                 onDeleteAllTopics={handleDeleteAssistantTopics}
                 onEdit={openAssistantEditor}
+                onMove={showAssistantFolders ? openMoveAssistant : undefined}
                 onSetAssistantIconType={setAssistantIconType}
                 onToggleGrouping={() => setAssistantSortType(isGroupGrouping ? 'list' : 'tags')}
                 onTogglePin={handleToggleAssistantPin}
@@ -1406,6 +1458,8 @@ export function Topics({
       isGroupGrouping,
       onNewTopic,
       openAssistantEditor,
+      openMoveAssistant,
+      showAssistantFolders,
       setAssistantIconType,
       setAssistantSortType,
       sidebarAssistantFavoriteIdSet,
@@ -1457,6 +1511,7 @@ export function Topics({
         onPermanentDeleteAssistant: handlePermanentDeleteAssistant,
         permanentDeleteShortcut,
         onEdit: openAssistantEditor,
+        onMove: showAssistantFolders ? openMoveAssistant : undefined,
         onSetAssistantIconType: setAssistantIconType,
         onToggleGrouping: () => setAssistantSortType(isGroupGrouping ? 'list' : 'tags'),
         onTogglePin: handleToggleAssistantPin,
@@ -1489,6 +1544,8 @@ export function Topics({
       isAssistantPinActionDisabled,
       isGroupGrouping,
       openAssistantEditor,
+      openMoveAssistant,
+      showAssistantFolders,
       setAssistantIconType,
       setAssistantSortType,
       sidebarAssistantFavoriteIdSet,
@@ -1723,6 +1780,13 @@ export function Topics({
 
       const activeAssistantGroupId = getAssistantGroupIdFromTopicSectionId(activeGroupId)
       const overAssistantGroupId = getAssistantGroupIdFromTopicSectionId(overGroupId)
+      if (!activeAssistantGroupId && overAssistantGroupId && showAssistantFolders) {
+        const id = getAssistantIdFromTopicGroupId(activeGroupId)
+        const source = id ? assistantById.get(id) : undefined
+        return Boolean(
+          source && assistantGroupById.has(overAssistantGroupId) && source.groupId !== overAssistantGroupId
+        )
+      }
       if (activeAssistantGroupId || overAssistantGroupId) {
         return (
           isGroupGrouping &&
@@ -1744,7 +1808,7 @@ export function Topics({
 
       return !isGroupGrouping || (activeAssistant.groupId ?? null) === (overAssistant.groupId ?? null)
     },
-    [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping, topicGroupById]
+    [assistantById, assistantGroupById, isAssistantDisplayMode, isGroupGrouping, showAssistantFolders, topicGroupById]
   )
 
   const handleTopicReorder = useCallback(
@@ -1788,6 +1852,17 @@ export function Topics({
         const activeGroupId = getAssistantGroupIdFromTopicSectionId(payload.activeGroupId)
         const overGroupId = getAssistantGroupIdFromTopicSectionId(payload.overGroupId)
 
+        if (!activeGroupId && overGroupId && showAssistantFolders) {
+          const id = getAssistantIdFromTopicGroupId(payload.activeGroupId)
+          const source = id ? assistantById.get(id) : undefined
+          if (!source || source.groupId === overGroupId || !assistantGroupById.has(overGroupId)) return
+          try {
+            await updateAssistant(source.id, { groupId: overGroupId })
+          } catch {
+            toast.error(t('common.error'))
+          }
+          return
+        }
         if (activeGroupId || overGroupId) {
           if (
             !isGroupGrouping ||
@@ -1800,7 +1875,12 @@ export function Topics({
           }
 
           try {
-            await reorderGroupOrder(activeGroupId, buildResourceListGroupDropAnchor(payload, overGroupId))
+            const anchor = buildResourceListGroupDropAnchor(payload, overGroupId)
+            const sourceParent = assistantGroupById.get(activeGroupId)?.parentId ?? null
+            const targetParent = assistantGroupById.get(overGroupId)?.parentId ?? null
+            if (sourceParent !== targetParent)
+              await folderActions.moveGroup(activeGroupId, { parentId: targetParent, anchor })
+            else await reorderGroupOrder(activeGroupId, anchor)
           } catch (err) {
             logger.error('Failed to reorder assistant group section', { activeGroupId, err, overGroupId })
             toast.error(formatErrorMessageWithPrefix(err, t('assistants.reorder.error.failed')))
@@ -1951,6 +2031,9 @@ export function Topics({
     [
       assistantById,
       assistantGroupById,
+      folderActions.moveGroup,
+      showAssistantFolders,
+      updateAssistant,
       isAssistantDisplayMode,
       isGroupGrouping,
       moveTopic,
@@ -1992,6 +2075,14 @@ export function Topics({
         defaultGroupVisibleCount={defaultGroupVisibleCount}
         groupLoadStep={Number.POSITIVE_INFINITY}
         getGroupHeaderAction={getGroupHeaderAction}
+        getSectionHeaderAction={
+          showAssistantFolders
+            ? (section) => {
+                const id = getAssistantGroupIdFromTopicSectionId(section.id)
+                return id ? folderActions.menuForGroup(id) : null
+              }
+            : undefined
+        }
         hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
         getGroupHeaderContextMenu={getGroupHeaderContextMenu}
         getGroupHeaderIcon={getGroupHeaderIcon}
@@ -2078,6 +2169,7 @@ export function Topics({
               sectionIds={isAssistantDisplayMode ? topicAssistantSectionIds : undefined}
             />
           )}
+          {showAssistantFolders ? folderActions.rootAction : null}
         </ResourceList.Header>
 
         {(refreshError || topicGroupsError) && (
@@ -2128,6 +2220,7 @@ export function Topics({
           </div>
         )}
       </TopicResourceList>
+      {folderActions.dialogs}
 
       {editDialogTarget ? (
         <Suspense fallback={null}>

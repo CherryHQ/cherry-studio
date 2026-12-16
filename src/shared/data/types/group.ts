@@ -1,8 +1,8 @@
 /**
  * Group entity types
  *
- * Groups are user-managed flat containers that organize entities (assistants,
- * topics, sessions) under a chosen entityType. Ordering within an entityType is
+ * Groups organize entities under a chosen entityType. Only assistant groups
+ * may contain child groups. Ordering within an entityType is
  * preserved via a fractional-indexing `orderKey`.
  */
 
@@ -39,6 +39,7 @@ export const GroupSchema = z.strictObject({
   entityType: EntityTypeSchema,
   /** Display name of the group */
   name: GroupNameSchema,
+  parentId: GroupIdSchema.nullable().optional(),
   /** Fractional-indexing order key within this entityType */
   orderKey: z.string().min(1),
   /** Creation timestamp (ISO string) */

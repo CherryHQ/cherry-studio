@@ -9,7 +9,7 @@ import * as z from 'zod'
 
 import { EntityTypeSchema } from '../../types/entityType'
 import { type Group, GroupIdSchema as SharedGroupIdSchema, GroupNameInputSchema } from '../../types/group'
-import type { OrderEndpoints } from './_endpointHelpers'
+import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
 
 export const GroupIdSchema = SharedGroupIdSchema
 
@@ -23,7 +23,8 @@ export const GroupIdSchema = SharedGroupIdSchema
  */
 export const CreateGroupSchema = z.strictObject({
   entityType: EntityTypeSchema,
-  name: GroupNameInputSchema
+  name: GroupNameInputSchema,
+  parentId: GroupIdSchema.nullable().optional()
 })
 export type CreateGroupDto = z.infer<typeof CreateGroupSchema>
 
@@ -34,6 +35,12 @@ export const UpdateGroupSchema = z.strictObject({
   name: GroupNameInputSchema.optional()
 })
 export type UpdateGroupDto = z.infer<typeof UpdateGroupSchema>
+
+export const MoveAssistantGroupSchema = z.strictObject({
+  parentId: GroupIdSchema.nullable(),
+  anchor: OrderRequestSchema.optional()
+})
+export type MoveAssistantGroupDto = z.infer<typeof MoveAssistantGroupSchema>
 
 /**
  * Query params for `GET /groups`. `entityType` is required — listing across
@@ -92,6 +99,13 @@ export type GroupSchemas = {
     DELETE: {
       params: { id: string }
       response: void
+    }
+  }
+  '/groups/:id/move': {
+    PATCH: {
+      params: { id: string }
+      body: MoveAssistantGroupDto
+      response: Group
     }
   }
 } & OrderEndpoints<'/groups'>

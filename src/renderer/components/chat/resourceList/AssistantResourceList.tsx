@@ -44,6 +44,7 @@ import {
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/errors/trash'
 
+import { useAssistantFolderActions } from './AssistantFolderActions'
 import {
   buildResolvedIconTypeMenuAction,
   buildResolvedResourceEntityMenuAction,
@@ -56,6 +57,7 @@ import { type ResourceEntityRailReorderAnchor, useResourceEntityRail } from './u
 
 const logger = loggerService.withContext('AssistantResourceList')
 
+const ASSISTANT_ENTITY_MOVE_ACTION_ID = 'assistant-entity.move-to-group'
 const ASSISTANT_ENTITY_EDIT_ACTION_ID = 'assistant-entity.edit'
 const ASSISTANT_ENTITY_TOGGLE_PIN_ACTION_ID = 'assistant-entity.toggle-pin'
 const ASSISTANT_ENTITY_CLEAR_TOPICS_ACTION_ID = 'assistant-entity.clear-topics'
@@ -125,6 +127,7 @@ export function AssistantResourceList({
     isLoading: isAssistantGroupsLoading,
     error: assistantGroupsError
   } = useGroups('assistant', { enabled: dataEnabled && isGroupGrouping })
+  const folderActions = useAssistantFolderActions(assistantGroups)
   const { reorderGroup: reorderAssistantGroup } = useGroupReorder()
   const {
     topics: apiTopics,
@@ -144,7 +147,7 @@ export function AssistantResourceList({
     togglePin: toggleAssistantPin
   } = usePins('assistant', { enabled: dataEnabled })
   const closeConversationTabs = useCloseConversationTabs()
-  const { deleteAssistant, restoreAssistant } = useAssistantMutations()
+  const { deleteAssistant, restoreAssistant, updateAssistant } = useAssistantMutations()
   const { deleteTopicsByAssistantId, refreshTopics, restoreTopic } = useTopicMutations()
   const topicPinnedIdSet = useMemo(() => new Set(topicPinnedIds), [topicPinnedIds])
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
@@ -317,13 +320,33 @@ export function AssistantResourceList({
   const handleGroupReorder = useCallback(
     async (groupId: string, anchor: ResourceEntityRailReorderAnchor) => {
       try {
-        await reorderAssistantGroup(groupId, anchor)
+        const anchorId = 'before' in anchor ? anchor.before : 'after' in anchor ? anchor.after : undefined
+        const source = assistantGroupById.get(groupId)
+        const target = anchorId ? assistantGroupById.get(anchorId) : undefined
+        const sourceParent = source?.parentId ?? null
+        const targetParent = target?.parentId ?? null
+        if (source && target && sourceParent !== targetParent)
+          await folderActions.moveGroup(groupId, { parentId: targetParent, anchor })
+        else await reorderAssistantGroup(groupId, anchor)
       } catch (error) {
         logger.error('Failed to reorder assistant groups in classic-layout rail', { groupId, error })
         toast.error(formatErrorMessageWithPrefix(error, t('assistants.reorder.error.failed')))
       }
     },
-    [reorderAssistantGroup, t]
+    [assistantGroupById, folderActions.moveGroup, reorderAssistantGroup, t]
+  )
+
+  const handleAssistantFolderDrop = useCallback(
+    async (id: string, groupId: string) => {
+      const source = assistantsRef.current.find((assistant) => assistant.id === id)
+      if (!source || source.groupId === groupId || !assistantGroupById.has(groupId)) return
+      try {
+        await updateAssistant(id, { groupId })
+      } catch {
+        toast.error(t('common.error'))
+      }
+    },
+    [assistantGroupById, t, updateAssistant]
   )
 
   const { items, listStatus, selectedId, handleSelect, handleReorder } = useResourceEntityRail({
@@ -612,6 +635,15 @@ export function AssistantResourceList({
           icon: <Edit3 size={14} />,
           order: 10
         }),
+        ...(isGroupGrouping
+          ? [
+              buildResolvedResourceEntityMenuAction({
+                id: ASSISTANT_ENTITY_MOVE_ACTION_ID,
+                label: t('chat.list.custom_groups.move_to'),
+                order: 15
+              })
+            ]
+          : []),
         buildResolvedResourceEntityMenuAction({
           id: ASSISTANT_ENTITY_TOGGLE_PIN_ACTION_ID,
           label: pinned ? t('assistants.unpin.title') : t('assistants.pin.title'),
@@ -685,6 +717,11 @@ export function AssistantResourceList({
         openAssistantEditor(item.id)
         return
       }
+      if (action.id === ASSISTANT_ENTITY_MOVE_ACTION_ID) {
+        const source = assistantsRef.current.find((assistant) => assistant.id === item.id)
+        if (source) folderActions.openMove(source.groupId ?? null, (groupId) => updateAssistant(source.id, { groupId }))
+        return
+      }
       if (action.id === ASSISTANT_ENTITY_TOGGLE_PIN_ACTION_ID) {
         void handleToggleAssistantPin(item.id)
         return
@@ -720,7 +757,9 @@ export function AssistantResourceList({
       handleClearAssistantTopics,
       handleToggleAssistantPin,
       isGroupGrouping,
+      folderActions.openMove,
       openAssistantEditor,
+      updateAssistant,
       removeSidebarShortcut,
       setAssistantIconType,
       setAssistantSortType,
@@ -742,19 +781,25 @@ export function AssistantResourceList({
         ariaLabel={t('assistants.abbr')}
         defaultGroupLabel={t('assistants.abbr')}
         groupByGroup={isGroupGrouping}
+        assistantGroups={assistantGroups}
+        getAssistantFolderAction={isGroupGrouping ? folderActions.menuForGroup : undefined}
+        onAssistantFolderDrop={isGroupGrouping ? handleAssistantFolderDrop : undefined}
         collapsedState={collapsedGroupIds}
         addIcon={<Plus />}
         addLabel={t('chat.add.assistant.title')}
         onAdd={onAddAssistant ?? (() => handleCreateTopic(UNLINKED_ASSISTANT_ENTITY_ID))}
         headerActions={
-          <TopicListOptionsMenu
-            historyRecordsActive={historyRecordsActive}
-            manageAssistantsActive={manageAssistantsActive}
-            mode={topicDisplayMode}
-            onChange={(nextMode) => void setTopicDisplayMode(nextMode)}
-            onManageAssistants={onManageAssistants}
-            onOpenHistoryRecords={onOpenHistoryRecords}
-          />
+          <>
+            {isGroupGrouping ? folderActions.rootAction : null}
+            <TopicListOptionsMenu
+              historyRecordsActive={historyRecordsActive}
+              manageAssistantsActive={manageAssistantsActive}
+              mode={topicDisplayMode}
+              onChange={(nextMode) => void setTopicDisplayMode(nextMode)}
+              onManageAssistants={onManageAssistants}
+              onOpenHistoryRecords={onOpenHistoryRecords}
+            />
+          </>
         }
         permanentDelete={{
           isItemEligible: (item) =>
@@ -772,6 +817,7 @@ export function AssistantResourceList({
         getContextMenuActions={getContextMenuActions}
         onContextMenuAction={handleContextMenuAction}
       />
+      {folderActions.dialogs}
       <ResourceEditDialogHost
         target={editDialogTarget}
         onOpenChange={(open) => {

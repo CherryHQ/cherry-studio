@@ -3446,6 +3446,86 @@ describe('Topics', () => {
     expect(workSection!.compareDocumentPosition(homeSection!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('creates a child folder through its parent section menu', async () => {
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'assistant.tab.sort_type': 'tags',
+      'topic.tab.display_mode': 'assistant',
+      'topic.tab.position': 'left'
+    })
+    renderTopicList()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'More: Work' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'New Group' }))
+    const dialog = await screen.findByRole('dialog')
+    const input = within(dialog).getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Planning' } })
+    fireEvent.submit(input.closest('form')!)
+    await waitFor(() =>
+      expect(groupReorderMocks.createGroup).toHaveBeenCalledWith({
+        body: { entityType: 'assistant', name: 'Planning', parentId: 'group-work' }
+      })
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('moves an assistant into a folder when its header drops onto the folder section', async () => {
+    const update = vi.fn().mockResolvedValue(undefined)
+    const original = mockUseMutation.getMockImplementation()
+    mockUseMutation.mockImplementation((method, path) =>
+      method === 'PATCH' && path === '/assistants/:id'
+        ? { trigger: update, isLoading: false, error: undefined }
+        : original!(method, path)
+    )
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'assistant.tab.sort_type': 'tags',
+      'topic.tab.display_mode': 'assistant',
+      'topic.tab.position': 'left'
+    })
+    renderTopicList()
+    await dragRow({
+      source: 'group:topic:assistant:assistant-1',
+      target: 'group:topic:section:assistant-group:group-home',
+      side: 'after'
+    })
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ params: { id: 'assistant-1' }, body: { groupId: 'group-home' } })
+    )
+  })
+
+  it('moves an assistant to top level by keyboard and keeps the dialog open for a failed write', async () => {
+    const update = vi.fn().mockRejectedValueOnce(new Error('write failed')).mockResolvedValue(undefined)
+    const original = mockUseMutation.getMockImplementation()
+    mockUseMutation.mockImplementation((method, path) =>
+      method === 'PATCH' && path === '/assistants/:id'
+        ? { trigger: update, isLoading: false, error: undefined }
+        : original!(method, path)
+    )
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'assistant.tab.sort_type': 'tags',
+      'topic.tab.display_mode': 'assistant',
+      'topic.tab.position': 'left'
+    })
+    renderTopicList()
+    const user = userEvent.setup()
+    const header = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')!
+    within(header).getByRole('button', { name: 'More' }).focus()
+    await user.keyboard('{Enter}')
+    ;(await screen.findByRole('menuitem', { name: 'Move to Group' })).focus()
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Confirm' })
+    expect(confirm).toBeDisabled()
+    within(dialog).getByRole('button', { name: 'assistants.groups.moveToRoot' }).focus()
+    await user.keyboard('{Enter}')
+    confirm.focus()
+    await user.keyboard('{Enter}')
+    expect(await within(dialog).findByText('Error')).toBeVisible()
+    expect(update).toHaveBeenCalledWith({ params: { id: 'assistant-1' }, body: { groupId: null } })
+    confirm.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(update).toHaveBeenCalledTimes(2)
+  })
+
   it('moves assistant group actions into the more menu', async () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
     const { onNewTopic, setActiveTopic } = renderTopicList()

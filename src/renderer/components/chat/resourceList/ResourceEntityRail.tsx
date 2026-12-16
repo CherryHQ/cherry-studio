@@ -9,11 +9,13 @@ import type { ResolvedAction } from '@renderer/components/chat/actions/actionTyp
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import { CommandPopupMenu } from '@renderer/components/command'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
+import { projectAssistantGroupTree, toAssistantFolderSection } from '@renderer/utils/chat/assistantGroupTree'
 import {
   buildResourceListGroupDropAnchor,
   compareResourceOrderKey,
   type ResourceListOrderAnchor
 } from '@renderer/utils/chat/resourceListBase'
+import type { Group } from '@shared/data/types/group'
 
 import {
   ResourceList,
@@ -71,6 +73,14 @@ function getEntityRailCanonicalGroupId(resourceListSectionId: string): string | 
   }
 }
 
+function getAssistantFolderDestination(id: string) {
+  return getEntityRailCanonicalGroupId(
+    id.startsWith(ENTITY_RAIL_GROUP_GROUP_PREFIX)
+      ? `${ENTITY_RAIL_GROUP_SECTION_PREFIX}${id.slice(ENTITY_RAIL_GROUP_GROUP_PREFIX.length)}`
+      : id
+  )
+}
+
 function getEntityRailGroupRank(item: ResourceEntityRailItem) {
   if (item.pinned) return 0
   return item.groupId ? 2 : 1
@@ -115,6 +125,9 @@ export type ResourceEntityRailProps<T extends ResourceEntityRailItem, TActionCon
   onContextMenuAction?: (item: T, action: ResolvedAction<TActionContext>) => void | Promise<void>
   onCollapsedStateChange?: (collapsedIds: string[]) => void
   onReorder?: (payload: ResourceListReorderPayload) => void | Promise<void>
+  assistantGroups?: readonly Group[]
+  getAssistantFolderAction?: (id: string) => ReactNode
+  onAssistantFolderDrop?: (assistantId: string, groupId: string) => void | Promise<void>
   /** Reorder canonical groups while `groupByGroup` is enabled. Pinned and ungrouped buckets stay fixed. */
   onGroupReorder?: (groupId: string, anchor: ResourceListOrderAnchor) => void | Promise<void>
   /** Keeps the sortable container mounted while temporarily blocking reorder interactions. */
@@ -143,6 +156,9 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
   ariaLabel,
   defaultGroupLabel,
   groupByGroup = false,
+  assistantGroups,
+  getAssistantFolderAction,
+  onAssistantFolderDrop,
   collapsedState,
   emptyFallback,
   getContextMenuActions,
@@ -165,9 +181,9 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
   items
 }: ResourceEntityRailProps<T, TActionContext>) {
   const { t } = useTranslation()
-  const itemReorderEnabled = !!onReorder && reorderEnabledProp
+  const itemReorderEnabled = Boolean(onReorder || onAssistantFolderDrop) && reorderEnabledProp
   const groupReorderEnabled = groupByGroup && !!onGroupReorder && reorderEnabledProp
-  const hasReorderHandler = !!onReorder || !!onGroupReorder
+  const hasReorderHandler = Boolean(onReorder || onGroupReorder || onAssistantFolderDrop)
   const fallbackListRef = useRef<HTMLDivElement>(null)
   const effectiveListRef = listRef ?? fallbackListRef
   const effectiveSelectedId = selectionSuppressed ? null : selectedId
@@ -281,6 +297,26 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
       ),
     [emptyFallback, t, variant]
   )
+  const foldersById = useMemo(
+    () =>
+      new Map(
+        (assistantGroups && groupByGroup ? projectAssistantGroupTree(assistantGroups) : []).map((row) => [
+          row.group.id,
+          toAssistantFolderSection(row, (id) => `${ENTITY_RAIL_GROUP_SECTION_PREFIX}${getEntityRailGroupBucketKey(id)}`)
+        ])
+      ),
+    [assistantGroups, groupByGroup]
+  )
+  const folderSeeds = useMemo(
+    () =>
+      [...foldersById.values()].map((section) => ({
+        id: `${section.id}:seed`,
+        label: '',
+        section,
+        sectionOnly: true
+      })),
+    [foldersById]
+  )
   const providerItems = useMemo(
     () => (groupByGroup ? sortEntityRailItemsForGroupGrouping(items) : items),
     [groupByGroup, items]
@@ -296,12 +332,15 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
       if (groupByGroup) {
         const groupBucketKey = getEntityRailGroupBucketKey(item.groupId)
         return item.groupId && item.groupName
-          ? { id: `${ENTITY_RAIL_GROUP_SECTION_PREFIX}${groupBucketKey}`, label: item.groupName }
+          ? (foldersById.get(item.groupId) ?? {
+              id: `${ENTITY_RAIL_GROUP_SECTION_PREFIX}${groupBucketKey}`,
+              label: item.groupName
+            })
           : { id: `${ENTITY_RAIL_GROUP_SECTION_PREFIX}${groupBucketKey}`, label: t('assistants.groups.ungrouped') }
       }
       return { id: ENTITY_RAIL_DEFAULT_SECTION_ID, label: defaultGroupLabel ?? '' }
     },
-    [defaultGroupLabel, groupByGroup, t]
+    [defaultGroupLabel, foldersById, groupByGroup, t]
   )
   // Header-less groups (one per section, distinct ids) keep entity avatars visible and stop
   // drag-reorder from crossing the pinned/non-pinned (or per-group) boundary.
@@ -318,7 +357,12 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
   const handleReorder = useCallback(
     (payload: ResourceListReorderPayload) => {
       if (payload.type === 'item') {
-        void onReorder?.(payload)
+        const destination = getAssistantFolderDestination(payload.targetGroupId)
+        if (destination && foldersById.has(destination) && onAssistantFolderDrop) {
+          void onAssistantFolderDrop(payload.activeId, destination)
+        } else {
+          void onReorder?.(payload)
+        }
         return
       }
       const groupId = getEntityRailCanonicalGroupId(payload.activeGroupId)
@@ -327,7 +371,7 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
 
       void onGroupReorder(groupId, buildResourceListGroupDropAnchor(payload, anchorGroupId))
     },
-    [onGroupReorder, onReorder]
+    [foldersById, onAssistantFolderDrop, onGroupReorder, onReorder]
   )
   const canDragGroup = useCallback(
     (group: ResourceListGroup) => groupReorderEnabled && getEntityRailCanonicalGroupId(group.id) !== null,
@@ -354,25 +398,35 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
       status={status}
       groupBy={groupBy}
       sectionBy={sectionBy}
+      groupSeeds={folderSeeds}
+      getSectionHeaderAction={
+        getAssistantFolderAction
+          ? (section) => {
+              const id = getEntityRailCanonicalGroupId(section.id)
+              return id ? getAssistantFolderAction(id) : null
+            }
+          : undefined
+      }
       collapsedState={collapsedState}
       onCollapsedStateChange={onCollapsedStateChange}
       defaultGroupVisibleCount={Number.POSITIVE_INFINITY}
       dragCapabilities={{
         groups: groupReorderEnabled,
         items: itemReorderEnabled,
-        itemSameGroup: itemReorderEnabled,
-        itemCrossGroup: false
+        itemSameGroup: itemReorderEnabled && Boolean(onReorder),
+        itemCrossGroup: itemReorderEnabled && Boolean(onAssistantFolderDrop)
       }}
       canDragGroup={canDragGroup}
       canDragItem={({ item }) => itemReorderEnabled && item.reorderable !== false && !item.pinned}
       canDropGroup={canDropGroup}
-      canDropItem={({ activeItem, sourceGroupId, targetGroupId }) =>
-        itemReorderEnabled &&
-        activeItem.reorderable !== false &&
-        !activeItem.pinned &&
-        targetGroupId !== ENTITY_RAIL_PINNED_GROUP_ID &&
-        sourceGroupId === targetGroupId
-      }
+      canDropItem={({ activeItem, sourceGroupId, targetGroupId }) => {
+        if (!itemReorderEnabled || activeItem.reorderable === false || activeItem.pinned) return false
+        if (sourceGroupId === targetGroupId) return Boolean(onReorder) && targetGroupId !== ENTITY_RAIL_PINNED_GROUP_ID
+        const destination = getAssistantFolderDestination(targetGroupId)
+        return Boolean(
+          onAssistantFolderDrop && destination && foldersById.has(destination) && destination !== activeItem.groupId
+        )
+      }}
       onReorder={hasReorderHandler ? handleReorder : undefined}>
       <ResourceList.Frame
         active={active}

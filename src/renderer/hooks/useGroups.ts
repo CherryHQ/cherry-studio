@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
+import type { MoveAssistantGroupDto } from '@shared/data/api/schemas/groups'
 import type { UpdateGroupDto } from '@shared/data/api/schemas/groups'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import type { EntityType } from '@shared/data/types/entityType'
@@ -64,9 +65,9 @@ export function useGroupMutations(entityType: EntityType, options: UseGroupMutat
   })
 
   const createGroup = useCallback(
-    (name: string): Promise<Group> =>
+    (name: string, parentId?: string | null): Promise<Group> =>
       createTrigger({
-        body: { entityType, name: name.trim() }
+        body: { entityType, name: name.trim(), ...(parentId !== undefined ? { parentId } : {}) }
       }),
     [createTrigger, entityType]
   )
@@ -94,4 +95,12 @@ export function useGroupMutations(entityType: EntityType, options: UseGroupMutat
     updateError,
     deleteError
   }
+}
+
+export function useAssistantGroupMove() {
+  const { trigger } = useMutation('PATCH', '/groups/:id/move', { refresh: ['/groups'] })
+  return useCallback(
+    (id: string, body: MoveAssistantGroupDto): Promise<Group> => trigger({ params: { id }, body }),
+    [trigger]
+  )
 }

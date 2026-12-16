@@ -626,6 +626,13 @@ export const REGRESSION_CASES = [
     capabilities: []
   },
   {
+    id: 'AF-01',
+    title: 'Nested assistant folders persist and synchronize across Chat windows',
+    tasks: ['assistants', 'nested-assistant-folders'],
+    phase: 'assistants',
+    capabilities: []
+  },
+  {
     id: 'MP-23',
     title: 'Export and import assistants',
     tasks: ['assistants'],
