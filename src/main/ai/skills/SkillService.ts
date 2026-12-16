@@ -680,19 +680,14 @@ export class SkillService {
       let result: T
       try {
         for (const skill of skills) await this.removeSkillMirrors(skill)
+        // A legacy folder without its ownership row would be imported as a local skill on startup.
+        for (const skill of skills) await this.removeStandaloneSkillDirectory(skill)
         result = commit(skills.map((skill) => skill.id))
       } catch (error) {
         for (const skill of skills) await this.linkMirror(skill.folderName).catch(() => false)
         throw error
       }
-      for (const skill of skills) {
-        agentGlobalSkillService.notifySkillMembershipChange(skill.id)
-        if (!isPackageBackedPluginSkill(skill)) {
-          await this.installer.uninstall(this.getSkillStoragePath(skill.folderName)).catch((error) => {
-            logger.warn('Failed to remove legacy plugin skill directory', { skillId: skill.id, error })
-          })
-        }
-      }
+      for (const skill of skills) agentGlobalSkillService.notifySkillMembershipChange(skill.id)
       return result
     })
   }
@@ -1863,11 +1858,15 @@ export class SkillService {
     }
   }
 
-  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
-    await this.removeSkillMirrors(skill)
+  private async removeStandaloneSkillDirectory(skill: InstalledSkill): Promise<void> {
     if (!isPackageBackedPluginSkill(skill)) {
       await this.installer.uninstall(this.getSkillStoragePath(skill.folderName))
     }
+  }
+
+  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
+    await this.removeSkillMirrors(skill)
+    await this.removeStandaloneSkillDirectory(skill)
     agentGlobalSkillService.deleteById(skill.id)
     logger.info('Skill uninstalled', { skillId: skill.id, folderName: skill.folderName })
   }

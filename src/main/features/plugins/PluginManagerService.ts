@@ -1023,16 +1023,9 @@ export class PluginManagerService extends BaseService {
         skillService.removePluginSkills(pluginId, (skillIds) => this.commitUninstall(pluginId, skillIds))
       )
     try {
-      this.clearPersistedCacheEntries(pluginId)
-    } catch (error) {
-      logger.warn('Failed to clear uninstalled plugin cache', { pluginId, error })
-    }
-    for (const key of ['feature.plugins.cache', 'feature.plugins.data', 'feature.plugins.packages'] as const) {
-      try {
-        this.purgePluginDir(key, pluginId)
-      } catch {
-        // The directory helper logged the failure. The committed uninstall must still reach every window.
-      }
+      this.purgePluginDir('feature.plugins.packages', pluginId)
+    } catch {
+      // Package files stay available for rollback until the transaction commits. Cleanup failures are logged.
     }
     this.verifiedUiPackages.delete(pluginId)
     this.metadataCache.delete(pluginId)
@@ -1050,6 +1043,10 @@ export class PluginManagerService extends BaseService {
 
   private commitUninstall(pluginId: string, skillIds: readonly string[]): PluginMcpChanges {
     const registry = application.get('PluginRegistryService')
+    // Keep the installation retryable until private storage has been cleared.
+    this.clearPersistedCacheEntries(pluginId)
+    this.purgePluginDir('feature.plugins.cache', pluginId)
+    this.purgePluginDir('feature.plugins.data', pluginId)
     const changes = application.get('DbService').withWriteTx((tx) => {
       for (const id of skillIds) agentGlobalSkillService.deleteByIdTx(tx, id)
       const mcp = applyPluginMcpProjectionTx(tx, pluginId, [], false)

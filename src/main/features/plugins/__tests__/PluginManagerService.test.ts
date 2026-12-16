@@ -258,6 +258,65 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   )
 
+  it('keeps uninstall retryable when private plugin data cannot be removed', async () => {
+    const target = path.join(tempRoot, 'source-private')
+    createSamplePackage(target)
+    const install = () => manager.installPackageDirect({ kind: 'local_dir', target })
+    await install()
+    const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
+    writeFile(privateDir, 'private.txt', 'old installation')
+    const remove = fs.rmSync
+    const blocked = vi.spyOn(fs, 'rmSync').mockImplementation((dir, options) => {
+      if (dir === privateDir) throw Object.assign(new Error('access denied'), { code: 'EPERM' })
+      remove(dir, options)
+    })
+    broadcastSpy.mockClear()
+    try {
+      await expect(manager.uninstall('acme-tools')).rejects.toThrow(/access denied/)
+      expect(pluginInstallationService.getById('acme-tools')).not.toBeNull()
+      expect(broadcastSpy).not.toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ installState: 'uninstalled' })
+      )
+    } finally {
+      blocked.mockRestore()
+    }
+    await manager.uninstall('acme-tools')
+    await install()
+    expect(fs.existsSync(path.join(privateDir, 'private.txt'))).toBe(false)
+  })
+
+  it('keeps legacy skill ownership across a failed uninstall and library reconciliation', async () => {
+    const target = path.join(tempRoot, 'source-legacy')
+    createSamplePackage(target, { dropFirstSkill: true })
+    await manager.installPackageDirect({ kind: 'local_dir', target })
+    const folderName = 'legacy-tool'
+    const dir = path.join(tempRoot, 'skills', folderName)
+    writeFile(dir, 'SKILL.md', '---\nname: legacy-tool\ndescription: Old plugin skill\n---\n# Tool\n')
+    await dbh.db
+      .insert(agentGlobalSkillTable)
+      .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+    const remove = fs.promises.rm
+    const blocked = vi.spyOn(fs.promises, 'rm').mockImplementation(async (file, options) => {
+      if (file === dir) throw Object.assign(new Error('legacy access denied'), { code: 'EPERM' })
+      return remove(file, options)
+    })
+    try {
+      await expect(manager.uninstall('acme-tools')).rejects.toThrow(/legacy access denied/)
+      await skillService.reconcileSkills()
+      expect(agentGlobalSkillService.getByFolderName(folderName)).toMatchObject({
+        sourcePluginId: 'acme-tools',
+        source: 'plugin'
+      })
+    } finally {
+      blocked.mockRestore()
+    }
+    await manager.uninstall('acme-tools')
+    await skillService.reconcileSkills()
+    expect(fs.existsSync(dir)).toBe(false)
+    expect(agentGlobalSkillService.getByFolderName(folderName)).toBeNull()
+  })
+
   it('orders installation, removal and same-ID reinstall independently of runtime generation', async () => {
     const target = path.join(tempRoot, 'revision')
     createSamplePackage(target)
