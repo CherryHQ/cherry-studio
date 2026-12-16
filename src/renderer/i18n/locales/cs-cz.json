@@ -3807,6 +3807,7 @@
   "models.price.cache_read": "Cena čtení z cache",
   "models.price.cache_write": "Cena zápisu do cache",
   "models.price.currency": "Měna",
+  "models.price.currency_save_blocked": "Změna měny na {{currency}} se neuložila. Opravte chyby v cenách níže a vyberte měnu znovu.",
   "models.price.field_for_tier": "{{field}}, pásmo {{index}}",
   "models.price.image": "Obrázek",
   "models.price.image_help": "Účtováno za každý vygenerovaný obrázek. Nechte prázdné, pokud je cena neznámá; 0 znamená obrázky zdarma.",

@@ -3869,6 +3869,7 @@
   "models.price.cache_read": "Цена чтения кэша",
   "models.price.cache_write": "Цена записи в кэш",
   "models.price.currency": "Валюта",
+  "models.price.currency_save_blocked": "Изменение валюты на {{currency}} не сохранено. Исправьте ошибки в тарифах ниже и снова выберите валюту.",
   "models.price.field_for_tier": "{{field}}, уровень {{index}}",
   "models.price.image": "Изображение",
   "models.price.image_help": "Оплата за каждое созданное изображение. Оставьте поле пустым, если цена неизвестна; 0 означает бесплатно.",

@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "缓存读取价格",
   "models.price.cache_write": "缓存写入价格",
   "models.price.currency": "币种",
+  "models.price.currency_save_blocked": "切换到 {{currency}} 的更改尚未保存。请修正下方的定价错误，然后重新选择币种。",
   "models.price.field_for_tier": "第 {{index}} 档{{field}}",
   "models.price.image": "图片",
   "models.price.image_help": "按实际生成的图片张数计费。留空表示价格未知，0 表示免费。",

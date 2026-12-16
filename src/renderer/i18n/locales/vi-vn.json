@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Giá Đọc Cache",
   "models.price.cache_write": "Giá ghi bộ nhớ đệm",
   "models.price.currency": "Tiền tệ",
+  "models.price.currency_save_blocked": "Thay đổi sang {{currency}} chưa được lưu. Hãy sửa các lỗi về giá bên dưới rồi chọn lại loại tiền tệ.",
   "models.price.field_for_tier": "{{field}}, bậc {{index}}",
   "models.price.image": "Hình ảnh",
   "models.price.image_help": "Tính phí theo số ảnh thực tế được tạo. Để trống nếu chưa biết giá; nhập 0 nếu miễn phí.",

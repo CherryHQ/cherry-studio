@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "ราคาอ่านแคช",
   "models.price.cache_write": "ราคาเขียนแคช",
   "models.price.currency": "สกุลเงิน",
+  "models.price.currency_save_blocked": "ไม่ได้บันทึกการเปลี่ยนสกุลเงินเป็น {{currency}} โปรดแก้ไขข้อผิดพลาดในการกำหนดราคาด้านล่าง แล้วเลือกสกุลเงินอีกครั้ง",
   "models.price.field_for_tier": "{{field}}, ระดับ {{index}}",
   "models.price.image": "รูปภาพ",
   "models.price.image_help": "คิดราคาตามจำนวนรูปภาพที่สร้างจริง เว้นว่างหากไม่ทราบราคา ใส่ 0 หากไม่มีค่าใช้จ่าย",

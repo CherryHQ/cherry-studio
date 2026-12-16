@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Cache-Lesepreis",
   "models.price.cache_write": "Cache-Schreibpreis",
   "models.price.currency": "Währung",
+  "models.price.currency_save_blocked": "Der Wechsel zu {{currency}} wurde nicht gespeichert. Korrigieren Sie die Preisangaben unten und wählen Sie die Währung erneut aus.",
   "models.price.field_for_tier": "{{field}}, Stufe {{index}}",
   "models.price.image": "Bild",
   "models.price.image_help": "Abrechnung pro erzeugtem Bild. Für einen unbekannten Preis leer lassen; 0 bedeutet kostenlos.",

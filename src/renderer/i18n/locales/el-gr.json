@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Τιμή Ανάγνωσης Cache",
   "models.price.cache_write": "Τιμή εγγραφής Cache",
   "models.price.currency": "Νόμισμα",
+  "models.price.currency_save_blocked": "Η αλλαγή σε {{currency}} δεν αποθηκεύτηκε. Διορθώστε τα σφάλματα τιμολόγησης παρακάτω και επιλέξτε ξανά το νόμισμα.",
   "models.price.field_for_tier": "{{field}}, βαθμίδα {{index}}",
   "models.price.image": "Εικόνα",
   "models.price.image_help": "Χρέωση ανά παραγόμενη εικόνα. Αφήστε κενό για άγνωστη τιμή· το 0 σημαίνει δωρεάν.",

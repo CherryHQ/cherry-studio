@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Prix de lecture du cache",
   "models.price.cache_write": "Prix d'écriture en cache",
   "models.price.currency": "Devise",
+  "models.price.currency_save_blocked": "Le passage à {{currency}} n’a pas été enregistré. Corrigez les erreurs de tarification ci-dessous et sélectionnez à nouveau la devise.",
   "models.price.field_for_tier": "{{field}}, palier {{index}}",
   "models.price.image": "Image",
   "models.price.image_help": "Facturation par image générée. Laissez vide si le prix est inconnu ; 0 signifie gratuit.",
