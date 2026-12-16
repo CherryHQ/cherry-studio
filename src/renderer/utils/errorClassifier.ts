@@ -4,7 +4,10 @@ import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
-  isAutoToolChoiceUnsupported
+  isAutoToolChoiceUnsupported,
+  PI_GATEWAY_ROUTING_REFUSAL_PATTERN,
+  PROVIDER_AUTH_REQUIRED_PATTERN,
+  resolveHttp400PiGatewayRelayCategory
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -212,8 +215,6 @@ export function getErrorHttpStatus(error: SerializedError): number | undefined {
   return terminalStatus !== undefined && terminalStatus >= 500 && terminalStatus < 600 ? terminalStatus : undefined
 }
 
-const PROVIDER_AUTH_REQUIRED_PATTERN = /Authentication required for provider "([^"\r\n]+)"\./
-
 export function getProviderAuthenticationFailure(error?: SerializedError): { providerId: string } | null {
   if (!error) return null
   if (error.i18nKey === 'chat.provider_sign_in_required' && typeof error.providerId === 'string') {
@@ -261,8 +262,6 @@ function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
   return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
 }
 
-const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the internal gateway for pi agents/i
-
 function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
@@ -277,19 +276,6 @@ function getStructuredProviderErrorCategory(error: SerializedError): ErrorCatego
   if (isErrorCategory(error.providerErrorCodeCategory)) return error.providerErrorCodeCategory
   const category = classifyProviderErrorCodes(error)
   return category === 'unknown' ? undefined : category
-}
-
-function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
-  const detail = getSafeProviderErrorMessage(error)
-  const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
-  if (!refusal) return false
-
-  // A provider can report its own failure before quoting a previous Pi refusal.
-  if (classifyErrorCategory({ text: detail.slice(0, refusal.index) }) === category) return false
-  const suffix = detail.slice(refusal.index + refusal[0].length)
-  if (category === 'auth' && PROVIDER_AUTH_REQUIRED_PATTERN.test(suffix)) return true
-  const downstream = suffix.search(/\bdownstream\b/i)
-  return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
 
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
@@ -418,13 +404,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
     if (!isProviderBadRequest(source)) return category
     if (category === 'stream') return 'bad_request'
-    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) {
-      const structuredCodeCategory = getStructuredProviderErrorCategory(source)
-      return structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
-        ? structuredCodeCategory
-        : 'bad_request'
-    }
-    return category
+    if (classifyErrorCategory({ finishReason: String(source.finishReason ?? '') }) !== 'unknown') return category
+    return resolveHttp400PiGatewayRelayCategory({
+      category,
+      detail: getSafeProviderErrorMessage(source),
+      structuredCodeCategory: getStructuredProviderErrorCategory(source)
+    })
   }
 
   const errorBag = error as Record<string, unknown>

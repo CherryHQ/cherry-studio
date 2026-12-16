@@ -291,11 +291,13 @@ describe('ErrorBlock', () => {
   it.each([
     ['invalid_api_key', 'invalid api key', 'error.diagnosis.auth'],
     ['rate_limit_exceeded', 'rate limit exceeded', 'error.diagnosis.rate_limit'],
+    ['rate_limit_exceeded', 'insufficient quota', 'error.diagnosis.rate_limit'],
     ['invalid_api_key', 'rate limit exceeded', 'error.diagnosis.auth']
   ] as const)('shows %s recovery for a Pi relay of %s', async (code, downstream, heading) => {
     const navigateErrorTarget = vi.fn()
     mocks.actions = { navigateErrorTarget }
     mocks.translations.set(heading, enUS[heading])
+    mocks.translations.set('error.diagnosis.quota', enUS['error.diagnosis.quota'])
     mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
     const error = serializeError(
       new APICallError({
@@ -308,6 +310,7 @@ describe('ErrorBlock', () => {
     )
     render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
     expect(screen.getByText(enUS[heading])).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.quota'])).not.toBeInTheDocument()
     expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
     if (code === 'invalid_api_key') {
       await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))

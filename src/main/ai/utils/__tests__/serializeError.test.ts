@@ -8,6 +8,48 @@ import { createLocalError } from '@shared/utils/localError'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+
+  it('resolves the terminal Pi relay before truncating its preview', () => {
+    const message = `${'x'.repeat(500)} ${piRefusal}: insufficient quota`
+    const api = new APICallError({
+      message: 'Bad Request',
+      url: 'https://gateway.example.com',
+      requestBodyValues: {},
+      statusCode: 400,
+      data: { error: { type: 'rate_limit_error', message } }
+    })
+    const retry = new RetryError({ message: 'Failed', reason: 'maxRetriesExceeded', errors: [api] })
+    expect(serializeError(retry).lastError).toMatchObject({
+      message: `${'x'.repeat(500)}…`,
+      providerErrorCategory: 'rate_limit',
+      providerErrorCodeCategory: 'rate_limit',
+      responseBody: null,
+      data: null
+    })
+  })
+
+  it.each([piRefusal, piRefusal.replace('deepseek', 'quota-' + 'x'.repeat(510))])(
+    'keeps the plain HTTP 400 Pi code over a quoted quota failure (%#)',
+    (refusal) => {
+      const message = `${refusal}: downstream insufficient quota`
+      expect(serializeError({ status: 400, code: 'rate_limit_exceeded', message })).toMatchObject({
+        providerErrorCategory: 'rate_limit',
+        providerErrorCodeCategory: 'rate_limit'
+      })
+    }
+  )
+
+  it.each([
+    [402, 'rate_limit_error', 'insufficient quota'],
+    [429, 'rate_limit_error', '余额不足'],
+    [400, 'insufficient_quota', 'Bad Request'],
+    [400, 'insufficient_balance', '余额不足'],
+    [400, undefined, `${piRefusal}: downstream insufficient quota`]
+  ] as const)('keeps HTTP %i quota for %s and %s', (status, type, message) => {
+    expect(serializeError({ status, type, message }).providerErrorCategory).toBe('quota')
+  })
+
   it('classifies a nested moderation code even when the vendor uses custom wording', () => {
     const message = 'Request declined due to policy.'
     const frame = `data: ${JSON.stringify({ error: { code: 'data_inspection_failed', message } })}\r\n\r\ndata: [DONE]`

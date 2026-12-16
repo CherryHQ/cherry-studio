@@ -3,7 +3,10 @@ import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'a
 import {
   classifyProviderErrorCodes,
   getProviderErrorCodes,
+  getRawProviderErrorMessage,
   getSafeProviderErrorMessage,
+  isStructuredProviderErrorCategory,
+  resolveHttp400PiGatewayRelayCategory,
   serializeNestedProviderError
 } from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
@@ -177,7 +180,14 @@ export function serializeError(error: unknown): SerializedError {
           status: statusCode
         })
         const structuredCodeCategory = classifyProviderErrorCodes({ data: record })
-        if (structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit') {
+        if (statusCode === 400) {
+          category = resolveHttp400PiGatewayRelayCategory({
+            category,
+            detail: getRawProviderErrorMessage({ data: record }),
+            structuredCodeCategory
+          })
+        }
+        if (isStructuredProviderErrorCategory(structuredCodeCategory)) {
           providerErrorCodeCategory = structuredCodeCategory
         }
       }
