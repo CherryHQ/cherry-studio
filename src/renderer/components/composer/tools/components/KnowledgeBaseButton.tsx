@@ -16,10 +16,13 @@ import {
   type QuickPanelInputAdapter,
   type QuickPanelListItem,
   type QuickPanelOpenOptions,
+  type QuickPanelSortFn,
   useQuickPanel
 } from '@renderer/components/QuickPanel'
+import { useGroups } from '@renderer/hooks/useGroups'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { buildKnowledgeBasePickerSections } from '@renderer/utils/knowledgeGroup'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
 interface Props {
@@ -56,6 +59,7 @@ const useKnowledgeBaseToolController = ({
   const { bases: knowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesEnabled
   })
+  const { groups, isLoading: isGroupsLoading } = useGroups('knowledge', { enabled: knowledgeBasesEnabled })
   const onSelectRef = useRef(onSelect)
   const selectedBasesRef = useRef<KnowledgeBase[]>(selectedBases ?? [])
   const configuredBasesRef = useRef<KnowledgeBase[]>([])
@@ -70,6 +74,15 @@ const useKnowledgeBaseToolController = ({
     if (configuredIds.size === 0) return knowledgeBases
     return knowledgeBases.filter((base) => configuredIds.has(base.id))
   }, [configuredKnowledgeBaseIdsKey, knowledgeBases])
+  const ungroupedLabel = t('models.group.ungrouped')
+  const pickerSections = useMemo(
+    () => buildKnowledgeBasePickerSections(configuredBases, groups, ungroupedLabel),
+    [configuredBases, groups, ungroupedLabel]
+  )
+  const pickerSectionsRef = useRef(pickerSections)
+  pickerSectionsRef.current = pickerSections
+  const isGroupsLoadingRef = useRef(isGroupsLoading)
+  isGroupsLoadingRef.current = isGroupsLoading
   onSelectRef.current = onSelect
   selectedBasesRef.current = selectedBases ?? []
   configuredBasesRef.current = configuredBases
@@ -111,44 +124,130 @@ const useKnowledgeBaseToolController = ({
     [disposeCloseOnInputAfterSelection]
   )
 
+  const handleToggleGroup = useCallback(
+    (
+      groupBaseIds: readonly string[],
+      selectAll: boolean,
+      { context, inputAdapter }: Pick<QuickPanelCallBackOptions, 'context' | 'inputAdapter'>
+    ) => {
+      const nextSelectedIds = new Set(selectedBasesRef.current.map((base) => base.id))
+      for (const id of groupBaseIds) {
+        if (selectAll) nextSelectedIds.add(id)
+        else nextSelectedIds.delete(id)
+      }
+      const nextSelectedBases = configuredBasesRef.current.filter((candidate) => nextSelectedIds.has(candidate.id))
+      selectedBasesRef.current = nextSelectedBases
+      onSelectRef.current(nextSelectedBases)
+      inputAdapter?.focus()
+      if (context.symbol === ComposerPanelSymbol.KnowledgeBase) {
+        closeKnowledgeBasePanelOnNextInput({ context, inputAdapter })
+      }
+    },
+    [closeKnowledgeBasePanelOnNextInput]
+  )
+
   const buildKnowledgeBaseItems = useCallback((): QuickPanelListItem[] => {
     void language
-    return configuredBases.map((base) => ({
-      id: `knowledge-base:${base.id}`,
-      label: base.name,
-      description: tRef.current('library.config.knowledge.doc_count', { count: base.itemCount ?? 0 }),
-      filterText: [base.name, base.id].join(' '),
-      icon: <FileSearch />,
-      suffix: tRef.current('chat.input.knowledge_base_retrieval_label'),
-      isSelected: selectedBaseIds.has(base.id),
-      action: ({ context, inputAdapter, item }) => {
-        const nextSelectedIds = new Set(selectedBasesRef.current.map((selectedBase) => selectedBase.id))
-        if (item.isSelected) {
-          nextSelectedIds.add(base.id)
-        } else {
-          nextSelectedIds.delete(base.id)
+    return pickerSections.flatMap((section) =>
+      section.items.map((base) => ({
+        id: `knowledge-base:${base.id}`,
+        label: base.name,
+        description: tRef.current('library.config.knowledge.doc_count', { count: base.itemCount ?? 0 }),
+        filterText: [base.name, base.id, section.label].join(' '),
+        icon: <FileSearch />,
+        suffix: tRef.current('chat.input.knowledge_base_retrieval_label'),
+        isSelected: selectedBaseIds.has(base.id),
+        action: ({ item, context, inputAdapter }) => {
+          handleToggleGroup([base.id], Boolean(item.isSelected), { context, inputAdapter })
         }
-        const nextSelectedBases = configuredBasesRef.current.filter((candidate) => nextSelectedIds.has(candidate.id))
-        selectedBasesRef.current = nextSelectedBases
-        onSelectRef.current(nextSelectedBases)
-        inputAdapter?.focus()
-        if (context.symbol === ComposerPanelSymbol.KnowledgeBase) {
-          closeKnowledgeBasePanelOnNextInput({ context, inputAdapter })
+      }))
+    )
+  }, [handleToggleGroup, language, pickerSections, selectedBaseIds])
+
+  const sortKnowledgeBasePanelItems = useCallback<QuickPanelSortFn>(
+    (filteredItems, searchText) => {
+      if (filteredItems.length === 0) return []
+      const query = searchText.toLowerCase()
+      // A fuzzy hit in another group must not take focus from a direct member match.
+      const directMatches = query
+        ? filteredItems.filter(
+            (item) =>
+              item.filterText?.toLowerCase().includes(query) ||
+              (typeof item.description === 'string' && item.description.toLowerCase().includes(query))
+          )
+        : []
+      const matches = directMatches.length ? directMatches : filteredItems
+      const itemById = new Map(matches.map((item) => [item.id, item]))
+      const selectedIds = new Set(selectedBasesRef.current.map((base) => base.id))
+      const exactSections: QuickPanelListItem[] = []
+      const otherSections: QuickPanelListItem[] = []
+      const isExactLabel = (item: QuickPanelListItem) =>
+        Boolean(query) && typeof item.label === 'string' && item.label.toLowerCase() === query
+
+      for (const section of pickerSectionsRef.current) {
+        const exactInSection: QuickPanelListItem[] = []
+        const restInSection: QuickPanelListItem[] = []
+        for (const base of section.items) {
+          const id = `knowledge-base:${base.id}`
+          const item = itemById.get(id)
+          if (item) {
+            ;(isExactLabel(item) ? exactInSection : restInSection).push(item)
+            itemById.delete(id)
+          }
         }
+        if (exactInSection.length === 0 && restInSection.length === 0) continue
+
+        // The action still applies to members hidden by the current search.
+        const sectionBaseIds = section.items.map((base) => base.id)
+        const allSelected = sectionBaseIds.every((id) => selectedIds.has(id))
+        const target = exactInSection.length > 0 ? exactSections : otherSections
+        target.push(
+          {
+            id:
+              section.groupId === null
+                ? 'knowledge-base-group:ungrouped'
+                : `knowledge-base-group:id:${section.groupId}`,
+            label: section.label,
+            icon: null,
+            disabled: true,
+            sectionHeader: isGroupsLoadingRef.current
+              ? {}
+              : {
+                  actionLabel: allSelected
+                    ? tRef.current('chat.topics.manage.deselect_all')
+                    : tRef.current('common.select_all'),
+                  actionPressed: allSelected,
+                  onAction: (options) => handleToggleGroup(sectionBaseIds, !allSelected, options)
+                }
+          },
+          ...exactInSection,
+          ...restInSection
+        )
       }
-    }))
-  }, [closeKnowledgeBasePanelOnNextInput, configuredBases, language, selectedBaseIds])
+
+      const result = [...exactSections, ...otherSections]
+      for (const item of matches) {
+        if (!item.id || itemById.has(item.id)) result.push(item)
+      }
+      return result
+    },
+    [handleToggleGroup]
+  )
 
   const knowledgeBaseItems = useMemo(() => buildKnowledgeBaseItems(), [buildKnowledgeBaseItems])
-  const knowledgeBaseRootSearchItems = useMemo(
-    () =>
-      knowledgeBaseItems.map((item) => ({
+  const knowledgeBaseRootSearchItems = useMemo(() => {
+    const itemById = new Map(knowledgeBaseItems.map((item) => [item.id, item]))
+    return configuredBases.flatMap((base) => {
+      const item = itemById.get(`knowledge-base:${base.id}`)
+      if (!item) return []
+      return {
         ...item,
+        filterText: [base.name, base.id].join(' '),
         action: (options: QuickPanelCallBackOptions) =>
           item.action?.({ ...options, item: { ...options.item, isSelected: true } })
-      })),
-    [knowledgeBaseItems]
-  )
+      }
+    })
+  }, [configuredBases, knowledgeBaseItems])
   const manageKnowledgeBaseAction = useMemo<ComposerToolFooterAction>(() => {
     const label = t('chat.input.knowledge_base_manage')
     return {
@@ -164,10 +263,11 @@ const useKnowledgeBaseToolController = ({
   }, [t])
 
   useEffect(() => {
+    void isGroupsLoading
     if (isQuickPanelVisible && quickPanelSymbol === ComposerPanelSymbol.KnowledgeBase) {
       updateQuickPanelList(knowledgeBaseItems)
     }
-  }, [isQuickPanelVisible, knowledgeBaseItems, quickPanelSymbol, updateQuickPanelList])
+  }, [isGroupsLoading, isQuickPanelVisible, knowledgeBaseItems, quickPanelSymbol, updateQuickPanelList])
 
   const openKnowledgeBasePanel = useCallback(
     ({
@@ -192,11 +292,12 @@ const useKnowledgeBaseToolController = ({
         symbol: ComposerPanelSymbol.KnowledgeBase,
         parentPanel,
         ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo }),
+        sortFn: sortKnowledgeBasePanelItems,
         multiple: true,
         onClose: disposeCloseOnInputAfterSelection
       })
     },
-    [disposeCloseOnInputAfterSelection, isDisabled, knowledgeBaseItems, t]
+    [disposeCloseOnInputAfterSelection, isDisabled, knowledgeBaseItems, sortKnowledgeBasePanelItems, t]
   )
 
   useEffect(() => {
