@@ -510,6 +510,30 @@ describe('AgentTaskService active-Agent read contract', () => {
     )
   })
 
+  // Catches an earlier version's run, which ran in a conversation, offering a process view of that
+  // conversation's whole history and a retention date that never applies to it.
+  it('opens the conversation an earlier version ran a run in, not a process view', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    const conversation = agentSessionService.create({ agentId: 'owner', name: 'chat', workspace: { type: 'system' } })
+    seedJob(taskId, 'legacy', { finishedAt: 2000, metadata: { sessionId: conversation.id } })
+    reconcileRuns()
+    const shown = () => {
+      const [log] = agentTaskService.getTaskLogs(taskId).logs
+      return { sessionId: log.sessionId, reportSessionId: log.reportSessionId }
+    }
+
+    expect(shown()).toEqual({ sessionId: null, reportSessionId: conversation.id })
+    expect(() => agentTaskService.getRunProcess('legacy')).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }))
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWithImpact(conversation.id)
+    expect(shown()).toEqual({ sessionId: null, reportSessionId: null })
+    expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toContainEqual(
+      expect.objectContaining({ endpoint: '/agent-task-runs' })
+    )
+  })
+
   it('shows a skipped run as skipped in the desktop summary and history', () => {
     seedAgent('owner')
     const taskId = seedTask('task', 'owner')

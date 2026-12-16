@@ -793,7 +793,7 @@ export class AgentTaskService {
     return {
       id: run.id,
       scheduleId: run.taskId,
-      // Only a background run session has a process to show.
+      // Only a background run session has a process to show and a retention date.
       sessionId: run.runSessionKind === 'background' ? run.runSessionId : null,
       // A missed record has no start; it is placed when the miss was detected, not at the last run before it.
       startedAt: timestampToISO(run.startedAt ?? run.scheduledAt),
