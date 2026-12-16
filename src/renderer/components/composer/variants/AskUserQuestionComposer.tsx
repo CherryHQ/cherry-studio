@@ -485,7 +485,7 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                 rows={1}
                 placeholder={t('agent.askUserQuestion.customPlaceholder')}
                 aria-label={t('agent.askUserQuestion.customPlaceholder')}
-                className="max-h-32 min-h-5 resize-none border-transparent bg-transparent p-0 text-sm leading-5 shadow-none focus-visible:border-transparent"
+                className="max-h-32 min-h-5 resize-none border-transparent bg-transparent p-0 text-sm leading-5 shadow-none focus-visible:border-transparent focus-visible:outline-none"
                 onValueChange={(value) => {
                   setInvalidFields([])
                   setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))

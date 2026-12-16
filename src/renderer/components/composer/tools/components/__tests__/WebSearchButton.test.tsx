@@ -11,6 +11,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import webSearchTool from '../../definitions/webSearchTool'
 import WebSearchButton from '../WebSearchButton'
 
 const mocks = vi.hoisted(() => ({
@@ -209,6 +210,35 @@ describe('WebSearchButton', () => {
       key: 'exa',
       meta: { id: 'exa', colorPrimary: '#1F40ED', colorScheme: 'color' }
     })
+  })
+
+  it.each([true, false])('uses submitted search eligibility when Astra is selected = %s', (selected) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
+    const unsupported = mocks.model!
+    const astra: Model = {
+      ...unsupported,
+      id: 'openai::gpt-6.3-astra',
+      providerId: 'openai',
+      apiModelId: 'gpt-6.3-astra',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    mocks.model = selected ? unsupported : astra
+    const model = selected ? astra : unsupported
+    const Runtime = webSearchTool.composer!.runtime!
+    const context = { assistant: mocks.assistant, model, launcher: launcherApi } as React.ComponentProps<
+      typeof Runtime
+    >['context']
+    render(<Runtime context={context} />)
+
+    const [launcher] = vi.mocked(launcherApi.registerLaunchers).mock.lastCall![0]
+    expect(launcher.disabled).toBe(!selected)
+    expect(mocks.providerLookupId).toBe(model.providerId)
+    if (selected) {
+      launcher.action?.({ source: 'popover', quickPanel: {} as never })
+      expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } })
+    } else {
+      expect(launcher.disabledReason).toBe('chat.input.web_search.builtin.disabled_content')
+    }
   })
 
   it('opens web search settings and restores trigger focus when external providers are missing', () => {

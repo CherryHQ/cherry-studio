@@ -12,8 +12,6 @@ import {
   type LocalAgentLaunchBinding,
   LOCAL_AGENT_MODEL_CONFIG
 } from '@shared/ai/localAgentModel'
-import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { formatGatewayModelId, GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 import {
   CliConfigError,
   createCliConfigDraftFiles,
@@ -23,13 +21,15 @@ import {
   createCliGatewayProvider,
   getAdapter,
   validateCliConfigDraftForWrite
-} from '@shared/utils/cliConfig'
+} from '@shared/cliConfig'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { formatGatewayModelId, GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 import { isAgentOnlyProvider } from '@shared/utils/provider'
 
 const GATEWAY_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages']
 const GROK_SUMMARY_PATH = `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`
-const CODEX_PROVIDER = 'cherry-studio'
+export const CODEX_PROVIDER = 'cherry-studio'
 const CODEX_KEY_VARIABLE = 'CHERRY_STUDIO_API_KEY'
 // Blanked so the user's own settings cannot route a bound launch to another provider or add its headers.
 const CLAUDE_PROVIDER_RESETS = [

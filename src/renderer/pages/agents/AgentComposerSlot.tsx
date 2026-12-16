@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
@@ -11,6 +11,7 @@ import AgentComposer, {
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
+import type { ThinkingOption } from '@renderer/types/reasoning'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
@@ -36,6 +37,7 @@ interface AgentComposerSlotProps {
   sendDisabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
+  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
   onCreateEmptySession?: () => void | Promise<unknown>
   composerContext: ComposerContextValue
   composerLaunchOptions?: AgentComposerLaunchOptions
@@ -45,6 +47,8 @@ interface AgentComposerSlotProps {
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
   providerQuotaExhausted?: boolean
+  aboveControls?: ReactNode
+  belowControls?: ReactNode
 }
 
 function AgentComposerSlot({
@@ -62,6 +66,7 @@ function AgentComposerSlot({
   sendDisabled,
   onAgentChange,
   agentChanging,
+  onModelSelect,
   onCreateEmptySession,
   composerContext,
   composerLaunchOptions,
@@ -70,7 +75,9 @@ function AgentComposerSlot({
   cancelEditing,
   resendEditedMessage,
   steerWhileBusy,
-  providerQuotaExhausted
+  providerQuotaExhausted,
+  aboveControls,
+  belowControls
 }: AgentComposerSlotProps) {
   const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
   const compactWhenSingleLine = useRightPanelPresentationMaximized()
@@ -169,6 +176,7 @@ function AgentComposerSlot({
         resolvedWorkspaceWarning={workspaceWarning ?? null}
         externalContextControls
         canChangeModel={!isEditing}
+        onModelSelect={onModelSelect}
         sendMessage={isEditing ? (isQueuedEdit ? saveQueuedEdit : resendEditedMessage) : sendMessage}
         stop={stop}
         isStreaming={!isEditing && isStreaming}
@@ -183,6 +191,8 @@ function AgentComposerSlot({
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={!isEditing && providerQuotaExhausted}
+        aboveControls={isEditing ? undefined : aboveControls}
+        belowControls={isEditing ? undefined : belowControls}
       />
     ) : (
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />

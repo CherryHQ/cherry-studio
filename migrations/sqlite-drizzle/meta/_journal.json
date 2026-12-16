@@ -371,6 +371,41 @@
       "when": 1796739756981,
       "tag": "0052_silky_nighthawk",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796987349040,
+      "tag": "0053_plugin_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797009971779,
+      "tag": "0054_plugin_package_installation",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797071594775,
+      "tag": "0055_plugin_component",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797105784850,
+      "tag": "0056_agent_workspace_environment",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797337667258,
+      "tag": "0057_painting_requested_size",
+      "breakpoints": true
     }
   ],
   "version": "7"
