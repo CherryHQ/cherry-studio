@@ -2,7 +2,7 @@ import { Loader2 } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { HoverCard, HoverCardContent, HoverCardTrigger, Markdown } from '@cherrystudio/ui'
+import { Alert, HoverCard, HoverCardContent, HoverCardTrigger, Markdown } from '@cherrystudio/ui'
 import { useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -44,6 +44,10 @@ const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
   // A fold that changed nothing settles as `skipped`: clear the spinner, but draw no
   // marker — an untouched history must not read as a completed compaction (#17837).
   if (data?.status === 'skipped') return null
+
+  if (data?.status === 'failed') {
+    return <Alert type="warning" role="alert" showIcon message={t('chat.compaction.failed')} />
+  }
 
   /** Tokens the fold reclaimed, when the path could measure both ends. */
   const saved =
