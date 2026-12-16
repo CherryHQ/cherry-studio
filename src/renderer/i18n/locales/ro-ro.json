@@ -877,6 +877,7 @@
   "assistants.presets.import.action": "Asistent de Import",
   "assistants.presets.import.error.fetch_failed": "Nu s-a putut prelua de la URL",
   "assistants.presets.import.error.invalid_format": "Format asistent invalid: lipsesc câmpuri obligatorii",
+  "assistants.presets.import.error.name_required": "Numele asistentului nu poate fi gol",
   "assistants.presets.import.file_filter": "Fișiere JSON",
   "assistants.presets.import.title": "Importă din exterior",
   "assistants.presets.manage.title": "Gestionează asistenții",

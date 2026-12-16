@@ -877,6 +877,7 @@
   "assistants.presets.import.action": "Importovat asistenta",
   "assistants.presets.import.error.fetch_failed": "Načtení z URL se nezdařilo",
   "assistants.presets.import.error.invalid_format": "Neplatný formát asistenta: chybí povinná pole",
+  "assistants.presets.import.error.name_required": "Jméno asistenta nesmí být prázdné",
   "assistants.presets.import.file_filter": "Soubory JSON",
   "assistants.presets.import.title": "Importovat z externího zdroje",
   "assistants.presets.manage.title": "Spravovat asistenty",

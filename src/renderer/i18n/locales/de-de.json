@@ -877,6 +877,7 @@
   "assistants.presets.import.action": "Import-Assistent",
   "assistants.presets.import.error.fetch_failed": "Daten von URL abrufen fehlgeschlagen",
   "assistants.presets.import.error.invalid_format": "Ungültiges Assistentenformat: Pflichtfelder fehlen",
+  "assistants.presets.import.error.name_required": "Der Assistentenname darf nicht leer sein",
   "assistants.presets.import.file_filter": "JSON-Datei",
   "assistants.presets.import.title": "Von extern importieren",
   "assistants.presets.manage.title": "Assistenten verwalten",

@@ -877,6 +877,7 @@
   "assistants.presets.import.action": "Import Assistant",
   "assistants.presets.import.error.fetch_failed": "Failed to fetch from URL",
   "assistants.presets.import.error.invalid_format": "Invalid assistant format: missing required fields",
+  "assistants.presets.import.error.name_required": "Assistant name cannot be empty",
   "assistants.presets.import.file_filter": "JSON Files",
   "assistants.presets.import.title": "Import from External",
   "assistants.presets.manage.title": "Manage Assistants",

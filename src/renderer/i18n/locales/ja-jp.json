@@ -877,6 +877,7 @@
   "assistants.presets.import.action": "インポートアシスタント",
   "assistants.presets.import.error.fetch_failed": "URLからのデータ取得に失敗しました",
   "assistants.presets.import.error.invalid_format": "無効なアシスタント形式：必須フィールドが不足しています",
+  "assistants.presets.import.error.name_required": "アシスタント名を入力してください",
   "assistants.presets.import.file_filter": "JSONファイル",
   "assistants.presets.import.title": "外部からインポート",
   "assistants.presets.manage.title": "アシスタントを管理",

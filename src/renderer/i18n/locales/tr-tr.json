@@ -877,6 +877,7 @@
   "assistants.presets.import.action": "Asistanı İçe Aktar",
   "assistants.presets.import.error.fetch_failed": "URL'den alınamadı",
   "assistants.presets.import.error.invalid_format": "Geçersiz asistan biçimi: gerekli alanlar eksik",
+  "assistants.presets.import.error.name_required": "Asistan adı boş olamaz",
   "assistants.presets.import.file_filter": "JSON Dosyaları",
   "assistants.presets.import.title": "Haricî Kaynaktan İçe Aktar",
   "assistants.presets.manage.title": "Asistanları Yönet",

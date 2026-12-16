@@ -895,6 +895,7 @@
   "assistants.presets.import.action": "Импортировать ассистента",
   "assistants.presets.import.error.fetch_failed": "Ошибка получения данных с URL",
   "assistants.presets.import.error.invalid_format": "Неверный формат помощника: отсутствуют обязательные поля",
+  "assistants.presets.import.error.name_required": "Имя ассистента не может быть пустым",
   "assistants.presets.import.file_filter": "Файлы JSON",
   "assistants.presets.import.title": "Импорт из внешнего источника",
   "assistants.presets.manage.title": "Управление помощниками",
