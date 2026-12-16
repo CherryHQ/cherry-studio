@@ -3769,15 +3769,46 @@ export class AgentSessionMessageService {
     const content = input.content.trim()
     if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
 
-    const saved = application
-      .get('DbService')
-      .withWriteTx((tx) => this.acceptSessionDeliveryTx(tx, { ...input, content }))
+    const saved = application.get('DbService').withWriteTx((tx) => {
+      if (input.scheduledRun) {
+        this.assertScheduledReportReceiverTx(
+          tx,
+          input.receiverSessionId,
+          input.senderAgentId,
+          input.scheduledRun.taskId
+        )
+      }
+      return this.acceptSessionDeliveryTx(tx, { ...input, content })
+    })
 
     this.publishDeliveryMutation(
       [{ sessionId: saved.sessionId, messageId: saved.id, kind: 'membership' }],
       [saved.sessionId]
     )
     return saved
+  }
+
+  /**
+   * A run captured its conversation before it started; the conversation may since have moved to
+   * another Agent or task, so its report may go there only while the binding still holds.
+   */
+  private assertScheduledReportReceiverTx(tx: DbOrTx, sessionId: string, agentId: string, taskId: string): void {
+    const [receiver] = tx
+      .select({
+        agentId: sessionTable.agentId,
+        taskId: sessionTable.taskId,
+        isTaskReuseTarget: sessionTable.isTaskReuseTarget
+      })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt)))
+      .limit(1)
+      .all()
+    if (receiver && (receiver.agentId !== agentId || receiver.taskId !== taskId || !receiver.isTaskReuseTarget)) {
+      throw new AgentSessionDeliveryRoutingError(
+        AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_UNAVAILABLE,
+        `Target Session is no longer bound to task ${taskId}: ${sessionId}`
+      )
+    }
   }
 
   /** Atomically create a Session and persist its first durable delivery. */

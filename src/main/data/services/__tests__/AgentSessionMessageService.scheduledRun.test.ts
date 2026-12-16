@@ -48,7 +48,15 @@ describe('AgentSessionMessageService scheduled run reports', () => {
         workspaceId: 'ws-run',
         orderKey: 's0'
       },
-      { id: 'bound', agentId: 'agent-a', name: 'Bound', workspaceId: 'ws-bound', orderKey: 's1' }
+      {
+        id: 'bound',
+        agentId: 'agent-a',
+        name: 'Bound',
+        taskId: 'task-1',
+        isTaskReuseTarget: true,
+        workspaceId: 'ws-bound',
+        orderKey: 's1'
+      }
     ])
     await dbh.db.insert(agentTaskRunTable).values({
       id: 'run-1',
@@ -80,6 +88,30 @@ describe('AgentSessionMessageService scheduled run reports', () => {
 
     expect(report.delivery).toMatchObject({ scheduledRun, replyPolicy: 'none', status: 'accepted' })
     expect(auditRow()).toMatchObject({ report: 'pending', reportSessionId: 'bound', reportMessageId: report.id })
+  })
+
+  // Catches a report reaching a conversation that moved to another Agent or task while the run was running.
+  it.each([
+    ['moved to another Agent', { agentId: 'agent-b' }],
+    ['bound to another task', { taskId: 'task-2' }],
+    ['no longer bound', { isTaskReuseTarget: false }]
+  ] as const)('rejects a report for a conversation %s', async (_case, values) => {
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-b', type: 'claude-code', name: 'B', instructions: 't', orderKey: 'b' })
+    await dbh.db.insert(jobScheduleTable).values({
+      id: 'task-2',
+      type: 'agent.task',
+      name: 'Other',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    await dbh.db.update(agentSessionTable).set(values).where(eq(agentSessionTable.id, 'bound'))
+
+    expect(acceptReport).toThrow('no longer bound')
+    expect(agentSessionMessageService.listSessionMessages('bound').items).toEqual([])
+    expect(auditRow()).toMatchObject({ report: 'none', reportSessionId: null })
   })
 
   // AC7: one ordinary conversation of the Agent, in the run's workspace, whose first message is the report.
