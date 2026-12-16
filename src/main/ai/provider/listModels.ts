@@ -73,6 +73,7 @@ import {
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
+  HopscotchModelsResponseSchema,
   LMStudioModelsResponseSchema,
   NewApiModelsResponseSchema,
   OllamaShowResponseSchema,
@@ -1215,6 +1216,28 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+/** Hopscotch's /models also lists image, video, audio and embedding offerings; each
+ *  entry's `uniblock.endpoint_families` says which APIs serve it. Keep only entries
+ *  served by Chat Completions, plus entries without a `uniblock` descriptor. */
+const hopscotchFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.hopscotch),
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: HopscotchModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .filter((m) => !m.uniblock || m.uniblock.endpoint_families?.includes('chat_completions'))
+        .filter((m) => !isDecisionOnlyOpenAIModel(m))
+        .map((m) => toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by }))
+    )
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1407,6 +1430,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  hopscotchFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

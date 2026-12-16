@@ -2478,3 +2478,76 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels - Hopscotch endpoint families', () => {
+  const provider = makeProvider({
+    id: 'hopscotch',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.hopscotchlabs.ai/v1' }
+    }
+  })
+  const roster = [
+    { id: 'zai/glm-5.3', owned_by: 'Z.ai', uniblock: { endpoint_families: ['chat_completions'] } },
+    { id: 'anthropic/claude-sonnet', uniblock: { endpoint_families: ['chat_completions', 'messages'] } },
+    { id: 'deepinfra/veo-3.1', uniblock: { endpoint_families: ['video_generations'] } },
+    { id: 'byteplus/seedream-5-0', uniblock: { endpoint_families: ['image_generations'] } },
+    { id: 'cohere/embed-english-v3.0', uniblock: { endpoint_families: ['embeddings'] } },
+    { id: 'openai/gpt-responses-only', uniblock: { endpoint_families: ['responses'] } },
+    { id: 'example/no-families', uniblock: { display_name: 'No families' } },
+    { id: 'example/null-descriptor', uniblock: null },
+    { id: 'example/no-descriptor', name: 'No descriptor' }
+  ]
+
+  it('lists only Chat Completions offerings and entries without a uniblock descriptor', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { object: 'list', data: roster } })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((model) => model.apiModelId)).toEqual([
+      'zai/glm-5.3',
+      'anthropic/claude-sonnet',
+      'example/null-descriptor',
+      'example/no-descriptor'
+    ])
+    expect(models[0]).toMatchObject({ name: 'zai/glm-5.3', ownedBy: 'Z.ai' })
+    expect(models[3]).toMatchObject({ name: 'No descriptor' })
+  })
+
+  it('parses the live response shape, skipping malformed rows, for presets derived from Hopscotch', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        object: 'list',
+        data: [
+          ...roster,
+          { id: 'example/malformed-families', uniblock: { endpoint_families: 'chat_completions' } },
+          { uniblock: { endpoint_families: ['chat_completions'] } }
+        ]
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const signal = new AbortController().signal
+      const { models } = await listModels(
+        makeProvider({ ...provider, id: 'hopscotch-copy', presetProviderId: 'hopscotch' }),
+        signal,
+        { throwOnError: true }
+      )
+
+      expect(models.map((model) => model.apiModelId)).toEqual([
+        'zai/glm-5.3',
+        'anthropic/claude-sonnet',
+        'example/null-descriptor',
+        'example/no-descriptor'
+      ])
+      const request = aiSdkGetFromApiMock.mock.calls[0][0]
+      expect(request.url).toBe('https://api.hopscotchlabs.ai/v1/models')
+      expect(request.abortSignal).toBe(signal)
+      expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
