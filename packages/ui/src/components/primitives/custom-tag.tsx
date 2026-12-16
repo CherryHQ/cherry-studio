@@ -1,11 +1,11 @@
 // Original path: src/renderer/components/tags/CustomTag.tsx
 import { X } from 'lucide-react'
-import type { CSSProperties, FC, MouseEventHandler } from 'react'
+import type { AriaAttributes, CSSProperties, FC, MouseEventHandler } from 'react'
 import { memo, useMemo } from 'react'
 
 import { Tooltip } from './tooltip'
 
-export interface CustomTagProps {
+export interface CustomTagProps extends Pick<AriaAttributes, 'aria-label' | 'aria-pressed'> {
   icon?: React.ReactNode
   children?: React.ReactNode | string
   color: string
@@ -14,8 +14,8 @@ export interface CustomTagProps {
   tooltip?: string
   closable?: boolean
   onClose?: () => void
-  onClick?: MouseEventHandler<HTMLDivElement>
-  onContextMenu?: MouseEventHandler<HTMLDivElement>
+  onClick?: MouseEventHandler<HTMLElement>
+  onContextMenu?: MouseEventHandler<HTMLElement>
   disabled?: boolean
   inactive?: boolean
   className?: string
@@ -34,13 +34,20 @@ const CustomTag: FC<CustomTagProps> = ({
   onContextMenu,
   disabled,
   inactive,
-  className = ''
+  className = '',
+  'aria-label': ariaLabel,
+  'aria-pressed': ariaPressed
 }) => {
   const actualColor = inactive ? '#aaaaaa' : color
+  const Component = onClick ? 'button' : 'div'
 
   const tagContent = useMemo(
     () => (
-      <div
+      <Component
+        type={onClick ? 'button' : undefined}
+        disabled={onClick ? disabled : undefined}
+        aria-label={ariaLabel}
+        aria-pressed={ariaPressed}
         className={`relative inline-flex items-center gap-1 rounded-full whitespace-nowrap transition-opacity duration-200 ${
           !disabled && onClick ? 'cursor-pointer hover:opacity-80' : disabled ? 'cursor-not-allowed' : 'cursor-auto'
         } ${className}`}
@@ -63,7 +70,7 @@ const CustomTag: FC<CustomTagProps> = ({
         )}
         {children}
         {closable && (
-          <div
+          <span
             className="absolute flex cursor-pointer items-center justify-center rounded-full transition-all duration-200 hover:bg-[#da8a8a] hover:text-white"
             style={{
               right: `${size * 0.2}px`,
@@ -78,11 +85,26 @@ const CustomTag: FC<CustomTagProps> = ({
               onClose?.()
             }}>
             <X size={size * 0.8} />
-          </div>
+          </span>
         )}
-      </div>
+      </Component>
     ),
-    [actualColor, children, closable, disabled, icon, onClick, onClose, onContextMenu, size, style, className]
+    [
+      Component,
+      actualColor,
+      ariaLabel,
+      ariaPressed,
+      children,
+      closable,
+      disabled,
+      icon,
+      onClick,
+      onClose,
+      onContextMenu,
+      size,
+      style,
+      className
+    ]
   )
 
   return tooltip ? (
