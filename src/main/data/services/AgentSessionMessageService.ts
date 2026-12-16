@@ -4764,6 +4764,9 @@ export class AgentSessionMessageService {
       const request = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!request?.delivery || !request.deliveryStatus) return null
       if (request.deliveryStatus !== 'failed') return null
+      // Result rows are frozen reports of already-executed target work, not
+      // inputs. Requeueing one would run its completion as a new sender turn.
+      if (request.deliveryInReplyTo != null) return null
       if (!isDeliveryErrorRetryable(request.delivery.error?.code)) return null
       // A failure recorded after admission (already executed, reply linked, or
       // caller gone) must not run the input twice. Legacy rows without

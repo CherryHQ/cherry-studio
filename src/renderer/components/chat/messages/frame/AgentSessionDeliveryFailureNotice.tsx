@@ -28,13 +28,14 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
   const failureHeadlineKey = hasPreAdmissionFailureProof(delivery)
     ? 'agent.session_delivery.failed.message'
     : 'agent.session_delivery.error.generic'
-  // Only rows still in failed status can requeue. A result row reporting the target's
-  // failure (accepted + outcome failed) has nothing to retry from this session, and
-  // neither do permanent failures the service refuses to retry, failures recorded
-  // after admission (retrying would run the input twice), legacy interruptions
-  // without pre-admission proof, nor attempts that already produced a follow-up.
+  // Only request rows still in failed status can requeue. Result rows are frozen
+  // reports of already-executed target work: requeueing one would run its
+  // completion as a new sender turn. Permanent failures, post-admission
+  // failures, legacy interruptions without proof, and retried attempts also
+  // stay ineligible.
   const canRetry =
     delivery.status === 'failed' &&
+    delivery.inReplyTo == null &&
     isDeliveryErrorRetryable(delivery.error?.code) &&
     hasPreAdmissionFailureProof(delivery) &&
     !delivery.retriedAsRequestId

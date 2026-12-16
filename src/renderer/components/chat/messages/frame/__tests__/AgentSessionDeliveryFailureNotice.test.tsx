@@ -114,6 +114,31 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
 
+  it('hides retry for a failed result row even with pre-admission provenance', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'b', sessionId: 'session-b' },
+          receiver: { agentId: 'a', sessionId: 'session-a' },
+          replyPolicy: 'none',
+          sourceMessageId: 'assistant-1',
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'raw' },
+          admittedBeforeFailure: false,
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: 'request-1',
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
+
   it('hides retry for permanent failures the service refuses to requeue', () => {
     render(
       <AgentSessionDeliveryFailureNotice
