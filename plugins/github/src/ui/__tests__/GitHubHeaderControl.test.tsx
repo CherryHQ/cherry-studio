@@ -12,6 +12,7 @@ import { cloneElement, isValidElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { WorkspaceGitHubStatus } from '../../server/rpcContract'
+import { dispatchGitHubWorkspaceRefresh } from '../events'
 import { GitHubHeaderControl } from '../GitHubHeaderControl'
 
 const mockWorkspaceStatus = vi.fn()
@@ -233,5 +234,47 @@ describe('GitHubHeaderControl', () => {
     fireEvent.click(screen.getByRole('button', { name: 'header.menu.create_pr' }))
     const checkbox = screen.getByTestId<HTMLInputElement>('mock-checkbox')
     expect(checkbox.checked).toBe(true)
+  })
+
+  it('closes open action or guard dialogs and requires reconfirmation when active branch changes before submit', async () => {
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({ branch: 'feat/original', isDefaultBranch: false, dirtyCount: 1, workingTreeClean: false })
+    )
+    render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('feat/original')).toBeTruthy())
+
+    // Open Commit & Push dialog while on feat/original
+    fireEvent.click(screen.getByTestId('github-quick-action-btn'))
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+
+    // Branch switches externally to default branch before user submits
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({ branch: 'main', isDefaultBranch: true, dirtyCount: 1, workingTreeClean: false })
+    )
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+
+    await waitFor(() => expect(screen.getByText('main')).toBeTruthy())
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+    expect(mockRunStacked).not.toHaveBeenCalled()
+    expect(mockNotify).toHaveBeenCalledWith({ level: 'warn', title: 'toast.branch_changed_reconfirm' })
+
+    // Re-triggering now opens the Default Branch Guard instead of submitting on main
+    fireEvent.click(screen.getByTestId('github-quick-action-btn'))
+    expect(screen.getByText('guard.default_branch.title')).toBeTruthy()
+
+    // Switching branches again while Default Branch Guard is open closes the guard and warns too
+    mockNotify.mockClear()
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({ branch: 'feat/next', isDefaultBranch: false, dirtyCount: 1, workingTreeClean: false })
+    )
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+
+    await waitFor(() => expect(screen.getByText('feat/next')).toBeTruthy())
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+    expect(mockNotify).toHaveBeenCalledWith({ level: 'warn', title: 'toast.branch_changed_reconfirm' })
   })
 })

@@ -133,6 +133,7 @@
   "toast.action_failed": "Η ενέργεια GitHub απέτυχε",
   "toast.action_success": "Η ενέργεια ολοκληρώθηκε",
   "toast.agent_prompt_rejected": "Δεν ήταν δυνατή η αποστολή της εργασίας στον Agent",
+  "toast.branch_changed_reconfirm": "Ο ενεργός κλάδος άλλαξε· δοκιμάστε ξανά την ενέργεια",
   "toast.comment_posted": "Το σχόλιο δημοσιεύτηκε",
   "toast.pr_merge_accepted": "Υποβλήθηκε συγχώνευση για το PR #{{number}}",
   "toast.pr_merge_queued": "Μπήκε στην ουρά αυτόματης συγχώνευσης το PR #{{number}}",

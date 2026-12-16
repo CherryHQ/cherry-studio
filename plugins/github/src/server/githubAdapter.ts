@@ -1,12 +1,10 @@
-import { realpath } from 'node:fs/promises'
-import path from 'node:path'
-
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
-import type { VcsProvider, VcsRemoteInfo } from '@cherrystudio/plugin-vcs/contract'
+import type { VcsProvider, VcsPushTarget, VcsRemoteInfo } from '@cherrystudio/plugin-vcs/contract'
 
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
+  ExpectedGitHubRepo,
   GhAuthStatus,
   MergePullRequestOutput,
   PrMergeMethod,
@@ -60,29 +58,54 @@ export interface GitHubAdapter {
     number: number,
     event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES',
     body?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
   ): Promise<void>
-  addComment(workspacePath: string, number: number, body: string, signal?: AbortSignal): Promise<void>
+  addComment(
+    workspacePath: string,
+    number: number,
+    body: string,
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
+  ): Promise<void>
   replyReviewThread(
     workspacePath: string,
     number: number,
     threadId: string,
     body: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
   ): Promise<void>
   setReviewThreadResolved(
     workspacePath: string,
     threadId: string,
     resolved: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
   ): Promise<void>
   mergePullRequest(
     workspacePath: string,
     number: number,
     method: PrMergeMethod,
     deleteBranch?: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
   ): Promise<MergePullRequestOutput>
+}
+
+function assertExpectedRepo(actual: GitHubRemoteInfo, expected?: ExpectedGitHubRepo): void {
+  if (!expected) return
+  if (
+    normalizeGitHubHost(actual.host) !== normalizeGitHubHost(expected.host) ||
+    actual.owner.toLowerCase() !== expected.owner.trim().toLowerCase() ||
+    actual.repo.toLowerCase() !== expected.repo.trim().toLowerCase()
+  ) {
+    throw new PluginError(
+      PluginErrorCode.CONFLICT,
+      `Workspace repository changed from ${expected.owner}/${expected.repo} to ${actual.owner}/${actual.repo}; refresh and retry`,
+      { outcome: 'response-received' }
+    )
+  }
 }
 
 export function formatRepoSpec(remote: Pick<GitHubRemoteInfo, 'host' | 'owner' | 'repo'>): string {
@@ -454,40 +477,104 @@ function mapAdapterError(error: unknown, fallbackMessage: string): never {
   })
 }
 
-const PR_BY_HEAD_QUERY = `
-query($owner: String!, $name: String!, $headRefName: String!) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(headRefName: $headRefName, first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) {
+const MAX_PR_LOOKUP_PAGES = 5
+const MAX_CHECK_CONTEXT_PAGES = 10
+
+const PR_LOOKUP_NODE_SELECTION = `
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+  nodes {
+    number
+    title
+    state
+    isDraft
+    url
+    headRefName
+    baseRefName
+    reviewDecision
+    headRepositoryOwner {
+      login
+    }
+    commits(last: 1) {
       nodes {
-        number
-        title
-        state
-        isDraft
-        url
-        headRefName
-        baseRefName
-        reviewDecision
-        headRepositoryOwner {
-          login
+        commit {
+          statusCheckRollup {
+            state
+            contexts(first: 100) {
+              pageInfo {
+                hasNextPage
+                endCursor
+              }
+              nodes {
+                __typename
+                ... on CheckRun {
+                  name
+                  status
+                  conclusion
+                  detailsUrl
+                }
+                ... on StatusContext {
+                  context
+                  state
+                  targetUrl
+                }
+              }
+            }
+          }
         }
-        commits(last: 1) {
-          nodes {
-            commit {
-              statusCheckRollup {
-                contexts(first: 100) {
-                  nodes {
-                    __typename
-                    ... on CheckRun {
-                      name
-                      status
-                      conclusion
-                      detailsUrl
-                    }
-                    ... on StatusContext {
-                      context
-                      state
-                      targetUrl
-                    }
+      }
+    }
+  }
+`
+
+const PR_OPEN_BY_HEAD_QUERY = `
+query($owner: String!, $name: String!, $headRefName: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $headRefName, states: [OPEN], first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      ${PR_LOOKUP_NODE_SELECTION}
+    }
+  }
+}
+`
+
+const PR_CLOSED_BY_HEAD_QUERY = `
+query($owner: String!, $name: String!, $headRefName: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $headRefName, states: [MERGED, CLOSED], first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      ${PR_LOOKUP_NODE_SELECTION}
+    }
+  }
+}
+`
+
+const PR_CHECK_CONTEXTS_PAGE_QUERY = `
+query($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+              contexts(first: 100, after: $after) {
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+                nodes {
+                  __typename
+                  ... on CheckRun {
+                    name
+                    status
+                    conclusion
+                    detailsUrl
+                  }
+                  ... on StatusContext {
+                    context
+                    state
+                    targetUrl
                   }
                 }
               }
@@ -706,53 +793,138 @@ function createInMemoryCacheHandle(): PluginCacheHandle {
   }
 }
 
-function resolveUpstreamHead(
-  upstream: string | null,
-  remotes: readonly VcsRemoteInfo[],
-  configuredHost: string,
+function parseRemoteBranchRef(
+  ref: string | null,
+  remotes: readonly VcsRemoteInfo[]
+): { readonly remoteName: string; readonly remoteBranch: string; readonly remoteEntry: VcsRemoteInfo } | null {
+  if (!ref) return null
+  const byLongestName = [...remotes].sort((a, b) => b.name.length - a.name.length)
+  for (const candidate of byLongestName) {
+    const prefix = `${candidate.name}/`
+    if (!ref.startsWith(prefix)) continue
+    const remoteBranch = ref.slice(prefix.length)
+    if (!remoteBranch) return null
+    return { remoteName: candidate.name, remoteBranch, remoteEntry: candidate }
+  }
+  return null
+}
+
+function isTrackingDefaultBase(
+  parsedRemote: GitHubRemoteInfo | null,
   baseRemote: GitHubRemoteInfo | null,
+  remoteBranch: string,
   localBranch: string | null,
   defaultBranch: string | null
-): { readonly headOwner: string | null; readonly headBranch: string | null } {
-  if (upstream) {
-    const byLongestName = [...remotes].sort((a, b) => b.name.length - a.name.length)
-    for (const candidate of byLongestName) {
-      const prefix = `${candidate.name}/`
-      if (!upstream.startsWith(prefix)) continue
-      const remoteBranch = upstream.slice(prefix.length)
-      if (!remoteBranch) break
-      const parsedRemote = parseGitHubRemoteUrl(candidate.url, configuredHost)
-      if (parsedRemote && baseRemote && parsedRemote.host === baseRemote.host) {
-        const sameOwner = parsedRemote.owner.toLowerCase() === baseRemote.owner.toLowerCase()
-        const tracksDefaultBase =
-          sameOwner &&
-          localBranch &&
-          remoteBranch !== localBranch &&
-          (remoteBranch === defaultBranch || remoteBranch === 'main' || remoteBranch === 'master')
-        if (!tracksDefaultBase) {
-          return { headOwner: parsedRemote.owner, headBranch: remoteBranch }
-        }
-      }
-      if (!baseRemote && parsedRemote) {
-        return { headOwner: parsedRemote.owner, headBranch: remoteBranch }
-      }
-      break
+): boolean {
+  if (!parsedRemote || !baseRemote || !localBranch || remoteBranch === localBranch) return false
+  if (parsedRemote.host !== baseRemote.host) return false
+  if (parsedRemote.owner.toLowerCase() !== baseRemote.owner.toLowerCase()) return false
+  return remoteBranch === defaultBranch || remoteBranch === 'main' || remoteBranch === 'master'
+}
+
+function resolveEffectivePushTarget(opts: {
+  readonly pushTarget?: VcsPushTarget | null
+  readonly upstream: string | null
+  readonly remotes: readonly VcsRemoteInfo[]
+  readonly configuredHost: string
+  readonly baseRemote: GitHubRemoteInfo | null
+  readonly localBranch: string | null
+  readonly defaultBranch: string | null
+}): VcsPushTarget | null {
+  if (opts.pushTarget !== undefined) {
+    return opts.pushTarget
+  }
+  const parsedUpstream = parseRemoteBranchRef(opts.upstream, opts.remotes)
+  if (!parsedUpstream) return null
+  const parsedRemote = parseGitHubRemoteUrl(parsedUpstream.remoteEntry.url, opts.configuredHost)
+  if (
+    isTrackingDefaultBase(
+      parsedRemote,
+      opts.baseRemote,
+      parsedUpstream.remoteBranch,
+      opts.localBranch,
+      opts.defaultBranch
+    )
+  ) {
+    return null
+  }
+  return { remote: parsedUpstream.remoteName, branch: parsedUpstream.remoteBranch }
+}
+
+function resolvePrHeadFromRepo(opts: {
+  readonly pushTarget: VcsPushTarget | null
+  readonly upstream: string | null
+  readonly remotes: readonly VcsRemoteInfo[]
+  readonly configuredHost: string
+  readonly baseRemote: GitHubRemoteInfo | null
+  readonly localBranch: string | null
+  readonly defaultBranch: string | null
+}): { readonly headOwner: string | null; readonly headBranch: string | null } {
+  if (opts.pushTarget) {
+    const pushRemote = opts.remotes.find((r) => r.name === opts.pushTarget!.remote)
+    const parsedPushRemote = pushRemote ? parseGitHubRemoteUrl(pushRemote.url, opts.configuredHost) : null
+    if (parsedPushRemote && (!opts.baseRemote || parsedPushRemote.host === opts.baseRemote.host)) {
+      return { headOwner: parsedPushRemote.owner, headBranch: opts.pushTarget.branch }
     }
   }
+
+  const parsedUpstream = parseRemoteBranchRef(opts.upstream, opts.remotes)
+  if (parsedUpstream) {
+    const parsedRemote = parseGitHubRemoteUrl(parsedUpstream.remoteEntry.url, opts.configuredHost)
+    if (
+      parsedRemote &&
+      (!opts.baseRemote || parsedRemote.host === opts.baseRemote.host) &&
+      !isTrackingDefaultBase(
+        parsedRemote,
+        opts.baseRemote,
+        parsedUpstream.remoteBranch,
+        opts.localBranch,
+        opts.defaultBranch
+      )
+    ) {
+      return { headOwner: parsedRemote.owner, headBranch: parsedUpstream.remoteBranch }
+    }
+  }
+
   return {
-    headOwner: baseRemote?.owner ?? null,
-    headBranch: localBranch
+    headOwner: opts.baseRemote?.owner ?? null,
+    headBranch: opts.localBranch
   }
 }
 
-function extractGraphqlCheckNodes(rollup: unknown): unknown {
-  if (Array.isArray(rollup)) return rollup
-  if (rollup && typeof rollup === 'object') {
-    const obj = rollup as { readonly contexts?: { readonly nodes?: unknown }; readonly nodes?: unknown }
-    if (Array.isArray(obj.contexts?.nodes)) return obj.contexts.nodes
-    if (Array.isArray(obj.nodes)) return obj.nodes
+interface RawRollupObject {
+  readonly state?: string | null
+  readonly contexts?: {
+    readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
+    readonly nodes?: unknown[]
   }
-  return []
+  readonly nodes?: unknown[]
+}
+
+function extractGraphqlCheckRollup(rollup: unknown): {
+  readonly nodes: unknown[]
+  readonly hasNextPage: boolean
+  readonly endCursor: string | null
+  readonly state: string | null
+} {
+  if (Array.isArray(rollup)) {
+    return { nodes: rollup, hasNextPage: false, endCursor: null, state: null }
+  }
+  if (rollup && typeof rollup === 'object') {
+    const obj = rollup as RawRollupObject
+    if (Array.isArray(obj.contexts?.nodes)) {
+      return {
+        nodes: obj.contexts.nodes,
+        hasNextPage: Boolean(obj.contexts.pageInfo?.hasNextPage),
+        endCursor: obj.contexts.pageInfo?.endCursor ?? null,
+        state: obj.state ?? null
+      }
+    }
+    if (Array.isArray(obj.nodes)) {
+      return { nodes: obj.nodes, hasNextPage: false, endCursor: null, state: obj.state ?? null }
+    }
+  }
+  return { nodes: [], hasNextPage: false, endCursor: null, state: null }
 }
 
 interface ResolvedHeadPullRequest {
@@ -775,6 +947,120 @@ interface RawGraphqlPrNode {
       readonly commit?: { readonly statusCheckRollup?: unknown } | null
     }>
   } | null
+}
+
+interface DetectedRepoContext {
+  readonly vcs: VcsProvider
+  readonly root: string
+  readonly remotes: readonly VcsRemoteInfo[]
+  readonly remote: GitHubRemoteInfo | null
+  readonly remoteName: string | null
+  readonly branch: string | null
+  readonly upstream: string | null
+  readonly pushTarget: VcsPushTarget | null
+  readonly pushDefaultRemote: string | null
+  readonly headOwner: string | null
+  readonly headBranch: string | null
+  readonly defaultBranch: string | null
+  readonly isDefaultBranch: boolean
+  readonly hasUpstream: boolean
+  readonly ahead: number
+  readonly behind: number
+  readonly dirtyCount: number
+  readonly workingTreeClean: boolean
+  readonly hasConflicts: boolean
+}
+
+interface ActionPushPlan {
+  readonly remoteName: string
+  readonly remoteBranch?: string
+  readonly setUpstream: boolean
+  readonly githubRemote: GitHubRemoteInfo | null
+}
+
+function resolveActionPushPlan(opts: {
+  readonly action: StackedActionInput['action']
+  readonly featureBranch: boolean
+  readonly configuredHost: string
+  readonly repo: DetectedRepoContext
+}): ActionPushPlan | null {
+  const willPush = opts.action === 'push' || opts.action === 'commit_push' || opts.action === 'commit_push_pr'
+  if (!willPush) return null
+
+  const { repo } = opts
+  const availableRemotes = new Set(repo.remotes.map((r) => r.name))
+
+  if (!opts.featureBranch && repo.pushTarget) {
+    const targetRemoteEntry = repo.remotes.find((r) => r.name === repo.pushTarget!.remote)
+    if (!targetRemoteEntry) {
+      throw new PluginError('GIT_NO_REMOTE', `Configured remote "${repo.pushTarget.remote}" was not found`, {
+        outcome: 'response-received'
+      })
+    }
+    const pushGithubRemote = parseGitHubRemoteUrl(targetRemoteEntry.url, opts.configuredHost)
+    if (opts.action === 'commit_push_pr') {
+      if (!repo.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
+          outcome: 'response-received'
+        })
+      }
+      if (!pushGithubRemote || pushGithubRemote.host !== normalizeGitHubHost(repo.remote.host)) {
+        throw new PluginError(
+          'GITHUB_PUSH_REMOTE_MISMATCH',
+          `Push destination remote "${repo.pushTarget.remote}" is not a GitHub remote for host ${repo.remote.host}`,
+          { outcome: 'response-received' }
+        )
+      }
+    }
+    return {
+      remoteName: repo.pushTarget.remote,
+      remoteBranch: repo.pushTarget.branch,
+      setUpstream: !repo.hasUpstream,
+      githubRemote: pushGithubRemote
+    }
+  }
+
+  let candidateRemote: string | null = null
+  if (repo.pushDefaultRemote && availableRemotes.has(repo.pushDefaultRemote)) {
+    candidateRemote = repo.pushDefaultRemote
+  } else if (availableRemotes.has('origin')) {
+    candidateRemote = 'origin'
+  } else if (repo.remotes.length === 1) {
+    candidateRemote = repo.remotes[0].name
+  } else if (repo.remotes.length === 0) {
+    throw new PluginError('GIT_NO_REMOTE', 'No Git remote configured for this repository', {
+      outcome: 'response-received'
+    })
+  } else {
+    throw new PluginError(
+      'GIT_AMBIGUOUS_REMOTE',
+      'Multiple Git remotes exist without "origin" or "remote.pushDefault"; configure an explicit remote before pushing',
+      { outcome: 'response-received' }
+    )
+  }
+
+  const targetRemoteEntry = repo.remotes.find((r) => r.name === candidateRemote)!
+  const pushGithubRemote = parseGitHubRemoteUrl(targetRemoteEntry.url, opts.configuredHost)
+  if (opts.action === 'commit_push_pr') {
+    if (!repo.remote) {
+      throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
+        outcome: 'response-received'
+      })
+    }
+    if (!pushGithubRemote || pushGithubRemote.host !== normalizeGitHubHost(repo.remote.host)) {
+      throw new PluginError(
+        'GIT_AMBIGUOUS_REMOTE',
+        `Default push remote "${candidateRemote}" is not a GitHub repository on ${repo.remote.host}`,
+        { outcome: 'response-received' }
+      )
+    }
+  }
+
+  return {
+    remoteName: candidateRemote,
+    setUpstream: true,
+    githubRemote: pushGithubRemote
+  }
 }
 
 function withAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -837,7 +1123,11 @@ export function createGhCliGitHubAdapter(
     return vcs
   }
 
-  async function detectRepoContext(workspacePath: string, configuredHost: string, signal?: AbortSignal) {
+  async function detectRepoContext(
+    workspacePath: string,
+    configuredHost: string,
+    signal?: AbortSignal
+  ): Promise<DetectedRepoContext | null> {
     const vcs = opts.getVcsProvider()
     if (!vcs) return null
 
@@ -861,30 +1151,41 @@ export function createGhCliGitHubAdapter(
         }
       }
     }
-    const pushRemoteName =
-      remoteName ?? (origin ? 'origin' : repository.remotes.length === 1 ? repository.remotes[0].name : null)
 
     const [status, targetBranch] = await Promise.all([
       vcs.getStatus(repository.root, callOpts),
       vcs.resolveTargetBranch(repository.root, callOpts)
     ])
     const branch = status.head.kind === 'branch' ? status.head.name : null
-    const { headOwner, headBranch } = resolveUpstreamHead(
-      status.upstream,
-      repository.remotes,
+    const pushTarget = resolveEffectivePushTarget({
+      pushTarget: status.pushTarget,
+      upstream: status.upstream,
+      remotes: repository.remotes,
       configuredHost,
-      remote,
-      branch,
-      targetBranch
-    )
+      baseRemote: remote,
+      localBranch: branch,
+      defaultBranch: targetBranch
+    })
+    const { headOwner, headBranch } = resolvePrHeadFromRepo({
+      pushTarget,
+      upstream: status.upstream,
+      remotes: repository.remotes,
+      configuredHost,
+      baseRemote: remote,
+      localBranch: branch,
+      defaultBranch: targetBranch
+    })
 
     return {
       vcs,
       root: repository.root,
+      remotes: repository.remotes,
       remote,
       remoteName,
-      pushRemoteName,
       branch,
+      upstream: status.upstream,
+      pushTarget,
+      pushDefaultRemote: status.pushDefaultRemote ?? null,
       headOwner,
       headBranch,
       defaultBranch: targetBranch,
@@ -1000,50 +1301,140 @@ export function createGhCliGitHubAdapter(
     readonly remote: GitHubRemoteInfo
     readonly headOwner: string | null
     readonly headBranch: string
+    readonly baseBranch?: string
     readonly openOnly: boolean
     readonly signal?: AbortSignal
   }): Promise<ResolvedHeadPullRequest | null> {
     const host = normalizeGitHubHost(opts.remote.host)
-    const res = await cli.runGh(
-      [
-        'api',
-        '--hostname',
-        host,
-        'graphql',
-        '-f',
-        `query=${PR_BY_HEAD_QUERY}`,
-        '-f',
-        `owner=${opts.remote.owner}`,
-        '-f',
-        `name=${opts.remote.repo}`,
-        '-f',
-        `headRefName=${opts.headBranch}`
-      ],
-      { cwd: opts.cwd, host, signal: opts.signal }
-    )
-    const payload = parseGraphqlPayload<{
-      readonly repository?: { readonly pullRequests?: { readonly nodes?: readonly RawGraphqlPrNode[] } } | null
-    }>(res.stdout)
-    const nodes = payload.data?.repository?.pullRequests?.nodes
-    if (!nodes) {
-      const gqlError = extractGraphqlErrorMessage(payload.errors)
-      if (gqlError) throw new Error(gqlError)
+    const expectedOwner = opts.headOwner?.trim().toLowerCase()
+    const matchesCandidate = (node: RawGraphqlPrNode): boolean => {
+      if (!node.number || !node.url || node.headRefName !== opts.headBranch) return false
+      if (expectedOwner) {
+        const ownerLogin = node.headRepositoryOwner?.login?.trim().toLowerCase()
+        if (ownerLogin !== expectedOwner) return false
+      }
+      if (opts.baseBranch && node.baseRefName !== opts.baseBranch) {
+        return false
+      }
+      return true
+    }
+
+    const searchByQuery = async (query: string, requiredState?: 'OPEN'): Promise<RawGraphqlPrNode | null> => {
+      let afterCursor: string | null = null
+      for (let page = 0; page < MAX_PR_LOOKUP_PAGES; page += 1) {
+        const gqlArgs = [
+          'api',
+          '--hostname',
+          host,
+          'graphql',
+          '-f',
+          `query=${query}`,
+          '-f',
+          `owner=${opts.remote.owner}`,
+          '-f',
+          `name=${opts.remote.repo}`,
+          '-f',
+          `headRefName=${opts.headBranch}`
+        ]
+        if (afterCursor) {
+          gqlArgs.push('-f', `after=${afterCursor}`)
+        }
+        const res = await cli.runGh(gqlArgs, { cwd: opts.cwd, host, signal: opts.signal })
+        const payload = parseGraphqlPayload<{
+          readonly repository?: {
+            readonly pullRequests?: {
+              readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
+              readonly nodes?: readonly RawGraphqlPrNode[]
+            }
+          } | null
+        }>(res.stdout)
+        const prConn = payload.data?.repository?.pullRequests
+        const nodes = prConn?.nodes
+        if (!nodes) {
+          const gqlError = extractGraphqlErrorMessage(payload.errors)
+          if (gqlError) throw new Error(gqlError)
+          return null
+        }
+        const hit = nodes.find((node) => matchesCandidate(node) && (!requiredState || node.state === requiredState))
+        if (hit) return hit
+        if (!prConn.pageInfo?.hasNextPage || !prConn.pageInfo.endCursor) {
+          return null
+        }
+        afterCursor = prConn.pageInfo.endCursor
+      }
       return null
     }
-    const expectedOwner = opts.headOwner?.trim().toLowerCase()
-    const matching = nodes.filter((node) => {
-      if (!node.number || !node.url || node.headRefName !== opts.headBranch) return false
-      if (!expectedOwner) return true
-      const ownerLogin = node.headRepositoryOwner?.login?.trim().toLowerCase()
-      return ownerLogin === expectedOwner
-    })
-    const picked = opts.openOnly
-      ? matching.find((node) => node.state === 'OPEN')
-      : (matching.find((node) => node.state === 'OPEN') ?? matching[0])
+
+    // Query OPEN PRs before closed/merged history so >20 historical PRs cannot mask an active PR.
+    let picked = await searchByQuery(PR_OPEN_BY_HEAD_QUERY, 'OPEN')
+    if (!picked && !opts.openOnly) {
+      picked = await searchByQuery(PR_CLOSED_BY_HEAD_QUERY)
+    }
     if (!picked || !picked.number || !picked.url) return null
 
-    const rawRollup = picked.statusCheckRollup ?? picked.commits?.nodes?.[0]?.commit?.statusCheckRollup
-    const checks = mapRawChecks(extractGraphqlCheckNodes(rawRollup))
+    const initialRollup = extractGraphqlCheckRollup(
+      picked.statusCheckRollup ?? picked.commits?.nodes?.[0]?.commit?.statusCheckRollup
+    )
+    const allCheckNodes = [...initialRollup.nodes]
+    let hasMoreChecks = initialRollup.hasNextPage
+    let checkCursor = initialRollup.endCursor
+    let rollupState = initialRollup.state
+
+    for (let checkPage = 1; hasMoreChecks && checkCursor && checkPage < MAX_CHECK_CONTEXT_PAGES; checkPage += 1) {
+      const checkRes = await cli.runGh(
+        [
+          'api',
+          '--hostname',
+          host,
+          'graphql',
+          '-f',
+          `query=${PR_CHECK_CONTEXTS_PAGE_QUERY}`,
+          '-f',
+          `owner=${opts.remote.owner}`,
+          '-f',
+          `name=${opts.remote.repo}`,
+          '-F',
+          `number=${picked.number}`,
+          '-f',
+          `after=${checkCursor}`
+        ],
+        { cwd: opts.cwd, host, signal: opts.signal }
+      )
+      const checkPayload = parseGraphqlPayload<{
+        readonly repository?: {
+          readonly pullRequest?: {
+            readonly commits?: {
+              readonly nodes?: ReadonlyArray<{
+                readonly commit?: { readonly statusCheckRollup?: unknown } | null
+              }>
+            } | null
+          } | null
+        } | null
+      }>(checkRes.stdout)
+      const nextRollup = extractGraphqlCheckRollup(
+        checkPayload.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit?.statusCheckRollup
+      )
+      allCheckNodes.push(...nextRollup.nodes)
+      hasMoreChecks = nextRollup.hasNextPage
+      checkCursor = nextRollup.endCursor
+      if (nextRollup.state) rollupState = nextRollup.state
+    }
+
+    const checks = mapRawChecks(allCheckNodes)
+    const checkSummary = summarizePrChecks(checks)
+    let { checksTotal, checksFailed, checksPending } = checkSummary
+    const { checksPassed } = checkSummary
+    if (hasMoreChecks) {
+      const stateUpper = rollupState?.toUpperCase()
+      if ((stateUpper === 'FAILURE' || stateUpper === 'ERROR') && checksFailed === 0) {
+        checksFailed += 1
+        checksTotal += 1
+      } else if ((stateUpper === 'PENDING' || stateUpper === 'EXPECTED') && checksPending === 0) {
+        checksPending += 1
+        checksTotal += 1
+      }
+    }
+
     return {
       summary: {
         number: picked.number,
@@ -1054,7 +1445,10 @@ export function createGhCliGitHubAdapter(
         headRefName: picked.headRefName ?? opts.headBranch,
         baseRefName: picked.baseRefName ?? '',
         reviewDecision: normalizeReviewDecision(picked.reviewDecision),
-        ...summarizePrChecks(checks)
+        checksTotal,
+        checksPassed,
+        checksFailed,
+        checksPending
       }
     }
   }
@@ -1374,6 +1768,9 @@ export function createGhCliGitHubAdapter(
         : []
 
       return {
+        host: repo.remote.host,
+        owner: repo.remote.owner,
+        repo: repo.remote.repo,
         number: raw.number,
         title: raw.title,
         body: raw.body ?? '',
@@ -1486,6 +1883,12 @@ export function createGhCliGitHubAdapter(
           outcome: 'response-received'
         })
       }
+      const pushPlan = resolveActionPushPlan({
+        action: input.action,
+        featureBranch: Boolean(input.featureBranch),
+        configuredHost: settings.githubHost,
+        repo
+      })
 
       let currentBranch = repo.branch ?? ''
       let createdBranch: string | undefined
@@ -1523,16 +1926,16 @@ export function createGhCliGitHubAdapter(
         }
 
         let pushed = false
-        if (willPush) {
+        const effectiveRemoteBranch = createdBranch ? currentBranch : (pushPlan?.remoteBranch ?? currentBranch)
+        if (willPush && pushPlan) {
           await vcs.push(
             repo.root,
-            !repo.hasUpstream || createdBranch
-              ? {
-                  setUpstream: true,
-                  ...(repo.pushRemoteName ? { remote: repo.pushRemoteName } : {}),
-                  branch: currentBranch
-                }
-              : undefined,
+            {
+              remote: pushPlan.remoteName,
+              branch: currentBranch,
+              ...(effectiveRemoteBranch !== currentBranch ? { remoteBranch: effectiveRemoteBranch } : {}),
+              ...(pushPlan.setUpstream ? { setUpstream: true } : {})
+            },
             { signal }
           )
           pushed = true
@@ -1549,15 +1952,18 @@ export function createGhCliGitHubAdapter(
           }
           const host = normalizeGitHubHost(remote.host)
           const repoSpec = formatRepoSpec(remote)
-          const headOwner = createdBranch ? remote.owner : (repo.headOwner ?? remote.owner)
-          const headBranch = createdBranch ? currentBranch : (repo.headBranch ?? currentBranch)
+          const headOwner =
+            pushPlan?.githubRemote?.owner ?? (createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
+          const headBranch = effectiveRemoteBranch
+          const effectiveBaseBranch = input.baseBranch?.trim() || repo.defaultBranch || undefined
 
-          // Reuse existing OPEN PR if this branch already has one (ignore MERGED/CLOSED).
+          // Reuse existing OPEN PR only when head owner/branch AND effective base branch match.
           const existing = await resolvePullRequestByHead({
             cwd: repo.root,
             remote,
             headOwner,
             headBranch,
+            baseBranch: effectiveBaseBranch,
             openOnly: true,
             signal
           })
@@ -1637,12 +2043,13 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async submitReview(workspacePath, number, event, body, signal) {
+    async submitReview(workspacePath, number, event, body, signal, expectedRepo) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
       if (!repo?.remote) {
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
+      assertExpectedRepo(repo.remote, expectedRepo)
       const flag = event === 'APPROVE' ? '--approve' : event === 'REQUEST_CHANGES' ? '--request-changes' : '--comment'
       const args = ['pr', 'review', String(number), '-R', formatRepoSpec(repo.remote), flag]
       if (body?.trim()) args.push('--body', body.trim())
@@ -1655,12 +2062,13 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async addComment(workspacePath, number, body, signal) {
+    async addComment(workspacePath, number, body, signal, expectedRepo) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
       if (!repo?.remote) {
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
+      assertExpectedRepo(repo.remote, expectedRepo)
       try {
         await cli.runGh(['pr', 'comment', String(number), '-R', formatRepoSpec(repo.remote), '--body', body], {
           cwd: repo.root,
@@ -1674,12 +2082,13 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async replyReviewThread(workspacePath, _number, threadId, body, signal) {
+    async replyReviewThread(workspacePath, _number, threadId, body, signal, expectedRepo) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
       if (!repo?.remote) {
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
+      assertExpectedRepo(repo.remote, expectedRepo)
       try {
         const host = normalizeGitHubHost(repo.remote.host)
         await cli.runGh(
@@ -1704,12 +2113,13 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async setReviewThreadResolved(workspacePath, threadId, resolved, signal) {
+    async setReviewThreadResolved(workspacePath, threadId, resolved, signal, expectedRepo) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
       if (!repo?.remote) {
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
+      assertExpectedRepo(repo.remote, expectedRepo)
       const mutation = resolved ? RESOLVE_THREAD_MUTATION : UNRESOLVE_THREAD_MUTATION
       const host = normalizeGitHubHost(repo.remote.host)
       try {
@@ -1728,32 +2138,20 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async mergePullRequest(workspacePath, number, method, deleteBranch, signal) {
+    async mergePullRequest(workspacePath, number, method, deleteBranch, signal, expectedRepo) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
       if (!repo?.remote) {
         throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
       }
+      assertExpectedRepo(repo.remote, expectedRepo)
       const remote = repo.remote
       const host = normalizeGitHubHost(remote.host)
       const repoSpec = formatRepoSpec(remote)
 
-      let inLinkedWorktree = false
-      if (deleteBranch) {
-        const canonicalRoot = await realpath(repo.root).catch(() => path.resolve(repo.root))
-        const worktrees = await repo.vcs.worktree.list(repo.root, { signal }).catch(() => [])
-        for (const wt of worktrees) {
-          const canonicalWt = await realpath(wt.path).catch(() => path.resolve(wt.path))
-          if (canonicalWt === canonicalRoot) {
-            inLinkedWorktree = !wt.isMain
-            break
-          }
-        }
-      }
-
-      // Snapshot OPEN head OID before merging so linked-worktree cleanup cannot delete an already-merged PR's recreated branch.
+      // Snapshot OPEN head OID before merging so post-merge cleanup cannot delete a recreated branch on already-merged PRs.
       let preMergeHead: { readonly headRefName: string; readonly headRefOid: string } | null = null
-      if (deleteBranch && inLinkedWorktree) {
+      if (deleteBranch) {
         try {
           const preRes = await cli.runGh(
             [
@@ -1779,9 +2177,8 @@ export function createGhCliGitHubAdapter(
         }
       }
 
+      // Never pass `--delete-branch` to `gh pr merge`: keep merge submission separate from best-effort deletion on all checkouts and merge queues.
       const args = ['pr', 'merge', String(number), '-R', repoSpec, `--${method}`]
-      // Linked worktrees cannot check out the default branch via `gh pr merge --delete-branch`.
-      if (deleteBranch && !inLinkedWorktree) args.push('--delete-branch')
       try {
         await cli.runGh(args, { cwd: repo.root, host, signal, timeoutMs: 45_000 })
       } catch (err) {
@@ -1829,7 +2226,7 @@ export function createGhCliGitHubAdapter(
           if (gqlError) throw new Error(gqlError)
         }
 
-        if (mergeStatus === 'merged' && deleteBranch && inLinkedWorktree && preMergeHead && postPr) {
+        if (mergeStatus === 'merged' && deleteBranch && preMergeHead && postPr) {
           branchDeleted = await deleteMergedPrHeadBranch({
             cli,
             owner: remote.owner,
@@ -1843,11 +2240,11 @@ export function createGhCliGitHubAdapter(
             cwd: repo.root,
             signal
           })
-        } else if (deleteBranch && inLinkedWorktree) {
+        } else if (deleteBranch) {
           branchDeleted = false
         }
       } catch (err) {
-        if (deleteBranch && inLinkedWorktree) {
+        if (deleteBranch) {
           branchDeleted = false
           cleanupWarning = err instanceof Error ? err.message : String(err)
         }

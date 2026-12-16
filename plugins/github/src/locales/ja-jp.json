@@ -133,6 +133,7 @@
   "toast.action_failed": "GitHub の操作に失敗しました",
   "toast.action_success": "操作が完了しました",
   "toast.agent_prompt_rejected": "Agent にタスクを送信できませんでした",
+  "toast.branch_changed_reconfirm": "アクティブなブランチが変更されました。操作をやり直してください",
   "toast.comment_posted": "コメントを投稿しました",
   "toast.pr_merge_accepted": "PR #{{number}} のマージを送信しました",
   "toast.pr_merge_queued": "PR #{{number}} の自動マージをキューに追加しました",

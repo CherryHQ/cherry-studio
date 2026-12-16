@@ -133,6 +133,7 @@
   "toast.action_failed": "การทำงาน GitHub ล้มเหลว",
   "toast.action_success": "ดำเนินการเสร็จสิ้น",
   "toast.agent_prompt_rejected": "ไม่สามารถส่งงานไปยัง Agent ได้",
+  "toast.branch_changed_reconfirm": "Branch ที่ใช้งานอยู่เปลี่ยนไป โปรดลองดำเนินการใหม่อีกครั้ง",
   "toast.comment_posted": "โพสต์ความเห็นแล้ว",
   "toast.pr_merge_accepted": "ส่งคำขอผสาน PR #{{number}} แล้ว",
   "toast.pr_merge_queued": "จัดคิวการผสานอัตโนมัติสำหรับ PR #{{number}} แล้ว",

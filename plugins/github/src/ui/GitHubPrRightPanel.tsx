@@ -50,6 +50,7 @@ import {
 } from '@cherrystudio/ui'
 
 import type {
+  ExpectedGitHubRepo,
   GitHubRpcContract,
   PrMergeMethod,
   PullRequestCheck,
@@ -67,6 +68,35 @@ const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
 }
 
 const MERGE_METHODS_ORDER: readonly PrMergeMethod[] = ['squash', 'merge', 'rebase']
+
+function getRepoIdentityKey(
+  repo?: { readonly host?: string; readonly owner?: string; readonly repo?: string } | null
+): string | null {
+  if (!repo?.host || !repo?.owner || !repo?.repo) return null
+  return `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.repo.toLowerCase()}`
+}
+
+function getPrTargetKey(
+  repo?: { readonly host?: string; readonly owner?: string; readonly repo?: string } | null,
+  prNumber?: number | null
+): string | null {
+  const repoKey = getRepoIdentityKey(repo)
+  if (!repoKey || !prNumber) return null
+  return `${repoKey}\0${prNumber}`
+}
+
+function getExpectedRepoFromView(
+  detail: PullRequestDetail | null,
+  status: WorkspaceGitHubStatus | null
+): ExpectedGitHubRepo | undefined {
+  if (detail?.host && detail.owner && detail.repo) {
+    return { host: detail.host, owner: detail.owner, repo: detail.repo }
+  }
+  if (status?.host && status.owner && status.repo) {
+    return { host: status.host, owner: status.owner, repo: status.repo }
+  }
+  return undefined
+}
 
 function CheckStateIcon({ state }: { readonly state: PullRequestCheck['normalizedState'] }) {
   if (state === 'SUCCESS') return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
@@ -106,6 +136,7 @@ export function GitHubPrRightPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
   const loadSeqRef = useRef(0)
+  const detailTargetRef = useRef<string | null>(null)
   const createDraftTouchedRef = useRef(false)
 
   const [tab, setTab] = useState<'overview' | 'checks' | 'reviews'>('overview')
@@ -134,9 +165,16 @@ export function GitHubPrRightPanel({
   const loadData = useCallback(async () => {
     const targetWorkspace = workspacePath
     const seq = ++loadSeqRef.current
+    const clearWritableDetail = () => {
+      detailTargetRef.current = null
+      setDetail(null)
+      setPendingMergeMethod(null)
+      setReviewPopoverOpen(false)
+      setExpandedLogs({})
+    }
     if (!targetWorkspace) {
       setStatus(null)
-      setDetail(null)
+      clearWritableDetail()
       return
     }
     setLoading(true)
@@ -145,13 +183,30 @@ export function GitHubPrRightPanel({
     try {
       const nextStatus = await client.workspace.status({ workspacePath: targetWorkspace })
       if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
+      const nextTargetKey = getPrTargetKey(nextStatus, nextStatus.pr?.number)
+      const targetChanged = Boolean(detailTargetRef.current && nextTargetKey !== detailTargetRef.current)
+      if (targetChanged) {
+        clearWritableDetail()
+      }
       setStatus(nextStatus)
       if (!createDraftTouchedRef.current) {
         setCreateDraft(Boolean(nextStatus.prDefaultDraft))
       }
-      if (nextStatus.isGitHubRepo && nextStatus.ghInstalled && nextStatus.ghAuthenticated && nextStatus.pr) {
+      if (
+        nextStatus.isGitHubRepo &&
+        nextStatus.ghInstalled &&
+        nextStatus.ghAuthenticated &&
+        nextStatus.pr &&
+        !nextStatus.prError
+      ) {
         const nextDetail = await client.pr.detail({ workspacePath: targetWorkspace, number: nextStatus.pr.number })
         if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
+        const nextDetailTargetKey = getPrTargetKey(nextDetail ?? nextStatus, nextDetail?.number ?? nextStatus.pr.number)
+        if (detailTargetRef.current && nextDetailTargetKey !== detailTargetRef.current) {
+          setPendingMergeMethod(null)
+          setReviewPopoverOpen(false)
+        }
+        detailTargetRef.current = nextDetail ? nextDetailTargetKey : null
         setDetail(nextDetail)
         if (nextDetail) {
           const validCheckIds = new Set(nextDetail.checks.map((check) => check.id))
@@ -163,11 +218,12 @@ export function GitHubPrRightPanel({
           setExpandedLogs({})
         }
       } else {
-        setDetail(null)
-        setExpandedLogs({})
+        clearWritableDetail()
       }
     } catch (err) {
       if (latestWorkspaceRef.current !== targetWorkspace || loadSeqRef.current !== seq) return
+      // Never retain stale writable PR state from another repo/branch after a failed refresh.
+      clearWritableDetail()
       const code = (err as { code?: string })?.code
       if (code === PluginErrorCode.UNAVAILABLE) {
         setPluginDisabled(true)
@@ -184,6 +240,7 @@ export function GitHubPrRightPanel({
   useEffect(() => {
     latestWorkspaceRef.current = workspacePath
     loadSeqRef.current += 1
+    detailTargetRef.current = null
     createDraftTouchedRef.current = false
     setStatus(null)
     setDetail(null)
@@ -193,6 +250,7 @@ export function GitHubPrRightPanel({
     setPluginDisabled(false)
     setExpandedLogs({})
     setShowCreatePrForm(false)
+    setReviewPopoverOpen(false)
     setCreateDraft(false)
     setPendingMergeMethod(null)
   }, [workspacePath])
@@ -263,7 +321,13 @@ export function GitHubPrRightPanel({
     if (!targetWorkspace || !detail) return
     setSubmitting(true)
     try {
-      await client.pr.review({ workspacePath: targetWorkspace, number: detail.number, event, body: reviewBody })
+      await client.pr.review({
+        workspacePath: targetWorkspace,
+        number: detail.number,
+        event,
+        body: reviewBody,
+        expectedRepo: getExpectedRepoFromView(detail, status)
+      })
       if (latestWorkspaceRef.current !== targetWorkspace) return
       notify({ level: 'success', title: t('toast.review_submitted') })
       setReviewBody('')
@@ -288,7 +352,12 @@ export function GitHubPrRightPanel({
     if (!targetWorkspace || !detail || !newComment.trim()) return
     setSubmitting(true)
     try {
-      await client.pr.comment({ workspacePath: targetWorkspace, number: detail.number, body: newComment.trim() })
+      await client.pr.comment({
+        workspacePath: targetWorkspace,
+        number: detail.number,
+        body: newComment.trim(),
+        expectedRepo: getExpectedRepoFromView(detail, status)
+      })
       if (latestWorkspaceRef.current !== targetWorkspace) return
       setNewComment('')
       notify({ level: 'success', title: t('toast.comment_posted') })
@@ -316,7 +385,8 @@ export function GitHubPrRightPanel({
         workspacePath: targetWorkspace,
         number: detail.number,
         method,
-        deleteBranch: deleteBranchOnMerge
+        deleteBranch: deleteBranchOnMerge,
+        expectedRepo: getExpectedRepoFromView(detail, status)
       })
       if (latestWorkspaceRef.current !== targetWorkspace) return
       if (res.status === 'queued') {
@@ -426,7 +496,13 @@ export function GitHubPrRightPanel({
     if (!body) return
     setSubmitting(true)
     try {
-      await client.pr.replyThread({ workspacePath: targetWorkspace, number: detail.number, threadId, body })
+      await client.pr.replyThread({
+        workspacePath: targetWorkspace,
+        number: detail.number,
+        threadId,
+        body,
+        expectedRepo: getExpectedRepoFromView(detail, status)
+      })
       if (latestWorkspaceRef.current !== targetWorkspace) return
       setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
       await loadData()
@@ -452,7 +528,8 @@ export function GitHubPrRightPanel({
       await client.pr.resolveThread({
         workspacePath: targetWorkspace,
         threadId: thread.id,
-        resolved: !thread.isResolved
+        resolved: !thread.isResolved,
+        expectedRepo: getExpectedRepoFromView(detail, status)
       })
       if (latestWorkspaceRef.current !== targetWorkspace) return
       await loadData()

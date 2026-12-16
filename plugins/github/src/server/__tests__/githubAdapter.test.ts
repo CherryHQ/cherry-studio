@@ -1471,4 +1471,525 @@ describe('createGhCliGitHubAdapter', () => {
     const cachedAfter = await adapter.getWorkspaceStatus('/repo')
     expect(cachedAfter.pr?.number).toBe(200)
   })
+
+  it('returns repo identity on PR detail and rejects PR mutations on expectedRepo mismatch before running gh', async () => {
+    const { provider } = createMockVcs({ branch: 'feat/repo-check', dirtyCount: 0 })
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 50,
+            title: 'Repo Check PR',
+            state: 'OPEN',
+            url: 'https://github.com/CherryHQ/cherry-studio/pull/50',
+            headRefName: 'feat/repo-check',
+            baseRefName: 'main'
+          })
+        }
+      }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                mergeCommitAllowed: true,
+                squashMergeAllowed: true,
+                rebaseMergeAllowed: true,
+                pullRequest: {
+                  reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] }
+                }
+              }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const detail = await adapter.getPullRequestDetail('/repo', 50)
+    expect(detail).toMatchObject({
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      number: 50
+    })
+
+    calls.length = 0
+    const wrongRepo = { host: 'github.com', owner: 'OtherOrg', repo: 'other-repo' }
+    await expect(adapter.submitReview('/repo', 50, 'APPROVE', 'LGTM', undefined, wrongRepo)).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+    await expect(adapter.addComment('/repo', 50, 'Looks good', undefined, wrongRepo)).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+    await expect(adapter.replyReviewThread('/repo', 50, 'PRRT_1', 'Done', undefined, wrongRepo)).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+    await expect(adapter.setReviewThreadResolved('/repo', 'PRRT_1', true, undefined, wrongRepo)).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+    await expect(adapter.mergePullRequest('/repo', 50, 'squash', true, undefined, wrongRepo)).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+    expect(calls).toHaveLength(0)
+
+    // Matching repo identity (case-insensitive) succeeds
+    await expect(
+      adapter.addComment('/repo', 50, 'Allowed comment', undefined, {
+        host: 'GITHUB.COM',
+        owner: 'cherryhq',
+        repo: 'Cherry-Studio'
+      })
+    ).resolves.toBeUndefined()
+    expect(calls.some((args) => args[0] === 'pr' && args[1] === 'comment')).toBe(true)
+  })
+
+  it('matches effective baseBranch when reusing existing OPEN PRs in commit_push_pr', async () => {
+    const vcs = createMockVcs({ branch: 'feat/stacked', dirtyCount: 1 })
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequests: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [
+                    {
+                      number: 50,
+                      title: 'Main target PR',
+                      state: 'OPEN',
+                      url: 'https://github.com/CherryHQ/cherry-studio/pull/50',
+                      headRefName: 'feat/stacked',
+                      baseRefName: 'main',
+                      headRepositoryOwner: { login: 'CherryHQ' },
+                      commits: { nodes: [] }
+                    }
+                  ]
+                }
+              }
+            }
+          })
+        }
+      }
+      if (args[0] === 'pr' && args[1] === 'create') {
+        return { stdout: 'https://github.com/CherryHQ/cherry-studio/pull/51\n' }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs.provider })
+    const differentBase = await adapter.runStackedAction({
+      workspacePath: '/repo',
+      action: 'commit_push_pr',
+      commitMessage: 'feat: release backport',
+      baseBranch: 'release-1.0',
+      prTitle: 'Backport to release-1.0'
+    })
+    expect(differentBase.prNumber).toBe(51)
+    const createCall = calls.find((args) => args[0] === 'pr' && args[1] === 'create')
+    expect(createCall).toBeDefined()
+    expect(getArgValue(createCall!, '--base')).toBe('release-1.0')
+
+    calls.length = 0
+    const sameBase = await adapter.runStackedAction({
+      workspacePath: '/repo',
+      action: 'commit_push_pr',
+      commitMessage: 'feat: update main PR',
+      baseBranch: 'main'
+    })
+    expect(sameBase.prNumber).toBe(50)
+    expect(calls.some((args) => args[0] === 'pr' && args[1] === 'create')).toBe(false)
+  })
+
+  it('queries OPEN PRs across pages before falling back to MERGED/CLOSED and paginates >100 check contexts with rollup fallback', async () => {
+    const { provider } = createMockVcs({ branch: 'feat/many-prs', dirtyCount: 0 })
+
+    function queryIsCheckPage(args: readonly string[]): boolean {
+      const q = getGraphqlField(args, 'query') ?? ''
+      return q.includes('pullRequest(number: $number)')
+    }
+
+    // 1. OPEN PR found on page 2 with paginated check rollup -> must NOT query [MERGED, CLOSED]
+    const combinedQueries: Array<{ readonly query: string; readonly after?: string; readonly number?: string }> = []
+    const { runner: fullPagedRunner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n' }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        const query = getGraphqlField(args, 'query') ?? ''
+        const after = getGraphqlField(args, 'after')
+        const number = getGraphqlField(args, 'number')
+        combinedQueries.push({ query, after, number })
+        if (queryIsCheckPage(args)) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                repository: {
+                  pullRequest: {
+                    commits: {
+                      nodes: [
+                        {
+                          commit: {
+                            statusCheckRollup: {
+                              state: 'FAILURE',
+                              contexts: {
+                                pageInfo: { hasNextPage: false, endCursor: null },
+                                nodes: [
+                                  { __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'FAILURE' }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            })
+          }
+        }
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequests: !after
+                  ? {
+                      pageInfo: { hasNextPage: true, endCursor: 'open-p2' },
+                      nodes: [
+                        {
+                          number: 101,
+                          title: 'Fork OPEN PR',
+                          state: 'OPEN',
+                          url: 'https://github.com/CherryHQ/cherry-studio/pull/101',
+                          headRefName: 'feat/many-prs',
+                          baseRefName: 'main',
+                          headRepositoryOwner: { login: 'other-fork' },
+                          commits: { nodes: [] }
+                        }
+                      ]
+                    }
+                  : {
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                      nodes: [
+                        {
+                          number: 312,
+                          title: 'Repo OPEN PR on page 2',
+                          state: 'OPEN',
+                          url: 'https://github.com/CherryHQ/cherry-studio/pull/312',
+                          headRefName: 'feat/many-prs',
+                          baseRefName: 'main',
+                          headRepositoryOwner: { login: 'CherryHQ' },
+                          commits: {
+                            nodes: [
+                              {
+                                commit: {
+                                  statusCheckRollup: {
+                                    state: 'FAILURE',
+                                    contexts: {
+                                      pageInfo: { hasNextPage: true, endCursor: 'chk-p2' },
+                                      nodes: [
+                                        {
+                                          __typename: 'CheckRun',
+                                          name: 'lint',
+                                          status: 'COMPLETED',
+                                          conclusion: 'SUCCESS'
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+              }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const pagedAdapter = createGhCliGitHubAdapter(fullPagedRunner, { getVcsProvider: () => provider })
+    const pagedStatus = await pagedAdapter.getWorkspaceStatus('/repo')
+    expect(pagedStatus.pr).toMatchObject({
+      number: 312,
+      checksTotal: 2,
+      checksPassed: 1,
+      checksFailed: 1,
+      checksPending: 0
+    })
+    expect(combinedQueries.some((q) => q.query.includes('states: [MERGED, CLOSED]'))).toBe(false)
+    expect(combinedQueries.filter((q) => q.query.includes('states: [OPEN]')).map((q) => q.after)).toEqual([
+      undefined,
+      'open-p2'
+    ])
+    expect(combinedQueries.find((q) => q.query.includes('pullRequest(number: $number)'))).toMatchObject({
+      number: '312',
+      after: 'chk-p2'
+    })
+
+    // 2. When OPEN returns empty and >10 check pages remain truncated, fall back to MERGED/CLOSED and rollup state
+    const fallbackQueries: string[] = []
+    const { runner: truncatedChecksRunner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n' }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        const query = getGraphqlField(args, 'query') ?? ''
+        fallbackQueries.push(query)
+        if (query.includes('states: [OPEN]')) {
+          return {
+            stdout: JSON.stringify({
+              data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } }
+            })
+          }
+        }
+        if (query.includes('states: [MERGED, CLOSED]')) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                repository: {
+                  pullRequests: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [
+                      {
+                        number: 400,
+                        title: 'Closed historical PR with >1000 checks',
+                        state: 'MERGED',
+                        url: 'https://github.com/CherryHQ/cherry-studio/pull/400',
+                        headRefName: 'feat/many-prs',
+                        baseRefName: 'main',
+                        headRepositoryOwner: { login: 'CherryHQ' },
+                        commits: {
+                          nodes: [
+                            {
+                              commit: {
+                                statusCheckRollup: {
+                                  state: 'FAILURE',
+                                  contexts: {
+                                    pageInfo: { hasNextPage: true, endCursor: 'chk-1' },
+                                    nodes: [
+                                      { __typename: 'CheckRun', name: 'c0', status: 'COMPLETED', conclusion: 'SUCCESS' }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        if (query.includes('pullRequest(number: $number)')) {
+          const cur = getGraphqlField(args, 'after') ?? ''
+          const nextIdx = Number.parseInt(cur.replace('chk-', ''), 10) + 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                repository: {
+                  pullRequest: {
+                    commits: {
+                      nodes: [
+                        {
+                          commit: {
+                            statusCheckRollup: {
+                              state: 'FAILURE',
+                              contexts: {
+                                pageInfo: { hasNextPage: true, endCursor: `chk-${nextIdx}` },
+                                nodes: [
+                                  {
+                                    __typename: 'CheckRun',
+                                    name: `c${nextIdx}`,
+                                    status: 'COMPLETED',
+                                    conclusion: 'SUCCESS'
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            })
+          }
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const fallbackAdapter = createGhCliGitHubAdapter(truncatedChecksRunner, { getVcsProvider: () => provider })
+    const truncatedStatus = await fallbackAdapter.getWorkspaceStatus('/repo')
+    expect(truncatedStatus.pr).toMatchObject({
+      number: 400,
+      state: 'MERGED',
+      checksPassed: 10,
+      checksFailed: 1,
+      checksTotal: 11
+    })
+    expect(fallbackQueries.some((q) => q.includes('states: [MERGED, CLOSED]'))).toBe(true)
+  })
+
+  it('merges from a main checkout without --delete-branch and handles queued merges and cleanup warnings cleanly', async () => {
+    const { provider } = createMockVcs({ branch: 'feat/main-chk', dirtyCount: 0 })
+
+    // 1. Main checkout normal merge deletes verified remote ref cleanly without passing --delete-branch
+    const { runner: mergeRunner, calls: mergeCalls } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'OPEN',
+            headRefName: 'feat/main-chk',
+            headRefOid: 'oid-main-1',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' }
+          })
+        }
+      }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  state: 'MERGED',
+                  headRefName: 'feat/main-chk',
+                  headRefOid: 'oid-main-1',
+                  isCrossRepository: false,
+                  headRepository: { name: 'cherry-studio' },
+                  headRepositoryOwner: { login: 'CherryHQ' },
+                  autoMergeRequest: null
+                }
+              }
+            }
+          })
+        }
+      }
+      if (args[0] === 'api' && args.some((a) => a.includes('/git/ref/heads/'))) {
+        return { stdout: JSON.stringify({ ref: 'refs/heads/feat/main-chk', object: { sha: 'oid-main-1' } }) }
+      }
+      return { stdout: '' }
+    })
+
+    const mergeAdapter = createGhCliGitHubAdapter(mergeRunner, { getVcsProvider: () => provider })
+    expect(await mergeAdapter.mergePullRequest('/repo', 70, 'squash', true)).toEqual({
+      ok: true,
+      status: 'merged',
+      branchDeleted: true
+    })
+    const mergeCmd = mergeCalls.find((args) => args[0] === 'pr' && args[1] === 'merge')
+    expect(mergeCmd).toEqual(['pr', 'merge', '70', '-R', 'github.com/CherryHQ/cherry-studio', '--squash'])
+    expect(mergeCalls).toContainEqual([
+      'api',
+      '--hostname',
+      'github.com',
+      '-X',
+      'DELETE',
+      'repos/CherryHQ/cherry-studio/git/refs/heads/feat/main-chk'
+    ])
+
+    // 2. Main checkout merge-queue (autoMergeRequest enabled) with deleteBranch: true -> queued, no DELETE call
+    const { runner: queueRunner, calls: queueCalls } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'OPEN',
+            headRefName: 'feat/main-chk',
+            headRefOid: 'oid-main-2',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' }
+          })
+        }
+      }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  state: 'OPEN',
+                  headRefName: 'feat/main-chk',
+                  headRefOid: 'oid-main-2',
+                  isCrossRepository: false,
+                  headRepository: { name: 'cherry-studio' },
+                  headRepositoryOwner: { login: 'CherryHQ' },
+                  autoMergeRequest: { enabledAt: '2026-12-16T10:00:00Z' }
+                }
+              }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+    const queueAdapter = createGhCliGitHubAdapter(queueRunner, { getVcsProvider: () => provider })
+    expect(await queueAdapter.mergePullRequest('/repo', 71, 'rebase', true)).toEqual({
+      ok: true,
+      status: 'queued',
+      branchDeleted: false
+    })
+    expect(queueCalls.some((args) => args.includes('DELETE'))).toBe(false)
+
+    // 3. Main checkout delete error after successful merge returns cleanupWarning instead of throwing
+    const { runner: warnRunner } = createMockGh((args) => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            state: 'OPEN',
+            headRefName: 'feat/main-chk',
+            headRefOid: 'oid-main-3',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' }
+          })
+        }
+      }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequest: {
+                  state: 'MERGED',
+                  headRefName: 'feat/main-chk',
+                  headRefOid: 'oid-main-3',
+                  isCrossRepository: false,
+                  headRepository: { name: 'cherry-studio' },
+                  headRepositoryOwner: { login: 'CherryHQ' },
+                  autoMergeRequest: null
+                }
+              }
+            }
+          })
+        }
+      }
+      if (args[0] === 'api' && args.includes('DELETE')) {
+        return new CliCommandError('gh', args, 1, '', 'HTTP 500 Internal Server Error')
+      }
+      if (args[0] === 'api' && args.some((a) => a.includes('/git/ref/heads/'))) {
+        return { stdout: JSON.stringify({ ref: 'refs/heads/feat/main-chk', object: { sha: 'oid-main-3' } }) }
+      }
+      return { stdout: '' }
+    })
+    const warnAdapter = createGhCliGitHubAdapter(warnRunner, { getVcsProvider: () => provider })
+    await expect(warnAdapter.mergePullRequest('/repo', 72, 'squash', true)).resolves.toMatchObject({
+      ok: true,
+      status: 'merged',
+      branchDeleted: false,
+      cleanupWarning: expect.stringContaining('HTTP 500')
+    })
+  })
 })

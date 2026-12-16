@@ -133,6 +133,7 @@
   "toast.action_failed": "Akcja GitHub nie powiodła się",
   "toast.action_success": "Akcja zakończona",
   "toast.agent_prompt_rejected": "Nie udało się wysłać zadania do Agenta",
+  "toast.branch_changed_reconfirm": "Aktywna gałąź uległa zmianie; ponów operację",
   "toast.comment_posted": "Opublikowano komentarz",
   "toast.pr_merge_accepted": "Wysłano żądanie scalenia PR #{{number}}",
   "toast.pr_merge_queued": "Dodano PR #{{number}} do kolejki automatycznego scalania",

@@ -7,6 +7,13 @@ export type PrMergeMethod = z.infer<typeof PrMergeMethodSchema>
 export const StackedActionKindSchema = z.enum(['commit', 'push', 'commit_push', 'commit_push_pr'])
 export const ReviewEventSchema = z.enum(['APPROVE', 'COMMENT', 'REQUEST_CHANGES'])
 
+export const ExpectedGitHubRepoSchema = z.object({
+  host: z.string().min(1),
+  owner: z.string().min(1),
+  repo: z.string().min(1)
+})
+export type ExpectedGitHubRepo = z.infer<typeof ExpectedGitHubRepoSchema>
+
 export const GhAuthStatusSchema = z.object({
   installed: z.boolean(),
   authenticated: z.boolean(),
@@ -117,6 +124,9 @@ export const PullRequestReviewThreadSchema = z.object({
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
 export const PullRequestDetailSchema = z.object({
+  host: z.string().optional(),
+  owner: z.string().optional(),
+  repo: z.string().optional(),
   number: z.number().int().positive(),
   title: z.string(),
   body: z.string(),
@@ -206,7 +216,8 @@ export const githubRpcContract = {
           workspacePath: z.string().min(1),
           number: z.number().int().positive(),
           event: ReviewEventSchema,
-          body: z.string().optional()
+          body: z.string().optional(),
+          expectedRepo: ExpectedGitHubRepoSchema.optional()
         })
       )
       .output(z.object({ ok: z.boolean() })),
@@ -215,7 +226,8 @@ export const githubRpcContract = {
         z.object({
           workspacePath: z.string().min(1),
           number: z.number().int().positive(),
-          body: z.string().trim().min(1)
+          body: z.string().trim().min(1),
+          expectedRepo: ExpectedGitHubRepoSchema.optional()
         })
       )
       .output(z.object({ ok: z.boolean() })),
@@ -225,7 +237,8 @@ export const githubRpcContract = {
           workspacePath: z.string().min(1),
           number: z.number().int().positive(),
           threadId: z.string().min(1),
-          body: z.string().trim().min(1)
+          body: z.string().trim().min(1),
+          expectedRepo: ExpectedGitHubRepoSchema.optional()
         })
       )
       .output(z.object({ ok: z.boolean() })),
@@ -234,7 +247,8 @@ export const githubRpcContract = {
         z.object({
           workspacePath: z.string().min(1),
           threadId: z.string().min(1),
-          resolved: z.boolean()
+          resolved: z.boolean(),
+          expectedRepo: ExpectedGitHubRepoSchema.optional()
         })
       )
       .output(z.object({ ok: z.boolean() })),
@@ -244,7 +258,8 @@ export const githubRpcContract = {
           workspacePath: z.string().min(1),
           number: z.number().int().positive(),
           method: PrMergeMethodSchema,
-          deleteBranch: z.boolean().optional()
+          deleteBranch: z.boolean().optional(),
+          expectedRepo: ExpectedGitHubRepoSchema.optional()
         })
       )
       .output(MergePullRequestOutputSchema)

@@ -133,6 +133,7 @@
   "toast.action_failed": "Не удалось выполнить действие GitHub",
   "toast.action_success": "Действие выполнено",
   "toast.agent_prompt_rejected": "Не удалось отправить задачу Agent",
+  "toast.branch_changed_reconfirm": "Активная ветка изменилась; повторите действие",
   "toast.comment_posted": "Комментарий опубликован",
   "toast.pr_merge_accepted": "Запрос на слияние PR #{{number}} отправлен",
   "toast.pr_merge_queued": "PR #{{number}} добавлен в очередь автослияния",

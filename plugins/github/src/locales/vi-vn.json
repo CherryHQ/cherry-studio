@@ -133,6 +133,7 @@
   "toast.action_failed": "Thao tác GitHub thất bại",
   "toast.action_success": "Đã hoàn tất thao tác",
   "toast.agent_prompt_rejected": "Không thể gửi tác vụ tới Agent",
+  "toast.branch_changed_reconfirm": "Nhánh đang hoạt động đã thay đổi; vui lòng thử lại thao tác",
   "toast.comment_posted": "Đã đăng bình luận",
   "toast.pr_merge_accepted": "Đã gửi yêu cầu gộp cho PR #{{number}}",
   "toast.pr_merge_queued": "Đã xếp hàng tự động gộp cho PR #{{number}}",

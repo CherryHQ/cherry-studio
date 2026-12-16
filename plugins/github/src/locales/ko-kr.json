@@ -133,6 +133,7 @@
   "toast.action_failed": "GitHub 작업 실패",
   "toast.action_success": "작업 완료",
   "toast.agent_prompt_rejected": "Agent에 작업을 전송하지 못했습니다",
+  "toast.branch_changed_reconfirm": "활성 브랜치가 변경되었습니다. 작업을 다시 시도해 주세요",
   "toast.comment_posted": "댓글이 게시되었습니다",
   "toast.pr_merge_accepted": "PR #{{number}} 병합을 요청했습니다",
   "toast.pr_merge_queued": "PR #{{number}} 자동 병합이 대기열에 추가되었습니다",

@@ -65,6 +65,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const [actionDialogOpen, setActionDialogOpen] = useState(false)
   const [dialogMode, setDialogMode] = useState<StackedMode>('commit')
   const [dialogFeatureBranch, setDialogFeatureBranch] = useState(false)
+  const [dialogExpectedBranch, setDialogExpectedBranch] = useState<string | null>(null)
   const [commitMessage, setCommitMessage] = useState('')
   const [prTitle, setPrTitle] = useState('')
   const [prBody, setPrBody] = useState('')
@@ -73,6 +74,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
 
   // 3-button Default Branch Guard dialog (T3 UX)
   const [defaultBranchGuardAction, setDefaultBranchGuardAction] = useState<GitActionKind | null>(null)
+  const [guardBranch, setGuardBranch] = useState<string | null>(null)
 
   const refreshStatus = useCallback(async () => {
     const targetWorkspace = workspacePath
@@ -100,8 +102,28 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     setStatus(null)
     setBusy(false)
     setActionDialogOpen(false)
+    setDialogExpectedBranch(null)
     setDefaultBranchGuardAction(null)
+    setGuardBranch(null)
   }, [workspacePath])
+
+  useEffect(() => {
+    if (!status) return
+    let branchChanged = false
+    if (actionDialogOpen && (status.branch ?? null) !== dialogExpectedBranch) {
+      setActionDialogOpen(false)
+      setDialogExpectedBranch(null)
+      branchChanged = true
+    }
+    if (defaultBranchGuardAction !== null && (status.branch ?? null) !== guardBranch) {
+      setDefaultBranchGuardAction(null)
+      setGuardBranch(null)
+      branchChanged = true
+    }
+    if (branchChanged) {
+      notify({ level: 'warn', title: t('toast.branch_changed_reconfirm') })
+    }
+  }, [actionDialogOpen, defaultBranchGuardAction, dialogExpectedBranch, guardBranch, notify, status, t])
 
   useEffect(() => {
     void refreshStatus()
@@ -132,6 +154,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const executeStacked = useCallback(
     async (input: {
       readonly action: StackedMode
+      readonly expectedBranch?: string
       readonly featureBranch: boolean
       readonly commitMessage?: string
       readonly prTitle?: string
@@ -146,7 +169,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         const res = await client.action.runStacked({
           workspacePath: targetWorkspace,
           action: input.action,
-          expectedBranch: status?.branch ?? undefined,
+          expectedBranch: input.expectedBranch,
           featureBranch: input.featureBranch,
           commitMessage: input.commitMessage,
           prTitle: input.prTitle,
@@ -161,6 +184,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
           description: res.summary
         })
         setActionDialogOpen(false)
+        setDialogExpectedBranch(null)
         setCommitMessage('')
         setPrTitle('')
         setPrBody('')
@@ -181,7 +205,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         }
       }
     },
-    [client, notify, sessionActions, status?.branch, t, workspacePath]
+    [client, notify, sessionActions, t, workspacePath]
   )
 
   const executePull = useCallback(async () => {
@@ -227,12 +251,13 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         return
       }
       if (kind === 'push' || (kind === 'commit_push' && status.dirtyCount === 0)) {
-        void executeStacked({ action: 'push', featureBranch })
+        void executeStacked({ action: 'push', expectedBranch: status.branch ?? undefined, featureBranch })
         return
       }
       const mode: StackedMode = kind === 'create_pr' ? 'commit_push_pr' : kind === 'commit' ? 'commit' : 'commit_push'
       setDialogMode(mode)
       setDialogFeatureBranch(featureBranch)
+      setDialogExpectedBranch(status.branch ?? null)
       setPrDraft(Boolean(status.prDefaultDraft))
       setBaseBranch(status.defaultBranch ?? 'main')
       setActionDialogOpen(true)
@@ -244,6 +269,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     (kind: GitActionKind) => {
       if (!status || busy) return
       if (needsDefaultBranchConfirmation(status, kind)) {
+        setGuardBranch(status.branch ?? null)
         setDefaultBranchGuardAction(kind)
         return
       }
@@ -342,7 +368,12 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       </div>
 
       {/* Commit / Push / Create PR Dialog */}
-      <Dialog open={actionDialogOpen} onOpenChange={setActionDialogOpen}>
+      <Dialog
+        open={actionDialogOpen}
+        onOpenChange={(open) => {
+          setActionDialogOpen(open)
+          if (!open) setDialogExpectedBranch(null)
+        }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
@@ -425,6 +456,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               onClick={() =>
                 void executeStacked({
                   action: dialogMode,
+                  expectedBranch: dialogExpectedBranch ?? undefined,
                   featureBranch: dialogFeatureBranch,
                   commitMessage,
                   prTitle,
@@ -450,7 +482,10 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       <Dialog
         open={defaultBranchGuardAction !== null}
         onOpenChange={(open) => {
-          if (!open) setDefaultBranchGuardAction(null)
+          if (!open) {
+            setDefaultBranchGuardAction(null)
+            setGuardBranch(null)
+          }
         }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -465,6 +500,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               onClick={() => {
                 const pending = defaultBranchGuardAction
                 setDefaultBranchGuardAction(null)
+                setGuardBranch(null)
                 if (pending) openModalOrRunDirect(pending, true)
               }}>
               {t('guard.default_branch.checkout_feature')}
@@ -475,11 +511,18 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               onClick={() => {
                 const pending = defaultBranchGuardAction
                 setDefaultBranchGuardAction(null)
+                setGuardBranch(null)
                 if (pending) openModalOrRunDirect(pending, false)
               }}>
               {t('guard.default_branch.continue_current', { branch: status.branch ?? 'main' })}
             </Button>
-            <Button type="button" variant="ghost" onClick={() => setDefaultBranchGuardAction(null)}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setDefaultBranchGuardAction(null)
+                setGuardBranch(null)
+              }}>
               {t('guard.default_branch.abort')}
             </Button>
           </DialogFooter>

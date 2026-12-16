@@ -1,6 +1,15 @@
 import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 
-import type { VcsBranch, VcsCommit, VcsConflictFile, VcsHead, VcsProvider, VcsRemoteInfo, VcsStatus } from '../contract'
+import type {
+  VcsBranch,
+  VcsCommit,
+  VcsConflictFile,
+  VcsHead,
+  VcsProvider,
+  VcsPushTarget,
+  VcsRemoteInfo,
+  VcsStatus
+} from '../contract'
 import { readDiffSummary, readFileDiff } from './diff'
 import type { Git } from './git'
 import { listGitRefs } from './refs'
@@ -92,6 +101,97 @@ async function readTracking(
   }
 }
 
+async function readGitConfigValue(git: Git, cwd: string, key: string, signal?: AbortSignal): Promise<string | null> {
+  return git
+    .run(['config', '--get', key], { cwd, signal })
+    .then((out) => out.trim() || null)
+    .catch(() => null)
+}
+
+async function resolveDefaultBranchName(
+  git: Git,
+  root: string,
+  branch: string | null,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const originHead = await git
+    .run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, signal })
+    .then((out) => out.trim())
+    .catch(() => '')
+  if (originHead) {
+    const slash = originHead.indexOf('/')
+    const candidate = slash >= 0 ? originHead.slice(slash + 1) : originHead
+    if (candidate) return candidate
+  }
+
+  for (const candidate of ['main', 'master']) {
+    if (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`], { cwd: root, signal })) {
+      return candidate
+    }
+  }
+  return branch
+}
+
+async function readPushConfig(
+  git: Git,
+  root: string,
+  branch: string | null,
+  signal?: AbortSignal
+): Promise<{ readonly pushTarget: VcsPushTarget | null; readonly pushDefaultRemote: string | null }> {
+  const [rawPushDefaultRemote, rawPushDefaultMode, rawBranchPushRemote, rawBranchRemote, rawBranchMerge] =
+    await Promise.all([
+      readGitConfigValue(git, root, 'remote.pushDefault', signal),
+      readGitConfigValue(git, root, 'push.default', signal),
+      branch ? readGitConfigValue(git, root, `branch.${branch}.pushRemote`, signal) : Promise.resolve(null),
+      branch ? readGitConfigValue(git, root, `branch.${branch}.remote`, signal) : Promise.resolve(null),
+      branch ? readGitConfigValue(git, root, `branch.${branch}.merge`, signal) : Promise.resolve(null)
+    ])
+
+  const normalizeRemote = (value: string | null): string | null => {
+    if (!value || value === '.') return null
+    return value
+  }
+  const pushDefaultRemote = normalizeRemote(rawPushDefaultRemote)
+  if (!branch) {
+    return { pushTarget: null, pushDefaultRemote }
+  }
+
+  const branchPushRemote = normalizeRemote(rawBranchPushRemote)
+  const branchRemote = normalizeRemote(rawBranchRemote)
+  const effectiveRemote = branchPushRemote ?? pushDefaultRemote ?? branchRemote
+  if (!effectiveRemote) {
+    return { pushTarget: null, pushDefaultRemote }
+  }
+
+  const pushMode = rawPushDefaultMode?.toLowerCase() ?? 'simple'
+  const mergeBranch = rawBranchMerge?.startsWith('refs/heads/') ? rawBranchMerge.slice('refs/heads/'.length) : null
+  const isTriangular = Boolean(branchRemote && effectiveRemote !== branchRemote)
+
+  if (isTriangular) {
+    return { pushTarget: { remote: effectiveRemote, branch }, pushDefaultRemote }
+  }
+
+  if (branchRemote && pushMode === 'current') {
+    return { pushTarget: { remote: effectiveRemote, branch }, pushDefaultRemote }
+  }
+
+  if (branchRemote && mergeBranch && mergeBranch !== branch && pushMode !== 'upstream' && pushMode !== 'tracking') {
+    const defaultBranch = await resolveDefaultBranchName(git, root, branch, signal)
+    if (mergeBranch === defaultBranch || mergeBranch === 'main' || mergeBranch === 'master') {
+      // Do not treat `git checkout -b feat origin/main` base tracking as an instruction to push to `main`.
+      return { pushTarget: null, pushDefaultRemote }
+    }
+  }
+
+  return {
+    pushTarget: {
+      remote: effectiveRemote,
+      branch: branchRemote ? (mergeBranch ?? branch) : branch
+    },
+    pushDefaultRemote
+  }
+}
+
 export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions): VcsProvider {
   const requireRoot = async (cwd: string, callOpts?: CallOptions): Promise<string> => {
     const repo = await readRepo(git, cwd, toSignal(callOpts))
@@ -124,6 +224,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         readPorcelainStatus(git, root, signal),
         readTracking(git, root, signal)
       ])
+      const pushConfig = await readPushConfig(git, root, branch, signal)
 
       const head: VcsHead = branch
         ? { kind: 'branch', name: branch }
@@ -138,7 +239,9 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         stagedCount: entries.filter((entry) => !entry.untracked && entry.index !== ' ').length,
         unstagedCount: entries.filter((entry) => !entry.untracked && entry.worktree !== ' ').length,
         untrackedCount: entries.filter((entry) => entry.untracked).length,
-        hasConflicts: entries.some((entry) => entry.conflicted)
+        hasConflicts: entries.some((entry) => entry.conflicted),
+        pushTarget: pushConfig.pushTarget,
+        pushDefaultRemote: pushConfig.pushDefaultRemote
       }
       return status
     },
@@ -160,22 +263,8 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
     async resolveTargetBranch(cwd, callOpts) {
       const signal = toSignal(callOpts)
       const root = await requireRoot(cwd, callOpts)
-      const originHead = await git
-        .run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, signal })
-        .then((out) => out.trim())
-        .catch(() => '')
-      if (originHead) {
-        const slash = originHead.indexOf('/')
-        const candidate = slash >= 0 ? originHead.slice(slash + 1) : originHead
-        if (candidate) return candidate
-      }
-
-      for (const candidate of ['main', 'master']) {
-        if (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`], { cwd: root, signal })) {
-          return candidate
-        }
-      }
-      return currentBranch(git, root, signal)
+      const branch = await currentBranch(git, root, signal)
+      return resolveDefaultBranchName(git, root, branch, signal)
     },
 
     async checkoutBranch(cwd, input, callOpts) {
@@ -449,11 +538,22 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const root = await requireRoot(cwd, callOpts)
       const args = ['push']
       if (input?.forceWithLease) args.push('--force-with-lease')
-      if (input?.setUpstream && input.branch) {
-        const remote = input.remote?.trim() || 'origin'
-        assertSafeRef(remote, 'remote')
-        assertSafeRef(input.branch, 'branch')
-        args.push('-u', remote, input.branch)
+      const remote = input?.remote?.trim()
+      const branch = input?.branch?.trim()
+      const remoteBranch = input?.remoteBranch?.trim()
+      if (remote) assertSafeRef(remote, 'remote')
+      if (branch) assertSafeRef(branch, 'branch')
+      if (remoteBranch) assertSafeRef(remoteBranch, 'remote branch')
+
+      if (input?.setUpstream && branch) {
+        const targetRemote = remote || 'origin'
+        const refspec =
+          remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
+        args.push('-u', targetRemote, refspec)
+      } else if (remote && branch) {
+        const refspec =
+          remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
+        args.push(remote, refspec)
       }
       await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
     },

@@ -133,6 +133,7 @@
   "toast.action_failed": "GitHub 操作失敗",
   "toast.action_success": "操作已完成",
   "toast.agent_prompt_rejected": "無法將任務傳送給 Agent",
+  "toast.branch_changed_reconfirm": "目前分支已切換，請重新確認後再操作",
   "toast.comment_posted": "留言已發佈",
   "toast.pr_merge_accepted": "已提交 PR #{{number}} 的合併要求",
   "toast.pr_merge_queued": "已將 PR #{{number}} 加入自動合併佇列",

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -12,6 +12,7 @@ import { cloneElement, isValidElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
+import { dispatchGitHubWorkspaceRefresh } from '../events'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
 
 const mockWorkspaceStatus = vi.fn()
@@ -264,7 +265,7 @@ describe('GitHubPrRightPanel', () => {
     expect(draftCheckbox.checked).toBe(true)
   })
 
-  it('orders default merge method first, disables unsupported methods, reports queued/cleanup warnings, and reloads once per merge', async () => {
+  it('orders default merge method first, disables unsupported methods, reports queued merge, sends expectedRepo, and reloads once per merge', async () => {
     mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'rebase' }))
     mockPrDetail.mockResolvedValue(makeDetail({ allowedMergeMethods: ['squash', 'rebase'] }))
     mockMerge.mockResolvedValueOnce({ ok: true, status: 'queued' })
@@ -283,15 +284,166 @@ describe('GitHubPrRightPanel', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'pr.merge.button' }).at(-1)!)
 
     await waitFor(() =>
-      expect(mockNotify).toHaveBeenCalledWith(
-        expect.objectContaining({
-          level: 'info',
-          title: expect.stringContaining('toast.pr_merge_queued')
-        })
-      )
+      expect(mockMerge).toHaveBeenCalledWith({
+        workspacePath: '/ws',
+        number: 50,
+        method: 'rebase',
+        deleteBranch: true,
+        expectedRepo: { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' }
+      })
+    )
+    expect(mockNotify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'info',
+        title: expect.stringContaining('toast.pr_merge_queued')
+      })
     )
     // Initial load + 1 refresh triggered via dispatchGitHubWorkspaceRefresh (no duplicate direct loadData call)
     expect(mockWorkspaceStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports cleanupWarning when PR merge succeeds with local branch cleanup failure', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(makeDetail({ allowedMergeMethods: ['squash', 'rebase'] }))
+    mockMerge.mockResolvedValueOnce({ ok: true, status: 'merged', cleanupWarning: 'unmerged local branch' })
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'pr.merge.button' }).at(-1)!)
+
+    await waitFor(() =>
+      expect(mockNotify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          level: 'warn',
+          title: expect.stringContaining('toast.pr_merged_cleanup_warning'),
+          description: 'unmerged local branch'
+        })
+      )
+    )
+  })
+
+  it('clears stale PR detail and pending confirmations when repo identity changes or status refresh fails', async () => {
+    mockWorkspaceStatus.mockResolvedValueOnce(makeStatus())
+    mockPrDetail.mockResolvedValueOnce(makeDetail({ number: 50 }))
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    // Open merge confirmation dialog for CherryHQ/cherry-studio PR #50
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+
+    // Status refresh switches workspace to another repo whose PR detail load fails
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        pr: {
+          number: 77,
+          title: 'Other PR',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/OtherOrg/other-repo/pull/77',
+          headRefName: 'feat/ui',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 0,
+          checksPassed: 0,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockRejectedValueOnce(new Error('Other repo detail unavailable'))
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+
+    await waitFor(() => expect(screen.getByText('Other repo detail unavailable')).toBeTruthy())
+    expect(screen.queryByText('#50')).toBeNull()
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+
+    // Recover onto PR #77, then fail workspace.status refresh completely: stale #77 detail must not remain actionable
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        pr: {
+          number: 77,
+          title: 'Other PR',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/OtherOrg/other-repo/pull/77',
+          headRefName: 'feat/ui',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 0,
+          checksPassed: 0,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockResolvedValueOnce(
+      makeDetail({
+        host: 'github.com',
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        number: 77,
+        title: 'Other PR'
+      })
+    )
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+    await waitFor(() => expect(screen.getByText('#77')).toBeTruthy())
+
+    // Switching to another PR (#78) in the same repo must also clear open confirmation dialogs for #77
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        pr: {
+          number: 78,
+          title: 'Next PR',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/OtherOrg/other-repo/pull/78',
+          headRefName: 'feat/ui-2',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 0,
+          checksPassed: 0,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockResolvedValueOnce(
+      makeDetail({
+        host: 'github.com',
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        number: 78,
+        title: 'Next PR'
+      })
+    )
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+    await waitFor(() => expect(screen.getByText('#78')).toBeTruthy())
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+
+    mockWorkspaceStatus.mockRejectedValueOnce(new Error('GitHub status network error'))
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+    await waitFor(() => expect(screen.getByText('GitHub status network error')).toBeTruthy())
+    expect(screen.queryByText('#78')).toBeNull()
   })
 
   it('passes run-wide fallback logScope to autofix, warns when Agent rejects prompt, and renders review thread errors/truncation', async () => {

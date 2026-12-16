@@ -48,23 +48,50 @@ export const githubServerPlugin = defineServerPlugin({
           )
         ),
         review: os.pr.review.handler(async ({ input, context }) => {
-          await adapter.submitReview(input.workspacePath, input.number, input.event, input.body, context.signal)
+          await adapter.submitReview(
+            input.workspacePath,
+            input.number,
+            input.event,
+            input.body,
+            context.signal,
+            input.expectedRepo
+          )
           return { ok: true }
         }),
         comment: os.pr.comment.handler(async ({ input, context }) => {
-          await adapter.addComment(input.workspacePath, input.number, input.body, context.signal)
+          await adapter.addComment(input.workspacePath, input.number, input.body, context.signal, input.expectedRepo)
           return { ok: true }
         }),
         replyThread: os.pr.replyThread.handler(async ({ input, context }) => {
-          await adapter.replyReviewThread(input.workspacePath, input.number, input.threadId, input.body, context.signal)
+          await adapter.replyReviewThread(
+            input.workspacePath,
+            input.number,
+            input.threadId,
+            input.body,
+            context.signal,
+            input.expectedRepo
+          )
           return { ok: true }
         }),
         resolveThread: os.pr.resolveThread.handler(async ({ input, context }) => {
-          await adapter.setReviewThreadResolved(input.workspacePath, input.threadId, input.resolved, context.signal)
+          await adapter.setReviewThreadResolved(
+            input.workspacePath,
+            input.threadId,
+            input.resolved,
+            context.signal,
+            input.expectedRepo
+          )
           return { ok: true }
         }),
         merge: os.pr.merge.handler(({ input, context }) =>
-          adapter.mergePullRequest(input.workspacePath, input.number, input.method, input.deleteBranch, context.signal)
+          adapter.mergePullRequest(
+            input.workspacePath,
+            input.number,
+            input.method,
+            input.deleteBranch,
+            context.signal,
+            input.expectedRepo
+          )
         )
       },
       action: {

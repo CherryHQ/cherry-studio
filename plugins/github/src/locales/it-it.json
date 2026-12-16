@@ -133,6 +133,7 @@
   "toast.action_failed": "Azione GitHub non riuscita",
   "toast.action_success": "Azione completata",
   "toast.agent_prompt_rejected": "Impossibile inviare l'attività ad Agent",
+  "toast.branch_changed_reconfirm": "Il branch attivo è cambiato; riprova a eseguire l'azione",
   "toast.comment_posted": "Commento pubblicato",
   "toast.pr_merge_accepted": "Merge inviato per la PR #{{number}}",
   "toast.pr_merge_queued": "Merge automatico accodato per la PR #{{number}}",

@@ -133,6 +133,7 @@
   "toast.action_failed": "GitHub işlemi başarısız oldu",
   "toast.action_success": "İşlem tamamlandı",
   "toast.agent_prompt_rejected": "Görev Agent'a gönderilemedi",
+  "toast.branch_changed_reconfirm": "Etkin dal değişti; lütfen işleminizi yeniden deneyin",
   "toast.comment_posted": "Yorum gönderildi",
   "toast.pr_merge_accepted": "PR #{{number}} için birleştirme gönderildi",
   "toast.pr_merge_queued": "PR #{{number}} otomatik birleştirme kuyruğuna eklendi",

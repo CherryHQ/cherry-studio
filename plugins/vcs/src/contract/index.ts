@@ -19,6 +19,11 @@ export type VcsHead =
   | { readonly kind: 'branch'; readonly name: string }
   | { readonly kind: 'detached'; readonly sha: string }
 
+export interface VcsPushTarget {
+  readonly remote: string
+  readonly branch: string
+}
+
 export interface VcsStatus {
   readonly head: VcsHead
   /** Tracking ref of the current branch, e.g. `origin/main`; `null` when unset. */
@@ -31,6 +36,10 @@ export interface VcsStatus {
   readonly unstagedCount: number
   readonly untrackedCount: number
   readonly hasConflicts: boolean
+  /** Effective push destination from Git push config (`branch.<name>.pushRemote`, `remote.pushDefault`, tracking); `null` when unset. */
+  readonly pushTarget?: VcsPushTarget | null
+  /** Repository/global `remote.pushDefault` remote name if configured; `null` when unset. */
+  readonly pushDefaultRemote?: string | null
 }
 
 export interface VcsBranch {
@@ -138,6 +147,8 @@ export interface VcsCommitInput {
 export interface VcsPushInput {
   readonly remote?: string
   readonly branch?: string
+  /** Destination branch name on `remote` when different from local `branch`. */
+  readonly remoteBranch?: string
   readonly setUpstream?: boolean
   readonly forceWithLease?: boolean
 }
