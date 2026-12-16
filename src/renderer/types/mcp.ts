@@ -232,14 +232,68 @@ export type McpServerType = z.infer<typeof McpServerTypeSchema>
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>
 export type McpServersMap = z.infer<typeof McpServersMapSchema>
 export type McpConfig = z.infer<typeof McpConfigSchema>
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const hasNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
+
+const SingleMcpServerConfigSchema = McpServerConfigSchema.superRefine((server, ctx) => {
+  if (server.type === 'stdio' || server.type === undefined) {
+    if (!hasNonEmptyString(server.command)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['command'],
+        message: 'stdio MCP server requires a non-empty command'
+      })
+    }
+    return
+  }
+
+  if (server.type === 'sse' || server.type === 'streamableHttp') {
+    const endpoint = server.baseUrl ?? server.url
+    if (!hasNonEmptyString(endpoint)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['url'],
+        message: 'URL MCP server requires a non-empty url or baseUrl'
+      })
+    }
+    return
+  }
+
+  ctx.addIssue({
+    code: 'custom',
+    path: ['type'],
+    message: 'Single MCP server config only supports stdio, sse, or streamableHttp'
+  })
+})
+
+const SingleMcpConfigSchema = SingleMcpServerConfigSchema.transform((server): McpConfig => {
+  const key = server.name?.trim() || ''
+  return {
+    mcpServers: { [key]: server }
+  }
+})
+
 /**
  * 安全地验证一个未知对象，返回结果和可能的错误。
  * @param config - 要验证的配置对象
  * @returns 包含成功/失败状态和数据的 `SafeParseResult`。
  */
 
-export function safeValidateMcpConfig(config: unknown) {
-  return McpConfigSchema.safeParse(config)
+export function safeValidateMcpConfig(config: unknown): z.ZodSafeParseResult<McpConfig> {
+  if (!isPlainRecord(config) || Object.hasOwn(config, 'mcpServers')) {
+    return McpConfigSchema.safeParse(config)
+  }
+
+  const rawUrl = config.baseUrl ?? config.url
+  const prepared =
+    config.type === undefined && hasNonEmptyString(rawUrl)
+      ? { ...config, type: getMcpServerType(rawUrl.trim()) }
+      : config
+
+  return SingleMcpConfigSchema.safeParse(prepared)
 }
 
 /**
