@@ -98,7 +98,7 @@ describe('AgentTaskService active-Agent read contract', () => {
     expect(agentTaskService.getTaskLogs(taskId).logs[0].status).toBe('cancelled')
     dbh.db.update(jobTable).set({ status: 'cancelled', finishedAt: 4000 }).where(eq(jobTable.id, 'run')).run()
     settleRun('run')
-    // A cancelled run ends when the cancel was requested, not when the job row settled.
+    // A cancelled run ends when its stop was requested; job recovery may settle the row only a launch later.
     expect(agentTaskService.getTaskRun(taskId, 'run')).toMatchObject({
       status: 'cancelled',
       cancelRequested: false,
