@@ -207,7 +207,11 @@ describe('Chart external pie legend', () => {
     )
     const currentLegend = () => {
       const instance = vi.mocked(init).mock.results.at(-1)?.value
-      return (instance?.getOption().legend as Array<{ show: boolean; selected: Record<string, boolean> }>)[0]
+      if (!instance) throw new Error('Expected ECharts to be initialized')
+      const legends = instance.getOption().legend as Array<{ show: boolean; selected: Record<string, boolean> }>
+      const legend = legends[0]
+      if (!legend) throw new Error('Expected a pie legend')
+      return legend
     }
     const { rerender } = render(chart(false))
     expect(currentLegend().show).toBe(true)
