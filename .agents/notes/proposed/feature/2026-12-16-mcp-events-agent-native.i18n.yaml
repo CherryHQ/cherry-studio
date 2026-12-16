@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-16-mcp-events-agent-native.md
+2026-12-16-mcp-events-agent-native.md: ea450c44eae330947ad494cd5a6ac6799a780bba
+2026-12-16-mcp-events-agent-native.zh.md: 66fc1debea5c4e5f416c24ce56138f759ffac14d
