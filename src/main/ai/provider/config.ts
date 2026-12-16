@@ -64,7 +64,7 @@ import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtr
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
-import { transformLmStudioRequestBody } from './lmstudio'
+import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
 
@@ -307,12 +307,30 @@ export async function resolveProviderAiSdkConfig(
     },
     // LM Studio's OpenAI-compatible endpoint expects bare base64 for images when
     // a message contains multiple image blocks. Keep single-image requests on
-    // the unchanged OpenAI data-URI format (lmstudio.ts).
+    // the unchanged OpenAI data-URI format (lmstudio/).
     {
       match: (p, id) => id === 'openai-compatible' && matchesPreset(p, SystemProviderIds.lmstudio),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
         config.providerSettings.transformRequestBody = transformLmStudioRequestBody
+        return config
+      })
+    },
+    // LM Studio's Anthropic-compatible `/v1/messages` rejects requests without `max_tokens`.
+    // When a request omits `max_tokens`, resolve the active context window from `/api/v1/models`
+    // and inject an 80% output budget inside the LM Studio transport (lmstudio/).
+    {
+      match: (p, id) => id === 'anthropic' && matchesPreset(p, SystemProviderIds.lmstudio),
+      build: withSelectedApiKey((ctx) => {
+        const config = buildGenericProviderConfig(ctx)
+        if (!ctx.routeOnly) {
+          config.providerSettings.fetch = createLmStudioAnthropicFetch({
+            baseUrl: ctx.resolvedBaseUrl,
+            apiKey: ctx.baseConfig.apiKey,
+            extraHeaders: getExtraHeaders(ctx.actualProvider),
+            fallbackContextWindow: ctx.model.contextWindow
+          })
+        }
         return config
       })
     },
