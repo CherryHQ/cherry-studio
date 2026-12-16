@@ -7349,6 +7349,8 @@
   "terminal.closing": "Zavírání…",
   "terminal.copy": "Kopírovat výběr",
   "terminal.empty": "Začněte vytvořením terminálu.",
+  "terminal.ended": "Relace terminálu skončila.",
+  "terminal.ended_with_code": "Relace terminálu skončila (návratový kód {{code}}).",
   "terminal.error.frame_capacity": "Obsah přesahuje kapacitu vyrovnávací paměti. Zmenšete terminál.",
   "terminal.error.frame_gap": "Zobrazení terminálu se změnilo. Probíhá synchronizace.",
   "terminal.error.input_queue": "Fronta vstupu je plná. Před dalším psaním počkejte.",

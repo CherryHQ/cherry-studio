@@ -7345,6 +7345,8 @@
   "terminal.closing": "Wird geschlossen…",
   "terminal.copy": "Auswahl kopieren",
   "terminal.empty": "Erstelle ein Terminal, um zu beginnen.",
+  "terminal.ended": "Terminalsitzung beendet.",
+  "terminal.ended_with_code": "Terminalsitzung beendet (Exit-Code {{code}}).",
   "terminal.error.frame_capacity": "Der Bildschirm überschreitet das Pufferlimit. Verkleinere das Terminal.",
   "terminal.error.frame_gap": "Terminalanzeige geändert. Synchronisierung läuft.",
   "terminal.error.input_queue": "Die Eingabewarteschlange ist voll. Bitte kurz warten.",

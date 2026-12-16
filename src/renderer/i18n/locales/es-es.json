@@ -7345,6 +7345,8 @@
   "terminal.closing": "Cerrando…",
   "terminal.copy": "Copiar selección",
   "terminal.empty": "Crea un terminal para empezar.",
+  "terminal.ended": "La sesión de terminal ha finalizado.",
+  "terminal.ended_with_code": "La sesión de terminal ha finalizado (código de salida {{code}}).",
   "terminal.error.frame_capacity": "La pantalla supera el límite del búfer. Reduce el tamaño del terminal.",
   "terminal.error.frame_gap": "La pantalla del terminal cambió. Resincronizando.",
   "terminal.error.input_queue": "La cola de entrada está llena. Espera antes de escribir de nuevo.",

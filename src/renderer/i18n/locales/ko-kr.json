@@ -7345,6 +7345,8 @@
   "terminal.closing": "닫는 중…",
   "terminal.copy": "선택 영역 복사",
   "terminal.empty": "시작하려면 터미널을 만드세요.",
+  "terminal.ended": "터미널 세션이 종료되었습니다.",
+  "terminal.ended_with_code": "터미널 세션이 종료되었습니다 (종료 코드 {{code}}).",
   "terminal.error.frame_capacity": "화면이 표시 버퍼 한도를 초과했습니다. 터미널 크기를 줄이세요.",
   "terminal.error.frame_gap": "터미널 화면이 변경되어 다시 동기화하고 있습니다.",
   "terminal.error.input_queue": "입력 대기열이 가득 찼습니다. 잠시 후 입력하세요.",

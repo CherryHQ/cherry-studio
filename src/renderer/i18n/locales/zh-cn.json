@@ -7345,6 +7345,8 @@
   "terminal.closing": "关闭中…",
   "terminal.copy": "复制选区",
   "terminal.empty": "创建终端以开始使用。",
+  "terminal.ended": "终端会话已结束。",
+  "terminal.ended_with_code": "终端会话已结束（退出码 {{code}}）。",
   "terminal.error.frame_capacity": "屏幕超出视图缓冲区限制，请缩小终端尺寸。",
   "terminal.error.frame_gap": "终端画面已变化，正在重新同步。",
   "terminal.error.input_queue": "输入队列已满，请稍后再输入。",

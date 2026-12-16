@@ -7345,6 +7345,8 @@
   "terminal.closing": "Chiusura…",
   "terminal.copy": "Copia selezione",
   "terminal.empty": "Crea un terminale per iniziare.",
+  "terminal.ended": "Sessione del terminale terminata.",
+  "terminal.ended_with_code": "Sessione del terminale terminata (codice di uscita {{code}}).",
   "terminal.error.frame_capacity": "La schermata supera il limite del buffer. Riduci le dimensioni del terminale.",
   "terminal.error.frame_gap": "Schermata del terminale modificata. Sincronizzazione in corso.",
   "terminal.error.input_queue": "La coda di input è piena. Attendi prima di digitare di nuovo.",
