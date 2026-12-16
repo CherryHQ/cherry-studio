@@ -197,7 +197,8 @@ of the Agent, named after the task and the fire time, that references the run
 session's workspace and environment; the delivery is its first message. A null report
 or an empty final reply delivers nothing, and so does every run that did not
 complete. The receiving Agent relays the report in one turn. The renderer shows the
-delivery as a one-line marker linked to the run record, never the report text.
+delivery as a one-line marker linked to the run record, never the report text, and
+global search leaves reports out.
 
 The run's audit row links the delivery in the transaction that accepts it
 (`report: 'pending'`) and settles with the relay turn: `relayed` when the turn succeeds

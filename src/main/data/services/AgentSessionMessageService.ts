@@ -2030,6 +2030,7 @@ export class AgentSessionMessageService {
       fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
         const createdAtCondition = createdAtFromMs !== undefined ? sql`sm.created_at >= ${createdAtFromMs}` : sql`1 = 1`
 
+        // Reports show only as markers, so search leaves them and their forked copies out.
         return db.all<SessionMessageSearchRow>(sql`
           SELECT
             sm.id AS "rowId",
@@ -2047,6 +2048,8 @@ export class AgentSessionMessageService {
           WHERE s.type = 'conversation' AND sm.searchable_text != ''
             AND s.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+            AND json_extract(sm.delivery, '$.scheduledRun') IS NULL
+            AND json_extract(sm.data, '$.scheduledRunReport') IS NULL
             AND ${messageSessionCondition}
             AND ${createdAtCondition}
             AND ${sql.join(ftsConditions, sql` AND `)}

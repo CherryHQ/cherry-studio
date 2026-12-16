@@ -190,6 +190,33 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     expect(auditRow()?.report).toBe('relay-failed')
   })
 
+  // Reports show only as markers, so search must not surface their text, forked copies included.
+  it('keeps reports and their forked copies out of message search', () => {
+    acceptReport()
+    agentSessionMessageService.saveMessage({
+      sessionId: 'bound',
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091',
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'PR #12 needs your review.' }], scheduledRunReport: scheduledRun }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: 'bound',
+      message: {
+        id: assistantId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Your review is due on PR #12.' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'review' }).items.map((item) => item.messageId)).toEqual([
+      assistantId
+    ])
+  })
+
   it('leaves the audit of an ordinary delivery alone', () => {
     agentSessionMessageService.acceptSessionDelivery({
       senderAgentId: 'agent-a',
