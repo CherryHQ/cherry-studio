@@ -48,7 +48,7 @@ export function useCherryCloudSubscriptionReminder(): void {
           const model = await dataApiService.get(`/models/${defaultModelId}`).catch(() => undefined)
           toast.info(
             t('settings.subscription.default_model_switched', {
-              model: model?.name ?? parseUniqueModelId(defaultModelId).modelId
+              model: model?.name?.trim() ? model.name : parseUniqueModelId(defaultModelId).modelId
             })
           )
         })

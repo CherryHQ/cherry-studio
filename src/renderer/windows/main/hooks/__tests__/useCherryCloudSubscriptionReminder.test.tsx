@@ -190,13 +190,13 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
   })
-  async function activateWithAdoption(adopted: boolean) {
+  async function activateWithAdoption(adopted: boolean, name = 'Auto Router') {
     const fallback = request.getMockImplementation()!
     request.mockImplementation(async (route, input) =>
       route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: adopted } : fallback(route, input)
     )
     vi.mocked(dataApiService.get).mockImplementation(async (path: string) =>
-      path === '/models/cherryai-subscription::auto' ? { name: 'Auto Router' } : undefined
+      path === '/models/cherryai-subscription::auto' ? { name } : undefined
     )
     renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
     await waitFor(() =>
@@ -212,6 +212,10 @@ describe('useCherryCloudSubscriptionReminder', () => {
   it('names the adopted model when main reports that a default changed', async () => {
     await activateWithAdoption(true)
     await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router'))
+  })
+  it.each(['', '   '])('names the adopted model by ID when its display name is %j', async (name) => {
+    await activateWithAdoption(true, name)
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 auto'))
   })
   it('shows no model notice when main reports that no default changed', async () => {
     await activateWithAdoption(false)
