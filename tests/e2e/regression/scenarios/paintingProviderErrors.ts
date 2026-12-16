@@ -212,12 +212,13 @@ export async function paintingProviderErrors(page: Page, testInfo: TestInfo): Pr
       for (const text of hides) await expect(dialog).not.toContainText(text)
       // Neither a configured key nor a provider-private field may reach the user-facing text.
       for (const secret of [...Object.values(KEYS), PRIVATE_PAYLOAD]) await expect(dialog).not.toContainText(secret)
-      await expect(pause).toHaveCount(0)
-      await expect(generating).toHaveCount(0)
-      await expect(send).toBeEnabled()
       await screenshot(name)
       await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
       await expect(dialog).toHaveCount(0)
+      // The modal marks the app content aria-hidden while open, so role locators only resolve after it closes.
+      await expect(pause).toHaveCount(0)
+      await expect(generating).toHaveCount(0)
+      await expect(send).toBeEnabled()
     }
 
     // 1–2. An invalid token is reported as such, without the key, and the request is not retried.
