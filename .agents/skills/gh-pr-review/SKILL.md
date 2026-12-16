@@ -185,7 +185,8 @@ Match the **first** applicable rule top-to-bottom:
    the candidates; it reviews nothing.
 3. `REVIEW_TARGET` is a PR number or URL containing `/pull/` →
    `references/pr-review.md` (pass `AUTHORIZED_SUBMIT` and `HAS_SUBAGENTS`;
-   the wrapper collects the exact PR scope before selecting the engine).
+   the wrapper collects the exact PR scope and checks the Artifacts tab on
+   every review, even when the body has no evidence link).
 4. Everything else: derive the scope and `SMALL_SCOPE` per § Scope derivation
    below, then select the engine.
    - `SMALL_SCOPE = true` → `references/local-review.md`.
