@@ -2036,6 +2036,8 @@
   "extensions.install.skill.dropzone_hint": "Tệp nén phải chứa thư mục SKILL.md",
   "extensions.install.skill.dropzone_label": "Thả hoặc chọn tệp nén kỹ năng .zip",
   "extensions.install.skill.local_folder_placeholder": "Chọn hoặc nhập đường dẫn thư mục kỹ năng cục bộ",
+  "extensions.install.skill.no_skills": "Nguồn này không chứa kỹ năng nào (SKILL.md) nên không thể cài đặt từ mục Kỹ năng.",
+  "extensions.install.skill.no_skills_mcp_only": "Nguồn này không chứa kỹ năng nào (SKILL.md). Nguồn chỉ định nghĩa các máy chủ MCP. Hãy cài đặt từ mục Plugin.",
   "extensions.install.skill.review_description": "Kiểm tra kỹ năng này trước khi cài đặt.",
   "extensions.install.skill.review_title": "Xem trước kỹ năng",
   "extensions.install.skill.title": "Cài đặt kỹ năng",

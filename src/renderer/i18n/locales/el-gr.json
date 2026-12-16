@@ -2036,6 +2036,8 @@
   "extensions.install.skill.dropzone_hint": "Το αρχείο πρέπει να περιέχει έναν κατάλογο SKILL.md",
   "extensions.install.skill.dropzone_label": "Σύρετε ή επιλέξτε ένα αρχείο δεξιότητας .zip",
   "extensions.install.skill.local_folder_placeholder": "Επιλέξτε ή εισαγάγετε τοπικό φάκελο δεξιότητας",
+  "extensions.install.skill.no_skills": "Αυτή η πηγή δεν περιέχει δεξιότητες (SKILL.md) και δεν μπορεί να εγκατασταθεί από την ενότητα «Δεξιότητες».",
+  "extensions.install.skill.no_skills_mcp_only": "Αυτή η πηγή δεν περιέχει δεξιότητες (SKILL.md). Ορίζει μόνο διακομιστές MCP. Εγκαταστήστε τη από την ενότητα «Πρόσθετα».",
   "extensions.install.skill.review_description": "Ελέγξτε αυτή τη δεξιότητα πριν από την εγκατάσταση.",
   "extensions.install.skill.review_title": "Έλεγχος δεξιότητας",
   "extensions.install.skill.title": "Εγκατάσταση δεξιότητας",

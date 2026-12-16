@@ -2036,6 +2036,8 @@
   "extensions.install.skill.dropzone_hint": "ไฟล์ .zip ควรมีไดเรกทอรี SKILL.md อยู่ภายใน",
   "extensions.install.skill.dropzone_label": "วางหรือเลือกไฟล์ .zip ของสกิล",
   "extensions.install.skill.local_folder_placeholder": "เลือกหรือป้อนพาธโฟลเดอร์สกิลในเครื่อง",
+  "extensions.install.skill.no_skills": "แหล่งนี้ไม่มีสกิล (SKILL.md) จึงติดตั้งจากส่วนสกิลไม่ได้",
+  "extensions.install.skill.no_skills_mcp_only": "แหล่งนี้ไม่มีสกิล (SKILL.md) และกำหนดไว้เฉพาะเซิร์ฟเวอร์ MCP โปรดติดตั้งจากส่วนปลั๊กอิน",
   "extensions.install.skill.review_description": "ตรวจสอบสกิลนี้ก่อนติดตั้ง",
   "extensions.install.skill.review_title": "ตรวจสอบสกิล",
   "extensions.install.skill.title": "ติดตั้งสกิล",

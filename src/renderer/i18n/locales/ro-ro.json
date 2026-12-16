@@ -2038,6 +2038,8 @@
   "extensions.install.skill.dropzone_hint": "Arhiva trebuie să conțină un director SKILL.md",
   "extensions.install.skill.dropzone_label": "Trage sau alege o arhivă .zip de abilitate",
   "extensions.install.skill.local_folder_placeholder": "Selectează sau introdu un director local de abilitate",
+  "extensions.install.skill.no_skills": "Această sursă nu conține abilități (SKILL.md) și nu poate fi instalată din secțiunea Abilități.",
+  "extensions.install.skill.no_skills_mcp_only": "Această sursă nu conține abilități (SKILL.md). Definește doar servere MCP. Instaleaz-o din secțiunea Pluginuri.",
   "extensions.install.skill.review_description": "Verifică această abilitate înainte de instalare.",
   "extensions.install.skill.review_title": "Verifică abilitatea",
   "extensions.install.skill.title": "Instalează abilitate",

@@ -2038,6 +2038,8 @@
   "extensions.install.skill.dropzone_hint": "Archiv musí obsahovat složku se souborem SKILL.md",
   "extensions.install.skill.dropzone_label": "Přetáhněte nebo vyberte archiv dovednosti .zip",
   "extensions.install.skill.local_folder_placeholder": "Vyberte nebo zadejte místní složku dovednosti",
+  "extensions.install.skill.no_skills": "Tento zdroj neobsahuje žádné dovednosti (SKILL.md) a nelze ho nainstalovat v části Dovednosti.",
+  "extensions.install.skill.no_skills_mcp_only": "Tento zdroj neobsahuje žádné dovednosti (SKILL.md). Definuje pouze servery MCP. Nainstalujte ho v části Pluginy.",
   "extensions.install.skill.review_description": "Před instalací si tuto dovednost zkontrolujte.",
   "extensions.install.skill.review_title": "Kontrola dovednosti",
   "extensions.install.skill.title": "Nainstalovat dovednost",
