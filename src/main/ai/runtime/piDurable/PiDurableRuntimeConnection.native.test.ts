@@ -593,7 +593,7 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
   })
-  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table'])(
+  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table', 'missing-durable-metadata-table'])(
     'continues from product history after losing the native %s',
     async (missing) => {
       runtimeDriverRegistry.register(driver)
@@ -617,10 +617,10 @@ describe('desktop Pi Durable connection', () => {
       } else {
         if (missing === 'store') unlinkSync(path)
         else if (missing === 'corrupt') writeFileSync(path, 'corrupted-sqlite-bytes')
-        else if (missing === 'missing-tasks-table') {
+        else if (missing === 'missing-tasks-table' || missing === 'missing-durable-metadata-table') {
           const db = new DatabaseSync(path)
           try {
-            db.exec('DROP TABLE tasks')
+            db.exec(missing === 'missing-tasks-table' ? 'DROP TABLE tasks' : 'DROP TABLE durable_metadata')
           } finally {
             db.close()
           }
@@ -629,6 +629,7 @@ describe('desktop Pi Durable connection', () => {
 
       messages.selectBranch(input.sessionId, answer.id)
       input.branchHead = answer.id
+      const damaged = missing === 'missing-durable-metadata-table' ? readFileSync(path) : undefined
       if (missing !== 'binding') await expect(driver.connect(input)).rejects.toThrow()
       input.headless = false
       setScript([assistantReply('Recovered answer')])
@@ -660,10 +661,21 @@ describe('desktop Pi Durable connection', () => {
         contexts.context(recovered.connection.contextId!).nativeThreadId
       )
       input.branchHead = recoveredAnswer.id
+      if (damaged) setScript([assistantReply('Still here')])
       const reopened = await connect()
       expect(reopened.connection.contextId).toBe(recovered.connection.contextId)
+      if (damaged) {
+        expect(contexts.context(reopened.connection.contextId!).durableStoreId).not.toBe(backend.id)
+        expect(readFileSync(path)).toEqual(damaged)
+      }
       const next = message('Continue after reopening')
       expect(await readSessionHistory(input.sessionId, next.id, reopened.connection.contextId)).toBeUndefined()
+      if (damaged) {
+        await reopened.connection.send({ message: next })
+        await savedAnswer(reopened)
+        expect(text(reopened.events)).toContain('Still here')
+        expect(readFileSync(path)).toEqual(damaged)
+      }
     }
   )
 

@@ -1938,6 +1938,8 @@
   "error.diagnostics.preparing_result": "結果をまとめています…",
   "error.diagnostics.result": "診断結果",
   "error.diagnostics.result_summary": "<fixed>修正済み：{{fixed}}、</fixed><attention>要確認：{{attention}}</attention>。",
+  "error.durable_database_failed": "ローカルの作業セッションのデータベースを初期化または読み込みできませんでした。テーブルが存在しないか、破損している可能性があります。再試行するか、エラーの詳細でデータベースのパスと SQLite エラーを確認してください。",
+  "error.durable_sqlite_failed": "ローカルの作業セッションのデータベースを初期化または読み込みできませんでした。再試行するか、エラーの詳細でデータベースのパスと SQLite エラーを確認してください。",
   "error.durable_storage_failed": "ローカルのエージェントデータにアクセスできませんでした。ディスクの空き容量とフォルダーのアクセス権限を確認してから、再試行してください。パスはエラーの詳細を確認してください。",
   "error.errors": "エラー",
   "error.finishReason": "終了理由",

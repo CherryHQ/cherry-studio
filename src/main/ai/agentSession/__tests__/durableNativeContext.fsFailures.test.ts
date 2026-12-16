@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createSession, defineDoc } from '@earendil-works/pi-durable'
@@ -81,7 +82,7 @@ describe('durable publication and recovery filesystem handling', () => {
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
-  it.each(['EACCES', 'ENOSPC'])(
+  it.each(['EACCES', 'ENOSPC', 'EMFILE'])(
     'annotates terminal initialization %s with target path and cleans up partial files',
     async (code) => {
       const error = failure(code)
@@ -105,6 +106,111 @@ describe('durable publication and recovery filesystem handling', () => {
       ])
     }
   )
+
+  function dropMetadata() {
+    const db = new DatabaseSync(target)
+    try {
+      expect(db.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get()).toMatchObject({ version: 2 })
+      db.exec('DROP TABLE durable_metadata')
+    } finally {
+      db.close()
+    }
+    return fs.readFileSync(target)
+  }
+
+  it('records the migrated schema before cleaning up a missing metadata failure during initialization', async () => {
+    const get = NodeSqliteDatabase.prototype.get
+    vi.spyOn(NodeSqliteDatabase.prototype, 'get').mockImplementationOnce(function (
+      this: NodeSqliteDatabase,
+      sql,
+      ...params
+    ) {
+      dropMetadata()
+      return get.call(this, sql, ...params)
+    })
+    const caught = await prepareDurableRoot(contextId).catch((error: unknown) => error)
+    expect(serializeError(caught)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(target),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        backendId: backend.id,
+        path: target,
+        diagnostics: expect.objectContaining({
+          journalMode: 'wal',
+          schemaVersion: 2,
+          tables: expect.arrayContaining(['durable_schema', 'tasks']),
+          files: expect.objectContaining({ database: expect.any(Number) })
+        })
+      })
+    )
+    expect(fs.existsSync(target)).toBe(false)
+    expect(contexts.durableStore(backend.id).state).toBe('creating')
+  })
+
+  it('retains the initialization failure when the diagnostic probe is denied', async () => {
+    vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockImplementationOnce(async () => {
+      vi.mocked(fs.lstatSync).mockImplementationOnce(() => {
+        throw failure('EACCES', 'lstat')
+      })
+      throw new Error('no such table: durable_metadata')
+    })
+    const caught = await prepareDurableRoot(contextId).catch((error: unknown) => error)
+    expect(serializeError(caught)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(target),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        diagnostics: expect.objectContaining({ error: expect.stringContaining('EACCES') })
+      })
+    )
+    expect(fs.existsSync(target)).toBe(false)
+  })
+
+  it.each(['creating', 'bound'] as const)(
+    'preserves a %s database missing durable_metadata for rebuild',
+    async (state) => {
+      await createDurableBackend(backend.id)
+      if (state === 'creating') {
+        dbh.db.update(agentDurableStoreTable).set({ state }).where(eq(agentDurableStoreTable.id, backend.id)).run()
+      }
+      const bytes = dropMetadata()
+      await expect(openDurableStorage(contexts.durableStore(backend.id))).rejects.toMatchObject({
+        i18nKey: 'durable_database_failed',
+        message: expect.stringContaining('no such table: durable_metadata')
+      })
+      await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({ status: 'native-context-unavailable' })
+      expect(fs.readFileSync(target)).toEqual(bytes)
+    }
+  )
+
+  it('preserves a competing file that appears after the initial path probe', async () => {
+    const actual = await real()
+    vi.mocked(fs.lstatSync).mockImplementationOnce((path, options) => {
+      const stat = actual.lstatSync(path, options)
+      fs.writeFileSync(target, 'other owner')
+      return stat
+    })
+    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({ status: 'native-context-unavailable' })
+    expect(fs.readFileSync(target, 'utf8')).toBe('other owner')
+  })
+
+  it('rebuilds if metadata disappears between creation and reconciliation', async () => {
+    const bind = contexts.bindDurableStore.bind(contexts)
+    let bytes: Buffer | undefined
+    vi.spyOn(contexts, 'bindDurableStore').mockImplementationOnce((id) => {
+      bind(id)
+      bytes = dropMetadata()
+    })
+    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({ status: 'native-context-unavailable' })
+    expect(fs.readFileSync(target)).toEqual(bytes)
+  })
 
   it('preserves the primary initialization failure when partial file cleanup fails', async () => {
     const actual = await real()

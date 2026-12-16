@@ -1938,6 +1938,8 @@
   "error.diagnostics.preparing_result": "A preparar resultados…",
   "error.diagnostics.result": "Resultado do diagnóstico",
   "error.diagnostics.result_summary": "<fixed>Corrigido: {{fixed}}; </fixed><attention>requer atenção: {{attention}}</attention>.",
+  "error.durable_database_failed": "Não foi possível inicializar ou ler a base de dados local da sessão de trabalho. Uma tabela pode estar em falta ou danificada. Tente novamente ou consulte o caminho da base de dados e o erro do SQLite nos detalhes do erro.",
+  "error.durable_sqlite_failed": "Não foi possível inicializar ou ler a base de dados local da sessão de trabalho. Tente novamente ou consulte o caminho da base de dados e o erro do SQLite nos detalhes do erro.",
   "error.durable_storage_failed": "Não foi possível aceder aos dados locais do agente. Verifique o espaço em disco e as permissões da pasta e tente novamente. Consulte o caminho nos detalhes do erro.",
   "error.errors": "erro",
   "error.finishReason": "Motivo de término",

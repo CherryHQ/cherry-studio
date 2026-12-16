@@ -1938,6 +1938,8 @@
   "error.diagnostics.preparing_result": "결과 준비 중…",
   "error.diagnostics.result": "진단 결과",
   "error.diagnostics.result_summary": "<fixed>수정됨: {{fixed}}; </fixed><attention>주의 필요: {{attention}}</attention>.",
+  "error.durable_database_failed": "로컬 작업 세션 데이터베이스를 초기화하거나 읽을 수 없습니다. 테이블이 누락되었거나 손상되었을 수 있습니다. 다시 시도하거나 오류 세부 정보에서 데이터베이스 경로와 SQLite 오류를 확인하세요.",
+  "error.durable_sqlite_failed": "로컬 작업 세션 데이터베이스를 초기화하거나 읽을 수 없습니다. 다시 시도하거나 오류 세부 정보에서 데이터베이스 경로와 SQLite 오류를 확인하세요.",
   "error.durable_storage_failed": "로컬 에이전트 데이터에 접근하지 못했습니다. 디스크 공간과 폴더 권한을 확인한 후 다시 시도하세요. 경로는 오류 상세 정보에서 확인하세요.",
   "error.errors": "오류",
   "error.finishReason": "종료 이유",
