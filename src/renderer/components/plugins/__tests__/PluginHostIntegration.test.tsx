@@ -7,9 +7,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
+  appLaunchpadPageSlot,
   defineUiPlugin,
   getPluginContextKey,
   getPluginI18nNamespace,
+  PluginDiffView,
   PluginScopeProvider,
   usePluginContextKey,
   useHostActions,
@@ -27,6 +29,7 @@ import {
 import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
+import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
 import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
@@ -35,6 +38,8 @@ import { popup } from '@renderer/services/popup'
 import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
+import { PluginAppPage } from '../PluginAppPage'
+import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
 import { PluginPanelSessionContext, PluginSessionHost, useRegisterPluginSender } from '../PluginSessionHost'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
@@ -999,5 +1004,319 @@ describe('Renderer plugin host bridges', () => {
 
     expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
     spy.mockRestore()
+  })
+
+  it('renders PluginAppPage inside PluginScopeProvider, isolates errors, and unmounts on disable', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const DummyIcon = () => null
+
+    function InboxPage() {
+      return <div data-testid="plugin-sidebar-page-body">Account Inbox</div>
+    }
+
+    function CrashingPage(): ReactNode {
+      throw new Error('sidebar page crash')
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.page-ok',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'inbox',
+            titleKey: 'page.title',
+            icon: DummyIcon,
+            component: InboxPage
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.page-crash',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'broken',
+            titleKey: 'page.title',
+            icon: DummyIcon,
+            component: CrashingPage
+          })
+        }
+      })
+    )
+
+    render(
+      <CherryPluginUiHostProvider>
+        <PluginAppPage pluginId="fixture.page-ok" pageId="inbox" registry={registry} />
+      </CherryPluginUiHostProvider>
+    )
+    expect(screen.getByTestId('plugin-sidebar-page-body')).toHaveTextContent('Account Inbox')
+
+    act(() => {
+      registry.disablePlugin('fixture.page-ok')
+    })
+    expect(screen.queryByTestId('plugin-sidebar-page-body')).not.toBeInTheDocument()
+
+    render(
+      <CherryPluginUiHostProvider>
+        <PluginAppPage pluginId="fixture.page-crash" pageId="broken" registry={registry} />
+      </CherryPluginUiHostProvider>
+    )
+    expect(screen.queryByText('sidebar page crash')).not.toBeInTheDocument()
+    spy.mockRestore()
+  })
+
+  it('renders PluginDiffView inside CherryPluginUiHostProvider with lazy host diff surface and line annotations', async () => {
+    const prevWorker = globalThis.Worker
+    const prevReplaceSync = globalThis.CSSStyleSheet?.prototype?.replaceSync
+    vi.stubGlobal('Worker', undefined)
+    if (typeof CSSStyleSheet !== 'undefined') {
+      CSSStyleSheet.prototype.replaceSync = () => {}
+    }
+    try {
+      const registry = new UiPluginRegistry()
+      const DummyIcon = () => null
+      const onGutterAction = vi.fn()
+
+      function DiffPluginPage() {
+        return (
+          <PluginDiffView<{ text: string }>
+            source={{
+              kind: 'patch',
+              filePath: 'src/sample.ts',
+              patch:
+                'diff --git a/src/sample.ts b/src/sample.ts\n--- a/src/sample.ts\n+++ b/src/sample.ts\n@@ -1,1 +1,1 @@\n-oldLine\n+newLine\n'
+            }}
+            lineAnnotations={[{ side: 'additions', lineNumber: 1, metadata: { text: 'Inline review note' } }]}
+            renderAnnotation={(annotation) => (
+              <span data-testid="plugin-diff-annotation">{annotation.metadata.text}</span>
+            )}
+            onGutterAction={onGutterAction}
+          />
+        )
+      }
+
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'fixture.diff-page',
+          setup(ctx) {
+            ctx.slots.register(appLaunchpadPageSlot, {
+              id: 'diff',
+              titleKey: 'page.diff',
+              icon: DummyIcon,
+              component: DiffPluginPage
+            })
+          }
+        })
+      )
+
+      const mockCodeStyle = {
+        highlightRange: vi.fn(),
+        cleanupTokenizers: vi.fn(),
+        highlightCode: vi.fn(async (code: string) => code),
+        renderMarkdown: vi.fn(async (code: string) => code),
+        codeThemes: ['github-light', 'github-dark'] as [string, string],
+        activeCodeTheme: 'github-light',
+        activeCmTheme: 'light' as never,
+        requestCmTheme: vi.fn(),
+        isCodeThemeDark: false
+      }
+
+      render(
+        <CodeStyleContext value={mockCodeStyle}>
+          <CherryPluginUiHostProvider>
+            <PluginAppPage pluginId="fixture.diff-page" pageId="diff" registry={registry} />
+          </CherryPluginUiHostProvider>
+        </CodeStyleContext>
+      )
+
+      await waitFor(() => expect(screen.getByTestId('plugin-diff-annotation')).toHaveTextContent('Inline review note'))
+    } finally {
+      vi.stubGlobal('Worker', prevWorker)
+      if (typeof CSSStyleSheet !== 'undefined' && prevReplaceSync) {
+        CSSStyleSheet.prototype.replaceSync = prevReplaceSync
+      }
+    }
+  })
+
+  it('forwards plugin.storage_cleared IPC events to matching uiPluginRegistry plugin onCacheCleared hooks until disabled', () => {
+    const handlers = new Map<string, (payload: any) => void>()
+    vi.spyOn(ipcApi, 'on').mockImplementation(((event: string, listener: (payload: any) => void) => {
+      handlers.set(event, listener)
+      return () => {
+        if (handlers.get(event) === listener) handlers.delete(event)
+      }
+    }) as typeof ipcApi.on)
+    vi.spyOn(ipcApi, 'request').mockResolvedValue([])
+
+    const scopesA: Array<'cache' | 'data'> = []
+    const scopesB: Array<'cache' | 'data'> = []
+    const regA = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.clear-a',
+        setup(ctx) {
+          ctx.onCacheCleared((scope) => scopesA.push(scope))
+        }
+      })
+    )
+    const regB = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.clear-b',
+        setup(ctx) {
+          ctx.onCacheCleared((scope) => scopesB.push(scope))
+        }
+      })
+    )
+
+    try {
+      const { unmount } = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      const storageCleared = handlers.get('plugin.storage_cleared')
+      expect(storageCleared).toBeTypeOf('function')
+
+      act(() => {
+        storageCleared?.({ pluginId: 'fixture.clear-a', scope: 'cache' })
+        storageCleared?.({ pluginId: 'fixture.clear-a', scope: 'data', generation: 2 })
+      })
+      expect(scopesA).toEqual(['cache', 'data'])
+      expect(scopesB).toEqual([])
+
+      act(() => {
+        uiPluginRegistry.disablePlugin('fixture.clear-a')
+        storageCleared?.({ pluginId: 'fixture.clear-a', scope: 'cache' })
+      })
+      expect(scopesA).toEqual(['cache', 'data'])
+      unmount()
+    } finally {
+      regA.dispose()
+      regB.dispose()
+    }
+  })
+
+  it('renders PluginIcon across tile/glyph variants, right-panel svgIcon-only launchers, and reactive PluginPageTabIcon', () => {
+    const VectorGlyph = () => <svg data-testid="vector-glyph" />
+    const rawSvg = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+
+    const tileSvg = render(<PluginIcon variant="tile" icon={VectorGlyph} svgIcon={rawSvg} />)
+    expect(tileSvg.container.querySelector('img')).toHaveAttribute(
+      'src',
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawSvg)}`
+    )
+
+    const glyphPreferred = render(<PluginIcon variant="glyph" icon={VectorGlyph} svgIcon={rawSvg} />)
+    expect(glyphPreferred.getByTestId('vector-glyph')).toBeInTheDocument()
+
+    const glyphSvgOnly = render(<PluginIcon variant="glyph" svgIcon="./assets/icon.svg" size={18} />)
+    expect(glyphSvgOnly.container.querySelector('img')).toHaveAttribute('src', './assets/icon.svg')
+
+    const unsafeFallback = render(<PluginIcon variant="tile" svgIcon="https://cdn.example/icon.svg" />)
+    expect(unsafeFallback.container.querySelector('img')).toBeNull()
+    expect(unsafeFallback.container.querySelector('svg')).toBeInTheDocument()
+
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.svg-rp',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'rp-svg',
+            titleKey: 'rp.title',
+            svgIcon: rawSvg,
+            resolve: (scope) => ({
+              instanceKey: `rp:${scope.sessionId}`,
+              readiness: 'ready'
+            }),
+            component: () => null
+          })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'board',
+            titleKey: 'board.title',
+            svgIcon: rawSvg,
+            component: () => null
+          })
+        }
+      })
+    )
+
+    let launcherIconRender: ReturnType<typeof usePluginRightPanelCapabilities>[number]['launcher']
+    function ProbeLauncher() {
+      const caps = usePluginRightPanelCapabilities<AgentSessionScope>((s) => s, registry)
+      launcherIconRender = caps[0]?.launcher
+      return null
+    }
+    render(<ProbeLauncher />)
+    expect(launcherIconRender).toBeDefined()
+    const LauncherIcon = launcherIconRender!.icon
+    const launcherView = render(<LauncherIcon className="size-4" />)
+    expect(launcherView.container.querySelector('img')).toHaveAttribute(
+      'src',
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawSvg)}`
+    )
+
+    const tabIconView = render(
+      <PluginPageTabIcon pluginId="fixture.svg-rp" pageId="board" size={16} registry={registry} />
+    )
+    expect(tabIconView.container.querySelector('img')).toHaveAttribute(
+      'src',
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawSvg)}`
+    )
+
+    act(() => {
+      registry.disablePlugin('fixture.svg-rp')
+    })
+    expect(tabIconView.container.querySelector('img')).toBeNull()
+    expect(tabIconView.container.querySelector('svg')).toBeInTheDocument()
+  })
+
+  it('resolves UiPluginRegistry.getPluginIcon with static settings fallback and clears on disposal', () => {
+    const registry = new UiPluginRegistry()
+    const ComponentIcon = () => null
+    const SettingsIcon = () => null
+
+    const regTopLevel = registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.icon-top',
+        icon: ComponentIcon,
+        svgIcon: '<svg viewBox="0 0 16 16"></svg>',
+        settings: {
+          titleKey: 'settings.title',
+          icon: SettingsIcon,
+          svgIcon: './fallback.svg'
+        },
+        setup() {}
+      })
+    )
+
+    const regDisabledSettings = registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.icon-settings',
+        settings: {
+          titleKey: 'settings.beta',
+          icon: SettingsIcon,
+          svgIcon: './beta.svg'
+        },
+        setup() {}
+      }),
+      { enabled: false }
+    )
+
+    expect(registry.getPluginIcon('fixture.icon-top')).toEqual({
+      icon: ComponentIcon,
+      svgIcon: '<svg viewBox="0 0 16 16"></svg>'
+    })
+    expect(registry.getPluginIcon('fixture.icon-settings')).toEqual({
+      icon: SettingsIcon,
+      svgIcon: './beta.svg'
+    })
+    expect(registry.getPluginIcon('fixture.missing')).toBeUndefined()
+
+    regTopLevel.dispose()
+    regDisabledSettings.dispose()
+    expect(registry.getPluginIcon('fixture.icon-top')).toBeUndefined()
+    expect(registry.getPluginIcon('fixture.icon-settings')).toBeUndefined()
   })
 })

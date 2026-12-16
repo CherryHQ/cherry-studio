@@ -134,6 +134,7 @@
       "/app/marketplace/mcp/$serverId",
       "/app/marketplace/plugins/$pluginId",
       "/app/marketplace/skills/$skillId",
+      "/app/plugins/$pluginId/$pageId",
       "/settings/mcp/settings/$serverId",
       "/app/marketplace/mcp",
       "/app/marketplace/plugins",

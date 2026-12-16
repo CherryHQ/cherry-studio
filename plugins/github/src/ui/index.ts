@@ -1,9 +1,15 @@
-import { GitPullRequest } from 'lucide-react'
+import { CircleDot, GitPullRequest } from 'lucide-react'
 
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, agentSessionDetailsSlot, agentSessionHeaderSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import githubPluginSvg from './assets/github-plugin.svg'
+import launchpadIssuesSvg from './assets/launchpad-issues.svg'
+import launchpadPrReviewSvg from './assets/launchpad-pr-review.svg'
+import { clearAllGitHubUiCaches } from './githubDataCache'
 import { GitHubHeaderControl } from './GitHubHeaderControl'
+import { GitHubIssuesPage } from './GitHubIssuesPage'
+import { GitHubPrInboxPage } from './GitHubPrInboxPage'
 import { GitHubPrRightPanel } from './GitHubPrRightPanel'
 import { GITHUB_PR_PANEL_ID, GitHubPrSummarySection } from './GitHubPrSummarySection'
 import { GitHubSettingsCard } from './GitHubSettingsCard'
@@ -17,6 +23,8 @@ const localeLoaders = Object.fromEntries(
 
 export const githubUiPlugin = defineUiPlugin({
   id: 'builtin.github',
+  icon: GitPullRequest,
+  svgIcon: githubPluginSvg,
   i18n: {
     loaders: localeLoaders
   },
@@ -24,6 +32,7 @@ export const githubUiPlugin = defineUiPlugin({
     titleKey: 'plugin.title',
     descriptionKey: 'plugin.description',
     icon: GitPullRequest,
+    svgIcon: githubPluginSvg,
     component: GitHubSettingsCard,
     schema: [
       {
@@ -71,6 +80,22 @@ export const githubUiPlugin = defineUiPlugin({
     ]
   },
   setup(ctx) {
+    ctx.slots.register(appLaunchpadPageSlot, {
+      id: 'pr-review',
+      titleKey: 'inbox.sidebar.title',
+      icon: GitPullRequest,
+      svgIcon: launchpadPrReviewSvg,
+      order: 10,
+      component: GitHubPrInboxPage
+    })
+    ctx.slots.register(appLaunchpadPageSlot, {
+      id: 'issues',
+      titleKey: 'issues.sidebar.title',
+      icon: CircleDot,
+      svgIcon: launchpadIssuesSvg,
+      order: 20,
+      component: GitHubIssuesPage
+    })
     ctx.slots.register(agentSessionHeaderSlot, {
       id: 'github-header-actions',
       component: GitHubHeaderControl
@@ -94,5 +119,7 @@ export const githubUiPlugin = defineUiPlugin({
       },
       component: GitHubPrRightPanel
     })
+    ctx.onCacheCleared(() => clearAllGitHubUiCaches())
+    ctx.onDispose(() => clearAllGitHubUiCaches())
   }
 })

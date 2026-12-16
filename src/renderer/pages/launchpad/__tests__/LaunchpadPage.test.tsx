@@ -6,7 +6,9 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -557,5 +559,84 @@ describe('LaunchpadPage', () => {
     await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.knowledge'))
 
     expect(mocks.setSidebarFavorites).toHaveBeenCalledWith([])
+  })
+
+  it('renders enabled plugin Launchpad pages with svgIcon tiles, navigates on click, pins to sidebar, and updates on disable', async () => {
+    const user = userEvent.setup()
+    const FallbackComponentIcon = () => <svg data-testid="plugin-component-tile-icon" />
+    const PageBody = () => null
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.launchpad',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'board',
+            titleKey: 'page.board',
+            svgIcon: '<svg viewBox="0 0 16 16"><rect width="16" height="16"/></svg>',
+            order: 10,
+            component: PageBody
+          })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'fallback',
+            titleKey: 'page.fallback',
+            icon: FallbackComponentIcon,
+            order: 20,
+            component: PageBody
+          })
+        }
+      })
+    )
+
+    try {
+      const { rerender } = render(<LaunchpadPage />)
+
+      const sectionHeading = screen.getByRole('button', { name: 'settings.plugins.title' })
+      expect(sectionHeading).toBeInTheDocument()
+
+      const boardButton = screen.getByRole('button', { name: 'page.board' })
+      const boardImg = boardButton.querySelector('img')
+      expect(boardImg).toHaveAttribute('src', expect.stringMatching(/^data:image\/svg\+xml;charset=utf-8,/))
+      expect(screen.getByTestId('plugin-component-tile-icon')).toBeInTheDocument()
+
+      await user.click(boardButton)
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/plugins/fixture.launchpad/board' })
+
+      await user.click(sectionHeading)
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
+
+      await user.click(screen.getByTestId('menu-launchpad.pin-to-sidebar.plugin.fixture.launchpad.board'))
+      const expectedTarget = {
+        kind: 'resource' as const,
+        locator: { providerId: 'core.plugin-page', resourceId: 'fixture.launchpad/board' }
+      }
+      expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith([
+        appFavorite('assistants'),
+        {
+          type: 'shortcut',
+          id: createSidebarShortcutId(expectedTarget),
+          target: expectedTarget,
+          fallbackLabel: 'page.board'
+        }
+      ])
+
+      mocks.sidebarFavorites = [
+        {
+          type: 'shortcut',
+          id: createSidebarShortcutId(expectedTarget),
+          target: expectedTarget
+        }
+      ]
+      rerender(<LaunchpadPage />)
+      await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.plugin.fixture.launchpad.board'))
+      expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith([])
+
+      act(() => {
+        uiPluginRegistry.disablePlugin('fixture.launchpad')
+      })
+      expect(screen.queryByRole('button', { name: 'page.board' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'settings.plugins.title' })).not.toBeInTheDocument()
+    } finally {
+      registration.dispose()
+    }
   })
 })

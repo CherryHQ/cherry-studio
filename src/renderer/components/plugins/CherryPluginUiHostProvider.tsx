@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
+import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { PluginHostBridge } from '@renderer/services/plugins/PluginHostBridge'
@@ -151,7 +152,8 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
   subscribeEvent: subscribePluginEvent,
   usePersistCache: usePluginPersistCacheBridge,
   useContextKey: usePluginContextKeyBridge,
-  useTranslation: usePluginTranslationBridge
+  useTranslation: usePluginTranslationBridge,
+  DiffViewComponent: LazyPluginDiffView
 }
 
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
@@ -175,8 +177,8 @@ export function CherryPluginUiHostProvider({ children }: { readonly children: Re
     void uiPluginRegistry.sync(summary)
   })
 
-  useIpcOn('plugin.storage_cleared', ({ pluginId }) => {
-    clearPluginUiPersistCache(pluginId)
+  useIpcOn('plugin.storage_cleared', ({ pluginId, scope }) => {
+    clearPluginUiPersistCache(pluginId, scope)
   })
 
   return <PluginUiHostProvider bridge={CHERRY_PLUGIN_UI_HOST_BRIDGE}>{children}</PluginUiHostProvider>

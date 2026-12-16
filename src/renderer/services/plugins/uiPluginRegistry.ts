@@ -14,6 +14,7 @@ import {
   normalizePluginLocale,
   type PluginI18nBundle,
   type PluginI18nLoader,
+  type PluginIconDescriptor,
   type UiPluginModule,
   type ExtensionPoint,
   isDefinedUiPlugin
@@ -66,11 +67,33 @@ export class UiPluginRegistry {
   getSettingsPage(id: string) {
     return this.snapshot.settings.get(id)
   }
+  getPluginIcon(id: string): PluginIconDescriptor | undefined {
+    const mod = this.modules.get(id)?.module
+    const settings = this.snapshot.settings.get(id)?.contribution
+    const icon = (mod && 'icon' in mod ? mod.icon : undefined) ?? settings?.icon
+    const svgIcon = (mod && 'svgIcon' in mod ? mod.svgIcon : undefined) ?? settings?.svgIcon
+    if (!icon && !svgIcon) return undefined
+    return {
+      ...(icon ? { icon } : {}),
+      ...(svgIcon ? { svgIcon } : {})
+    }
+  }
   isRegistered(id: string) {
     return this.modules.has(id)
   }
   isEnabled(id: string) {
     return !!this.modules.get(id)?.active
+  }
+  notifyStorageCleared(id: string, scope: 'cache' | 'data' = 'cache'): void {
+    const listeners = this.modules.get(id)?.active?.cacheClearListeners
+    if (!listeners) return
+    for (const listener of [...listeners]) {
+      try {
+        listener(scope)
+      } catch {
+        // Isolate listener failures so one subscriber cannot block other cleanup handlers.
+      }
+    }
   }
 
   onI18nChange(listener: (event: PluginI18nChangeEvent) => void) {
@@ -191,14 +214,15 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
 
 export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
 
-/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId`. */
-export function clearPluginUiPersistCache(pluginId: string): void {
+/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
+export function clearPluginUiPersistCache(pluginId: string, scope: 'cache' | 'data' = 'cache'): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
     const next = { ...prev }
     delete next[pluginId]
     return next
   })
+  uiPluginRegistry.notifyStorageCleared(pluginId, scope)
 }
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
@@ -379,7 +403,8 @@ export function translatePluginNamespaceKey(
 ): string {
   const pluginNs = getPluginI18nNamespace(pluginId)
   if (typeof i18nInstance.t !== 'function') return key
-  return String(i18nInstance.t(key, { ...vars, ns: [pluginNs, 'translation'] }))
+  const translated = i18nInstance.t(key, { ...vars, ns: [pluginNs, 'translation'] })
+  return typeof translated === 'string' && translated.length > 0 ? translated : key
 }
 
 /** Re-renders consumers when any listed plugin's `plugin:<id>` bundle or the active language changes. */

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <style>
+    @media (prefers-color-scheme: dark) { .icon-background { fill: #1d342a; } }
+  </style>
+  <defs>
+    <linearGradient id="issues-ring" x1="14" y1="14" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5ce09e"/>
+      <stop offset="1" stop-color="#15995d"/>
+    </linearGradient>
+    <linearGradient id="issues-inner" x1="18" y1="18" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d8fceb"/>
+      <stop offset="1" stop-color="#b4f3d3"/>
+    </linearGradient>
+  </defs>
+  <path class="icon-background" fill="#e8f8ef" d="M0 0h56v56H0z"/>
+  <circle cx="28" cy="28" r="15.5" fill="url(#issues-inner)" stroke="url(#issues-ring)" stroke-width="3.6"/>
+  <circle cx="28" cy="28" r="3.6" fill="url(#issues-ring)"/>
+</svg>

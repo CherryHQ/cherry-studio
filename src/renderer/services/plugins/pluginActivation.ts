@@ -145,6 +145,7 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
   const pluginId = mod.id
   const store = new DisposableStore()
   const entries = new Set<Contribution>()
+  const cacheClearListeners = new Set<(scope: 'cache' | 'data') => void>()
   let published = false
   const add = (entry: Contribution) => {
     if (store.isDisposed) throw new Error('Plugin has been disabled')
@@ -193,6 +194,13 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
           registerResources: (resources) => add({ locale: { resources } }),
           registerLoaders: (loaders) => add({ locale: { loaders } })
         },
+        onCacheCleared: (listener) => {
+          if (store.isDisposed) throw new Error('Plugin has been disabled')
+          cacheClearListeners.add(listener)
+          return store.addCleanup(() => {
+            cacheClearListeners.delete(listener)
+          })
+        },
         onDispose: (cleanup) => store.addCleanup(cleanup)
       })
     } else {
@@ -200,7 +208,7 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
       if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))
     }
     published = true
-    return { entries, store }
+    return { entries, store, cacheClearListeners }
   } catch (error) {
     store.dispose()
     throw error

@@ -3,11 +3,26 @@ import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
 import { type ComponentType, createContext, createElement, type ReactNode, use, useEffect, useMemo } from 'react'
 
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
-import type { MenuId, MenuContributionDescriptor, DeclarativeOptionsSchema } from '@cherrystudio/protocol/ui/menu'
+import type {
+  DiffAnnotationSide,
+  DiffFileHunk,
+  DiffLineAnnotation,
+  DiffLineRange,
+  DiffViewSource
+} from '@cherrystudio/protocol/ui/diff'
+import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 
 import type { Disposable, ExecutionProfile } from '../shared'
 
-export type { AnyContractRouter, ContractRouterClient }
+export type {
+  AnyContractRouter,
+  ContractRouterClient,
+  DiffAnnotationSide,
+  DiffFileHunk,
+  DiffLineAnnotation,
+  DiffLineRange,
+  DiffViewSource
+}
 
 /**
  * Domain-owned typed Slot Token. Core `/ui` stays agnostic of concrete host
@@ -80,6 +95,60 @@ export interface UiCommandSet {
   readonly keybindings?: readonly UiPluginKeybinding[]
 }
 
+export interface PluginIconProps {
+  readonly className?: string
+  readonly size?: number
+  readonly strokeWidth?: number
+}
+
+export type PluginIconComponent = ComponentType<PluginIconProps>
+export type PluginSvgIcon = string
+
+export interface PluginIconDescriptor {
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+}
+
+/**
+ * Resolves a plugin SVG icon value (inline `<svg>...</svg>` markup, SVG data URL,
+ * relative bundle asset path, or local dev-server URL) into a safe image `src`,
+ * rejecting empty strings and untrusted/executable schemes.
+ */
+export function resolvePluginSvgIconSrc(svgIcon: string): string | null {
+  const trimmed = svgIcon.trim()
+  if (!trimmed) return null
+  if (/^(?:<\?xml[\s\S]*?\?>\s*)?<svg\b[\s\S]*<\/svg>$/i.test(trimmed)) {
+    const markup = trimmed.replace(/^<\?xml[\s\S]*?\?>\s*/i, '')
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
+  }
+  if (/^data:image\/svg\+xml(?:;|,)/i.test(trimmed)) return trimmed
+  if (/^(?:\.\.?\/|\/(?!\/))/.test(trimmed)) return trimmed
+  if (/^(?:blob:|http:\/\/localhost:|http:\/\/127\.0\.0\.1:)/i.test(trimmed)) return trimmed
+  return null
+}
+
+export interface AppLaunchpadPageSlotContributionBase extends SlotContributionBase {
+  readonly titleKey: string
+  readonly component: ComponentType
+}
+
+export type AppLaunchpadPageSlotContribution =
+  | (AppLaunchpadPageSlotContributionBase & {
+      readonly icon: PluginIconComponent
+      readonly svgIcon?: PluginSvgIcon
+    })
+  | (AppLaunchpadPageSlotContributionBase & {
+      readonly icon?: PluginIconComponent
+      readonly svgIcon: PluginSvgIcon
+    })
+
+/**
+ * Host-owned slot allowing UI plugins to expose top-level application pages
+ * in Launchpad (and user-pinnable sidebar shortcuts) without coupling core
+ * navigation or routes to plugins.
+ */
+export const appLaunchpadPageSlot = defineSlot<AppLaunchpadPageSlotContribution>('app.launchpad.page')
+
 export interface SettingsFieldSchema {
   readonly key: string
   readonly type: 'boolean' | 'string' | 'number' | 'select'
@@ -93,7 +162,8 @@ export interface SettingsFieldSchema {
 export interface PluginSettingsContribution {
   readonly titleKey: string
   readonly descriptionKey?: string
-  readonly icon?: ComponentType<{ readonly className?: string }>
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]
   readonly schema?: readonly SettingsFieldSchema[]
   readonly component?: ComponentType<{ readonly pluginId: string }>
@@ -177,6 +247,7 @@ export interface UiPluginContext {
     registerResources(resources: Readonly<Record<string, PluginI18nBundle>>): Disposable
     registerLoaders(loaders: Readonly<Record<string, PluginI18nLoader>>): Disposable
   }
+  onCacheCleared(listener: (scope: 'cache' | 'data') => void): Disposable
   onDispose(cleanup: () => void): Disposable
 }
 
@@ -188,6 +259,8 @@ export interface UiPluginI18nConfig {
 export interface UiPluginModule {
   readonly execution: ExecutionProfile
   readonly id: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly i18n?: UiPluginI18nConfig
   readonly settings?: PluginSettingsContribution
   setup(ctx: UiPluginContext): void
@@ -224,6 +297,25 @@ export interface PluginHostActions {
   openExternalUrl(url: string): Promise<void>
 }
 
+export interface PluginDiffViewProps<TAnnotation = unknown> {
+  readonly source: DiffViewSource
+  readonly diffStyle?: 'unified' | 'split'
+  readonly overflow?: 'scroll' | 'wrap'
+  readonly diffIndicators?: 'classic' | 'bars' | 'none'
+  readonly lineDiffType?: 'word-alt' | 'word' | 'char' | 'none'
+  readonly disableFileHeader?: boolean
+  readonly disableLineNumbers?: boolean
+  readonly hunkSeparators?: 'simple' | 'metadata' | 'line-info' | 'line-info-basic'
+  readonly enableLineSelection?: boolean
+  readonly lineAnnotations?: readonly DiffLineAnnotation<TAnnotation>[]
+  readonly renderAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
+  readonly onGutterAction?: (range: DiffLineRange) => void
+  readonly emptyMessage?: string
+  readonly className?: string
+  readonly fontSize?: number
+  readonly lineHeight?: number
+}
+
 export interface PluginUiHostBridge {
   useHostActions(pluginId: string | null): PluginHostActions
   invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
@@ -235,6 +327,7 @@ export interface PluginUiHostBridge {
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
+  readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
 }
 
 const PluginUiHostContext = createContext<PluginUiHostBridge | null>(null)
@@ -341,4 +434,11 @@ export function usePluginTranslation(explicitPluginId?: string): {
   const bridge = useRequiredHostBridge()
   const pluginId = useCurrentPluginId(explicitPluginId)
   return bridge.useTranslation(pluginId)
+}
+
+export function PluginDiffView<TAnnotation = unknown>(props: PluginDiffViewProps<TAnnotation>): ReactNode {
+  const bridge = useRequiredHostBridge()
+  const DiffView = bridge.DiffViewComponent
+  if (!DiffView) return null
+  return createElement(DiffView, props as PluginDiffViewProps<unknown>)
 }

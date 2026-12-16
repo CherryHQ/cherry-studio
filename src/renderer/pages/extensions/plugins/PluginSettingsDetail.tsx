@@ -24,6 +24,7 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -264,6 +265,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [])
 
   const entry = registry.getSettingsPage(pluginId)
+  const pluginIcon = registry.getPluginIcon(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const title = entry
     ? String(
@@ -347,7 +349,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
-    clearPluginUiPersistCache(pluginId)
+    clearPluginUiPersistCache(pluginId, 'data')
     updateSettings({ generation: event.generation, values: {} })
     markSettingsReady()
     void reloadSettings()
@@ -447,7 +449,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     setClearingData(true)
     try {
       await ipcApi.request('plugin.clear_data', { pluginId })
-      clearPluginUiPersistCache(pluginId)
+      clearPluginUiPersistCache(pluginId, 'data')
       await reloadSettings()
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
@@ -573,13 +575,23 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
-            {display?.logoDataUrl && (
+            {display?.logoDataUrl ? (
               <img
                 src={display.logoDataUrl}
                 alt={display.displayName}
                 className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
               />
-            )}
+            ) : pluginIcon ? (
+              <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle p-1">
+                <PluginIcon
+                  icon={pluginIcon.icon}
+                  svgIcon={pluginIcon.svgIcon}
+                  prefer="svgIcon"
+                  size={22}
+                  className="size-full object-contain"
+                />
+              </span>
+            ) : null}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">{title}</h1>

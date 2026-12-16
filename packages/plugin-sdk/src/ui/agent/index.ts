@@ -25,6 +25,8 @@ import {
   type DeclarativeOptionsSchema,
   defineSlot,
   defineMenu,
+  type PluginIconComponent,
+  type PluginSvgIcon,
   type ViewRenderer,
   type SlotContributionBase
 } from '..'
@@ -75,7 +77,8 @@ export interface AgentRightPanelProps {
 export type AgentRightPanelSlotContribution = SlotContributionBase & {
   readonly whenHidden?: 'close' | 'keep'
   readonly widthPreset?: RightPanePublicWidthPreset
-  readonly icon?: ComponentType<{ readonly className?: string }>
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly titleKey?: string
   readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
 } & (

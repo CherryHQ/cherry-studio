@@ -1,8 +1,8 @@
 import DOMPurify from 'dompurify'
 import { Puzzle } from 'lucide-react'
-import { type ComponentType, type RefObject, useMemo, useRef } from 'react'
+import { type RefObject, useMemo, useRef } from 'react'
 
-import { PluginScopeProvider, useHostActions } from '@cherrystudio/plugin-sdk/ui'
+import { type PluginIconComponent, PluginScopeProvider, useHostActions } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
   AgentSessionPluginProvider,
@@ -21,6 +21,7 @@ import {
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { createPluginIconComponent } from './PluginIcon'
 import { PluginPanelSessionContext } from './PluginSessionHost'
 
 function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; readonly titleKey: string }) {
@@ -87,7 +88,7 @@ export interface PluginRightPanelLauncherMeta {
   readonly id: string
   readonly pluginId: string
   readonly titleKey?: string
-  readonly icon: ComponentType<{ readonly className?: string }>
+  readonly icon: PluginIconComponent
   readonly defaultOrder: number
 }
 
@@ -126,7 +127,13 @@ function createPluginRightPanelCapability<TScope>(
     )
   }
 
-  const launcherIcon = entry.contribution.icon ?? (entry.contribution.id.startsWith('plugin.') ? Puzzle : undefined)
+  const launcherIcon =
+    entry.contribution.icon ??
+    (entry.contribution.svgIcon
+      ? createPluginIconComponent({ svgIcon: entry.contribution.svgIcon }, { prefer: 'svgIcon' })
+      : entry.contribution.id.startsWith('plugin.')
+        ? Puzzle
+        : undefined)
   const launcher = launcherIcon
     ? {
         id: entry.contribution.id,

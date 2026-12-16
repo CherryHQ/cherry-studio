@@ -16,9 +16,14 @@ import {
   type StandardSchemaV1
 } from '../../src/shared'
 import {
+  appLaunchpadPageSlot,
+  type AppLaunchpadPageSlotContribution,
   createPluginRpcClient,
+  PluginDiffView,
+  type PluginDiffViewProps,
   type PluginUiHostBridge,
   PluginUiHostProvider,
+  resolvePluginSvgIconSrc,
   useOptionalPluginUiHostBridge
 } from '../../src/ui'
 import {
@@ -247,5 +252,100 @@ describe('AgentSessionPluginProvider', () => {
 
     expect(outsideBridge).toBeNull()
     expect(insideBridge).toBe(hostBridge)
+  })
+
+  it('delegates PluginDiffView props to bridge.DiffViewComponent and renders nothing when omitted', () => {
+    const receivedProps: PluginDiffViewProps<unknown>[] = []
+    const DiffViewComponent = (props: PluginDiffViewProps<unknown>) => {
+      receivedProps.push(props)
+      return createElement('div', { 'data-diff-style': props.diffStyle }, props.source.filePath)
+    }
+
+    const baseBridge: PluginUiHostBridge = {
+      useHostActions: () => {
+        throw new Error('Unexpected host action request')
+      },
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: () => ({ t: (key) => key })
+    }
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(PluginUiHostProvider, {
+        bridge: baseBridge,
+        children: createElement(PluginDiffView, {
+          source: { kind: 'patch', filePath: 'src/a.ts', patch: '@@ -1 +1 @@\n-a\n+b' }
+        })
+      })
+    )
+    expect(emptyHtml).toBe('')
+
+    const annotation = { side: 'additions' as const, lineNumber: 1, metadata: { label: 'note' } }
+    const html = renderToStaticMarkup(
+      createElement(PluginUiHostProvider, {
+        bridge: { ...baseBridge, DiffViewComponent },
+        children: createElement(PluginDiffView<{ label: string }>, {
+          source: { kind: 'patch', filePath: 'src/a.ts', patch: '@@ -1 +1 @@\n-a\n+b' },
+          diffStyle: 'split',
+          lineAnnotations: [annotation],
+          renderAnnotation: (item) => item.metadata.label
+        })
+      })
+    )
+    expect(html).toContain('data-diff-style="split"')
+    expect(html).toContain('src/a.ts')
+    expect(receivedProps).toHaveLength(1)
+    expect(receivedProps[0].lineAnnotations).toEqual([annotation])
+    expect(receivedProps[0].renderAnnotation?.({ ...annotation, metadata: { label: 'note' } })).toBe('note')
+  })
+
+  it('validates and normalizes safe SVG icon sources while rejecting untrusted schemes', () => {
+    expect(resolvePluginSvgIconSrc('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>')).toBe(
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>')}`
+    )
+    expect(resolvePluginSvgIconSrc('  <?xml version="1.0" encoding="UTF-8"?>\n<svg viewBox="0 0 16 16"></svg>  ')).toBe(
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg viewBox="0 0 16 16"></svg>')}`
+    )
+    expect(resolvePluginSvgIconSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(
+      'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='
+    )
+    expect(resolvePluginSvgIconSrc('./assets/icon.svg')).toBe('./assets/icon.svg')
+    expect(resolvePluginSvgIconSrc('../shared/icon.svg')).toBe('../shared/icon.svg')
+    expect(resolvePluginSvgIconSrc('/assets/icon.svg')).toBe('/assets/icon.svg')
+    expect(resolvePluginSvgIconSrc('blob:http://localhost/1234')).toBe('blob:http://localhost/1234')
+    expect(resolvePluginSvgIconSrc('http://localhost:5173/icon.svg')).toBe('http://localhost:5173/icon.svg')
+    expect(resolvePluginSvgIconSrc('http://127.0.0.1:4173/icon.svg')).toBe('http://127.0.0.1:4173/icon.svg')
+
+    for (const rejected of [
+      '',
+      '   ',
+      'javascript:alert(1)',
+      'vbscript:msgbox(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'https://cdn.example/icon.svg',
+      '//cdn.example/icon.svg'
+    ]) {
+      expect(resolvePluginSvgIconSrc(rejected)).toBeNull()
+    }
+  })
+
+  it('exposes appLaunchpadPageSlot token accepting icon, svgIcon, or both', () => {
+    expect(appLaunchpadPageSlot.id).toBe('app.launchpad.page')
+    const ComponentIcon = () => null
+    const PageBody = () => null
+    const entries: AppLaunchpadPageSlotContribution[] = [
+      { id: 'svg-only', titleKey: 'page.svg', svgIcon: '<svg viewBox="0 0 16 16"></svg>', component: PageBody },
+      { id: 'icon-only', titleKey: 'page.icon', icon: ComponentIcon, component: PageBody },
+      {
+        id: 'both',
+        titleKey: 'page.both',
+        icon: ComponentIcon,
+        svgIcon: './icon.svg',
+        component: PageBody
+      }
+    ]
+    expect(entries.map((entry) => entry.id)).toEqual(['svg-only', 'icon-only', 'both'])
   })
 })
