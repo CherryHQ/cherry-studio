@@ -620,11 +620,11 @@ const AgentChat = ({
   const browserEnabled = !!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)
   const rightPaneTools =
     !centerSurface && (sessionSnapshot || resourcePane) ? (
-      <>
+      <div className="flex items-center gap-2">
         <AgentSessionHeaderSlots />
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
         <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
-      </>
+      </div>
     ) : undefined
   let topBar: ReactNode
   let center: ReactNode
