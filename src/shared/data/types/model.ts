@@ -490,4 +490,6 @@ export interface ListedModels<M = Partial<Model>> {
   models: M[]
   /** Names the provider lists but that are dropped from the model list. */
   skippedModels?: string[]
+  /** Raw ids whose declared endpoints cannot be used, for explicit stale-model cleanup. */
+  unsupportedModelIds?: string[]
 }

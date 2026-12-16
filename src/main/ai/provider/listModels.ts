@@ -1053,6 +1053,47 @@ function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
   return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
 }
 
+const OPENAI_COMPATIBLE_ROUTES = new Map<string, EndpointType>([
+  ['chat/completions', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+  ['responses', ENDPOINT_TYPE.OPENAI_RESPONSES],
+  ['messages', ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+  ['embeddings', ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+  ['rerank', ENDPOINT_TYPE.JINA_RERANK],
+  ['images/generations', ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+  ['images/edits', ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+  ['audio/speech', ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH],
+  ['audio/transcriptions', ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION],
+  ['audio/translations', ENDPOINT_TYPE.OPENAI_AUDIO_TRANSLATION],
+  ['videos', ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]
+])
+
+function resolveOpenAICompatibleEndpoints(provider: Provider, paths?: string[]): Partial<Model> | null {
+  if (!paths?.length) return {}
+
+  const defaultChat = provider.defaultChatEndpoint ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const chat = new Set<EndpointType>()
+  const nonChat = new Set<EndpointType>()
+  for (const path of paths) {
+    const route = path
+      .toLowerCase()
+      .replace(/^\/?(?:v\d+\/)?/, '')
+      .replace(/\/+$/, '')
+    const endpoint = OPENAI_COMPATIBLE_ROUTES.get(route)
+    if (!endpoint) continue
+    // Leave the default route implicit so registry enrichment keeps its existing precedence.
+    if (endpoint === defaultChat) return {}
+    if (endpointImpliedCapability(endpoint)) {
+      nonChat.add(endpoint)
+    } else if (endpoint !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES || provider.endpointConfigs?.[endpoint]?.baseUrl) {
+      chat.add(endpoint)
+    }
+  }
+  if (chat.size) return { endpointTypes: [...chat] }
+  const endpointTypes = [...nonChat]
+  const capabilities = new Set(endpointTypes.map(endpointImpliedCapability).filter((capability) => capability != null))
+  return capabilities.size ? { endpointTypes, capabilities: [...capabilities] } : null
+}
+
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
@@ -1065,18 +1106,20 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  const models = dedup(response.data, (m) => m.id)
-  const chatModels = models.filter(
+  const models: Partial<Model>[] = []
+  const unsupportedModelIds: string[] = []
+  const candidates = dedup(response.data, (m) => m.id).filter(
     (m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m)
   )
-  return listing(
-    chatModels.map((m) =>
-      toModel(m.id, provider, {
-        name: m.name || m.id,
-        ownedBy: m.owned_by
-      })
-    )
-  )
+  for (const m of candidates) {
+    const endpoints = resolveOpenAICompatibleEndpoints(provider, m.supported_endpoints)
+    if (!endpoints) {
+      unsupportedModelIds.push(m.id)
+      continue
+    }
+    models.push(toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by, ...endpoints }))
+  }
+  return unsupportedModelIds.length ? { models, unsupportedModelIds } : listing(models)
 }
 
 function resolvePoeChatEndpointTypes(

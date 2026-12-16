@@ -1,5 +1,7 @@
-import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
+import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { formatApiHost } from '@shared/utils/api'
 
 const PRIMARY_CHAT_ENDPOINT_PRIORITY: EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -51,4 +53,45 @@ export function getProviderHostTopology(provider: Provider | undefined): Provide
     anthropicBaseUrl,
     hasAnthropicEndpoint: hasEndpointConfig(provider, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
   }
+}
+
+const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
+  ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+  ENDPOINT_TYPE.OPENAI_RESPONSES,
+  ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+  ENDPOINT_TYPE.OLLAMA_CHAT
+]
+
+export function resolveModelListingRoute(provider: Provider | undefined) {
+  const configs = provider?.endpointConfigs
+  if (!configs) return null
+
+  const preferred = provider.defaultChatEndpoint
+  const endpoint =
+    preferred && configs[preferred]?.baseUrl
+      ? preferred
+      : (ENDPOINT_FALLBACK_ORDER.find((key) => configs[key]?.baseUrl) ??
+        (Object.keys(configs) as EndpointType[]).find((key) => configs[key]?.baseUrl))
+  const baseUrl = endpoint && configs[endpoint]?.baseUrl
+  return endpoint && baseUrl ? { providerId: provider.id, endpoint, baseUrl } : null
+}
+
+export function isModelRoutedToListingSource(
+  provider: Provider | undefined,
+  model: Model,
+  source: ReturnType<typeof resolveModelListingRoute>
+): boolean {
+  if (!provider || !source || provider.id !== source.providerId || model.providerId !== source.providerId) return false
+  const endpoint =
+    model.endpointTypes?.[0] ??
+    resolveGatewayChatRoute(provider, model)?.endpointType ??
+    provider.defaultChatEndpoint ??
+    source.endpoint
+  if (endpoint !== source.endpoint) return false
+
+  const baseUrl = provider.endpointConfigs?.[endpoint]?.baseUrl || resolveModelListingRoute(provider)?.baseUrl
+  const version = endpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? 'v1beta' : 'v1'
+  const listingUrl = formatApiHost(source.baseUrl)
+  return !!listingUrl && formatApiHost(baseUrl, true, version) === listingUrl
 }

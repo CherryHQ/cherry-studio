@@ -350,8 +350,13 @@ function createProviderCallHandler(context: AiUsageCaptureContext, hasInputImage
  * Claude-on-Vertex). Enrichment-type overrides collapse onto their live twin via
  * `bareModelKey`, so only genuinely-missing models are added.
  */
-export function mergeProviderModelsWithRegistry(remote: Partial<Model>[], registry: Model[]): Partial<Model>[] {
+export function mergeProviderModelsWithRegistry(
+  remote: Partial<Model>[],
+  registry: Model[],
+  unsupportedModelIds: string[] = []
+): Partial<Model>[] {
   const seen = new Set(remote.map((m) => bareModelKey(m.apiModelId)))
+  for (const id of unsupportedModelIds) seen.add(bareModelKey(id))
   const missing = registry.filter((m) => !seen.has(bareModelKey(m.apiModelId)))
   return missing.length > 0 ? [...remote, ...missing] : remote
 }
@@ -1840,10 +1845,9 @@ export class AiService extends BaseService {
       providerId,
       presetProviderId: provider.presetProviderId ?? null
     })
-    // Catalog supplementation must not hide the provider's skipped-model notice.
     return {
-      models: mergeProviderModelsWithRegistry(remote.models, registryModels),
-      ...(remote.skippedModels ? { skippedModels: remote.skippedModels } : {})
+      ...remote,
+      models: mergeProviderModelsWithRegistry(remote.models, registryModels, remote.unsupportedModelIds)
     }
   }
 

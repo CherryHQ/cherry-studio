@@ -1,4 +1,5 @@
 import type * as AiSdkProviderUtils from '@ai-sdk/provider-utils'
+import { setupTestDatabase } from '@test-helpers/db'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,14 +12,24 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
   })
 }))
 
+import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
+import { modelService } from '@data/services/ModelService'
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
-import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import {
+  createUniqueModelId,
+  ENDPOINT_TYPE,
+  type EndpointType,
+  MODALITY,
+  MODEL_CAPABILITY
+} from '@shared/data/types/model'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { resolveEffectiveEndpoint } from '../endpoint'
+import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
 import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
@@ -47,6 +58,7 @@ const {
 
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
+    assertAvailable: vi.fn(),
     getRotatedApiKey: getRotatedApiKeyMock,
     getAuthConfig: getAuthConfigMock
   }
@@ -178,6 +190,149 @@ describe('AIHubMix model list response', () => {
 
     expect(response.data).toHaveLength(1)
     expect(response.data[0]).toMatchObject({ model_id: 'media-model', pricing: null })
+  })
+})
+
+describe('OpenAI-compatible endpoint declarations', () => {
+  const provider = makeProvider({
+    id: 'nvidia',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.test' } }
+  })
+
+  it('excludes only the two decision rows from the 33-model NVIDIA list', async () => {
+    const chats = Array.from({ length: 31 }, (_, i) => ({ id: 'chat-' + i }))
+    const decisions = ['nvidia/nemotron-3.5-decision-8b', 'perplexity-ai/pplx-decider-v1.3']
+    const data = [...chats, ...decisions.map((id) => ({ id, supported_endpoints: ['/v1/decisions', '/v1/systemone'] }))]
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data } })
+    const result = await listModels(provider)
+    expect(result.models.map((model) => model.apiModelId)).toEqual(chats.map((model) => model.id))
+    expect(result.unsupportedModelIds).toEqual(decisions)
+    expect(result.skippedModels).toBeUndefined()
+  })
+
+  it('routes rerank through the compatible adapter even with a Responses default', async () => {
+    const custom = makeProvider({
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://example.test' } }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'rank', supported_endpoints: ['/v1/rerank'] },
+          { id: 'dual', supported_endpoints: ['/v1/embeddings', '/rerank', '/v2/rerank'] }
+        ]
+      }
+    })
+    const result = await listModels(custom)
+    expect(result.unsupportedModelIds).toBeUndefined()
+    const [rank, dual] = result.models
+    expect(rank).toMatchObject({ apiModelId: 'rank', capabilities: [MODEL_CAPABILITY.RERANK] })
+    const route = resolveEffectiveEndpoint(custom, makeModel(rank))
+    expect(route.endpointType).toBe(ENDPOINT_TYPE.JINA_RERANK)
+    expect(resolveAiSdkProviderId(custom, route.endpointType)).toBe('openai-compatible')
+    expect(dual.capabilities).toEqual([MODEL_CAPABILITY.EMBEDDING, MODEL_CAPABILITY.RERANK])
+  })
+
+  describe('knowledge base cleanup', () => {
+    const dbh = setupTestDatabase()
+
+    it('preserves a referenced reranker when deleting unsupported custom models', async () => {
+      const providerId = provider.id
+      const rerankModelId = createUniqueModelId(providerId, 'rank')
+      await dbh.db.insert(userProviderTable).values({ providerId, name: 'Compatible', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values(
+        ['rank', 'decision'].map((modelId, i) => ({
+          providerId,
+          modelId,
+          id: createUniqueModelId(providerId, modelId),
+          name: modelId,
+          orderKey: 'a' + i,
+          capabilities: modelId === 'rank' ? [MODEL_CAPABILITY.RERANK] : [],
+          supportsStreaming: false,
+          isEnabled: true,
+          isHidden: false,
+          isDeprecated: false
+        }))
+      )
+      await dbh.db.insert(knowledgeBaseTable).values({
+        name: 'Docs',
+        orderKey: 'a0',
+        status: 'completed',
+        rerankModelId,
+        chunkSize: 1024,
+        chunkOverlap: 200
+      })
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [
+            { id: 'rank', supported_endpoints: ['/v1/rerank'] },
+            { id: 'decision', supported_endpoints: ['/v1/decisions'] }
+          ]
+        }
+      })
+      const { unsupportedModelIds = [] } = await listModels(provider)
+      modelService.bulkDelete(unsupportedModelIds.map((modelId) => ({ providerId, modelId })))
+      expect(dbh.db.select().from(knowledgeBaseTable).get()?.rerankModelId).toBe(rerankModelId)
+      expect(dbh.db.select({ id: userModelTable.id }).from(userModelTable).all()).toEqual([{ id: rerankModelId }])
+    })
+  })
+
+  it('routes Messages when configured and leaves a declared Responses default implicit', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'messages', supported_endpoints: ['messages'] },
+          { id: 'responses', supported_endpoints: ['chat/completions', '/v1/responses'] }
+        ]
+      }
+    })
+    const { models } = await listModels({
+      ...provider,
+      id: 'custom',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://example.test' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://example.test/anthropic' }
+      }
+    })
+    expect(models.map((m) => m.apiModelId)).toEqual(['messages', 'responses'])
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(models[1].endpointTypes).toBeUndefined()
+  })
+
+  it('preserves default chat and malformed rows, routes alternatives and classifies embeddings', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
+    const data = [
+      { id: 'default', supported_endpoints: ['/v1/chat/completions'] },
+      { id: 'mixed', supported_endpoints: ['/v1/decisions', ' /V2/CHAT/COMPLETIONS/ '] },
+      { id: 'empty', supported_endpoints: [] },
+      { id: 'null', supported_endpoints: null },
+      { id: 'invalid', supported_endpoints: 'invalid' },
+      { id: 'heterogeneous', supported_endpoints: ['/v1/decisions', 1] },
+      { id: 'alternate', supported_endpoints: ['embeddings', '/responses'] },
+      { id: 'vector', supported_endpoints: ['/v1/embeddings'] },
+      { id: 'unknown', supported_endpoints: ['/v1/decisions'] },
+      { id: 'unconfigured', supported_endpoints: ['/v1/messages'] }
+    ]
+    vi.stubGlobal('fetch', async () => Response.json({ data }))
+    try {
+      const result = await listModels({ ...provider, id: 'custom' }, undefined, { throwOnError: true })
+      expect(result.models.map((m) => m.apiModelId)).toEqual(data.slice(0, 8).map((m) => m.id))
+      for (const model of result.models.slice(0, 6)) {
+        expect(model.endpointTypes).toBeUndefined()
+        expect(model.capabilities).toEqual([])
+      }
+      expect(result.models[6].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_RESPONSES])
+      expect(result.models[7]).toMatchObject({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+        capabilities: [MODEL_CAPABILITY.EMBEDDING]
+      })
+      expect(result.unsupportedModelIds).toEqual(['unknown', 'unconfigured'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 
@@ -1357,6 +1512,17 @@ describe('listModels — OpenAI-compatible output modalities', () => {
       })
     )
   }
+
+  it('filters decision-only output before resolving declared endpoints', async () => {
+    const result = await listCatalog([
+      { id: 'decision', output: ['decision'], supported_endpoints: ['/v1/chat/completions'] },
+      { id: 'unsupported', supported_endpoints: ['/v1/decisions'] },
+      { id: 'rank', supported_endpoints: ['/v1/rerank'] }
+    ])
+
+    expect(result.models.map((model) => model.apiModelId)).toEqual(['rank'])
+    expect(result.unsupportedModelIds).toEqual(['unsupported'])
+  })
 
   it('keeps Radeon Cloud text, vision and embedding models without reporting decision models as skipped', async () => {
     const supported = [

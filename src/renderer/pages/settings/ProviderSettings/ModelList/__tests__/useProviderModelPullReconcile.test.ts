@@ -8,6 +8,7 @@ import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
+import { matchesCapabilityFilter } from '../modelListDerivedState'
 import { useProviderModelPullReconcile } from '../useProviderModelPullReconcile'
 
 const { reconcileTriggerMock } = vi.hoisted(() => ({
@@ -140,6 +141,120 @@ describe('useProviderModelPullReconcile', () => {
       await result.current.reloadModels()
     })
     expect(result.current.allModels).toEqual([discovered])
+  })
+
+  const listingProvider = {
+    id: 'openai',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' } }
+  }
+
+  it.each([
+    ['https://b.example/v1', null],
+    ['https://a.example/v1', null],
+    ['https://b.example/v1', localModel.presetModelId]
+  ])('protects a saved Responses model on %s (preset %s) from the Chat listing', async (baseUrl, presetModelId) => {
+    const saved = { ...localModel, presetModelId, endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }
+    useProviderMock.mockReturnValue({
+      provider: {
+        ...listingProvider,
+        endpointConfigs: {
+          ...listingProvider.endpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl }
+        }
+      }
+    })
+    useModelsMock.mockReturnValue({ models: [saved] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [], unsupportedModelIds: [saved.apiModelId] })
+    const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.allModels[0].supportsChat).not.toBe(false)
+    expect(result.current.staleModelIds).toEqual([])
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(deleteModelsMock).not.toHaveBeenCalled()
+    expect(reconcileTriggerMock).not.toHaveBeenCalled()
+  })
+
+  it('discards unsupported declarations when the listing host changes', async () => {
+    const saved = { ...localModel, presetModelId: null }
+    useProviderMock.mockReturnValue({ provider: listingProvider })
+    useModelsMock.mockReturnValue({ models: [saved] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [], unsupportedModelIds: [saved.apiModelId] })
+    const { result, rerender } = renderHook(() => useProviderModelPullReconcile('openai'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.staleModelIds).toEqual([saved.id])
+    useProviderMock.mockReturnValue({
+      provider: {
+        ...listingProvider,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://b.example/v1' }
+        }
+      }
+    })
+    rerender()
+    expect(result.current.staleModelIds).toEqual([])
+    expect(result.current.allModels[0].supportsChat).not.toBe(false)
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(deleteModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps a listed custom reranker during stale cleanup', async () => {
+    const rank = { ...localModel, presetModelId: null, capabilities: ['rerank'] }
+    useProviderMock.mockReturnValue({ provider: listingProvider })
+    useModelsMock.mockReturnValue({ models: [rank] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [{ ...rank, endpointTypes: [ENDPOINT_TYPE.JINA_RERANK] }]
+    })
+    const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.staleModelIds).toEqual([])
+    expect(matchesCapabilityFilter(result.current.allModels[0], 'text')).toBe(false)
+    expect(matchesCapabilityFilter(result.current.allModels[0], 'rerank')).toBe(true)
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(deleteModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('cleans only explicitly unsupported custom rows, skipping a protected default', async () => {
+    useProviderMock.mockReturnValue({ provider: listingProvider })
+    const chat = { ...fetchedModel, capabilities: [] }
+    const decision = { ...localModel, presetModelId: null, capabilities: [] }
+    const protectedRow = { ...catalogModel, presetModelId: null, capabilities: [] }
+    const other = { ...decision, id: 'openai::other', apiModelId: 'other' }
+    useModelsMock.mockReturnValue({ models: [decision, protectedRow, other] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [chat],
+      unsupportedModelIds: [decision.apiModelId, protectedRow.apiModelId]
+    })
+    const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(result.current.staleModelCount).toBe(2)
+    expect(result.current.staleModelIds).toEqual([decision.id, protectedRow.id])
+    expect(result.current.allModels.filter((m) => matchesCapabilityFilter(m, 'text'))).toEqual([chat, other])
+    expect(toast.warning).not.toHaveBeenCalled()
+    deleteModelsMock.mockRejectedValueOnce(
+      DataApiErrorFactory.invalidOperation('delete model openai/catalog-model', 'model is in use as the default model')
+    )
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(deleteModelsMock).toHaveBeenNthCalledWith(1, [decision.id, protectedRow.id])
+    expect(deleteModelsMock).toHaveBeenNthCalledWith(2, [decision.id])
+    expect(toast.warning).toHaveBeenCalledWith('settings.models.manage.remove_skipped_default_in_use')
+    expect(toast.success).toHaveBeenCalledWith('settings.models.manage.clean_stale_success')
   })
 
   it('does not mark custom local models as stale when they are missing remotely', async () => {

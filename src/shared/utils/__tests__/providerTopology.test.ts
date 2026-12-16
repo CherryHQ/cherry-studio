@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { getProviderHostTopology } from '../providerTopology'
+import { getProviderHostTopology, resolveModelListingRoute } from '../providerTopology'
 
 const provider = (endpointConfigs: Provider['endpointConfigs'], defaultChatEndpoint?: string) =>
   ({ endpointConfigs, defaultChatEndpoint }) as unknown as Provider
@@ -52,5 +52,27 @@ describe('getProviderHostTopology', () => {
     )
 
     expect(topology.primaryEndpoint).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+  })
+})
+
+describe('resolveModelListingRoute', () => {
+  it('uses the request fallback order when the default host is empty', () => {
+    const relay = provider(
+      {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: '' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://responses.example' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://messages.example' }
+      },
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    )
+    expect(resolveModelListingRoute(relay)).toMatchObject({
+      endpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://messages.example'
+    })
+  })
+
+  it('has no listing source before provider configuration is available', () => {
+    expect(resolveModelListingRoute(undefined)).toBeNull()
+    expect(resolveModelListingRoute(provider({}))).toBeNull()
   })
 })
