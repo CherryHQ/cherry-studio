@@ -46,6 +46,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { Chart } from '../chart'
 import { useGenUi } from './context'
 import { genUiIcons } from './icons'
+import { GenUiImage } from './image'
 
 const DEFAULT_MISSING_FIELD_HINT =
   'A field this button needs is missing from the form. Reply in the chat input instead.'
@@ -53,11 +54,13 @@ const DEFAULT_MISSING_FIELD_HINT =
 type Cell = string | number | null
 
 /**
- * Props the desktop components receive. Tabs gets its Tab labels, and Table gets cells ordered by column,
- * so no model-written object reaches json-render's `$`-expression resolution.
+ * Props the desktop components receive. Tabs gets its Tab labels, Image learns whether it is still being
+ * written, and Table gets cells ordered by column, so no model-written object reaches json-render's
+ * `$`-expression resolution.
  */
 type RenderProps = { [K in GenUiComponentName]: GenUiProps<K> } & {
   Tabs: { labels: string[] }
+  Image: { pending: boolean }
   Table: Omit<GenUiProps<'Table'>, 'rows'> & { cells: Cell[][] }
 }
 
@@ -70,7 +73,7 @@ const catalog = defineCatalog(schema, {
 })
 
 /** Converts a protocol view into the json-render spec the desktop registry renders. */
-export function toRenderSpec(view: GenUiView): Spec {
+export function toRenderSpec(view: GenUiView, streaming = false): Spec {
   const elements: Spec['elements'] = Object.fromEntries(
     Object.values(view.elements).map((element) => {
       let props: Record<string, unknown> = element.props
@@ -80,6 +83,8 @@ export function toRenderSpec(view: GenUiView): Spec {
           return tab?.type === 'Tab' ? tab.props.label : ''
         })
         props = { labels }
+      } else if (element.type === 'Image') {
+        props = { ...element.props, pending: streaming && element.id === view.last }
       } else if (element.type === 'Table') {
         const { rows, ...rest } = element.props
         props = {
@@ -241,6 +246,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const Glyph = genUiIcons[props.name]
       return <Glyph aria-hidden size={ICON_SIZE[props.size]} className={cn('shrink-0', TEXT_TONE[props.tone])} />
     },
+    Image: ({ props }) => <GenUiImage {...props} />,
     Metric: ({ props }) => {
       const Icon = props.trend && TREND_ICON[props.trend]
       return (
@@ -466,7 +472,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const form = useGenUi()
       const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
       const showMissingFieldHint =
-        form.interactive &&
+        !form.streaming &&
         message === undefined &&
         props.message !== undefined &&
         genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
@@ -483,9 +489,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       if (!showMissingFieldHint) return button
 
       return (
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-min flex-col gap-1">
           {button}
-          <p id={hintId} className="text-sm text-muted-foreground">
+          <p id={hintId} className="text-sm wrap-anywhere text-muted-foreground">
             {form.missingFieldHint ?? DEFAULT_MISSING_FIELD_HINT}
           </p>
         </div>

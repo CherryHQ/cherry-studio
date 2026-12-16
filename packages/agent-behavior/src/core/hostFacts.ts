@@ -8,6 +8,8 @@ export type ToolCategory = 'read' | 'edit' | 'meta' | 'other'
 export type ApprovalHostFacts = {
   readonly category: ToolCategory
   readonly disabled: boolean
+  /** Host explicitly authorizes unattended execution under the auto-mode baseline for this call. */
+  readonly allowUnattended?: boolean
   readonly autoApproved: boolean
   readonly approvalRequired: boolean
   readonly nonBypassable: boolean

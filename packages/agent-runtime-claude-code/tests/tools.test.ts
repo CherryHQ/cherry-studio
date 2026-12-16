@@ -39,4 +39,67 @@ describe('@cherrystudio/agent-runtime-claude-code/tools', () => {
       output: 'Sent'
     })
   })
+
+  it('extracts 1-based hunk line offsets from Claude FileEditOutput.structuredPatch', () => {
+    expect(
+      projectClaudeToolCall(
+        'Edit',
+        { file_path: '/repo/a.ts', old_string: 'const x = 1', new_string: 'const x = 2' },
+        {
+          filePath: '/repo/a.ts',
+          oldString: 'const x = 1',
+          newString: 'const x = 2',
+          structuredPatch: [
+            {
+              oldStart: 42,
+              oldLines: 3,
+              newStart: 42,
+              newLines: 3,
+              lines: [' const keep = true', '-const x = 1', '+const x = 2', ' export { x }']
+            }
+          ]
+        }
+      )
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/a.ts',
+      oldString: 'const keep = true\nconst x = 1\nexport { x }',
+      newString: 'const keep = true\nconst x = 2\nexport { x }',
+      oldStartLine: 42,
+      newStartLine: 42
+    })
+
+    expect(
+      projectClaudeToolCall(
+        'Edit',
+        { file_path: '/repo/b.ts', old_string: 'v1', new_string: 'v2', replace_all: true },
+        {
+          structuredPatch: [
+            { oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: ['-const a = v1', '+const a = v2'] },
+            { oldStart: 30, oldLines: 2, newStart: 30, newLines: 2, lines: ['-const b = v1', '+const b = v2'] }
+          ]
+        }
+      )
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/b.ts',
+      edits: [
+        { oldString: 'const a = v1', newString: 'const a = v2', oldStartLine: 3, newStartLine: 3, replaceAll: true },
+        { oldString: 'const b = v1', newString: 'const b = v2', oldStartLine: 30, newStartLine: 30, replaceAll: true }
+      ]
+    })
+
+    const stringOutputFallback = projectClaudeToolCall(
+      'Edit',
+      { file_path: '/repo/c.ts', old_string: 'old', new_string: 'new' },
+      'The file /repo/c.ts has been updated.'
+    )
+    expect(stringOutputFallback).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/c.ts',
+      oldString: 'old',
+      newString: 'new'
+    })
+    expect((stringOutputFallback as { oldStartLine?: number }).oldStartLine).toBeUndefined()
+  })
 })

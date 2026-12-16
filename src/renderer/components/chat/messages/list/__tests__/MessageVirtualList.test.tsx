@@ -618,7 +618,7 @@ describe('MessageVirtualList', () => {
     expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function))
   })
 
-  it('renders a scroll-to-bottom button when the runtime is far from bottom', () => {
+  it('jumps to the bottom when the user clicks the button from far above', () => {
     runtimeMockState.isScrollToBottomButtonVisible = true
 
     render(
@@ -636,6 +636,6 @@ describe('MessageVirtualList', () => {
 
     fireEvent.click(button)
 
-    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledWith()
+    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledExactlyOnceWith('instant')
   })
 })

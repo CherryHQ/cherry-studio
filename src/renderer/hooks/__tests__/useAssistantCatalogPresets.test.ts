@@ -1,4 +1,6 @@
 import { renderHook, waitFor } from '@testing-library/react'
+import { createElement, type PropsWithChildren } from 'react'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const assistantCatalogMocks = vi.hoisted(() => ({
@@ -24,6 +26,13 @@ import {
   toCreateAssistantDtoFromCatalogPreset,
   useAssistantCatalogPresets
 } from '../useAssistantCatalogPresets'
+
+function createSwrWrapper() {
+  const cache = new Map()
+  return function SwrWrapper({ children }: PropsWithChildren) {
+    return createElement(SWRConfig, { value: { provider: () => cache, dedupingInterval: 0 } }, children)
+  }
+}
 
 describe('assistant catalog presets', () => {
   beforeEach(() => {
@@ -53,7 +62,7 @@ describe('assistant catalog presets', () => {
       ])
     )
 
-    const { result } = renderHook(() => useAssistantCatalogPresets())
+    const { result } = renderHook(() => useAssistantCatalogPresets(), { wrapper: createSwrWrapper() })
 
     await waitFor(() => expect(result.current.presets).toHaveLength(2))
     expect(assistantCatalogMocks.read).toHaveBeenCalledWith('/resources/data/agents-en.json')
@@ -62,7 +71,7 @@ describe('assistant catalog presets', () => {
   })
 
   it('does not load assistant presets while disabled', () => {
-    const { result } = renderHook(() => useAssistantCatalogPresets({ enabled: false }))
+    const { result } = renderHook(() => useAssistantCatalogPresets({ enabled: false }), { wrapper: createSwrWrapper() })
 
     expect(assistantCatalogMocks.read).not.toHaveBeenCalled()
     expect(result.current).toEqual({ error: null, retry: expect.any(Function), isLoading: false, presets: [] })

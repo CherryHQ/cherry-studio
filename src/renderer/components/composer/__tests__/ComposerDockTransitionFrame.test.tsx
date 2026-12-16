@@ -3,8 +3,12 @@ import { type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
+import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 
 import ComposerDockTransitionFrame from '../ComposerDockTransitionFrame'
+import { ComposerSurfaceFrame } from '../ComposerSurfaceFrame'
+
+vi.mock('@renderer/hooks/useMacTransparentWindow', () => ({ default: vi.fn(() => false) }))
 
 function rect(top: number, bottom: number, left = 0, right = 1020): DOMRect {
   return {
@@ -57,6 +61,7 @@ describe('ComposerDockTransitionFrame', () => {
   })
 
   afterEach(() => {
+    vi.mocked(useMacTransparentWindow).mockReset()
     vi.restoreAllMocks()
   })
 
@@ -74,6 +79,24 @@ describe('ComposerDockTransitionFrame', () => {
       expect(screen.getByTestId('content-bottom-padding')).toHaveTextContent('236')
       expect(screen.getByTestId('scroller-bottom-margin')).toHaveTextContent('80')
     })
+  })
+
+  it('keeps messages above a transparent input without adding a second gap below the last message', async () => {
+    vi.mocked(useMacTransparentWindow).mockReturnValue(true)
+    const frame = () => (
+      <ComposerDockTransitionFrame placement="docked" main={<InsetProbe />} composer={<ComposerSurfaceFrame />} />
+    )
+    const view = render(frame())
+    const padding = screen.getByTestId('content-bottom-padding')
+    const main = padding.parentElement
+    expect(main).toHaveStyle({ marginBottom: '200px' })
+    expect(padding).toHaveTextContent(/^36$/)
+    expect(screen.getByTestId('scroller-bottom-margin')).toHaveTextContent(/^80$/)
+
+    vi.mocked(useMacTransparentWindow).mockReturnValue(false)
+    view.rerender(frame())
+    await waitFor(() => expect(padding).toHaveTextContent(/^236$/))
+    expect(main).not.toHaveStyle({ marginBottom: '200px' })
   })
 
   it('keeps the last good insets while the composer measures as a zero rect', async () => {
