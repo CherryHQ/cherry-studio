@@ -378,6 +378,32 @@ describe('classifyError', () => {
   })
 
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+
+  const quotaRelay = `${piRefusal}: downstream insufficient quota`
+  const payload = { error: { message: quotaRelay, code: 'rate_limit_exceeded' } }
+  const legacy = makeError({
+    statusCode: 400,
+    message: quotaRelay,
+    providerErrorCategory: 'quota',
+    providerErrorCodeCategory: 'rate_limit'
+  })
+  it.each([
+    ['stored', legacy],
+    ['responseBody', makeError({ statusCode: 400, responseBody: JSON.stringify(payload) })],
+    ['data', makeError({ statusCode: 400, data: payload })],
+    ['prefixed', makeError({ message: `400: ${JSON.stringify(payload)}` })],
+    ['retry', makeCopiedRetry(quotaRelay, [legacy])],
+    ['serialized', serializeError({ status: 400, type: 'rate_limit_error', message: quotaRelay })]
+  ] as const)('diagnoses the outer Pi rate limit over quota (%s)', (_, error) => {
+    expect(classifyError(error)).toMatchObject({ category: 'rate_limit', i18nKey: 'error.diagnosis.rate_limit' })
+  })
+
+  it('keeps safety ahead of a structured Pi rate limit', () => {
+    expect(classifyError(makeError({ statusCode: 400, data: payload, finishReason: 'safety' })).category).toBe(
+      'content'
+    )
+  })
+
   const oauth = new OAuthAuthenticationRequiredError('openai-codex')
 
   describe.each(['downstream ', ''])('Pi HTTP 400 OAuth quote with marker "%s"', (marker) => {
@@ -448,6 +474,12 @@ describe('classifyError', () => {
     [`${piRefusal}: downstream invalid api key`, 'auth', 'invalid_api_key'],
     [`${piRefusal}: downstream rate limit exceeded`, 'rate_limit', 'rate_limit_exceeded'],
     [`${piRefusal}: downstream invalid api key`, 'rate_limit', 'rate_limit_exceeded'],
+    [quotaRelay, 'rate_limit', 'rate_limit_exceeded'],
+    [quotaRelay, 'auth', 'invalid_api_key'],
+    [quotaRelay, 'quota'],
+    [`Insufficient quota. Previous error: ${quotaRelay}`, 'quota', 'rate_limit_exceeded'],
+    [quotaRelay.replace('deepseek', 'quota'), 'rate_limit', 'rate_limit_exceeded'],
+    [quotaRelay.replace('Provider', 'Model "quota" on provider'), 'rate_limit', 'rate_limit_exceeded'],
     [piRefusal, 'auth', 'invalid_api_key'],
     [`${piRefusal}: downstream rate limit exceeded`, 'auth', 'invalid_api_key']
   ] as const)('classifies HTTP 400 "%s" as %s', (message, category, code?: string) => {

@@ -5,6 +5,9 @@ import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText } from '../utils/redaction'
 
+export const PROVIDER_AUTH_REQUIRED_PATTERN = /Authentication required for provider "([^"\r\n]+)"\./
+export const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the internal gateway for pi agents/i
+
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
 const MAX_PROVIDER_ERROR_DECODE_DEPTH = 3
@@ -242,13 +245,51 @@ export function isAutoToolChoiceUnsupported(message: string): boolean {
   )
 }
 
-export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
-  const text =
+export function getRawProviderErrorMessage(source: ProviderErrorSource): string {
+  return (
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
     payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
     providerPayloadText(source.message)
+  )
+}
+
+function truncateProviderErrorMessage(text: string): string {
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
+}
+
+export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
+  return truncateProviderErrorMessage(getRawProviderErrorMessage(source))
+}
+
+export function isStructuredProviderErrorCategory(value: unknown): value is 'auth' | 'rate_limit' {
+  return value === 'auth' || value === 'rate_limit'
+}
+
+export function resolveHttp400PiGatewayRelayCategory({
+  category,
+  detail,
+  structuredCodeCategory
+}: {
+  category: ErrorCategory
+  detail: string
+  structuredCodeCategory?: ErrorCategory
+}): ErrorCategory {
+  const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(detail)
+  if (!refusal) return category
+
+  // Keep the provider's own failure before a quoted refusal, ignoring keywords in Pi target names.
+  const prefix = detail.slice(0, refusal.index).replace(/\b(?:Model "[^"\r\n]+" on )?Provider "[^"\r\n]+"\s*$/i, '')
+  if (classifyErrorCategory({ text: prefix }) === category) return category
+  if (isStructuredProviderErrorCategory(structuredCodeCategory)) return structuredCodeCategory
+  if (!isStructuredProviderErrorCategory(category)) return category
+
+  const suffix = detail.slice(refusal.index + refusal[0].length)
+  if (category === 'auth' && PROVIDER_AUTH_REQUIRED_PATTERN.test(suffix)) return 'bad_request'
+  const downstream = suffix.search(/\bdownstream\b/i)
+  return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
+    ? 'bad_request'
+    : category
 }
 
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
@@ -358,32 +399,35 @@ function serializeNestedAiSdkError(error: AISDKError, depth: number): Serialized
 function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Serializable {
   if (depth >= MAX_NESTED_PROVIDER_ERROR_DEPTH) return null
   if (APICallError.isInstance(value)) {
-    const safeMessage = getSafeProviderErrorMessage(value)
+    const rawMessage = getRawProviderErrorMessage(value)
     const frame = framedMessagePayload(value.message)
     const diagnostic = apiResponseDiagnostic(value, depth)
-    const message = diagnostic ?? safeMessage
-    const category =
-      value instanceof ProviderContextOverflowError
-        ? value.providerErrorCategory
-        : classifyErrorCategory({
-            text: [
-              payloadText(value.responseBody),
-              payloadText(value.data),
-              providerPayloadText(value.message),
-              providerErrorCodes(value.responseBody),
-              providerErrorCodes(value.data),
-              payloadText(frame),
-              providerErrorCodes(frame)
-            ].join('\n'),
-            status: value.statusCode
-          })
+    const message = diagnostic ?? truncateProviderErrorMessage(rawMessage)
+    const isContextOverflow = value instanceof ProviderContextOverflowError
+    let category = isContextOverflow
+      ? value.providerErrorCategory
+      : classifyErrorCategory({
+          text: [
+            payloadText(value.responseBody),
+            payloadText(value.data),
+            providerPayloadText(value.message),
+            providerErrorCodes(value.responseBody),
+            providerErrorCodes(value.data),
+            payloadText(frame),
+            providerErrorCodes(frame)
+          ].join('\n'),
+          status: value.statusCode
+        })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
+    if (value.statusCode === 400 && !isContextOverflow) {
+      category = resolveHttp400PiGatewayRelayCategory({ category, detail: rawMessage, structuredCodeCategory })
+    }
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     return {
       name: value.name,
       message,
       ...(value.statusCode === 422 && code === 'reasoning_off_unsupported' ? { providerErrorCode: code } : {}),
-      ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
+      ...(isStructuredProviderErrorCategory(structuredCodeCategory)
         ? { providerErrorCodeCategory: structuredCodeCategory }
         : {}),
       providerErrorCategory:

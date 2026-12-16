@@ -21,6 +21,18 @@ function reply(id: string, modelId: string, error?: Record<string, unknown>): Ch
 }
 
 describe('endsWithProviderQuotaError', () => {
+  it('avoids billing guidance for a stored Pi rate limit quoting quota', () => {
+    const error = {
+      name: 'AI_APICallError',
+      statusCode: 400,
+      message:
+        'Provider "deepseek" cannot be routed through the internal gateway for pi agents: downstream insufficient quota',
+      providerErrorCategory: 'quota',
+      providerErrorCodeCategory: 'rate_limit'
+    }
+    expect(endsWithProviderQuotaError([reply('a1', 'deepseek::chat', error)])).toBe(false)
+  })
+
   it('finds a third-party quota error on the latest reply', () => {
     const messages = [user('u1'), reply('a1', 'cherryin::deepseek-v4-pro', quotaError)]
     expect(endsWithProviderQuotaError(messages)).toBe(true)

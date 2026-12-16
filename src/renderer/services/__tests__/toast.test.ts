@@ -13,6 +13,7 @@ vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18nex
 
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
+import { serializeError } from '../../../main/ai/utils/serializeError'
 import { toast } from '../toast'
 
 beforeAll(async () => {
@@ -29,6 +30,28 @@ afterEach(async () => {
 })
 
 describe('provider entitlement toasts', () => {
+  const message =
+    'Provider "deepseek" cannot be routed through the internal gateway for pi agents: downstream insufficient quota'
+  it.each([
+    serializeError({ status: 400, code: 'rate_limit_exceeded', message }),
+    {
+      name: 'AI_APICallError',
+      statusCode: 400,
+      message,
+      providerErrorCategory: 'quota',
+      providerErrorCodeCategory: 'rate_limit'
+    }
+  ])('offers retry for a Pi rate limit quoting quota (%#)', (error) => {
+    const provider = { id: 'deepseek', name: 'DeepSeek', websites: { billing: 'https://provider.invalid/billing' } }
+    const key = toast.errorFromException(error, { provider, actions: { retry: vi.fn() } })
+    const item = toast.getToastQueue().toasts.find((entry) => entry.key === key)
+    expect(item).toMatchObject({
+      title: enUS['error.diagnosis.rate_limit'],
+      action: { label: enUS['toast.error.retry'] }
+    })
+    expect(item?.action?.label).not.toBe(enUS['toast.error.billing'])
+  })
+
   it('shows permission without a billing action and preserves real quota recovery', () => {
     const provider = { id: 'groq', name: 'Groq' }
     const message = `service_tier auto is not available for this org. You can check your plan at

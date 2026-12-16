@@ -281,6 +281,34 @@ describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
 })
 
 describe('structured provider error categories', () => {
+  const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+
+  it.each([
+    ['rate_limit_exceeded', 'downstream insufficient quota', 'rate_limit'],
+    ['rate_limit_exceeded', 'downstream invalid api key', 'rate_limit'],
+    ['invalid_api_key', 'insufficient quota', 'auth'],
+    ['invalid_api_key', 'downstream region not supported', 'auth']
+  ] as const)('keeps HTTP 400 Pi code %s over %s through execution failure', (code, detail, category) => {
+    const message = `${piRefusal}: ${detail}`
+    const error = serializeNestedProviderError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { code, message }, debug: 'private-payload' })
+      })
+    ) as SerializedError
+    expect(error).toMatchObject({
+      providerErrorCategory: category,
+      providerErrorCodeCategory: category,
+      responseBody: null,
+      data: null
+    })
+    expect(JSON.stringify(error)).not.toContain('private-payload')
+    expect(toExecutionFailure(error, 'deepseek::chat').failure.reasonCode).toBe(category)
+  })
+
   it.each([
     [{ responseBody: JSON.stringify({ error: { code: 'invalid_api_key' } }) }, 'auth'],
     [{ data: { detail: { error: { type: 'rate_limit_exceeded' } } } }, 'rate_limit'],
