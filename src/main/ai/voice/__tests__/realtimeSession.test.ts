@@ -529,6 +529,20 @@ describe('Realtime Main transport', () => {
     expect(emit.mock.calls.filter(([e]) => e.type === 'barge_in')).toEqual([[{ type: 'barge_in', generation: 1 }]])
     expect(socket.binarySent[2].subarray(-4)).toEqual(Uint8Array.of(1, 2, 3, 4))
     await session.close()
+
+    provider.settings.extraHeaders = {}
+    const newConsoleSession = createRealtimeSession({ ...openai, modelId }, vi.fn())
+    const connectingNew = newConsoleSession.connect()
+    await vi.waitFor(() => expect(boundary.sockets[1]?.binarySent).toHaveLength(1))
+    const newSocket = boundary.sockets[1]
+    const newHeaders = new Headers(newSocket.options.headers)
+    expect(newHeaders.get('x-api-key')).toBe(secret)
+    expect(newHeaders.get('x-api-app-id')).toBeNull()
+    expect(newHeaders.get('x-api-access-key')).toBeNull()
+    newSocket.receive(Buffer.from('1194100000000032000000027b7d', 'hex'))
+    newSocket.receive(Buffer.from('1194100000000096000000027b7d', 'hex'))
+    await expect(connectingNew).resolves.toEqual({ sessionId: openai.sessionId, transport: 'ws' })
+    await newConsoleSession.close()
   })
 
   it('truncates OpenAI WS output after server-initiated barge-in and rejects unsupported realtime relays', async () => {

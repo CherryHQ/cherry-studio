@@ -135,7 +135,7 @@ function assertAllowedVoiceBaseUrl(baseUrl: string): void {
   }
 }
 
-function resolveConnection({ provider, vendorId, apiModelId }: CloudModel, endpoint?: EndpointType) {
+function resolveConnection({ provider, vendorId, apiModelId, model }: CloudModel, endpoint?: EndpointType) {
   let baseUrl = withoutTrailingSlash(getBaseUrl(provider, endpoint).trim())
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
   if (vendorId === 'openai' && isRealtimeModel(model)) {
