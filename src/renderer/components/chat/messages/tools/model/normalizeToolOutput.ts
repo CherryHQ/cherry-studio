@@ -11,6 +11,28 @@ export type ParsedCallToolResult = ReturnType<typeof CallToolResultSchema.parse>
 const strictCallToolResultCache = new WeakMap<object, ParsedCallToolResult | null>()
 const unwrappedCallToolResultCache = new WeakMap<object, ParsedCallToolResult | null>()
 
+function unwrapAcpContentItem(item: unknown): unknown {
+  if (
+    isPlainRecord(item) &&
+    item.type === 'content' &&
+    isPlainRecord(item.content) &&
+    typeof item.content.type === 'string'
+  ) {
+    return item.content
+  }
+  return item
+}
+
+function unwrapAcpContentArray(items: readonly unknown[]): readonly unknown[] {
+  let changed = false
+  const next = items.map((item) => {
+    const unwrapped = unwrapAcpContentItem(item)
+    if (unwrapped !== item) changed = true
+    return unwrapped
+  })
+  return changed ? next : items
+}
+
 /**
  * Parse an MCP `CallToolResult` envelope (optionally wrapping an array of blocks) once per object reference.
  */
@@ -36,7 +58,18 @@ export function parseCallToolResult(
     return null
   }
 
-  const candidate = isArray ? { content: output } : output
+  let candidate: unknown
+  if (isArray) {
+    candidate = { content: unwrapAcpContentArray(output) }
+  } else {
+    const rawContent = (output as { content?: unknown }).content
+    if (Array.isArray(rawContent)) {
+      const unwrapped = unwrapAcpContentArray(rawContent)
+      candidate = unwrapped === rawContent ? output : { ...output, content: unwrapped }
+    } else {
+      candidate = output
+    }
+  }
   const parsed = CallToolResultSchema.safeParse(candidate)
   const value = parsed.success ? parsed.data : null
   cache.set(output, value)
@@ -48,7 +81,10 @@ function extractTextFromContentArray(content: unknown): string | undefined {
   if (!Array.isArray(content)) return undefined
 
   const text = content
-    .map((item) => (isPlainRecord(item) && typeof item.text === 'string' ? item.text : undefined))
+    .map((raw) => {
+      const item = unwrapAcpContentItem(raw)
+      return isPlainRecord(item) && typeof item.text === 'string' ? item.text : undefined
+    })
     .filter((item): item is string => Boolean(item?.trim()))
     .join('\n')
     .trim()

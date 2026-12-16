@@ -423,6 +423,18 @@ function formatWebSearch(
   const status = mapCodexStatus(undefined, options.complete || Boolean(outputItem?.results?.length), options.failed)
   const results = outputItem?.results ?? item.results
 
+  if (item.action && (item.action.type === 'openPage' || item.action.type === 'findInPage') && actionUrl) {
+    return {
+      kind: 'web_fetch',
+      rawName: 'webSearch',
+      title: truncateText(actionUrl ?? query) ?? 'Web Fetch',
+      status,
+      url: actionUrl,
+      ...(query && { prompt: query }),
+      ...(results != null && { output: results })
+    }
+  }
+
   return {
     kind: 'web_search',
     rawName: 'webSearch',

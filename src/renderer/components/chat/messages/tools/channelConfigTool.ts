@@ -1,5 +1,10 @@
 import { getToolName, isToolUIPart } from 'ai'
 
+import {
+  CHERRY_MCP_SERVER,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -7,13 +12,13 @@ import { parseCallToolResult } from './model/normalizeToolOutput'
 import { projectToolCall } from './model/projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
 
-const CONFIG_TOOL_NAMES = new Set(['config', 'mcp__cherry-tools__config'])
-
 function isChannelConfigTool(view: ToolCallView): boolean {
   const { wireName, mcp } = view.identity
   if (!mcp) return false
-  const isCherryTools = mcp.serverId === 'cherry-tools' || wireName === 'mcp__cherry-tools__config'
-  return isCherryTools && (CONFIG_TOOL_NAMES.has(mcp.toolName) || CONFIG_TOOL_NAMES.has(wireName))
+  const isCherryTools =
+    normalizeCherryMcpServerId(mcp.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS ||
+    stripCherryBuiltinPrefixes(wireName) === 'config'
+  return isCherryTools && (mcp.toolName === 'config' || stripCherryBuiltinPrefixes(wireName) === 'config')
 }
 
 export function isChannelAuthQrRequest(view: ToolCallView): boolean {
