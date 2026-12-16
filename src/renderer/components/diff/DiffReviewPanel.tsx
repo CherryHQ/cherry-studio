@@ -463,18 +463,23 @@ export default function DiffReviewPanel({
           full: forceFull
         })
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
-        let fullContents: DiffFileFullContents | null = null
+        setDiffContent(content)
+        setDiffLoading(false)
+
+        // Full contents are optional. Keep the hunks visible while they load or if the request fails.
         if (content.format === 'hunks' && !content.binary && selectedScope.source.loadFileContents) {
           try {
-            fullContents = await selectedScope.source.loadFileContents(ctx, selectedScope.descriptor.id, selectedFile)
+            const fullContents = await selectedScope.source.loadFileContents(
+              ctx,
+              selectedScope.descriptor.id,
+              selectedFile
+            )
+            if (controller.signal.aborted || seq !== diffSeqRef.current) return
+            setResolvedFullContents(fullContents)
           } catch {
-            fullContents = null
+            return
           }
-          if (controller.signal.aborted || seq !== diffSeqRef.current) return
         }
-        setDiffContent(content)
-        setResolvedFullContents(fullContents)
-        setDiffLoading(false)
       } catch (error) {
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
         const message = error instanceof Error ? error.message : String(error)
