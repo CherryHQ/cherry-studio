@@ -176,6 +176,15 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
           <ErrorDetailValue className="selectable">{error.message}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
+      {typeof error.statusCode === 'number' &&
+        Number.isInteger(error.statusCode) &&
+        error.statusCode >= 100 &&
+        error.statusCode <= 599 && (
+          <ErrorDetailItem>
+            <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
+            <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
+          </ErrorDetailItem>
+        )}
       {hasDetail && (
         <ErrorDetailItem>
           <ErrorDetailLabel>{t('common.detail')}:</ErrorDetailLabel>
@@ -239,13 +248,6 @@ const AiSdkError = memo(({ error }: { error: SerializedAiSdkErrorUnion }) => {
 
       {isSerializedAiSdkApiCallError(error) && error.responseBody && (
         <TruncatedCodeViewer value={error.responseBody} label={t('error.responseBody')} />
-      )}
-
-      {(isSerializedAiSdkApiCallError(error) || isSerializedAiSdkDownloadError(error)) && error.statusCode && (
-        <ErrorDetailItem>
-          <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
-          <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
-        </ErrorDetailItem>
       )}
 
       {isSerializedAiSdkApiCallError(error) && (

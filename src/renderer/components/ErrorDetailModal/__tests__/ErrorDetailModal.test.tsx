@@ -492,6 +492,41 @@ describe('ErrorDetailContent diagnostics', () => {
     )
   })
 
+  it.each<SerializedError>([
+    { name: null, message: 'Invalid request', stack: null, statusCode: 422 },
+    { name: null, message: 'Too many requests', stack: null, statusCode: 429 },
+    {
+      name: 'AI_DownloadError',
+      message: 'Download failed',
+      stack: null,
+      statusCode: 503,
+      cause: null,
+      url: 'https://example.com',
+      statusText: 'Unavailable'
+    }
+  ])('shows the saved status $statusCode once in error details', async (error) => {
+    const user = userEvent.setup()
+    renderErrorDetailContent({ error })
+    await user.click(screen.getByRole('button', { name: 'View Details' }))
+
+    expect(screen.getByText('Status code:')).toBeVisible()
+    expect(screen.getByText(String(error.statusCode))).toBeVisible()
+  })
+
+  it.each([null, 99, 600, 422.5])(
+    'ignores invalid status %s even when other fields contain numbers',
+    async (statusCode) => {
+      const user = userEvent.setup()
+      renderErrorDetailContent({
+        error: { ...providerError, message: 'Retry in 429 seconds', code: 422, statusCode }
+      })
+      await user.click(screen.getByRole('button', { name: 'View Details' }))
+
+      expect(screen.getByText('private stack')).toBeVisible()
+      expect(screen.queryByText('Status code:')).not.toBeInTheDocument()
+    }
+  )
+
   it('shows a non-JSON error cause as text instead of parsing it as HTML', async () => {
     const user = userEvent.setup()
     const htmlCause = '<img src="x" onerror="alert(1)">'
