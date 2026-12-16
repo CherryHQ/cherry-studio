@@ -278,6 +278,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
     const toolResponses: CollectedToolResponses = { byId: new Map(), queuesByName: new Map() }
     const responseConversions = new WeakMap<GeminiFunctionResponse, FunctionResponseConversion>()
     const responseSequenceByName = new Map<string, number>()
+    const seenIdlessCalls = new Map<string, number>()
     // Some clients id the response but not the id-less call it answers; pair those by name.
     const callIds = new Set(
       contents.flatMap((content) =>
@@ -287,6 +288,10 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
     for (const content of contents) {
       if (!Array.isArray(content.parts)) continue
       for (const part of content.parts) {
+        if (part.functionCall?.id === undefined && part.functionCall?.name !== undefined) {
+          const name = part.functionCall.name
+          seenIdlessCalls.set(name, (seenIdlessCalls.get(name) ?? 0) + 1)
+        }
         const functionResponse = part.functionResponse
         if (!functionResponse) continue
         const name = functionResponse.name ?? 'unknown'
@@ -301,9 +306,12 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
         if (functionResponse.id !== undefined && callIds.has(functionResponse.id)) {
           toolResponses.byId.set(functionResponse.id, conversion)
         } else if (functionResponse.name !== undefined) {
-          const queue = toolResponses.queuesByName.get(functionResponse.name)
-          if (queue) queue.push(conversion)
-          else toolResponses.queuesByName.set(functionResponse.name, [conversion])
+          const queue = toolResponses.queuesByName.get(name)
+          // Queues drain only in the next pass, so each entry already accounts for one preceding call.
+          if ((queue?.length ?? 0) < (seenIdlessCalls.get(name) ?? 0)) {
+            if (queue) queue.push(conversion)
+            else toolResponses.queuesByName.set(name, [conversion])
+          }
         }
       }
     }
