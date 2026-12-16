@@ -422,11 +422,18 @@ const convertMessageToMarkdown = async (
     footnotePrefix,
     includeTools
   )
-  const sections =
-    exportReasoning || includeTools
-      ? [titleSection, '', reasoningSection, contentSection, toolsSection, citation]
-      : [titleSection, '', contentSection, toolsSection, citation]
-  return sections.filter((section, index) => index < 2 || section.trim().length > 0).join('\n')
+  // Preserve the legacy byte layout when tool export adds nothing: the base
+  // serializer always kept the empty reasoning spacer and the trailing
+  // newline from an empty citation, and `messagesToMarkdown` relies on that
+  // trailing newline for the `\n---\n` separator (`answer\n---\n` would parse
+  // as a Setext heading).
+  const baseSections = exportReasoning
+    ? [titleSection, '', reasoningSection, contentSection, citation]
+    : [titleSection, '', contentSection, citation]
+  if (toolsSection.trim()) {
+    baseSections.splice(baseSections.length - 1, 0, toolsSection)
+  }
+  return baseSections.join('\n')
 }
 
 export const messageToMarkdown = async (

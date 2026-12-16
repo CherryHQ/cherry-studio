@@ -59,9 +59,16 @@ function truncateText(
 }
 
 function fenceFor(text: string): string {
-  if (!text.includes('```')) return '```'
-  if (!text.includes('````')) return '````'
-  return '`````'
+  // The payload can be fetched Markdown containing its own fences, so the
+  // opener must outlast every backtick run it contains. Closing fences may
+  // be at least as long as the opener, so a longer opener cannot be closed
+  // early by the payload.
+  const runs = text.match(/`+/g)
+  let longest = 0
+  if (runs) {
+    for (const run of runs) longest = Math.max(longest, run.length)
+  }
+  return '`'.repeat(Math.max(3, longest + 1))
 }
 
 function formatFencedBlock(text: string, language: string): string {
@@ -185,14 +192,50 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   }
 
   const rawOutput = toolPart.output
-  if (rawOutput === undefined) {
+  // AI SDK `output-error` parts carry no `output` (`output?: never`), and
+  // large deferred errors keep only a truncated `errorText` plus a reference
+  // in `resultProviderMetadata.cherry.deferredToolOutput`. Surface both
+  // before the missing-output return so failed calls keep diagnostics.
+  const deferredMeta = (part as { resultProviderMetadata?: { cherry?: { deferredToolOutput?: unknown } } })
+    .resultProviderMetadata?.cherry?.deferredToolOutput
+  const deferredOutput = isDeferredToolOutput(rawOutput)
+    ? rawOutput
+    : isDeferredToolOutput(deferredMeta)
+      ? deferredMeta
+      : undefined
+  const missingErrorText = getErrorText(part)
+  if (rawOutput === undefined && !deferredOutput) {
+    if (missingErrorText && (status === 'error' || status === 'denied' || status === 'cancelled')) {
+      const { text, truncated, originalLength } = truncateText(missingErrorText)
+      lines.push(`**Error:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Error truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
+      return lines.join('\n')
+    }
     if (status === 'running') {
       lines.push(`**Output:** _pending_`)
+    } else if (missingErrorText) {
+      const { text, truncated, originalLength } = truncateText(missingErrorText)
+      lines.push(`**Error:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Error truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
     }
     return lines.join('\n')
   }
 
-  if (isDeferredToolOutput(rawOutput)) {
+  if (deferredOutput) {
+    if (status === 'error' && missingErrorText) {
+      const { text, truncated, originalLength } = truncateText(missingErrorText)
+      lines.push(`**Error:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Error truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
+    }
     lines.push(`**Output:** _stored externally (deferred) — see the app for full content._`)
     return lines.join('\n')
   }
@@ -208,6 +251,9 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
         if (truncated) {
           lines.push(`_Output truncated — showing ${clipped.length} of ${originalLength} characters._`)
         }
+        // The skeleton holds per-field snippets with the full value kept
+        // externally, so it is an excerpt even when it fits the budget.
+        lines.push(`_Persisted excerpt — full output stored externally — see the app for full content._`)
         return lines.join('\n')
       }
     }
@@ -232,7 +278,12 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
 
   if (!outputText.trim()) {
     if (errorText) {
-      lines.push(`**Error:** ${errorText}`)
+      const { text, truncated, originalLength } = truncateText(errorText)
+      lines.push(`**Error:**`)
+      lines.push(formatFencedBlock(text, 'text'))
+      if (truncated) {
+        lines.push(`_Error truncated — showing ${text.length} of ${originalLength} characters._`)
+      }
     }
     return lines.join('\n')
   }
@@ -244,7 +295,12 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
     lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
   }
   if (errorText && status === 'error') {
-    lines.push(`**Error:** ${errorText}`)
+    const { text: errorFenced, truncated: errorTruncated, originalLength: errorLength } = truncateText(errorText)
+    lines.push(`**Error:**`)
+    lines.push(formatFencedBlock(errorFenced, 'text'))
+    if (errorTruncated) {
+      lines.push(`_Error truncated — showing ${errorFenced.length} of ${errorLength} characters._`)
+    }
   }
   return lines.join('\n')
 }
