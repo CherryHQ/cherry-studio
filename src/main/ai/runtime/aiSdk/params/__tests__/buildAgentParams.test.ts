@@ -4697,7 +4697,7 @@ describe('configured reasoning HTTP requests', () => {
       } else expect(reasoningFields).toEqual(expected)
     }
   )
-  it('rejects conflicting raw assistant reasoning before constructing a request', async () => {
+  it('rejects conflicting raw model reasoning before constructing a request', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai', providerSettings: {} },
       credentialReceipt: { attribution: 'unknown' }
@@ -4710,15 +4710,15 @@ describe('configured reasoning HTTP requests', () => {
         model: makeModel({
           capabilities: ['reasoning'],
           reasoningOverrides: { model: { levels: ['high'] } },
-          reasoning: { controls: [{ kind: 'effort', values: ['high', 'max'] }], selectableEfforts: ['high', 'max'] }
+          reasoning: { controls: [{ kind: 'effort', values: ['high', 'max'] }], selectableEfforts: ['high', 'max'] },
+          customParameters: [{ name: 'reasoning_effort', type: 'string', value: 'max' }]
         }),
         assistant: makeAssistant({
           settings: {
-            reasoning_effort: 'high',
-            customParameters: [{ name: 'reasoning_effort', type: 'string', value: 'max' }]
+            reasoning_effort: 'high'
           }
         })
       })
-    ).rejects.toThrow('assistant customParameters')
+    ).rejects.toThrow('model customParameters')
   })
 })

@@ -839,7 +839,7 @@ function buildAgentOptions(
     }
   )
   if (reasoningProfile.overrides) {
-    assertReasoningParameters(customParameters.providerParams, reasoning, 'assistant customParameters', [
+    assertReasoningParameters(customParameters.providerParams, reasoning, 'model customParameters', [
       provider.id,
       sdkConfig.providerOptionsKey,
       ...Object.keys(providerOptions)

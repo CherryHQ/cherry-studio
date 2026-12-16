@@ -71,7 +71,9 @@ export function applyReasoningOverrides(
   if (!model.capabilities.includes('reasoning') || overrides.sendParameters === false) {
     return { ...active, wire: { disabled: true }, support: base.support ?? { controls: [] } }
   }
-  const wire = structuredClone(overrides.shape ? compatibilityWire(overrides.shape, base, key) : base.wire)
+  const wire: ReasoningWireProfile = {
+    ...(overrides.shape ? compatibilityWire(overrides.shape, base, key) : base.wire)
+  }
   const modes = [wire.default, wire.off, wire.auto, wire.effort]
   const usesBudget = modes.some((mode) => mode && 'budget' in mode)
   const usesEffort = wire.effort?.operations.some((operation) => operation.value.source === 'effort') ?? false

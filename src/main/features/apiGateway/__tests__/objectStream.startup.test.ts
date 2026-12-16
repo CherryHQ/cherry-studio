@@ -506,4 +506,56 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
       expect(listener.isAlive?.()).toBe(false)
     }
   })
+
+  it('honors agentContext.reasoningEffort without conflicting providerOptions when model defines reasoningOverrides', async () => {
+    mockListModels.mockReturnValue([
+      {
+        id: createUniqueModelId('openai', 'gpt-4'),
+        providerId: 'openai',
+        apiModelId: 'gpt-4',
+        capabilities: ['reasoning'],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        reasoningOverrides: {
+          model: {
+            levels: ['low', 'medium', 'high', 'xhigh'],
+            effortMap: { max: 'xhigh' }
+          }
+        }
+      }
+    ])
+
+    const transports = createGatewayObjectTransports({
+      agentContext: {
+        ...agentContext,
+        reasoningEffort: 'max'
+      }
+    })
+    void transports['openai-completions'](
+      {
+        model: 'openai:gpt-4',
+        messages: [],
+        reasoning_effort: 'low',
+        stream: true
+      } as never,
+      {}
+    )
+
+    await vi.waitFor(() => expect(mockStreamPrompt).toHaveBeenCalledTimes(1))
+    expect(mockStreamPrompt.mock.calls[0]?.[0]).toMatchObject({
+      callOverrides: {
+        reasoning: { kind: 'selection', value: 'max' }
+      },
+      resolvedModel: {
+        model: {
+          reasoningOverrides: {
+            model: {
+              levels: ['low', 'medium', 'high', 'xhigh'],
+              effortMap: { max: 'xhigh' }
+            }
+          }
+        }
+      }
+    })
+    expect(mockStreamPrompt.mock.calls[0]?.[0]?.callOverrides?.providerOptions).toBeUndefined()
+  })
 })

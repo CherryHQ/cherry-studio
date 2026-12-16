@@ -180,6 +180,24 @@ describe('effective reasoning overrides', () => {
       'callOverrides'
     )
   })
+  it('applies userDefaultReasoningEffort when selection is default under active overrides', () => {
+    const resolved = resolve(
+      model({
+        userDefaultReasoningEffort: 'max',
+        reasoningOverrides: {
+          model: { levels: ['low', 'medium', 'high', 'xhigh'], effortMap: { max: 'xhigh' } }
+        }
+      })
+    )
+    const invocation = resolveReasoningInvocation({
+      model: resolved.model,
+      profile: resolved.profile.wire,
+      selection: 'default'
+    })
+    expect(invocation.selection).toBe('xhigh')
+    expect(encodeReasoningInvocation(invocation)).toEqual({ reasoningEffort: 'xhigh' })
+  })
+
   it('previews a draft using current data without persisting its max ceiling', () => {
     const original = model()
     const preview = previewModelReasoning(makeProvider({ id: 'relay' }), original, 'openai-responses', 'max', {

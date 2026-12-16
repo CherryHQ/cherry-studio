@@ -193,11 +193,15 @@ export function resolveReasoningInvocation(input: ResolveReasoningInvocationInpu
   }
 
   const active = input.model.reasoning.effectiveOverrides
+  const effectiveRequested =
+    requested === 'default' && input.model.userDefaultReasoningEffort !== undefined
+      ? input.model.userDefaultReasoningEffort
+      : requested
   const selection =
     input.budgetTokens !== undefined
       ? 'auto'
       : active
-        ? (resolveReasoningEffortForModel(input.model, requested) ?? 'default')
+        ? (resolveReasoningEffortForModel(input.model, effectiveRequested) ?? 'default')
         : resolveSelection(input.selection, input.model)
   if (!selection) return omit('the model does not declare this effort', input.model, requested)
 
