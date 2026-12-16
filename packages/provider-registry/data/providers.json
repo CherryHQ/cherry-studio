@@ -2193,6 +2193,27 @@
       "name": "nvidia"
     },
     {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "IO Intelligence - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.intelligence.io.solutions/api/v1"
+        }
+      },
+      "id": "ionet",
+      "metadata": {
+        "website": {
+          "apiKey": "https://ai.io.net/ai/api-keys",
+          "docs": "https://io.net/docs/guides/intelligence/api-keys-and-secrets",
+          "models": "https://io.net/intelligence",
+          "official": "https://io.net/"
+        }
+      },
+      "name": "IO Intelligence"
+    },
+    {
       "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-responses",
       "description": "Grok - AI model provider",
@@ -3000,5 +3021,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "62582775d3f6fca2"
 }
