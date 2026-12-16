@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { appLanguageOptions } from '@renderer/i18n/languages'
 import en from '@renderer/i18n/locales/en-us.json'
 import { anyFileExt } from '@renderer/utils/file'
 import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
@@ -101,6 +102,24 @@ describe('Astra audio attachments', () => {
 
   it('advertises the accepted raw byte maximum in English', () => {
     expect(en['chat.input.unsupported_audio_file']).toContain(maxBytes.toLocaleString('en-US'))
+  })
+
+  const catalogs = import.meta.glob<Record<string, string>>('../../../../../i18n/locales/*.json', {
+    eager: true,
+    import: 'default'
+  })
+
+  it.each(appLanguageOptions)('formats the exact audio byte limit for $value', ({ value: locale }) => {
+    const catalog = catalogs[`../../../../../i18n/locales/${locale.toLowerCase()}.json`]
+    const warning = catalog['chat.input.unsupported_audio_file']
+    const formatter = new Intl.NumberFormat(locale)
+    expect(warning).toContain(formatter.format(maxBytes))
+    if (formatter.formatToParts(1.5).some((part) => part.type === 'decimal' && part.value === ',')) {
+      expect(warning).not.toContain('39,321,576')
+    }
+    if (locale === 'fr-FR') expect(warning).toContain('39\u202f321\u202f576')
+    if (locale === 'de-DE') expect(warning).toContain('39.321.576')
+    if (locale === 'en-US') expect(warning).toContain('39,321,576')
   })
 
   it('restricts chat audio regardless of extension case without restricting agent files', () => {
