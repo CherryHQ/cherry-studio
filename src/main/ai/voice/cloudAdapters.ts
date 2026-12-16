@@ -134,7 +134,7 @@ function assertAllowedVoiceBaseUrl(baseUrl: string): void {
   }
 }
 
-function resolveConnection({ provider, vendorId, apiModelId, model }: CloudModel, endpoint?: EndpointType) {
+function resolveConnection({ provider, vendorId, apiModelId }: CloudModel, endpoint?: EndpointType) {
   let baseUrl = withoutTrailingSlash(getBaseUrl(provider, endpoint).trim())
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
   if (isOpenAiAudio(vendorId)) baseUrl = formatApiHost(baseUrl)
@@ -145,13 +145,13 @@ function resolveConnection({ provider, vendorId, apiModelId, model }: CloudModel
   if (vendorId !== 'volcengine') return { baseUrl, headers }
 
   const appId = (headers.get('X-Api-App-Id') ?? headers.get('X-Api-App-Key'))?.trim() || undefined
-  if (!appId && (isRealtimeModel(model) || apiModelId === 'seed-tts-1.1')) {
+  if (!appId && apiModelId === 'seed-tts-1.1') {
     throw new VoiceRuntimeError('invalid_request')
   }
   const resourceId =
     headers.get('X-Api-Resource-Id')?.trim() ||
     (apiModelId === 'seed-tts-2.0' || apiModelId === 'doubao-tts-bigmodel' ? 'seed-tts-2.0' : undefined)
-  for (const name of ['X-Api-App-Key', 'X-Api-App-Id', 'X-Api-Access-Key', 'X-Api-Resource-Id']) {
+  for (const name of ['X-Api-App-Key', 'X-Api-App-Id', 'X-Api-Access-Key', 'X-Api-Key', 'X-Api-Resource-Id']) {
     headers.delete(name)
   }
   return { baseUrl, ...(appId ? { appId } : {}), resourceId, headers }

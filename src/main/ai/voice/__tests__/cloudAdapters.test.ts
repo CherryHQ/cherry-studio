@@ -44,14 +44,19 @@ function pcmResponse(...chunks: Uint8Array[]): Response {
 function configure(
   providerId: string,
   apiModelId: string,
-  capability: typeof MODEL_CAPABILITY.AUDIO_GENERATION | typeof MODEL_CAPABILITY.AUDIO_TRANSCRIPT,
+  capability:
+    | typeof MODEL_CAPABILITY.AUDIO_GENERATION
+    | typeof MODEL_CAPABILITY.AUDIO_TRANSCRIPT
+    | typeof MODEL_CAPABILITY.REALTIME,
   baseUrl: string,
   extraHeaders?: Record<string, string>
 ) {
   const endpoint =
     capability === MODEL_CAPABILITY.AUDIO_GENERATION
       ? ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH
-      : ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION
+      : capability === MODEL_CAPABILITY.AUDIO_TRANSCRIPT
+        ? ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION
+        : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   vi.mocked(providerService.getByProviderId).mockReturnValue(
     makeProvider({
       id: providerId,
@@ -335,6 +340,22 @@ describe('cloud voice execution', () => {
     expect(headers.get('X-Api-App-Id')).toBe('app-id')
     expect(headers.get('X-Api-Access-Key')).toBe(key)
     expect(headers.get('X-Api-Resource-Id')).toBe('seed-tts-2.0')
+
+    const realtimeId = configure(
+      'volcengine-speech',
+      'doubao-realtime',
+      MODEL_CAPABILITY.REALTIME,
+      'https://openspeech.example'
+    )
+    expect(getCloudVoiceStatus(realtimeId)).toEqual({ status: 'ready' })
+
+    const legacyV1Id = configure(
+      'volcengine-speech',
+      'seed-tts-1.1',
+      MODEL_CAPABILITY.AUDIO_GENERATION,
+      'https://openspeech.example'
+    )
+    expect(getCloudVoiceStatus(legacyV1Id)).toEqual({ status: 'failed', reason: 'invalid_request' })
   })
 
   it('rejects unsupported vendor capabilities in getCloudVoiceStatus consistently with execution', () => {
