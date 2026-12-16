@@ -193,6 +193,33 @@ describe('Chart external pie legend', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('restores the canvas legend when leaving the external timeline legend', async () => {
+    const user = userEvent.setup()
+    const externalLegend = { label: 'Chart legend', entries: data.map(({ name }) => ({ id: name, name })) }
+    const chart = (external: boolean) => (
+      <Chart
+        type="pie"
+        ariaLabel="Usage pie"
+        data={data}
+        timeline={{ currentIndex: 0, frames }}
+        externalLegend={external ? externalLegend : undefined}
+      />
+    )
+    const currentLegend = () => {
+      const instance = vi.mocked(init).mock.results.at(-1)?.value
+      return (instance?.getOption().legend as Array<{ show: boolean; selected: Record<string, boolean> }>)[0]
+    }
+    const { rerender } = render(chart(false))
+    expect(currentLegend().show).toBe(true)
+    rerender(chart(true))
+    await user.click(screen.getByRole('button', { name: 'A' }))
+    expect(currentLegend()).toMatchObject({ show: false, selected: { A: false } })
+    rerender(chart(false))
+    expect(screen.queryByRole('group', { name: 'Chart legend' })).toBeNull()
+    expect(currentLegend().show).toBe(true)
+    expect(currentLegend().selected.A).not.toBe(false)
+  })
+
   it('does not add DOM legend buttons to default pie charts', () => {
     render(<Chart type="pie" ariaLabel="Spending" data={data} />)
     expect(screen.queryByRole('button')).toBeNull()

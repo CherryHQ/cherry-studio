@@ -43,8 +43,10 @@ export function Chart(props: ChartProps) {
   )
   const [legendAllDeselected, setLegendAllDeselected] = useState(false)
 
+  // Switching legend owners must not reuse the timeline legend model.
   const chart = (
     <Echarts
+      key={externalLegend ? 'external-legend' : 'canvas-legend'}
       ariaLabel={props.ariaLabel}
       className={props.className}
       hoverLegendSeries={props.type !== 'pie' && props.sortLegendOnHover ? props.series : undefined}
