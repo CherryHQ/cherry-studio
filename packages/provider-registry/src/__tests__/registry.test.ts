@@ -22,6 +22,33 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships UncensoredLabs as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('uncensoredlabs')
+
+    expect(provider).toMatchObject({
+      name: 'UncensoredLabs',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://uncensoredlabs.dev/v1',
+          modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://uncensoredlabs.dev/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://uncensoredlabs.dev/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://uncensoredlabs.dev/dashboard/keys',
+          docs: 'https://uncensoredlabs.dev/docs',
+          models: 'https://uncensoredlabs.dev/models',
+          official: 'https://uncensoredlabs.dev'
+        }
+      }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
