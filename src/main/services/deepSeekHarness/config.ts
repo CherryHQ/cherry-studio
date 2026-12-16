@@ -469,10 +469,11 @@ function renderHeadlessProfile(snapshot: FileSnapshot): string {
 
 /**
  * Repairs a `version: 1` credentials document in place so DSH 0.1.1 accepts it:
- * ensures `refs` is a mapping, drops stale managed top-level keys Cherry used
- * to write there, and nests any other valid top-level string entry under
- * `refs:` (mirroring DSH's own flat-layout migration). Returns whether the
- * document was mutated.
+ * resets a scalar `refs` but never discards a sequence/collection, drops stale
+ * managed top-level keys Cherry used to write there, and nests any other valid
+ * top-level string entry under `refs:` only when no nested value exists
+ * (mirroring DSH's own flat-layout migration). Returns whether the document
+ * was mutated.
  */
 function healVersionedCredentialsDocument(document: Document): boolean {
   let mutated = false
