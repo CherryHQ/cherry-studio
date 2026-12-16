@@ -727,6 +727,16 @@ export class AcpConnection extends LocalConnection {
       }
       const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
       if (!selection.model) return
+      // Antigravity can start without a model selector. Leave its native default in effect
+      // for an inherited preference, but never silently drop a gateway binding or explicit override.
+      if (
+        this.config.presetId === 'antigravity-acp' &&
+        !boundGateway &&
+        !this.target.sessionModelOverride &&
+        session.acp.model.status === 'unsupported'
+      ) {
+        return
+      }
       const available = session.acp.model.models.map(({ id }) => id)
       const model = boundGateway
         ? resolveConfiguredAcpModel(this.config.presetId, selection.model, available)
