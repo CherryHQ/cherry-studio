@@ -71,7 +71,7 @@ import {
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { imageExts } from '@shared/utils/file'
+import { imageExts, videoExts } from '@shared/utils/file'
 import { isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -1568,6 +1568,17 @@ const ChatComposerInner = ({
     enabled: isActiveTab && Boolean(chatWrite) && !clearContextDisabled
   })
 
+  const validateAttachments = useCallback(
+    (attachments?: readonly { ext: string; size: number }[]) => {
+      const rejected = attachments?.find((file) => !acceptsFile(file))
+      if (!rejected) return true
+      const video = videoExts.includes(rejected.ext.toLowerCase())
+      toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      return false
+    },
+    [acceptsFile, t]
+  )
+
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
@@ -1596,10 +1607,7 @@ const ChatComposerInner = ({
         })
       })
       if (!payload) return null
-      if (payload.attachments?.some((file) => !acceptsFile(file))) {
-        toast.error(t('chat.input.unsupported_audio_file'))
-        return null
-      }
+      if (!validateAttachments(payload.attachments)) return null
 
       const tokenIds = getComposerTokenIds(draft.tokens)
       const knowledgeBaseIds = selectedKnowledgeBasesInScope
@@ -1611,8 +1619,7 @@ const ChatComposerInner = ({
       }
     },
     [
-      acceptsFile,
-      t,
+      validateAttachments,
       assistantId,
       chatTarget,
       fastMode,
@@ -1793,10 +1800,7 @@ const ChatComposerInner = ({
       const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
-      if (newFiles.some((file) => !acceptsFile(file))) {
-        toast.error(t('chat.input.unsupported_audio_file'))
-        return null
-      }
+      if (!validateAttachments(newFiles)) return null
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -1822,7 +1826,7 @@ const ChatComposerInner = ({
         .map((base) => base.id)
       return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
     },
-    [files, selectedKnowledgeBasesInScope, acceptsFile, t]
+    [files, selectedKnowledgeBasesInScope, validateAttachments]
   )
 
   /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */

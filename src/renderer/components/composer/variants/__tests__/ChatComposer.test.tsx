@@ -4986,11 +4986,22 @@ describe('ChatComposer', () => {
 
   it.each(
     ['openai', 'aihubmix'].flatMap((preset) =>
-      [false, true].flatMap((editing) => ['.aac', '.flac', '.wav'].map((ext) => ({ preset, editing, ext })))
+      [false, true].flatMap((editing) =>
+        (preset === 'aihubmix' ? ['.aac', '.flac', '.wav', '.mp4'] : ['.aac', '.flac', '.wav']).map((ext) => ({
+          preset,
+          editing,
+          ext
+        }))
+      )
     )
-  )('rejects incompatible synced $preset audio $ext on edit=$editing', async ({ preset, editing, ext }) => {
+  )('rejects incompatible synced $preset media $ext on edit=$editing', async ({ preset, editing, ext }) => {
     mocks.providerPreset = preset
-    mocks.model = { ...model, apiModelId: 'gpt-6.3-astra', capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] }
+    const video = ext === '.mp4'
+    mocks.model = {
+      ...model,
+      apiModelId: 'gpt-6.3-astra',
+      capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION, MODEL_CAPABILITY.VIDEO_RECOGNITION]
+    }
     const onSend = vi.fn()
     const editMessage = vi.fn()
     const forkAndResend = vi.fn()
@@ -5016,7 +5027,7 @@ describe('ChatComposer', () => {
       path: '/tmp/recording' + ext,
       ext,
       size: ext === '.wav' ? 40 * 1024 * 1024 : 1024,
-      type: 'audio'
+      type: video ? 'video' : 'audio'
     } as any
     act(() => {
       mocks.files = [file]
@@ -5028,7 +5039,9 @@ describe('ChatComposer', () => {
         tokens: [{ id: 'file:audio-source', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
       })
     })
-    expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+    expect(toast.error).toHaveBeenCalledWith(
+      video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'
+    )
     expect(onSend).not.toHaveBeenCalled()
     expect(editMessage).not.toHaveBeenCalled()
     expect(forkAndResend).not.toHaveBeenCalled()

@@ -116,7 +116,7 @@ describe('Astra audio attachments', () => {
   })
 })
 
-it.each(['openai', 'aihubmix'])('validates synced %s Astra without endpoint metadata', (providerId) => {
+it.each(['openai', 'aihubmix'])('validates synced %s Astra media without endpoint metadata', (providerId) => {
   providers.splice(0, providers.length, {
     id: providerId,
     presetProviderId: providerId,
@@ -125,7 +125,7 @@ it.each(['openai', 'aihubmix'])('validates synced %s Astra without endpoint meta
     endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://example.test' } }
   } as Provider)
   const astra = {
-    ...model('synced-astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
+    ...model('synced-astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION, MODEL_CAPABILITY.VIDEO_RECOGNITION]),
     providerId,
     apiModelId: 'gpt-6.3-astra'
   }
@@ -134,5 +134,8 @@ it.each(['openai', 'aihubmix'])('validates synced %s Astra without endpoint meta
   expect(result.current.acceptsFile({ ext: '.aac', size: 1024 })).toBe(false)
   expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
   expect(result.current.acceptsFile({ ext: '.wav', size: 1024 })).toBe(true)
+  const videoSupported = providerId === 'openai'
+  expect(result.current.supportedExts.includes('.mp4')).toBe(videoSupported)
+  expect(result.current.acceptsFile({ ext: '.MP4', size: 1024 })).toBe(videoSupported)
   providers.length = 0
 })
