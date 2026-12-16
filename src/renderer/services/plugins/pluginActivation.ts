@@ -29,8 +29,14 @@ export type Activate = (event: string) => Promise<{
 }>
 type Manifest = ReturnType<typeof parseUiManifest>
 export type UiModule = UiPluginModule | (Manifest & { activate?: Activate })
+export interface SlotEntry extends Extension {
+  readonly pluginId: string
+  readonly sequence: number
+  readonly order: number
+  readonly id?: string
+}
 export type Contribution =
-  | (Extension & { sequence: number })
+  | SlotEntry
   | { actions: CommandBatch }
   | { settings: PluginSettingsContribution }
   | { locale: UiPluginI18nConfig }
@@ -168,8 +174,12 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
     if (batch.commands.some((command) => command.replaces)) consent ??= watchReplacement(pluginId, store)
     return add({ actions: compileActions(pluginId, batch, consent ?? (() => false)) })
   }
-  const contribute: UiPluginContext['contribute'] = (point, contribution) =>
-    add({ point, contribution, sequence: nextSequence() })
+  const contribute: UiPluginContext['contribute'] = (point, contribution) => {
+    const info = contribution && typeof contribution === 'object' ? contribution : {}
+    const id = 'id' in info && typeof info.id === 'string' ? info.id : undefined
+    const order = 'order' in info && typeof info.order === 'number' ? info.order : 100
+    return add({ point, contribution, pluginId, id, order, sequence: nextSequence() })
+  }
   try {
     if ('setup' in mod) {
       mod.setup({

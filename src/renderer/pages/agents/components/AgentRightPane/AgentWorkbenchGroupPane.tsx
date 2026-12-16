@@ -51,6 +51,10 @@ export interface WorkbenchGroupPaneRenderProps {
   ) => ReactNode
 }
 
+function retainWhenHidden(tab: WorkbenchOpenTab): boolean {
+  return tab.kind === 'file-browser' || (tab.kind === 'plugin' && tab.whenHidden === 'keep')
+}
+
 function getTabIconAndStatus(
   tab: WorkbenchOpenTab,
   t: ReturnType<typeof useTranslation>['t'],
@@ -289,11 +293,12 @@ function WorkbenchGroupPaneInner({
         ? t('agent.workbench.dock_unavailable_narrow')
         : undefined
 
-  const keptFileBrowserTabs = useMemo(
+  const retainedTabs = useMemo(
     () =>
-      groupKeys
-        .map((key) => tabMap.get(key))
-        .filter((tab): tab is Extract<WorkbenchOpenTab, { kind: 'file-browser' }> => tab?.kind === 'file-browser'),
+      groupKeys.flatMap((key) => {
+        const tab = tabMap.get(key)
+        return tab && retainWhenHidden(tab) ? [tab] : []
+      }),
     [groupKeys, tabMap]
   )
 
@@ -495,7 +500,7 @@ function WorkbenchGroupPaneInner({
             'relative min-h-0 flex-1 overflow-hidden',
             group === 'bottom' ? 'flex flex-col' : 'flex flex-col'
           )}>
-          {keptFileBrowserTabs.map((retainedTab) => {
+          {retainedTabs.map((retainedTab) => {
             const tabVisible = isGroupOpen && !showingLauncher && groupActive && retainedTab.key === activeKey
             return (
               <Activity key={retainedTab.key} mode={tabVisible ? 'visible' : 'hidden'}>
@@ -513,7 +518,7 @@ function WorkbenchGroupPaneInner({
               group={group}
               replaceTabKey={isNewTabKey(activeKey) ? activeKey : null}
             />
-          ) : activeTab && activeTab.kind !== 'file-browser' ? (
+          ) : activeTab && !retainWhenHidden(activeTab) ? (
             renderTabBody(activeTab, {
               active: groupActive,
               group,

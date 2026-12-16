@@ -188,10 +188,19 @@ export function usePluginRightPanelCapabilities<TScope>(
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const toSessionScopeRef = useRef(toSessionScope)
   toSessionScopeRef.current = toSessionScope
+  // Preserve React component identity when unrelated plugin changes rebuild the slot index.
+  const adapters = useMemo(
+    () => new WeakMap<RegisteredExtension<AgentRightPanelSlotContribution>, PluginRightPanelCapability<TScope>>(),
+    []
+  )
   return useMemo(() => {
     void snapshot.version
-    return registry
-      .getExtensions(agentRightPanelSlot)
-      .map((entry) => createPluginRightPanelCapability(entry, toSessionScopeRef))
-  }, [registry, snapshot.version])
+    return registry.getExtensions(agentRightPanelSlot).map((entry) => {
+      const current = adapters.get(entry)
+      if (current) return current
+      const adapter = createPluginRightPanelCapability(entry, toSessionScopeRef)
+      adapters.set(entry, adapter)
+      return adapter
+    })
+  }, [adapters, registry, snapshot.version])
 }

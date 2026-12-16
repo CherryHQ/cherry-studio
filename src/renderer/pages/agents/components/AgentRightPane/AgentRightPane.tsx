@@ -1535,17 +1535,7 @@ function AgentRightPaneStateProvider({
       pluginCapabilities.flatMap((cap) => {
         const resolved = cap.resolve(scope)
         if (!resolved) return []
-        return [
-          {
-            id: resolved.id,
-            pluginId: cap.pluginId,
-            titleKey: cap.titleKey,
-            instanceKey: resolved.instanceKey,
-            readiness: resolved.readiness,
-            canMaximize: resolved.canMaximize,
-            title: resolved.title
-          }
-        ]
+        return [{ ...resolved, pluginId: cap.pluginId, titleKey: cap.titleKey }]
       }),
     [pluginCapabilities, scope]
   )
@@ -1745,7 +1735,7 @@ function AgentWorkbenchRenderBridge({
           if (!cap) return null
           const PluginPanel = cap.component
           return (
-            <ErrorBoundary>
+            <ErrorBoundary key={tab.instanceKey}>
               <PluginPanel active={active} panelId={cap.contributionId} scope={scope} />
             </ErrorBoundary>
           )

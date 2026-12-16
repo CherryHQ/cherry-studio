@@ -14,8 +14,7 @@ import {
 } from '@cherrystudio/plugin-sdk/ui'
 import { buildIndex, type CommandBatch } from '@renderer/services/command'
 
-import type { UiModule, activateUiPlugin } from './pluginActivation'
-import type { Extension } from './pluginManifest'
+import type { SlotEntry, UiModule, activateUiPlugin } from './pluginActivation'
 
 export interface UiRegistration {
   module: UiModule
@@ -50,20 +49,12 @@ function localeEvent(pluginId: string, configs: UiPluginI18nConfig[]): PluginI18
     : { type: 'dispose', pluginId }
 }
 
-interface SlotEntry extends RegisteredExtension<unknown> {
-  sequence: number
-  order: number
-  id?: string
-}
 interface Slot {
   point: ExtensionPoint<unknown>
   entries: SlotEntry[]
 }
-function append(
-  slots: Map<string, Slot>,
-  pluginId: string,
-  { point, contribution, sequence }: Extension & { sequence: number }
-) {
+function append(slots: Map<string, Slot>, entry: SlotEntry) {
+  const { point, pluginId, id } = entry
   const slot = slots.get(point.id) ?? { point, entries: [] as SlotEntry[] }
   if (slot.point !== point) throw new Error(`Conflicting extension point "${point.id}"`)
   const { entries } = slot
@@ -73,12 +64,8 @@ function append(
     entries.filter((e) => e.pluginId === pluginId).length >= maxPerPlugin
   )
     throw new PluginError(PluginErrorCode.QUOTA_EXCEEDED, `Extension quota exceeded for "${point.id}"`)
-  const info = contribution && typeof contribution === 'object' ? contribution : {}
-  const id = 'id' in info && typeof info.id === 'string' ? info.id : undefined
-  if (id && entries.some((entry) => entry.id === id))
-    throw new Error(`Duplicate contribution "${id}" for "${point.id}"`)
-  const order = 'order' in info && typeof info.order === 'number' ? info.order : 100
-  entries.push({ pluginId, contribution, id, order, sequence })
+  if (id && entries.some((item) => item.id === id)) throw new Error(`Duplicate contribution "${id}" for "${point.id}"`)
+  entries.push(entry)
   slots.set(point.id, slot)
 }
 
@@ -96,7 +83,7 @@ export function projectUi(modules: ReadonlyMap<string, UiRegistration>, version:
     const configs = module.i18n ? [module.i18n] : []
     let replaces = false
     for (const entry of active?.entries ?? []) {
-      if ('point' in entry) append(slots, pluginId, entry)
+      if ('point' in entry) append(slots, entry)
       else if ('actions' in entry) {
         commandOwners.add(pluginId)
         actions.push(entry.actions)

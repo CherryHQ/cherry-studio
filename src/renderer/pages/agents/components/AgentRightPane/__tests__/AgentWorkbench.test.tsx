@@ -14,7 +14,7 @@ import {
   PluginUiHostProvider,
   defineUiPlugin
 } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
@@ -1024,6 +1024,77 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it.each(['keep', 'close'] as const)(
+    'honors plugin whenHidden=%s across tab switches and releases disabled panels',
+    async (whenHidden) => {
+      const user = userEvent.setup()
+      const panel: AgentRightPanelSlotContribution = {
+        id: 'inspector',
+        icon: Puzzle,
+        whenHidden,
+        resolve: (scope) => ({ instanceKey: scope.sessionId, title: 'Inspector', readiness: 'ready' }),
+        component: () => <input aria-label="Draft" />
+      }
+      registerCustomPlugin(
+        defineUiPlugin({
+          id: 'plugin.inspector',
+          setup(ctx) {
+            ctx.slots.register(agentRightPanelSlot, panel)
+          }
+        })
+      )
+      render(<TestWorkbenchHarness />)
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      await user.click(screen.getByTestId('workbench-tool-tile-inspector'))
+      const draft = screen.getByRole('textbox', { name: 'Draft' })
+      await user.type(draft, 'local edits')
+      await openLauncherViaPlus(user)
+      if (whenHidden === 'keep') {
+        expect(draft).toBeInTheDocument()
+        expect(draft).not.toBeVisible()
+      } else {
+        expect(draft).not.toBeInTheDocument()
+      }
+      act(() => registerCustomPlugin(defineUiPlugin({ id: 'plugin.unrelated', setup() {} })))
+      await user.click(screen.getByRole('tab', { name: 'Inspector' }))
+      expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue(whenHidden === 'keep' ? 'local edits' : '')
+      act(() => {
+        uiPluginRegistry.disablePlugin('plugin.inspector')
+        uiPluginRegistry.enablePlugin('plugin.inspector')
+      })
+      const fresh = screen.getByRole('textbox', { name: 'Draft' })
+      expect(fresh).toHaveValue('')
+      await openLauncherViaPlus(user)
+      act(() => uiPluginRegistry.disablePlugin('plugin.inspector'))
+      expect(fresh).not.toBeInTheDocument()
+    }
+  )
+
+  it('retains the same sandboxed frame while its workbench tab is hidden', async () => {
+    const user = userEvent.setup()
+    customPluginDisposables.push(
+      uiPluginRegistry.registerManifest({
+        id: 'fixture.web',
+        engines: { cherry: 1 },
+        execution: 'sandboxed-ui',
+        contributes: {
+          panels: [
+            { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
+          ]
+        }
+      })
+    )
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-plugin.fixture.web.preview'))
+    const frame = screen.getByTitle('plugin.fixture.web.preview')
+    await openLauncherViaPlus(user)
+    expect(frame).not.toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Preview' }))
+    expect(screen.getByTitle('plugin.fixture.web.preview')).toBe(frame)
+    expect(frame).toBeVisible()
   })
 
   it('AC7: opted-in plugin appears with one-visit New badge when installed dynamically; unlisted plugin stays explicit-only; disabling active plugin closes cleanly', async () => {
