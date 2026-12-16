@@ -247,6 +247,29 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('文件')).toBeInTheDocument()
   })
 
+  it('distinguishes retained directory names with edge spaces while preserving their source paths', () => {
+    const names = ['Docs', 'Docs ', '   ', ' My Notes']
+    render(
+      <>
+        {names.map((name, index) => (
+          <KnowledgeItemRow
+            key={name}
+            item={{
+              ...createDirectoryItem({ id: String(index) }),
+              data: { source: `/tmp/${name}`, relativePath: name }
+            }}
+            {...defaultHandlers}
+          />
+        ))}
+      </>
+    )
+
+    expect(screen.getByText('Docs')).toBeVisible()
+    expect(screen.getByText('Docs␣')).toHaveAttribute('title', '/tmp/Docs ')
+    expect(screen.getByText('␣␣␣')).toHaveAttribute('title', '/tmp/   ')
+    expect(screen.getByText('␣My Notes')).toBeVisible()
+  })
+
   it('renders the completed status label for ready items', () => {
     render(<KnowledgeItemRow item={createFileItem({ id: 'file-1', status: 'completed' })} {...defaultHandlers} />)
 

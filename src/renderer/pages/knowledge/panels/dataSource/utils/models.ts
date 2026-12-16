@@ -152,7 +152,15 @@ export const dataSourceTypeDisplayConfig: DataSourceTypeDisplayConfigMap = {
       icon: Folder,
       iconClassName: 'text-violet-500'
     },
-    getTitle: (item) => getKnowledgeItemDisplayTitle(item),
+    getTitle: (item) => {
+      // Keep All can retain distinct paths whose basenames differ only by edge spaces.
+      const path = item.data.relativePath || item.data.source
+      const name = path
+        .replace(/[/\\]+$/, '')
+        .split(/[/\\]/)
+        .pop()
+      return name ? name.replace(/^ +| +$/g, (spaces) => '␣'.repeat(spaces.length)) : getKnowledgeItemDisplayTitle(item)
+    },
     getSuffix: () => '',
     getMetaParts: (item, { language }) => getRelativeMetaParts(item.updatedAt, language),
     getStatus: resolveDataSourceStatusViewModel
