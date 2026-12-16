@@ -224,8 +224,11 @@ export class AgentWorkspaceStorageService extends BaseService {
     )
   }
 
-  /** Reserves an environment directory against concurrent workspace registration while releasing. */
+  /** Protects an environment during provisioning, rollback or release. */
   reserveEnvironmentPath(envPath: string): () => void {
+    if ([...this.reservations].some((reservation) => reservation.overlaps(envPath))) {
+      throw new Error('Workspace storage is in use; retry after the operation completes')
+    }
     const paths = [envPath]
     const reserved = resolvePathVariantsSafe(envPath)
     const reservation = {

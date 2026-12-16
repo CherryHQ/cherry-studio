@@ -11,6 +11,8 @@ sources:
   - src/main/data/services/AgentSessionService.ts
   - src/main/data/db/schemas/agentSession.ts
   - src/main/ai/agents/runAgentTask.ts
+  - src/main/ai/agents/taskRunSession.ts
+  - src/main/ai/agents/taskRunResult.ts
   - src/main/ai/agents/heartbeatSchedule.ts
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
@@ -155,12 +157,37 @@ use the heartbeat toggle off/on to reset that pause explicitly.
 
 ## Background sessions and conversation navigation
 
-`agent_session.type` distinguishes `conversation` from `background`. Heartbeat
-runs create background sessions, including replacements after failed admission;
-owned child archives also use this classification and an `ownerSessionId` pointing
-to the root product session. Ordinary scheduled tasks retain their conversation
-behavior. The type is internal
+`agent_session.type` distinguishes `conversation` from `background`. Every
+scheduled run, heartbeat or task, runs in a new background session owned by its
+task (`taskId`); owned child archives also use this classification and an
+`ownerSessionId` pointing to the root product session. The type is internal
 to Main and is not a renderer-controlled visibility flag.
+
+## Scheduled task runs
+
+`taskRunSession.ts` opens each run's session. A new-session task starts from empty
+context in the task's workspace. An existing-session task (`reuseSession`) forks its
+bound conversation, the task's `isTaskReuseTarget` session, at the newest successful
+reply with a fork checkpoint. The fork is a background session of the task that
+references the bound conversation's workspace and environment instead of copying
+them. When the runtime has no desktop fork, the conversation has no forkable reply,
+or fork preparation fails, the run starts from empty context in the same workspace.
+Its audit row records `contextSource: 'fresh'` with the reason; a forked run
+records `fork`, and other runs record no context source. A lost bound
+conversation is replaced and bound as before.
+
+A run of a task does not start while another run of that task is running: the start
+write in `agent_task_run` marks it `coalesced` instead, in the same transaction
+that checks for a running record whose job still runs. The job output stays
+`skipped` with reason code `run-in-progress` for older readers.
+
+A run ends with a JSON result, `{summary, report}` (`taskRunResult.ts`). The summary
+is one sentence for the user and is stored in the audit row; the report is text for
+the Agent in the receiving conversation, or null. A run session's runtime enforces
+the schema: Claude Code through `outputFormat`, Codex through `outputSchema` on
+prompt turns, and Pi Durable through a root-only `onYield` hook that asks once more.
+A final reply that is still not a valid result keeps its text as the report and
+stores no summary.
 
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
 `all-conversations` scope. Desktop DataApi chooses ordinary discovery; remote

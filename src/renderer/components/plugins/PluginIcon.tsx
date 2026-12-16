@@ -7,11 +7,13 @@ import {
   type PluginIconDescriptor,
   type PluginIconProps,
   type PluginSvgIcon,
-  resolvePluginSvgIconSrc,
-  type UiPluginRegistry,
-  useUiPluginRegistrySnapshot
+  resolvePluginSvgIconSrc
 } from '@cherrystudio/plugin-sdk/ui'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  type UiPluginRegistry,
+  uiPluginRegistry,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { cn } from '@renderer/utils/style'
 
 export interface RenderPluginIconProps {
@@ -120,7 +122,7 @@ export function PluginPageTabIcon({
   const entry = useMemo(() => {
     void snapshot.version
     return registry
-      .getSlotEntries(appLaunchpadPageSlot)
+      .getExtensions(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginId && item.contribution.id === pageId)
   }, [pageId, pluginId, registry, snapshot.version])
 

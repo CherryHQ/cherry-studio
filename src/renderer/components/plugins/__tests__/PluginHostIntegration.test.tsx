@@ -13,8 +13,8 @@ import {
   getPluginI18nNamespace,
   PluginDiffView,
   PluginScopeProvider,
-  UiPluginRegistry,
   usePluginContextKey,
+  useHostActions,
   usePluginRpcClient,
   usePluginTranslation
 } from '@cherrystudio/plugin-sdk/ui'
@@ -31,13 +31,16 @@ import { CommandContextKeyProvider } from '@renderer/components/command/CommandC
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
-import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
+import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { popup } from '@renderer/services/popup'
 
 import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
 import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
+import { PluginPanelSessionContext, PluginSessionHost, useRegisterPluginSender } from '../PluginSessionHost'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -60,6 +63,157 @@ describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
   })
+
+  it('replaces a package once and ignores earlier removals after a same-ID reinstall', async () => {
+    const registry = new UiPluginRegistry()
+    const id = 'fixture.revision'
+    const enabled = { id, installState: 'installed-enabled' }
+    const removed = { id, installState: 'uninstalled' }
+    const data = {
+      id,
+      engines: { cherry: 1 },
+      execution: 'data',
+      contributes: { settings: { titleKey: 'original', schema: [] } }
+    }
+    vi.spyOn(ipcApi, 'request').mockResolvedValue(data)
+    await registry.sync({ ...enabled, revision: 1 })
+    await registry.sync({ ...removed, revision: 2 })
+    await registry.sync({ ...enabled, revision: 3 })
+    await registry.sync({ ...removed, revision: 2 })
+    expect(registry.isEnabled(id)).toBe(true)
+    const seen: string[] = []
+    const stop = registry.subscribe(() => seen.push(registry.getSettingsPage(id)?.contribution.titleKey ?? 'missing'))
+    vi.mocked(ipcApi.request).mockResolvedValue({
+      ...data,
+      contributes: { settings: { titleKey: 'updated', schema: [] } }
+    })
+    await registry.sync({ ...enabled, revision: 4 })
+    expect(seen).toEqual(['updated'])
+    stop()
+    registry.releaseInstallations()
+  })
+
+  it('never restores stale manifest reads and isolates installed webviews on hide', async () => {
+    const registry = new UiPluginRegistry()
+    const id = 'fixture.isolated'
+    const summary = { id, installState: 'installed-enabled' }
+    const data = {
+      id,
+      execution: 'sandboxed-ui',
+      engines: { cherry: 1 },
+      contributes: {
+        panels: [
+          {
+            id: 'report',
+            title: 'Report',
+            view: { mode: 'webview', entry: '<b>hello</b><script>test()</script><img src="https://example.org" />' }
+          }
+        ]
+      }
+    }
+    expect(() => parseUiManifest({ ...data, execution: 'declarative' })).toThrow()
+    const pending = Promise.withResolvers<unknown>()
+    vi.spyOn(ipcApi, 'request').mockResolvedValue(data).mockReturnValueOnce(pending.promise)
+    const loading = registry.sync(summary)
+    await registry.sync({ id, installState: 'installed-disabled' })
+    pending.resolve(data)
+    await loading
+    await registry.sync(summary, true)
+    expect(registry.isRegistered(id)).toBe(false)
+    await registry.sync(summary)
+    const scope = { sessionId: 'one', workspaceId: 'ws', workspacePath: '/ws', isStreaming: false }
+    function Close() {
+      const actions = useRightPanelActions()
+      return (
+        <button type="button" onClick={() => actions.close()}>
+          close
+        </button>
+      )
+    }
+    function Harness() {
+      const capabilities = usePluginRightPanelCapabilities<AgentSessionScope>((s) => s, registry)
+      return (
+        <RightPanelProvider scope={scope} capabilities={capabilities} defaultOpen>
+          <Close />
+          <RightPanelViewport />
+        </RightPanelProvider>
+      )
+    }
+    render(<Harness />)
+    const frame = screen.getByTitle('plugin.fixture.isolated.report')
+    expect(frame).toHaveAttribute('sandbox', '')
+    expect(frame.getAttribute('srcdoc')).toContain('<b>hello</b>')
+    expect(frame.getAttribute('srcdoc')).not.toMatch(/<script|<img|example.org/)
+    expect(frame.getAttribute('srcdoc')).toContain("default-src 'none'")
+    fireEvent.click(screen.getByText('close'))
+    expect(frame).not.toBeInTheDocument()
+    act(() => registry.releaseInstallations())
+    expect(registry.isRegistered(id)).toBe(false)
+  })
+
+  it.each(['send', 'rename', 'foreign', 'cancel', 'stale', 'editor'])(
+    'authorizes only confirmed actions for the current session (%s)',
+    async (kind) => {
+      const id = 'fixture.actions-' + kind
+      const registration = uiPluginRegistry.registerPlugin(defineUiPlugin({ id, setup() {} }))
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(kind !== 'cancel')
+      const rename = vi.fn(async () => {})
+      const send = vi.fn(async () => true)
+      let actions!: ReturnType<typeof useHostActions>
+      function Panel() {
+        useRegisterPluginSender('one', kind === 'send' ? send : undefined)
+        actions = useHostActions()
+        return null
+      }
+      const { unmount } = render(
+        <CherryPluginUiHostProvider>
+          <PluginSessionHost session={{ id: 'one', name: 'One' }} rename={rename}>
+            <PluginScopeProvider pluginId={id}>
+              <PluginPanelSessionContext value={kind === 'editor' ? undefined : 'one'}>
+                <Panel />
+              </PluginPanelSessionContext>
+            </PluginScopeProvider>
+          </PluginSessionHost>
+        </CherryPluginUiHostProvider>
+      )
+      const original = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
+      Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+      try {
+        expect(actions.has('sendMessage')).toBe(kind === 'send')
+        expect(actions.has('updateResource')).toBe(kind !== 'editor')
+        if (kind === 'editor') {
+          await expect(actions.sendMessage({ sessionId: 'one', text: 'hi' })).rejects.toMatchObject({
+            code: 'PERMISSION_DENIED'
+          })
+          expect(confirm).not.toHaveBeenCalled()
+          return
+        }
+        if (kind === 'send') {
+          await actions.sendMessage({ sessionId: 'one', text: 'hi' })
+          expect(send).toHaveBeenCalledExactlyOnceWith({ text: 'hi' })
+        } else {
+          const request = actions.updateResource({
+            resourceId: kind === 'foreign' ? 'two' : 'one',
+            value: { name: 'New' }
+          })
+          if (kind === 'rename') {
+            await request
+            expect(rename).toHaveBeenCalledExactlyOnceWith('one', 'New')
+          } else {
+            if (kind === 'stale') unmount()
+            await expect(request).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+            expect(rename).not.toHaveBeenCalled()
+          }
+        }
+        expect(confirm).toHaveBeenCalledTimes(kind === 'foreign' || kind === 'stale' ? 0 : 1)
+      } finally {
+        if (original) Object.defineProperty(navigator, 'userActivation', original)
+        else Reflect.deleteProperty(navigator, 'userActivation')
+        unmount()
+        registration.dispose()
+      }
+    }
+  )
 
   it('bridges plugin right-panel slots into RightPanelProvider and isolates render crashes in ErrorBoundary', () => {
     const registry = new UiPluginRegistry()
@@ -529,6 +683,70 @@ describe('Renderer plugin host bridges', () => {
     })
     expect(testI18n.hasResourceBundle('en-US', getPluginI18nNamespace('fixture.pending.dispose'))).toBe(false)
     bridgeDisposable.dispose()
+  })
+
+  it('disposes panels that request close on hide and starts a fresh instance when reopened', () => {
+    const registry = new UiPluginRegistry()
+    function Panel() {
+      const [clicked, setClicked] = useState(false)
+      return (
+        <button type="button" onClick={() => setClicked(true)}>
+          {clicked ? 'changed' : 'fresh'}
+        </button>
+      )
+    }
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.optional',
+        setup(ctx) {
+          ctx.contribute(agentRightPanelSlot, {
+            id: 'optional',
+            whenHidden: 'close',
+            component: Panel,
+            resolve: () => ({ instanceKey: 'instance', title: 'Optional', readiness: 'ready', headerMode: 'content' })
+          })
+        }
+      })
+    )
+    function Controls() {
+      const actions = useRightPanelActions()
+      return (
+        <>
+          <button type="button" onClick={() => actions.close()}>
+            hide
+          </button>
+          <button type="button" onClick={() => actions.requestOpen('optional')}>
+            show
+          </button>
+        </>
+      )
+    }
+    function Harness() {
+      const scope: AgentSessionScope = {
+        sessionId: 's',
+        workspaceId: 'w',
+        workspacePath: '/workspace',
+        isStreaming: false
+      }
+      const capabilities = usePluginRightPanelCapabilities<AgentSessionScope>((scope) => scope, registry)
+      return (
+        <RightPanelProvider capabilities={capabilities} scope={scope} defaultPanelId="optional" defaultOpen>
+          <Controls />
+          <RightPanelViewport />
+        </RightPanelProvider>
+      )
+    }
+    render(
+      <CherryPluginUiHostProvider>
+        <Harness />
+      </CherryPluginUiHostProvider>
+    )
+    fireEvent.click(screen.getByText('fresh'))
+    expect(screen.getByText('changed')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('hide'))
+    expect(screen.queryByText('changed')).toBeNull()
+    fireEvent.click(screen.getByText('show'))
+    expect(screen.getByText('fresh')).toBeInTheDocument()
   })
 
   it('isolates throwing right-panel resolve() without breaking sibling plugin panels and updates reactively when scope.isStreaming flips', () => {
@@ -1052,5 +1270,53 @@ describe('Renderer plugin host bridges', () => {
     })
     expect(tabIconView.container.querySelector('img')).toBeNull()
     expect(tabIconView.container.querySelector('svg')).toBeInTheDocument()
+  })
+
+  it('resolves UiPluginRegistry.getPluginIcon with static settings fallback and clears on disposal', () => {
+    const registry = new UiPluginRegistry()
+    const ComponentIcon = () => null
+    const SettingsIcon = () => null
+
+    const regTopLevel = registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.icon-top',
+        icon: ComponentIcon,
+        svgIcon: '<svg viewBox="0 0 16 16"></svg>',
+        settings: {
+          titleKey: 'settings.title',
+          icon: SettingsIcon,
+          svgIcon: './fallback.svg'
+        },
+        setup() {}
+      })
+    )
+
+    const regDisabledSettings = registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.icon-settings',
+        settings: {
+          titleKey: 'settings.beta',
+          icon: SettingsIcon,
+          svgIcon: './beta.svg'
+        },
+        setup() {}
+      }),
+      { enabled: false }
+    )
+
+    expect(registry.getPluginIcon('fixture.icon-top')).toEqual({
+      icon: ComponentIcon,
+      svgIcon: '<svg viewBox="0 0 16 16"></svg>'
+    })
+    expect(registry.getPluginIcon('fixture.icon-settings')).toEqual({
+      icon: SettingsIcon,
+      svgIcon: './beta.svg'
+    })
+    expect(registry.getPluginIcon('fixture.missing')).toBeUndefined()
+
+    regTopLevel.dispose()
+    regDisabledSettings.dispose()
+    expect(registry.getPluginIcon('fixture.icon-top')).toBeUndefined()
+    expect(registry.getPluginIcon('fixture.icon-settings')).toBeUndefined()
   })
 })

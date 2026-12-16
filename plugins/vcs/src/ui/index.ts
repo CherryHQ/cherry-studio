@@ -2,7 +2,7 @@ import { GitBranch } from 'lucide-react'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
-  agentDiffSourceSlot,
+  agentDiffSourcePoint,
   agentSessionDetailsSlot,
   agentWorkspaceInlineStatusSlot,
   agentWorkspaceProvisionerOptionsSlot
@@ -93,6 +93,6 @@ export const vcsUiPlugin = defineUiPlugin({
       id: 'git-changes',
       component: GitChangesSection
     })
-    ctx.slots.register(agentDiffSourceSlot, vcsDiffSource)
+    ctx.contribute(agentDiffSourcePoint, vcsDiffSource)
   }
 })

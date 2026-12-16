@@ -167,11 +167,23 @@ export class JobService {
    * Used by handler.onSettled to implement circuit-breaker logic without a
    * separate tracker table — jobTable is the single source of truth.
    */
-  listRecentTerminalByScheduleId(scheduleId: string, limit: number): JobSnapshot[] {
+  listRecentTerminalByScheduleId(
+    scheduleId: string,
+    limit: number,
+    options?: { excludeOutputReasonCode?: string }
+  ): JobSnapshot[] {
     const rows = this.getDb()
       .select()
       .from(jobTable)
-      .where(and(eq(jobTable.scheduleId, scheduleId), inArray(jobTable.status, TERMINAL_JOB_STATUSES)))
+      .where(
+        and(
+          eq(jobTable.scheduleId, scheduleId),
+          inArray(jobTable.status, TERMINAL_JOB_STATUSES),
+          options?.excludeOutputReasonCode
+            ? sql`coalesce(json_extract(${jobTable.output}, '$.reasonCode'), '') != ${options.excludeOutputReasonCode}`
+            : undefined
+        )
+      )
       .orderBy(desc(jobTable.finishedAt))
       .limit(limit)
       .all()

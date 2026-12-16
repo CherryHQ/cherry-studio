@@ -4,7 +4,7 @@ import { ExternalLink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { appLaunchpadPageSlot, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
+import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { Sortable } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
@@ -22,7 +22,7 @@ import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import App from '@renderer/components/MiniApp/MiniApp'
@@ -36,7 +36,8 @@ import { getSidebarIconLabelKey } from '@renderer/i18n/label'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
-  usePluginsI18nVersion
+  usePluginsI18nVersion,
+  useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
@@ -93,7 +94,7 @@ export default function LaunchpadPage() {
   const uiPluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
   const pluginPageEntries = useMemo(() => {
     void uiPluginSnapshot.version
-    return uiPluginRegistry.getSlotEntries(appLaunchpadPageSlot)
+    return uiPluginRegistry.getExtensions(appLaunchpadPageSlot)
   }, [uiPluginSnapshot.version])
   const pluginPageIds = useMemo(() => pluginPageEntries.map((entry) => entry.pluginId), [pluginPageEntries])
   const pluginI18nVersion = usePluginsI18nVersion(pluginPageIds)
@@ -196,42 +197,39 @@ export default function LaunchpadPage() {
   )
 
   const getOpenMenuItems = useCallback(
-    (
-      destination: Parameters<SidebarActivationGateway['openWorkspace']>[0],
-      id: string
-    ): CommandContextMenuExtraItem[] => [
+    (destination: Parameters<SidebarActivationGateway['openWorkspace']>[0], id: string): MenuAction[] => [
       {
-        type: 'item',
+        type: 'command',
         id: `launchpad.open-in-new-tab.${id}`,
         label: t('common.open_in_new_tab'),
         icon: <ExternalLink size={14} />,
         enabled: canOpenTabs,
-        onSelect: () => openWorkspace(destination, 'new-tab')
+        run: () => openWorkspace(destination, 'new-tab')
       },
       {
-        type: 'item',
+        type: 'command',
         id: `launchpad.open-in-new-window.${id}`,
         label: t('tab.open_in_new_window'),
         icon: <OpenInNewWindowIcon size={14} />,
-        onSelect: () => openWorkspace(destination, 'new-window')
+        run: () => openWorkspace(destination, 'new-window')
       }
     ],
     [canOpenTabs, openWorkspace, t]
   )
 
   const getAppContextMenuItems = useCallback(
-    (favorite: SidebarAppId, url: string, title: string): CommandContextMenuExtraItem[] => {
+    (favorite: SidebarAppId, url: string, title: string): MenuAction[] => {
       const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.APP, favorite)
       const pinned = isPinned(target)
 
       return [
         ...getOpenMenuItems({ url, title }, favorite),
         {
-          type: 'item',
+          type: 'command',
           id: `launchpad.${pinned ? 'unpin-from-sidebar' : 'pin-to-sidebar'}.${favorite}`,
           label: t(pinned ? 'launchpad.unpin_from_sidebar' : 'launchpad.pin_to_sidebar'),
           icon: <SidebarShortcutIcon size={14} pinned={pinned} />,
-          onSelect: () => (pinned ? unpinFromSidebar(favorite) : pinToSidebar(favorite))
+          run: () => (pinned ? unpinFromSidebar(favorite) : pinToSidebar(favorite))
         }
       ]
     },
@@ -288,16 +286,16 @@ export default function LaunchpadPage() {
             `plugin.${entry.pluginId}.${entry.contribution.id}`
           ),
           {
-            type: 'item' as const,
+            type: 'command' as const,
             id: `launchpad.${pinnedToSidebar ? 'unpin-from-sidebar' : 'pin-to-sidebar'}.plugin.${entry.pluginId}.${entry.contribution.id}`,
             label: t(pinnedToSidebar ? 'launchpad.unpin_from_sidebar' : 'launchpad.pin_to_sidebar'),
             icon: <SidebarShortcutIcon size={14} pinned={pinnedToSidebar} />,
-            onSelect: () => {
+            run: () => {
               const nextPinned = !pinnedToSidebar
               setPinned(target, nextPinned, nextPinned ? title : undefined)
             }
           }
-        ]
+        ] satisfies MenuAction[]
       }
     })
   }, [getOpenMenuItems, isPinned, pluginI18nVersion, pluginPageEntries, setPinned, t])
@@ -341,7 +339,11 @@ export default function LaunchpadPage() {
   )
 
   const renderAppMenuItem = (item: (typeof appMenuItems)[number]) => (
-    <CommandContextMenu key={item.id} location="webcontents.context" extraItems={item.menuItems}>
+    <CommandContextMenu
+      key={item.id}
+      location="resource.context"
+      target={{ resourceId: item.id }}
+      contributions={item.menuItems}>
       <button
         type="button"
         data-dnd-row-control
@@ -372,7 +374,7 @@ export default function LaunchpadPage() {
         onHide={hideMiniApp}
         onRemoveCustom={removeCustomMiniApp}
         onToggleSidebarFavorite={toggleMiniApp}
-        extraMenuItems={getOpenMenuItems(
+        openActions={getOpenMenuItems(
           {
             url: `/app/mini-app/${encodeURIComponent(app.appId)}`,
             title: app.nameKey ? t(app.nameKey) : app.name,
@@ -390,7 +392,7 @@ export default function LaunchpadPage() {
 
   const renderPluginPageItem = (item: (typeof pluginPageItems)[number]) => (
     <div key={item.id} className={LAUNCHPAD_ITEM_CLASS}>
-      <CommandContextMenu location="webcontents.context" extraItems={item.menuItems}>
+      <CommandContextMenu location="resource.context" target={{ resourceId: item.id }} contributions={item.menuItems}>
         <button
           type="button"
           onClick={() => void navigateToUrl(item.url)}

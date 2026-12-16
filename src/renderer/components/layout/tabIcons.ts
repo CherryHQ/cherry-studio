@@ -58,7 +58,7 @@ export function getTabIcon(tab: Tab): IconComponent {
   const pluginTarget = parsePluginPagePathname(pathname)
   if (pluginTarget) {
     const entry = uiPluginRegistry
-      .getSlotEntries(appLaunchpadPageSlot)
+      .getExtensions(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginTarget.pluginId && item.contribution.id === pluginTarget.pageId)
     return entry ? createPluginIconComponent(entry.contribution) : Blocks
   }

@@ -496,7 +496,7 @@ const pluginPageProvider: SidebarShortcutProvider = {
     validates(SIDEBAR_SHORTCUT_PROVIDER_IDS.PLUGIN_PAGE, target) &&
     decodePluginPageShortcutResourceId(target.locator.resourceId) !== null,
   async resolveMany(targets) {
-    const entries = uiPluginRegistry.getSlotEntries(appLaunchpadPageSlot)
+    const entries = uiPluginRegistry.getExtensions(appLaunchpadPageSlot)
     const result = new Map<string, ResolvedShortcut>()
     for (const target of targets) {
       const parsed = decodePluginPageShortcutResourceId(target.locator.resourceId)
@@ -554,7 +554,7 @@ const pluginPageProvider: SidebarShortcutProvider = {
     const parsed = decodePluginPageShortcutResourceId(target.locator.resourceId)
     if (!parsed) return
     const entry = uiPluginRegistry
-      .getSlotEntries(appLaunchpadPageSlot)
+      .getExtensions(appLaunchpadPageSlot)
       .find((candidate) => candidate.pluginId === parsed.pluginId && candidate.contribution.id === parsed.pageId)
     const url = buildPluginPageUrl(parsed.pluginId, parsed.pageId)
     const title = entry

@@ -72,14 +72,14 @@ vi.mock('@cherrystudio/ui', async () => {
 })
 
 // The row's actions live behind a whole-row right-click menu (CommandContextMenu). Stub it as a
-// wrapper that opens on contextMenu and renders the `extraItems` as plain buttons so tests can
+// wrapper that opens on contextMenu and renders the `contributions` as plain buttons so tests can
 // open the menu with a right-click and click an action.
-type StubExtraItem = {
-  type: 'item' | 'submenu' | 'separator'
+type StubMenuAction = {
+  type: 'command' | 'submenu' | 'separator'
   id?: string
   label?: string
   destructive?: boolean
-  onSelect?: () => void
+  run?: () => void
 }
 
 vi.mock('@renderer/components/command', async () => {
@@ -88,11 +88,11 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandContextMenu: ({
       children,
-      extraItems = [],
+      contributions = [],
       onOpenChange
     }: {
       children: ReactNode
-      extraItems?: StubExtraItem[]
+      contributions?: StubMenuAction[]
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
@@ -109,14 +109,14 @@ vi.mock('@renderer/components/command', async () => {
           </div>
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                       onOpenChange?.(false)
                     }}>
@@ -130,7 +130,7 @@ vi.mock('@renderer/components/command', async () => {
     },
     // The hover "more" button opens the same item model on click. Stub it as a toggle on the
     // trigger (mirroring the real asChild) so tests can open the menu and click an action.
-    CommandPopupMenu: ({ children, extraItems = [] }: { children: ReactNode; extraItems?: StubExtraItem[] }) => {
+    CommandPopupMenu: ({ children, contributions = [] }: { children: ReactNode; contributions?: StubMenuAction[] }) => {
       const [open, setOpen] = React.useState(false)
       const trigger = React.isValidElement(children)
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -147,14 +147,14 @@ vi.mock('@renderer/components/command', async () => {
           {trigger}
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                     }}>
                     {item.label}

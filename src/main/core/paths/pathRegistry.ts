@@ -315,6 +315,7 @@ export function buildPathRegistry() {
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
     'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    'feature.plugins.uninstalls': path.join(appUserDataData, '.plugin-uninstalls'),
     'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
     // Files / Notes / Knowledgebase
@@ -608,6 +609,7 @@ const NO_ENSURE = [
   'feature.plugins.data',
   'feature.plugins.user_assets',
   'feature.plugins.packages',
+  'feature.plugins.uninstalls',
   'feature.plugins.staging'
 ] as const satisfies readonly NoEnsureEntry[]
 

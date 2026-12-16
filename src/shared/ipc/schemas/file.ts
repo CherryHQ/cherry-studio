@@ -142,6 +142,10 @@ const clipboardCopyStatusSchema = z.union([
  */
 export const fileRequestSchemas = {
   ...fileEditRequestSchemas,
+  'file.save_text': defineRoute({
+    input: z.strictObject({ name: SafeNameSchema, content: z.string().max(1024 * 1024) }),
+    output: z.boolean()
+  }),
   'file.read': defineRoute({ input: binaryReadInputSchema, output: binaryReadResultSchema }),
   // Plain-text read of an arbitrary path: UTF-8, or the detected encoding when asked.
   'file.read_text': defineRoute({

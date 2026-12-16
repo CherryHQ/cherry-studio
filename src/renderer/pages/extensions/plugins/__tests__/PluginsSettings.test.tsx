@@ -6,7 +6,7 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
-import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
@@ -15,7 +15,8 @@ import { ipcApi } from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
-  uiPluginRegistry
+  uiPluginRegistry,
+  UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
@@ -1056,10 +1057,21 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     unmount()
 
     // Now render detail page for the installed external plugin
+    let attempts = 0
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.get') return installedItem
+      if (route === 'plugin.get') return attempts ? null : installedItem
       if (route === 'plugin.settings.get') return { generation: 0, values: {} }
-      if (route === 'plugin.uninstall') return undefined
+      if (route === 'plugin.uninstall' && ++attempts === 1) {
+        emitIpcEvent('plugin.state_changed', {
+          id: 'cloudflare',
+          version: '1.0.4',
+          builtin: false,
+          installState: 'uninstalled',
+          runtimeState: 'disposed',
+          generation: 0
+        } satisfies PluginDescriptorSummary)
+        throw new Error('cleanup denied')
+      }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1081,7 +1093,13 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
     })
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
+    expect(navigateMock).not.toHaveBeenCalled()
+    const retry = await screen.findByRole('button', { name: /(retry|重试)/i })
+    await waitFor(() => expect(retry).toBeEnabled())
+    await user.click(retry)
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
+    expect(attempts).toBe(2)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare', cleanupOnly: true })
   })
 
   it('navigates when clicking a flat plugin list row and filters via search', async () => {
