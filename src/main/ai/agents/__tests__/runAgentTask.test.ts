@@ -84,6 +84,9 @@ vi.mock('@data/services/AgentService', () => ({
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { create: vi.fn(), getByTaskScheduleId: vi.fn() }
 }))
+vi.mock('@data/services/AgentTaskRunService', () => ({
+  agentTaskRunService: { recordRunSessionTx: vi.fn() }
+}))
 vi.mock('@data/services/JobScheduleService', () => ({
   jobScheduleService: { getById: vi.fn(), getByIdTx: vi.fn() }
 }))
@@ -104,6 +107,7 @@ import { application } from '@application'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { readHeartbeat } from '@main/ai/agents/heartbeat'
@@ -477,7 +481,7 @@ describe('runAgentTask', () => {
       await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
       captured.listeners[0].onDone({ status: 'completed' })
 
-      await expect(promise).resolves.toEqual({ kind: 'executed', result: 'Completed' })
+      await expect(promise).resolves.toEqual({ kind: 'executed', result: 'Completed', summary: null })
       expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-new' }))
       expect(agentSessionService.getByTaskScheduleId).not.toHaveBeenCalled()
       expect(mockBindTaskSessionReuse).not.toHaveBeenCalled()
@@ -604,7 +608,36 @@ describe('runAgentTask', () => {
     })
 
     const out = await promise
-    expect(out).toEqual({ kind: 'executed', result: 'Hello world' })
+    expect(out).toEqual({ kind: 'executed', result: 'Hello world', summary: null })
+  })
+
+  // AC6: a valid result stores its summary; the report is kept for delivery, never as the summary.
+  it('reads the summary from a final reply that is a valid result', async () => {
+    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
+    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+
+    const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } }))
+
+    await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
+    captured.listeners[0].onDone({
+      status: 'completed',
+      finalMessage: {
+        id: 'reply',
+        role: 'assistant',
+        parts: [
+          { type: 'text', text: 'Checking the open PRs.' },
+          { type: 'text', text: '{"summary":"Checked 3 PRs.","report":"PR #12 needs your review."}' }
+        ]
+      }
+    })
+
+    await expect(promise).resolves.toEqual({ kind: 'executed', result: 'Checked 3 PRs.', summary: 'Checked 3 PRs.' })
+    const [{ userParts }] = mockStartRun.mock.calls[0] as unknown as [{ userParts: Array<{ text: string }> }]
+    expect(userParts[0].text).toContain('only a JSON object with two fields')
+    // The run is linked to its session before its first turn connects, so the runtime applies the schema.
+    expect(agentTaskRunService.recordRunSessionTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'sess-new')
   })
 
   it('builds listeners only for subscribed channels owned by the task agent', async () => {
@@ -671,7 +704,7 @@ describe('runAgentTask', () => {
     }
     await Promise.all(captured.listeners.map((listener) => Promise.resolve(listener.onDone?.(doneResult as never))))
 
-    await expect(promise).resolves.toEqual({ kind: 'executed', result: 'daily summary' })
+    await expect(promise).resolves.toEqual({ kind: 'executed', result: 'daily summary', summary: null })
     expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
     expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'daily summary', undefined)
     expect(adapter.onStreamComplete).toHaveBeenCalledTimes(1)
@@ -849,7 +882,7 @@ describe('runAgentTask', () => {
 
     await expect(
       runAgentTask(makeCtx({ signal: controller.signal, input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } }))
-    ).resolves.toEqual({ kind: 'executed', result: 'Completed' })
+    ).resolves.toEqual({ kind: 'executed', result: 'Completed', summary: null })
 
     expect(mockAbort).not.toHaveBeenCalled()
     expect(mockRemoveListener).toHaveBeenCalledWith(buildAgentSessionTopicId('sess-new'), 'agent-task:s1')
@@ -899,7 +932,7 @@ describe('runAgentTask', () => {
     await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalledTimes(2))
     captured.listeners[0].onDone({ status: 'completed' })
 
-    await expect(promise).resolves.toEqual({ kind: 'executed', result: 'Completed' })
+    await expect(promise).resolves.toEqual({ kind: 'executed', result: 'Completed', summary: null })
     expect(agentSessionService.create).toHaveBeenCalledTimes(2)
     // Headless runs follow the agent default: the rebound session must not
     // inherit the stale session's override, or a later interactive open of

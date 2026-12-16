@@ -12,12 +12,13 @@ async function openSession(
     approvalPolicy: 'on-request'
     approvalsReviewer: 'user' | 'auto_review' | 'guardian_subagent'
     sandbox: { type: 'workspaceWrite' }
-  }
+  },
+  outputSchema?: object
 ) {
   const peer = createPeer()
   const events: CodexSessionEvent[] = []
   const opened = CodexSession.open(
-    { cwd: '/workspace', headless: false, signal: new AbortController().signal },
+    { cwd: '/workspace', headless: false, signal: new AbortController().signal, ...(outputSchema && { outputSchema }) },
     {
       connect: (_args, handlers) => peer.connect(handlers),
       approve,
@@ -194,6 +195,35 @@ it('undoes only the native tail, including an interrupted turn that predates thi
     peer.send({ id: revert.id, result: { thread: { id: 'thread' } } })
     await undo
     expect(events).toContainEqual({ type: 'text', text: 'Reverted the last turn.' })
+  } finally {
+    peer.close()
+  }
+})
+
+// Catches a run result schema missing from prompt turns or forced onto a slash command's turn.
+it('sends the output schema with prompt turns and leaves slash command turns free', async () => {
+  const outputSchema = { type: 'object', properties: {}, required: [], additionalProperties: false }
+  const { peer, session, complete } = await openSession(undefined, {}, undefined, outputSchema)
+  try {
+    const sent = session.send([{ type: 'text', text: 'run the task' }])
+    const prompt = await peer.read()
+    expect(prompt).toMatchObject({ method: 'turn/start', params: { outputSchema } })
+    peer.send({ id: prompt.id, result: { turn: { id: 'prompt-turn' } } })
+    await sent
+    complete('prompt-turn')
+
+    const command = session.executeCommand({ name: 'design', args: 'review this', inputId: runtimeId('command') })
+    const discovery = await peer.read()
+    peer.send({
+      id: discovery.id,
+      result: { data: [{ skills: [{ name: 'design', path: '/workspace/design/SKILL.md', description: 'Design' }] }] }
+    })
+    const commandTurn = await peer.read()
+    expect(commandTurn.method).toBe('turn/start')
+    expect(commandTurn.params).not.toHaveProperty('outputSchema')
+    peer.send({ id: commandTurn.id, result: { turn: { id: 'command-turn' } } })
+    complete('command-turn')
+    await command
   } finally {
     peer.close()
   }
