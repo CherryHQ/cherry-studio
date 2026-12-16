@@ -60,6 +60,24 @@ export function extractProviderRequestStatus(text: string): 400 | undefined {
     : undefined
 }
 
+export function isIncompleteMaxOutputTokensError(error: unknown): error is { message: string } {
+  if (!error || typeof error !== 'object' || !('message' in error) || typeof error.message !== 'string') return false
+  const { status, statusCode, providerErrorCategory } = error as Record<string, unknown>
+  if (providerErrorCategory != null && providerErrorCategory !== 'unknown') return false
+  const hasStatus = [status, statusCode].some(
+    (value) => typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim()))
+  )
+  if (hasStatus) return false
+
+  const message = error.message.trim().replace(/^error:\s*/i, '')
+  return (
+    /^(?:response\s+)?incomplete\s*:\s*max_output_tokens\.?$/i.test(message) ||
+    /^(?:incomplete\s+response\s+returned|response\s+incomplete)\s*(?:[,:(]\s*)?reason\s*[:=]\s*max_output_tokens\)?\.?$/i.test(
+      message
+    )
+  )
+}
+
 // Groq's entitlement response links to billing; the host confines this exception
 // so other providers keep the existing billing classification.
 export function isGroqServiceTierPermissionErrorMessage(message: string): boolean {
