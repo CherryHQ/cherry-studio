@@ -12,7 +12,6 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.
 vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18next')).createInstance() }))
 
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
