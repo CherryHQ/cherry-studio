@@ -17,6 +17,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -26,7 +27,7 @@ import { aiHandlers } from '@main/ipc/handlers/ai'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
-import { AgentLifecycleService } from '../AgentLifecycleService'
+import { AgentLifecycleService, AgentSessionArchiveBusyError } from '../AgentLifecycleService'
 import { sweepAgentOrphans } from '../agentOrphanSweep'
 import * as workspaceArchive from '../agentWorkspaceStorage'
 import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
@@ -312,6 +313,65 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     const archived = agentSessionService.listByCursor({ scope: 'ordinary', inTrash: true }).items.map((s) => s.id)
     expect(archived.sort()).toEqual(asked ? [bound, reported].sort() : [])
     expect(agentSessionService.getById(unrelated).deletedAt).toBeUndefined()
+  })
+
+  describe('deleting a task with its related conversations', () => {
+    const createTask = (name: string) =>
+      jobScheduleService.create({
+        type: 'agent.task',
+        name,
+        trigger: { kind: 'interval', ms: 60_000 },
+        jobInputTemplate: { agentId: 'agent', prompt: 'run' },
+        catchUpPolicy: { kind: 'skip-missed' }
+      }).id
+    const conversation = (name: string) =>
+      agentSessionService.create({ agentId: 'agent', name, workspace: { type: 'user', workspaceId: 'user' } }).id
+    const bind = (sessionId: string, taskId: string) =>
+      dbh.db
+        .update(agentSessionTable)
+        .set({ taskId, isTaskReuseTarget: true })
+        .where(eq(agentSessionTable.id, sessionId))
+        .run()
+
+    // Catches a chosen conversation that is still replying being cut off instead of blocking the deletion.
+    it('keeps the task and its conversations while one of them is still replying', async () => {
+      const taskId = createTask('digest')
+      const bound = conversation('bound')
+      bind(bound, taskId)
+      mocks.busyForArchive.mockImplementation((sessionId: string) => sessionId === bound)
+
+      await expect(lifecycle.deleteTaskWithSessions(taskId, { deleteConversations: true })).rejects.toBeInstanceOf(
+        AgentSessionArchiveBusyError
+      )
+      expect(jobScheduleService.getById(taskId)).not.toBeNull()
+      expect(agentSessionService.getById(bound).deletedAt).toBeUndefined()
+    })
+
+    // Catches another task still showing a bound conversation that this deletion archived.
+    it('refreshes another task whose bound conversation the deletion archives', async () => {
+      const [taskId, otherTaskId] = [createTask('digest'), createTask('inbox')]
+      const shared = conversation('shared')
+      bind(shared, otherTaskId)
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          taskId,
+          agentId: 'agent',
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: 0,
+          report: 'relayed',
+          reportSessionId: shared
+        })
+        .run()
+      const notify = vi.spyOn(agentTaskService, 'notifyReadModelChange')
+
+      await lifecycle.deleteTaskWithSessions(taskId, { deleteConversations: true })
+
+      const archived = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, shared)).get()
+      expect(archived).toMatchObject({ deletedAt: expect.any(Number), taskId: null })
+      expect(notify.mock.calls.flatMap(([taskIds]) => taskIds)).toContain(otherTaskId)
+    })
   })
 
   const createChild = (ownerSessionId: string) => {

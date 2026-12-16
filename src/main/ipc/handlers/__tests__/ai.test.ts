@@ -1111,6 +1111,19 @@ describe('aiHandlers — agent task commands', () => {
     expect(agentJobsService.deleteTask).toHaveBeenCalledWith('agent-1', 'task-1', { deleteConversations: choice })
   })
 
+  // Catches a conversation still replying surfacing as a generic failure instead of the archive-busy message.
+  it('delete maps a conversation that blocks archiving to a branchable IPC error', async () => {
+    agentJobsService.deleteTask.mockRejectedValueOnce(new AgentSessionArchiveBusyError(['session-a']))
+    const error = await aiHandlers['ai.agent.task.delete'](
+      { agentId: 'agent-1', taskId: 'task-1', deleteConversations: true },
+      ctx
+    ).catch((caught) => caught)
+    expect(error).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_ARCHIVE_BUSY,
+      data: { sessionIds: ['session-a'] }
+    })
+  })
+
   it('delete maps false to AI_AGENT_TASK_NOT_FOUND', async () => {
     agentJobsService.deleteTask.mockResolvedValueOnce(false)
     const error = await aiHandlers['ai.agent.task.delete']({ agentId: 'agent-1', taskId: 'gone' }, ctx).catch((e) => e)

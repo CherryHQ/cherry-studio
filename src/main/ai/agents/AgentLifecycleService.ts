@@ -239,13 +239,16 @@ export class AgentLifecycleService extends BaseService {
             })
             this.syncSchedules([taskId])
             agentSessionService.notifyReadModelChange(result.trashedIds, 'membership')
+            // An archived conversation can be another task's bound conversation, which it leaves.
+            agentTaskService.notifyReadModelChange(result.taskScheduleIds)
             await this.finishDeletion(result.trashedIds, result.deliveryResults)
             return result.deleted
           } finally {
             archiveHold?.dispose()
           }
         },
-        true
+        // Conversations the user chose to delete are archived like any other: one still replying blocks it.
+        !options.deleteConversations
       )
     })
   }

@@ -588,7 +588,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return resumed
   },
   'ai.agent.task.delete': async ({ agentId, taskId, deleteConversations }) => {
-    const deleted = await application.get('AgentJobsService').deleteTask(agentId, taskId, { deleteConversations })
+    const deleted = await exposeAgentSessionArchiveError(() =>
+      application.get('AgentJobsService').deleteTask(agentId, taskId, { deleteConversations })
+    )
     if (!deleted) throw agentTaskNotFound(taskId)
   },
   'ai.agent.task.run': async ({ agentId, taskId }) => {
