@@ -163,6 +163,7 @@ export class SessionJournal {
     {
       messageId: string
       input: unknown
+      providerMetadata?: unknown
       description: ReturnType<typeof describeInteraction>
     }
   >()
@@ -486,7 +487,9 @@ export class SessionJournal {
     details.description = describeInteraction(
       { ...current, revision: this.next(), status },
       current.toolName,
-      details.input
+      details.input,
+      undefined,
+      details.providerMetadata
     )
     this.append({ kind: 'interaction.updated', payload: details.description.summary })
   }
@@ -846,7 +849,12 @@ export class SessionJournal {
           tool?.commandPolicy,
           tool?.providerMetadata
         )
-        this.interactionDetails.set(chunk.approvalId, { messageId, input, description })
+        this.interactionDetails.set(chunk.approvalId, {
+          messageId,
+          input,
+          providerMetadata: tool?.providerMetadata,
+          description
+        })
         execution.approvals.set(chunk.approvalId, { toolCallId: chunk.toolCallId, status: 'pending' })
         this.append({ kind: 'interaction.updated', payload: description.summary })
         this.setStatus(execution, 'awaiting-approval')

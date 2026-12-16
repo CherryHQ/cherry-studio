@@ -8,7 +8,6 @@ import {
   frames,
   hit,
   jsonEvidence,
-  mountedRange,
   namedRow,
   naturalStart,
   prepareStickyShell,
@@ -53,8 +52,11 @@ const test = base.extend<{ stickyProfile: string }>({
   }
 })
 
-// #22368: old headers must not cover incoming headers or leave them scrolling past their slot.
-test('ModelSelector sticky header hands off between two provider groups', async ({ mainWindow: page }, info) => {
+// #22368 covers adjacent sticky headers in the shared search results.
+// The provider rail also needs to show the selected group's pinned header and models.
+test('ModelSelector keeps each provider group header pinned while its models scroll', async ({
+  mainWindow: page
+}, info) => {
   test.setTimeout(180_000)
   const positions: unknown[] = []
   const evidence: Record<string, unknown> = { profile: process.env.CS_DEV_PROFILE_ROOT, positions, transitions: [] }
@@ -91,102 +93,99 @@ test('ModelSelector sticky header hands off between two provider groups', async 
     await expect(uiLocator(page, 'settings.content')).toBeVisible()
     const trigger = page.locator('#setting-model-default-assistant-model').getByRole('button')
     await trigger.click()
-    const list = page.locator('[data-testid="model-selector-content"] .dynamic-virtual-list')
+    const selector = page.getByTestId('model-selector-content').filter({ visible: true })
+    await expect(selector).toBeVisible()
+
+    // #27155 renders the provider picker as an icon rail next to the model list.
+    const rail = page.getByRole('navigation', { name: 'Provider' }).last()
+    await expect(rail).toBeVisible()
+    const railButton = (name: string) => rail.getByRole('button', { name, exact: true })
+    const railA = railButton('Sticky Provider A')
+    const railB = railButton('Sticky Provider B')
+    await expect(railA).toBeVisible()
+    await expect(railB).toBeVisible()
+
+    const list = selector.locator('.dynamic-virtual-list')
     await expect(list).toBeVisible()
-    await scroll(list, 0)
-    await frames(list)
-    const firstHeader = list
-      .locator('[data-index]')
-      .filter({ hasText: /^Sticky Provider [AB]$/ })
-      .first()
-    await expect(firstHeader, '列表里可能是默认 provider，先确认 reload 后重新查询').toBeVisible()
-    const first = await firstHeader.innerText()
-    const oldName = first.trim()
-    expect(['Sticky Provider A', 'Sticky Provider B']).toContain(oldName)
-    const newName = oldName === 'Sticky Provider A' ? 'Sticky Provider B' : 'Sticky Provider A'
-    const { row: head, a: A } = await naturalStart(list, newName)
-    const H = (await rowState(head)).index
-    const oldIndex = (await rowState(namedRow(list, oldName))).index
-    const model = list.locator(`[data-index="${H + 1}"]`)
-    const maxScroll = await list.evaluate((el) => el.scrollHeight - el.clientHeight)
-    Object.assign(evidence, { H, A, oldIndex, oldName, newName, maxScroll })
-    expect(maxScroll, 'The second provider needs a scrollable tail beyond A+8').toBeGreaterThanOrEqual(A + 8)
 
-    const tops: number[] = []
-    for (const [name, delta, expectedTop] of [
-      ['before', -12, 12],
-      ['at', 0, 0],
-      ['after', 8, 0]
-    ] as const) {
-      await scroll(list, A + delta)
-      await expect(model).toContainText(`${newName} model 01`)
-      const state = await rowState(head)
-      const old = await rowState(namedRow(list, oldName))
-      const below = await hit(list, state.top + state.height + 4)
-      const top = await hit(list, 4)
-      const overlap = await hit(list, 16)
-      const sample = {
-        name,
-        scrollTop: await list.evaluate((el) => el.scrollTop),
-        state,
-        old,
-        model: await rowState(model),
-        top,
-        overlap,
-        below,
-        range: await mountedRange(list)
-      }
-      positions.push(sample)
-      await screenshot(page, info, name)
-      expect.soft(Math.abs(state.top - expectedTop), `${name}: incoming header top`).toBeLessThanOrEqual(1)
-      expect.soft(top.index, `${name}: top hit`).toBe(delta < 0 ? oldIndex : H)
-      expect.soft(overlap.index, `${name}: overlap hit`).toBe(H)
-      expect.soft(below.index, `${name}: first model below incoming header`).toBe(H + 1)
-      expect.soft(below.text).toContain(`${newName} model`)
-      // Headers must cover model rows while preserving same-depth handoff order.
-      expect.soft(state.z).toBe(old.z)
-      expect.soft(state.z).toBeGreaterThan(sample.model.z)
-      expect.soft(state.background).not.toBe('rgba(0, 0, 0, 0)')
-      tops.push(state.top)
-    }
-    expect.soft(tops[1]).toBeLessThanOrEqual(tops[0] + 1)
-    expect.soft(Math.abs(tops[2] - tops[1])).toBeLessThanOrEqual(1)
-
-    const transitions: {
-      delta: number
-      state: Awaited<ReturnType<typeof rowState>>
-    }[] = []
-    for (const delta of [-2, -1, 0]) {
-      await scroll(list, A + delta)
-      transitions.push({ delta, state: await rowState(head) })
-    }
-    evidence.transitions = transitions
-    expect.soft(transitions[0].state.top).toBeCloseTo(2, 0)
-    expect.soft(transitions[1].state.top).toBeCloseTo(1, 0)
-    expect.soft(transitions[2].state.top).toBeCloseTo(0, 0)
-    for (let i = 1; i < transitions.length; i++) {
-      expect
-        .soft(Math.abs(transitions[i].state.top - transitions[i - 1].state.top), 'No jump within handoff')
-        .toBeLessThanOrEqual(2)
-      expect.soft(transitions[i].state.top).toBeLessThanOrEqual(transitions[i - 1].state.top + 1)
+    const openGroup = async (name: string, railItem: typeof railA) => {
+      await railItem.click()
+      await expect(list.getByText(`${name} model 01`, { exact: true })).toBeVisible()
+      await scroll(list, 0)
+      await frames(list)
+      const head = namedRow(list, name)
+      await expect(head, `${name} header must render above its models`).toBeVisible()
+      const atTop = await rowState(head)
+      expect.soft(Math.abs(atTop.top), `${name}: header sits at the list top`).toBeLessThanOrEqual(2)
+      const firstModel = await rowState(namedRow(list, `${name} model 01`))
+      expect(firstModel.index, `${name}: the first model starts right below the header`).toBe(atTop.index + 1)
+      const maxScroll = await list.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight)
+      expect(maxScroll, `${name} needs a scrollable tail`).toBeGreaterThan(160)
+      await scroll(list, maxScroll)
+      await frames(list)
+      const atEnd = await rowState(head)
+      expect(atEnd.index, `${name}: header row is the same row after scrolling`).toBe(atTop.index)
+      expect.soft(Math.abs(atEnd.top), `${name}: header stays pinned at the list top`).toBeLessThanOrEqual(2)
+      const overlap = await hit(list, 4)
+      expect(overlap.index, `${name}: the pinned header owns the top slot`).toBe(atEnd.index)
+      const below = await hit(list, atEnd.height + 4)
+      // The models between the first and the last one scroll underneath the pinned header.
+      expect(below.index, `${name}: a later model row is below the pinned header`).toBeGreaterThan(atEnd.index)
+      expect(below.text, `${name}: the rows below the pinned header stay models of this group`).toContain(
+        `${name} model`
+      )
+      const lastRow = await findRow(list, `${name} model 20`)
+      await expect(lastRow, `${name}: the tail of the group is reachable`).toBeVisible()
+      positions.push({ name, atTop, atEnd, overlap, below, firstModel, maxScroll })
+      await screenshot(page, info, `group-${name.at(-1)}`)
     }
 
-    // Read before scroll listeners run: pinning must be owned by browser layout.
-    await scroll(list, A + 8)
-    const synchronousDrift = await head.evaluate((el) => {
-      const viewport = el.closest('.dynamic-virtual-list')!
-      const before = el.getBoundingClientRect().top
-      viewport.scrollTop += 2
-      return el.getBoundingClientRect().top - before
-    })
-    expect(Math.abs(synchronousDrift), 'Header stays pinned before scroll callbacks').toBeLessThan(1)
+    await openGroup('Sticky Provider A', railA)
+    await openGroup('Sticky Provider B', railB)
 
-    const selectedName = `${newName} model 18`
-    await scroll(list, 0)
+    const selectedName = 'Sticky Provider B model 18'
     const selected = await findRow(list, selectedName)
     await selected.getByText(selectedName, { exact: true }).click()
     await expect(list).toBeHidden()
     await expect(trigger).toContainText(selectedName)
+
+    await trigger.click()
+    await page.getByTestId('model-selector-search').filter({ visible: true }).fill('Sticky Provider')
+    await expect(railA).toHaveAttribute('aria-pressed', 'false')
+    await expect(railB).toHaveAttribute('aria-pressed', 'false')
+    await scroll(list, 0)
+    const first = await hit(list, 4)
+    expect(first.text).toMatch(/Sticky Provider [AB]/)
+    const outgoing = first.text?.includes('Sticky Provider A') ? 'Sticky Provider A' : 'Sticky Provider B'
+    const incoming = outgoing === 'Sticky Provider A' ? 'Sticky Provider B' : 'Sticky Provider A'
+    const { a: boundary } = await naturalStart(list, incoming)
+    const outgoingHeader = namedRow(list, outgoing)
+    const header = namedRow(list, incoming)
+    const nextModel = namedRow(list, `${incoming} model 01`)
+    const headerHeight = (await rowState(header)).height
+
+    await scroll(list, Math.round(boundary - headerHeight - 4))
+    expect((await hit(list, 4)).text).toContain(outgoing)
+    for (const offset of [0, headerHeight + 1]) {
+      await scroll(list, Math.round(boundary + offset))
+      const incomingHeader = await rowState(header)
+      const incomingModel = await rowState(nextModel)
+      const headerHit = await hit(list, 4)
+      const exposedModelTop = Math.max(incomingHeader.top + incomingHeader.height, incomingModel.top)
+      const modelHit = await hit(list, exposedModelTop + 2)
+      positions.push({ outgoing, incoming, boundary, offset, incomingHeader, incomingModel, headerHit, modelHit })
+      expect(headerHit.index, 'The incoming provider owns the sticky header slot').toBe(incomingHeader.index)
+      if (await outgoingHeader.count()) {
+        const old = await rowState(outgoingHeader)
+        expect(old.top + old.height, 'The old header ends above the exposed part of the new model').toBeLessThanOrEqual(
+          exposedModelTop + 1
+        )
+      }
+      expect(modelHit.index, 'The outgoing header must leave the incoming provider’s first model reachable').toBe(
+        incomingModel.index
+      )
+    }
+    await screenshot(page, info, 'search-handoff')
   } finally {
     await jsonEvidence(info, 'model-selector-sticky', evidence)
   }

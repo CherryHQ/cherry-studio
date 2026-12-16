@@ -2,14 +2,14 @@ import type { ReactNode } from 'react'
 
 import { Button, MenuItem, Tooltip } from '@cherrystudio/ui'
 import { CommandContextMenu } from '@renderer/components/command'
+import { isMac } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 
+import { SIDEBAR_ICON_PRESENTATION } from './constants'
 import type { SidebarClickGuard } from './SidebarSortableList'
 import { SidebarSortableList } from './SidebarSortableList'
 import { SidebarTooltip } from './Tooltip'
 import type { ResolvedSidebarEntry, SidebarIconPresentation, SidebarVisibleLayout } from './types'
-
-const FULL_ICON_PRESENTATION = { slotSize: 18, glyphSize: 16 } as const
-const ICON_ICON_PRESENTATION = { slotSize: 24, glyphSize: 18 } as const
 
 export interface SidebarListProps {
   layout: SidebarVisibleLayout
@@ -104,14 +104,23 @@ function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
                 aria-description={entry.statusLabel}
                 aria-disabled={entry.disabled || undefined}
                 aria-current={isActive ? 'page' : undefined}
+                data-ui={entry.dataUi}
                 data-active={isActive || undefined}
                 data-dnd-row-control
                 onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
                 onMouseDown={preventMiddleClickDefault}
                 onMouseUp={preventMiddleClickDefault}
                 onAuxClick={createAuxClickHandler(entry, guardClick)}
-                className="shell-navigation-item relative flex h-9 w-9 items-center justify-center rounded-full border-[0.5px] border-transparent [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed [&_svg:not([class*='size-'])]:size-4.5">
-                <SidebarEntryIcon entry={entry} presentation={ICON_ICON_PRESENTATION} />
+                className={cn(
+                  'shell-navigation-item relative flex items-center justify-center rounded-full border-[0.5px] border-transparent [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed',
+                  isMac
+                    ? "size-9 [&_svg:not([class*='size-'])]:size-4.5"
+                    : "size-8.5 [&_svg:not([class*='size-'])]:size-4.25"
+                )}>
+                <SidebarEntryIcon
+                  entry={entry}
+                  presentation={isMac ? SIDEBAR_ICON_PRESENTATION.icon : SIDEBAR_ICON_PRESENTATION.compact}
+                />
               </Button>
             </EntryContextMenu>
           </SidebarTooltip>
@@ -141,7 +150,7 @@ function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
               <EntryContextMenu items={entry.contextMenuItems} onOpenChange={onContextMenuOpenChange}>
                 <MenuItem
                   variant="ghost"
-                  icon={<SidebarEntryIcon entry={entry} presentation={FULL_ICON_PRESENTATION} />}
+                  icon={<SidebarEntryIcon entry={entry} presentation={SIDEBAR_ICON_PRESENTATION.full} />}
                   label={entry.label}
                   aria-label={entry.label}
                   aria-description={entry.statusLabel}
@@ -149,6 +158,7 @@ function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
                   active={isActive}
                   aria-current={isActive ? 'page' : undefined}
                   aria-disabled={entry.disabled || undefined}
+                  data-ui={entry.dataUi}
                   data-dnd-row-control
                   onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
                   onMouseDown={preventMiddleClickDefault}

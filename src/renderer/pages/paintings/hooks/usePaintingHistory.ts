@@ -29,6 +29,7 @@ function getPaintingHydrationFingerprint(record: Painting): string {
     record.providerId,
     record.modelId,
     record.prompt,
+    record.requestedSize,
     record.createdAt,
     record.files.input,
     record.files.output,

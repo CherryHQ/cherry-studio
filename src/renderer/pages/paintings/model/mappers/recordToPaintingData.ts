@@ -81,6 +81,7 @@ export async function recordToPaintingData(record: PaintingRecord): Promise<Pain
     mode: 'generate',
     prompt: record.prompt,
     files,
+    requestedSize: record.requestedSize,
     inputFiles,
     persistedAt: record.createdAt,
     model

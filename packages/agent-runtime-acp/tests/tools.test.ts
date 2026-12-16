@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
+
 import {
   extractAcpAskUserQuestion,
+  normalizeAcpTodoItems,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -110,6 +113,83 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       kind: 'subagent',
       title: 'Explore architecture',
       sessionId: 'child-1'
+    })
+  })
+
+  it('excludes diff blocks on delete tools from canonical written paths', () => {
+    const projected = projectAcpToolCall({
+      title: 'Delete file',
+      name: 'Delete',
+      kind: 'delete',
+      status: 'completed',
+      locations: [{ path: '/repo/old.ts' }],
+      content: [{ type: 'diff', path: '/repo/old.ts', oldText: 'gone', newText: '' }]
+    })
+    expect(projected).toMatchObject({
+      kind: 'generic',
+      writtenPaths: [],
+      blocks: [{ type: 'diff', path: '/repo/old.ts', oldText: 'gone', newText: '' }]
+    })
+    expect(extractCanonicalWrittenPaths(projected)).toEqual([])
+  })
+
+  it('normalizes ACP todo items using title/subject fallbacks and done status', () => {
+    expect(
+      normalizeAcpTodoItems([
+        { title: 'Read package.json', status: 'done' },
+        { subject: 'Read README', status: 'in_progress' },
+        { content: 'Summarize', status: 'completed', priority: 'high' },
+        { status: 'pending' }
+      ])
+    ).toEqual([
+      { content: 'Read package.json', status: 'completed' },
+      { content: 'Read README', status: 'in_progress' },
+      { content: 'Summarize', status: 'completed', priority: 'high' }
+    ])
+  })
+
+  it('preserves new-file ACP diff blocks verbatim as writes without regex-splitting @@ headers, and combines multiple same-file diffs into multi_edit', () => {
+    const literalFileContentWithDiffText = [
+      '@@ -1,2 +1,2 @@',
+      '-const a = 1',
+      '+const a = 2',
+      ' export { a }',
+      '@@ -12,2 +12,2 @@',
+      '-const b = 1',
+      '+const b = 2',
+      ' export { b }'
+    ].join('\n')
+
+    expect(
+      projectAcpToolCall({
+        title: 'Create diff fixture',
+        name: 'Edit',
+        kind: 'edit',
+        content: [{ type: 'diff', path: '/repo/a.ts', oldText: null, newText: literalFileContentWithDiffText }]
+      })
+    ).toMatchObject({
+      kind: 'write',
+      filePath: '/repo/a.ts',
+      content: literalFileContentWithDiffText
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Edit file',
+        name: 'Edit',
+        kind: 'edit',
+        content: [
+          { type: 'diff', path: '/repo/a.ts', oldText: 'one', newText: 'ONE' },
+          { type: 'diff', path: '/repo/a.ts', oldText: 'two', newText: 'TWO' }
+        ]
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/a.ts',
+      edits: [
+        { oldString: 'one', newString: 'ONE' },
+        { oldString: 'two', newString: 'TWO' }
+      ]
     })
   })
 })

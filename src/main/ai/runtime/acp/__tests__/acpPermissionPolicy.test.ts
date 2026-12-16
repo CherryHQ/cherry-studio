@@ -315,6 +315,28 @@ describe('acpPermissionPolicy', () => {
     }
   )
 
+  it('checks both endpoints of a move before auto-approving it', () => {
+    const inside = path.join(workspace, 'a.ts')
+    const escaped = path.join(outside, 'a.ts')
+    const evaluate = (tool: Parameters<typeof evaluateAcpPermissionRequest>[0]['tool']) =>
+      evaluateAcpPermissionRequest({
+        mode: 'acceptEdits',
+        tool,
+        cwd: workspace,
+        grants: createAcpSessionPermissionGrants()
+      })
+
+    expect(
+      evaluate({ kind: 'move', locations: [{ path: inside }], rawInput: { path: inside, new_path: escaped } })
+    ).toBe('ask')
+    expect(evaluate({ kind: 'move', locations: [{ path: inside }], rawInput: { newPath: escaped } })).toBe('ask')
+    expect(evaluate({ kind: 'move', rawInput: { old_path: escaped, new_path: inside } })).toBe('ask')
+    expect(evaluate({ kind: 'move', rawInput: { oldPath: inside, newPath: escaped } })).toBe('ask')
+    expect(evaluate({ kind: 'move', rawInput: { old_path: inside, new_path: path.join(workspace, 'b.ts') } })).toBe(
+      'allow'
+    )
+  })
+
   it('adds bypass only for documented ACP launch commands and leaves explicit arguments alone', () => {
     expect(getAcpLaunchBypassArgs({ presetId: 'antigravity-acp', args: [] })).toEqual([
       'acp',

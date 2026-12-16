@@ -107,6 +107,19 @@ export function buildPathRegistry() {
       : path.join(__dirname, '../../migrations/sqlite-drizzle'),
 
     // -- D. feature.* — grouped by feature, physical location is irrelevant --
+    'feature.terminal.scope_helper_file': path.join(
+      app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
+      'resources',
+      'binaries',
+      `${process.platform}-${process.arch}`,
+      process.platform === 'win32' ? 'terminal-scope.exe' : 'terminal-scope'
+    ),
+    'feature.terminal.ghostty': path.join(appRootResources, 'terminal', 'ghostty'),
+    'feature.terminal.integration': path.join(
+      app.isPackaged ? appExtraResources : appRootResources,
+      'terminal',
+      'shellIntegration'
+    ),
     'feature.external_app.native_file': path.join(
       appRootResources,
       'binaries',
@@ -122,6 +135,9 @@ export function buildPathRegistry() {
     ),
 
     'feature.remote_access.identity_file': path.join(appUserDataRuntime, 'remote-identity.enc'),
+    'feature.remote_access.staged_identity_file': path.join(appUserDataRuntime, 'remote-identity.enc.pending'),
+    'feature.remote_access.identity_backup_file': path.join(appUserDataRuntime, 'remote-identity.enc.bak'),
+    'feature.remote_access.identity_reset_file': path.join(appUserDataRuntime, 'remote-identity.reset'),
     // Plaintext fallback (0600) used only when no OS key store is available
     'feature.remote_access.plain_identity_file': path.join(appUserDataRuntime, 'remote-identity.key'),
 
@@ -263,6 +279,8 @@ export function buildPathRegistry() {
 
     // Agents
     'feature.agents.command_parser_assets': path.join(app.getAppPath(), 'out', 'main', 'assets', 'command-parsers'),
+    'feature.agents.remote_avatar_assets': path.join(app.getAppPath(), 'out', 'main', 'assets', 'remote-agent-avatars'),
+    'feature.agents.local_avatar_sources': path.join(app.getAppPath(), 'packages', 'ui', 'icons'),
     'feature.code_cli.skills.builtin': path.join(appRootResources, 'code-cli-skills'), // conditional Code Mate skill templates (read-only)
     'feature.agents.skills.builtin': path.join(appRootResources, 'skills'), // bundled skill templates (read-only)
     'feature.agents.skills': path.join(appUserDataData, 'Skills'), // installed skills storage
@@ -536,6 +554,8 @@ const NO_ENSURE = [
   'app.session.partitions',
   'feature.acp.agents',
   'feature.agents.command_parser_assets',
+  'feature.agents.remote_avatar_assets',
+  'feature.agents.local_avatar_sources',
   'feature.agents.pi.sessions',
   'feature.agents.durable.stores',
   // Namespace prefixes
@@ -549,6 +569,9 @@ const NO_ENSURE = [
   'app.portable_executable',
   'app.extra_resources',
   'feature.voice.helper_file',
+  'feature.terminal.scope_helper_file',
+  'feature.terminal.ghostty',
+  'feature.terminal.integration',
   'feature.external_app.native_file',
   'app.root.resources',
   'app.root.resources.scripts',

@@ -116,6 +116,7 @@ import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+import { GROUP_NAME_MAX_LENGTH } from '@shared/data/types/group'
 import {
   isAgentNotFoundError,
   isAgentSessionArchiveBusyError,
@@ -327,8 +328,9 @@ const Sessions = ({
     [orderedSessionGroups]
   )
 
-  const defaultGroupVisibleCount =
-    !isRightPanel && displayMode === 'time'
+  const defaultGroupVisibleCount = isRightPanel
+    ? Number.POSITIVE_INFINITY
+    : displayMode === 'time'
       ? LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT
       : DEFAULT_SESSION_GROUP_VISIBLE_COUNT
   const baseDragReady = isFullyLoaded && !isLoadingAll && !isLoadingMore && !isValidating && !isLoading
@@ -788,6 +790,8 @@ const Sessions = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
+          environment: current?.environment,
+          sessionId: id,
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()
               ? t('agent.session.new')
@@ -849,9 +853,11 @@ const Sessions = ({
       try {
         await updateSessionGroup(target.id, { name: trimmedName })
         toast.success(t('common.saved'))
+        return true
       } catch (err) {
         logger.error('Failed to rename session custom group', { err, groupId: target.id })
-        toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.rename_failed')))
+        toast.error(t('chat.list.custom_groups.error.rename_failed'))
+        return false
       }
     },
     [renamingSessionGroup, t, updateSessionGroup]
@@ -861,14 +867,14 @@ const Sessions = ({
     async (group: CustomGroupMenuTarget) => {
       await ConfirmActionPopup.show({
         title: t('chat.list.custom_groups.delete_confirm_title'),
-        content: t('chat.list.custom_groups.delete_confirm_description', { name: group.name }),
+        content: t('agent.session.custom_groups.delete_confirm_description', { name: group.name }),
         okText: t('common.delete'),
         cancelText: t('common.cancel'),
         danger: true,
         action: async () => {
           try {
             await deleteSessionGroup(group.id)
-            toast.success(t('common.deleted'))
+            toast.success(t('common.delete_success'))
           } catch (err) {
             logger.error('Failed to delete session custom group', { err, groupId: group.id })
             toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.delete_failed')))
@@ -2050,8 +2056,8 @@ const Sessions = ({
       canDragItem={canDragSessionItem}
       canDropItem={canDropSessionItem}
       groupEmptyLabel={t('agent.session.empty.title')}
-      groupShowMoreLabel={t('agent.session.group.show_more')}
-      groupCollapseLabel={t('agent.session.group.collapse')}
+      groupShowMoreLabel={isRightPanel ? undefined : t('agent.session.group.show_more')}
+      groupCollapseLabel={isRightPanel ? undefined : t('agent.session.group.collapse')}
       onRenameItem={handleRenameSession}
       onGroupHeaderSelectItem={handleSelectSession}
       onReorder={handleSessionReorder}
@@ -2179,6 +2185,11 @@ const Sessions = ({
         title={t('chat.list.custom_groups.rename_title')}
         initialName={renamingSessionGroup?.name ?? ''}
         onSubmit={handleRenameSessionGroup}
+        validateName={(trimmedName) =>
+          trimmedName.length > GROUP_NAME_MAX_LENGTH
+            ? t('common.group.name_max_length', { max: GROUP_NAME_MAX_LENGTH })
+            : null
+        }
         onOpenChange={(open) => {
           if (!open) setRenamingSessionGroup(null)
         }}

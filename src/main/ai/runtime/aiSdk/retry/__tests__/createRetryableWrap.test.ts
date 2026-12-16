@@ -1,4 +1,5 @@
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from 'ai'
@@ -821,6 +822,56 @@ describe('createRetryableWrap', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
+    'does not replay a Cloud generation after %s, including on a fallback model',
+    async (code) => {
+      const attempts: string[] = []
+      const provider = createOpenAICompatible({
+        name: 'cherryai-subscription',
+        baseURL: 'https://cloud.invalid/v1',
+        fetch: async (_, init) => {
+          attempts.push(JSON.parse(String(init?.body)).model)
+          return Response.json(
+            { type: 'error', error: { code, message: 'The idempotent request cannot be accepted.' } },
+            { status: 409, headers: { 'Cherry-Error-Code': code, 'Retry-After': '0.001' } }
+          )
+        }
+      })
+      const model = wrapLanguageModel({
+        model: provider.chatModel('qwen3.8-flash'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [fallbackOf(provider.chatModel('backup'))],
+        retryPolicy: policy({ maxAttempts: 3 })
+      })!
+      const conflict = { statusCode: 409, isRetryable: false, responseHeaders: { 'cherry-error-code': code } }
+      await expect(wrap(model).doStream({ prompt: [] })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+
+      attempts.length = 0
+      await expect(generateText({ model, prompt: 'Hello', maxRetries: 3 })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+    }
+  )
+
+  it('keeps an ordinary HTTP conflict eligible for retry', async () => {
+    const conflict = new APICallError({
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      message: 'Conflict',
+      statusCode: 409,
+      responseHeaders: { 'retry-after': '0.001' }
+    })
+    const generate = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValue(okResult)
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', generate),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    await expect(wrap(model).doGenerate({ prompt: [] })).resolves.toMatchObject({ content: okResult.content })
   })
 
   it('surfaces context overflow even when the provider marks it retryable', async () => {

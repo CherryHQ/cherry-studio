@@ -39,6 +39,7 @@ import {
 } from '@shared/ai/nanoBanana3Upscale'
 import type { FileEntry } from '@shared/data/types/file'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { FILE_TYPE } from '@shared/types/file'
 import { imageExts, toSafeFileUrl } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
@@ -151,6 +152,11 @@ function paramsSummary(
 
 export interface PaintingComposerProps {
   painting: PaintingData
+  /**
+   * The selected provider's runtime row. Drives provider-scoped capabilities
+   * (endpoint families) the model id alone cannot answer.
+   */
+  provider?: Provider
   disabled?: boolean
   onFocusTargetChange?: ComposerSurfaceProps['onFocusTargetChange']
   /** Data-derived: a generation is running for this painting (possibly resumed). */
@@ -248,6 +254,7 @@ interface PaintingComposerInnerProps extends PaintingComposerProps {
 
 const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   painting,
+  provider,
   disabled,
   onFocusTargetChange,
   generating,
@@ -375,7 +382,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model)
+  const maskSupported = supportsMaskedEditing(painting.model, provider, model)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && maskSupported
   const hasMask = !!painting.maskDataUrl
   const isSvgOutput =
     typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
@@ -391,7 +399,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   }, [firstImageId, hasMask, onConfigChange])
   useEffect(() => {
     if (!maskEditable) setMaskEditorOpen(false)
-  }, [maskEditable])
+    // A model still loading may override a mask-incompatible provider default.
+    if (hasMask && provider && model && !maskSupported) onConfigChange({ maskDataUrl: undefined })
+  }, [maskEditable, hasMask, provider, model, maskSupported, onConfigChange])
 
   // `unknown` while the model is still resolving from the async catalog; `accept`
   // once it resolves to an edit-capable model, `reject` otherwise. Drives the
@@ -586,7 +596,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
  */
 const PaintingComposer: FC<PaintingComposerProps> = (props) => {
   const { painting } = props
-  const { models } = useModels(painting.providerId ? { providerId: painting.providerId } : undefined)
+  const { models } = useModels()
   const model = useMemo(
     () =>
       painting.model

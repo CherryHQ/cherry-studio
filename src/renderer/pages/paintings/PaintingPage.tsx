@@ -171,6 +171,16 @@ const PaintingPage: FC = () => {
     return receipt.model ? { providerId: receipt.providerId, model: receipt.model } : undefined
   }, [currentPainting, history.items])
 
+  const model = useMemo(
+    () =>
+      composerPainting.model
+        ? models.find(
+            (entry) => entry.providerId === composerPainting.providerId && entry.apiModelId === composerPainting.model
+          )
+        : undefined,
+    [models, composerPainting.providerId, composerPainting.model]
+  )
+
   const {
     generating,
     submitting,
@@ -179,6 +189,7 @@ const PaintingPage: FC = () => {
     cancel: cancelGeneration
   } = usePaintingGenerationSubmit({
     painting: composerPainting,
+    model,
     onPaintingChange: setCurrentPainting,
     ensureCurrentCatalog: modelCatalog.ensureCurrentCatalog
   })
@@ -328,6 +339,7 @@ const PaintingPage: FC = () => {
                       <QuickPanelProvider>
                         <PaintingComposer
                           painting={composerPainting}
+                          provider={modelCatalog.currentProvider}
                           disabled={busy}
                           onFocusTargetChange={handlePromptFocusTargetChange}
                           generating={generating}

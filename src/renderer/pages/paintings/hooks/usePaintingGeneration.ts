@@ -15,8 +15,10 @@ import {
 } from '../model/paintingAbortControllerStore'
 import { rememberPaintingParams } from '../model/paintingParamsCache'
 import { paintingGenerate } from '../model/paintingPipeline'
+import type { GenerateInput } from '../model/types/generateInput'
 import type { PaintingData } from '../model/types/paintingData'
 import { type PaintingGenerationState, paintingGenerationStateToCache } from '../model/utils/paintingGenerationParams'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { usePaintingProviderRuntime } from './usePaintingProviderRuntime'
 
 function hasOutput(painting: PaintingData) {
@@ -25,10 +27,11 @@ function hasOutput(painting: PaintingData) {
 
 interface UsePaintingGenerationInput {
   painting: PaintingData
+  model?: GenerateInput['model']
   onPaintingChange: Dispatch<SetStateAction<PaintingData>>
 }
 
-export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintingGenerationInput) {
+export function usePaintingGeneration({ painting, model, onPaintingChange }: UsePaintingGenerationInput) {
   const { createPainting, updatePainting, refresh } = usePaintings()
   const currentProviderId = painting.providerId
   const { provider } = usePaintingProviderRuntime(currentProviderId)
@@ -64,8 +67,16 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       const base: PaintingData = { ...painting, inputFiles }
       const shouldCreate = hasOutput(base) || !base.persistedAt
       const targetPainting: PaintingData = shouldCreate
-        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files }
-        : { ...base }
+        ? { ...base, id: uuid(), files: hasOutput(base) ? [] : base.files, requestedSize: undefined }
+        : { ...base, requestedSize: undefined }
+      if (
+        targetPainting.maskDataUrl &&
+        provider.endpointConfigs &&
+        model &&
+        !supportsMaskedEditing(targetPainting.model, provider, model)
+      ) {
+        targetPainting.maskDataUrl = undefined
+      }
 
       // Snapshot the actually-sent settings for this painting id so a later
       // history re-select can restore size/quality instead of falling back to
@@ -81,7 +92,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       try {
         const persisted = shouldCreate
           ? await createPainting(paintingDataToCreateDto(targetPainting))
-          : await updatePainting(targetPainting.id, paintingDataToUpdateDto(targetPainting))
+          : await updatePainting(targetPainting.id, { ...paintingDataToUpdateDto(targetPainting), requestedSize: null })
         targetPainting.persistedAt = persisted.createdAt
       } catch (error) {
         presentPaintingGenerateError(error)
@@ -107,21 +118,24 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
       onPrepared()
 
       try {
-        const generatedFiles = await paintingGenerate({
+        const { files, requestedSize } = await paintingGenerate({
           painting: targetPainting,
           provider,
+          model,
           tab: 'default',
           abortController: controller
         })
         await updatePainting(targetPainting.id, {
+          requestedSize: requestedSize ?? null,
           files: {
-            output: generatedFiles.map((file) => file.id),
+            output: files.map((file) => file.id),
             input: targetPainting.inputFiles?.map((entry) => entry.id) ?? []
           }
         })
         cacheService.set(cacheKey, null)
         applyIfVisible(targetPainting.id, {
-          files: generatedFiles,
+          files,
+          requestedSize,
           generationStatus: null,
           generationTaskId: null,
           generationError: null,
@@ -144,7 +158,7 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
         clearPaintingAbortController(targetPainting.id, controller)
       }
     },
-    [applyIfVisible, createPainting, painting, provider, refresh, onPaintingChange, updatePainting]
+    [applyIfVisible, createPainting, model, painting, provider, refresh, onPaintingChange, updatePainting]
   )
 
   const cancel = useCallback((paintingId: string) => {
