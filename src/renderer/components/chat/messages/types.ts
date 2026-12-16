@@ -282,6 +282,8 @@ export interface AnchorMessage {
   role: MessageListItem['role']
   isActiveBranch?: boolean
   isContextBoundary?: boolean
+  /** Set on a task run's report, which previews as its marker instead of its text. */
+  reportRun?: AgentSessionScheduledRun
 }
 
 export interface MessageRenderConfig {

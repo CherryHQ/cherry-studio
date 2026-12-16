@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import type { MessageListItem } from '../../types'
+import { createStableAnchorMessagesCache, stableAnchorMessages } from '../../utils/stableAnchorMessages'
 import MessageAnchorLine from '../MessageAnchorLine'
 
 const partsMap: Record<string, CherryMessagePart[]> = {}
@@ -25,7 +26,11 @@ vi.mock('../../blocks/MessagePartsContext', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, unknown>) =>
-      options && 'number' in options ? `${key} ${options.number}` : key
+      options && 'number' in options
+        ? `${key} ${options.number}`
+        : options && 'task' in options
+          ? `${key}:${options.task}`
+          : key
   })
 }))
 
@@ -428,6 +433,32 @@ describe('MessageAnchorLine', () => {
 
       expect(getByText('Active branch reply')).toBeInTheDocument()
       expect(queryByText('Off-path sibling reply')).not.toBeInTheDocument()
+    })
+
+    // Catches the rail previewing a task run's report text, which the transcript replaces with its marker.
+    it('previews a report turn by its marker and the relay reply', () => {
+      restoreGeometry = installRailGeometry({ scrollHeight: RAIL_VIEWPORT_PX, clientHeight: RAIL_VIEWPORT_PX }).restore
+      const animationFrame = installDeferredAnimationFrame()
+      partsMap['user-2'] = [textPart('Raw report for the Agent')]
+      partsMap['assistant-2'] = [textPart('Relayed summary')]
+      const scheduledRunReport = {
+        taskId: 'task-1',
+        taskName: 'Digest',
+        runId: 'run-1',
+        firedAt: '2026-12-14T08:00:00.000Z'
+      }
+      const withReport = stableAnchorMessages(
+        messages.map((message) => (message.id === 'user-2' ? { ...message, scheduledRunReport } : message)),
+        createStableAnchorMessagesCache()
+      )
+      const { container, getByText, queryByText } = renderRail({ messages: withReport })
+
+      fireEvent.mouseMove(container.firstElementChild as HTMLElement, { clientY: tickCenterOf5(1) })
+      animationFrame.flushNext()
+
+      expect(getByText('agent.session_delivery.scheduled_run.label:Digest')).toBeInTheDocument()
+      expect(getByText('Relayed summary')).toBeInTheDocument()
+      expect(queryByText('Raw report for the Agent')).not.toBeInTheDocument()
     })
 
     it('falls back to the first assistant when no member carries the branch flag', () => {

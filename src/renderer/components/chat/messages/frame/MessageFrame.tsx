@@ -32,6 +32,7 @@ import {
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
+import { formatScheduledRunReportLabel, getScheduledRunReport } from '../utils/scheduledRunReport'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -128,7 +129,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
   // Every mode keeps the marker, so no layout falls back to showing the report text.
-  const scheduledRun = isUserMessage ? (message.delivery?.scheduledRun ?? message.scheduledRunReport) : undefined
+  const scheduledRun = getScheduledRunReport(message)
   const isUserBubbleMessage =
     messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !scheduledRun
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
@@ -431,10 +432,7 @@ const ScheduledRunReportMarker: FC<{
   const { t } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
   const failed = delivery?.status === 'failed' || delivery?.outcome === 'failed'
-  const label = t('agent.session_delivery.scheduled_run.label', {
-    task: scheduledRun.taskName ?? (delivery?.senderSnapshot?.sessionName.trim() || scheduledRun.taskId),
-    time: dayjs(scheduledRun.firedAt).format('MM/DD HH:mm')
-  })
+  const label = formatScheduledRunReportLabel(t, scheduledRun, delivery?.senderSnapshot?.sessionName)
   return (
     <div data-testid="scheduled-run-report-marker" className="my-1 flex w-full flex-col items-center">
       <div className="flex w-full min-w-0 items-center gap-2 text-xs text-muted-foreground">
