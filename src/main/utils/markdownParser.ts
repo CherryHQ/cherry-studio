@@ -111,6 +111,13 @@ function parseLooseValue(raw: string): unknown {
   }
 }
 
+function parseLooseInlineValue(raw: string): unknown {
+  const parsed = parseLooseValue(raw)
+  // "Use when: the user asks" re-parses as a mapping; only a {...} flow mapping is one.
+  const isMapping = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+  return isMapping && !raw.startsWith('{') ? raw : parsed
+}
+
 function parseFrontmatterLoose(content: string): Record<string, unknown> {
   const lines = content.split(/\r?\n/)
   if (lines.length === 0 || lines[0].trim() !== '---') {
@@ -148,7 +155,7 @@ function parseFrontmatterLoose(content: string): Record<string, unknown> {
       currentKey = keyMatch[1]
       const rest = keyMatch[2].trimStart()
       if (rest.length > 0) {
-        data[currentKey] = parseLooseValue(rest)
+        data[currentKey] = parseLooseInlineValue(rest)
         currentKey = null
       }
       continue
