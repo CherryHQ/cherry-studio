@@ -732,4 +732,72 @@ describe('Realtime S2S adapters', () => {
     })
     await session.close()
   })
+
+  it('supports Volcengine Realtime new-console X-Api-Key auth without appId and preserves legacy appId auth', async () => {
+    const { sockets, createWebSocket } = createMockWsFactory()
+
+    const newConsole = createVolcengineRealtimeSession({ credential: { apiKey: 'v3-api-key' } }, { createWebSocket })
+    const connectNew = newConsole.connect()
+    await vi.waitFor(() => expect(sockets[0]?.sent.length).toBeGreaterThan(0))
+    expect(sockets[0]?.options?.headers).toMatchObject({
+      'X-Api-Key': 'v3-api-key',
+      'X-Api-Resource-Id': 'volc.speech.dialog',
+      'X-Api-App-Key': 'PlgvMymc7f3tQnJ6'
+    })
+    expect(sockets[0]?.options?.headers?.['X-Api-App-ID']).toBeUndefined()
+    expect(sockets[0]?.options?.headers?.['X-Api-Access-Key']).toBeUndefined()
+    sockets[0]!.emitMessage(
+      encodeVolcJsonFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        event: VolcRealtimeEvent.CONNECTION_STARTED,
+        json: {}
+      })
+    )
+    sockets[0]!.emitMessage(
+      encodeVolcJsonFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        event: VolcRealtimeEvent.SESSION_STARTED,
+        sessionId: 'sess-new',
+        json: {}
+      })
+    )
+    await connectNew
+    await newConsole.close()
+
+    const legacy = createVolcengineRealtimeSession(
+      { credential: { appId: 'legacy-app', accessToken: 'legacy-token' } },
+      { createWebSocket }
+    )
+    const connectLegacy = legacy.connect()
+    await vi.waitFor(() => expect(sockets[1]?.sent.length).toBeGreaterThan(0))
+    expect(sockets[1]?.options?.headers).toMatchObject({
+      'X-Api-App-ID': 'legacy-app',
+      'X-Api-Access-Key': 'legacy-token',
+      'X-Api-Resource-Id': 'volc.speech.dialog'
+    })
+    expect(sockets[1]?.options?.headers?.['X-Api-Key']).toBeUndefined()
+    sockets[1]!.emitMessage(
+      encodeVolcJsonFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        event: VolcRealtimeEvent.CONNECTION_STARTED,
+        json: {}
+      })
+    )
+    sockets[1]!.emitMessage(
+      encodeVolcJsonFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        event: VolcRealtimeEvent.SESSION_STARTED,
+        sessionId: 'sess-legacy',
+        json: {}
+      })
+    )
+    await connectLegacy
+    await legacy.close()
+
+    expect(() => createVolcengineRealtimeSession({ credential: {} }, { createWebSocket })).toThrow(/apiKey/)
+  })
 })

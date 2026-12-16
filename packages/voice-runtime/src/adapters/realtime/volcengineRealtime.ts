@@ -83,8 +83,8 @@ export function createVolcengineRealtimeSession(
   const vendor = getVoiceVendor('volcengine')
   const appId = options.credential.appId?.trim()
   const accessToken = options.credential.accessToken?.trim() || options.credential.apiKey?.trim()
-  if (!appId || !accessToken) {
-    throw new VoiceRuntimeError('invalid-config', 'Volcengine Realtime requires appId and accessToken.', {
+  if (!accessToken) {
+    throw new VoiceRuntimeError('invalid-config', 'Volcengine Realtime requires apiKey or appId and accessToken.', {
       vendorId: 'volcengine'
     })
   }
@@ -360,11 +360,18 @@ export function createVolcengineRealtimeSession(
       assistantText = ''
       sessionId = globalThis.crypto.randomUUID()
       emit({ type: 'phase', phase: 'connecting' })
+      const authHeaders: Record<string, string> = appId
+        ? {
+            'X-Api-App-ID': appId,
+            'X-Api-Access-Key': accessToken
+          }
+        : {
+            'X-Api-Key': accessToken
+          }
       const socket = wsFactory(wsUrl, {
         headers: buildHeaders(
           {
-            'X-Api-App-ID': appId,
-            'X-Api-Access-Key': accessToken,
+            ...authHeaders,
             'X-Api-Resource-Id': resourceId,
             'X-Api-App-Key': 'PlgvMymc7f3tQnJ6',
             'X-Api-Connect-Id': globalThis.crypto.randomUUID()
