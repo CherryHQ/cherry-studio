@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,6 +21,7 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
@@ -27,6 +29,7 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import * as fileUtils from '@main/utils/file'
 
 import { AgentSessionForkOperations } from '../AgentSessionForkOperations'
+import * as forkFiles from '../files'
 import { readForkResources, writeForkResources } from '../resources'
 
 // Catch publication without durable file ownership, partial DB commits and cleanup of a live fork.
@@ -388,6 +391,131 @@ describe('Agent fork publication', () => {
     await new AgentSessionForkOperations().recover()
     expect(await readForkResources()).toEqual([])
     await expect(readFile(publishedFile)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  const recoveryWarnings = (operationId: string) =>
+    mockMainLoggerService.warn.mock.calls
+      .filter(([, details]) => details?.operationId === operationId)
+      .map(([message]) => message)
+
+  const publishedRetained = 'Fork published artifacts retained because ownership could not be proven'
+
+  it('retains a replaced published fork artifact once and stops retrying on subsequent recoveries', async () => {
+    const childId = await new AgentSessionForkOperations().fork(sessionId, messageId)
+    const [{ operationId }] = await readForkResources()
+    const replacementFile = path.join(path.dirname(publishedFile), 'replacement.jsonl')
+    await writeFile(replacementFile, 'externally replaced content')
+    expect(await forkFiles.forkFileIdentity(replacementFile)).not.toBe(await forkFiles.forkFileIdentity(publishedFile))
+    await rename(replacementFile, publishedFile)
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, childId)).run()
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await new AgentSessionForkOperations().recover()
+      expect(await readFile(publishedFile, 'utf8')).toBe('externally replaced content')
+      expect(await readForkResources()).toEqual([])
+      expect(await readdir(forkRoot)).toEqual([])
+      expect(recoveryWarnings(operationId)).toEqual([publishedRetained])
+    }
+  })
+
+  it('retains a symlinked published fork artifact without deleting the link or its target', async () => {
+    const childId = await new AgentSessionForkOperations().fork(sessionId, messageId)
+    const [{ operationId }] = await readForkResources()
+    const outsideFile = path.join(directory, 'outside.jsonl')
+    const tmpLink = path.join(path.dirname(publishedFile), 'replacement-link')
+    await writeFile(outsideFile, 'outside content')
+    await symlink(outsideFile, tmpLink)
+    await rename(tmpLink, publishedFile)
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, childId)).run()
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await new AgentSessionForkOperations().recover()
+      expect((await lstat(publishedFile)).isSymbolicLink()).toBe(true)
+      expect(await readFile(outsideFile, 'utf8')).toBe('outside content')
+      expect(await readForkResources()).toEqual([])
+      expect(recoveryWarnings(operationId)).toEqual([publishedRetained])
+    }
+  })
+
+  it('retains published target when identity was never persisted and source or staging directory is unproven', async () => {
+    const childId = await new AgentSessionForkOperations().fork(sessionId, messageId)
+    const [resources] = await readForkResources()
+    const [artifact] = resources.published
+    resources.published = [{ source: artifact.source, target: artifact.target }]
+    await rm(artifact.source, { force: true })
+    await writeForkResources(resources)
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, childId)).run()
+
+    await new AgentSessionForkOperations().recover()
+
+    expect(await readFile(publishedFile, 'utf8')).toBe('native child history')
+    expect(await readForkResources()).toEqual([])
+    expect(recoveryWarnings(resources.operationId)).toEqual([publishedRetained])
+  })
+
+  it('converges recovery when a published artifact parent directory is replaced by a regular file', async () => {
+    const childId = await new AgentSessionForkOperations().fork(sessionId, messageId)
+    const [{ operationId }] = await readForkResources()
+    const publishedDir = path.dirname(publishedFile)
+    await rm(publishedDir, { recursive: true, force: true })
+    await writeFile(publishedDir, 'blocking file')
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, childId)).run()
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await new AgentSessionForkOperations().recover()
+      expect(await readFile(publishedDir, 'utf8')).toBe('blocking file')
+      expect(await readForkResources()).toEqual([])
+      expect(await readdir(forkRoot)).toEqual([])
+      expect(recoveryWarnings(operationId)).toEqual([])
+    }
+  })
+
+  it('retains replaced staging directory and workspace without moving workspace into an unowned directory', async () => {
+    const operationId = randomUUID()
+    const targetSessionId = randomUUID()
+    const createdAt = Date.now()
+    const artifactDirectory = path.join(forkRoot, operationId)
+    const workspaceRoot = path.join(directory, 'system')
+    vi.mocked(application.getPath).mockImplementation((key, filename) => {
+      const root = key === 'feature.agents.system_workspaces' ? workspaceRoot : forkRoot
+      return filename ? path.join(root, filename) : root
+    })
+    const sourceWorkspace = path.join(directory, 'source-workspace')
+    await mkdir(sourceWorkspace)
+    dbh.db.update(agentWorkspaceTable).set({ path: sourceWorkspace }).run()
+    const workspace = agentWorkspaceService.buildSystemWorkspacePath(workspaceRoot, targetSessionId, createdAt)
+    await mkdir(workspace, { recursive: true })
+    await writeFile(path.join(workspace, 'owned.txt'), 'copied content')
+    await mkdir(artifactDirectory, { recursive: true })
+    const artifactIdentity = await forkFiles.forkFileIdentity(artifactDirectory)
+    await writeForkResources({
+      version: 1,
+      operationId,
+      targetSessionId,
+      createdAt,
+      artifactDirectory,
+      artifactIdentity,
+      workspace,
+      workspaceIdentity: await forkFiles.forkFileIdentity(workspace),
+      published: []
+    })
+    const replacement = await mkdtemp(path.join(directory, 'replacement-'))
+    expect(await forkFiles.forkFileIdentity(replacement)).not.toBe(artifactIdentity)
+    await writeFile(path.join(replacement, 'outside.txt'), 'outside content')
+    await rename(artifactDirectory, path.join(directory, 'original-staging'))
+    await rename(replacement, artifactDirectory)
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await new AgentSessionForkOperations().recover()
+      expect(await readdir(artifactDirectory)).toEqual(['outside.txt'])
+      expect(await readFile(path.join(artifactDirectory, 'outside.txt'), 'utf8')).toBe('outside content')
+      expect(await readFile(path.join(workspace, 'owned.txt'), 'utf8')).toBe('copied content')
+      expect(await readForkResources()).toEqual([])
+      expect(recoveryWarnings(operationId)).toEqual([
+        'Fork workspace retained because staging directory ownership could not be proven',
+        'Fork staging directory retained because ownership could not be proven'
+      ])
+    }
   })
 
   it('cancels a prepared native fork without publishing a child or retaining owned resources', async () => {

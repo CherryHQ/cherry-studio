@@ -265,8 +265,15 @@ interrupted operation can therefore leave files without a child row. Recovery
 checks whether the target session exists: published children are preserved, while
 unpublished operations clean up only resources whose ownership can be established.
 For an in-session edit, a retained native context binding also proves publication.
-An adopted workspace is retained; unreadable manifests or changed file identities
-remain available for later investigation rather than authorizing deletion.
+Recovery retains adopted workspaces and requires readable manifests and proven
+ownership before authorizing deletion. If ownership of a published artifact
+cannot be proven, recovery leaves the target in place, records its abandonment
+by removing its entry from the manifest's pending cleanup list to prevent retries,
+and then warns once with the reason. An unprovable staging directory keeps the
+manifest only when native preparations exist and is otherwise removed, warning
+once afterwards. For a published artifact's target lookup, recovery treats
+`ENOENT` and `ENOTDIR` as path absence; other I/O errors, and any error from the
+workspace or staging-directory identity checks, still fail the cycle and retry.
 
 Successful forks currently retain their staging resources and manifests, including
 Pi lineage snapshots. These are not discarded as temporary files on success.

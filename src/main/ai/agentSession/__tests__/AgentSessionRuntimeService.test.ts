@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type * as FsPromises from 'node:fs/promises'
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -19,6 +19,7 @@ import type * as SessionMessageModule from '@data/services/AgentSessionMessageSe
 import type * as SessionModule from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
+import { forkFileIdentity } from '@main/ai/agentSession/fork/files'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
@@ -507,6 +508,59 @@ describe('AgentSessionForkOperations recovery', () => {
     if (!copiedFile) throw new Error('Copied workspace was not detached into its owned artifact directory')
     return readFile(path.join(artifactDirectory, copiedFile), 'utf8')
   }
+
+  it('retains a replaced fork workspace once and converges on recovery', async () => {
+    const { journal, workspace, artifactDirectory } = await createOwnedFork()
+    const replacement = await mkdtemp(path.join(path.dirname(workspace), 'replacement-'))
+    expect(await forkFileIdentity(replacement)).not.toBe(journal.workspaceIdentity)
+    await writeFile(path.join(replacement, 'outside.txt'), 'replacement workspace')
+    await rename(workspace, `${workspace}-original`)
+    await rename(replacement, workspace)
+    const warnings = () =>
+      mockMainLoggerService.warn.mock.calls
+        .filter(([, details]) => details?.operationId === journal.operationId)
+        .map(([message]) => message)
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await new AgentSessionForkOperations().recover()
+      expect(await readFile(path.join(workspace, 'outside.txt'), 'utf8')).toBe('replacement workspace')
+      expect(journals.has(journal.operationId)).toBe(false)
+      await expect(lstat(artifactDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(warnings()).toEqual(['Fork workspace retained because ownership could not be proven'])
+    }
+  })
+
+  it('persists published artifact abandonment before a transient directory removal failure so retry does not re-warn', async () => {
+    const { journal, artifactDirectory } = await createOwnedFork()
+    const source = path.join(artifactDirectory, 'native.jsonl')
+    const target = path.join(path.dirname(artifactDirectory), 'published.jsonl')
+    await writeFile(target, 'replacement content')
+    const identity = await forkFileIdentity(source)
+    expect(await forkFileIdentity(target)).not.toBe(identity)
+    journals.set(journal.operationId, { ...journal, published: [{ source, target, identity }] })
+    vi.mocked(rm).mockImplementationOnce(async (file, options) => {
+      if (file !== artifactDirectory) return realFs.rm(file, options)
+      throw Object.assign(new Error('directory removal interrupted'), { code: 'EBUSY' })
+    })
+    const retentionWarnings = () =>
+      mockMainLoggerService.warn.mock.calls.filter(
+        ([message, details]) =>
+          message === 'Fork published artifacts retained because ownership could not be proven' &&
+          details?.operationId === journal.operationId
+      )
+
+    await new AgentSessionForkOperations().recover()
+    expect(vi.mocked(rm)).toHaveBeenCalledWith(artifactDirectory, { recursive: true, force: true })
+    expect(journals.get(journal.operationId)?.published).toEqual([])
+    expect(retentionWarnings()).toHaveLength(1)
+    expect(await readFile(target, 'utf8')).toBe('replacement content')
+
+    await new AgentSessionForkOperations().recover()
+    expect(journals.has(journal.operationId)).toBe(false)
+    await expect(lstat(artifactDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(retentionWarnings()).toHaveLength(1)
+    expect(await readFile(target, 'utf8')).toBe('replacement content')
+  })
 
   it('permanently retains an overlapping registered child even after it is unregistered', async () => {
     const { journal, workspace, artifactDirectory } = await createOwnedFork()
