@@ -52,15 +52,18 @@ describe('MCP Events SEP-3415 extension (2026-07-28)', () => {
 
     expect(classifyDesktopEventSupport({ delivery: ['webhook'] })).toMatchObject({
       supported: false,
-      preferredMode: null
+      preferredMode: null,
+      supportedModes: []
     })
     expect(classifyDesktopEventSupport({ delivery: ['push', 'poll'] })).toEqual({
       supported: true,
-      preferredMode: 'push'
+      preferredMode: 'push',
+      supportedModes: ['push', 'poll']
     })
     expect(classifyDesktopEventSupport({ delivery: ['poll'] })).toEqual({
       supported: true,
-      preferredMode: 'poll'
+      preferredMode: 'poll',
+      supportedModes: ['poll']
     })
   })
 
