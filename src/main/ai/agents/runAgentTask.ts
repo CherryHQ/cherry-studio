@@ -42,6 +42,7 @@ import { pauseHeartbeatSchedule } from '@main/ai/agents/heartbeatSchedule'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
 import { LocalAgentSessionRestoreError } from '@main/ai/runtime/LocalAgentSessionRestoreError'
 import { ChannelAdapterListener, startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
+import { scheduleExecutionTimeout } from '@main/core/job/runtime/executionTimeout'
 import type { JobContext } from '@main/core/job/types'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -77,12 +78,11 @@ function makeRunSignal(
   // Own the timeout so `dispose()` can actually release the timer on normal
   // completion (an `AbortSignal.timeout` keeps a live timer until it fires).
   const timeoutController = new AbortController()
-  const timer = setTimeout(
-    () => timeoutController.abort(new Error(`Task timed out after ${timeoutMinutes} minute(s)`)),
-    timeoutMinutes * 60_000
+  const dispose = scheduleExecutionTimeout(timeoutMinutes * 60_000, () =>
+    timeoutController.abort(new Error(`Task timed out after ${timeoutMinutes} minute(s)`))
   )
   const signal = AbortSignal.any([outerSignal, timeoutController.signal])
-  return { signal, dispose: () => clearTimeout(timer) }
+  return { signal, dispose }
 }
 
 /**
