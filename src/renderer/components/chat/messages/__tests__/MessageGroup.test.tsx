@@ -1173,7 +1173,7 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-user-editing-1 .message-menubar')).toBeNull()
   })
 
-  it('passes locked mentioned models into the editing snapshot', async () => {
+  it.each([1, 2])('passes the historical models into the editing snapshot (count %i)', async (count) => {
     const startEditing = vi.fn()
     let runtime: { startEditing: () => void } | undefined
     mocks.messageListActions.mockReturnValue({
@@ -1218,7 +1218,7 @@ describe('MessageGroup', () => {
 
     render(
       <MessageGroup
-        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels]])}
+        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels.slice(0, count)]])}
         messages={[userMessage]}
       />
     )
@@ -1235,10 +1235,10 @@ describe('MessageGroup', () => {
         lockedMentionedModels: [
           expect.objectContaining({ id: 'provider-a::model-a', name: 'Model A', providerId: 'provider-a' }),
           expect.objectContaining({ id: 'provider-b::model-b', name: 'Model B', providerId: 'provider-b' })
-        ]
+        ].slice(0, count)
       })
     )
-    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(2)
+    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(count)
   })
 
   it('does not start editing an assistant reply while its translation is active', async () => {

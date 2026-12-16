@@ -85,6 +85,7 @@ const mocks = vi.hoisted(() => ({
   assistantLoading: false,
   modelPending: false,
   lastModelAudio: false,
+  historicalModel: undefined as Model | undefined,
   modelMissing: undefined as boolean | undefined,
   selectedModel: undefined as Model | undefined,
   modelSelectorProps: [] as any[],
@@ -613,7 +614,7 @@ vi.mock('@renderer/hooks/useModel', () => ({
   useModelById: (modelId?: string) => ({
     model: modelId
       ? {
-          ...(modelId === modelB.id ? modelB : model),
+          ...(modelId === mocks.historicalModel?.id ? mocks.historicalModel : modelId === modelB.id ? modelB : model),
           ...(mocks.lastModelAudio ? { capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] } : {}),
           id: modelId,
           contextWindow: mocks.contextWindow
@@ -805,6 +806,7 @@ const originalFetch = globalThis.fetch
 describe('ChatComposer', () => {
   beforeEach(() => {
     mocks.providerPreset = undefined
+    mocks.historicalModel = undefined
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.contextWindow = 100
     mocks.quotaExhaustion = null
@@ -5046,6 +5048,65 @@ describe('ChatComposer', () => {
     expect(editMessage).not.toHaveBeenCalled()
     expect(forkAndResend).not.toHaveBeenCalled()
   })
+
+  it.each(['openai', 'aihubmix'])(
+    'uses the original Astra provider %s for video on assistant-free resends',
+    async (original) => {
+      const direct: Model = {
+        ...model,
+        id: 'openai::gpt-6.3-astra',
+        providerId: 'openai',
+        apiModelId: 'gpt-6.3-astra',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+        capabilities: [MODEL_CAPABILITY.VIDEO_RECOGNITION]
+      }
+      const gateway: Model = { ...direct, id: 'provider::gpt-6.3-astra', providerId: 'provider' }
+      mocks.providerPreset = 'aihubmix'
+      mocks.model = original === 'openai' ? gateway : direct
+      mocks.historicalModel = original === 'openai' ? direct : gateway
+      const forkAndResend = vi.fn().mockResolvedValue(undefined)
+      mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
+      render(
+        <MessageEditingProvider>
+          <StartEditingWithLockedModelsOnMount
+            message={{
+              id: 'old-turn',
+              role: 'user',
+              topicId: unlinkedTopic.id,
+              status: 'success',
+              createdAt: '2026-01-01'
+            }}
+            parts={[{ type: 'text', text: 'old' }]}
+            lockedMentionedModels={[{ ...mocks.historicalModel, capabilities: [] }]}
+          />
+          <ChatComposer topic={unlinkedTopic} onSend={vi.fn()} />
+        </MessageEditingProvider>
+      )
+      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
+      expect(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(original === 'openai')
+      const file = {
+        fileTokenSourceId: 'clip',
+        name: 'clip.mp4',
+        origin_name: 'clip.mp4',
+        path: '/tmp/clip.mp4',
+        ext: '.mp4',
+        size: 1024,
+        type: 'video'
+      }
+      act(() => {
+        mocks.files = [file]
+        mocks.surfaceProps?.onTextChange('watch')
+      })
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'watch',
+          tokens: [{ id: 'file:clip', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+        })
+      })
+      expect(forkAndResend).toHaveBeenCalledTimes(original === 'openai' ? 1 : 0)
+      if (original === 'aihubmix') expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+    }
+  )
 
   it('does not fork and resend an edited file-only draft before the file token is reflected in the editor', async () => {
     const editMessage = vi.fn().mockResolvedValue(undefined)

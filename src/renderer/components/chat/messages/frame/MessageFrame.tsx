@@ -109,10 +109,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const handleStartEditing = useCallback(
     (messageId: string) => {
       if (canStartEditing && messageId === message.id) {
-        actions.startEditing?.(message, messageParts, {
-          lockedMentionedModels:
-            lockedMentionedModels && lockedMentionedModels.length > 1 ? lockedMentionedModels : undefined
-        })
+        actions.startEditing?.(message, messageParts, { lockedMentionedModels })
       }
     },
     [actions, canStartEditing, lockedMentionedModels, message, messageParts]
