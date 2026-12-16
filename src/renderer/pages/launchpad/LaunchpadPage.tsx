@@ -4,6 +4,7 @@ import { ExternalLink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { appLaunchpadPageSlot, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { Sortable } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
@@ -25,11 +26,18 @@ import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import App from '@renderer/components/MiniApp/MiniApp'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
+import { buildPluginPageUrl, encodePluginPageShortcutResourceId } from '@renderer/components/plugins/pluginPageRoute'
 import { useLaunchpadAppOrder } from '@renderer/hooks/useLaunchpadAppOrder'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { getSidebarIconLabelKey } from '@renderer/i18n/label'
+import {
+  translatePluginNamespaceKey,
+  uiPluginRegistry,
+  usePluginsI18nVersion
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
@@ -82,6 +90,13 @@ export default function LaunchpadPage() {
   } = useMiniApps()
   const { shortcuts, isPinned, setPinned } = useSidebarShortcuts()
   const { orderedAppIds, reorderApps } = useLaunchpadAppOrder()
+  const uiPluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
+  const pluginPageEntries = useMemo(() => {
+    void uiPluginSnapshot.version
+    return uiPluginRegistry.getSlotEntries(appLaunchpadPageSlot)
+  }, [uiPluginSnapshot.version])
+  const pluginPageIds = useMemo(() => pluginPageEntries.map((entry) => entry.pluginId), [pluginPageEntries])
+  const pluginI18nVersion = usePluginsI18nVersion(pluginPageIds)
   const suppressClickUntilRef = useRef(0)
   const draggedItemIdRef = useRef<string | null>(null)
 
@@ -245,6 +260,48 @@ export default function LaunchpadPage() {
   // Mini app tiles are ordered by their global `orderKey` (shared with the mini
   // app settings page), independent of the sidebar favorites. Every pinned mini
   // app is drag-sortable in one grid; reordering persists purely to `orderKey`.
+  const pluginPageItems = useMemo(() => {
+    void pluginI18nVersion
+    return pluginPageEntries.map((entry) => {
+      const url = buildPluginPageUrl(entry.pluginId, entry.contribution.id)
+      const resourceId = encodePluginPageShortcutResourceId(entry.pluginId, entry.contribution.id)
+      const title = translatePluginNamespaceKey(entry.pluginId, entry.contribution.titleKey)
+      const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.PLUGIN_PAGE, resourceId)
+      const pinnedToSidebar = isPinned(target)
+
+      return {
+        id: `${entry.pluginId}:${entry.contribution.id}`,
+        pluginId: entry.pluginId,
+        pageId: entry.contribution.id,
+        url,
+        text: title,
+        icon: entry.contribution.icon,
+        svgIcon: entry.contribution.svgIcon,
+        menuItems: [
+          ...getOpenMenuItems(
+            {
+              url,
+              title,
+              matchesCurrent: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url,
+              matchesTab: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url
+            },
+            `plugin.${entry.pluginId}.${entry.contribution.id}`
+          ),
+          {
+            type: 'item' as const,
+            id: `launchpad.${pinnedToSidebar ? 'unpin-from-sidebar' : 'pin-to-sidebar'}.plugin.${entry.pluginId}.${entry.contribution.id}`,
+            label: t(pinnedToSidebar ? 'launchpad.unpin_from_sidebar' : 'launchpad.pin_to_sidebar'),
+            icon: <SidebarShortcutIcon size={14} pinned={pinnedToSidebar} />,
+            onSelect: () => {
+              const nextPinned = !pinnedToSidebar
+              setPinned(target, nextPinned, nextPinned ? title : undefined)
+            }
+          }
+        ]
+      }
+    })
+  }, [getOpenMenuItems, isPinned, pluginI18nVersion, pluginPageEntries, setPinned, t])
+
   const sortedMiniApps = useMemo(
     () => [...pinned].sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0)),
     [pinned]
@@ -331,6 +388,26 @@ export default function LaunchpadPage() {
     </div>
   )
 
+  const renderPluginPageItem = (item: (typeof pluginPageItems)[number]) => (
+    <div key={item.id} className={LAUNCHPAD_ITEM_CLASS}>
+      <CommandContextMenu location="webcontents.context" extraItems={item.menuItems}>
+        <button
+          type="button"
+          onClick={() => void navigateToUrl(item.url)}
+          className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
+          <span className="relative flex size-14 items-center justify-center">
+            <span className={APP_ICON_SURFACE_CLASS}>
+              <span className={APP_ICON_FRAME_CLASS}>
+                <PluginIcon icon={item.icon} svgIcon={item.svgIcon} variant="tile" />
+              </span>
+            </span>
+          </span>
+          <span className="w-full truncate text-[13px] leading-[18px] text-foreground">{item.text}</span>
+        </button>
+      </CommandContextMenu>
+    </div>
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ScrollArea className="min-h-0 flex-1">
@@ -351,6 +428,21 @@ export default function LaunchpadPage() {
               />
             </div>
           </section>
+
+          {pluginPageItems.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h2 className="m-0 px-9 py-0 text-sm font-medium text-muted-foreground">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="inline min-h-0 rounded-sm p-0 align-baseline text-inherit [font:inherit] hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground"
+                  onClick={() => void navigateToUrl('/app/marketplace/plugins')}>
+                  {t('settings.plugins.title')}
+                </Button>
+              </h2>
+              <div className={LAUNCHPAD_GRID_CLASS}>{pluginPageItems.map((item) => renderPluginPageItem(item))}</div>
+            </section>
+          )}
 
           {launchpadMiniAppsVisible && (
             <section className="flex flex-col gap-2">

@@ -209,7 +209,8 @@ export function translatePluginNamespaceKey(
 ): string {
   const pluginNs = getPluginI18nNamespace(pluginId)
   if (typeof i18nInstance.t !== 'function') return key
-  return String(i18nInstance.t(key, { ...vars, ns: [pluginNs, 'translation'] }))
+  const translated = i18nInstance.t(key, { ...vars, ns: [pluginNs, 'translation'] })
+  return typeof translated === 'string' && translated.length > 0 ? translated : key
 }
 
 /** Re-renders consumers when any listed plugin's `plugin:<id>` bundle or the active language changes. */

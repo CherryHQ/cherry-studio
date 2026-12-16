@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
-  appSidebarPageSlot,
+  appLaunchpadPageSlot,
   PluginScopeProvider,
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
@@ -32,7 +32,7 @@ export function PluginAppPage({
   const entry = useMemo(() => {
     void snapshot.version
     return registry
-      .getSlotEntries(appSidebarPageSlot)
+      .getSlotEntries(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginId && item.contribution.id === pageId)
   }, [pageId, pluginId, registry, snapshot.version])
 

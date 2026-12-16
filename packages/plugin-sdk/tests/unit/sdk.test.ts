@@ -26,6 +26,7 @@ import {
   type StandardSchemaV1
 } from '../../src/shared'
 import {
+  appLaunchpadPageSlot,
   createPluginRpcClient,
   defineSlot,
   defineUiPlugin,
@@ -37,6 +38,7 @@ import {
   type PluginI18nChangeEvent,
   type PluginUiHostBridge,
   PluginUiHostProvider,
+  resolvePluginSvgIconSrc,
   type SlotContributionBase,
   UiPluginRegistry,
   useOptionalPluginUiHostBridge
@@ -712,5 +714,101 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
     expect(receivedProps).toHaveLength(1)
     expect(receivedProps[0].lineAnnotations).toEqual([annotation])
     expect(receivedProps[0].renderAnnotation?.({ ...annotation, metadata: { label: 'note' } })).toBe('note')
+  })
+
+  it('validates and normalizes safe SVG icon sources while rejecting untrusted schemes', () => {
+    expect(resolvePluginSvgIconSrc('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>')).toBe(
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>')}`
+    )
+    expect(resolvePluginSvgIconSrc('  <?xml version="1.0" encoding="UTF-8"?>\n<svg viewBox="0 0 16 16"></svg>  ')).toBe(
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg viewBox="0 0 16 16"></svg>')}`
+    )
+    expect(resolvePluginSvgIconSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(
+      'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='
+    )
+    expect(resolvePluginSvgIconSrc('./assets/icon.svg')).toBe('./assets/icon.svg')
+    expect(resolvePluginSvgIconSrc('../shared/icon.svg')).toBe('../shared/icon.svg')
+    expect(resolvePluginSvgIconSrc('/assets/icon.svg')).toBe('/assets/icon.svg')
+    expect(resolvePluginSvgIconSrc('blob:http://localhost/1234')).toBe('blob:http://localhost/1234')
+    expect(resolvePluginSvgIconSrc('http://localhost:5173/icon.svg')).toBe('http://localhost:5173/icon.svg')
+    expect(resolvePluginSvgIconSrc('http://127.0.0.1:4173/icon.svg')).toBe('http://127.0.0.1:4173/icon.svg')
+
+    for (const rejected of [
+      '',
+      '   ',
+      'javascript:alert(1)',
+      'vbscript:msgbox(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'https://cdn.example/icon.svg',
+      '//cdn.example/icon.svg'
+    ]) {
+      expect(resolvePluginSvgIconSrc(rejected)).toBeNull()
+    }
+  })
+
+  it('exposes appLaunchpadPageSlot and UiPluginRegistry.getPluginIcon with static settings fallback', () => {
+    const registry = new UiPluginRegistry()
+    const ComponentIcon = () => null
+    const SettingsIcon = () => null
+    const PageBody = () => null
+
+    const regBoth = registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.alpha',
+        icon: ComponentIcon,
+        svgIcon: '<svg viewBox="0 0 16 16"></svg>',
+        settings: {
+          titleKey: 'settings.title',
+          icon: SettingsIcon,
+          svgIcon: './fallback.svg'
+        },
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'main',
+            titleKey: 'page.main',
+            svgIcon: '<svg viewBox="0 0 16 16"></svg>',
+            component: PageBody
+          })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'secondary',
+            titleKey: 'page.secondary',
+            icon: ComponentIcon,
+            component: PageBody
+          })
+        }
+      })
+    )
+
+    const regDisabledSettingsIcon = registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.beta',
+        settings: {
+          titleKey: 'settings.beta',
+          icon: SettingsIcon,
+          svgIcon: './beta.svg'
+        },
+        setup() {}
+      }),
+      { enabled: false }
+    )
+
+    expect(registry.getPluginIcon('fixture.alpha')).toEqual({
+      icon: ComponentIcon,
+      svgIcon: '<svg viewBox="0 0 16 16"></svg>'
+    })
+    expect(registry.getPluginIcon('fixture.beta')).toEqual({
+      icon: SettingsIcon,
+      svgIcon: './beta.svg'
+    })
+    expect(registry.getPluginIcon('fixture.missing')).toBeUndefined()
+    expect(registry.getSlotEntries(appLaunchpadPageSlot).map((entry) => entry.contribution.id)).toEqual([
+      'main',
+      'secondary'
+    ])
+
+    regBoth.dispose()
+    regDisabledSettingsIcon.dispose()
+    expect(registry.getPluginIcon('fixture.alpha')).toBeUndefined()
+    expect(registry.getPluginIcon('fixture.beta')).toBeUndefined()
   })
 })

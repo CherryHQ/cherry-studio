@@ -13,7 +13,7 @@ import { getSidebarDisplayWidthCss, getSidebarLayout } from './constants'
 import { SidebarFooter, type SidebarFooterActions } from './SidebarFooter'
 import { SidebarList } from './SidebarList'
 import { SidebarTooltip } from './Tooltip'
-import type { ResolvedSidebarEntry, SidebarUser, SidebarVisibleLayout } from './types'
+import type { ResolvedSidebarEntry, SidebarUser } from './types'
 import { useSidebarResize } from './useSidebarResize'
 
 const FLOATING_SIDEBAR_ANIMATION_MS = 200
@@ -33,7 +33,6 @@ export interface SidebarProps {
   extensionsLabel?: string
   actions?: SidebarFooterActions
   userAction?: SidebarFooterActions
-  extraContent?: (layout: SidebarVisibleLayout) => React.ReactNode
   onHoverChange?: (visible: boolean) => void
   onResizePreview?: (width: number | null) => void
   onResizeCollapse?: (previousWidth: number) => void
@@ -58,7 +57,6 @@ export function Sidebar({
   extensionsLabel = '',
   actions,
   userAction,
-  extraContent,
   onHoverChange,
   onResizePreview,
   onResizeCollapse,
@@ -160,7 +158,6 @@ export function Sidebar({
           />
         </div>
       )}
-      {extraContent?.(contentLayout)}
       {emptyState}
     </>
   )

@@ -18,9 +18,10 @@ import {
   Sparkles
 } from 'lucide-react'
 
-import { appSidebarPageSlot } from '@cherrystudio/plugin-sdk/ui'
+import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { SIDEBAR_ICON_COMPONENTS } from '@renderer/components/app/sidebarIcons'
-import { parsePluginPagePathname } from '@renderer/components/plugins/pluginSidebarRoute'
+import { createPluginIconComponent } from '@renderer/components/plugins/PluginIcon'
+import { parsePluginPagePathname } from '@renderer/components/plugins/pluginPageRoute'
 import type { Tab } from '@renderer/hooks/tab'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
@@ -57,9 +58,9 @@ export function getTabIcon(tab: Tab): IconComponent {
   const pluginTarget = parsePluginPagePathname(pathname)
   if (pluginTarget) {
     const entry = uiPluginRegistry
-      .getSlotEntries(appSidebarPageSlot)
+      .getSlotEntries(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginTarget.pluginId && item.contribution.id === pluginTarget.pageId)
-    if (entry) return entry.contribution.icon
+    return entry ? createPluginIconComponent(entry.contribution) : Blocks
   }
   const segments = pathname.split('/').filter(Boolean)
   const key = segments[0] === 'app' && segments.length >= 2 ? '/app/' + segments[1] : '/' + (segments[0] || '')

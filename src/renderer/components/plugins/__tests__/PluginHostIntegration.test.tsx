@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
-  appSidebarPageSlot,
+  appLaunchpadPageSlot,
   defineUiPlugin,
   getPluginContextKey,
   getPluginI18nNamespace,
@@ -37,6 +37,7 @@ import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
+import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -804,7 +805,7 @@ describe('Renderer plugin host bridges', () => {
       defineUiPlugin({
         id: 'fixture.page-ok',
         setup(ctx) {
-          ctx.slots.register(appSidebarPageSlot, {
+          ctx.slots.register(appLaunchpadPageSlot, {
             id: 'inbox',
             titleKey: 'page.title',
             icon: DummyIcon,
@@ -817,7 +818,7 @@ describe('Renderer plugin host bridges', () => {
       defineUiPlugin({
         id: 'fixture.page-crash',
         setup(ctx) {
-          ctx.slots.register(appSidebarPageSlot, {
+          ctx.slots.register(appLaunchpadPageSlot, {
             id: 'broken',
             titleKey: 'page.title',
             icon: DummyIcon,
@@ -882,7 +883,7 @@ describe('Renderer plugin host bridges', () => {
         defineUiPlugin({
           id: 'fixture.diff-page',
           setup(ctx) {
-            ctx.slots.register(appSidebarPageSlot, {
+            ctx.slots.register(appLaunchpadPageSlot, {
               id: 'diff',
               titleKey: 'page.diff',
               icon: DummyIcon,
@@ -976,5 +977,80 @@ describe('Renderer plugin host bridges', () => {
       regA.dispose()
       regB.dispose()
     }
+  })
+
+  it('renders PluginIcon across tile/glyph variants, right-panel svgIcon-only launchers, and reactive PluginPageTabIcon', () => {
+    const VectorGlyph = () => <svg data-testid="vector-glyph" />
+    const rawSvg = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+
+    const tileSvg = render(<PluginIcon variant="tile" icon={VectorGlyph} svgIcon={rawSvg} />)
+    expect(tileSvg.container.querySelector('img')).toHaveAttribute(
+      'src',
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawSvg)}`
+    )
+
+    const glyphPreferred = render(<PluginIcon variant="glyph" icon={VectorGlyph} svgIcon={rawSvg} />)
+    expect(glyphPreferred.getByTestId('vector-glyph')).toBeInTheDocument()
+
+    const glyphSvgOnly = render(<PluginIcon variant="glyph" svgIcon="./assets/icon.svg" size={18} />)
+    expect(glyphSvgOnly.container.querySelector('img')).toHaveAttribute('src', './assets/icon.svg')
+
+    const unsafeFallback = render(<PluginIcon variant="tile" svgIcon="https://cdn.example/icon.svg" />)
+    expect(unsafeFallback.container.querySelector('img')).toBeNull()
+    expect(unsafeFallback.container.querySelector('svg')).toBeInTheDocument()
+
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.svg-rp',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'rp-svg',
+            titleKey: 'rp.title',
+            svgIcon: rawSvg,
+            resolve: (scope) => ({
+              instanceKey: `rp:${scope.sessionId}`,
+              readiness: 'ready'
+            }),
+            component: () => null
+          })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'board',
+            titleKey: 'board.title',
+            svgIcon: rawSvg,
+            component: () => null
+          })
+        }
+      })
+    )
+
+    let launcherIconRender: ReturnType<typeof usePluginRightPanelCapabilities>[number]['launcher']
+    function ProbeLauncher() {
+      const caps = usePluginRightPanelCapabilities<AgentSessionScope>((s) => s, registry)
+      launcherIconRender = caps[0]?.launcher
+      return null
+    }
+    render(<ProbeLauncher />)
+    expect(launcherIconRender).toBeDefined()
+    const LauncherIcon = launcherIconRender!.icon
+    const launcherView = render(<LauncherIcon className="size-4" />)
+    expect(launcherView.container.querySelector('img')).toHaveAttribute(
+      'src',
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawSvg)}`
+    )
+
+    const tabIconView = render(
+      <PluginPageTabIcon pluginId="fixture.svg-rp" pageId="board" size={16} registry={registry} />
+    )
+    expect(tabIconView.container.querySelector('img')).toHaveAttribute(
+      'src',
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawSvg)}`
+    )
+
+    act(() => {
+      registry.disablePlugin('fixture.svg-rp')
+    })
+    expect(tabIconView.container.querySelector('img')).toBeNull()
+    expect(tabIconView.container.querySelector('svg')).toBeInTheDocument()
   })
 })

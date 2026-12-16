@@ -56,21 +56,59 @@ export function defineSlot<TContribution extends SlotContributionBase>(id: strin
   return { id }
 }
 
-export interface AppSidebarPageSlotContribution extends SlotContributionBase {
-  readonly titleKey: string
-  readonly icon: (props: {
-    readonly className?: string
-    readonly size?: number
-    readonly strokeWidth?: number
-  }) => ReactNode
-  readonly component: ComponentType
+export interface PluginIconProps {
+  readonly className?: string
+  readonly size?: number
+  readonly strokeWidth?: number
+}
+
+export type PluginIconComponent = ComponentType<PluginIconProps>
+export type PluginSvgIcon = string
+
+export interface PluginIconDescriptor {
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
 }
 
 /**
- * Host-owned slot allowing UI plugins to expose top-level pages in the left
- * application sidebar without coupling core navigation or routes to plugins.
+ * Resolves a plugin SVG icon value (inline `<svg>...</svg>` markup, SVG data URL,
+ * relative bundle asset path, or local dev-server URL) into a safe image `src`,
+ * rejecting empty strings and untrusted/executable schemes.
  */
-export const appSidebarPageSlot = defineSlot<AppSidebarPageSlotContribution>('app.sidebar.page')
+export function resolvePluginSvgIconSrc(svgIcon: string): string | null {
+  const trimmed = svgIcon.trim()
+  if (!trimmed) return null
+  if (/^(?:<\?xml[\s\S]*?\?>\s*)?<svg\b[\s\S]*<\/svg>$/i.test(trimmed)) {
+    const markup = trimmed.replace(/^<\?xml[\s\S]*?\?>\s*/i, '')
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
+  }
+  if (/^data:image\/svg\+xml(?:;|,)/i.test(trimmed)) return trimmed
+  if (/^(?:\.\.?\/|\/(?!\/))/.test(trimmed)) return trimmed
+  if (/^(?:blob:|http:\/\/localhost:|http:\/\/127\.0\.0\.1:)/i.test(trimmed)) return trimmed
+  return null
+}
+
+export interface AppLaunchpadPageSlotContributionBase extends SlotContributionBase {
+  readonly titleKey: string
+  readonly component: ComponentType
+}
+
+export type AppLaunchpadPageSlotContribution =
+  | (AppLaunchpadPageSlotContributionBase & {
+      readonly icon: PluginIconComponent
+      readonly svgIcon?: PluginSvgIcon
+    })
+  | (AppLaunchpadPageSlotContributionBase & {
+      readonly icon?: PluginIconComponent
+      readonly svgIcon: PluginSvgIcon
+    })
+
+/**
+ * Host-owned slot allowing UI plugins to expose top-level application pages
+ * in Launchpad (and user-pinnable sidebar shortcuts) without coupling core
+ * navigation or routes to plugins.
+ */
+export const appLaunchpadPageSlot = defineSlot<AppLaunchpadPageSlotContribution>('app.launchpad.page')
 
 export interface SettingsFieldSchema {
   readonly key: string
@@ -85,7 +123,8 @@ export interface SettingsFieldSchema {
 export interface PluginSettingsContribution {
   readonly titleKey: string
   readonly descriptionKey?: string
-  readonly icon?: ComponentType<{ readonly className?: string }>
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]
   readonly schema?: readonly SettingsFieldSchema[]
   readonly component?: ComponentType<{ readonly pluginId: string }>
@@ -184,6 +223,8 @@ export interface UiPluginI18nConfig {
 
 export interface UiPluginModule {
   readonly id: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly i18n?: UiPluginI18nConfig
   readonly settings?: PluginSettingsContribution
   setup(ctx: UiPluginContext): void
@@ -546,6 +587,18 @@ export class UiPluginRegistry {
 
   getSettingsPage(pluginId: string): RegisteredPluginSettingsEntry | undefined {
     return this.settingsPages.get(pluginId)
+  }
+
+  getPluginIcon(pluginId: string): PluginIconDescriptor | undefined {
+    const mod = this.modules.get(pluginId)
+    const settings = this.settingsPages.get(pluginId)?.contribution
+    const icon = mod?.icon ?? settings?.icon
+    const svgIcon = mod?.svgIcon ?? settings?.svgIcon
+    if (!icon && !svgIcon) return undefined
+    return {
+      ...(icon ? { icon } : {}),
+      ...(svgIcon ? { svgIcon } : {})
+    }
   }
 
   getCommands(): readonly RegisteredPluginCommandEntry[] {

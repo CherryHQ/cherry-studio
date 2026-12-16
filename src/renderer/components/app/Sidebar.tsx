@@ -14,14 +14,12 @@ import { createSidebarShortcutId, type SidebarShortcutItem } from '@shared/data/
 
 import { AppUpdateButton } from '../layout/ShellTabBarActions'
 import { useAccountTrigger, UserAccountMenu } from '../layout/UserAccountMenu'
-import { PluginSidebarEntries } from '../plugins/PluginSidebarEntries'
 import {
   getSidebarDisplayWidthCss,
   getSidebarLayout,
   normalizeSidebarWidth,
   type ResolvedSidebarEntry,
   type SidebarIconPresentation,
-  type SidebarVisibleLayout,
   Sidebar as UISidebar
 } from '../Sidebar'
 import {
@@ -219,9 +217,6 @@ export default function Sidebar({
     emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
     user,
     userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,
-    extraContent: (visibleLayout: SidebarVisibleLayout) => (
-      <PluginSidebarEntries layout={visibleLayout} navigation={navigation} />
-    ),
     renderUserTrigger,
     onEntriesReorder: handleReorder
   }

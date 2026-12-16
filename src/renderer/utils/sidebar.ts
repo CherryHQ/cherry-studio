@@ -168,7 +168,8 @@ export const SIDEBAR_SHORTCUT_PROVIDER_IDS = {
   AGENT_SESSION: 'core.agent-session',
   FILE_ENTRY: 'core.file-entry',
   CODE_CLI: 'core.code-cli',
-  LOCAL_AGENT: 'core.local-agent'
+  LOCAL_AGENT: 'core.local-agent',
+  PLUGIN_PAGE: 'core.plugin-page'
 } as const
 
 const NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS = new Set([

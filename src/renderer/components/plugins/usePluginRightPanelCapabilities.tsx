@@ -1,6 +1,7 @@
-import { type ComponentType, type RefObject, useMemo, useRef } from 'react'
+import { type RefObject, useMemo, useRef } from 'react'
 
 import {
+  type PluginIconComponent,
   PluginScopeProvider,
   type RegisteredSlotEntry,
   type UiPluginRegistry,
@@ -16,6 +17,8 @@ import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/c
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { createPluginIconComponent } from './PluginIcon'
+
 function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; readonly titleKey: string }) {
   const { t } = usePluginNamespaceTranslation(pluginId)
   return <>{t(titleKey)}</>
@@ -27,7 +30,7 @@ export interface PluginRightPanelLauncherMeta {
   readonly id: string
   readonly pluginId: string
   readonly titleKey?: string
-  readonly icon: ComponentType<{ readonly className?: string }>
+  readonly icon: PluginIconComponent
   readonly defaultOrder: number
 }
 
@@ -56,15 +59,18 @@ function createPluginRightPanelCapability<TScope>(
     )
   }
 
-  const launcher = entry.contribution.icon
-    ? {
-        id: entry.contribution.id,
-        pluginId: entry.pluginId,
-        titleKey: entry.contribution.titleKey,
-        icon: entry.contribution.icon,
-        defaultOrder: entry.contribution.order ?? 100
-      }
-    : undefined
+  const launcher =
+    entry.contribution.icon || entry.contribution.svgIcon
+      ? {
+          id: entry.contribution.id,
+          pluginId: entry.pluginId,
+          titleKey: entry.contribution.titleKey,
+          icon:
+            entry.contribution.icon ??
+            createPluginIconComponent({ svgIcon: entry.contribution.svgIcon }, { prefer: 'svgIcon' }),
+          defaultOrder: entry.contribution.order ?? 100
+        }
+      : undefined
 
   return {
     pluginId: entry.pluginId,

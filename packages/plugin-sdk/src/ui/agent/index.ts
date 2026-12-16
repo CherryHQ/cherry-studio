@@ -18,7 +18,14 @@ import type {
   RightPanelReadiness
 } from '@cherrystudio/protocol/ui/right-panel'
 
-import { type AnyContractRouter, type ContractRouterClient, defineSlot, type SlotContributionBase } from '..'
+import {
+  type AnyContractRouter,
+  type ContractRouterClient,
+  defineSlot,
+  type PluginIconComponent,
+  type PluginSvgIcon,
+  type SlotContributionBase
+} from '..'
 
 export type {
   AgentSessionScope,
@@ -54,7 +61,8 @@ export interface AgentRightPanelResolvedInstance {
 
 export interface AgentRightPanelSlotContribution extends SlotContributionBase {
   readonly widthPreset?: RightPanePublicWidthPreset
-  readonly icon?: ComponentType<{ readonly className?: string }>
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly titleKey?: string
   readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
   readonly component: ComponentType<{
