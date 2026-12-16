@@ -137,6 +137,34 @@ describe('applyAgentFormPatch model change', () => {
       smallModel: 'anthropic::claude-haiku-4'
     })
   })
+
+  it('preserves an explicit tier when the primary detours through it and back', () => {
+    // A/B, switch A->B then B->A: the second switch must not treat the explicit
+    // B as an auto-copied default of the intermediate primary.
+    const explicit = createAgent({
+      model: 'provider::a',
+      planModel: 'provider::b',
+      smallModel: 'provider::c'
+    })
+    const baseline = buildInitialAgentFormState(explicit)
+    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' }, baseline)
+
+    expect(afterFirst).toMatchObject({ model: 'provider::b', planModel: 'provider::b' })
+
+    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::a' }, baseline)
+
+    expect(afterSecond).toMatchObject({ model: 'provider::a', planModel: 'provider::b', smallModel: 'provider::c' })
+    expect(diffAgentUpdate(baseline, afterSecond)).toBeNull()
+  })
+
+  it('preserves an explicit tier when the primary moves on to a third model', () => {
+    const explicit = createAgent({ model: 'provider::a', planModel: 'provider::b' })
+    const baseline = buildInitialAgentFormState(explicit)
+    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' }, baseline)
+    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::c' }, baseline)
+
+    expect(afterSecond).toMatchObject({ model: 'provider::c', planModel: 'provider::b' })
+  })
 })
 
 describe('diffAgentSaveIntent', () => {

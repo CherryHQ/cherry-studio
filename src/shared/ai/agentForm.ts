@@ -136,7 +136,11 @@ function initialLanguageFields(language: unknown): Pick<AgentFormState, 'languag
   return { languageMode: 'inherit', languageCustom: '' }
 }
 
-export function applyAgentFormPatch(current: AgentFormState, patch: Partial<AgentFormState>): AgentFormState {
+export function applyAgentFormPatch(
+  current: AgentFormState,
+  patch: Partial<AgentFormState>,
+  baseline?: AgentFormState
+): AgentFormState {
   const next: AgentFormState = { ...current, ...patch }
 
   if (Object.prototype.hasOwnProperty.call(patch, 'permissionMode')) {
@@ -150,12 +154,22 @@ export function applyAgentFormPatch(current: AgentFormState, patch: Partial<Agen
   // certainly such an auto-copied default the user never customized — clear it
   // so it follows the new primary instead of pinning the old model. A tier the
   // user customized away from the old primary (or already empty) is preserved.
+  //
+  // When the saved baseline is known, an untouched explicit override (baseline
+  // tier non-empty and different from the baseline primary) survives even when
+  // it coincides with an intermediate primary — e.g. A/B, switch primary A→B,
+  // then B→A must keep B instead of clearing it to ''. Already-edited tiers
+  // (current !== baseline) are respected as-is.
   if (patch.model !== undefined && patch.model !== current.model) {
-    if (!Object.prototype.hasOwnProperty.call(patch, 'planModel') && current.planModel === current.model) {
-      next.planModel = ''
-    }
-    if (!Object.prototype.hasOwnProperty.call(patch, 'smallModel') && current.smallModel === current.model) {
-      next.smallModel = ''
+    const oldPrimary = current.model
+    for (const key of ['planModel', 'smallModel'] as const) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) continue
+      if (current[key] !== oldPrimary) continue
+      if (baseline) {
+        if (current[key] !== baseline[key]) continue
+        if (baseline[key] !== '' && baseline[key] !== baseline.model) continue
+      }
+      next[key] = ''
     }
   }
 

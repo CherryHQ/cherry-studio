@@ -1319,6 +1319,22 @@ describe('edit dialogs', () => {
     expect(updateAgentMock).toHaveBeenCalledTimes(1)
   })
 
+  it('preserves an explicit tier when the primary detours through it before saving', async () => {
+    // A (old) with explicit Sonnet override B (updated): A->B then B->A must
+    // keep B instead of clearing it as an auto-copied default.
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { name: 'Renamed Agent' } }))
+    expect(updateAgentMock).toHaveBeenCalledTimes(1)
+  })
+
   it('saves plan and small tier edits and clears them back to follow the primary model', async () => {
     const user = userEvent.setup()
     render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
@@ -1343,9 +1359,7 @@ describe('edit dialogs', () => {
     await user.click(screen.getByRole('button', { name: 'Haiku model Clear' }))
     await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { smallModel: null } }))
 
-    await waitFor(() =>
-      expect(screen.getAllByText('Not set — follows primary model').length).toBeGreaterThanOrEqual(2)
-    )
+    await waitFor(() => expect(screen.getAllByText('Not set — follows primary model').length).toBeGreaterThanOrEqual(2))
   })
 
   it("shows a Pi Durable Agent's full prompt and saves edits to its instructions and guidance", async () => {

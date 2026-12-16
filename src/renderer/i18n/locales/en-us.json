@@ -2618,7 +2618,7 @@
   "library.config.agent.field.permission_mode.label": "Permission mode",
   "library.config.agent.field.permission_mode.support_headless_hint": "Shell commands are unavailable to Cherry Support in scheduled tasks and headless channels, regardless of permission mode. Use another agent for headless shell execution.",
   "library.config.agent.field.plan_model.empty": "Not set — follows primary model",
-  "library.config.agent.field.plan_model.hint": "Pins what Claude Code's `sonnet` alias resolves to (ANTHROPIC_DEFAULT_SONNET_MODEL). Subagents inherit the primary model unless they explicitly ask for `sonnet`. Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway.",
+  "library.config.agent.field.plan_model.hint": "Pins what Claude Code's `sonnet` alias resolves to (ANTHROPIC_DEFAULT_SONNET_MODEL). Subagents use the primary model unless they request `sonnet`, another alias, or a full model ID. Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway.",
   "library.config.agent.field.plan_model.label": "Sonnet model",
   "library.config.agent.field.runtime.option.claude_code": "Claude",
   "library.config.agent.field.runtime.option.pi": "Pi",

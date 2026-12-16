@@ -18,6 +18,7 @@ import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -36,10 +37,13 @@ import { BUILTIN_AGENT_ROLE, isSealedBuiltinAgentRole } from '@shared/ai/builtin
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import type { AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import type { AgentMemoryFileKey } from '@shared/ipc/schemas/agent'
 import type { InstalledSkill } from '@shared/types/skill'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { isExternalCliProvider } from '@shared/utils/provider'
 
 import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
@@ -274,13 +278,68 @@ function AgentEditDialogContent({
     formBaselineRef.current = next
     setFormBaseline(next)
   }, [])
+  const { providers: providerList } = useProviders(undefined, { enabled: open })
+  const providers = useMemo(() => (Array.isArray(providerList) ? providerList : []), [providerList])
+  const providerById = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers])
+  const tierFilter = useCallback(
+    (model: Model, provider?: Provider) => {
+      if (modelFilter && !modelFilter(model, provider)) return false
+      if (!provider) return true
+      const primaryId = form.getValues('modelId') ?? ''
+      if (!primaryId || !isUniqueModelId(primaryId)) return true
+      const primaryProvider = providerById.get(parseUniqueModelId(primaryId).providerId)
+      if (!primaryProvider) return true
+      // Subscription (external-cli) primaries pin off-provider tiers to the
+      // primary; gateway primaries cannot route subscription tiers (400).
+      if (isExternalCliProvider(primaryProvider)) return provider.id === primaryProvider.id
+      return !isExternalCliProvider(provider)
+    },
+    [form, modelFilter, providerById]
+  )
   const patchAgentForm = useCallback(
     (patch: Partial<AgentFormState>) => {
-      const current = buildAgentFormState(formBaselineRef.current, form.getValues())
-      const next = applyAgentFormPatch(current, patch)
+      const baseline = formBaselineRef.current
+      const current = buildAgentFormState(baseline, form.getValues())
+      const next = applyAgentFormPatch(current, patch, baseline)
+      // Clear tiers the Claude Code runtime cannot honor after a primary change.
+      // Valid gateway-to-gateway and same-provider subscription combinations stay.
+      if (patch.model !== undefined && patch.model !== current.model) {
+        const hasOwn = (value: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(value, key)
+        const newPrimary = next.model
+        if (newPrimary && isUniqueModelId(newPrimary)) {
+          const newPrimaryProvider = providerById.get(parseUniqueModelId(newPrimary).providerId)
+          if (newPrimaryProvider) {
+            const compatible = (tier: UniqueModelId | '') => {
+              if (!tier || !isUniqueModelId(tier)) return true
+              const tierProvider = providerById.get(parseUniqueModelId(tier).providerId)
+              if (!tierProvider) return true
+              if (isExternalCliProvider(newPrimaryProvider)) {
+                return parseUniqueModelId(tier).providerId === newPrimaryProvider.id
+              }
+              return !isExternalCliProvider(tierProvider)
+            }
+            if (!hasOwn(patch, 'planModel') && !compatible(next.planModel)) next.planModel = ''
+            if (!hasOwn(patch, 'smallModel') && !compatible(next.smallModel)) next.smallModel = ''
+          }
+        }
+      }
       syncAgentFormState(form, next)
+      // Drop cached tier labels when auto-clear emptied them so the empty fallback returns.
+      setModelLabels((prev) => {
+        let changed = false
+        const updated = { ...prev }
+        if (!next.planModel && prev.planModelId !== null) {
+          updated.planModelId = null
+          changed = true
+        }
+        if (!next.smallModel && prev.smallModelId !== null) {
+          updated.smallModelId = null
+          changed = true
+        }
+        return changed ? updated : prev
+      })
     },
-    [form]
+    [form, providerById]
   )
   const { updateAgent } = useAgentMutationsById(resource.id)
   const { bases: knowledgeBases, isLoading: knowledgeBasesLoading } = useKnowledgeBases()
@@ -620,7 +679,7 @@ function AgentEditDialogContent({
             patchAgentForm={patchAgentForm}
             permissionAuthorityKey={`${resource.id}:${resource.configuration?.permission_mode ?? 'default'}`}
             onOpen={setPage}
-            modelFilter={modelFilter}
+            modelFilter={tierFilter}
             isModelDisabled={isModelDisabled}
             modelLabels={modelLabels}
             setModelLabels={setModelLabels}
@@ -857,7 +916,7 @@ function AgentSettingsCards({
               label={t('library.config.agent.field.plan_model.label', 'Sonnet model')}
               description={t(
                 'library.config.agent.field.plan_model.hint',
-                "Pins what Claude Code's `sonnet` alias resolves to (ANTHROPIC_DEFAULT_SONNET_MODEL). Subagents inherit the primary model unless they explicitly ask for `sonnet`. Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway."
+                "Pins what Claude Code's `sonnet` alias resolves to (ANTHROPIC_DEFAULT_SONNET_MODEL). Subagents use the primary model unless they request `sonnet`, another alias, or a full model ID. Assigning a model from another provider, or one that cannot speak Anthropic Messages, routes the whole session through Cherry's built-in gateway."
               )}
               emptyLabel={t('library.config.agent.field.plan_model.empty', 'Not set — follows primary model')}
               portalContainer={portalContainer}
