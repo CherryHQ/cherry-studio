@@ -638,6 +638,71 @@ describe('Realtime S2S adapters', () => {
     await gemini.close()
   })
 
+  it('keeps overlapping Gemini Live user input open across turnComplete even when finished is omitted', async () => {
+    const { sockets, createWebSocket } = createMockWsFactory()
+    const gemini = createGeminiLiveSession({ credential: { apiKey: 'gem-key' } }, { createWebSocket })
+    const events: RealtimeVoiceEvent[] = []
+    gemini.subscribe((e) => events.push(e))
+    const connectPromise = gemini.connect()
+    await vi.waitFor(() => expect(sockets[0]?.sent.length).toBeGreaterThan(0))
+    sockets[0]!.emitMessage(JSON.stringify({ setupComplete: {} }))
+    await connectPromise
+
+    // User starts speaking before assistant responds, then continues overlapping with omitted `finished`.
+    sockets[0]!.emitMessage(JSON.stringify({ serverContent: { inputTranscription: { text: 'Wait, ' } } }))
+    sockets[0]!.emitMessage(
+      JSON.stringify({
+        serverContent: {
+          outputTranscription: { text: 'Sure, doing that.', finished: true },
+          inputTranscription: { text: 'actually check ' }
+        }
+      })
+    )
+    sockets[0]!.emitMessage(JSON.stringify({ serverContent: { turnComplete: true } }))
+    sockets[0]!.emitMessage(
+      JSON.stringify({ serverContent: { inputTranscription: { text: 'tests first', finished: true } } })
+    )
+
+    const finalUserTurns = events.filter((e) => e.type === 'user_transcript' && e.final)
+    expect(finalUserTurns).toEqual([{ type: 'user_transcript', text: 'Wait, actually check tests first', final: true }])
+    await gemini.close()
+  })
+
+  it('generates request/connect UUIDs when globalThis.crypto is absent (React Native / Hermes)', async () => {
+    const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true })
+    try {
+      const { sockets, createWebSocket } = createMockWsFactory()
+      const session = createVolcengineRealtimeSession({ credential: { apiKey: 'v3-key' } }, { createWebSocket })
+      const connecting = session.connect()
+      await vi.waitFor(() => expect(sockets[0]?.sent.length).toBeGreaterThan(0))
+      expect(sockets[0]?.options?.headers?.['X-Api-Connect-Id']).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      )
+      sockets[0]!.emitMessage(
+        encodeVolcJsonFrame({
+          messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+          flags: VolcMessageFlags.WITH_EVENT,
+          event: VolcRealtimeEvent.CONNECTION_STARTED,
+          json: {}
+        })
+      )
+      sockets[0]!.emitMessage(
+        encodeVolcJsonFrame({
+          messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+          flags: VolcMessageFlags.WITH_EVENT,
+          event: VolcRealtimeEvent.SESSION_STARTED,
+          sessionId: 'sess-no-crypto',
+          json: {}
+        })
+      )
+      await connecting
+      await session.close()
+    } finally {
+      if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto)
+    }
+  })
+
   it('surfaces OpenAI failed responses and input transcription failures while releasing response state', () => {
     const sent: unknown[] = []
     const driver = createOpenAiRealtimeProtocolDriver({}, (payload) => sent.push(payload), 'webrtc')

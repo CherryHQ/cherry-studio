@@ -171,6 +171,7 @@ describe('voice discovery', () => {
       { vendorId: 'elevenlabs', credential: { apiKey: 'el-key' } },
       { fetch: fetchMock }
     )
+    expect(elVoices).toHaveLength(1)
     expect(elVoices[0]).toMatchObject({ id: 'custom-1', category: 'cloned' })
 
     const mmVoices = await discoverVoiceVoices(

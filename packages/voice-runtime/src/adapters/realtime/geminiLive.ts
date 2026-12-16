@@ -11,6 +11,7 @@ import type {
 import type { VoiceCredential } from '../../contracts/vendors'
 import { decodeBase64, encodeBase64 } from '../../internal/base64'
 import { buildHeaders, normalizeBaseUrl, requireApiKey } from '../../internal/http'
+import { createUuid } from '../../internal/uuid'
 import { canSendAudio, openWebSocket, resolveWebSocketFactory, toWebSocketUrl } from '../internal/wsHelper'
 
 export interface GeminiLiveSessionOptions {
@@ -166,12 +167,16 @@ export function createGeminiLiveSession(
         emit({ type: 'barge_in', stage: 'confirmed' })
         emit({ type: 'phase', phase: 'interrupted' })
       }
+      const modelParts = content.interrupted ? [] : (content.modelTurn?.parts ?? [])
+      if (modelParts.length > 0 || (!content.interrupted && content.outputTranscription)) {
+        assistantTurnStarted = true
+      }
       if (content.inputTranscription) {
-        if (!inputTranscript && assistantTurnStarted) {
+        const final = Boolean(content.inputTranscription.finished)
+        if (assistantTurnStarted && !final) {
           inputStartedDuringAssistantTurn = true
         }
         inputTranscript += content.inputTranscription.text ?? ''
-        const final = Boolean(content.inputTranscription.finished)
         inputExplicitlyOpen = content.inputTranscription.finished === false
         if (inputTranscript.trim()) emit({ type: 'user_transcript', text: inputTranscript, final })
         if (final) {
@@ -180,8 +185,6 @@ export function createGeminiLiveSession(
           inputStartedDuringAssistantTurn = false
         }
       }
-      const modelParts = content.interrupted ? [] : (content.modelTurn?.parts ?? [])
-      if (modelParts.length > 0) assistantTurnStarted = true
       for (const part of modelParts) {
         if (part.inlineData?.data && part.inlineData.mimeType?.startsWith('audio/pcm')) {
           let data: Uint8Array
@@ -248,7 +251,7 @@ export function createGeminiLiveSession(
 
     for (const id of message.toolCallCancellation?.ids ?? []) pendingToolNames.delete(id)
     for (const call of message.toolCall?.functionCalls ?? []) {
-      const callId = call.id || globalThis.crypto.randomUUID()
+      const callId = call.id || createUuid()
       if (!call.name) continue
       pendingToolNames.set(callId, call.name)
       emit({

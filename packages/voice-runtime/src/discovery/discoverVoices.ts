@@ -85,7 +85,7 @@ async function discoverElevenLabsVoices(
       previewUrl: item.preview_url
     })
   }
-  return mergeVoices(remote, vendor.builtinVoices)
+  return remote.length > 0 ? remote : [...vendor.builtinVoices]
 }
 
 function mapMiniMaxVoices(

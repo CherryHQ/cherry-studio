@@ -9,6 +9,7 @@ import type {
 } from '../../contracts/sessions'
 import type { VoiceCredential } from '../../contracts/vendors'
 import { buildHeaders, normalizeBaseUrl } from '../../internal/http'
+import { createUuid } from '../../internal/uuid'
 import {
   decodeVolcFrame,
   decodeVolcFrameAsync,
@@ -358,7 +359,7 @@ export function createVolcengineRealtimeSession(
       closed = false
       ready = false
       assistantText = ''
-      sessionId = globalThis.crypto.randomUUID()
+      sessionId = createUuid()
       emit({ type: 'phase', phase: 'connecting' })
       const authHeaders: Record<string, string> = appId
         ? {
@@ -374,7 +375,7 @@ export function createVolcengineRealtimeSession(
             ...authHeaders,
             'X-Api-Resource-Id': resourceId,
             'X-Api-App-Key': 'PlgvMymc7f3tQnJ6',
-            'X-Api-Connect-Id': globalThis.crypto.randomUUID()
+            'X-Api-Connect-Id': createUuid()
           },
           options.credential.headers
         )

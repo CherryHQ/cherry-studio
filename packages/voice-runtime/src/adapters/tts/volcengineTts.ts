@@ -11,6 +11,7 @@ import {
   requestJson,
   requestStreamResponse
 } from '../../internal/http'
+import { createUuid } from '../../internal/uuid'
 
 interface VolcengineTtsStreamChunk {
   readonly code?: number
@@ -67,7 +68,7 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
                 rate: sampleRate,
                 speed_ratio: options.speed ?? 1
               },
-              request: { reqid: globalThis.crypto.randomUUID(), text, operation: 'query', model: options.model }
+              request: { reqid: createUuid(), text, operation: 'query', model: options.model }
             },
             vendorId: 'volcengine',
             signal: options.signal
@@ -112,7 +113,7 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
           'Content-Type': 'application/json',
           ...authHeaders,
           'X-Api-Resource-Id': resourceId,
-          'X-Api-Request-Id': globalThis.crypto.randomUUID()
+          'X-Api-Request-Id': createUuid()
         },
         credential.headers
       )
