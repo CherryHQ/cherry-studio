@@ -142,6 +142,16 @@ describe('shared system workspaces', () => {
     expect(workspaceExists(bound.workspaceId)).toBe(false)
   })
 
+  // Catches the release being skipped along with the optional path report.
+  it('releases the last expired reference without a path report', () => {
+    const { bound, run } = seedSharedPair()
+    trash([run.id, bound.id])
+    application
+      .get('DbService')
+      .withWriteTx((t) => sessions.purgeExpiredByIdsTx(t, [run.id, bound.id], Number.MAX_SAFE_INTEGER))
+    expect(workspaceExists(bound.workspaceId)).toBe(false)
+  })
+
   it('reports a shared workspace once when an Agent deletion removes every session on it', () => {
     const { bound } = seedSharedPair()
 
