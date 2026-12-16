@@ -2998,7 +2998,28 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Synap402 - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://synap402.com/v1"
+        }
+      },
+      "id": "synap402",
+      "metadata": {
+        "website": {
+          "apiKey": "https://synap402.com/account",
+          "docs": "https://synap402.com/docs",
+          "models": "https://synap402.com/models",
+          "official": "https://synap402.com"
+        }
+      },
+      "name": "Synap402"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "4ccfe2b875624de3"
 }

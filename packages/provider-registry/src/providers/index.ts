@@ -59,6 +59,7 @@ import p_rapid_mlx from './rapid-mlx'
 import p_silicon from './silicon'
 import p_sophnet from './sophnet'
 import p_stepfun from './stepfun'
+import p_synap402 from './synap402'
 import p_together from './together'
 import p_tokendance from './tokendance'
 import p_tokenhub from './tokenhub'
@@ -139,5 +140,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_synap402
 ]

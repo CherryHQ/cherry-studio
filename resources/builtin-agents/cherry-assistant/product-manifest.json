@@ -914,8 +914,8 @@
     }
   ],
   "providers": {
-    "version": "62fc3b9b203e6d18",
-    "count": 69,
+    "version": "4ccfe2b875624de3",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1192,6 +1192,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "synap402",
+        "name": "Synap402"
       }
     ]
   },
