@@ -53,6 +53,9 @@ export interface UnavailableNativeContext {
   reason: string
 }
 
+// The driver proved no connection was created or its owner completed shutdown.
+export class NativeContextUnavailableError extends Error {}
+
 export function unavailableNativeContext(context: AgentSessionContextRow, reason: string): UnavailableNativeContext {
   return { status: 'native-context-unavailable', context, reason }
 }
@@ -119,6 +122,8 @@ export interface AgentRuntimeConnectInput {
    * the later `steer-boundary` confirms placement without creating another execution.
    */
   onSteerInjected?: (inputIds: readonly string[]) => void
+  /** The failed attempt launched nothing or confirmed that its partial connection closed. */
+  onStartupReleased?: () => void
   /**
    * Host-owned retry of another connection's failed close that blocks this connect, so the host's close
    * bookkeeping for `sessionId` and its close deadline apply.
@@ -318,6 +323,8 @@ export interface FollowupEditOwner {
 }
 
 export interface AgentRuntimeConnection {
+  /** A shared backend may retain recovery holds for other roots when its last connection fails to close. */
+  ownsRecoveryUsage?(id: string): boolean
   /** Bound product context for controls that precede the first native message. */
   readonly contextId?: string
 
@@ -441,6 +448,8 @@ export interface AgentSessionRuntimeDriver {
   readonly workspaceRelocation?: RuntimeWorkspaceRelocation
   /** Restore persisted runtime history after generic fork, crash and delivery recovery. */
   recoverSessions?(): Promise<void>
+  /** Retry a failed recovery that never produced a session connection. */
+  retryWorkspaceCleanup?(usageId: string): Promise<boolean>
   recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */

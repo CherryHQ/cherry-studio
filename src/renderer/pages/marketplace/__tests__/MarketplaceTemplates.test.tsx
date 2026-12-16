@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   wizardProps: undefined as any
 }))
 
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/components/resourceCatalog/dialogs/create', () => ({
   ResourceCreateWizard: (props: any) => {
     mocks.wizardProps = props
@@ -85,5 +86,55 @@ describe('MarketplaceTemplates create', () => {
     })
 
     expect(screen.getByTestId('create-wizard')).toHaveAttribute('data-open', 'false')
+  })
+
+  it('keeps the virtualized grid mounted when search query or category changes', () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    Element.prototype.scrollTo = vi.fn()
+    try {
+      const items: MarketplaceTemplate[] = [
+        { ...template, id: 'pm', name: 'Product manager', groups: ['General'] },
+        { ...template, id: 'dev', name: 'Code reviewer', groups: ['Coding'] }
+      ]
+      const { rerender } = render(
+        <MarketplaceTemplates
+          items={items}
+          query=""
+          category=""
+          categories={['General', 'Coding']}
+          onCategoryChange={vi.fn()}
+          loading={false}
+          error={null}
+          retry={vi.fn()}
+          active
+        />
+      )
+      const gridBefore = screen.getByTestId('marketplace-virtual-grid')
+
+      rerender(
+        <MarketplaceTemplates
+          items={items}
+          query="Code"
+          category="Coding"
+          categories={['General', 'Coding']}
+          onCategoryChange={vi.fn()}
+          loading={false}
+          error={null}
+          retry={vi.fn()}
+          active
+        />
+      )
+      const gridAfter = screen.getByTestId('marketplace-virtual-grid')
+      expect(gridAfter).toBe(gridBefore)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

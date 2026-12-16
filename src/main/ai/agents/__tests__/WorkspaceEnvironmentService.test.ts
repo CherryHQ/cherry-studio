@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 import {
   type AgentWorkspaceProvisioner,
   agentWorkspaceProvisionerToken,
@@ -31,7 +31,7 @@ import { PluginRegistryService } from '@main/services/plugins/PluginRegistryServ
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { AgentLifecycleService } from '../AgentLifecycleService'
-import { agentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 import {
   WorkspaceEnvironmentErrorCode,
   WorkspaceEnvironmentService,
@@ -48,8 +48,11 @@ describe('WorkspaceEnvironmentService', () => {
   let risks: WorkspaceEnvironmentReleaseRisk[]
   let workspaceId: string
 
+  let agentWorkspaceStorageService: AgentWorkspaceStorageService
   beforeEach(async () => {
     BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     registry = new PluginRegistryService()
     service = new WorkspaceEnvironmentService()
     risks = []
@@ -857,5 +860,101 @@ describe('WorkspaceEnvironmentService', () => {
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
     expect(broadcast).toHaveBeenCalledWith('agent.workspace.environment.changed', { workspaceId })
+  })
+
+  // Catches plugin disable mid-provision stranding reserved resources because system handles were fenced before compensation.
+  it('drains provisioner compensating cleanup and rollback with live handles when disabled mid-createSession', async () => {
+    let pluginCtx!: ServerPluginContext
+    let reservedBranchCleared = false
+    let rolledBackWithLiveHandles = false
+
+    const lifecycleProvisioner: AgentWorkspaceProvisioner<{ label: string }, { source: string }> = {
+      id: 'tracked-copy',
+      labelKey: 'tracked.label',
+      optionsSchema: z.object({ label: z.string().min(1) }),
+      stateSchema: z.object({ source: z.string() }),
+      isApplicable: vi.fn(async () => true),
+      provision: vi.fn(async (_input, ctx) => {
+        try {
+          await new Promise<void>((_resolve, reject) => {
+            ctx.signal.addEventListener('abort', () => reject(new Error('provision aborted on disable')), {
+              once: true
+            })
+          })
+          throw new Error('unreachable')
+        } catch (err) {
+          // Simulates compensating cleanup (e.g., update-ref -d / git worktree remove) needing live ctx.system handles.
+          await pluginCtx.system.shellEnv()
+          reservedBranchCleared = true
+          throw err
+        }
+      }),
+      rollback: vi.fn(async () => {
+        await pluginCtx.system.shellEnv()
+        rolledBackWithLiveHandles = true
+      }),
+      inspectRelease: vi.fn(async () => ({ risks: [], options: [] })),
+      release: vi.fn(async () => {})
+    }
+
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.tracked-copy',
+        setup(ctx) {
+          pluginCtx = ctx
+          ctx.registerProvider(agentWorkspaceProvisionerToken, lifecycleProvisioner)
+        }
+      }),
+      { builtin: true }
+    )
+
+    // Case 1: disabled while provision is in flight -> provision aborts and compensates with live handles.
+    const pendingMidProvision = create({
+      operationId: 'op-disable-mid-provision',
+      pluginId: 'fixture.tracked-copy',
+      provisionerId: 'tracked-copy',
+      options: { label: 'abort-mid' }
+    })
+    await vi.waitFor(() => expect(lifecycleProvisioner.provision).toHaveBeenCalledTimes(1))
+    await registry.disablePlugin('fixture.tracked-copy')
+    await expect(pendingMidProvision).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
+    })
+    expect(reservedBranchCleared).toBe(true)
+    expect(envRows()).toEqual([])
+
+    // Case 2: disabled right after provision resolves before DB commit -> rollback runs with live handles & fresh signal.
+    await registry.enablePlugin('fixture.tracked-copy')
+    let releaseResolvedProvision!: () => void
+    const resolvedGate = new Promise<void>((resolve) => {
+      releaseResolvedProvision = resolve
+    })
+    let enteredResolveProvision!: () => void
+    const inProvision = new Promise<void>((resolve) => {
+      enteredResolveProvision = resolve
+    })
+    vi.mocked(lifecycleProvisioner.provision).mockImplementationOnce(async ({ parentPath, options }) => {
+      enteredResolveProvision()
+      await resolvedGate
+      return { path: `${parentPath}-${options.label}`, name: options.label, state: { source: parentPath } }
+    })
+
+    const pendingPostProvision = create({
+      operationId: 'op-disable-post-provision',
+      pluginId: 'fixture.tracked-copy',
+      provisionerId: 'tracked-copy',
+      options: { label: 'abort-post' }
+    })
+    await inProvision
+    const disableAfterResolve = registry.disablePlugin('fixture.tracked-copy')
+    releaseResolvedProvision()
+
+    await disableAfterResolve
+    await expect(pendingPostProvision).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
+    })
+    expect(rolledBackWithLiveHandles).toBe(true)
+    expect(lifecycleProvisioner.rollback).toHaveBeenCalledTimes(1)
+    expect(envRows()).toEqual([])
   })
 })

@@ -38,6 +38,7 @@ export const terminalToolSchemas = {
     prompt_revision: revision.optional(),
     command_id: id.optional(),
     program_revision: revision.optional(),
+    draft_revision: revision.optional(),
     yield_ms: z.number().int().min(0).max(30_000).default(1000)
   }),
   terminal_list: z.object({ cursor: revision.default(0) }),
@@ -58,7 +59,7 @@ const descriptions: Record<keyof typeof terminalToolSchemas, string> = {
   terminal_open:
     'Create a persistent interactive terminal in this conversation. Separate from fresh bash/powershell calls. Returns its identity, control revision and verified shell facts.',
   terminal_send:
-    'Use kind=command with prompt_revision at a verified prompt. Yielding leaves the command running. Use kind=input with command_id and program_revision from current shellFacts to write raw stdin without a newline. Input targets the running command block, which can contain successive programs. Read output with terminal_read.',
+    'Use kind=command with prompt_revision and draft_revision at a verified empty prompt. Yielding leaves the command running. Use kind=input with command_id and program_revision from current shellFacts to write raw stdin without a newline. Input targets the running command block, which can contain successive programs. Read output with terminal_read.',
   terminal_list:
     'List persistent terminals in this conversation, with their shell, control and command facts. Paged reads never acquire control.',
   terminal_signal:
@@ -76,6 +77,7 @@ const descriptions: Record<keyof typeof terminalToolSchemas, string> = {
 interface Call {
   thread: string
   toolCallId?: string
+  toolTaskId?: string
   id: string
 }
 class ShellExecutableError extends Error {
@@ -185,6 +187,7 @@ export class TerminalTools {
       signal: options.signal,
       replayKey: call.id,
       toolCallId: call.toolCallId,
+      toolTaskId: call.toolTaskId,
       turnId: call.id,
       background: options.background,
       onOutput: options.onData,
@@ -366,7 +369,13 @@ export class TerminalTools {
     }
     const receipt = await this.service.mutate(
       ref,
-      { kind: 'shell-command', ...common, commandId, promptRevision: revision.parse(args.prompt_revision) },
+      {
+        kind: 'shell-command',
+        ...common,
+        commandId,
+        promptRevision: revision.parse(args.prompt_revision),
+        draftRevision: revision.parse(args.draft_revision)
+      },
       commandId
     )
     if (receipt.kind !== 'resource') return receipt
@@ -426,6 +435,7 @@ export class TerminalTools {
         const call = {
           thread: String(api.conversationId),
           toolCallId: api.callId,
+          toolTaskId: String(api.taskId),
           id: createHash('sha256')
             .update(JSON.stringify([api.taskId, api.callId]))
             .digest('hex')

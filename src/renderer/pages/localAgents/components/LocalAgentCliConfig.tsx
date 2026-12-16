@@ -13,6 +13,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { useSharedCacheValue } from '@data/hooks/useCache'
+import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { ipcApi } from '@renderer/ipc'
 import {
   isModelConfiguredCli,
@@ -154,12 +155,12 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
       <Tooltip content={t('code.cli_config.title')} asChild>
         <Button
           variant="ghost"
-          size="icon"
-          className="size-7 shrink-0 rounded-lg text-foreground-tertiary hover:text-foreground"
+          size="icon-sm"
+          className={workspaceToolClassName}
           aria-label={t('code.cli_config.title')}
           loading={loading}
           onClick={() => void load()}>
-          <FileCode2 className="lucide-custom size-3.5 text-muted-foreground" />
+          <FileCode2 className="size-3.5" aria-hidden />
         </Button>
       </Tooltip>
       <Dialog

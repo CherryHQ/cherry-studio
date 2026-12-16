@@ -399,9 +399,13 @@ export function MessageReportArtifacts({
   changedPaths?: readonly string[]
 }) {
   const { t } = useTranslation()
+  const actions = useOptionalMessageListActions()
   const outputs = useMemo(() => getReportArtifactsViewModel(toolResponses), [toolResponses])
   const reportedPaths = new Set(outputs?.artifacts.map((file) => file.path))
-  const changedFiles = changedPaths.filter((path) => !reportedPaths.has(path)).map((path) => ({ path }))
+  // When host diff review is active, AgentTurnDiffBar owns the per-turn file-change summary.
+  const changedFiles = actions?.openDiffReview
+    ? []
+    : changedPaths.filter((path) => !reportedPaths.has(path)).map((path) => ({ path }))
   return (
     <>
       {outputs && <MessageFileCards files={outputs.artifacts} label={t('chat.profile_pane.tabs.outputs')} />}

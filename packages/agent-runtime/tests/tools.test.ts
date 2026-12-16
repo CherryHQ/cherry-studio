@@ -3,10 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   CanonicalToolCallSchema,
   extractCanonicalWrittenPaths,
-  flattenUnifiedDiffContent,
   formatShellCommandArgv,
   getCanonicalToolDisplayTitle,
-  parseUnifiedDiffHunks,
   patchCanonicalTerminalDelta,
   stripCanonicalToolOutput,
   ToolApprovalPromptSchema
@@ -224,30 +222,56 @@ describe('@cherrystudio/agent-runtime/tools', () => {
     )
   })
 
-  it('parses unified diff hunks cleanly across single-hunk, multi-hunk, delete, and raw inputs', () => {
-    const multiHunk = [
-      '--- a/src/foo.ts',
-      '+++ b/src/foo.ts',
-      '@@ -1,3 +1,3 @@',
-      ' const a = 1',
-      '-const b = 2',
-      '+const b = 20',
-      '@@ -10,2 +10,2 @@',
-      '-const c = 3',
-      '+const c = 30'
-    ].join('\n')
+  it('validates optional positive integer hunk line offsets on edit, multi_edit, and diff blocks', () => {
+    expect(
+      CanonicalToolCallSchema.parse({
+        kind: 'edit',
+        filePath: '/repo/a.ts',
+        oldString: 'const x = 1',
+        newString: 'const x = 2',
+        oldStartLine: 10,
+        newStartLine: 12
+      })
+    ).toMatchObject({ kind: 'edit', oldStartLine: 10, newStartLine: 12 })
 
-    expect(parseUnifiedDiffHunks(multiHunk)).toEqual([
-      { oldString: 'const a = 1\nconst b = 2', newString: 'const a = 1\nconst b = 20' },
-      { oldString: 'const c = 3', newString: 'const c = 30' }
-    ])
-    expect(parseUnifiedDiffHunks('@@ -1 +0,0 @@\n-removed', { isDelete: true })).toEqual([
-      { oldString: 'removed', newString: '' }
-    ])
-    expect(parseUnifiedDiffHunks('plain replacement')).toEqual([{ newString: 'plain replacement' }])
-    expect(flattenUnifiedDiffContent(multiHunk)).toEqual({
-      oldText: 'const a = 1\nconst b = 2\nconst c = 3',
-      newText: 'const a = 1\nconst b = 20\nconst c = 30'
+    expect(
+      CanonicalToolCallSchema.parse({
+        kind: 'multi_edit',
+        filePath: '/repo/a.ts',
+        edits: [{ oldString: 'a', newString: 'b', oldStartLine: 3, newStartLine: 4 }]
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      edits: [{ oldString: 'a', newString: 'b', oldStartLine: 3, newStartLine: 4 }]
     })
+
+    expect(
+      CanonicalToolCallSchema.parse({
+        kind: 'generic',
+        title: 'Patch',
+        blocks: [{ type: 'diff', path: '/repo/a.ts', oldText: 'a', newText: 'b', oldStartLine: 5, newStartLine: 6 }]
+      })
+    ).toMatchObject({
+      kind: 'generic',
+      blocks: [{ type: 'diff', path: '/repo/a.ts', oldStartLine: 5, newStartLine: 6 }]
+    })
+
+    expect(() =>
+      CanonicalToolCallSchema.parse({
+        kind: 'edit',
+        filePath: '/repo/a.ts',
+        oldString: 'a',
+        newString: 'b',
+        oldStartLine: 0
+      })
+    ).toThrow()
+
+    expect(() =>
+      CanonicalToolCallSchema.parse({
+        kind: 'multi_edit',
+        filePath: '/repo/a.ts',
+        edits: [{ oldString: 'a', newString: 'b', newStartLine: -1 }]
+      })
+    ).toThrow()
   })
 })

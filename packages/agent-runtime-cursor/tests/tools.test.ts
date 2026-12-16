@@ -58,45 +58,6 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
     })
   })
 
-  it('parses Cursor edit unified diffString into structured hunks and single-hunk oldString/newString', () => {
-    const singleEdit = projectCursorToolCall({
-      type: 'edit',
-      args: { path: '/repo/a.ts' },
-      result: {
-        status: 'success',
-        value: {
-          diffString: '--- a/repo/a.ts\n+++ b/repo/a.ts\n@@ -1,2 +1,2 @@\n const a = 1\n-const b = 2\n+const b = 3'
-        }
-      }
-    })
-    expect(singleEdit).toMatchObject({
-      kind: 'edit',
-      filePath: '/repo/a.ts',
-      oldString: 'const a = 1\nconst b = 2',
-      newString: 'const a = 1\nconst b = 3',
-      hunks: [{ oldString: 'const a = 1\nconst b = 2', newString: 'const a = 1\nconst b = 3' }]
-    })
-
-    const multiHunkEdit = projectCursorToolCall({
-      type: 'edit',
-      args: { path: '/repo/b.ts' },
-      result: {
-        status: 'success',
-        value: {
-          diffString: '@@ -1 +1 @@\n-old1\n+new1\n@@ -8 +8 @@\n-old2\n+new2'
-        }
-      }
-    })
-    expect(multiHunkEdit).toMatchObject({
-      kind: 'edit',
-      filePath: '/repo/b.ts',
-      hunks: [
-        { oldString: 'old1', newString: 'new1' },
-        { oldString: 'old2', newString: 'new2' }
-      ]
-    })
-  })
-
   it('skips malformed nullish todo entries instead of throwing', () => {
     const dirtyTodos = [null, { content: 'Keep me', status: 'inProgress' }, { status: 'pending' }]
     expect(
@@ -107,6 +68,131 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
     ).toMatchObject({
       kind: 'todo_write',
       todos: [{ content: 'Keep me', status: 'in_progress' }]
+    })
+  })
+
+  it('normalizes Cursor edit diffString into edit or multi_edit canonical calls', () => {
+    const singleDiff = [
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,3 +1,3 @@',
+      ' const keep = true',
+      '-const retries = 1',
+      '+const retries = 3',
+      ' export { keep, retries }'
+    ].join('\n')
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/a.ts' },
+        result: { status: 'success', value: { diffString: singleDiff } } as never
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/src/a.ts',
+      oldString: 'const keep = true\nconst retries = 1\nexport { keep, retries }',
+      newString: 'const keep = true\nconst retries = 3\nexport { keep, retries }',
+      oldStartLine: 1,
+      newStartLine: 1,
+      status: 'completed'
+    })
+
+    const multiDiff = [
+      '@@ -1,2 +1,2 @@',
+      '-const a = 1',
+      '+const a = 2',
+      ' export { a }',
+      '@@ -10,2 +10,2 @@',
+      '-const b = 1',
+      '+const b = 2',
+      ' export { b }'
+    ].join('\n')
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/a.ts' },
+        result: { status: 'success', value: { diffString: multiDiff } } as never
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/src/a.ts',
+      edits: [
+        {
+          oldString: 'const a = 1\nexport { a }',
+          newString: 'const a = 2\nexport { a }',
+          oldStartLine: 1,
+          newStartLine: 1
+        },
+        {
+          oldString: 'const b = 1\nexport { b }',
+          newString: 'const b = 2\nexport { b }',
+          oldStartLine: 10,
+          newStartLine: 10
+        }
+      ]
+    })
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/a.ts' }
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/src/a.ts'
+    })
+  })
+
+  it('preserves deleted -- and added ++ lines inside Cursor diffString hunks', () => {
+    const diffWithMarkers = [
+      '--- a/src/query.sql',
+      '+++ b/src/query.sql',
+      '@@ -1,4 +1,4 @@',
+      ' SELECT 1',
+      '--- old comment',
+      '+++ count',
+      ' FROM items',
+      '@@ -10,1 +10,1 @@',
+      '--- tail',
+      '+++ next',
+      '--- a/src/query.sql',
+      '+++ b/src/query.sql',
+      '@@ -20,1 +20,1 @@',
+      '-x',
+      '+y'
+    ].join('\n')
+
+    expect(
+      projectCursorToolCall({
+        type: 'edit',
+        args: { path: '/repo/src/query.sql' },
+        result: { status: 'success', value: { diffString: diffWithMarkers } } as never
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/src/query.sql',
+      edits: [
+        {
+          oldString: 'SELECT 1\n-- old comment\nFROM items',
+          newString: 'SELECT 1\n++ count\nFROM items',
+          oldStartLine: 1,
+          newStartLine: 1
+        },
+        {
+          oldString: '-- tail',
+          newString: '++ next',
+          oldStartLine: 10,
+          newStartLine: 10
+        },
+        {
+          oldString: 'x',
+          newString: 'y',
+          oldStartLine: 20,
+          newStartLine: 20
+        }
+      ]
     })
   })
 })

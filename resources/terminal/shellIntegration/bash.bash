@@ -28,7 +28,19 @@ __cherry_prompt() {
   __cherry_sequence=$((__cherry_sequence + 1))
   local cwd=$PWD
   case $OSTYPE in msys*|cygwin*) cwd=$(cygpath -w -- "$PWD");; esac
-  printf '\033]633;Cherry;%s;%s;P;%s;%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')"
+  # Readline can list a self-insert key and a longer binding starting with that same key.
+  local bindings macros accept=
+  if bindings=$(builtin bind -p 2>/dev/null) &&
+     macros=$(builtin bind -s 2>/dev/null) && [[ -z $macros ]] &&
+     LC_ALL=C command awk '
+       /^"([ -~]|\\["\\])": self-insert$/ { printable++; next }
+       /^"\\C-[jm]": accept-line$/ { enter++; next }
+       /^"[ -~]/ && !/^"\\[^"\\]/ { prefix=1 }
+       END { exit (prefix || printable != 95 || enter != 2) }
+     ' <<< "$bindings"; then
+    accept=';accept-line'
+  fi
+  printf '\033]633;Cherry;%s;%s;P;%s;%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept"
   __cherry_at_prompt=1
 }
 __cherry_before_command() {

@@ -1,5 +1,4 @@
 import {
-  type AcpToolCallContent,
   type AcpToolCallState,
   asBoolean,
   asNumber,
@@ -9,14 +8,13 @@ import {
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
-  mapAcpContentBlocks,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   projectAcpToolCall,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
-  resolveAcpToolName,
-  type ToolContentBlock
+  resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
 export type GrokToolName =
@@ -125,37 +123,11 @@ export function projectGrokToolCall(tool: AcpToolCallState, output?: unknown): C
       const newString = asString(args.new_string ?? args.new_text ?? args.newString)
       const replaceAll = asBoolean(args.replace_all ?? args.replaceAll)
       if (oldString === undefined && newString === undefined) {
-        const blocks = mapAcpContentBlocks(
-          tool,
-          Array.isArray(resolvedOutput) && tool.rawOutput == null
-            ? (resolvedOutput as AcpToolCallContent[])
-            : tool.content
-        )
-        const diffBlocks = blocks.filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
-        const targetPath = filePath ?? diffBlocks[0]?.path
-        if (diffBlocks.length > 1) {
-          if (targetPath && diffBlocks.every((d) => d.path === targetPath)) {
-            return {
-              kind: 'multi_edit',
-              ...common,
-              filePath: targetPath,
-              edits: diffBlocks.map((d) => ({ oldString: d.oldText ?? '', newString: d.newText })),
-              ...(resolvedOutput !== undefined && { output: resolvedOutput })
-            }
-          }
-          return projectAcpToolCall(tool, resolvedOutput)
-        }
-        if (diffBlocks.length === 1) {
-          const only = diffBlocks[0]
-          return {
-            kind: 'edit',
-            ...common,
-            filePath: filePath ?? only.path,
-            ...(only.oldText != null && { oldString: only.oldText }),
-            newString: only.newText,
-            ...(replaceAll !== undefined && { replaceAll }),
-            ...(resolvedOutput !== undefined && { output: resolvedOutput })
-          }
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+        const acpProjected = projectAcpToolCall(tool, resolvedOutput)
+        if (acpProjected.kind === 'generic' && acpProjected.blocks?.some((b) => b.type === 'diff')) {
+          return acpProjected
         }
       }
       return {

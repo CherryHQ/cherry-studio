@@ -126,15 +126,15 @@ describe('McpCatalogService', () => {
     expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'connected')
   })
 
-  it('refreshTools forwards an originating windowId so OAuth servers can authorize interactively', async () => {
+  it('refreshTools always runs non-interactively without invoking listToolsWithContext', async () => {
     getById.mockReturnValue(server())
-    listToolsWithContext.mockResolvedValue([sdkTool('search')])
+    listTools.mockResolvedValue([sdkTool('search')])
 
     const service = new McpCatalogService()
-    await service.refreshTools('server-1', 'window-1')
+    await service.refreshTools('server-1')
 
-    expect(runtimeService.listToolsWithContext).toHaveBeenCalledWith('server-1', { windowId: 'window-1' }, 'refresh')
-    expect(runtimeService.listTools).not.toHaveBeenCalled()
+    expect(runtimeService.listTools).toHaveBeenCalledWith('server-1', 'refresh')
+    expect(runtimeService.listToolsWithContext).not.toHaveBeenCalled()
     expect(service.listTools('server-1').map((tool) => tool.name)).toEqual(['search'])
   })
 

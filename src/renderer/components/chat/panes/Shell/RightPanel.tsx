@@ -490,15 +490,10 @@ export function RightPanelHeaderControls({ canMaximize = false }: { canMaximize?
 }
 
 function RightPanelHeader({ canMaximize = false, title }: { canMaximize?: boolean; title?: ReactNode }) {
-  const state = useRightPanelState()
-
   return (
     <div
       data-testid="shell-tab-list"
-      className={cn(
-        'flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2 [-webkit-app-region:no-drag]',
-        state.presentationMaximized && 'bg-card'
-      )}>
+      className="flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]">
       <div
         data-testid="shell-tab-title"
         className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-foreground select-none">
@@ -518,16 +513,13 @@ function RightPanelEntry({
   entry: ResolvedRightPanelEntry
   scope: unknown
 }) {
-  const [renderFailed, setRenderFailed] = useState(false)
   const Panel = entry.component
-  const showFallbackHeader = renderFailed && entry.headerMode === 'content'
 
   return (
     // Hiding through Activity sets display:none, so the fade replays every time the panel is shown.
     <div className="flex h-full min-h-0 flex-col overflow-hidden animate-in fade-in-0 duration-150 motion-reduce:animate-none">
-      {showFallbackHeader ? <RightPanelHeader canMaximize={entry.canMaximize} title={entry.title} /> : null}
       <div className="min-h-0 flex-1 overflow-hidden">
-        <ErrorBoundary onError={() => setRenderFailed(true)}>
+        <ErrorBoundary>
           <Panel active={active} panelId={entry.id} scope={scope} />
         </ErrorBoundary>
       </div>

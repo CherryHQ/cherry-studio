@@ -418,10 +418,12 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
       ? { questions: canonicalTool.questions, ...(canonicalTool.answers && { answers: canonicalTool.answers }) }
       : undefined
 
+  const toolTaskId = toolPart.callProviderMetadata?.pi?.toolTaskId
   const view: ToolCallView = {
     id: toolCallId,
     identity: {
       toolCallId,
+      ...(typeof toolTaskId === 'string' && { toolTaskId }),
       wireName,
       displayName: mcp ? mcp.toolName : displayName,
       toolType,

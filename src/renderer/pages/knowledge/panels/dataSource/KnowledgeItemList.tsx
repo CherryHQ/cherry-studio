@@ -119,7 +119,7 @@ const KnowledgeItemList = ({
         className="flex min-h-0 flex-1 flex-col">
         <div
           role="row"
-          className={cn(KNOWLEDGE_ITEM_ROW_GRID, 'mx-3 mb-2 h-11 shrink-0 border-b border-border px-2.5')}>
+          className={cn(KNOWLEDGE_ITEM_ROW_GRID, 'mx-3 mb-2 h-11 shrink-0 border-b-[0.5px] border-border px-2.5')}>
           <div role="columnheader" className="flex items-center self-stretch">
             {/* Full-cell label so the whole select-all column is clickable, matching the rows. */}
             <label className="flex size-full cursor-pointer items-center">

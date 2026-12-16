@@ -64,7 +64,9 @@ export type ToolLocation = z.infer<typeof ToolLocationSchema>
 
 export const ToolDiffHunkSchema = z.object({
   oldString: z.string().optional(),
-  newString: z.string()
+  newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional()
 })
 export type ToolDiffHunk = z.infer<typeof ToolDiffHunkSchema>
 
@@ -84,7 +86,9 @@ export const ToolContentBlockSchema = z.discriminatedUnion('type', [
     type: z.literal('diff'),
     path: z.string(),
     oldText: z.string().nullish(),
-    newText: z.string()
+    newText: z.string(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional()
   }),
   z.object({
     type: z.literal('terminal'),
@@ -114,6 +118,8 @@ const commonToolFields = {
 export const ToolEditEntrySchema = z.object({
   oldString: z.string(),
   newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional(),
   replaceAll: z.boolean().optional()
 })
 export type ToolEditEntry = z.infer<typeof ToolEditEntrySchema>
@@ -163,6 +169,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
     filePath: z.string().optional(),
     oldString: z.string().optional(),
     newString: z.string().optional(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional(),
     replaceAll: z.boolean().optional(),
     hunks: z.array(ToolDiffHunkSchema).optional(),
     ...commonToolFields
@@ -449,84 +457,4 @@ function quoteShellToken(token: string): string {
 export function formatShellCommandArgv(command: string, args?: readonly string[]): string {
   if (!args?.length) return command
   return [quoteShellToken(command), ...args.map(quoteShellToken)].join(' ')
-}
-
-function collectUnifiedDiffLines(lines: readonly string[], oldLines: string[], newLines: string[]): void {
-  for (const line of lines) {
-    if (line.startsWith('@@ ') || line === '\\ No newline at end of file') {
-      continue
-    }
-    if (line.startsWith('-')) {
-      oldLines.push(line.slice(1))
-    } else if (line.startsWith('+')) {
-      newLines.push(line.slice(1))
-    } else if (line.startsWith(' ')) {
-      const text = line.slice(1)
-      oldLines.push(text)
-      newLines.push(text)
-    } else {
-      oldLines.push(line)
-      newLines.push(line)
-    }
-  }
-}
-
-/**
- * Parse a unified diff string into structured `oldString`/`newString` hunks.
- * Splits multi-hunk diffs at each `@@ ` header and strips diff file headers.
- */
-export function parseUnifiedDiffHunks(diff: string, options?: { isDelete?: boolean }): ToolDiffHunk[] {
-  const isDelete = options?.isDelete === true
-  if (!/^@@ /m.test(diff)) {
-    return isDelete ? [{ oldString: diff, newString: '' }] : [{ newString: diff }]
-  }
-
-  const lines = diff.split(/\r?\n/)
-  const start = lines.findIndex((line) => line.startsWith('@@ '))
-  const hunks: ToolDiffHunk[] = []
-  let current: string[] = []
-
-  const flush = () => {
-    if (current.length === 0) return
-    const oldLines: string[] = []
-    const newLines: string[] = []
-    collectUnifiedDiffLines(current, oldLines, newLines)
-    hunks.push({
-      ...(oldLines.length > 0 && { oldString: oldLines.join('\n') }),
-      newString: isDelete ? '' : newLines.join('\n')
-    })
-    current = []
-  }
-
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i]
-    if (line.startsWith('@@ ')) {
-      flush()
-      continue
-    }
-    current.push(line)
-  }
-  flush()
-  return hunks
-}
-
-/** Flatten a unified diff (across all hunks) into a single `{ oldText?, newText }` pair. */
-export function flattenUnifiedDiffContent(
-  diff: string,
-  options?: { isDelete?: boolean }
-): { oldText?: string; newText: string } {
-  const isDelete = options?.isDelete === true
-  if (/^@@ /m.test(diff)) {
-    const lines = diff.split(/\r?\n/)
-    const start = lines.findIndex((line) => line.startsWith('@@ '))
-    const oldLines: string[] = []
-    const newLines: string[] = []
-    collectUnifiedDiffLines(lines.slice(start), oldLines, newLines)
-    return {
-      ...(oldLines.length > 0 && { oldText: oldLines.join('\n') }),
-      newText: isDelete ? '' : newLines.join('\n')
-    }
-  }
-  if (isDelete) return { oldText: diff, newText: '' }
-  return { newText: diff }
 }

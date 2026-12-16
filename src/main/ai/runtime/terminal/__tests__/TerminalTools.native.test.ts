@@ -2,7 +2,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, realpathSync } from 'node
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { BACKGROUND_CONTEXT, withAbortSignal } from '@earendil-works/chord/context'
+import type { ToolExecutionApi } from '@earendil-works/pi-durable'
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
+import { createBashTool } from '@earendil-works/pi-durable/tools'
 import { createTestTerminalService } from '@test-helpers/terminal'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,8 +30,86 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
   afterEach(async () => {
     await tools.close()
     await service._doStop()
+    await application.get('AgentWorkspaceStorageService')._doStop()
     vi.restoreAllMocks()
     rmSync(root, { recursive: true, force: true })
+  })
+  const bash = (id: string, command: string, signal?: AbortSignal, background = false) => {
+    let output = ''
+    const context = signal ? withAbortSignal(signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT
+    return tools
+      .durableExec(
+        command,
+        {
+          cwd: root,
+          onOutput: (text) => {
+            output += text
+          }
+        },
+        context,
+        { thread: 'native-root', id },
+        background
+      )
+      .then((result) => ({ result, output }))
+  }
+  it('keeps native Bash output, exit codes and fresh cwd/environment across calls', async () => {
+    const first = await bash('first', 'export CHERRY_TERMINAL_FRESH_TEST=leaked; cd /; echo FIRST:中文; exit 17')
+    expect(first).toMatchObject({ result: { ok: true, value: { exitCode: 17 } }, output: 'FIRST:中文\n' })
+    const second = await bash('second', 'echo "STATE:${CHERRY_TERMINAL_FRESH_TEST:-absent}"; pwd')
+    expect(second).toMatchObject({ result: { ok: true, value: { exitCode: 0 } }, output: `STATE:absent\n${root}\n` })
+  })
+  it('exposes a pending native Bash call for promotion before its result settles', async () => {
+    const abort = new AbortController()
+    let settled = false
+    const bashTool = tools.bindDurable(createBashTool({ background: tools.durableBackground() }))
+    const api = {
+      env: new NodeExecutionEnv({ cwd: root }),
+      conversationId: 'native-root',
+      taskId: 'native-task',
+      callId: 'live-bash',
+      output: vi.fn(),
+      retainedOutput: () => ({ text: '', truncated: false }),
+      diagnostic: vi.fn()
+    } as unknown as ToolExecutionApi
+    const result = bashTool.execute(
+      { command: 'printf LIVE; sleep 60' },
+      api,
+      withAbortSignal(abort.signal, BACKGROUND_CONTEXT)
+    )
+    void result.finally(() => {
+      settled = true
+    })
+    await vi.waitFor(() =>
+      expect(
+        service.listForView(tools.conversationId).resources.find((item) => item.toolCallId === 'live-bash')?.process
+          .kind
+      ).toBe('running')
+    )
+    expect(settled).toBe(false)
+    const resource = service.list(tools.conversationId)[0]
+    await service.mutate(
+      { host: resource.host, id: resource.id },
+      { kind: 'promote', id: resource.id, context: resource.context, cancelRevision: resource.cancelRevision }
+    )
+    expect(await result).toMatchObject({ structuredOutput: { status: 'running', executionId: resource.id } })
+    abort.abort()
+    expect(service.listForView(tools.conversationId).resources[0]).toMatchObject({
+      toolCallId: 'live-bash',
+      process: { kind: 'running' },
+      retention: { kind: 'session' }
+    })
+  })
+  it('returns a typed running receipt and survives cancellation of its former foreground signal', async () => {
+    const abort = new AbortController()
+    const { result } = await bash('background', 'printf BACKGROUND; sleep 1; printf FINISHED', abort.signal, true)
+    expect(result).toMatchObject({ ok: true, value: { status: 'running', executionId: expect.any(String) } })
+    abort.abort()
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.process.kind).toBe('exited'), {
+      timeout: 5000
+    })
+    const state = service.list(tools.conversationId)[0]
+    expect(state.retention).toEqual({ kind: 'session' })
+    expect(service.readText({ host: state.host, id: state.id }).output).toBe('BACKGROUNDFINISHED')
   })
   it('keeps argv literal and decodes split stdout separately from intervening stderr', async () => {
     const stdout: string[] = []
@@ -105,8 +186,10 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
         terminal_id: terminal.id,
         control_revision: terminal.controlRevision,
         prompt_revision: terminal.shellFacts.revision,
+        draft_revision: terminal.editor!.revision,
         kind: 'command',
-        data: 'printf from-%s server; read -r first; read -r second; printf "pair:%s:%s" "$first" "$second"; sleep 30',
+        // Announce readiness from the foreground process so Ctrl-C cannot race the shell's job launch.
+        data: `printf from-%s server; read -r first; read -r second; sh -c 'printf "pair:%s:%s" "$1" "$2"; exec sleep 30' sh "$first" "$second"`,
         yield_ms: 100
       },
       { thread: 'native-root', id: 'server' }
@@ -119,7 +202,14 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     const sibling = { thread: 'other', id: 'list' }
     expect(await tools.execute('terminal_list', {}, sibling)).toMatchObject({ terminals: [] })
     await expect(tools.execute('terminal_read', { terminal_id: terminal.id }, sibling)).rejects.toThrow('unavailable')
-    await service.stopTurn({ conversationId: tools.conversationId, context: terminal.context }, 'server')
+    await service.stopTurn(
+      {
+        conversationId: tools.conversationId,
+        context: terminal.context,
+        workspaceRevision: service.workspaceRevision(tools.conversationId)
+      },
+      'server'
+    )
     await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.shellFacts?.kind).toBe('program'))
     const state = service.list(tools.conversationId)[0]
     const facts = state.shellFacts

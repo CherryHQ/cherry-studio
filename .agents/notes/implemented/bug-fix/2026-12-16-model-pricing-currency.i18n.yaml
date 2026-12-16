@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-16-model-pricing-currency.md
+2026-12-16-model-pricing-currency.md: f63adeb471e9ac75e6549d999dcdded2ac31f751
+2026-12-16-model-pricing-currency.zh.md: bc101f75fd02a1956f3c3aff23ca6eb5e1a946bf
