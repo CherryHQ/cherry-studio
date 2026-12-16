@@ -7403,6 +7403,7 @@
   "terminal.error.frame_gap": "Zobrazení terminálu se změnilo. Probíhá synchronizace.",
   "terminal.error.input_queue": "Fronta vstupu je plná. Před dalším psaním počkejte.",
   "terminal.error.rejected": "Požadavek terminálu zamítnut: {{reason}}",
+  "terminal.error.start_unavailable": "Místní terminál není dostupný. Zkuste to za chvíli znovu.",
   "terminal.error.view_changed": "Ovládání nebo rozměry terminálu se změnily. Zadejte vstup znovu.",
   "terminal.history_limited": "Zobrazeny jsou aktivní prostředky a poslední spuštění.",
   "terminal.input": "Vstup terminálu",

@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "Schermata del terminale modificata. Sincronizzazione in corso.",
   "terminal.error.input_queue": "La coda di input è piena. Attendi prima di digitare di nuovo.",
   "terminal.error.rejected": "Richiesta del terminale rifiutata: {{reason}}",
+  "terminal.error.start_unavailable": "Il terminale locale non è disponibile. Riprova tra poco.",
   "terminal.error.view_changed": "Il controllo o le dimensioni del terminale sono cambiati. Inserisci di nuovo il testo.",
   "terminal.history_limited": "Sono mostrate le risorse attive e le esecuzioni recenti.",
   "terminal.input": "Input del terminale",

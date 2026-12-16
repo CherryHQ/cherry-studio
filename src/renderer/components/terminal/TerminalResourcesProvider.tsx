@@ -320,6 +320,10 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         shell: 'default',
         operationId: crypto.randomUUID()
       })
+      if (receipt.kind === 'rejected' && receipt.reason === 'admission_unavailable') {
+        if (currentSession.current === sessionId) toast.error(t('terminal.error.start_unavailable'))
+        return
+      }
       if (receipt.kind !== 'resource')
         throw new Error(
           t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })

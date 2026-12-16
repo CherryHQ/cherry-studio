@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "终端画面已变化，正在重新同步。",
   "terminal.error.input_queue": "输入队列已满，请稍后再输入。",
   "terminal.error.rejected": "终端请求被拒绝：{{reason}}",
+  "terminal.error.start_unavailable": "本地终端暂时不可用，请稍后重试。",
   "terminal.error.view_changed": "终端控制权或尺寸已变化，请重新输入。",
   "terminal.history_limited": "显示运行中的资源和最近的执行记录。",
   "terminal.input": "终端输入",

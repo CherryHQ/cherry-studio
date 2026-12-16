@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "画面が変更されました。再同期しています。",
   "terminal.error.input_queue": "入力キューが満杯です。しばらく待ってから入力してください。",
   "terminal.error.rejected": "ターミナルの要求が拒否されました：{{reason}}",
+  "terminal.error.start_unavailable": "ローカルターミナルを利用できません。しばらくしてからもう一度お試しください。",
   "terminal.error.view_changed": "制御権または画面サイズが変更されました。再入力してください。",
   "terminal.history_limited": "稼働中のリソースと最近の実行履歴を表示しています。",
   "terminal.input": "ターミナル入力",

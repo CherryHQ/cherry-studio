@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "Terminalanzeige geändert. Synchronisierung läuft.",
   "terminal.error.input_queue": "Die Eingabewarteschlange ist voll. Bitte kurz warten.",
   "terminal.error.rejected": "Terminalanfrage abgelehnt: {{reason}}",
+  "terminal.error.start_unavailable": "Das lokale Terminal ist nicht verfügbar. Versuchen Sie es gleich noch einmal.",
   "terminal.error.view_changed": "Terminalsteuerung oder Größe geändert. Bitte erneut eingeben.",
   "terminal.history_limited": "Aktive Ressourcen und letzte Ausführungen werden angezeigt.",
   "terminal.input": "Terminaleingabe",

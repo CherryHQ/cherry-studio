@@ -7403,6 +7403,7 @@
   "terminal.error.frame_gap": "Afișajul terminalului s-a schimbat. Se resincronizează.",
   "terminal.error.input_queue": "Coada de intrare este plină. Așteaptă înainte de a introduce din nou.",
   "terminal.error.rejected": "Cererea terminalului a fost respinsă: {{reason}}",
+  "terminal.error.start_unavailable": "Terminalul local nu este disponibil. Încearcă din nou în câteva momente.",
   "terminal.error.view_changed": "Controlul sau dimensiunea terminalului s-a schimbat. Introdu textul din nou.",
   "terminal.history_limited": "Sunt afișate resursele active și execuțiile recente.",
   "terminal.input": "Intrare terminal",

@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "O ecrã do terminal mudou. A sincronizar novamente.",
   "terminal.error.input_queue": "A fila de entrada está cheia. Aguarde antes de escrever novamente.",
   "terminal.error.rejected": "Pedido do terminal rejeitado: {{reason}}",
+  "terminal.error.start_unavailable": "O terminal local não está disponível. Tente novamente dentro de instantes.",
   "terminal.error.view_changed": "O controlo ou o tamanho do terminal mudou. Introduza o texto novamente.",
   "terminal.history_limited": "A mostrar recursos ativos e execuções recentes.",
   "terminal.input": "Entrada do terminal",

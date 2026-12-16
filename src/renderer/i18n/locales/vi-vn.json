@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "Màn hình terminal đã thay đổi. Đang đồng bộ lại.",
   "terminal.error.input_queue": "Hàng đợi nhập đã đầy. Hãy chờ trước khi nhập tiếp.",
   "terminal.error.rejected": "Yêu cầu terminal bị từ chối: {{reason}}",
+  "terminal.error.start_unavailable": "Thiết bị đầu cuối cục bộ hiện không khả dụng. Vui lòng thử lại sau ít phút.",
   "terminal.error.view_changed": "Quyền điều khiển hoặc kích thước terminal đã thay đổi. Hãy nhập lại.",
   "terminal.history_limited": "Đang hiển thị tài nguyên đang hoạt động và các lần thực thi gần đây.",
   "terminal.input": "Đầu vào terminal",

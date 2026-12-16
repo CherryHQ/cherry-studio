@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "터미널 화면이 변경되어 다시 동기화하고 있습니다.",
   "terminal.error.input_queue": "입력 대기열이 가득 찼습니다. 잠시 후 입력하세요.",
   "terminal.error.rejected": "터미널 요청 거부됨: {{reason}}",
+  "terminal.error.start_unavailable": "로컬 터미널을 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
   "terminal.error.view_changed": "터미널 제어권 또는 크기가 변경되었습니다. 다시 입력하세요.",
   "terminal.history_limited": "활성 리소스와 최근 실행 내역을 표시합니다.",
   "terminal.input": "터미널 입력",

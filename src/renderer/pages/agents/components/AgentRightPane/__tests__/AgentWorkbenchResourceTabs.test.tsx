@@ -78,7 +78,7 @@ let pendingCleanup: boolean
 let bashRunning: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
-let rejectCreation: boolean
+let rejectCreation: 'capacity_exceeded' | 'admission_unavailable' | undefined
 let closeOutcome: 'confirmed' | 'unconfirmed' | 'rejected'
 let closeOutcomeById: Partial<Record<string, 'confirmed' | 'unconfirmed' | 'rejected'>>
 let stopWait: Promise<void> | undefined
@@ -123,7 +123,7 @@ beforeEach(() => {
   pendingCleanup = false
   creation = undefined
   limited = false
-  rejectCreation = false
+  rejectCreation = undefined
   closeOutcome = 'confirmed'
   closeOutcomeById = {}
   stopWait = undefined
@@ -176,7 +176,7 @@ beforeEach(() => {
         shell: 'default',
         operationId: expect.any(String)
       })
-      return { ok: true, data: { kind: 'rejected', reason: 'capacity_exceeded' } }
+      return { ok: true, data: { kind: 'rejected', reason: rejectCreation } }
     }
     if (route === 'terminal.stop') {
       stopCalls++
@@ -910,8 +910,24 @@ it('closes an already exited terminal without requesting another stop', async ()
   expect(popup.confirm).not.toHaveBeenCalled()
 })
 
+it('reports an unavailable terminal host once and leaves New terminal available for retry', async () => {
+  rejectCreation = 'admission_unavailable'
+  const user = userEvent.setup()
+  mount()
+  const terminal = await screen.findByRole('tab', { name: 'zsh 1' })
+  const newTerminal = { name: new RegExp(`^${t('terminal.new_terminal')}`) }
+  await user.pointer({ target: terminal, keys: '[MouseRight]' })
+  await user.click(await screen.findByRole('menuitem', newTerminal))
+
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('本地终端暂时不可用，请稍后重试。'))
+  expect(toast.error).toHaveBeenCalledOnce()
+  expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+  await user.pointer({ target: terminal, keys: '[MouseRight]' })
+  expect(await screen.findByRole('menuitem', newTerminal)).toBeEnabled()
+})
+
 it('reports a rejected terminal creation while a file is selected', async () => {
-  rejectCreation = true
+  rejectCreation = 'capacity_exceeded'
   const user = userEvent.setup()
   mount()
   const terminal = await screen.findByRole('tab', { name: 'zsh 1' })

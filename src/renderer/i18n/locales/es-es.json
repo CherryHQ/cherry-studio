@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "La pantalla del terminal cambió. Resincronizando.",
   "terminal.error.input_queue": "La cola de entrada está llena. Espera antes de escribir de nuevo.",
   "terminal.error.rejected": "Solicitud del terminal rechazada: {{reason}}",
+  "terminal.error.start_unavailable": "El terminal local no está disponible. Vuelve a intentarlo en unos momentos.",
   "terminal.error.view_changed": "El control o el tamaño del terminal cambió. Introduce el texto de nuevo.",
   "terminal.history_limited": "Se muestran los recursos activos y las ejecuciones recientes.",
   "terminal.input": "Entrada del terminal",

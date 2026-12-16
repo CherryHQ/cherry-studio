@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "Terminal display changed. Resynchronizing.",
   "terminal.error.input_queue": "Input queue is full. Wait before typing again.",
   "terminal.error.rejected": "Terminal request rejected: {{reason}}",
+  "terminal.error.start_unavailable": "The local terminal is unavailable. Try again in a moment.",
   "terminal.error.view_changed": "Terminal control or geometry changed. Enter the input again.",
   "terminal.history_limited": "Showing active resources and recent executions.",
   "terminal.input": "Terminal input",

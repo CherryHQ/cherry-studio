@@ -7505,6 +7505,7 @@
   "terminal.error.frame_gap": "Экран терминала изменился. Повторная синхронизация.",
   "terminal.error.input_queue": "Очередь ввода заполнена. Подождите перед повторным вводом.",
   "terminal.error.rejected": "Запрос терминала отклонён: {{reason}}",
+  "terminal.error.start_unavailable": "Локальный терминал недоступен. Повторите попытку чуть позже.",
   "terminal.error.view_changed": "Управление или размер терминала изменились. Повторите ввод.",
   "terminal.history_limited": "Показаны активные ресурсы и последние запуски.",
   "terminal.input": "Ввод терминала",

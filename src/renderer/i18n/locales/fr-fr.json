@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "Affichage du terminal modifié. Resynchronisation.",
   "terminal.error.input_queue": "La file de saisie est pleine. Patientez avant de saisir à nouveau.",
   "terminal.error.rejected": "Requête du terminal refusée : {{reason}}",
+  "terminal.error.start_unavailable": "Le terminal local est indisponible. Réessayez dans un instant.",
   "terminal.error.view_changed": "Le contrôle ou la taille du terminal a changé. Saisissez à nouveau.",
   "terminal.history_limited": "Affichage des ressources actives et des exécutions récentes.",
   "terminal.input": "Saisie du terminal",

@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "Terminal ekranı değişti. Yeniden eşitleniyor.",
   "terminal.error.input_queue": "Giriş kuyruğu dolu. Yeniden yazmadan önce bekleyin.",
   "terminal.error.rejected": "Terminal isteği reddedildi: {{reason}}",
+  "terminal.error.start_unavailable": "Yerel terminal kullanılamıyor. Biraz sonra tekrar deneyin.",
   "terminal.error.view_changed": "Terminal denetimi veya boyutu değişti. Metni yeniden girin.",
   "terminal.history_limited": "Etkin kaynaklar ve son çalıştırmalar gösteriliyor.",
   "terminal.input": "Terminal girişi",

@@ -7399,6 +7399,7 @@
   "terminal.error.frame_gap": "หน้าจอเทอร์มินัลเปลี่ยนไป กำลังซิงค์ใหม่",
   "terminal.error.input_queue": "คิวอินพุตเต็ม โปรดรอก่อนพิมพ์อีกครั้ง",
   "terminal.error.rejected": "คำขอเทอร์มินัลถูกปฏิเสธ: {{reason}}",
+  "terminal.error.start_unavailable": "เทอร์มินัลในเครื่องไม่พร้อมใช้งาน โปรดลองอีกครั้งในอีกสักครู่",
   "terminal.error.view_changed": "การควบคุมหรือขนาดเทอร์มินัลเปลี่ยนไป โปรดป้อนใหม่",
   "terminal.history_limited": "แสดงทรัพยากรที่ใช้งานอยู่และการเรียกใช้ล่าสุด",
   "terminal.input": "อินพุตเทอร์มินัล",
