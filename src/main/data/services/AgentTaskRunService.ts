@@ -44,8 +44,10 @@ import {
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import type { DbOrTx } from '@data/db/types'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { NOTIFICATION_RETENTION_MS } from '@data/services/NotificationRecordService'
+import { countFiresBetween } from '@main/core/job/runtime/catchUp'
 import type { AgentTaskRunAttention, TaskRecentOutcomes } from '@shared/data/api/schemas/agents'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
@@ -772,23 +774,29 @@ export class AgentTaskRunService {
     return unread
   }
 
-  /** Settled runs of a task fired at or after `since`, by outcome; a missed record counts every fire it covers. */
+  /** Settled runs of a task fired at or after `since`, by outcome; a missed record counts its fires since then. */
   countOutcomesSince(taskId: string, since: number): TaskRecentOutcomes {
-    const rows = application
-      .get('DbService')
-      .getDb()
-      .select({
-        status: agentTaskRunTable.status,
-        total: count(),
-        fires: sql<number>`sum(coalesce(${agentTaskRunTable.missedCount}, 1))`
-      })
+    const db = application.get('DbService').getDb()
+    const inWindow = and(eq(agentTaskRunTable.taskId, taskId), gte(agentTaskRunTable.scheduledAt, since))
+    const rows = db
+      .select({ status: agentTaskRunTable.status, total: count() })
       .from(agentTaskRunTable)
-      .where(and(eq(agentTaskRunTable.taskId, taskId), gte(agentTaskRunTable.scheduledAt, since)))
+      .where(inWindow)
       .groupBy(agentTaskRunTable.status)
       .all()
     const sum = (...statuses: AgentTaskRunRow['status'][]) =>
       rows.reduce((total, row) => (statuses.includes(row.status) ? total + row.total : total), 0)
-    const missed = rows.find((row) => row.status === 'missed')?.fires ?? 0
+    // A missed record is dated when the app noticed it, and its fires can start before the window.
+    const trigger = jobScheduleService.getById(taskId)?.trigger
+    const missed = db
+      .select({ missedCount: agentTaskRunTable.missedCount, detectedAt: agentTaskRunTable.scheduledAt })
+      .from(agentTaskRunTable)
+      .where(and(inWindow, eq(agentTaskRunTable.status, 'missed')))
+      .all()
+      .reduce((total, record) => {
+        const fires = record.missedCount ?? 1
+        return total + (trigger ? countFiresBetween(trigger, since, record.detectedAt, fires) : fires)
+      }, 0)
     return { completed: sum('completed'), failed: sum('failed', 'interrupted'), missed }
   }
 

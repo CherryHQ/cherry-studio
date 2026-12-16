@@ -819,7 +819,8 @@ describe('AgentTaskRunService', () => {
       ['done-2', taskId, 'completed', since + 1],
       ['failed', taskId, 'failed', since + 2],
       ['interrupted', taskId, 'interrupted', since + 3],
-      ['missed-overnight', taskId, 'missed', since + 4, 8],
+      // The task fires every minute: 8 misses noticed 10 minutes into the window all fall inside it.
+      ['missed-overnight', taskId, 'missed', since + 10 * 60_000, 8],
       ['missed-legacy', taskId, 'missed', since + 4],
       ['running', taskId, 'running', since + 5],
       ['cancelled', taskId, 'cancelled', since + 6],
@@ -842,5 +843,34 @@ describe('AgentTaskRunService', () => {
       .run()
 
     expect(agentTaskRunService.countOutcomesSince(taskId, since)).toEqual({ completed: 2, failed: 2, missed: 9 })
+  })
+
+  // Catches a long offline stretch, noticed inside the window, counting fires that were due before it.
+  it.each([
+    ['interval', { kind: 'interval', ms: 24 * 60 * 60_000 }],
+    ['cron', { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC' }]
+  ] as const)('counts only the missed %s fires that fall in the window', (_kind, trigger) => {
+    const taskId = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'daily',
+      trigger,
+      jobInputTemplate: { agentId: 'agent-1', prompt: 'Do it' },
+      catchUpPolicy: { kind: 'skip-missed' }
+    }).id
+    const since = Date.UTC(2026, 11, 1)
+    // 30 days offline, noticed on the window's 7th day at 23:00.
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values({
+        taskId,
+        agentId: 'agent-1',
+        trigger: 'missed',
+        status: 'missed',
+        missedCount: 30,
+        scheduledAt: since + 7 * 24 * 60 * 60_000 - 60 * 60_000
+      })
+      .run()
+
+    expect(agentTaskRunService.countOutcomesSince(taskId, since).missed).toBe(7)
   })
 })
