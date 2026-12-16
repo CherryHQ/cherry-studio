@@ -181,6 +181,82 @@ describe('AIHubMix model list response', () => {
   })
 })
 
+describe('OpenAI-compatible endpoint declarations', () => {
+  const provider = makeProvider({
+    id: 'nvidia',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.test' } }
+  })
+
+  it('excludes only the two decision rows from the 33-model NVIDIA list', async () => {
+    const chats = Array.from({ length: 31 }, (_, i) => ({ id: 'chat-' + i }))
+    const decisions = ['nvidia/nemotron-3.5-decision-8b', 'perplexity-ai/pplx-decider-v1.3']
+    const data = [...chats, ...decisions.map((id) => ({ id, supported_endpoints: ['/v1/decisions', '/v1/systemone'] }))]
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data } })
+    const result = await listModels(provider)
+    expect(result.models.map((model) => model.apiModelId)).toEqual(chats.map((model) => model.id))
+    expect(result.unsupportedModelIds).toEqual(decisions)
+    expect(result.skippedModels).toBeUndefined()
+  })
+
+  it('routes Messages when configured and leaves a declared Responses default implicit', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'messages', supported_endpoints: ['messages'] },
+          { id: 'responses', supported_endpoints: ['chat/completions', '/v1/responses'] }
+        ]
+      }
+    })
+    const { models } = await listModels({
+      ...provider,
+      id: 'custom',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://example.test' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://example.test/anthropic' }
+      }
+    })
+    expect(models.map((m) => m.apiModelId)).toEqual(['messages', 'responses'])
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(models[1].endpointTypes).toBeUndefined()
+  })
+
+  it('preserves default chat and malformed rows, routes alternatives and classifies embeddings', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
+    const data = [
+      { id: 'default', supported_endpoints: ['/v1/chat/completions'] },
+      { id: 'mixed', supported_endpoints: ['/v1/decisions', ' /V2/CHAT/COMPLETIONS/ '] },
+      { id: 'empty', supported_endpoints: [] },
+      { id: 'null', supported_endpoints: null },
+      { id: 'invalid', supported_endpoints: 'invalid' },
+      { id: 'heterogeneous', supported_endpoints: ['/v1/decisions', 1] },
+      { id: 'alternate', supported_endpoints: ['embeddings', '/responses'] },
+      { id: 'vector', supported_endpoints: ['/v1/embeddings'] },
+      { id: 'unknown', supported_endpoints: ['/v1/decisions'] },
+      { id: 'unconfigured', supported_endpoints: ['/v1/messages'] }
+    ]
+    vi.stubGlobal('fetch', async () => Response.json({ data }))
+    try {
+      const result = await listModels({ ...provider, id: 'custom' }, undefined, { throwOnError: true })
+      expect(result.models.map((m) => m.apiModelId)).toEqual(data.slice(0, 8).map((m) => m.id))
+      for (const model of result.models.slice(0, 6)) {
+        expect(model.endpointTypes).toBeUndefined()
+        expect(model.capabilities).toEqual([])
+      }
+      expect(result.models[6].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_RESPONSES])
+      expect(result.models[7]).toMatchObject({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+        capabilities: [MODEL_CAPABILITY.EMBEDDING]
+      })
+      expect(result.unsupportedModelIds).toEqual(['unknown', 'unconfigured'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
 describe('listModels — malformed OpenAI-compatible rows', () => {
   it.each([
     {

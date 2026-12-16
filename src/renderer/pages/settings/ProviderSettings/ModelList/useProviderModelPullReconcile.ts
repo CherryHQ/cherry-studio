@@ -75,6 +75,7 @@ export function useProviderModelPullReconcile(providerId: string) {
   const { t } = useTranslation()
   const [pullReconcileDrawerOpen, setPullReconcileDrawerOpen] = useState(false)
   const [fetchedModels, setFetchedModels] = useState<Model[]>([])
+  const [unsupportedModelIds, setUnsupportedModelIds] = useState(() => new Set<string>())
   const [isLoadingModels, setIsLoadingModels] = useState(false)
   const [hasLoadedCompleteRemoteModels, setHasLoadedCompleteRemoteModels] = useState(false)
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null)
@@ -91,7 +92,12 @@ export function useProviderModelPullReconcile(providerId: string) {
     { refresh: ['/models'] }
   )
 
-  const allModels = useMemo(() => uniqueById([...fetchedModels, ...models]), [fetchedModels, models])
+  const allModels = useMemo(() => {
+    const local = models.map((model) =>
+      unsupportedModelIds.has(getRawModelId(model)) ? { ...model, supportsChat: false } : model
+    )
+    return uniqueById([...fetchedModels, ...local])
+  }, [fetchedModels, models, unsupportedModelIds])
   const remoteModelIds = useMemo(() => new Set(fetchedModels.map((model) => model.id)), [fetchedModels])
   const defaultModelIds = useMemo(
     () =>
@@ -114,10 +120,11 @@ export function useProviderModelPullReconcile(providerId: string) {
     return models.filter(
       (model) =>
         !remoteModelIds.has(model.id) &&
-        ((model.presetModelId != null && model.presetModelId !== '') ||
+        (unsupportedModelIds.has(getRawModelId(model)) ||
+          (model.presetModelId != null && model.presetModelId !== '') ||
           (provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))))
     )
-  }, [hasLoadedCompleteRemoteModels, models, provider, remoteModelIds])
+  }, [hasLoadedCompleteRemoteModels, models, provider, remoteModelIds, unsupportedModelIds])
   const defaultModelIdList = useMemo(() => [...defaultModelIds], [defaultModelIds])
   const staleModelIds = useMemo(() => staleModels.map((model) => model.id), [staleModels])
 
@@ -126,9 +133,10 @@ export function useProviderModelPullReconcile(providerId: string) {
     const isLatestLoad = () => sequence === loadModelsSequenceRef.current
     setIsLoadingModels(true)
     setHasLoadedCompleteRemoteModels(false)
+    setUnsupportedModelIds(new Set())
     setLoadErrorMessage(null)
     try {
-      const { models, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
+      const { models, skippedModels = [], unsupportedModelIds } = await fetchResolvedProviderModels(providerId)
       if (!isLatestLoad()) return null
 
       const fetched = models.filter((model) => model.name?.trim())
@@ -139,6 +147,7 @@ export function useProviderModelPullReconcile(providerId: string) {
         })
       }
       setFetchedModels(fetched)
+      setUnsupportedModelIds(new Set(unsupportedModelIds))
       setHasLoadedCompleteRemoteModels(true)
       return { models: uniqueById(fetched), error: null }
     } catch (error) {
@@ -256,17 +265,32 @@ export function useProviderModelPullReconcile(providerId: string) {
   )
 
   const cleanStaleModels = useCallback(async () => {
-    const uniqueIds = Array.from(new Set(staleModels.map((model) => model.id)))
-    if (uniqueIds.length === 0) return
+    if (!staleModels.length) return
+
+    // Reconcile protects custom rows missing from a listing. Only explicit endpoint declarations justify deleting them.
+    const customIds: UniqueModelId[] = []
+    const reconcileIds: UniqueModelId[] = []
+    for (const model of uniqueById(staleModels)) {
+      if (model.presetModelId == null && unsupportedModelIds.has(getRawModelId(model))) {
+        customIds.push(model.id)
+      } else {
+        reconcileIds.push(model.id)
+      }
+    }
 
     try {
-      const reconciled = await reconcileModels({
-        params: { providerId },
-        body: { toAdd: [], toRemove: uniqueIds }
-      })
-      const survivors = new Set(reconciled.map((model) => model.id))
-      const removedCount = uniqueIds.filter((id) => !survivors.has(id)).length
-      const skippedCount = uniqueIds.length - removedCount
+      let skippedCount = 0
+      if (reconcileIds.length) {
+        const reconciled = await reconcileModels({
+          params: { providerId },
+          body: { toAdd: [], toRemove: reconcileIds }
+        })
+        const survivors = new Set(reconciled.map((model) => model.id))
+        skippedCount = reconcileIds.filter((id) => survivors.has(id)).length
+      }
+      const skipped = await deleteModelsSkippingDefaults(customIds, deleteModels)
+      skippedCount += skipped.size
+      const removedCount = reconcileIds.length + customIds.length - skippedCount
       if (removedCount > 0) {
         toast.success(t('settings.models.manage.clean_stale_success', { count: removedCount }))
       }
@@ -276,12 +300,12 @@ export function useProviderModelPullReconcile(providerId: string) {
     } catch (error) {
       logger.error('Failed to clean stale provider models from manage drawer', {
         providerId,
-        count: uniqueIds.length,
+        count: staleModels.length,
         error
       })
       toast.error(t('settings.models.manage.operation_failed'))
     }
-  }, [providerId, reconcileModels, staleModels, t])
+  }, [deleteModels, providerId, reconcileModels, staleModels, t, unsupportedModelIds])
 
   return {
     allModels,

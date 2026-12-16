@@ -27,6 +27,11 @@ beforeEach(() => {
 })
 
 describe('fetchResolvedProviderModels', () => {
+  it('carries unsupported ids through enrichment even when no models can be added', async () => {
+    listModelsMock.mockResolvedValueOnce({ models: [], unsupportedModelIds: ['decision'] })
+    expect(await fetchResolvedProviderModels('nvidia')).toEqual({ models: [], unsupportedModelIds: ['decision'] })
+  })
+
   it('throws when upstream model listing fails instead of returning an empty list', async () => {
     const apiKey = 'sk-should-not-reach-logs'
     const loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
