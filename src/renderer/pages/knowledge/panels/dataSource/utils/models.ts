@@ -9,6 +9,7 @@ import {
   type KnowledgeItemStatus,
   type KnowledgeItemType
 } from '@shared/data/types/knowledge'
+import { parsePosixPath, parseWindowsPath } from '@shared/utils/file'
 
 export type DataSourceStatus = 'completed' | 'processing' | 'failed'
 export type DataSourceStatusIcon = 'check' | 'loader' | 'alert'
@@ -153,13 +154,15 @@ export const dataSourceTypeDisplayConfig: DataSourceTypeDisplayConfigMap = {
       iconClassName: 'text-violet-500'
     },
     getTitle: (item) => {
-      // Keep All can retain distinct paths whose basenames differ only by edge spaces.
-      const path = item.data.relativePath || item.data.source
-      const name = path
-        .replace(/[/\\]+$/, '')
-        .split(/[/\\]/)
-        .pop()
-      return name ? name.replace(/^ +| +$/g, (spaces) => '␣'.repeat(spaces.length)) : getKnowledgeItemDisplayTitle(item)
+      // Stored relative paths are POSIX. Only a Windows source uses backslashes as separators.
+      const { relativePath, source } = item.data
+      const path = relativePath || source
+      const parsePath = relativePath || source.startsWith('/') ? parsePosixPath : parseWindowsPath
+      const name = parsePath(path).segments.at(-1)
+      if (!name) return getKnowledgeItemDisplayTitle(item)
+
+      // Keep All can retain distinct names that differ only by edge whitespace.
+      return name.replace(/^[ \t]+|[ \t]+$/g, (edge) => edge.replaceAll(' ', '␣').replaceAll('\t', '␉'))
     },
     getSuffix: () => '',
     getMetaParts: (item, { language }) => getRelativeMetaParts(item.updatedAt, language),

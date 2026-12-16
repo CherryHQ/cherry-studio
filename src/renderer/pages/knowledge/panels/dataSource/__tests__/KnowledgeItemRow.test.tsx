@@ -248,7 +248,7 @@ describe('KnowledgeItemRow', () => {
   })
 
   it('distinguishes retained directory names with edge spaces while preserving their source paths', () => {
-    const names = ['Docs', 'Docs ', '   ', ' My Notes']
+    const names = ['Docs', 'Docs ', '   ', ' My Notes', 'A\\ ', 'B\\ ']
     render(
       <>
         {names.map((name, index) => (
@@ -268,6 +268,20 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('Docs␣')).toHaveAttribute('title', '/tmp/Docs ')
     expect(screen.getByText('␣␣␣')).toHaveAttribute('title', '/tmp/   ')
     expect(screen.getByText('␣My Notes')).toBeVisible()
+    expect(screen.getByText('A\\␣')).toHaveAttribute('title', '/tmp/A\\ ')
+    expect(screen.getByText('B\\␣')).toHaveAttribute('title', '/tmp/B\\ ')
+  })
+
+  it.each([
+    ['/tmp/parent/A\\ ', 'A\\␣'],
+    ['/tmp/parent/\t', '␉'],
+    ['C:\\parent\\Notes\\', 'Notes'],
+    ['\\\\server\\share\\My Notes', 'My Notes']
+  ])('renders nested directory basenames from source alone (%s)', (source, title) => {
+    render(
+      <KnowledgeItemRow item={{ ...createDirectoryItem({ id: 'nested' }), data: { source } }} {...defaultHandlers} />
+    )
+    expect(screen.getByText(title)).toHaveAttribute('title', source)
   })
 
   it('renders the completed status label for ready items', () => {
