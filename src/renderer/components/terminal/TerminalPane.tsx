@@ -293,7 +293,10 @@ function TerminalOutput({
             setSelected(next)
             document.getElementById(`terminal-output-${resource.id}-${next}`)?.scrollIntoView({ block: 'center' })
           }}
-          onClose={() => setFindOpen(false)}
+          onClose={() => {
+            setFindOpen(false)
+            setSelected(0)
+          }}
         />
       )}
       {(resource.cleanup === 'unconfirmed' || resource.process.kind === 'lost') && (
