@@ -166,6 +166,26 @@ describe('AddMcpServerModal', () => {
     ])
   })
 
+  it.each([
+    { key: '@cherry/kling' },
+    { key: '@cherry/kling-cn' },
+    { key: 'custom' },
+    { key: 'custom', name: '' },
+    { key: '' },
+    { key: '@cherry/memory', name: '@cherry/kling' }
+  ])('rejects an unsupported in-memory server at $key (name $name) before saving the batch', async ({ key, name }) => {
+    await importJson({ mcpServers: { valid: { command: 'node' }, [key]: { name, type: 'inMemory' } } })
+
+    expect(await screen.findByText((text) => text.includes(`mcpServers.${key}:`))).toBeVisible()
+    expect(mocks.persistedIsActive.size).toBe(0)
+  })
+
+  it('imports an allowed in-memory server named only by its key', async () => {
+    const { onSuccess } = await importJson({ mcpServers: { '@cherry/memory': { type: 'inMemory' } } })
+
+    expect(onSuccess).toHaveBeenCalledWith([expect.objectContaining({ name: '@cherry/memory', type: 'inMemory' })])
+  })
+
   it('leaves imported servers enabled once they connect', async () => {
     await importJson(twoServerConfig)
 

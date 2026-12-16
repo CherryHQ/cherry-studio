@@ -212,7 +212,21 @@ export const McpServerConfigSchema = z
  * 将服务器别名（字符串ID）映射到其配置的对象。
  * 例如: { "my-tools": { command: "...", args: [...] }, "github": { ... } }
  */
-export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema)
+export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema).superRefine((servers, ctx) => {
+  for (const [key, server] of Object.entries(servers)) {
+    if (server.type !== 'inMemory' || server.name) continue
+
+    // Both JSON import dialogs use the mapping key when the name is missing or empty.
+    if (!key) {
+      ctx.addIssue({ code: 'too_small', origin: 'string', minimum: 1, inclusive: true, path: [key] })
+      continue
+    }
+    const result = McpServerConfigSchema.safeParse({ ...server, name: key })
+    for (const issue of result.error?.issues ?? []) {
+      ctx.addIssue({ ...issue, path: [key, ...issue.path] })
+    }
+  }
+})
 /**
  * 顶层配置对象Schema。
  * 表示整个MCP配置文件的结构。
