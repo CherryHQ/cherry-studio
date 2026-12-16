@@ -266,6 +266,18 @@ describe('sourceFetcher hardening', () => {
     expect(fs.existsSync(path.join(underDir, 'payload.txt'))).toBe(false)
   })
 
+  it('propagates GitHub archive cancellation without falling back to git', async () => {
+    const controller = new AbortController()
+    const reason = new Error('Stopped archive download')
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementationOnce(async () => {
+      controller.abort(reason)
+      throw reason
+    })
+    await expect(
+      fetchPluginSource({ kind: 'url', target: 'https://github.com/acme/toolkit' }, tempRoot, controller.signal)
+    ).rejects.toBe(reason)
+  })
+
   it('downloads GitHub release and archive zip URLs directly instead of the repo default branch zipball', async () => {
     const releaseUrl = 'https://github.com/acme/toolkit/releases/download/v1.2.3/acme-toolkit.zip'
     const archiveZipUrl = 'https://github.com/acme/toolkit/archive/refs/tags/v1.2.3.ZIP?download=1'

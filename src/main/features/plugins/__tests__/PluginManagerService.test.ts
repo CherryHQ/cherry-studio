@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import { createServer } from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
@@ -22,6 +23,7 @@ import { PluginRegistryService } from '@main/services/plugins/PluginRegistryServ
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
+import * as parser from '../package/parser'
 import { PluginManagerService } from '../PluginManagerService'
 import { syncPluginSkillsProjection } from '../projection/skillProjector'
 
@@ -178,6 +180,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => {
+            if (key === 'app.fetch.allow_private_network') return true
             if (key === 'agent.skills.external_export.enabled') return false
             if (key === 'feature.plugins.disabled_ids') return []
             return undefined
@@ -220,6 +223,69 @@ describe('PluginManagerService (SQLite integration)', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
+  it('aborts the HTTP download only for its owner and discards the isolated staging directory', async () => {
+    const started = createDeferred<void>()
+    const disconnected = vi.fn()
+    const server = createServer((_request, response) => {
+      const finish = setTimeout(() => response.end(), 4000)
+      response.on('close', () => {
+        clearTimeout(finish)
+        disconnected(response.writableEnded)
+      })
+      response.write('PK')
+      started.resolve()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing HTTP address')
+      const target = `http://127.0.0.1:${address.port}/plugin.zip`
+      const previewId = '../outside'
+      const before = manager.listPlugins()
+      const result = manager.previewInstall({ kind: 'url', target }, 'win-1', previewId)
+      await Promise.race([started.promise, result])
+      const staging = path.join(tempRoot, 'staging')
+      expect(fs.readdirSync(staging)).toEqual([expect.stringMatching(/^[a-f0-9-]{36}$/)])
+      await vi.waitFor(() =>
+        expect(fs.statSync(path.join(staging, fs.readdirSync(staging)[0], 'download.zip')).size).toBe(2)
+      )
+      await expect(manager.cancelInstall(previewId, 'win-2')).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
+      await expect(manager.previewInstall({ kind: 'url', target }, 'win-2', previewId)).rejects.toMatchObject({
+        code: 'VALIDATION_FAILED'
+      })
+      await manager.cancelInstall(previewId, 'win-1')
+      await expect(result).rejects.toThrow(/cancel/i)
+      await vi.waitFor(() => expect(disconnected).toHaveBeenCalledWith(false))
+      expect(fs.readdirSync(staging)).toEqual([])
+      await expect(manager.confirmInstall(previewId, 'win-1')).rejects.toThrow(/not found/i)
+      expect(manager.listPlugins()).toEqual(before)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
+  it('discards a preview cancelled while parsing and protects the next staged preview against collisions', async () => {
+    const target = path.join(tempRoot, 'source')
+    createSamplePackage(target, { version: '1.0.0' })
+    const parse = parser.parsePluginPackage
+    vi.spyOn(parser, 'parsePluginPackage').mockImplementationOnce(async (...args) => {
+      await manager.cancelInstall('parsing', 'win-1')
+      return parse(...args)
+    })
+    const source = { kind: 'local_dir', target } as const
+    await expect(manager.previewInstall(source, 'win-1', 'parsing')).rejects.toThrow(/cancel/i)
+    expect(fs.readdirSync(path.join(tempRoot, 'staging'))).toEqual([])
+    await expect(manager.confirmInstall('parsing', 'win-1')).rejects.toThrow(/not found/i)
+    const preview = await manager.previewInstall(source, 'win-1', 'parsing')
+    expect(preview.previewId).toBe('parsing')
+    await expect(manager.previewInstall(source, 'win-2', 'parsing')).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+    await manager.cancelInstall(preview.previewId, 'win-1')
+    expect(fs.readdirSync(path.join(tempRoot, 'staging'))).toEqual([])
+  })
+
   it('installs a local plugin package, projects skills and MCP servers with final paths, toggles enabled, clears data, and uninstalls cleanly', async () => {
     const sourcePkg = path.join(tempRoot, 'source-acme')
     createSamplePackage(sourcePkg, { version: '1.0.0' })
@@ -246,7 +312,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect('packagePath' in dbRow!).toBe(false)
     expect('metadataJson' in dbRow!).toBe(false)
     expect(dbRow?.version).toBe('1.0.0')
-    expect(fs.existsSync(path.join(tempRoot, 'staging', preview.previewId))).toBe(false)
+    expect(fs.readdirSync(path.join(tempRoot, 'staging'))).toEqual([])
 
     // Warm catalog & fresh cold-start manager reconstruct metadata from disk
     const warmCatalog = await manager.listCatalog()
@@ -349,7 +415,8 @@ describe('PluginManagerService (SQLite integration)', () => {
     createSamplePackage(sourcePkg)
 
     const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
-    const stagedManifest = path.join(tempRoot, 'staging', preview.previewId, 'package', 'plugin.json')
+    const staging = path.join(tempRoot, 'staging')
+    const stagedManifest = path.join(staging, fs.readdirSync(staging)[0], 'package', 'plugin.json')
     fs.appendFileSync(stagedManifest, '\n')
 
     await expect(manager.confirmInstall(preview.previewId, 'win-1')).rejects.toThrow(/changed since preview/i)

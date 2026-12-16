@@ -423,6 +423,62 @@ describe('ExtensionsAddMenu', () => {
 })
 
 describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it.each(['Cancel', 'Escape', 'Close'])('dismisses a pending preview via %s without installing', async (action) => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const target = 'https://example.com/plugin.zip'
+    const pending = Promise.withResolvers<unknown>()
+    mocks.ipcRequest.mockImplementation(async (route) => {
+      if (route === 'plugin.install.preview') return pending.promise
+      return undefined
+    })
+    render(<InstallExtensionDialog open initialTarget={target} onOpenChange={onOpenChange} />)
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(screen.getByText('Inspecting...')).toBeVisible()
+    if (action === 'Escape') await user.keyboard('{Escape}')
+    else {
+      const button = screen.getByRole('button', { name: action })
+      expect(button).toBeEnabled()
+      await user.click(button)
+    }
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    const request = mocks.ipcRequest.mock.calls.find(([route]) => route === 'plugin.install.preview')?.[1]
+    expect(request).toEqual({ previewId: expect.any(String), source: { kind: 'url', target } })
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: request.previewId })
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+  })
+
+  it('releases a late archive preview after external close and reopen without replacing the new session', async () => {
+    const pending = Promise.withResolvers<unknown>()
+    mocks.ipcRequest.mockImplementation(async (route) => {
+      if (route === 'plugin.install.preview_archive') return pending.promise
+      return undefined
+    })
+    const file = new File([], 'plugin.zip')
+    file.arrayBuffer = async () => new ArrayBuffer(1)
+    const onOpenChange = vi.fn()
+    const { rerender } = render(<InstallExtensionDialog open initialFile={file} onOpenChange={onOpenChange} />)
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview_archive', expect.anything())
+    )
+    const archive = mocks.ipcRequest.mock.calls.find(([route]) => route === 'plugin.install.preview_archive')?.[1]
+    expect(archive.previewId).toEqual(expect.any(String))
+    rerender(<InstallExtensionDialog open={false} onOpenChange={onOpenChange} />)
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: archive.previewId })
+    rerender(<InstallExtensionDialog open initialTarget="new" onOpenChange={onOpenChange} />)
+    pending.resolve({
+      previewId: 'late',
+      display: { displayName: 'Late plugin' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    })
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'late' }))
+    expect(screen.getByDisplayValue('new')).toBeVisible()
+    expect(screen.queryByText('Late plugin')).not.toBeInTheDocument()
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+  })
+
   it('detects a clawhub.ai skill link in InstallExtensionDialog and installs via useSkillInstall', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
