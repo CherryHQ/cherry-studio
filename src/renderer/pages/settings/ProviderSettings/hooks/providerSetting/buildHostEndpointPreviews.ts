@@ -1,4 +1,4 @@
-<import { trim } from 'es-toolkit/compat'
+import { trim } from 'es-toolkit/compat'
 
 import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
@@ -52,6 +52,16 @@ export function buildHostEndpointPreviews(params: {
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
     formattedHost = formatApiHost(anthropicApiHost || apiHost, appendVersion)
+  } else if (
+    primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(trim(apiHost)) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    // Google serves OpenAI-compatible chat under a separate `/openai` prefix
+    // from native Gemini (`main/ai/provider/config.ts` `formatBaseURL`).
+    // Ahead of the NewAPI branch: production applies this exact-host rule
+    // before NewAPI version routing, so a relay pointed at Google keeps
+    // `/v1beta/openai` instead of being re-rooted to `/v1`.
+    formattedHost = 'https://generativelanguage.googleapis.com/v1beta/openai'
   } else if (isNewApiAdapter && appendVersion) {
     // Relay endpoints need newapi's version-prefix routing, not a verbatim host:
     // `https://api.example.com` serves chat at `/v1/chat/completions` and
@@ -77,13 +87,6 @@ export function buildHostEndpointPreviews(params: {
     formattedHost = formatVertexApiHost({ apiHost, project, location })
   } else if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
     formattedHost = formatApiHost(apiHost, appendVersion, 'v1beta')
-  } else if (
-    primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
-    withoutTrailingSlash(trim(apiHost)) === 'https://generativelanguage.googleapis.com/v1beta'
-  ) {
-    // Google serves OpenAI-compatible chat under a separate `/openai` prefix
-    // from native Gemini (`main/ai/provider/config.ts` `formatBaseURL`).
-    formattedHost = 'https://generativelanguage.googleapis.com/v1beta/openai'
   } else {
     formattedHost = formatApiHost(apiHost, appendVersion)
   }
