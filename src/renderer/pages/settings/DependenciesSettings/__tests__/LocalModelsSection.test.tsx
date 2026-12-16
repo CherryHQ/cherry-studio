@@ -770,6 +770,68 @@ describe('LocalModelsSection', () => {
     await waitFor(() => expect(screen.queryByText('Q4_0')).not.toBeInTheDocument())
   })
 
+  it('restores vendor filtering after Free up space when switching categories or clearing search', async () => {
+    const user = userEvent.setup()
+    const recommendedId = 'qwen3.5-4b-q4_k_m'
+    const amdId = 'qwen3.5-4b-q4_0'
+    publishLocalModelStatus(recommendedId, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
+    publishLocalModelStatus(amdId, { status: 'ready', percent: 100 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'amd' },
+            models: [
+              { id: recommendedId, capability: 'llm', memory: { fit: 'recommended' } },
+              { id: amdId, capability: 'llm', tunedFor: 'amd', memory: { fit: 'recommended' } }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+
+    await screen.findAllByRole('listitem')
+    await user.click(
+      within(screen.getByRole('listitem')).getByRole('button', {
+        name: 'settings.dependencies.localModels.freeSpace'
+      })
+    )
+    await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
+
+    // Entering a search keeps cross-vendor matches visible, then clearing restores vendor filtering.
+    const searchInput = screen.getByRole('searchbox', { name: 'models.search.placeholder' })
+    await user.type(searchInput, 'Qwen3.5')
+    expect(screen.getByText('Q4_0')).toBeInTheDocument()
+    await user.clear(searchInput)
+    await waitFor(() => expect(screen.queryByText('Q4_0')).not.toBeInTheDocument())
+    expect(
+      screen.getByRole('button', {
+        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
+      })
+    ).toBeInTheDocument()
+
+    // Reset filter, re-enter Free up space, then switch category to restore vendor filtering.
+    await user.click(
+      screen.getByRole('button', {
+        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
+      })
+    )
+    await user.click(screen.getByRole('menuitem', { name: 'settings.dependencies.localModels.filter.reset' }))
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'settings.dependencies.localModels.freeSpace'
+      })
+    )
+    await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('radio', { name: /settings\.dependencies\.localModels\.category\.llm/ }))
+    await waitFor(() => expect(screen.queryByText('Q4_0')).not.toBeInTheDocument())
+    expect(
+      screen.getByRole('button', {
+        name: 'settings.dependencies.localModels.vendor.recommended · settings.dependencies.localModels.filter.downloaded'
+      })
+    ).toBeInTheDocument()
+  })
+
   it('holds a loading placeholder instead of an empty result until the model list arrives', async () => {
     let resolveList: ((value: typeof LISTED_MODELS) => void) | undefined
     mockRequest.mockImplementation((route: string) =>

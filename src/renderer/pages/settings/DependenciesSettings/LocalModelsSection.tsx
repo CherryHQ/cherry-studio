@@ -983,7 +983,10 @@ const LocalModelsSection: FC = () => {
             <SegmentedControl<CategoryTab>
               size="sm"
               value={activeTab}
-              onValueChange={setTab}
+              onValueChange={(value) => {
+                setTab(value)
+                setFreeSpaceActive(false)
+              }}
               options={[
                 {
                   value: 'all',
@@ -1082,7 +1085,10 @@ const LocalModelsSection: FC = () => {
                 value={query}
                 placeholder={t('models.search.placeholder')}
                 aria-label={t('models.search.placeholder')}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setFreeSpaceActive(false)
+                }}
               />
             </InputGroup>
           </div>
