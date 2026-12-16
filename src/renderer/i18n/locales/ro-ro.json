@@ -7349,6 +7349,7 @@
   "terminal.closing": "Se închide…",
   "terminal.copy": "Copiază selecția",
   "terminal.empty": "Creează un terminal pentru a începe.",
+  "terminal.ended": "Sesiunea de terminal s-a încheiat",
   "terminal.error.frame_capacity": "Ecranul depășește limita memoriei tampon. Micșorează terminalul.",
   "terminal.error.frame_gap": "Afișajul terminalului s-a schimbat. Se resincronizează.",
   "terminal.error.input_queue": "Coada de intrare este plină. Așteaptă înainte de a introduce din nou.",

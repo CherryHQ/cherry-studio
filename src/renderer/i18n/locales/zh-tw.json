@@ -7345,6 +7345,7 @@
   "terminal.closing": "關閉中…",
   "terminal.copy": "複製選取範圍",
   "terminal.empty": "建立終端機以開始使用。",
+  "terminal.ended": "終端機工作階段已結束",
   "terminal.error.frame_capacity": "畫面超出檢視緩衝區限制，請縮小終端機尺寸。",
   "terminal.error.frame_gap": "終端機畫面已變更，正在重新同步。",
   "terminal.error.input_queue": "輸入佇列已滿，請稍後再輸入。",

@@ -169,7 +169,7 @@ export function useTerminalView({
   const queue = useRef(Promise.resolve())
   const queued = useRef(0)
   const queuedBytes = useRef(0)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null | { reason: 'stale_generation' }>(null)
   const [viewError, setViewError] = useState<string | null>(null)
   const [accessible, setAccessible] = useState('')
   const [composition, setComposition] = useState('')
@@ -397,6 +397,8 @@ export function useTerminalView({
         .then(async () => {
           if (acceptedPress && !(await acceptedPress)) return
           if (!acceptsActions()) return
+          // A takeover invalidates resizes queued against the old control revision.
+          if (action.kind === 'resize' && current.current.controlRevision !== controlRevision) return
           if (view.current !== viewId) throw new Error(t('terminal.error.view_changed'))
           const submitted =
             action.kind === 'resize'
@@ -424,6 +426,10 @@ export function useTerminalView({
             receipt = await submit()
           }
           if (action.kind === 'focus') return
+          if (receipt.kind === 'rejected' && receipt.reason === 'stale_generation') {
+            if (acceptsActions()) setError({ reason: receipt.reason })
+            return
+          }
           if (receipt.kind !== 'resource')
             throw new Error(
               t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
@@ -869,6 +875,7 @@ export function useTerminalView({
     active,
     resizeSuspended,
     resource.control.kind,
+    resource.controlRevision,
     resource.geometryEpoch,
     controlling,
     viewReady,
@@ -1520,7 +1527,7 @@ export function useTerminalView({
     presentation,
     mousePress,
     offset,
-    error,
+    error: typeof error === 'string' ? error : error && acceptsActions() ? t('terminal.unavailable') : null,
     viewError,
     accessible,
     composition,

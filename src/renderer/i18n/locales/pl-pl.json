@@ -7451,6 +7451,7 @@
   "terminal.closing": "Zamykanie…",
   "terminal.copy": "Kopiuj zaznaczenie",
   "terminal.empty": "Utwórz terminal, aby rozpocząć.",
+  "terminal.ended": "Sesja terminala zakończona",
   "terminal.error.frame_capacity": "Ekran przekracza limit bufora. Zmniejsz rozmiar terminala.",
   "terminal.error.frame_gap": "Ekran terminala uległ zmianie. Ponowna synchronizacja.",
   "terminal.error.input_queue": "Kolejka wejścia jest pełna. Poczekaj przed kolejnym wpisaniem.",

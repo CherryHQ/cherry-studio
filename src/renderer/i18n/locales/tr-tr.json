@@ -7345,6 +7345,7 @@
   "terminal.closing": "Kapatılıyor…",
   "terminal.copy": "Seçimi kopyala",
   "terminal.empty": "Başlamak için bir terminal oluşturun.",
+  "terminal.ended": "Terminal oturumu sona erdi",
   "terminal.error.frame_capacity": "Ekran arabellek sınırını aşıyor. Terminal boyutunu küçültün.",
   "terminal.error.frame_gap": "Terminal ekranı değişti. Yeniden eşitleniyor.",
   "terminal.error.input_queue": "Giriş kuyruğu dolu. Yeniden yazmadan önce bekleyin.",

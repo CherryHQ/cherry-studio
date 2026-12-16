@@ -60,6 +60,16 @@ export function TerminalPane({
         </div>
       ) : resource ? (
         <>
+          {resource.kind === 'pty' && resource.process.kind === 'exited' && (
+            <div className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+              <span role="status" className="flex-1">
+                {t('terminal.ended')}
+              </span>
+              <Button variant="outline" size="sm" disabled={terminal.creating} onClick={() => void terminal.create()}>
+                {t('terminal.new_terminal')}
+              </Button>
+            </div>
+          )}
           {resource.kind === 'pty' && (resource.cleanup !== 'confirmed' || resource.screenAvailable) ? (
             <TerminalCanvas
               key={`${resource.host.generation}:${resource.id}`}
