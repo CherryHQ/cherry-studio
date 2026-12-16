@@ -174,7 +174,7 @@ to Main and is not a renderer-controlled visibility flag.
 
 `taskRunSession.ts` opens each run's session. A new-session task starts from empty
 context in the task's workspace. An existing-session task (`reuseSession`) forks its
-bound conversation, the task's `isTaskReuseTarget` session, at the newest successful
+bound conversation, the one its `agent_task_conversation` link flags as bound, at the newest successful
 reply with a fork checkpoint. The fork is a background session of the task that
 references the bound conversation's workspace and environment instead of copying
 them. When the runtime has no desktop fork, the conversation has no forkable reply,
@@ -256,16 +256,16 @@ does not own is refused. `cron list` adds `pauseReason` to paused and missed tas
 derives from the schedule. `session_read` reads background sessions like any other, so
 the Agent can open a retained run session through the run's `runSessionId`.
 
-`AgentSessionService.listByCursor` also requires an internal `ordinary` or
-`all-conversations` scope. Desktop DataApi chooses ordinary discovery, which admits
-conversations without a task and a task's bound conversation (`isTaskReuseTarget`) and
-leaves out per-run task conversations. Unbinding a conversation clears its `taskId` with
-the flag, so it stays ordinary. Remote session lists include scheduled-task conversations
-so their saved results remain reachable. Both scopes retain background exclusion and pin ordering. Public request
-schemas do not expose this internal choice.
+Conversations link to scheduled tasks through `agent_task_conversation`, owned by
+`AgentTaskConversationService`. A task links each conversation it bound or delivered a
+report into and keeps the link when it stops binding the conversation; binding is a flag
+on the link, so several tasks can bind one conversation. `agent_session.task_id` marks only
+a task's background run sessions. Session lists tell conversations apart by type alone,
+so desktop DataApi and remote lists show every conversation, task-linked or not, with
+background exclusion and pin ordering.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
-visibility and Agent ownership before querying the existing session-to-task relation.
+visibility and Agent ownership before querying the task's conversation links.
 Pinned and unpinned pages use the same filter; retained conversations remain discoverable
 after their execution records are cleaned up. Desktop DataApi request fields are unchanged.
 
