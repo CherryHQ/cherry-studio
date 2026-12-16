@@ -156,8 +156,10 @@ Both list and detail include the configured `trigger` and the business task's
 Run IDs identify Jobs across retries. Runs expose `queued`, `running`, `completed`,
 `failed`, or `cancelled`; a cancellation request remains a separate flag until the
 Job settles. Timestamps are persisted facts and remain null when absent, never
-substituted with queue or cancellation-request time. Completed runs distinguish
-structured `executed`, `skipped`, and legacy `unknown` outcomes. A result location
+substituted with queue time. A cancelled run's `finishedAt` is when its stop was
+requested, since job recovery may settle the Job only at the next launch.
+Completed runs distinguish structured `executed`, `skipped`, and legacy `unknown`
+outcomes. A result location
 is `none`, a readable `session` belonging to the task's Agent, or `unavailable`.
 Reused sessions do not promise an exact reply position. Existing session/message
 methods read the result; job retention can expire independently of conversation history.

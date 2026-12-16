@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { Archive, Folder, PinIcon } from 'lucide-react'
+import { Folder, PinIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -275,7 +275,6 @@ const SessionItem = ({
   )
 
   const { getActions: getMenuActions, handleMenuAction } = useSessionMenuActions(actionContext)
-  const isDeleteDisabled = isStreamPending || showAwaitingApprovalBadge
 
   const handlePress = useCallback(
     (event: MouseEvent) => {
@@ -408,18 +407,6 @@ const SessionItem = ({
             </ResourceList.ItemAction>
           </Tooltip>
         )}
-        <Tooltip title={t('common.archive')} delay={500}>
-          <ResourceList.ItemAction
-            aria-label={t('common.archive')}
-            disabled={isDeleteDisabled}
-            onClick={(event) => {
-              event.stopPropagation()
-              const deleteAction = getMenuActions().find((action) => action.id === 'session.delete')
-              if (deleteAction) void handleMenuAction(deleteAction)
-            }}>
-            <Archive size={14} className="size-3.5!" />
-          </ResourceList.ItemAction>
-        </Tooltip>
       </ResourceList.ItemActions>
     </ResourceList.Item>
   )

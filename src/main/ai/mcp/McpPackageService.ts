@@ -35,18 +35,45 @@ export class McpPackageService {
     return application.getPath('feature.mcp')
   }
 
+  private isWithinDir(baseDir: string, targetPath: string): boolean {
+    const relative = path.relative(baseDir, targetPath)
+    return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+  }
+
   /**
    * Get resolved MCP configuration for a legacy package server with platform overrides and variable substitution
    */
   public getResolvedMcpConfig(dxtPath: string, userConfig?: Record<string, unknown>): ResolvedMcpConfig | null {
     try {
-      const manifestPath = path.join(dxtPath, 'manifest.json')
+      const resolvedMcpDir = path.resolve(this.mcpDir)
+      const resolvedDxtPath = path.resolve(dxtPath)
+      const realMcpDir = fs.existsSync(resolvedMcpDir) ? fs.realpathSync(resolvedMcpDir) : null
+      const lexicallyWithin =
+        this.isWithinDir(resolvedMcpDir, resolvedDxtPath) ||
+        (realMcpDir !== null && this.isWithinDir(realMcpDir, resolvedDxtPath))
+      if (!lexicallyWithin) {
+        logger.warn(`Blocked package resolution outside MCP directory: ${dxtPath}`)
+        return null
+      }
+
+      const manifestPath = path.join(resolvedDxtPath, 'manifest.json')
       if (!fs.existsSync(manifestPath)) {
         logger.error(`Manifest not found: ${manifestPath}`)
         return null
       }
 
-      const manifestContent = fs.readFileSync(manifestPath, 'utf-8')
+      const realDxtPath = fs.realpathSync(resolvedDxtPath)
+      const realManifestPath = fs.realpathSync(manifestPath)
+      if (
+        !realMcpDir ||
+        !this.isWithinDir(realMcpDir, realDxtPath) ||
+        !this.isWithinDir(realDxtPath, realManifestPath)
+      ) {
+        logger.warn(`Blocked symlinked package resolution outside MCP directory: ${dxtPath}`)
+        return null
+      }
+
+      const manifestContent = fs.readFileSync(realManifestPath, 'utf-8')
       const manifest: McpPackageManifest = JSON.parse(manifestContent)
 
       if (!manifest.server?.mcp_config) {
@@ -54,7 +81,7 @@ export class McpPackageService {
         return null
       }
 
-      const resolvedConfig = applyPlatformOverrides(manifest.server.mcp_config, dxtPath, userConfig)
+      const resolvedConfig = applyPlatformOverrides(manifest.server.mcp_config, realDxtPath, userConfig)
 
       logger.debug('Resolved MCP config:', {
         command: resolvedConfig.command,

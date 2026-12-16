@@ -1374,7 +1374,8 @@
     "scheduleTriggerKinds": [
       "cron",
       "interval",
-      "once"
+      "once",
+      "external"
     ],
     "codeCli": {
       "route": "/app/local-agents",

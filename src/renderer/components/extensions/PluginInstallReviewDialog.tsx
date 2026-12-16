@@ -123,21 +123,50 @@ export function PluginInstallReviewContent({ preview, errorMessage }: PluginInst
             {t('settings.plugins.mcpServersSection', { count: preview.mcpServers.length })}
           </div>
           <div className="divide-y divide-border-subtle border-y border-border-subtle">
-            {preview.mcpServers.map((server) => (
-              <div key={server.key} className="flex items-center justify-between gap-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-foreground">{server.name}</div>
-                  <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                    {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
+            {preview.mcpServers.map((server) => {
+              const endpointPreview =
+                server.baseUrl?.trim() || [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')
+              const envPreview = Object.entries(server.env ?? {})
+                .map(([key, value]) => `${key}=${value}`)
+                .join('\n')
+              const headersPreview = Object.entries(server.headers ?? {})
+                .map(([key, value]) => `${key}: ${value}`)
+                .join('\n')
+
+              return (
+                <div key={server.key} className="flex flex-col gap-1.5 py-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-medium text-foreground">{server.name}</div>
+                      {endpointPreview && (
+                        <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{endpointPreview}</div>
+                      )}
+                    </div>
+                    <Badge
+                      variant="secondary"
+                      className={cn('shrink-0 px-1.5 py-px text-xs font-normal', getTransportBadgeClass(server.type))}>
+                      {getTransportLabel(server.type)}
+                    </Badge>
                   </div>
+                  {envPreview && (
+                    <div className="space-y-1 text-xs">
+                      <div className="font-medium text-muted-foreground">{t('settings.mcp.env')}</div>
+                      <pre className="rounded-md bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap">
+                        {envPreview}
+                      </pre>
+                    </div>
+                  )}
+                  {headersPreview && (
+                    <div className="space-y-1 text-xs">
+                      <div className="font-medium text-muted-foreground">{t('settings.mcp.headers')}</div>
+                      <pre className="rounded-md bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap">
+                        {headersPreview}
+                      </pre>
+                    </div>
+                  )}
                 </div>
-                <Badge
-                  variant="secondary"
-                  className={cn('shrink-0 px-1.5 py-px text-xs font-normal', getTransportBadgeClass(server.type))}>
-                  {getTransportLabel(server.type)}
-                </Badge>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}

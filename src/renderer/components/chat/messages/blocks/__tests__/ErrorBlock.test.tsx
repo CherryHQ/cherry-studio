@@ -668,6 +668,38 @@ required service tier.`
     expect(screen.queryByRole('button', { name: catalog['error.diagnosis.ai_button'] })).not.toBeInTheDocument()
   })
 
+  const incompleteMessage = 'Incomplete response returned, reason: max_output_tokens'
+
+  it.each(['saved', 'tagged'])('keeps raw Work truncation in details only (%s)', async (source) => {
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail, diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys.add('error.output_token_limit_reached')
+    const error: SerializedError = { ...unknownError, message: incompleteMessage }
+    if (source === 'tagged') error.i18nKey = 'output_token_limit_reached'
+    const { container } = render(
+      <ErrorBlock partId="part" error={error} message={{ ...message, topicId: 'agent-session:s1', status: 'error' }} />
+    )
+    expect(container).not.toHaveTextContent(incompleteMessage)
+    expect(container).not.toHaveTextContent(enUS['error.diagnosis.unknown'])
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByText(enUS['error.output_token_limit_reached']))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: incompleteMessage }) })
+    )
+  })
+
+  it.each([
+    ['topic-1', incompleteMessage, 'error.diagnosis.unknown'],
+    ['agent-session:s1', 'Invalid API key', 'error.diagnosis.auth'],
+    ['agent-session:s1', 'fetch failed', 'error.diagnosis.network']
+  ])('preserves the existing heading for %s / %s', (topicId, text, heading) => {
+    mocks.i18nKeys.add('error.output_token_limit_reached')
+    render(<ErrorBlock partId="part" error={{ ...unknownError, message: text }} message={{ ...message, topicId }} />)
+    expect(screen.getByText(heading)).toBeInTheDocument()
+  })
+
   it('renders a known app-owned i18nKey without AI diagnosis', () => {
     const i18nKey = 'tool_call_limit_reached'
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
@@ -720,6 +752,35 @@ required service tier.`
       expect(diagnoseMessageError).not.toHaveBeenCalled()
     }
   )
+
+  it.each([
+    [enUS, 'durable_database_failed', 'no such table: durable_metadata'],
+    [zhCN, 'durable_database_failed', 'no such table: durable_metadata'],
+    [enUS, 'durable_sqlite_failed', 'SQL logic error'],
+    [zhCN, 'durable_sqlite_failed', 'SQL logic error']
+  ] as const)('shows a local database failure without storage or provider advice', (catalog, i18nKey, detail) => {
+    const key = `error.${i18nKey}` as const
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add(key)
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'Error',
+          message: `Could not initialize the work session database at "/tmp/store.sqlite": ${detail}`,
+          cause: `Error: ${detail}`,
+          stack: null,
+          i18nKey
+        }}
+        message={message}
+      />
+    )
+    expect(screen.getAllByText(catalog[key])).toHaveLength(1)
+    expect(catalog[key]).not.toMatch(/disk space|folder permissions|磁盘空间|文件夹权限/i)
+    expect(screen.queryByText(catalog['error.durable_storage_failed'])).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+  })
 
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
@@ -1676,6 +1737,33 @@ required service tier.`
     render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
     expect(screen.getByText(/Enable thinking or switch models.*reasoning_off_unsupported/)).toBeVisible()
     expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
+  })
+
+  it('explains server tool configuration, keeps the rejection and opens provider settings', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    const error = serializeError(
+      new APICallError({
+        message: detail,
+        statusCode: 400,
+        url: 'https://local.test/v1/chat/completions',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={error}
+        message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+      />
+    )
+    expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
   })
 
   it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {

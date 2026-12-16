@@ -494,3 +494,44 @@ index ecfe9f2d553817cce880d724932a584152126969..8277edc413bc69d80018a581f8f274dd
  		column += token.content.length;
  	}
  	return column;
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -358,4 +358,5 @@
+   disableBackground?: boolean;
+   hunkSeparators?: HunkSeparators;
++  formatUnmodifiedLines?: (count: number) => string;
+   expandUnchanged?: boolean;
+   /**
+@@ -377,5 +378,5 @@
+   parseDiffOptions?: CreatePatchOptionsNonabortable;
+ }
+-type BaseDiffOptionsWithDefaults = Required<Omit<BaseDiffOptions, 'unsafeCSS' | 'preferredHighlighter' | 'parseDiffOptions' | 'loadDiffFiles'>>;
++type BaseDiffOptionsWithDefaults = Required<Omit<BaseDiffOptions, 'unsafeCSS' | 'preferredHighlighter' | 'parseDiffOptions' | 'loadDiffFiles' | 'formatUnmodifiedLines'>>;
+ type CustomPreProperties = Record<string, string | number | undefined>;
+ interface PrePropertiesConfig extends Required<Pick<BaseDiffOptions, 'diffIndicators' | 'disableBackground' | 'disableLineNumbers' | 'overflow'>> {
+diff --git a/dist/utils/getDiffHunksRendererOptions.js b/dist/utils/getDiffHunksRendererOptions.js
+--- a/dist/utils/getDiffHunksRendererOptions.js
++++ b/dist/utils/getDiffHunksRendererOptions.js
+@@ -19,4 +19,5 @@
+ 		disableBackground: options?.disableBackground,
+ 		hunkSeparators: typeof options?.hunkSeparators === "function" ? "custom" : options?.hunkSeparators,
++		formatUnmodifiedLines: options?.formatUnmodifiedLines,
+ 		expandUnchanged: options?.expandUnchanged,
+ 		loadDiffFiles: options?.loadDiffFiles,
+diff --git a/dist/renderers/DiffHunksRenderer.js b/dist/renderers/DiffHunksRenderer.js
+--- a/dist/renderers/DiffHunksRenderer.js
++++ b/dist/renderers/DiffHunksRenderer.js
+@@ -703,4 +703,5 @@
+ 			rowCount: 0,
+ 			hunkSeparators,
++			formatUnmodifiedLines: this.options.formatUnmodifiedLines,
+ 			additionsContentAST,
+ 			deletionsContentAST,
+@@ -1217,5 +1218,5 @@
+ 	const chunked = rangeSize > context.expansionLineCount;
+ 	const expandIndex = isExpandable ? hunkIndex : void 0;
+-	const content = typeof collapsedLines === "number" ? getModifiedLinesString(collapsedLines) : "More unchanged context may be available";
++	const content = typeof collapsedLines === "number" ? (context.formatUnmodifiedLines ?? getModifiedLinesString)(collapsedLines) : "More unchanged context may be available";
+ 	context.pushToGutter(type, createSeparator({
+ 		type: context.hunkSeparators,

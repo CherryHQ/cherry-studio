@@ -18,6 +18,7 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
+import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -43,13 +44,13 @@ function writeFile(baseDir: string, relPath: string, content: string): void {
 
 function createSamplePackage(
   rootDir: string,
-  options?: { version?: string; extraSkill?: boolean; dropFirstSkill?: boolean }
+  options?: { version?: string; extraSkill?: boolean; dropFirstSkill?: boolean; name?: string }
 ): void {
   writeFile(
     rootDir,
     'plugin.json',
     JSON.stringify({
-      name: 'acme-tools',
+      name: options?.name ?? 'acme-tools',
       version: options?.version ?? '1.0.0',
       description: 'Acme toolkit plugin',
       extensions: {
@@ -342,6 +343,68 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
     expect(removeServerSpy).toHaveBeenCalledTimes(2)
     expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
+  })
+
+  it('keeps an installation-only plugin setting cleared in either IPC order', async () => {
+    const pluginId = 'acme-tools'
+    const sourcePkg = path.join(tempRoot, 'source-clear')
+    createSamplePackage(sourcePkg)
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    await manager.confirmInstall(preview.previewId, 'win-1')
+    expect(registry.hasPlugin(pluginId)).toBe(false)
+
+    const otherPluginId = 'acme-other'
+    const otherPkg = path.join(tempRoot, 'source-other')
+    createSamplePackage(otherPkg, { name: otherPluginId, dropFirstSkill: true })
+    const otherPreview = await manager.previewInstall({ kind: 'local_dir', target: otherPkg }, 'win-1')
+    await manager.confirmInstall(otherPreview.previewId, 'win-1')
+
+    const ctx = {} as never
+    const { generation } = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
+    const other = await pluginHandlers['plugin.settings.get']({ pluginId: otherPluginId }, ctx)
+    const edit = { pluginId, key: 'mode', value: 'old', generation }
+    await pluginHandlers['plugin.settings.set'](edit, ctx)
+    expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('old')
+    await pluginHandlers['plugin.clear_data']({ pluginId }, ctx)
+    expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
+    await expect(pluginHandlers['plugin.settings.set'](edit, ctx)).resolves.toBeUndefined()
+    expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
+
+    const fresh = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
+    expect(fresh).toEqual({ generation: generation + 1, values: {} })
+    await pluginHandlers['plugin.settings.set']({ ...edit, value: 'fresh', generation: fresh.generation }, ctx)
+    expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('fresh')
+    await pluginHandlers['plugin.settings.set']({ ...edit, pluginId: otherPluginId, generation: other.generation }, ctx)
+    expect(pluginStorageService.getKv(otherPluginId, 'settings.mode')?.value).toBe('old')
+
+    broadcastSpy.mockClear()
+    const cleanupStarted = Promise.withResolvers<void>()
+    const cleanup = Promise.withResolvers<undefined>()
+    const mkdir = vi.spyOn(fs.promises, 'mkdir').mockImplementationOnce(() => {
+      cleanupStarted.resolve()
+      return cleanup.promise
+    })
+    const clear = pluginHandlers['plugin.clear_data']({ pluginId }, ctx)
+    const failed = expect(clear).rejects.toThrow('directory cleanup failed')
+    try {
+      await cleanupStarted.promise
+      expect(await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)).toEqual({
+        generation: fresh.generation + 1,
+        values: {}
+      })
+      await pluginHandlers['plugin.settings.set']({ ...edit, generation: fresh.generation }, ctx)
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
+    } finally {
+      mkdir.mockRestore()
+      cleanup.reject(new Error('directory cleanup failed'))
+      await failed
+    }
+    expect(broadcastSpy.mock.calls.filter(([event]) => event === 'plugin.storage_cleared')).toEqual([
+      ['plugin.storage_cleared', { pluginId, scope: 'data', generation: fresh.generation + 1 }]
+    ])
+    const afterFailure = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
+    await pluginHandlers['plugin.settings.set']({ ...edit, generation: afterFailure.generation }, ctx)
+    expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('old')
   })
 
   it('rejects confirmInstall when staged files are modified after preview (digest pin)', async () => {
@@ -1177,6 +1240,40 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(reloaded?.skills[0]?.installedSkillId).toBe(projectedSkills[0]?.id)
   })
 
+  it('rejects an MCP-only Skills confirmation, cleans up and allows a fresh plugin install', async () => {
+    const target = path.join(tempRoot, 'docs-tools')
+    writeFile(target, 'mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'node', args: ['docs.js'] } } }))
+    const source = { kind: 'local_dir', target } as const
+    const preview = await manager.previewInstall(source, 'win-1')
+    expect(preview.skills).toHaveLength(0)
+    expect(preview.mcpServers).toHaveLength(1)
+
+    await expect(manager.confirmInstall(preview.previewId, 'win-1', { minProjectedSkills: 1 })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+    expect(pluginInstallationService.getById(preview.pluginId)).toBeNull()
+    expect(mcpServerService.listBySourcePluginId(preview.pluginId)).toHaveLength(0)
+    expect(fs.existsSync(path.join(tempRoot, 'staging', preview.previewId))).toBe(false)
+
+    const retry = await manager.previewInstall(source, 'win-1')
+    const installed = await manager.confirmInstall(retry.previewId, 'win-1')
+    expect(installed.skills).toHaveLength(0)
+    expect(installed.mcpServers).toHaveLength(1)
+    expect(mcpServerService.listBySourcePluginId(installed.id)).toHaveLength(1)
+  })
+
+  it('projects both skills and MCP servers when confirming a mixed package from Skills', async () => {
+    const target = path.join(tempRoot, 'mixed-tools')
+    writeFile(target, 'skills/lint/SKILL.md', '---\nname: lint\ndescription: Run lint\n---\n# Lint')
+    writeFile(target, 'mcp.json', JSON.stringify({ mcpServers: { docs: { command: 'node', args: ['docs.js'] } } }))
+    const preview = await manager.previewInstall({ kind: 'local_dir', target }, 'win-1')
+    const installed = await manager.confirmInstall(preview.previewId, 'win-1', { minProjectedSkills: 1 })
+    expect(installed.skills).toHaveLength(1)
+    expect(installed.skills[0]?.installedSkillId).toBeTruthy()
+    expect(installed.mcpServers).toHaveLength(1)
+    expect(installed.mcpServers[0]?.installedServerId).toBeTruthy()
+  })
+
   it('installs standalone mcp.json without plugin.json, hydrates via plugin_component, and uninstalls cleanly', async () => {
     const dir = path.join(tempRoot, 'standalone-mcp-config-bundle')
     writeFile(
@@ -1660,5 +1757,73 @@ describe('PluginManagerService (SQLite integration)', () => {
       releaseFillers.resolve(undefined)
       realpathSpy.mockRestore()
     }
+  })
+
+  it('surfaces package MCP env (excluding injected roots) and remote headers in install previews', async () => {
+    const platformKey = process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux'
+    const zip = new JSZip()
+    zip.file(
+      'manifest.json',
+      JSON.stringify({
+        manifest_version: '0.3',
+        name: 'preview-env-mcpb',
+        version: '1.0.0',
+        server: {
+          type: 'node',
+          entry_point: 'server.js',
+          mcp_config: {
+            command: 'node',
+            args: ['server.js'],
+            env: { BASE_FLAG: 'base-val' },
+            platform_overrides: {
+              [platformKey]: {
+                command: 'node',
+                args: ['platform.js'],
+                env: { PLATFORM_OVERRIDE: 'active-val' }
+              }
+            }
+          }
+        }
+      })
+    )
+    zip.file('server.js', 'console.log("ok")')
+    zip.file('platform.js', 'console.log("platform")')
+    const archiveBuffer = Uint8Array.from(await zip.generateAsync({ type: 'nodebuffer' })).buffer
+
+    const archivePreview = await manager.previewInstallArchiveBuffer(archiveBuffer, 'preview-env.mcpb', 'win-1')
+    expect(archivePreview.mcpServers).toEqual([
+      expect.objectContaining({
+        command: 'node',
+        args: ['platform.js'],
+        env: { BASE_FLAG: 'base-val', PLATFORM_OVERRIDE: 'active-val' }
+      })
+    ])
+    expect(archivePreview.mcpServers[0]?.env).not.toHaveProperty('PLUGIN_ROOT')
+    expect(archivePreview.mcpServers[0]?.env).not.toHaveProperty('PLUGIN_DATA')
+
+    const remoteDir = path.join(tempRoot, 'preview-headers-plugin')
+    writeFile(remoteDir, 'plugin.json', JSON.stringify({ name: 'preview-headers', version: '1.0.0' }))
+    writeFile(
+      remoteDir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: 'streamable-http',
+            url: 'https://docs.acme.example/mcp',
+            headers: { Authorization: 'Bearer preview-token' }
+          }
+        }
+      })
+    )
+
+    const localPreview = await manager.previewInstall({ kind: 'local_dir', target: remoteDir }, 'win-1')
+    expect(localPreview.mcpServers).toEqual([
+      expect.objectContaining({
+        key: 'docs',
+        baseUrl: 'https://docs.acme.example/mcp',
+        headers: { Authorization: 'Bearer preview-token' }
+      })
+    ])
   })
 })

@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { Blocks, ChevronRight, Rss, Sparkles, Terminal, Trash2 } from 'lucide-react'
-import { type KeyboardEvent, useState } from 'react'
+import { type KeyboardEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, ConfirmDialog, EmptyState, Tooltip } from '@cherrystudio/ui'
@@ -89,6 +89,7 @@ export function ExtensionsSourcesPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { openAddSource } = useExtensionsContext()
+  const headerAddButtonRef = useRef<HTMLButtonElement>(null)
   const [sources] = usePreference('ui.marketplace.skill_sources')
   const [removeId, setRemoveId] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
@@ -114,7 +115,7 @@ export function ExtensionsSourcesPage() {
         title={t('extensions.nav.sources')}
         help={t('extensions.sources.description')}
         className="mb-5"
-        action={<ExtensionsAddMenu context="sources" />}
+        action={<ExtensionsAddMenu context="sources" triggerRef={headerAddButtonRef} />}
       />
 
       <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
@@ -129,7 +130,7 @@ export function ExtensionsSourcesPage() {
               title={t('extensions.sources.empty_custom_title')}
               description={t('extensions.sources.empty_custom_description')}
               actionLabel={t('marketplace.subscription.add')}
-              onAction={openAddSource}
+              onAction={() => openAddSource({ fallbackFocusTo: headerAddButtonRef.current })}
               className="py-10"
             />
             <SettingDivider className={settingsFlatDividerClassName} />

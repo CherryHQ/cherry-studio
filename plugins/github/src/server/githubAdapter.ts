@@ -1,0 +1,2261 @@
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
+import type { VcsProvider, VcsPushTarget, VcsRemoteInfo } from '@cherrystudio/plugin-vcs/contract'
+
+import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
+import type {
+  ExpectedGitHubRepo,
+  GhAuthStatus,
+  MergePullRequestOutput,
+  PrMergeMethod,
+  PullRequestCheck,
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestReview,
+  PullRequestReviewThread,
+  PullRequestSummary,
+  StackedActionOutput,
+  WorkspaceGitHubStatus
+} from './rpcContract'
+import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings, normalizeGitHubHost } from './settings'
+
+export interface GitHubRemoteInfo {
+  readonly host: string
+  readonly owner: string
+  readonly repo: string
+}
+
+export interface StackedActionInput {
+  readonly workspacePath: string
+  readonly action: 'commit' | 'push' | 'commit_push' | 'commit_push_pr'
+  readonly expectedBranch?: string
+  readonly commitMessage?: string
+  readonly prTitle?: string
+  readonly prBody?: string
+  readonly draft?: boolean
+  readonly baseBranch?: string
+  readonly featureBranch?: boolean
+  readonly branchPrefix?: string
+}
+
+export interface GitHubAdapter {
+  getAuthStatus(signal?: AbortSignal): Promise<GhAuthStatus>
+  getWorkspaceStatus(workspacePath: string, signal?: AbortSignal): Promise<WorkspaceGitHubStatus>
+  getPullRequestDetail(workspacePath: string, number?: number, signal?: AbortSignal): Promise<PullRequestDetail | null>
+  getCheckLog(
+    workspacePath: string,
+    runId: string,
+    opts?: { readonly jobId?: string; readonly jobName?: string },
+    signal?: AbortSignal
+  ): Promise<{ readonly log: string; readonly truncated: boolean; readonly scope: 'job' | 'run' }>
+  runStackedAction(input: StackedActionInput, signal?: AbortSignal): Promise<StackedActionOutput>
+  pullCurrentBranch(
+    workspacePath: string,
+    signal?: AbortSignal
+  ): Promise<{ readonly ok: boolean; readonly summary: string }>
+  submitReview(
+    workspacePath: string,
+    number: number,
+    event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES',
+    body?: string,
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
+  ): Promise<void>
+  addComment(
+    workspacePath: string,
+    number: number,
+    body: string,
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
+  ): Promise<void>
+  replyReviewThread(
+    workspacePath: string,
+    number: number,
+    threadId: string,
+    body: string,
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
+  ): Promise<void>
+  setReviewThreadResolved(
+    workspacePath: string,
+    threadId: string,
+    resolved: boolean,
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
+  ): Promise<void>
+  mergePullRequest(
+    workspacePath: string,
+    number: number,
+    method: PrMergeMethod,
+    deleteBranch?: boolean,
+    signal?: AbortSignal,
+    expectedRepo?: ExpectedGitHubRepo
+  ): Promise<MergePullRequestOutput>
+}
+
+function assertExpectedRepo(actual: GitHubRemoteInfo, expected?: ExpectedGitHubRepo): void {
+  if (!expected) return
+  if (
+    normalizeGitHubHost(actual.host) !== normalizeGitHubHost(expected.host) ||
+    actual.owner.toLowerCase() !== expected.owner.trim().toLowerCase() ||
+    actual.repo.toLowerCase() !== expected.repo.trim().toLowerCase()
+  ) {
+    throw new PluginError(
+      PluginErrorCode.CONFLICT,
+      `Workspace repository changed from ${expected.owner}/${expected.repo} to ${actual.owner}/${actual.repo}; refresh and retry`,
+      { outcome: 'response-received' }
+    )
+  }
+}
+
+export function formatRepoSpec(remote: Pick<GitHubRemoteInfo, 'host' | 'owner' | 'repo'>): string {
+  // Always qualify with host so gh CLI never resolves unqualified owner/repo against a different Enterprise host.
+  const host = normalizeGitHubHost(remote.host)
+  return `${host}/${remote.owner}/${remote.repo}`
+}
+
+export interface PrMergeHeadSnapshot {
+  readonly state?: string
+  readonly headRefName?: string
+  readonly headRefOid?: string
+  readonly isCrossRepository?: boolean
+  readonly headRepository?: { readonly name?: string } | null
+  readonly headRepositoryOwner?: { readonly login?: string } | null
+}
+
+function isEligibleSameRepoHeadSnapshot(
+  prInfo: PrMergeHeadSnapshot,
+  opts: {
+    readonly expectedState: 'OPEN' | 'MERGED'
+    readonly owner: string
+    readonly repo: string
+    readonly defaultBranch: string | null | undefined
+  }
+): { readonly headRefName: string; readonly headRefOid: string } | null {
+  const headRefName = prInfo.headRefName?.trim()
+  const headRefOid = prInfo.headRefOid?.trim()
+  if (prInfo.state !== opts.expectedState || prInfo.isCrossRepository || !headRefName || !headRefOid) {
+    return null
+  }
+  if (opts.defaultBranch && headRefName === opts.defaultBranch) {
+    return null
+  }
+  const headOwner = prInfo.headRepositoryOwner?.login?.trim()
+  const headRepoName = prInfo.headRepository?.name?.trim()
+  if (
+    !headOwner ||
+    !headRepoName ||
+    headOwner.toLowerCase() !== opts.owner.toLowerCase() ||
+    headRepoName.toLowerCase() !== opts.repo.toLowerCase()
+  ) {
+    return null
+  }
+  return { headRefName, headRefOid }
+}
+
+export async function deleteMergedPrHeadBranch(opts: {
+  readonly cli: GhCliRunner
+  readonly owner: string
+  readonly repo: string
+  readonly prNumber: number
+  readonly defaultBranch: string | null | undefined
+  readonly expectedHeadRefOid?: string | null
+  readonly expectedHeadRefName?: string | null
+  readonly prInfo?: PrMergeHeadSnapshot
+  readonly host: string
+  readonly cwd: string
+  readonly signal?: AbortSignal
+}): Promise<boolean> {
+  const host = normalizeGitHubHost(opts.host)
+  const repoSpec = formatRepoSpec({ host, owner: opts.owner, repo: opts.repo })
+  let prInfo = opts.prInfo
+  if (!prInfo) {
+    const viewRes = await opts.cli.runGh(
+      [
+        'pr',
+        'view',
+        String(opts.prNumber),
+        '-R',
+        repoSpec,
+        '--json',
+        'state,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner'
+      ],
+      { cwd: opts.cwd, host, signal: opts.signal }
+    )
+    prInfo = JSON.parse(viewRes.stdout) as PrMergeHeadSnapshot
+  }
+
+  const eligible = isEligibleSameRepoHeadSnapshot(prInfo, {
+    expectedState: 'MERGED',
+    owner: opts.owner,
+    repo: opts.repo,
+    defaultBranch: opts.defaultBranch
+  })
+  if (!eligible) return false
+  if (opts.expectedHeadRefName && eligible.headRefName !== opts.expectedHeadRefName) {
+    return false
+  }
+  if (opts.expectedHeadRefOid && eligible.headRefOid !== opts.expectedHeadRefOid) {
+    return false
+  }
+  const expectedSha = opts.expectedHeadRefOid ?? eligible.headRefOid
+
+  const encodedRef = eligible.headRefName.split('/').map(encodeURIComponent).join('/')
+  // Verify the live remote ref still points to the merged head OID before deleting so recreated branches survive.
+  let refCheckRes: { readonly stdout: string; readonly stderr: string }
+  try {
+    refCheckRes = await opts.cli.runGh(
+      ['api', '--hostname', host, `repos/${opts.owner}/${opts.repo}/git/ref/heads/${encodedRef}`],
+      { cwd: opts.cwd, host, signal: opts.signal }
+    )
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/404|Reference does not exist|Not Found/i.test(msg)) {
+      return false
+    }
+    throw err
+  }
+
+  const expectedRefName = `refs/heads/${eligible.headRefName}`
+  interface GitRefEntry {
+    readonly ref?: string
+    readonly object?: { readonly sha?: string }
+  }
+  const parsedRef = JSON.parse(refCheckRes.stdout) as GitRefEntry | GitRefEntry[]
+  let exactRef: GitRefEntry | undefined
+  if (Array.isArray(parsedRef)) {
+    exactRef = parsedRef.find((entry) => entry.ref === expectedRefName)
+  } else if (!parsedRef.ref || parsedRef.ref === expectedRefName) {
+    exactRef = parsedRef
+  }
+  if (exactRef?.object?.sha?.trim() !== expectedSha) {
+    return false
+  }
+
+  let deleted = true
+  await opts.cli
+    .runGh(
+      ['api', '--hostname', host, '-X', 'DELETE', `repos/${opts.owner}/${opts.repo}/git/refs/heads/${encodedRef}`],
+      {
+        cwd: opts.cwd,
+        host,
+        signal: opts.signal
+      }
+    )
+    .catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (/404|422|Reference does not exist|Not Found/i.test(msg)) {
+        deleted = false
+        return
+      }
+      throw err
+    })
+  return deleted
+}
+
+export function isAcceptedGitHubHost(host: string, configuredHost?: string): boolean {
+  const normalized = host.trim().toLowerCase()
+  if (!normalized) return false
+  if (normalized === 'github.com' || normalized.endsWith('.github.com') || normalized.endsWith('.ghe.com')) {
+    return true
+  }
+  const custom = configuredHost ? normalizeGitHubHost(configuredHost) : ''
+  return Boolean(custom && normalized === custom)
+}
+
+export function parseGitHubRemoteUrl(remoteUrl: string, configuredHost?: string): GitHubRemoteInfo | null {
+  const trimmed = remoteUrl.trim()
+  if (!trimmed) return null
+
+  let host = ''
+  let pathPart = ''
+
+  // SCP-style SSH URL: git@github.com:owner/repo.git
+  const scpMatch = /^[^@/\s]+@([^:/\s]+):(.+)$/.exec(trimmed)
+  if (scpMatch) {
+    host = scpMatch[1]
+    pathPart = scpMatch[2]
+  } else {
+    try {
+      const parsed = new URL(trimmed)
+      if (!['https:', 'http:', 'ssh:', 'git:'].includes(parsed.protocol)) return null
+      host = parsed.hostname
+      pathPart = parsed.pathname.replace(/^\/+/, '')
+    } catch {
+      return null
+    }
+  }
+
+  if (!isAcceptedGitHubHost(host, configuredHost)) return null
+
+  const cleanPath = pathPart.replace(/\.git$/i, '').replace(/\/+$/, '')
+  const segments = cleanPath.split('/').filter(Boolean)
+  if (segments.length < 2) return null
+
+  return {
+    host: host.toLowerCase(),
+    owner: segments[0],
+    repo: segments[1]
+  }
+}
+
+export function parseGhAuthOutput(
+  output: string,
+  defaultHost = 'github.com'
+): {
+  readonly authenticated: boolean
+  readonly host: string
+  readonly username: string | null
+} {
+  const hostMatch = /Logged in to\s+([^\s]+)\s+(?:account|as)\s+([^\s(]+)/i.exec(output)
+  if (hostMatch) {
+    return {
+      authenticated: true,
+      host: hostMatch[1].toLowerCase(),
+      username: hostMatch[2].trim()
+    }
+  }
+  if (/You are not logged into any GitHub hosts/i.test(output)) {
+    return { authenticated: false, host: defaultHost, username: null }
+  }
+  return { authenticated: false, host: defaultHost, username: null }
+}
+
+interface RawCheckItem {
+  readonly __typename?: string
+  readonly name?: string
+  readonly context?: string
+  readonly status?: string
+  readonly conclusion?: string | null
+  readonly state?: string | null
+  readonly detailsUrl?: string | null
+  readonly targetUrl?: string | null
+  readonly workflowName?: string | null
+}
+
+function normalizeCheckState(raw: RawCheckItem): PullRequestCheck['normalizedState'] {
+  const conclusion = (raw.conclusion ?? raw.state ?? '').toUpperCase()
+  const status = (raw.status ?? '').toUpperCase()
+  if (conclusion === 'SUCCESS') return 'SUCCESS'
+  if (
+    conclusion === 'FAILURE' ||
+    conclusion === 'TIMED_OUT' ||
+    conclusion === 'STARTUP_FAILURE' ||
+    conclusion === 'ACTION_REQUIRED' ||
+    conclusion === 'ERROR'
+  ) {
+    return 'FAILURE'
+  }
+  if (conclusion === 'CANCELLED') return 'CANCELLED'
+  if (conclusion === 'SKIPPED') return 'SKIPPED'
+  if (conclusion === 'NEUTRAL') return 'NEUTRAL'
+  if (
+    conclusion === 'STALE' ||
+    status === 'QUEUED' ||
+    status === 'IN_PROGRESS' ||
+    status === 'PENDING' ||
+    conclusion === 'PENDING' ||
+    conclusion === 'EXPECTED' ||
+    conclusion === 'QUEUED' ||
+    conclusion === 'IN_PROGRESS' ||
+    conclusion === 'WAITING' ||
+    conclusion === 'REQUESTED'
+  ) {
+    return 'PENDING'
+  }
+  // Treat stale or unrecognized conclusions as pending so they never count toward passed checks.
+  return 'PENDING'
+}
+
+function extractRunId(detailsUrl: string | null | undefined): string | null {
+  if (!detailsUrl) return null
+  const match = /\/actions\/runs\/(\d+)/.exec(detailsUrl)
+  return match ? match[1] : null
+}
+
+function extractJobId(detailsUrl: string | null | undefined): string | undefined {
+  if (!detailsUrl) return undefined
+  const match = /\/runs\/\d+\/job\/(\d+)/.exec(detailsUrl)
+  return match ? match[1] : undefined
+}
+
+export function mapRawChecks(rawList: unknown): PullRequestCheck[] {
+  if (!Array.isArray(rawList)) return []
+  return rawList.map((entry, idx) => {
+    const item = (entry ?? {}) as RawCheckItem
+    const detailsUrl = item.detailsUrl ?? item.targetUrl ?? null
+    const name = item.name?.trim() || item.context?.trim() || `check-${idx + 1}`
+    const runId = extractRunId(detailsUrl)
+    const jobId = extractJobId(detailsUrl)
+    return {
+      id: `${runId ?? 'no-run'}:${jobId ?? name}:${idx}`,
+      name,
+      status: (item.status ?? item.state ?? 'UNKNOWN').toUpperCase(),
+      conclusion: item.conclusion ?? item.state ?? null,
+      normalizedState: normalizeCheckState(item),
+      detailsUrl,
+      runId,
+      ...(jobId ? { jobId } : {}),
+      workflowName: item.workflowName ?? null
+    }
+  })
+}
+
+function summarizePrChecks(checks: readonly PullRequestCheck[]): {
+  readonly checksTotal: number
+  readonly checksPassed: number
+  readonly checksFailed: number
+  readonly checksPending: number
+} {
+  let checksPassed = 0
+  let checksFailed = 0
+  let checksPending = 0
+  for (const check of checks) {
+    if (
+      check.normalizedState === 'SUCCESS' ||
+      check.normalizedState === 'SKIPPED' ||
+      check.normalizedState === 'NEUTRAL'
+    ) {
+      checksPassed += 1
+    } else if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') {
+      checksFailed += 1
+    } else {
+      checksPending += 1
+    }
+  }
+  return { checksTotal: checks.length, checksPassed, checksFailed, checksPending }
+}
+
+function normalizePrState(raw: unknown): PullRequestSummary['state'] {
+  if (raw === 'MERGED' || raw === 'CLOSED' || raw === 'OPEN') return raw
+  return 'OPEN'
+}
+
+function normalizeReviewDecision(raw: unknown): PullRequestSummary['reviewDecision'] {
+  if (raw === 'APPROVED' || raw === 'CHANGES_REQUESTED' || raw === 'REVIEW_REQUIRED') return raw
+  return null
+}
+
+export function parsePrUrlNumber(url: string): number | undefined {
+  const match = /\/pull\/(\d+)\b/.exec(url)
+  if (!match) return undefined
+  const num = Number.parseInt(match[1], 10)
+  return Number.isFinite(num) && num > 0 ? num : undefined
+}
+
+function isNoPrFoundError(error: unknown): boolean {
+  if (!(error instanceof CliCommandError)) return false
+  const msg = `${error.stderr}\n${error.stdout}`.toLowerCase()
+  return (
+    msg.includes('no pull requests found') ||
+    msg.includes('could not resolve to a pull request') ||
+    msg.includes('not a git repository')
+  )
+}
+
+function mapAdapterError(error: unknown, fallbackMessage: string): never {
+  if (error instanceof PluginError) throw error
+  if (error instanceof CliBinaryUnavailableError) {
+    throw new PluginError(error.code, error.message, { outcome: 'response-received', cause: error })
+  }
+  if (error instanceof CliCommandError) {
+    const combined = `${error.stderr}\n${error.stdout}`.trim()
+    if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
+      throw new PluginError('GH_UNAUTHENTICATED', combined || 'GitHub CLI is not authenticated.', {
+        outcome: 'response-received',
+        cause: error
+      })
+    }
+    throw new PluginError(PluginErrorCode.INTERNAL, combined || fallbackMessage, {
+      outcome: 'response-received',
+      cause: error
+    })
+  }
+  throw new PluginError(PluginErrorCode.INTERNAL, error instanceof Error ? error.message : fallbackMessage, {
+    outcome: 'response-received',
+    cause: error
+  })
+}
+
+const MAX_PR_LOOKUP_PAGES = 5
+const MAX_CHECK_CONTEXT_PAGES = 10
+
+const PR_LOOKUP_NODE_SELECTION = `
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+  nodes {
+    number
+    title
+    state
+    isDraft
+    url
+    headRefName
+    baseRefName
+    reviewDecision
+    headRepositoryOwner {
+      login
+    }
+    commits(last: 1) {
+      nodes {
+        commit {
+          statusCheckRollup {
+            state
+            contexts(first: 100) {
+              pageInfo {
+                hasNextPage
+                endCursor
+              }
+              nodes {
+                __typename
+                ... on CheckRun {
+                  name
+                  status
+                  conclusion
+                  detailsUrl
+                }
+                ... on StatusContext {
+                  context
+                  state
+                  targetUrl
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+const PR_OPEN_BY_HEAD_QUERY = `
+query($owner: String!, $name: String!, $headRefName: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $headRefName, states: [OPEN], first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      ${PR_LOOKUP_NODE_SELECTION}
+    }
+  }
+}
+`
+
+const PR_CLOSED_BY_HEAD_QUERY = `
+query($owner: String!, $name: String!, $headRefName: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $headRefName, states: [MERGED, CLOSED], first: 50, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      ${PR_LOOKUP_NODE_SELECTION}
+    }
+  }
+}
+`
+
+const PR_CHECK_CONTEXTS_PAGE_QUERY = `
+query($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+              contexts(first: 100, after: $after) {
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+                nodes {
+                  __typename
+                  ... on CheckRun {
+                    name
+                    status
+                    conclusion
+                    detailsUrl
+                  }
+                  ... on StatusContext {
+                    context
+                    state
+                    targetUrl
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`
+
+const PR_POST_MERGE_STATUS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+      headRefName
+      headRefOid
+      isCrossRepository
+      headRepository { name }
+      headRepositoryOwner { login }
+      autoMergeRequest { enabledAt }
+    }
+  }
+}
+`
+
+const MAX_REVIEW_THREAD_PAGES = 5
+
+const PR_REVIEW_THREADS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          startLine
+          comments(first: 50) {
+            pageInfo {
+              hasNextPage
+            }
+            nodes {
+              id
+              body
+              createdAt
+              diffHunk
+              url
+              author { login }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`
+
+const REPLY_THREAD_MUTATION = `
+mutation($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
+    comment { id }
+  }
+}
+`
+
+const RESOLVE_THREAD_MUTATION = `
+mutation($threadId: ID!) {
+  resolveReviewThread(input: { threadId: $threadId }) {
+    thread { id isResolved }
+  }
+}
+`
+
+const UNRESOLVE_THREAD_MUTATION = `
+mutation($threadId: ID!) {
+  unresolveReviewThread(input: { threadId: $threadId }) {
+    thread { id isResolved }
+  }
+}
+`
+
+export function mapGraphqlReviewThreads(payload: unknown): PullRequestReviewThread[] {
+  const root = payload as {
+    data?: { repository?: { pullRequest?: { reviewThreads?: { nodes?: unknown[] } } } }
+  }
+  const nodes = root?.data?.repository?.pullRequest?.reviewThreads?.nodes
+  if (!Array.isArray(nodes)) return []
+
+  const threads: PullRequestReviewThread[] = []
+  for (const rawNode of nodes) {
+    const node = rawNode as {
+      id?: string
+      isResolved?: boolean
+      isOutdated?: boolean
+      path?: string
+      line?: number | null
+      startLine?: number | null
+      comments?: { pageInfo?: { hasNextPage?: boolean }; nodes?: unknown[] }
+    }
+    if (!node?.id || !node?.path) continue
+    const rawComments = Array.isArray(node.comments?.nodes) ? node.comments.nodes : []
+    const comments = rawComments
+      .map((rawComment) => {
+        const c = rawComment as {
+          id?: string
+          body?: string
+          createdAt?: string
+          diffHunk?: string
+          url?: string
+          author?: { login?: string } | null
+        }
+        if (!c?.id) return null
+        return {
+          id: c.id,
+          author: c.author?.login ?? 'ghost',
+          body: c.body ?? '',
+          createdAt: c.createdAt ?? '',
+          diffHunk: c.diffHunk || undefined,
+          url: c.url || undefined
+        }
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+
+    threads.push({
+      id: node.id,
+      path: node.path,
+      line: typeof node.line === 'number' && node.line > 0 ? node.line : null,
+      startLine: typeof node.startLine === 'number' && node.startLine > 0 ? node.startLine : null,
+      isResolved: Boolean(node.isResolved),
+      isOutdated: Boolean(node.isOutdated),
+      comments,
+      ...(node.comments?.pageInfo?.hasNextPage ? { commentsTruncated: true } : {})
+    })
+  }
+  return threads
+}
+
+function parseGraphqlPayload<T>(stdout: string): {
+  readonly data?: T
+  readonly errors?: ReadonlyArray<{ readonly message?: string }>
+} {
+  return JSON.parse(stdout) as {
+    readonly data?: T
+    readonly errors?: ReadonlyArray<{ readonly message?: string }>
+  }
+}
+
+function extractGraphqlErrorMessage(errors: ReadonlyArray<{ readonly message?: string }> | undefined): string | null {
+  if (!Array.isArray(errors) || errors.length === 0) return null
+  const msg = errors
+    .map((entry) => entry.message?.trim())
+    .filter((entry): entry is string => Boolean(entry))
+    .join('; ')
+  return msg || 'GitHub GraphQL query failed'
+}
+
+const DEFAULT_BRANCH_PREFIX = 'cherry/'
+
+function normalizeBranchPrefix(raw: string | undefined): string {
+  const trimmed = (raw ?? DEFAULT_BRANCH_PREFIX).trim().replace(/^\/+/, '')
+  if (!trimmed) return ''
+  return trimmed.endsWith('/') || trimmed.endsWith('-') ? trimmed : `${trimmed}/`
+}
+
+function slugifyBranchSegment(text: string): string {
+  const slug = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36)
+  return slug || `changes-${Date.now().toString(36)}`
+}
+
+function buildFeatureBranchName(slugSource: string, branchPrefix?: string): string {
+  return `${normalizeBranchPrefix(branchPrefix)}${slugifyBranchSegment(slugSource)}`
+}
+
+const AUTH_CACHE_TTL_MS = 15_000
+const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000
+const CACHE_EPOCH_KEY = '__cache_epoch__'
+
+function createInMemoryCacheHandle(): PluginCacheHandle {
+  const store = new Map<string, { value: unknown; expiresAt?: number }>()
+  return {
+    get<T>(key: string): T | undefined {
+      const entry = store.get(key)
+      if (!entry) return undefined
+      if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
+        store.delete(key)
+        return undefined
+      }
+      return entry.value as T
+    },
+    set<T>(key: string, value: T, opts?: { ttlMs?: number }): void {
+      const expiresAt = opts?.ttlMs !== undefined ? Date.now() + opts.ttlMs : undefined
+      store.set(key, { value, expiresAt })
+    },
+    delete(key: string): void {
+      store.delete(key)
+    },
+    clear(): void {
+      store.clear()
+    }
+  }
+}
+
+function parseRemoteBranchRef(
+  ref: string | null,
+  remotes: readonly VcsRemoteInfo[]
+): { readonly remoteName: string; readonly remoteBranch: string; readonly remoteEntry: VcsRemoteInfo } | null {
+  if (!ref) return null
+  const byLongestName = [...remotes].sort((a, b) => b.name.length - a.name.length)
+  for (const candidate of byLongestName) {
+    const prefix = `${candidate.name}/`
+    if (!ref.startsWith(prefix)) continue
+    const remoteBranch = ref.slice(prefix.length)
+    if (!remoteBranch) return null
+    return { remoteName: candidate.name, remoteBranch, remoteEntry: candidate }
+  }
+  return null
+}
+
+function isTrackingDefaultBase(
+  parsedRemote: GitHubRemoteInfo | null,
+  baseRemote: GitHubRemoteInfo | null,
+  remoteBranch: string,
+  localBranch: string | null,
+  defaultBranch: string | null
+): boolean {
+  if (!parsedRemote || !baseRemote || !localBranch || remoteBranch === localBranch) return false
+  if (parsedRemote.host !== baseRemote.host) return false
+  if (parsedRemote.owner.toLowerCase() !== baseRemote.owner.toLowerCase()) return false
+  return remoteBranch === defaultBranch || remoteBranch === 'main' || remoteBranch === 'master'
+}
+
+function resolveEffectivePushTarget(opts: {
+  readonly pushTarget?: VcsPushTarget | null
+  readonly upstream: string | null
+  readonly remotes: readonly VcsRemoteInfo[]
+  readonly configuredHost: string
+  readonly baseRemote: GitHubRemoteInfo | null
+  readonly localBranch: string | null
+  readonly defaultBranch: string | null
+}): VcsPushTarget | null {
+  if (opts.pushTarget !== undefined) {
+    return opts.pushTarget
+  }
+  const parsedUpstream = parseRemoteBranchRef(opts.upstream, opts.remotes)
+  if (!parsedUpstream) return null
+  const parsedRemote = parseGitHubRemoteUrl(parsedUpstream.remoteEntry.url, opts.configuredHost)
+  if (
+    isTrackingDefaultBase(
+      parsedRemote,
+      opts.baseRemote,
+      parsedUpstream.remoteBranch,
+      opts.localBranch,
+      opts.defaultBranch
+    )
+  ) {
+    return null
+  }
+  return { remote: parsedUpstream.remoteName, branch: parsedUpstream.remoteBranch }
+}
+
+function resolvePrHeadFromRepo(opts: {
+  readonly pushTarget: VcsPushTarget | null
+  readonly upstream: string | null
+  readonly remotes: readonly VcsRemoteInfo[]
+  readonly configuredHost: string
+  readonly baseRemote: GitHubRemoteInfo | null
+  readonly localBranch: string | null
+  readonly defaultBranch: string | null
+}): { readonly headOwner: string | null; readonly headBranch: string | null } {
+  if (opts.pushTarget) {
+    const pushRemote = opts.remotes.find((r) => r.name === opts.pushTarget!.remote)
+    const parsedPushRemote = pushRemote ? parseGitHubRemoteUrl(pushRemote.url, opts.configuredHost) : null
+    if (parsedPushRemote && (!opts.baseRemote || parsedPushRemote.host === opts.baseRemote.host)) {
+      return { headOwner: parsedPushRemote.owner, headBranch: opts.pushTarget.branch }
+    }
+  }
+
+  const parsedUpstream = parseRemoteBranchRef(opts.upstream, opts.remotes)
+  if (parsedUpstream) {
+    const parsedRemote = parseGitHubRemoteUrl(parsedUpstream.remoteEntry.url, opts.configuredHost)
+    if (
+      parsedRemote &&
+      (!opts.baseRemote || parsedRemote.host === opts.baseRemote.host) &&
+      !isTrackingDefaultBase(
+        parsedRemote,
+        opts.baseRemote,
+        parsedUpstream.remoteBranch,
+        opts.localBranch,
+        opts.defaultBranch
+      )
+    ) {
+      return { headOwner: parsedRemote.owner, headBranch: parsedUpstream.remoteBranch }
+    }
+  }
+
+  return {
+    headOwner: opts.baseRemote?.owner ?? null,
+    headBranch: opts.localBranch
+  }
+}
+
+interface RawRollupObject {
+  readonly state?: string | null
+  readonly contexts?: {
+    readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
+    readonly nodes?: unknown[]
+  }
+  readonly nodes?: unknown[]
+}
+
+function extractGraphqlCheckRollup(rollup: unknown): {
+  readonly nodes: unknown[]
+  readonly hasNextPage: boolean
+  readonly endCursor: string | null
+  readonly state: string | null
+} {
+  if (Array.isArray(rollup)) {
+    return { nodes: rollup, hasNextPage: false, endCursor: null, state: null }
+  }
+  if (rollup && typeof rollup === 'object') {
+    const obj = rollup as RawRollupObject
+    if (Array.isArray(obj.contexts?.nodes)) {
+      return {
+        nodes: obj.contexts.nodes,
+        hasNextPage: Boolean(obj.contexts.pageInfo?.hasNextPage),
+        endCursor: obj.contexts.pageInfo?.endCursor ?? null,
+        state: obj.state ?? null
+      }
+    }
+    if (Array.isArray(obj.nodes)) {
+      return { nodes: obj.nodes, hasNextPage: false, endCursor: null, state: obj.state ?? null }
+    }
+  }
+  return { nodes: [], hasNextPage: false, endCursor: null, state: null }
+}
+
+interface ResolvedHeadPullRequest {
+  readonly summary: PullRequestSummary
+}
+
+interface RawGraphqlPrNode {
+  readonly number?: number
+  readonly title?: string
+  readonly state?: string
+  readonly isDraft?: boolean
+  readonly url?: string
+  readonly headRefName?: string
+  readonly baseRefName?: string
+  readonly reviewDecision?: string | null
+  readonly headRepositoryOwner?: { readonly login?: string } | null
+  readonly statusCheckRollup?: unknown
+  readonly commits?: {
+    readonly nodes?: ReadonlyArray<{
+      readonly commit?: { readonly statusCheckRollup?: unknown } | null
+    }>
+  } | null
+}
+
+interface DetectedRepoContext {
+  readonly vcs: VcsProvider
+  readonly root: string
+  readonly remotes: readonly VcsRemoteInfo[]
+  readonly remote: GitHubRemoteInfo | null
+  readonly remoteName: string | null
+  readonly branch: string | null
+  readonly upstream: string | null
+  readonly pushTarget: VcsPushTarget | null
+  readonly pushDefaultRemote: string | null
+  readonly headOwner: string | null
+  readonly headBranch: string | null
+  readonly defaultBranch: string | null
+  readonly isDefaultBranch: boolean
+  readonly hasUpstream: boolean
+  readonly ahead: number
+  readonly behind: number
+  readonly dirtyCount: number
+  readonly workingTreeClean: boolean
+  readonly hasConflicts: boolean
+}
+
+interface ActionPushPlan {
+  readonly remoteName: string
+  readonly remoteBranch?: string
+  readonly setUpstream: boolean
+  readonly githubRemote: GitHubRemoteInfo | null
+}
+
+function resolveActionPushPlan(opts: {
+  readonly action: StackedActionInput['action']
+  readonly featureBranch: boolean
+  readonly configuredHost: string
+  readonly repo: DetectedRepoContext
+}): ActionPushPlan | null {
+  const willPush = opts.action === 'push' || opts.action === 'commit_push' || opts.action === 'commit_push_pr'
+  if (!willPush) return null
+
+  const { repo } = opts
+  const availableRemotes = new Set(repo.remotes.map((r) => r.name))
+
+  if (!opts.featureBranch && repo.pushTarget) {
+    const targetRemoteEntry = repo.remotes.find((r) => r.name === repo.pushTarget!.remote)
+    if (!targetRemoteEntry) {
+      throw new PluginError('GIT_NO_REMOTE', `Configured remote "${repo.pushTarget.remote}" was not found`, {
+        outcome: 'response-received'
+      })
+    }
+    const pushGithubRemote = parseGitHubRemoteUrl(targetRemoteEntry.url, opts.configuredHost)
+    if (opts.action === 'commit_push_pr') {
+      if (!repo.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
+          outcome: 'response-received'
+        })
+      }
+      if (!pushGithubRemote || pushGithubRemote.host !== normalizeGitHubHost(repo.remote.host)) {
+        throw new PluginError(
+          'GITHUB_PUSH_REMOTE_MISMATCH',
+          `Push destination remote "${repo.pushTarget.remote}" is not a GitHub remote for host ${repo.remote.host}`,
+          { outcome: 'response-received' }
+        )
+      }
+    }
+    return {
+      remoteName: repo.pushTarget.remote,
+      remoteBranch: repo.pushTarget.branch,
+      setUpstream: !repo.hasUpstream,
+      githubRemote: pushGithubRemote
+    }
+  }
+
+  let candidateRemote: string | null = null
+  if (repo.pushDefaultRemote && availableRemotes.has(repo.pushDefaultRemote)) {
+    candidateRemote = repo.pushDefaultRemote
+  } else if (availableRemotes.has('origin')) {
+    candidateRemote = 'origin'
+  } else if (repo.remotes.length === 1) {
+    candidateRemote = repo.remotes[0].name
+  } else if (repo.remotes.length === 0) {
+    throw new PluginError('GIT_NO_REMOTE', 'No Git remote configured for this repository', {
+      outcome: 'response-received'
+    })
+  } else {
+    throw new PluginError(
+      'GIT_AMBIGUOUS_REMOTE',
+      'Multiple Git remotes exist without "origin" or "remote.pushDefault"; configure an explicit remote before pushing',
+      { outcome: 'response-received' }
+    )
+  }
+
+  const targetRemoteEntry = repo.remotes.find((r) => r.name === candidateRemote)!
+  const pushGithubRemote = parseGitHubRemoteUrl(targetRemoteEntry.url, opts.configuredHost)
+  if (opts.action === 'commit_push_pr') {
+    if (!repo.remote) {
+      throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
+        outcome: 'response-received'
+      })
+    }
+    if (!pushGithubRemote || pushGithubRemote.host !== normalizeGitHubHost(repo.remote.host)) {
+      throw new PluginError(
+        'GIT_AMBIGUOUS_REMOTE',
+        `Default push remote "${candidateRemote}" is not a GitHub repository on ${repo.remote.host}`,
+        { outcome: 'response-received' }
+      )
+    }
+  }
+
+  return {
+    remoteName: candidateRemote,
+    setUpstream: true,
+    githubRemote: pushGithubRemote
+  }
+}
+
+function withAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('Aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      }
+    )
+  })
+}
+
+export function createGhCliGitHubAdapter(
+  cli: GhCliRunner,
+  opts: {
+    readonly getVcsProvider: () => VcsProvider | null
+    readonly getSettings?: () => Promise<GitHubPluginSettings>
+    readonly memoryCache?: PluginCacheHandle
+  }
+): GitHubAdapter {
+  const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
+  let cacheEpochSeq = 0
+  const getCacheEpoch = (): string => {
+    const existing = memoryCache.get<string>(CACHE_EPOCH_KEY)
+    if (existing) return existing
+    cacheEpochSeq += 1
+    const next = `epoch-${cacheEpochSeq}`
+    memoryCache.set(CACHE_EPOCH_KEY, next)
+    return next
+  }
+  const authInFlight = new Map<string, Promise<GhAuthStatus>>()
+  const workspaceInFlight = new Map<string, Promise<WorkspaceGitHubStatus>>()
+
+  const invalidateCaches = (): void => {
+    memoryCache.clear()
+    authInFlight.clear()
+    workspaceInFlight.clear()
+  }
+
+  const getSettings = async (): Promise<GitHubPluginSettings> => {
+    return (await opts.getSettings?.()) ?? DEFAULT_GITHUB_SETTINGS
+  }
+
+  const requireVcs = (): VcsProvider => {
+    const vcs = opts.getVcsProvider()
+    if (!vcs) {
+      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin (builtin.vcs) is disabled or unavailable', {
+        outcome: 'response-received'
+      })
+    }
+    return vcs
+  }
+
+  async function detectRepoContext(
+    workspacePath: string,
+    configuredHost: string,
+    signal?: AbortSignal
+  ): Promise<DetectedRepoContext | null> {
+    const vcs = opts.getVcsProvider()
+    if (!vcs) return null
+
+    const callOpts = { signal }
+    const repository = await vcs.detectRepository(workspacePath, callOpts).catch(() => null)
+    if (!repository) return null
+
+    // Prefer origin remote if present, otherwise inspect all remotes returned by VcsProvider.
+    const origin = repository.remotes.find((r) => r.name === 'origin')
+    let remoteName: string | null = origin ? 'origin' : null
+    let remote: GitHubRemoteInfo | null = origin ? parseGitHubRemoteUrl(origin.url, configuredHost) : null
+    if (!remote) {
+      remoteName = null
+      for (const candidateRemote of repository.remotes) {
+        if (candidateRemote.name === 'origin') continue
+        const parsed = parseGitHubRemoteUrl(candidateRemote.url, configuredHost)
+        if (parsed) {
+          remote = parsed
+          remoteName = candidateRemote.name
+          break
+        }
+      }
+    }
+
+    const [status, targetBranch] = await Promise.all([
+      vcs.getStatus(repository.root, callOpts),
+      vcs.resolveTargetBranch(repository.root, callOpts)
+    ])
+    const branch = status.head.kind === 'branch' ? status.head.name : null
+    const pushTarget = resolveEffectivePushTarget({
+      pushTarget: status.pushTarget,
+      upstream: status.upstream,
+      remotes: repository.remotes,
+      configuredHost,
+      baseRemote: remote,
+      localBranch: branch,
+      defaultBranch: targetBranch
+    })
+    const { headOwner, headBranch } = resolvePrHeadFromRepo({
+      pushTarget,
+      upstream: status.upstream,
+      remotes: repository.remotes,
+      configuredHost,
+      baseRemote: remote,
+      localBranch: branch,
+      defaultBranch: targetBranch
+    })
+
+    return {
+      vcs,
+      root: repository.root,
+      remotes: repository.remotes,
+      remote,
+      remoteName,
+      branch,
+      upstream: status.upstream,
+      pushTarget,
+      pushDefaultRemote: status.pushDefaultRemote ?? null,
+      headOwner,
+      headBranch,
+      defaultBranch: targetBranch,
+      isDefaultBranch: Boolean(branch && (branch === targetBranch || branch === 'main' || branch === 'master')),
+      hasUpstream: status.upstream !== null,
+      ahead: status.ahead,
+      behind: status.behind,
+      dirtyCount: status.dirtyCount,
+      workingTreeClean: status.dirtyCount === 0,
+      hasConflicts: status.hasConflicts
+    }
+  }
+
+  async function readAuthStatus(host: string, signal?: AbortSignal): Promise<GhAuthStatus> {
+    const binaryPath = await cli.findGh(signal)
+    if (!binaryPath) {
+      return {
+        installed: false,
+        authenticated: false,
+        binaryPath: null,
+        version: null,
+        host,
+        username: null,
+        error: 'GitHub CLI (gh) is not installed'
+      }
+    }
+
+    let version: string | null = null
+    try {
+      const verRes = await cli.runGh(['--version'], { host, signal })
+      const firstLine = verRes.stdout.split(/\r?\n/)[0]?.trim() ?? ''
+      const verMatch = /gh version\s+([^\s(]+)/i.exec(firstLine)
+      version = verMatch ? verMatch[1] : firstLine || null
+    } catch (err) {
+      return {
+        installed: false,
+        authenticated: false,
+        binaryPath,
+        version: null,
+        host,
+        username: null,
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+
+    try {
+      const authRes = await cli.runGh(['auth', 'status', '-h', host], { host, signal })
+      const parsed = parseGhAuthOutput(`${authRes.stdout}\n${authRes.stderr}`, host)
+      return {
+        installed: true,
+        authenticated: parsed.authenticated,
+        binaryPath,
+        version,
+        host: parsed.host,
+        username: parsed.username,
+        error: parsed.authenticated ? undefined : 'Run `gh auth login` to authenticate with GitHub'
+      }
+    } catch (err) {
+      const output =
+        err instanceof CliCommandError
+          ? `${err.stdout}\n${err.stderr}`
+          : err instanceof Error
+            ? err.message
+            : String(err)
+      return {
+        installed: true,
+        authenticated: false,
+        binaryPath,
+        version,
+        host,
+        username: null,
+        error: output.trim() || 'Not logged into GitHub CLI'
+      }
+    }
+  }
+
+  function cachedReadAuthStatus(host: string, signal?: AbortSignal): Promise<GhAuthStatus> {
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
+    const normalizedHost = normalizeGitHubHost(host)
+    const cacheKey = `auth:${normalizedHost}`
+    const epoch = getCacheEpoch()
+    const cached = memoryCache.get<GhAuthStatus>(cacheKey)
+    if (cached) {
+      return Promise.resolve(cached)
+    }
+    const flightKey = `${epoch}\0${cacheKey}`
+    const existingFlight = authInFlight.get(flightKey)
+    if (existingFlight) {
+      return withAbortSignal(existingFlight, signal)
+    }
+    const pending = readAuthStatus(normalizedHost)
+      .then((status) => {
+        if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch) {
+          memoryCache.set(cacheKey, status, { ttlMs: AUTH_CACHE_TTL_MS })
+        }
+        if (authInFlight.get(flightKey) === pending) {
+          authInFlight.delete(flightKey)
+        }
+        return status
+      })
+      .catch((err) => {
+        if (authInFlight.get(flightKey) === pending) {
+          authInFlight.delete(flightKey)
+        }
+        throw err
+      })
+    authInFlight.set(flightKey, pending)
+    return withAbortSignal(pending, signal)
+  }
+
+  async function resolvePullRequestByHead(opts: {
+    readonly cwd: string
+    readonly remote: GitHubRemoteInfo
+    readonly headOwner: string | null
+    readonly headBranch: string
+    readonly baseBranch?: string
+    readonly openOnly: boolean
+    readonly signal?: AbortSignal
+  }): Promise<ResolvedHeadPullRequest | null> {
+    const host = normalizeGitHubHost(opts.remote.host)
+    const expectedOwner = opts.headOwner?.trim().toLowerCase()
+    const matchesCandidate = (node: RawGraphqlPrNode): boolean => {
+      if (!node.number || !node.url || node.headRefName !== opts.headBranch) return false
+      if (expectedOwner) {
+        const ownerLogin = node.headRepositoryOwner?.login?.trim().toLowerCase()
+        if (ownerLogin !== expectedOwner) return false
+      }
+      if (opts.baseBranch && node.baseRefName !== opts.baseBranch) {
+        return false
+      }
+      return true
+    }
+
+    const searchByQuery = async (query: string, requiredState?: 'OPEN'): Promise<RawGraphqlPrNode | null> => {
+      let afterCursor: string | null = null
+      for (let page = 0; page < MAX_PR_LOOKUP_PAGES; page += 1) {
+        const gqlArgs = [
+          'api',
+          '--hostname',
+          host,
+          'graphql',
+          '-f',
+          `query=${query}`,
+          '-f',
+          `owner=${opts.remote.owner}`,
+          '-f',
+          `name=${opts.remote.repo}`,
+          '-f',
+          `headRefName=${opts.headBranch}`
+        ]
+        if (afterCursor) {
+          gqlArgs.push('-f', `after=${afterCursor}`)
+        }
+        const res = await cli.runGh(gqlArgs, { cwd: opts.cwd, host, signal: opts.signal })
+        const payload = parseGraphqlPayload<{
+          readonly repository?: {
+            readonly pullRequests?: {
+              readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
+              readonly nodes?: readonly RawGraphqlPrNode[]
+            }
+          } | null
+        }>(res.stdout)
+        const prConn = payload.data?.repository?.pullRequests
+        const nodes = prConn?.nodes
+        if (!nodes) {
+          const gqlError = extractGraphqlErrorMessage(payload.errors)
+          if (gqlError) throw new Error(gqlError)
+          return null
+        }
+        const hit = nodes.find((node) => matchesCandidate(node) && (!requiredState || node.state === requiredState))
+        if (hit) return hit
+        if (!prConn.pageInfo?.hasNextPage || !prConn.pageInfo.endCursor) {
+          return null
+        }
+        afterCursor = prConn.pageInfo.endCursor
+      }
+      return null
+    }
+
+    // Query OPEN PRs before closed/merged history so >20 historical PRs cannot mask an active PR.
+    let picked = await searchByQuery(PR_OPEN_BY_HEAD_QUERY, 'OPEN')
+    if (!picked && !opts.openOnly) {
+      picked = await searchByQuery(PR_CLOSED_BY_HEAD_QUERY)
+    }
+    if (!picked || !picked.number || !picked.url) return null
+
+    const initialRollup = extractGraphqlCheckRollup(
+      picked.statusCheckRollup ?? picked.commits?.nodes?.[0]?.commit?.statusCheckRollup
+    )
+    const allCheckNodes = [...initialRollup.nodes]
+    let hasMoreChecks = initialRollup.hasNextPage
+    let checkCursor = initialRollup.endCursor
+    let rollupState = initialRollup.state
+
+    for (let checkPage = 1; hasMoreChecks && checkCursor && checkPage < MAX_CHECK_CONTEXT_PAGES; checkPage += 1) {
+      const checkRes = await cli.runGh(
+        [
+          'api',
+          '--hostname',
+          host,
+          'graphql',
+          '-f',
+          `query=${PR_CHECK_CONTEXTS_PAGE_QUERY}`,
+          '-f',
+          `owner=${opts.remote.owner}`,
+          '-f',
+          `name=${opts.remote.repo}`,
+          '-F',
+          `number=${picked.number}`,
+          '-f',
+          `after=${checkCursor}`
+        ],
+        { cwd: opts.cwd, host, signal: opts.signal }
+      )
+      const checkPayload = parseGraphqlPayload<{
+        readonly repository?: {
+          readonly pullRequest?: {
+            readonly commits?: {
+              readonly nodes?: ReadonlyArray<{
+                readonly commit?: { readonly statusCheckRollup?: unknown } | null
+              }>
+            } | null
+          } | null
+        } | null
+      }>(checkRes.stdout)
+      const nextRollup = extractGraphqlCheckRollup(
+        checkPayload.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit?.statusCheckRollup
+      )
+      allCheckNodes.push(...nextRollup.nodes)
+      hasMoreChecks = nextRollup.hasNextPage
+      checkCursor = nextRollup.endCursor
+      if (nextRollup.state) rollupState = nextRollup.state
+    }
+
+    const checks = mapRawChecks(allCheckNodes)
+    const checkSummary = summarizePrChecks(checks)
+    let { checksTotal, checksFailed, checksPending } = checkSummary
+    const { checksPassed } = checkSummary
+    if (hasMoreChecks) {
+      const stateUpper = rollupState?.toUpperCase()
+      if ((stateUpper === 'FAILURE' || stateUpper === 'ERROR') && checksFailed === 0) {
+        checksFailed += 1
+        checksTotal += 1
+      } else if ((stateUpper === 'PENDING' || stateUpper === 'EXPECTED') && checksPending === 0) {
+        checksPending += 1
+        checksTotal += 1
+      }
+    }
+
+    return {
+      summary: {
+        number: picked.number,
+        title: picked.title ?? '',
+        state: normalizePrState(picked.state),
+        isDraft: Boolean(picked.isDraft),
+        url: picked.url,
+        headRefName: picked.headRefName ?? opts.headBranch,
+        baseRefName: picked.baseRefName ?? '',
+        reviewDecision: normalizeReviewDecision(picked.reviewDecision),
+        checksTotal,
+        checksPassed,
+        checksFailed,
+        checksPending
+      }
+    }
+  }
+
+  async function computeWorkspaceStatus(
+    workspacePath: string,
+    configuredHost: string,
+    signal?: AbortSignal
+  ): Promise<WorkspaceGitHubStatus> {
+    const repo = await detectRepoContext(workspacePath, configuredHost, signal)
+    if (!repo) {
+      return {
+        isGitRepo: false,
+        isGitHubRepo: false,
+        branch: null,
+        defaultBranch: null,
+        isDefaultBranch: false,
+        hasUpstream: false,
+        ahead: 0,
+        behind: 0,
+        dirtyCount: 0,
+        workingTreeClean: true,
+        hasConflicts: false,
+        ghInstalled: false,
+        ghAuthenticated: false,
+        pr: null
+      }
+    }
+
+    if (!repo.remote) {
+      return {
+        isGitRepo: true,
+        isGitHubRepo: false,
+        branch: repo.branch,
+        defaultBranch: repo.defaultBranch,
+        isDefaultBranch: repo.isDefaultBranch,
+        hasUpstream: repo.hasUpstream,
+        ahead: repo.ahead,
+        behind: repo.behind,
+        dirtyCount: repo.dirtyCount,
+        workingTreeClean: repo.workingTreeClean,
+        hasConflicts: repo.hasConflicts,
+        ghInstalled: false,
+        ghAuthenticated: false,
+        pr: null
+      }
+    }
+
+    const host = repo.remote.host
+    const auth = await cachedReadAuthStatus(host, signal)
+
+    let pr: PullRequestSummary | null = null
+    let prError: string | undefined
+    const lookupHeadBranch = repo.headBranch ?? repo.branch
+    if (auth.installed && auth.authenticated && lookupHeadBranch) {
+      try {
+        const resolved = await resolvePullRequestByHead({
+          cwd: repo.root,
+          remote: repo.remote,
+          headOwner: repo.headOwner,
+          headBranch: lookupHeadBranch,
+          openOnly: false,
+          signal
+        })
+        pr = resolved?.summary ?? null
+      } catch (err) {
+        if (!isNoPrFoundError(err)) {
+          prError = err instanceof Error ? err.message : String(err)
+        }
+      }
+    }
+
+    return {
+      isGitRepo: true,
+      isGitHubRepo: true,
+      host: repo.remote.host,
+      owner: repo.remote.owner,
+      repo: repo.remote.repo,
+      branch: repo.branch,
+      defaultBranch: repo.defaultBranch,
+      isDefaultBranch: repo.isDefaultBranch,
+      hasUpstream: repo.hasUpstream,
+      ahead: repo.ahead,
+      behind: repo.behind,
+      dirtyCount: repo.dirtyCount,
+      workingTreeClean: repo.workingTreeClean,
+      hasConflicts: repo.hasConflicts,
+      ghInstalled: auth.installed,
+      ghAuthenticated: auth.authenticated,
+      authError: auth.error,
+      ...(prError ? { prError } : {}),
+      pr
+    }
+  }
+
+  return {
+    async getAuthStatus(signal) {
+      const settings = await getSettings()
+      return cachedReadAuthStatus(settings.githubHost, signal)
+    },
+
+    async getWorkspaceStatus(workspacePath, signal) {
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
+      const settings = await getSettings()
+      const cacheKey = `workspace:${workspacePath}\0${settings.githubHost}`
+      const epoch = getCacheEpoch()
+      const withSettingDefaults = (status: WorkspaceGitHubStatus): WorkspaceGitHubStatus => ({
+        ...status,
+        prDefaultDraft: settings.prDefaultDraft,
+        prDefaultMergeMethod: settings.prDefaultMergeMethod
+      })
+
+      const cached = memoryCache.get<WorkspaceGitHubStatus>(cacheKey)
+      if (cached) {
+        return withSettingDefaults(cached)
+      }
+      const flightKey = `${epoch}\0${cacheKey}`
+      const existingFlight = workspaceInFlight.get(flightKey)
+      if (existingFlight) {
+        return withAbortSignal(existingFlight, signal).then(withSettingDefaults)
+      }
+      const pending = computeWorkspaceStatus(workspacePath, settings.githubHost)
+        .then((status) => {
+          if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch) {
+            memoryCache.set(cacheKey, status, { ttlMs: WORKSPACE_STATUS_CACHE_TTL_MS })
+          }
+          if (workspaceInFlight.get(flightKey) === pending) {
+            workspaceInFlight.delete(flightKey)
+          }
+          return status
+        })
+        .catch((err) => {
+          if (workspaceInFlight.get(flightKey) === pending) {
+            workspaceInFlight.delete(flightKey)
+          }
+          throw err
+        })
+      workspaceInFlight.set(flightKey, pending)
+      return withAbortSignal(pending, signal).then(withSettingDefaults)
+    },
+
+    async getPullRequestDetail(workspacePath, number, signal) {
+      const settings = await getSettings()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      if (!repo?.remote) return null
+
+      let targetNumber = number
+      if (!targetNumber) {
+        const lookupHeadBranch = repo.headBranch ?? repo.branch
+        if (!lookupHeadBranch) return null
+        try {
+          const resolved = await resolvePullRequestByHead({
+            cwd: repo.root,
+            remote: repo.remote,
+            headOwner: repo.headOwner,
+            headBranch: lookupHeadBranch,
+            openOnly: false,
+            signal
+          })
+          targetNumber = resolved?.summary.number
+        } catch (err) {
+          if (isNoPrFoundError(err)) return null
+          mapAdapterError(err, 'Failed to fetch pull request details')
+        }
+        if (!targetNumber) return null
+      }
+
+      const host = normalizeGitHubHost(repo.remote.host)
+      const viewArgs = [
+        'pr',
+        'view',
+        String(targetNumber),
+        '-R',
+        formatRepoSpec(repo.remote),
+        '--json',
+        'number,title,body,state,isDraft,url,headRefName,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
+      ]
+
+      let raw: {
+        number: number
+        title: string
+        body?: string
+        state?: string
+        isDraft?: boolean
+        url: string
+        headRefName: string
+        baseRefName: string
+        author?: { login?: string } | null
+        additions?: number
+        deletions?: number
+        changedFiles?: number
+        mergeable?: string
+        mergeStateStatus?: string
+        reviewDecision?: string | null
+        statusCheckRollup?: unknown
+        reviews?: unknown[]
+        comments?: unknown[]
+      }
+
+      try {
+        const res = await cli.runGh(viewArgs, { cwd: repo.root, host, signal })
+        raw = JSON.parse(res.stdout)
+      } catch (err) {
+        if (isNoPrFoundError(err)) return null
+        mapAdapterError(err, 'Failed to fetch pull request details')
+      }
+
+      const reviewThreads: PullRequestReviewThread[] = []
+      let reviewThreadsError: string | undefined
+      let reviewThreadsTruncated: boolean | undefined
+      let allowedMergeMethods: PrMergeMethod[] | undefined
+      try {
+        let afterCursor: string | null = null
+        let page = 0
+        while (page < MAX_REVIEW_THREAD_PAGES) {
+          page += 1
+          const gqlArgs = [
+            'api',
+            '--hostname',
+            host,
+            'graphql',
+            '-f',
+            `query=${PR_REVIEW_THREADS_QUERY}`,
+            '-f',
+            `owner=${repo.remote.owner}`,
+            '-f',
+            `name=${repo.remote.repo}`,
+            '-F',
+            `number=${raw.number}`
+          ]
+          if (afterCursor) {
+            gqlArgs.push('-f', `after=${afterCursor}`)
+          }
+          const gqlRes = await cli.runGh(gqlArgs, { cwd: repo.root, host, signal })
+          const gqlPayload = parseGraphqlPayload<{
+            readonly repository?: {
+              readonly mergeCommitAllowed?: boolean
+              readonly squashMergeAllowed?: boolean
+              readonly rebaseMergeAllowed?: boolean
+              readonly pullRequest?: {
+                readonly reviewThreads?: {
+                  readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
+                  readonly nodes?: unknown[]
+                }
+              } | null
+            } | null
+          }>(gqlRes.stdout)
+          const repoData = gqlPayload.data?.repository
+          if (!repoData) {
+            const gqlError = extractGraphqlErrorMessage(gqlPayload.errors)
+            throw new Error(gqlError ?? 'GitHub GraphQL review thread response was empty')
+          }
+          if (
+            allowedMergeMethods === undefined &&
+            (typeof repoData.squashMergeAllowed === 'boolean' ||
+              typeof repoData.mergeCommitAllowed === 'boolean' ||
+              typeof repoData.rebaseMergeAllowed === 'boolean')
+          ) {
+            const methods: PrMergeMethod[] = []
+            if (repoData.squashMergeAllowed) methods.push('squash')
+            if (repoData.mergeCommitAllowed) methods.push('merge')
+            if (repoData.rebaseMergeAllowed) methods.push('rebase')
+            allowedMergeMethods = methods
+          }
+          reviewThreads.push(...mapGraphqlReviewThreads(gqlPayload))
+          const pageInfo = repoData.pullRequest?.reviewThreads?.pageInfo
+          if (pageInfo?.hasNextPage && pageInfo.endCursor) {
+            if (page >= MAX_REVIEW_THREAD_PAGES) {
+              reviewThreadsTruncated = true
+              break
+            }
+            afterCursor = pageInfo.endCursor
+          } else {
+            break
+          }
+        }
+      } catch (err) {
+        reviewThreadsError = err instanceof Error ? err.message : String(err)
+      }
+
+      const reviews: PullRequestReview[] = Array.isArray(raw.reviews)
+        ? raw.reviews.map((item, idx) => {
+            const r = item as {
+              id?: string
+              author?: { login?: string } | null
+              state?: string
+              body?: string
+              submittedAt?: string
+            }
+            return {
+              id: r.id ?? `review-${idx}`,
+              author: r.author?.login ?? 'ghost',
+              state: r.state ?? 'COMMENTED',
+              body: r.body ?? '',
+              submittedAt: r.submittedAt
+            }
+          })
+        : []
+
+      const comments: PullRequestComment[] = Array.isArray(raw.comments)
+        ? raw.comments.map((item, idx) => {
+            const c = item as {
+              id?: string
+              author?: { login?: string } | null
+              body?: string
+              createdAt?: string
+              url?: string
+            }
+            return {
+              id: c.id ?? `comment-${idx}`,
+              author: c.author?.login ?? 'ghost',
+              body: c.body ?? '',
+              createdAt: c.createdAt ?? '',
+              url: c.url
+            }
+          })
+        : []
+
+      return {
+        host: repo.remote.host,
+        owner: repo.remote.owner,
+        repo: repo.remote.repo,
+        number: raw.number,
+        title: raw.title,
+        body: raw.body ?? '',
+        state: normalizePrState(raw.state),
+        isDraft: Boolean(raw.isDraft),
+        url: raw.url,
+        headRefName: raw.headRefName,
+        baseRefName: raw.baseRefName,
+        author: raw.author?.login ?? 'ghost',
+        additions: raw.additions ?? 0,
+        deletions: raw.deletions ?? 0,
+        changedFiles: raw.changedFiles ?? 0,
+        mergeable: raw.mergeable ?? 'UNKNOWN',
+        mergeStateStatus: raw.mergeStateStatus ?? 'UNKNOWN',
+        reviewDecision: normalizeReviewDecision(raw.reviewDecision),
+        checks: mapRawChecks(raw.statusCheckRollup),
+        reviews,
+        reviewThreads,
+        ...(reviewThreadsError ? { reviewThreadsError } : {}),
+        ...(reviewThreadsTruncated ? { reviewThreadsTruncated } : {}),
+        ...(allowedMergeMethods !== undefined ? { allowedMergeMethods } : {}),
+        comments
+      }
+    },
+
+    async getCheckLog(workspacePath, runId, opts, signal) {
+      const settings = await getSettings()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      const host = repo?.remote?.host ?? settings.githubHost
+      const cwd = repo?.root ?? workspacePath
+      const runViewBase = ['run', 'view', runId, ...(repo?.remote ? ['-R', formatRepoSpec(repo.remote)] : [])]
+
+      const formatLogResult = (res: { stdout: string; stderr: string }, scope: 'job' | 'run') => {
+        const rawLog = res.stdout.trim() || res.stderr.trim()
+        const maxChars = 32_000
+        if (rawLog.length > maxChars) {
+          return {
+            log: rawLog.slice(-maxChars),
+            truncated: true,
+            scope
+          }
+        }
+        return { log: rawLog, truncated: false, scope }
+      }
+
+      const jobId = opts?.jobId?.trim()
+      if (jobId) {
+        try {
+          const res = await cli.runGh([...runViewBase, '--job', jobId, '--log-failed'], {
+            cwd,
+            host,
+            signal,
+            timeoutMs: 30_000
+          })
+          return formatLogResult(res, 'job')
+        } catch (err) {
+          if (signal?.aborted || !(err instanceof CliCommandError)) {
+            mapAdapterError(err, `Failed to load workflow run log #${runId}`)
+          }
+          const combined = `${err.stderr}\n${err.stdout}`
+          if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
+            mapAdapterError(err, `Failed to load workflow run log #${runId}`)
+          }
+        }
+      }
+
+      try {
+        const res = await cli.runGh([...runViewBase, '--log-failed'], {
+          cwd,
+          host,
+          signal,
+          timeoutMs: 30_000
+        })
+        return formatLogResult(res, 'run')
+      } catch (err) {
+        mapAdapterError(err, `Failed to load workflow run log #${runId}`)
+      }
+    },
+
+    async runStackedAction(input, signal) {
+      const settings = await getSettings()
+      const vcs = requireVcs()
+      const repo = await detectRepoContext(input.workspacePath, settings.githubHost, signal)
+      if (!repo) {
+        throw new PluginError('GIT_NOT_REPO', 'Workspace is not a Git repository', { outcome: 'response-received' })
+      }
+      if (repo.hasConflicts) {
+        throw new PluginError(
+          'GIT_CONFLICTS',
+          'Resolve unresolved merge conflicts before creating a branch, staging, or committing',
+          { outcome: 'response-received' }
+        )
+      }
+      if (input.expectedBranch !== undefined && repo.branch !== input.expectedBranch) {
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Active branch changed from ${input.expectedBranch} to ${repo.branch ?? 'detached HEAD'}; refresh and retry`,
+          { outcome: 'response-received' }
+        )
+      }
+
+      const willPush = input.action === 'push' || input.action === 'commit_push' || input.action === 'commit_push_pr'
+      if (willPush && !repo.branch && !input.featureBranch) {
+        throw new PluginError('GIT_DETACHED_HEAD', 'Cannot push from a detached HEAD', {
+          outcome: 'response-received'
+        })
+      }
+      if (input.action === 'commit_push_pr' && !repo.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
+          outcome: 'response-received'
+        })
+      }
+      const pushPlan = resolveActionPushPlan({
+        action: input.action,
+        featureBranch: Boolean(input.featureBranch),
+        configuredHost: settings.githubHost,
+        repo
+      })
+
+      let currentBranch = repo.branch ?? ''
+      let createdBranch: string | undefined
+
+      try {
+        if (input.featureBranch) {
+          const slugSource = input.prTitle?.trim() || input.commitMessage?.trim() || 'changes'
+          const baseBranchName = buildFeatureBranchName(slugSource, input.branchPrefix)
+          const existingBranches = new Set<string>()
+          for (const b of await vcs.listBranches(repo.root, { signal })) {
+            if (b.kind === 'local') {
+              existingBranches.add(b.name)
+            } else if (b.kind === 'remote') {
+              const slashIdx = b.name.indexOf('/')
+              existingBranches.add(slashIdx >= 0 ? b.name.slice(slashIdx + 1) : b.name)
+            }
+          }
+          let branch = baseBranchName
+          if (existingBranches.has(branch)) {
+            let suffix = 2
+            while (existingBranches.has(`${baseBranchName}-${suffix}`)) suffix += 1
+            branch = `${baseBranchName}-${suffix}`
+          }
+          await vcs.checkoutBranch(repo.root, { branch, create: true }, { signal })
+          currentBranch = branch
+          createdBranch = branch
+        }
+
+        let committed = false
+        if (input.action !== 'push' && repo.dirtyCount > 0) {
+          const message = input.commitMessage?.trim() || input.prTitle?.trim() || 'chore: save changes'
+          await vcs.stage(repo.root, [], { signal })
+          await vcs.commit(repo.root, { message }, { signal })
+          committed = true
+        }
+
+        let pushed = false
+        const effectiveRemoteBranch = createdBranch ? currentBranch : (pushPlan?.remoteBranch ?? currentBranch)
+        if (willPush && pushPlan) {
+          await vcs.push(
+            repo.root,
+            {
+              remote: pushPlan.remoteName,
+              branch: currentBranch,
+              ...(effectiveRemoteBranch !== currentBranch ? { remoteBranch: effectiveRemoteBranch } : {}),
+              ...(pushPlan.setUpstream ? { setUpstream: true } : {})
+            },
+            { signal }
+          )
+          pushed = true
+        }
+
+        let prUrl: string | undefined
+        let prNumber: number | undefined
+        if (input.action === 'commit_push_pr') {
+          const remote = repo.remote
+          if (!remote) {
+            throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote configured for this repository', {
+              outcome: 'response-received'
+            })
+          }
+          const host = normalizeGitHubHost(remote.host)
+          const repoSpec = formatRepoSpec(remote)
+          const headOwner =
+            pushPlan?.githubRemote?.owner ?? (createdBranch ? remote.owner : (repo.headOwner ?? remote.owner))
+          const headBranch = effectiveRemoteBranch
+          const effectiveBaseBranch = input.baseBranch?.trim() || repo.defaultBranch || undefined
+
+          // Reuse existing OPEN PR only when head owner/branch AND effective base branch match.
+          const existing = await resolvePullRequestByHead({
+            cwd: repo.root,
+            remote,
+            headOwner,
+            headBranch,
+            baseBranch: effectiveBaseBranch,
+            openOnly: true,
+            signal
+          })
+          if (existing) {
+            prUrl = existing.summary.url
+            prNumber = existing.summary.number
+          }
+
+          if (!prUrl) {
+            const title = input.prTitle?.trim() || input.commitMessage?.trim() || currentBranch || 'Pull Request'
+            const headSpec =
+              headOwner.toLowerCase() !== remote.owner.toLowerCase() ? `${headOwner}:${headBranch}` : headBranch
+            const args = [
+              'pr',
+              'create',
+              '-R',
+              repoSpec,
+              '--head',
+              headSpec,
+              '--title',
+              title,
+              '--body',
+              input.prBody ?? ''
+            ]
+            if (input.draft ?? settings.prDefaultDraft) args.push('--draft')
+            if (input.baseBranch?.trim()) args.push('--base', input.baseBranch.trim())
+            const created = await cli.runGh(args, { cwd: repo.root, host, signal, timeoutMs: 45_000 })
+            prUrl =
+              created.stdout
+                .trim()
+                .split(/\r?\n/)
+                .find((line) => /^https?:\/\//i.test(line)) ?? created.stdout.trim()
+            prNumber = parsePrUrlNumber(prUrl)
+          }
+        }
+
+        const steps: string[] = []
+        if (createdBranch) steps.push(`checked out ${createdBranch}`)
+        if (committed) steps.push('committed')
+        if (pushed) steps.push('pushed')
+        if (prUrl) steps.push(prNumber ? `opened PR #${prNumber}` : 'opened PR')
+
+        return {
+          ok: true,
+          branch: currentBranch,
+          createdBranch,
+          committed,
+          pushed,
+          prUrl,
+          prNumber,
+          summary: steps.length > 0 ? steps.join(', ') : 'Working tree already up to date'
+        }
+      } catch (err) {
+        mapAdapterError(err, 'Failed to run Git/GitHub action')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async pullCurrentBranch(workspacePath, signal) {
+      const settings = await getSettings()
+      const vcs = requireVcs()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      if (!repo) {
+        throw new PluginError('GIT_NOT_REPO', 'Workspace is not a Git repository', { outcome: 'response-received' })
+      }
+      try {
+        await vcs.pull(repo.root, undefined, { signal })
+        return {
+          ok: true,
+          summary: 'Pulled latest commits'
+        }
+      } catch (err) {
+        mapAdapterError(err, 'Failed to pull current branch')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async submitReview(workspacePath, number, event, body, signal, expectedRepo) {
+      const settings = await getSettings()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      if (!repo?.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
+      }
+      assertExpectedRepo(repo.remote, expectedRepo)
+      const flag = event === 'APPROVE' ? '--approve' : event === 'REQUEST_CHANGES' ? '--request-changes' : '--comment'
+      const args = ['pr', 'review', String(number), '-R', formatRepoSpec(repo.remote), flag]
+      if (body?.trim()) args.push('--body', body.trim())
+      try {
+        await cli.runGh(args, { cwd: repo.root, host: repo.remote.host, signal })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to submit pull request review')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async addComment(workspacePath, number, body, signal, expectedRepo) {
+      const settings = await getSettings()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      if (!repo?.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
+      }
+      assertExpectedRepo(repo.remote, expectedRepo)
+      try {
+        await cli.runGh(['pr', 'comment', String(number), '-R', formatRepoSpec(repo.remote), '--body', body], {
+          cwd: repo.root,
+          host: repo.remote.host,
+          signal
+        })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to post pull request comment')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async replyReviewThread(workspacePath, _number, threadId, body, signal, expectedRepo) {
+      const settings = await getSettings()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      if (!repo?.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
+      }
+      assertExpectedRepo(repo.remote, expectedRepo)
+      try {
+        const host = normalizeGitHubHost(repo.remote.host)
+        await cli.runGh(
+          [
+            'api',
+            '--hostname',
+            host,
+            'graphql',
+            '-f',
+            `query=${REPLY_THREAD_MUTATION}`,
+            '-f',
+            `threadId=${threadId}`,
+            '-f',
+            `body=${body}`
+          ],
+          { cwd: repo.root, host, signal }
+        )
+      } catch (err) {
+        mapAdapterError(err, 'Failed to reply to review thread')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async setReviewThreadResolved(workspacePath, threadId, resolved, signal, expectedRepo) {
+      const settings = await getSettings()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      if (!repo?.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
+      }
+      assertExpectedRepo(repo.remote, expectedRepo)
+      const mutation = resolved ? RESOLVE_THREAD_MUTATION : UNRESOLVE_THREAD_MUTATION
+      const host = normalizeGitHubHost(repo.remote.host)
+      try {
+        await cli.runGh(
+          ['api', '--hostname', host, 'graphql', '-f', `query=${mutation}`, '-f', `threadId=${threadId}`],
+          {
+            cwd: repo.root,
+            host,
+            signal
+          }
+        )
+      } catch (err) {
+        mapAdapterError(err, 'Failed to update review thread status')
+      } finally {
+        invalidateCaches()
+      }
+    },
+
+    async mergePullRequest(workspacePath, number, method, deleteBranch, signal, expectedRepo) {
+      const settings = await getSettings()
+      const repo = await detectRepoContext(workspacePath, settings.githubHost, signal)
+      if (!repo?.remote) {
+        throw new PluginError('GITHUB_NO_REMOTE', 'No GitHub remote found', { outcome: 'response-received' })
+      }
+      assertExpectedRepo(repo.remote, expectedRepo)
+      const remote = repo.remote
+      const host = normalizeGitHubHost(remote.host)
+      const repoSpec = formatRepoSpec(remote)
+
+      // Snapshot OPEN head OID before merging so post-merge cleanup cannot delete a recreated branch on already-merged PRs.
+      let preMergeHead: { readonly headRefName: string; readonly headRefOid: string } | null = null
+      if (deleteBranch) {
+        try {
+          const preRes = await cli.runGh(
+            [
+              'pr',
+              'view',
+              String(number),
+              '-R',
+              repoSpec,
+              '--json',
+              'state,headRefName,headRefOid,isCrossRepository,headRepository,headRepositoryOwner'
+            ],
+            { cwd: repo.root, host, signal }
+          )
+          const preInfo = JSON.parse(preRes.stdout) as PrMergeHeadSnapshot
+          preMergeHead = isEligibleSameRepoHeadSnapshot(preInfo, {
+            expectedState: 'OPEN',
+            owner: remote.owner,
+            repo: remote.repo,
+            defaultBranch: repo.defaultBranch
+          })
+        } catch {
+          preMergeHead = null
+        }
+      }
+
+      // Never pass `--delete-branch` to `gh pr merge`: keep merge submission separate from best-effort deletion on all checkouts and merge queues.
+      const args = ['pr', 'merge', String(number), '-R', repoSpec, `--${method}`]
+      try {
+        await cli.runGh(args, { cwd: repo.root, host, signal, timeoutMs: 45_000 })
+      } catch (err) {
+        mapAdapterError(err, 'Failed to merge pull request')
+      } finally {
+        invalidateCaches()
+      }
+
+      let mergeStatus: MergePullRequestOutput['status'] = 'accepted'
+      let branchDeleted: boolean | undefined
+      let cleanupWarning: string | undefined
+
+      try {
+        const postRes = await cli.runGh(
+          [
+            'api',
+            '--hostname',
+            host,
+            'graphql',
+            '-f',
+            `query=${PR_POST_MERGE_STATUS_QUERY}`,
+            '-f',
+            `owner=${remote.owner}`,
+            '-f',
+            `name=${remote.repo}`,
+            '-F',
+            `number=${number}`
+          ],
+          { cwd: repo.root, host, signal }
+        )
+        const postPayload = parseGraphqlPayload<{
+          readonly repository?: {
+            readonly pullRequest?:
+              | (PrMergeHeadSnapshot & { readonly autoMergeRequest?: { readonly enabledAt?: string } | null })
+              | null
+          } | null
+        }>(postRes.stdout)
+        const postPr = postPayload.data?.repository?.pullRequest
+        if (postPr?.state === 'MERGED') {
+          mergeStatus = 'merged'
+        } else if (postPr?.autoMergeRequest) {
+          mergeStatus = 'queued'
+        } else if (!postPr) {
+          const gqlError = extractGraphqlErrorMessage(postPayload.errors)
+          if (gqlError) throw new Error(gqlError)
+        }
+
+        if (mergeStatus === 'merged' && deleteBranch && preMergeHead && postPr) {
+          branchDeleted = await deleteMergedPrHeadBranch({
+            cli,
+            owner: remote.owner,
+            repo: remote.repo,
+            prNumber: number,
+            defaultBranch: repo.defaultBranch,
+            expectedHeadRefOid: preMergeHead.headRefOid,
+            expectedHeadRefName: preMergeHead.headRefName,
+            prInfo: postPr,
+            host,
+            cwd: repo.root,
+            signal
+          })
+        } else if (deleteBranch) {
+          branchDeleted = false
+        }
+      } catch (err) {
+        if (deleteBranch) {
+          branchDeleted = false
+          cleanupWarning = err instanceof Error ? err.message : String(err)
+        }
+      }
+
+      return {
+        ok: true,
+        status: mergeStatus,
+        ...(branchDeleted !== undefined ? { branchDeleted } : {}),
+        ...(cleanupWarning ? { cleanupWarning } : {})
+      }
+    }
+  }
+}

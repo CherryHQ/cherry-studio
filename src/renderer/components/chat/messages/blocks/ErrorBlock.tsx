@@ -21,7 +21,8 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
-import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -176,7 +177,9 @@ const MessageErrorInfo: React.FC<{
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   const isOutputTruncation =
     errorI18nKey === 'output_token_limit_reached' ||
-    (!errorI18nKey && errorMessage === 'Durable response ended: length')
+    (!errorI18nKey &&
+      (errorMessage === 'Durable response ended: length' ||
+        (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
     : typeof errorI18nKey === 'string'
