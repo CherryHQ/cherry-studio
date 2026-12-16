@@ -16,6 +16,7 @@ import type { EndpointDialect, Provider } from '@shared/data/types/provider'
 
 import { getLowerBaseModelName, getRawModelId, isFunctionCallingModel, isGeminiModel, isNonChatModel } from './model'
 import { getProviderHostTopology } from './providerTopology'
+import { isSystemProviderId } from './systemProviderId'
 
 // Azure/Vertex/Bedrock reuse other vendors' endpoint protocols, so authType
 // is the only reliable discriminator (seeded skeletons may lack a distinct
@@ -176,7 +177,12 @@ export function isChatEndpointType(endpointType: EndpointType | undefined): bool
  */
 export function isRelayOverrideEligible(provider: Pick<Provider, 'id' | 'presetProviderId'>): boolean {
   const userManageable = provider.presetProviderId == null || provider.presetProviderId !== provider.id
-  if (userManageable) return true
+  // Built-in registry variants (e.g. minimax-global → minimax, zai → zhipu)
+  // report preset != id but are NOT user relays: their per-protocol endpoints
+  // must keep working so Pi's explicit Anthropic selection survives gateway
+  // materialization instead of collapsing onto the Chat default. Only custom
+  // (non-system) ids count as user-manageable relays here.
+  if (userManageable && !isSystemProviderId(provider.id)) return true
   return (
     matchesPreset(provider, 'new-api') ||
     matchesPreset(provider, 'cherryin') ||

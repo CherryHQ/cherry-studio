@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { appProviderIds } from '@main/ai/types'
+import { materializeGatewayModel } from '@main/features/apiGateway/gatewayRequest'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -379,14 +380,40 @@ describe('resolveEffectiveEndpoint', () => {
         [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.cherryin.com', adapterFamily: 'cherryin' }
       }
     })
-    const model = {
-      id: 'anthropic/claude-sonnet-4.6',
+    const model = makeModel({
+      id: 'cherryin::anthropic/claude-sonnet-4.6',
       endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
-    } as never
+    })
     const elected = resolveEffectiveEndpoint(cherryin, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
     expect(elected.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
-    const materialized = { ...model, endpointTypes: [elected.endpointType] } as never
+    const materialized = materializeGatewayModel(model, elected.endpointType)
     expect(resolveEffectiveEndpoint(cherryin, materialized).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
+  it('keeps a Pi-elected Anthropic transport for built-in minimax-global through materialization (#27513)', () => {
+    // MiniMax Global `DeepSeek-Flash` declares Chat first and Anthropic
+    // second. Pi explicitly selects Anthropic; the gateway projects
+    // `[anthropic]` via `materializeGatewayModel`. Re-resolution without the
+    // preference (e.g. `buildAgentParams`) must stay on Anthropic: the
+    // built-in variant (id `minimax-global`, preset `minimax`) is not a user
+    // relay, so `shouldUseRelayDefault` must not collapse it onto Chat.
+    const minimaxGlobal = makeProvider({
+      id: 'minimax-global',
+      presetProviderId: 'minimax',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.minimax.io/v1/' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.minimax.io/anthropic' }
+      }
+    })
+    const model = makeModel({
+      id: 'minimax-global::DeepSeek-Flash',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    const elected = resolveEffectiveEndpoint(minimaxGlobal, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(elected.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const materialized = materializeGatewayModel(model, elected.endpointType)
+    expect(resolveEffectiveEndpoint(minimaxGlobal, materialized).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
   })
 
   it('honours a supported provider default over declaration order (#19688)', () => {
@@ -672,12 +699,15 @@ describe('resolveEffectiveEndpoint', () => {
       // The gateway materializes the model as `[chat]`; re-resolution without
       // a preference (e.g. `buildAgentParams`) must keep the `openai`
       // namespace so reasoning options are not silently dropped.
-      const initial = resolveEffectiveEndpoint(dmxapi, { id: 'gpt-5' } as never)
+      const initial = resolveEffectiveEndpoint(dmxapi, makeModel({ id: 'dmxapi::gpt-5', apiModelId: 'gpt-5' }))
       expect(initial).toMatchObject({
         endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
         providerOptionsKey: 'openai'
       })
-      const materialized = { id: 'gpt-5', endpointTypes: [initial.endpointType] } as never
+      const materialized = materializeGatewayModel(
+        makeModel({ id: 'dmxapi::gpt-5', apiModelId: 'gpt-5' }),
+        initial.endpointType
+      )
       expect(resolveEffectiveEndpoint(dmxapi, materialized)).toMatchObject({
         endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
         providerOptionsKey: 'openai'

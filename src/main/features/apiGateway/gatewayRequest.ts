@@ -7,6 +7,7 @@ import type { InProcessUsageContext } from '@main/ai/types'
 import {
   ENDPOINT_TYPE,
   type EndpointType,
+  type Model,
   type ServiceTierSelection,
   ServiceTierSelectionSchema
 } from '@shared/data/types/model'
@@ -18,6 +19,18 @@ import type { InputFormat, InputParamsMap, OutputFormat } from './adapters'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 
 const logger = loggerService.withContext('GatewayRequest')
+
+/**
+ * Project the gateway-elected endpoint onto the materialized model so later
+ * `resolveEffectiveEndpoint(provider, model)` calls without the single-dialect
+ * preference (e.g. `buildAgentParams`) elect the same transport and compute
+ * the same replay route id. Single source of truth for the collapse — the
+ * endpoint regression tests exercise this helper directly so reverting the
+ * projection fails them.
+ */
+export function materializeGatewayModel(model: Model, endpointType: EndpointType | undefined): Model {
+  return endpointType ? { ...model, endpointTypes: [endpointType] } : model
+}
 
 /** Union of all supported input params. */
 type InputParams = InputParamsMap[InputFormat]
@@ -180,10 +193,8 @@ export async function resolveGatewayRequest(
   // (e.g. CherryIN `anthropic/claude-sonnet-4.6` declares Anthropic first
   // and Chat second with a Chat default: Pi elects Anthropic, the gateway
   // must keep Anthropic through the chat pipeline or `AiService` throws
-  // `ToolContinuationRouteError`).
-  const model = endpoint.endpointType
-    ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType] }
-    : resolvedAddress.model
+  // `ToolContinuationRouteError`). See `materializeGatewayModel`.
+  const model = materializeGatewayModel(resolvedAddress.model, endpoint.endpointType)
   const resolvedModel = { provider, model, replayRouteId: continuation?.routeId ?? config.agentContext?.replayRouteId }
   return {
     ...incoming,
