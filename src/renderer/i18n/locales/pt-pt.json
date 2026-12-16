@@ -1849,7 +1849,7 @@
   "error.diagnosis.chat_completions_disabled": "Este fornecedor desativou o Chat Completions. Altere este modelo para OpenAI Responses API nas definições do fornecedor e tente novamente.",
   "error.diagnosis.codex_model_unsupported": "O Codex não pode utilizar este modelo com a conta ou versão da CLI atual. Mude de modelo ou atualize a CLI em Serviços de agentes e tente novamente.",
   "error.diagnosis.content": "Conteúdo bloqueado pelo sistema de segurança, modifique e tente novamente",
-  "error.diagnosis.context_length": "Conversa muito longa, por favor limpe o histórico ou inicie um novo chat",
+  "error.diagnosis.context_length": "O fornecedor rejeitou o pedido por exceder o limite de entrada ou de contexto. Encurte o texto ou inicie uma nova conversa.",
   "error.diagnosis.default_model_unavailable": "Não foi possível executar o diagnóstico por IA com o modelo predefinido. Verifique o modelo nas definições e tente novamente.",
   "error.diagnosis.deprecated": "Este modelo foi descontinuado; por favor, mude para outro modelo.",
   "error.diagnosis.document_input_rejected": "Este fornecedor só aceita imagens em file_data. Remova o documento e cole o respetivo texto ou escolha um fornecedor que aceite documentos em anexo.",

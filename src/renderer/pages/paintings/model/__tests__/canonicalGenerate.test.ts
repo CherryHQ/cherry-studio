@@ -701,6 +701,29 @@ describe('Nano Banana 3 upscale and hard-mask contract', () => {
     expect(generatePaintingMock.mock.calls.at(-1)?.[0]).toHaveProperty('mask', maskDataUrl)
   })
 
+  it.each([
+    ['google-generate-content', 'google-vertex', false],
+    ['google-generate-content', 'google', true],
+    ['openai-image-generation', 'google-vertex', true],
+    ['openai-image-edit', 'google-vertex', true]
+  ] as const)(
+    'checks the selected %s endpoint with %s as default (mask %s)',
+    async (endpoint, adapterFamily, acceptsMask) => {
+      const input = makeInput({}, { model: 'gemini-nano-banana-3', inputFiles, maskDataUrl })
+      const compatible = { baseUrl: 'https://relay.example.com', adapterFamily: 'openai-compatible' } as const
+      input.provider.defaultChatEndpoint = 'google-generate-content'
+      input.provider.endpointConfigs = {
+        'google-generate-content': { baseUrl: 'https://google.example.com', adapterFamily },
+        'openai-image-generation': compatible,
+        'openai-image-edit': compatible
+      }
+      await canonicalGenerate(input, { mode: 'edit', model: { endpointTypes: [endpoint] } })
+      expect(lastGenerateCall()).toMatchObject({ mode: 'edit' })
+      if (acceptsMask) expect(lastGenerateCall()).toHaveProperty('mask', maskDataUrl)
+      else expect(lastGenerateCall()).not.toHaveProperty('mask')
+    }
+  )
+
   it('drops a stale mask when generating without a base image', async () => {
     await canonicalGenerate(makeInput({}, { providerId: 'gemini', model: 'gemini-nano-banana-3', maskDataUrl }), {
       mode: 'generate',

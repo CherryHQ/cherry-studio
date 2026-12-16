@@ -1849,7 +1849,7 @@
   "error.diagnosis.chat_completions_disabled": "Dieser Anbieter hat Chat Completions deaktiviert. Stellen Sie dieses Modell in den Anbietereinstellungen auf OpenAI Responses API um und versuchen Sie es erneut.",
   "error.diagnosis.codex_model_unsupported": "Codex kann dieses Modell mit dem aktuellen Konto oder der CLI-Version nicht verwenden. Wechseln Sie das Modell oder aktualisieren Sie die CLI unter Agent-Dienste und versuchen Sie es erneut.",
   "error.diagnosis.content": "Inhalt wurde vom Sicherheitssystem blockiert, bitte ändern und erneut versuchen",
-  "error.diagnosis.context_length": "Unterhaltung zu lang, bitte Verlauf löschen oder einen neuen Chat beginnen",
+  "error.diagnosis.context_length": "Der Anbieter hat die Anfrage abgelehnt, weil sie das Eingabe- oder Kontextlimit überschreitet. Kürzen Sie die Eingabe oder starten Sie einen neuen Chat.",
   "error.diagnosis.default_model_unavailable": "Die KI-Diagnose konnte nicht mit Ihrem Standardmodell ausgeführt werden. Prüfen Sie das Modell in den Einstellungen und versuchen Sie es erneut.",
   "error.diagnosis.deprecated": "Dieses Modell wurde außer Betrieb genommen, bitte wechseln Sie zu einem anderen Modell",
   "error.diagnosis.document_input_rejected": "Dieser Anbieter akzeptiert in file_data nur Bilder. Entfernen Sie das Dokument und fügen Sie den Text ein oder wählen Sie einen Anbieter, der Dokumentanhänge unterstützt.",

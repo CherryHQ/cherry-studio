@@ -2,7 +2,7 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
@@ -168,6 +168,8 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
         (code): code is string => typeof code === 'string' && code.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH
       )
     })
+    .map((code) => code.trim())
+    .filter(Boolean)
     .join('\n')
 }
 
@@ -186,18 +188,33 @@ export function stripClaudeCodeRejectionPrefix(text: string): string {
 
 // Claude Code formats HTTP rejections as `API Error: 400 {"error":{"message":"..."}}`;
 // extract the safe provider message instead of dropping the whole string as a container.
-function prefixedPayloadText(value: unknown): string {
-  if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
+function prefixedPayload(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return undefined
   const trimmed = value.trimStart()
   const stripped = trimmed.replace(HTTP_STATUS_JSON_PREFIX, '')
-  return stripped !== trimmed ? payloadText(stripped) : ''
+  return stripped !== trimmed ? stripped : undefined
+}
+
+export function getProviderErrorCodes(source: ProviderErrorSource): string {
+  return [
+    providerErrorCodes(source.responseBody),
+    providerErrorCodes(source.data),
+    providerErrorCodes(prefixedPayload(source.message))
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function classifyProviderErrorCodes(source: ProviderErrorSource): ErrorCategory {
+  const text = getProviderErrorCodes(source)
+  return text ? classifyErrorCategory({ text }) : 'unknown'
 }
 
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
   const text =
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
-    prefixedPayloadText(source.message) ||
+    payloadText(prefixedPayload(source.message)) ||
     providerPayloadText(source.message)
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
 }
@@ -325,11 +342,15 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
             ].join('\n'),
             status: value.statusCode
           })
+    const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     return {
       name: value.name,
       message,
       ...(value.statusCode === 422 && code === 'reasoning_off_unsupported' ? { providerErrorCode: code } : {}),
+      ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
+        ? { providerErrorCodeCategory: structuredCodeCategory }
+        : {}),
       providerErrorCategory:
         diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'

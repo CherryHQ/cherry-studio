@@ -12,6 +12,7 @@ import { isOptionsConfigItem } from '../form/baseConfigItem'
 import { imageGenerationToFields } from '../form/imageGenerationToFields'
 import { SIZE_PREVIEW_KEYS } from '../form/paintingSize'
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
 import { generatePainting } from './generatePainting'
@@ -42,6 +43,7 @@ function requestedSizeFromParams(params: Record<string, unknown>): string | unde
 }
 
 export interface CanonicalGenerateOptions<T extends PaintingData> {
+  model?: GenerateInput['model']
   /**
    * Throw a vendor-specific validation error before the generate call
    * fires. Use for cross-field rules that can't fit a single resolver.
@@ -199,7 +201,10 @@ export async function canonicalGenerate<T extends PaintingData>(
       : undefined
 
   // A mask only applies to an edit of the first input image.
-  const mask = mode === 'edit' && inputImageFiles.length > 0 ? painting.maskDataUrl : undefined
+  const mask =
+    mode === 'edit' && inputImageFiles.length > 0 && supportsMaskedEditing(modelId, provider, options.model)
+      ? painting.maskDataUrl
+      : undefined
 
   const submittedParams = isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues
   const requestedSize = requestedSizeFromParams(submittedParams)

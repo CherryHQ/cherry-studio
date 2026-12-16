@@ -1,6 +1,6 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { classifyProviderErrorCodes, getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
@@ -117,6 +117,18 @@ function isProviderBadRequest(error: SerializedError): boolean {
   return typeof error.message === 'string' && extractProviderRequestStatus(error.message) === 400
 }
 
+function isProviderBadRequestOrRetry(error: SerializedError): boolean {
+  if (isProviderBadRequest(error)) return true
+  if (readStructuredStatus(error) !== undefined || !isSerializedAiSdkRetryError(error)) return false
+  const terminal = error.lastError
+  return (
+    typeof terminal === 'object' &&
+    terminal !== null &&
+    !Array.isArray(terminal) &&
+    isProviderBadRequest(terminal as SerializedError)
+  )
+}
+
 /**
  * The model / provider ids from a locally raised resolution failure ("Cannot resolve modelId…",
  * "Model with id '…' not found", or "Provider with id '…' not found"). Main rejects those before
@@ -192,6 +204,8 @@ export function getErrorHttpStatus(error: SerializedError): number | undefined {
   return terminalStatus !== undefined && terminalStatus >= 500 && terminalStatus < 600 ? terminalStatus : undefined
 }
 
+const PROVIDER_AUTH_REQUIRED_PATTERN = /Authentication required for provider "([^"\r\n]+)"\./
+
 export function getProviderAuthenticationFailure(error?: SerializedError): { providerId: string } | null {
   if (!error) return null
   if (error.i18nKey === 'chat.provider_sign_in_required' && typeof error.providerId === 'string') {
@@ -199,8 +213,13 @@ export function getProviderAuthenticationFailure(error?: SerializedError): { pro
   }
   // ACP agents may preserve only the gateway's error text when wrapping an HTTP response.
   const text = getSafeProviderErrorMessage(error)
-  const providerId = /Authentication required for provider "([^"\r\n]+)"\./.exec(text)?.[1]
-  if (providerId) return { providerId }
+  const match = PROVIDER_AUTH_REQUIRED_PATTERN.exec(text)
+  if (match) {
+    const refusal = PI_GATEWAY_ROUTING_REFUSAL_PATTERN.exec(text)
+    // A status-less retry can copy a Pi rejection that quotes another provider's sign-in prompt.
+    if (refusal && refusal.index < match.index && isProviderBadRequestOrRetry(error)) return null
+    return { providerId: match[1] }
+  }
   const terminal = unwrapNestedErrors(error)[0]
   return terminal ? getProviderAuthenticationFailure(terminal) : null
 }
@@ -239,10 +258,17 @@ const PI_GATEWAY_ROUTING_REFUSAL_PATTERN = /cannot be routed through the interna
 function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
   return (
     getErrorHttpStatus(error) === undefined &&
+    !isProviderBadRequestOrRetry(error) &&
     typeof error.message === 'string' &&
     extractProviderRequestStatus(error.message) === undefined &&
     PI_GATEWAY_ROUTING_REFUSAL_PATTERN.test(error.message)
   )
+}
+
+function getStructuredProviderErrorCategory(error: SerializedError): ErrorCategory | undefined {
+  if (isErrorCategory(error.providerErrorCodeCategory)) return error.providerErrorCodeCategory
+  const category = classifyProviderErrorCodes(error)
+  return category === 'unknown' ? undefined : category
 }
 
 function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit'): boolean {
@@ -253,6 +279,7 @@ function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit
   // A provider can report its own failure before quoting a previous Pi refusal.
   if (classifyErrorCategory({ text: detail.slice(0, refusal.index) }) === category) return false
   const suffix = detail.slice(refusal.index + refusal[0].length)
+  if (category === 'auth' && PROVIDER_AUTH_REQUIRED_PATTERN.test(suffix)) return true
   const downstream = suffix.search(/\bdownstream\b/i)
   return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
@@ -376,7 +403,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory => {
     if (!isProviderBadRequest(source)) return category
     if (category === 'stream') return 'bad_request'
-    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) return 'bad_request'
+    if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(source, category)) {
+      const structuredCodeCategory = getStructuredProviderErrorCategory(source)
+      return structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
+        ? structuredCodeCategory
+        : 'bad_request'
+    }
     return category
   }
 
