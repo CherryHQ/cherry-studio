@@ -6,7 +6,12 @@
  */
 import { resolve } from 'node:path'
 
-import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
+import {
+  insertAgentSessionMessages,
+  linkSessionMessageChain,
+  seedSessionRoot,
+  setupTestDatabase
+} from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +24,7 @@ import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import type { DbType } from '@data/db/types'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -102,6 +108,8 @@ function seedPreviousRelease(db: DbType) {
       data: { parts: [{ type: 'text', text: `${sessionId} result` }] },
       status: 'success'
     })
+    // The previous release reads a conversation along its selected branch.
+    linkSessionMessageChain(db, sessionId, [`${sessionId}-reply`])
   }
   db.insert(jobTable)
     .values([
@@ -134,6 +142,14 @@ function upgrade(db: DbType) {
   db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
 }
 
+/** The texts a conversation shows, read the way the app reads it. */
+function shownTexts(sessionId: string) {
+  return agentSessionMessageService
+    .listSessionMessages(sessionId)
+    .items.flatMap((message) => message.data.parts ?? [])
+    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+}
+
 function messageIds(db: DbType, sessionId: string) {
   return db
     .select({ id: agentSessionMessageTable.id })
@@ -162,6 +178,9 @@ describe('upgrading task conversations (AC16)', () => {
       perRunBefore
     )
     expect(messageIds(dbh.db, 'per-run')).toEqual(perRunMessages)
+    // Catches an upgrade that keeps the rows but leaves a conversation showing none of them.
+    expect(shownTexts('per-run')).toEqual(['per-run result'])
+    expect(shownTexts('bound')).toEqual(['bound result'])
     expect(agentSessionService.getById('per-run').name).toBe('Digest')
     const ordinary = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
     expect(ordinary).toContain('bound')
