@@ -31,6 +31,7 @@ import p_lanyun from './lanyun'
 import p_litellm from './litellm'
 import p_lmstudio from './lmstudio'
 import p_longcat from './longcat'
+import p_lunomi from './lunomi'
 import p_mimo from './mimo'
 import p_minimax from './minimax'
 import p_minimax_global from './minimax-global'
@@ -139,5 +140,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_lunomi
 ]

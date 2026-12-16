@@ -12,6 +12,7 @@ import { SystemProviderIds } from '@shared/utils/systemProviderId'
 import { type AppProviderId, appProviderIds } from '../types'
 import { getBaseUrl } from '../utils/provider'
 import { resolveGatewayRoute } from './gatewayRouting'
+import { lunomiRoutes } from './lunomi'
 
 export interface ResolvedEndpoint {
   /** `undefined` when neither model nor provider declares an endpoint. */
@@ -57,14 +58,22 @@ export function resolveEffectiveEndpoint(
   preferredEndpointType?: EndpointType
 ): ResolvedEndpoint {
   const gatewayRoute = resolveGatewayRoute(provider, model)
+  const routes = lunomiRoutes(provider)
   const preferred =
     preferredEndpointType &&
     model.endpointTypes?.includes(preferredEndpointType) &&
+    // Imported models outlive host edits. Never send a relay key to a stale preset URL.
+    (!routes || routes.includes(preferredEndpointType)) &&
     provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
       ? preferredEndpointType
       : undefined
   const endpointType =
-    preferred ?? model.endpointTypes?.[0] ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
+    preferred ??
+    (routes && provider.defaultChatEndpoint && model.endpointTypes?.includes(provider.defaultChatEndpoint)
+      ? provider.defaultChatEndpoint
+      : model.endpointTypes?.[0]) ??
+    gatewayRoute?.endpointType ??
+    provider.defaultChatEndpoint
   const providerOptionsKey =
     gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
@@ -73,7 +82,13 @@ export function resolveEffectiveEndpoint(
 export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {
   const endpointType = ENDPOINT_TYPE.OPENAI_EMBEDDINGS
   if (model.endpointTypes?.includes(endpointType)) {
-    return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
+    const fallback = lunomiRoutes(provider)?.includes(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+      ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      : endpointType
+    return {
+      endpointType,
+      baseUrl: provider.endpointConfigs?.[endpointType]?.baseUrl || getBaseUrl(provider, fallback)
+    }
   }
   return resolveEffectiveEndpoint(provider, model)
 }

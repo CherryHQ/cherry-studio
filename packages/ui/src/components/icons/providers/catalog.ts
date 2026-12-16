@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 177
+ * Generated at: 2026-12-14T22:28:58.307Z
+ * Total icons: 178
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -100,6 +100,7 @@ import { LitellmIcon } from './litellm/litellm'
 import { LmstudioIcon } from './lmstudio'
 import { LongcatIcon } from './longcat'
 import { LovableIcon } from './lovable/lovable'
+import { LunomiIcon } from './lunomi/lunomi'
 import { MacosIcon } from './macos'
 import { McpIcon } from './mcp'
 import { McpsoIcon } from './mcpso'
@@ -280,6 +281,7 @@ export const PROVIDER_ICON_CATALOG = {
   lmstudio: LmstudioIcon,
   longcat: LongcatIcon,
   lovable: LovableIcon,
+  lunomi: LunomiIcon,
   macos: MacosIcon,
   mcp: McpIcon,
   mcpso: McpsoIcon,

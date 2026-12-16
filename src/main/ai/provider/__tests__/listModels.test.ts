@@ -18,7 +18,7 @@ import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@s
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { resolveEffectiveEndpoint } from '../endpoint'
+import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
 import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
@@ -2344,6 +2344,104 @@ describe('listModels — Poe declared chat endpoints', () => {
     aiSdkGetFromApiMock.mockRejectedValue(new Error('listing failed'))
     expect(await listModels(provider)).toEqual({ models: [] })
     await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toThrow('listing failed')
+  })
+})
+
+describe('listModels — Lunomi routing', () => {
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const anthropic = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const baseUrl = 'https://api.lunomi.io/v1'
+  const provider = makeProvider({
+    id: 'lunomi',
+    defaultChatEndpoint: chat,
+    endpointConfigs: {
+      [chat]: { baseUrl },
+      [responses]: { baseUrl },
+      [anthropic]: { baseUrl: 'https://api.lunomi.io' }
+    }
+  })
+
+  it.each([chat, responses, anthropic])('uses the selected default %s with stock URLs', async (endpoint) => {
+    const preset = makeProvider({ ...provider, defaultChatEndpoint: endpoint })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { data: [{ id: 'deepseek-v4.1-flash-uncensored' }, { id: 'eg2-web3-v2' }] }
+    })
+    const { models } = await listModels(preset, undefined, { throwOnError: true })
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledWith(expect.objectContaining({ url: baseUrl + '/models' }))
+    const model = makeModel({ ...models[0] })
+    expect(resolveEffectiveEndpoint(preset, model).endpointType).toBe(endpoint)
+    for (const preferred of [chat, responses, anthropic]) {
+      expect(resolveEffectiveEndpoint(preset, model, preferred).endpointType).toBe(preferred)
+    }
+    expect(resolveEmbeddingEndpoint(preset, makeModel({ ...models[1] })).baseUrl).toBe(baseUrl)
+  })
+
+  it.each([chat, responses, anthropic])('skips stale routes after editing %s', async (endpoint) => {
+    const custom = 'https://relay.example/v1'
+    const preset = makeProvider({
+      ...provider,
+      endpointConfigs: { ...provider.endpointConfigs, [endpoint]: { baseUrl: custom } }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'deepseek-v4.1-flash-uncensored' }] } })
+    const { models } = await listModels(preset, undefined, { throwOnError: true })
+    for (const preferred of [anthropic, responses]) {
+      const expected = endpoint === chat || endpoint === preferred ? chat : preferred
+      expect(resolveEffectiveEndpoint(preset, makeModel({ ...models[0] }), preferred)).toMatchObject({
+        endpointType: expected,
+        baseUrl: preset.endpointConfigs?.[expected]?.baseUrl
+      })
+    }
+  })
+
+  it.each(['lunomi', 'lunomi-copy'])('honors supported endpoint preferences on %s', async (id) => {
+    const preset = makeProvider({ ...provider, id, presetProviderId: id === 'lunomi' ? undefined : 'lunomi' })
+    const data = [
+      { id: 'deepseek-v4.1-flash-uncensored' },
+      { id: 'deepseek-v4.1-flash-uncensored-1214-nothink' },
+      { id: 'deepseek-v4.1-flash-uncensored-1214' },
+      { id: 'deepseek-v4.1-flash-uncensored-nothink' },
+      { id: 'qwen4-35b-a3b-uncensored' },
+      { id: 'qwen4-35b-a3b-uncensored-nothink' },
+      { id: 'eg2-web3-v2' },
+      { id: 'pplx-web3-v2' },
+      { id: 'unknown-model' }
+    ]
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data } })
+    const { models } = await listModels(preset, undefined, { throwOnError: true })
+    expect(models).toHaveLength(data.length)
+    for (const found of models.slice(0, 6)) {
+      const model = makeModel({ ...found })
+      expect(resolveEffectiveEndpoint(preset, model)).toMatchObject({ endpointType: chat, baseUrl })
+      expect(resolveEffectiveEndpoint(preset, model, responses)).toMatchObject({ endpointType: responses, baseUrl })
+      expect(resolveEffectiveEndpoint(preset, model, anthropic)).toMatchObject({
+        endpointType: anthropic,
+        baseUrl: 'https://api.lunomi.io'
+      })
+    }
+    const relay = 'https://relay.example/v1'
+    const edited = makeProvider({
+      ...preset,
+      endpointConfigs: { ...preset.endpointConfigs, [chat]: { baseUrl: relay } }
+    })
+    const imported = makeModel({ ...models[0] })
+    for (const preferred of [responses, anthropic]) {
+      expect(resolveEffectiveEndpoint(edited, imported, preferred)).toMatchObject({
+        endpointType: chat,
+        baseUrl: relay
+      })
+    }
+    for (const found of models.slice(6, 8)) {
+      const model = makeModel({ ...found })
+      expect(found.capabilities).toContain(MODEL_CAPABILITY.EMBEDDING)
+      expect(found.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_EMBEDDINGS])
+      expect(resolveEmbeddingEndpoint(preset, model)).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_EMBEDDINGS,
+        baseUrl
+      })
+      expect(resolveEmbeddingEndpoint(edited, model).baseUrl).toBe(relay)
+    }
+    expect(models[8].endpointTypes).toBeUndefined()
   })
 })
 

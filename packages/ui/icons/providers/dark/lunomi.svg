@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" fill="none">
+<rect width="120" height="120" fill="#171717"/>
+<defs>
+<linearGradient id="lunomi-fade-dark" x1="458" y1="0" x2="514" y2="0" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#6eeedc" stop-opacity="0"/>
+<stop offset="1" stop-color="#6eeedc"/>
+</linearGradient>
+</defs>
+<g transform="translate(18 18) scale(0.28) translate(-283 -169)">
+<path d="M314 200.5A27.5 27.5 0 0 1 369 200.5V407A12 12 0 0 0 381 419H522L538 404H552C552 440 535 465 505 465H400A86 86 0 0 1 314 379Z" fill="#f2f4f6"/>
+<path d="M462 419H522L538 404H552C552 440 535 465 505 465H462Z" fill="url(#lunomi-fade-dark)"/>
+<path d="M406 389C402 352 431 332 461 332C484 332 500 345 504 365C524 360 541 380 538 404C537 420 531 433 519 440" fill="none" stroke="#6eeedc" stroke-width="30" stroke-linejoin="round"/>
+</g>
+</svg>

@@ -53,6 +53,7 @@ const providerKeyMap = {
   lanyun: 'provider.lanyun',
   litellm: 'provider.litellm',
   lmstudio: 'provider.lmstudio',
+  lunomi: 'provider.lunomi',
   minimax: 'provider.minimax',
   mistral: 'provider.mistral',
   modelscope: 'provider.modelscope',
