@@ -22,11 +22,11 @@ import { doctorSettingsPath } from '@shared/utils/doctor'
 const logger = loggerService.withContext('AppMenuService')
 
 const appMenuCommands = {
-  'app.settings.open': 'settings.title',
-  'app.zoom.reset': 'appMenu.resetZoom',
-  'app.zoom.in': 'appMenu.zoomIn',
-  'app.zoom.out': 'appMenu.zoomOut'
-} as const satisfies Partial<Record<CommandId, string>>
+  'app.settings.open': () => t('settings.title'),
+  'app.zoom.reset': () => t('appMenu.resetZoom'),
+  'app.zoom.in': () => t('appMenu.zoomIn'),
+  'app.zoom.out': () => t('appMenu.zoomOut')
+} as const satisfies Partial<Record<CommandId, () => string>>
 
 const getShortcutAccelerator = (command: CommandId): string | undefined => {
   const commandDefinition = findCommandDefinition(command)
@@ -91,7 +91,7 @@ export class AppMenuService extends BaseService {
     const getCommandItem = (command: keyof typeof appMenuCommands): NativeCommandMenuItem => ({
       type: 'command',
       command,
-      label: t(appMenuCommands[command]),
+      label: appMenuCommands[command](),
       enabled: true,
       shortcutLabel: '',
       accelerator: getShortcutAccelerator(command)
