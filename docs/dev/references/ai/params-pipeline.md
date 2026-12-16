@@ -292,6 +292,13 @@ Anthropic-compatible non-Claude models can defer to the endpoint instead of
 inheriting an SDK fallback; unrecognized Claude aliases retain the SDK's Claude
 fallback because Anthropic requires `max_tokens`.
 
+For LM Studio's Anthropic Messages endpoint, its transport wrapper
+(`src/main/ai/provider/lmstudio/`) resolves the active context window from
+`/api/v1/models` when an outgoing `/v1/messages` request omits `max_tokens`, injects
+an 80% output budget (falling back to the configured `contextWindow` and finally
+`8192` only when no window is known), and bypasses the lookup whenever an explicit
+or catalog `max_tokens` is already present.
+
 Flat provider params and request-body service tier values are collected as data
 until sampling filtering finishes. Only then is a request-local fetch wrapper
 installed with the filtered body parameters; capturing them earlier would let
