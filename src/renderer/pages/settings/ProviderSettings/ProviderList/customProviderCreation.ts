@@ -1,6 +1,6 @@
 import { trim } from 'es-toolkit/compat'
 
-import { formatApiHost, validateApiHost } from '@renderer/utils/api'
+import { appendUrlPath, formatApiHost, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig } from '@shared/data/types/provider'
 
@@ -85,7 +85,7 @@ export function buildCustomProviderEndpointPreview(baseUrl: string, endpointType
 
   const formattedHost =
     endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? formatApiHost(value, true, 'v1beta') : formatApiHost(value)
-  return `${formattedHost}${ENDPOINT_PATHS[endpointType]}`
+  return appendUrlPath(formattedHost, ENDPOINT_PATHS[endpointType])
 }
 
 export function findInvalidCustomProviderCreationUrl(

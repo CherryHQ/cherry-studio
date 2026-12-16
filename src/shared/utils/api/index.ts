@@ -1,4 +1,5 @@
 export {
+  appendUrlPath,
   formatApiHost,
   formatApiKeys,
   formatOllamaApiHost,
@@ -8,7 +9,10 @@ export {
   isWithTrailingSharp,
   joinApiKeyString,
   maskApiKey,
+  replaceUrlPathEnd,
   splitApiKeyString,
+  splitUrlParts,
+  stripUrlQuery,
   withoutTrailingApiVersion,
   withoutTrailingSharp,
   withoutTrailingSlash

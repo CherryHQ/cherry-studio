@@ -150,3 +150,25 @@ describe('custom provider creation', () => {
     ).toBeNull()
   })
 })
+
+it.each([
+  [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, '/chat/completions'],
+  [ENDPOINT_TYPE.OPENAI_RESPONSES, '/responses'],
+  [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, '/messages'],
+  [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, '/models/{model}:generateContent'],
+  [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, '/images/generations'],
+  [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, '/images/edits']
+] as const)('previews %s before the gateway query', (endpoint, path) => {
+  const host = 'https://open.cherryin.ai/relay/v1'
+  expect(buildCustomProviderEndpointPreview(host + '?qa=1', endpoint)).toBe(`${host}${path}?qa=1`)
+})
+
+it.each([
+  ['https://example.com', 'https://example.com/v1'],
+  ['https://example.com/v1/', 'https://example.com/v1'],
+  ['http://127.0.0.1:8000/custom#', 'http://127.0.0.1:8000/custom']
+])('previews chat for %s', (host, base) => {
+  expect(buildCustomProviderEndpointPreview(host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(
+    base + '/chat/completions'
+  )
+})

@@ -21,10 +21,14 @@ import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
+  appendUrlPath,
   formatApiHost,
   formatOllamaApiHost,
   isBareVertexApiHost,
   isWithTrailingSharp,
+  replaceUrlPathEnd,
+  splitUrlParts,
+  stripUrlQuery,
   withoutTrailingApiVersion,
   withoutTrailingSlash
 } from '@shared/utils/api'
@@ -47,7 +51,9 @@ import {
   getExtraHeaders,
   getProviderAppHeaders,
   headersWithoutCredentials,
-  routeToEndpoint
+  routeToEndpoint,
+  setProviderQueryParam,
+  withBaseQueryParams
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
 import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
@@ -106,7 +112,7 @@ export interface ResolvedProviderAiSdkConfig {
 function formatBaseURL(baseURL: string, provider: Provider, endpointType?: EndpointType): string {
   if (!baseURL) return ''
 
-  const appendApiVersion = !isWithTrailingSharp(baseURL)
+  const appendApiVersion = !isWithTrailingSharp(baseURL.trim())
 
   // Preserve the v1 Vertex contract before generic endpoint formatting:
   // official bare hosts are SDK-derived, while every explicit override keeps
@@ -126,9 +132,10 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
   // Google serves OpenAI-compatible chat under a separate prefix from native Gemini.
   if (
     endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
-    withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
+    appendApiVersion &&
+    withoutTrailingSlash(splitUrlParts(baseURL.trim()).path) === 'https://generativelanguage.googleapis.com/v1beta'
   ) {
-    return 'https://generativelanguage.googleapis.com/v1beta/openai'
+    return appendUrlPath(baseURL.trim(), '/openai')
   }
 
   // Provider-driven formatting (for providers without endpoint type info)
@@ -166,9 +173,7 @@ function deriveImageBaseURL(provider: Provider): string {
     provider,
     ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   )
-  const normalized = withoutTrailingSlash(baseURL) ?? baseURL
-  const compatSuffix = '/compatible-mode/v1'
-  return normalized.endsWith(compatSuffix) ? normalized.slice(0, -compatSuffix.length) : normalized
+  return replaceUrlPathEnd(withoutTrailingSlash(baseURL), /\/compatible-mode\/v1$/)
 }
 
 // ── SDK Config Building ──
@@ -239,7 +244,8 @@ export async function resolveProviderAiSdkConfig(
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
   const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
-  const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
+  const { baseURL: rawBaseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
+  const { url: baseURL, query: baseQuery } = stripUrlQuery(rawBaseURL)
   const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
   const ctx: BuilderContext = {
@@ -450,7 +456,19 @@ export async function resolveProviderAiSdkConfig(
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  const providerFetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  const settings = config.providerSettings
+  // Some builders select a different configured host from the default endpoint.
+  let target = { url: baseURL, query: baseQuery }
+  if ('baseURL' in settings && typeof settings.baseURL === 'string' && settings.baseURL.includes('?')) {
+    target = stripUrlQuery(settings.baseURL)
+    settings.baseURL = target.url
+  }
+  if ('imageBaseURL' in settings && typeof settings.imageBaseURL === 'string' && settings.imageBaseURL.includes('?')) {
+    target = stripUrlQuery(settings.imageBaseURL)
+    settings.imageBaseURL = target.url
+  }
+  settings.fetch = withBaseQueryParams(providerFetch, target.query, target.url)
 
   return {
     config,
@@ -503,7 +521,7 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   // formatted one in baseConfig has `/v1` tacked on, which the codex path rejects.
   const rawBaseUrl =
     getBaseUrl(ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://chatgpt.com/backend-api/codex'
-  const baseURL = rawBaseUrl.replace(/\/+$/, '')
+  const baseURL = replaceUrlPathEnd(rawBaseUrl, /\/+$/)
 
   return {
     providerId: 'openai',
@@ -557,7 +575,7 @@ function buildGrokCliConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   // `/responses`); the formatted one in baseConfig would double the `/v1`.
   const rawBaseUrl =
     getBaseUrl(ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://cli-chat-proxy.grok.com/v1'
-  const baseURL = rawBaseUrl.replace(/\/+$/, '')
+  const baseURL = replaceUrlPathEnd(rawBaseUrl, /\/+$/)
 
   return {
     providerId: 'openai',
@@ -681,7 +699,7 @@ function buildComfyuiConfig(ctx: BuilderContext): ProviderConfig<'comfyui'> {
     endpoint: ctx.endpoint,
     providerSettings: {
       ...ctx.baseConfig,
-      baseURL: normalizeComfyuiBaseUrl(ctx.resolvedBaseUrl),
+      baseURL: normalizeComfyuiBaseUrl(stripUrlQuery(ctx.resolvedBaseUrl).url),
       headers: headersWithoutCredentials(ctx.actualProvider)
     }
   }
@@ -817,8 +835,8 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
     providerSettings: {
       ...ctx.baseConfig,
       endpointType: cherryinEndpointType,
-      anthropicBaseURL,
-      geminiBaseURL,
+      anthropicBaseURL: stripUrlQuery(anthropicBaseURL).url,
+      geminiBaseURL: stripUrlQuery(geminiBaseURL).url,
       headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
     }
   }
@@ -882,7 +900,7 @@ function buildAzureConfig(
     // The Azure SDK treats non-Azure hosts as complete URLs, so preserve Cherry's v1/version contract here.
     providerSettings.fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input)
-      url.searchParams.set('api-version', apiVersion || 'v1')
+      setProviderQueryParam(url, 'api-version', apiVersion || 'v1')
       return customFetch(url, init)
     }
   }
@@ -980,7 +998,7 @@ function buildEndpointBaseURLs(provider: Provider): Partial<Record<EndpointType,
   const entries = Object.entries(provider.endpointConfigs ?? {}).flatMap(([endpointType, config]) => {
     if (!config?.baseUrl) return []
     const formatted = formatBaseURL(config.baseUrl, provider, endpointType as EndpointType)
-    return [[endpointType, routeToEndpoint(formatted).baseURL] as const]
+    return [[endpointType, stripUrlQuery(routeToEndpoint(formatted).baseURL).url] as const]
   })
   return Object.fromEntries(entries)
 }

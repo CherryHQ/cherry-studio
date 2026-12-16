@@ -48,3 +48,19 @@ describe('buildHostEndpointPreviews — Azure apiVersion', () => {
     expect(hostPreview).toBe(`https://example.openai.azure.com/v1/responses?apiVersion=${previewVersion}`)
   })
 })
+
+it('preserves gateway queries on both settings previews and combines Azure parameters', () => {
+  const params = {
+    ...buildAzureParams(),
+    apiHost: 'https://example.com/relay?qa=1',
+    anthropicApiHost: 'https://example.com/v1/?qa=2'
+  }
+  expect(buildHostEndpointPreviews(params)).toEqual({
+    hostPreview: 'https://example.com/relay/v1/chat/completions?qa=1&apiVersion=v1',
+    anthropicHostPreview: 'https://example.com/v1/messages?qa=2'
+  })
+  expect(
+    buildHostEndpointPreviews({ ...params, provider: { ...params.provider, id: 'custom', authType: 'api-key' } })
+      .hostPreview
+  ).toBe('https://example.com/relay/v1/chat/completions?qa=1')
+})

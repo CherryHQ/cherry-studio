@@ -1,8 +1,10 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import {
+  appendUrlPath,
   formatApiHost,
   formatApiKeys,
+  formatOllamaApiHost,
   getTrailingApiVersion,
   hasApiVersion,
   isBareVertexApiHost,
@@ -387,4 +389,21 @@ describe('api', () => {
       expect(isBareVertexApiHost(host)).toBe(false)
     })
   })
+})
+
+it('normalizes only the path when a gateway query contains slashes', () => {
+  const host = 'https://example.com/relay'
+  const query = '?tag=a+b&tag=c%20d&route=/v1/'
+  expect(formatApiHost(host + query)).toBe(host + '/v1' + query)
+  expect(formatApiHost(host + '/v1/' + query)).toBe(host + '/v1' + query)
+  expect(formatApiHost(host + query + '#')).toBe(host + query)
+  expect(getTrailingApiVersion(host + '/v1beta' + query)).toBe('v1beta')
+  expect(withoutTrailingApiVersion(host + '/v1/' + query)).toBe(host + query)
+})
+
+it('retains template syntax, original query encoding and fragments when adding paths', () => {
+  expect(appendUrlPath('https://example.com/v1/?tag=a+b&tag=a%20b#part', '/models/{model}?alt=sse')).toBe(
+    'https://example.com/v1/models/{model}?tag=a+b&tag=a%20b&alt=sse#part'
+  )
+  expect(formatOllamaApiHost('http://localhost:11434/v1/?qa=1')).toBe('http://localhost:11434/api?qa=1')
 })

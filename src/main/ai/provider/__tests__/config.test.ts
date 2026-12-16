@@ -870,7 +870,10 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.baseURL).toMatch(/\/openai$/)
     })
 
-    it('preserves v1 Responses URLs and the configured API version for custom gateways', async () => {
+    it.each([
+      ['', ''],
+      ['?tag=a%20b&tag=c+d&api-version=old', 'tag=a%20b&tag=c+d&']
+    ])('keeps Azure Responses query %s', async (query, expected) => {
       vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
       const provider = makeProvider({
         id: 'azure-openai',
@@ -879,7 +882,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
         endpointConfigs: {
           [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
-            baseUrl: 'https://proxy.example.com',
+            baseUrl: 'https://proxy.example.com' + query,
             adapterFamily: 'azure-responses'
           }
         }
@@ -904,7 +907,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiVersion).toBe('2025-04-01-preview')
       expect(settings.useDeploymentBasedUrls).toBeUndefined()
       expect(net.fetch).toHaveBeenCalledWith(
-        'https://proxy.example.com/openai/v1/responses?api-version=2025-04-01-preview',
+        `https://proxy.example.com/openai/v1/responses?${expected}api-version=2025-04-01-preview`,
         expect.objectContaining({ method: 'POST' })
       )
     })
@@ -1492,6 +1495,27 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       await expectNativeSubmit(config, 'https://maas.qianwenaiapi.com')
     })
 
+    it('keeps the Responses query when the DashScope image base URL has no query', async () => {
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          ...dashscopeEndpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            baseUrl: 'https://responses.example.com/v1?qa=1',
+            adapterFamily: 'openai'
+          }
+        }
+      })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+      const settings = config.providerSettings as { baseURL: string; fetch: typeof fetch }
+      await settings.fetch(`${settings.baseURL}/responses`, { method: 'POST' })
+
+      expect(String(vi.mocked(net.fetch).mock.calls[0][0])).toBe('https://responses.example.com/v1/responses?qa=1')
+    })
+
     it('propagates the chat-derived image base URL to Responses settings', async () => {
       const provider = makeProvider({ ...dashscopeProvider, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES })
 
@@ -1698,6 +1722,10 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
   describe('generic / openai-compatible fallback', () => {
     it.each([
+      [
+        'https://generativelanguage.googleapis.com/v1beta/?qa=1',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions?qa=1'
+      ],
       [
         'https://generativelanguage.googleapis.com/v1beta/',
         'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'

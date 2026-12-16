@@ -13,6 +13,38 @@ const TRAILING_VERSION_REGEX = /\/v\d+(?:alpha|beta)?\/?$/i
  */
 const VERSION_REGEX = /\/v\d+(?:alpha|beta)?(?:\/|$)/i
 
+export function splitUrlParts(url: string) {
+  const hashIndex = url.indexOf('#')
+  const hash = hashIndex < 0 ? '' : url.slice(hashIndex)
+  const beforeHash = hashIndex < 0 ? url : url.slice(0, hashIndex)
+  const index = beforeHash.indexOf('?')
+  return {
+    path: index < 0 ? beforeHash : beforeHash.slice(0, index),
+    query: index < 0 ? '' : beforeHash.slice(index + 1),
+    hash
+  }
+}
+
+// Keep templates and signed query strings byte-for-byte intact.
+export function appendUrlPath(baseUrl: string, suffix: string): string {
+  const base = splitUrlParts(baseUrl)
+  const tail = splitUrlParts(suffix)
+  const path = tail.path.startsWith('/') ? base.path.replace(/\/+$/, '') : base.path
+  const query = [base.query, tail.query].filter(Boolean).join('&')
+  return path + tail.path + (query ? '?' + query : '') + (tail.hash || base.hash)
+}
+
+export function stripUrlQuery(url: string) {
+  const { path, query } = splitUrlParts(url)
+  return { url: path.replace(/\/+$/, ''), query }
+}
+
+export function replaceUrlPathEnd(url: string, pattern: RegExp, replacement = ''): string {
+  if (!url.includes('?')) return url.replace(pattern, replacement)
+  const { path } = splitUrlParts(url)
+  return path.replace(pattern, replacement) + url.slice(path.length)
+}
+
 /**
  * Formats an API key string.
  *
@@ -67,7 +99,7 @@ export function hasApiVersion(host?: string): boolean {
     return VERSION_REGEX.test(url.pathname)
   } catch {
     // If the input cannot be parsed as a full URL, treat it as a path and test directly.
-    return VERSION_REGEX.test(host)
+    return VERSION_REGEX.test(splitUrlParts(host).path)
   }
 }
 
@@ -89,7 +121,8 @@ export function hasApiVersion(host?: string): boolean {
  * getTrailingApiVersion('https://api.example.com') // undefined
  */
 export function getTrailingApiVersion(url: string): string | undefined {
-  const match = url.match(TRAILING_VERSION_REGEX)
+  if (url.includes('#')) return undefined
+  const match = splitUrlParts(url).path.match(TRAILING_VERSION_REGEX)
 
   if (match) {
     // Extract version without leading slash and trailing slash
@@ -115,7 +148,7 @@ export function getTrailingApiVersion(url: string): string | undefined {
  * withoutTrailingApiVersion('https://api.example.com') // 'https://api.example.com'
  */
 export function withoutTrailingApiVersion(url: string): string {
-  return url.replace(TRAILING_VERSION_REGEX, '')
+  return replaceUrlPathEnd(url, TRAILING_VERSION_REGEX)
 }
 
 /**
@@ -131,7 +164,7 @@ export function withoutTrailingApiVersion(url: string): string {
  * ```
  */
 export function withoutTrailingSlash(url: string): string {
-  return url.replace(/\/$/, '')
+  return replaceUrlPathEnd(url, /\/$/)
 }
 
 /**
@@ -181,18 +214,17 @@ export function withoutTrailingSharp(url: string): string {
  * formatApiHost('https://api.example.com/v2', true, 'v1') // Returns 'https://api.example.com/v2'
  */
 export function formatApiHost(host?: string, supportApiVersion: boolean = true, apiVersion: string = 'v1'): string {
-  const normalizedHost = withoutTrailingSlash(trim(host))
+  const trimmed = trim(host)
+  if (trimmed.endsWith('#')) return withoutTrailingSharp(trimmed)
+  const normalizedHost = withoutTrailingSlash(trimmed)
   if (!normalizedHost) {
     return ''
   }
 
-  const shouldAppendApiVersion = !(normalizedHost.endsWith('#') || !supportApiVersion || hasApiVersion(normalizedHost))
-
-  if (shouldAppendApiVersion) {
-    return `${normalizedHost}/${apiVersion}`
-  } else {
-    return withoutTrailingSharp(normalizedHost)
-  }
+  if (!supportApiVersion || hasApiVersion(normalizedHost)) return normalizedHost
+  return normalizedHost.includes('?')
+    ? appendUrlPath(normalizedHost, `/${apiVersion}`)
+    : `${normalizedHost}/${apiVersion}`
 }
 
 /**
@@ -222,9 +254,6 @@ export function isBareVertexApiHost(host: string): boolean {
  * append `/api`.
  */
 export function formatOllamaApiHost(host: string): string {
-  const normalizedHost = withoutTrailingSlash(host)
-    ?.replace(/\/v1$/, '')
-    ?.replace(/\/api$/, '')
-    ?.replace(/\/chat$/, '')
-  return formatApiHost(normalizedHost + '/api', false)
+  const normalizedHost = replaceUrlPathEnd(withoutTrailingSlash(host), /(?:\/chat)?(?:\/api)?(?:\/v1)?$/, '/api')
+  return formatApiHost(normalizedHost, false)
 }
