@@ -44,6 +44,7 @@ import {
   isVertexProvider,
   matchesPreset
 } from '@shared/utils/provider'
+import { resolveModelListingRoute } from '@shared/utils/providerTopology'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { customFetch } from '../utils/customFetch'
@@ -1108,18 +1109,40 @@ async function listOpenAICompatibleModels(
   warnSkippedOpenAIModelEntries(provider.id, response)
   const models: Partial<Model>[] = []
   const unsupportedModelIds: string[] = []
-  const candidates = dedup(response.data, (m) => m.id).filter(
-    (m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m)
-  )
-  for (const m of candidates) {
-    const endpoints = resolveOpenAICompatibleEndpoints(provider, m.supported_endpoints)
+  // A catalog can split one model's usable routes across multiple rows.
+  for (const [id, entries] of Map.groupBy(response.data, (m) => m.id.trim())) {
+    if (!id) continue
+    const eligible = entries.filter(
+      (m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m)
+    )
+    if (!eligible.length) continue
+
+    const implicit = eligible.find((m) => !m.supported_endpoints?.length)
+    const endpoints = implicit
+      ? {}
+      : resolveOpenAICompatibleEndpoints(
+          provider,
+          eligible.flatMap((m) => m.supported_endpoints ?? [])
+        )
     if (!endpoints) {
-      unsupportedModelIds.push(m.id)
+      unsupportedModelIds.push(eligible[0].id)
       continue
     }
-    models.push(toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by, ...endpoints }))
+    const model =
+      implicit ??
+      (eligible.length > 1
+        ? eligible.find((m) => resolveOpenAICompatibleEndpoints(provider, m.supported_endpoints))
+        : undefined) ??
+      eligible[0]
+    models.push(toModel(model.id, provider, { name: model.name || model.id, ownedBy: model.owned_by, ...endpoints }))
   }
-  return unsupportedModelIds.length ? { models, unsupportedModelIds } : listing(models)
+  if (!unsupportedModelIds.length) return listing(models)
+
+  const route = resolveModelListingRoute(provider)
+  const listingBaseUrl = withoutTrailingSlash(baseUrl.trim())
+  const unsupportedModelSource =
+    route && listingBaseUrl ? { providerId: provider.id, endpoint: route.endpoint, baseUrl: listingBaseUrl } : undefined
+  return { models, unsupportedModelIds, ...(unsupportedModelSource ? { unsupportedModelSource } : {}) }
 }
 
 function resolvePoeChatEndpointTypes(

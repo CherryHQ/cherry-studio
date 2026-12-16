@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { getProviderHostTopology, resolveModelListingRoute } from '../providerTopology'
+import { getProviderHostTopology, isModelRoutedToListingSource, resolveModelListingRoute } from '../providerTopology'
 
 const provider = (endpointConfigs: Provider['endpointConfigs'], defaultChatEndpoint?: string) =>
   ({ endpointConfigs, defaultChatEndpoint }) as unknown as Provider
@@ -74,5 +74,42 @@ describe('resolveModelListingRoute', () => {
   it('has no listing source before provider configuration is available', () => {
     expect(resolveModelListingRoute(undefined)).toBeNull()
     expect(resolveModelListingRoute(provider({}))).toBeNull()
+  })
+})
+
+describe('isModelRoutedToListingSource', () => {
+  const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  it.each([
+    ['lmstudio', 'http://relay.example/api/v0', 'http://relay.example/v1', false],
+    ['perplexity', 'https://api.perplexity.ai', 'https://api.perplexity.ai/v1', false],
+    ['custom', 'https://relay.example#', 'https://relay.example', true],
+    ['custom', 'https://relay.example', 'https://relay.example', false],
+    ['nvidia', 'https://integrate.api.nvidia.com', 'https://integrate.api.nvidia.com/v1/', true]
+  ] as const)('checks %s serving URL %s against %s', (id, baseUrl, listing, expected) => {
+    const relay = { ...provider({ [endpoint]: { baseUrl } }, endpoint), id }
+    const model = { providerId: id, apiModelId: 'saved' } as Model
+    expect(isModelRoutedToListingSource(relay, model, { providerId: id, endpoint, baseUrl: listing })).toBe(expected)
+  })
+
+  it('requires every saved endpoint to use the listing route', () => {
+    const baseUrl = 'https://a.example/v1'
+    const relay = {
+      ...provider(
+        { [endpoint]: { baseUrl }, [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://b.example/v1' } },
+        endpoint
+      ),
+      id: 'custom'
+    }
+    const source = { providerId: relay.id, endpoint, baseUrl }
+    const saved = { providerId: relay.id, apiModelId: 'saved' } as Model
+    expect(isModelRoutedToListingSource(relay, saved, source)).toBe(true)
+    expect(isModelRoutedToListingSource(relay, { ...saved, endpointTypes: [endpoint] }, source)).toBe(true)
+    expect(
+      isModelRoutedToListingSource(
+        relay,
+        { ...saved, endpointTypes: [endpoint, ENDPOINT_TYPE.ANTHROPIC_MESSAGES] },
+        source
+      )
+    ).toBe(false)
   })
 })

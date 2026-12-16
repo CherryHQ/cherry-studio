@@ -25,6 +25,8 @@ import {
   MODALITY,
   MODEL_CAPABILITY
 } from '@shared/data/types/model'
+import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
+import { isModelRoutedToListingSource } from '@shared/utils/providerTopology'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
@@ -198,6 +200,43 @@ describe('OpenAI-compatible endpoint declarations', () => {
     id: 'nvidia',
     defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
     endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.test' } }
+  })
+
+  it.each([
+    { label: 'explicit chat', later: { supported_endpoints: ['/v1/chat/completions'] } },
+    { label: 'implicit chat', later: {} }
+  ])('keeps a later $label declaration for the same id', async ({ later }) => {
+    const data = [
+      { id: 'shared', supported_endpoints: ['/v1/decisions'] },
+      { id: 'shared', name: 'Available', ...later }
+    ]
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data } })
+    const result = await listModels(provider)
+    expect(result.models).toMatchObject([{ apiModelId: 'shared', name: 'Available' }])
+    expect(result.unsupportedModelIds).toBeUndefined()
+    expect(result.unsupportedModelSource).toBeUndefined()
+  })
+
+  it('combines split capabilities and reports only wholly unsupported ids once', async () => {
+    const data = [
+      { id: 'vector', supported_endpoints: ['/v1/embeddings'] },
+      { id: 'unsupported', supported_endpoints: ['/v1/decisions'] },
+      { id: 'vector', supported_endpoints: ['/v1/rerank'] },
+      { id: 'unsupported', supported_endpoints: ['/v1/decisions'] },
+      { id: 'later', output: ['decision'] },
+      { id: 'later', output: ['text'] }
+    ]
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data } })
+    const result = await listModels(provider)
+    expect(result.unsupportedModelIds).toEqual(['unsupported'])
+    expect(result.models).toMatchObject([
+      {
+        apiModelId: 'vector',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS, ENDPOINT_TYPE.JINA_RERANK],
+        capabilities: [MODEL_CAPABILITY.EMBEDDING, MODEL_CAPABILITY.RERANK]
+      },
+      { apiModelId: 'later' }
+    ])
   })
 
   it('excludes only the two decision rows from the 33-model NVIDIA list', async () => {
@@ -514,6 +553,28 @@ describe('listModels — LM Studio', () => {
       }
     })
   }
+
+  it('attributes unsupported ids to the LM Studio fallback catalog across IPC', async () => {
+    const relay = makeLmStudioProvider('http://relay.example/api/v0')
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { message: 'Not Found' } }, { status: 404 }))
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ data: [{ id: 'custom-chat', supported_endpoints: ['/v1/decisions'] }] })
+    )
+    const result = await listModels(relay, undefined, { throwOnError: true })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'http://relay.example/api/v1/models',
+      'http://relay.example/v1/models'
+    ])
+    const parsed = aiRequestSchemas['ai.provider.model.list'].output.parse(result)
+    expect(parsed.unsupportedModelIds).toEqual(['custom-chat'])
+    expect(parsed.unsupportedModelSource).toEqual({
+      providerId: relay.id,
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'http://relay.example/v1'
+    })
+    const saved = makeModel({ providerId: relay.id, id: 'lmstudio::custom-chat', apiModelId: 'custom-chat' })
+    expect(isModelRoutedToListingSource(relay, saved, parsed.unsupportedModelSource)).toBe(false)
+  })
 
   it('imports unloaded chat and embedding models from the native v1 response', async () => {
     fetchMock.mockResolvedValueOnce(Response.json(lmStudioModels))

@@ -20,23 +20,10 @@ import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding
 import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import {
-  formatApiHost,
-  formatOllamaApiHost,
-  isBareVertexApiHost,
-  isWithTrailingSharp,
-  withoutTrailingApiVersion,
-  withoutTrailingSlash
-} from '@shared/utils/api'
+import { formatApiHost, isWithTrailingSharp, withoutTrailingApiVersion, withoutTrailingSlash } from '@shared/utils/api'
 import { isGenerateImageModel } from '@shared/utils/model'
-import {
-  isAzureOpenAIProvider,
-  isGeminiProvider,
-  isOllamaProvider,
-  isVertexProvider,
-  matchesPreset,
-  resolveEndpointDialect
-} from '@shared/utils/provider'
+import { isAzureOpenAIProvider, isOllamaProvider, matchesPreset, resolveEndpointDialect } from '@shared/utils/provider'
+import { formatServingBaseUrl } from '@shared/utils/providerTopology'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { ProviderConfig } from '../types'
@@ -102,48 +89,6 @@ export interface ResolvedProviderAiSdkConfig {
   credentialReceipt: ServingCredentialReceipt
 }
 
-/** Applies endpoint-/provider-specific formatting (API version, Ollama/Gemini paths). */
-function formatBaseURL(baseURL: string, provider: Provider, endpointType?: EndpointType): string {
-  if (!baseURL) return ''
-
-  const appendApiVersion = !isWithTrailingSharp(baseURL)
-
-  // Preserve the v1 Vertex contract before generic endpoint formatting:
-  // official bare hosts are SDK-derived, while every explicit override keeps
-  // its host/port/path and receives Vertex's default /v1 when needed.
-  if (isVertexProvider(provider)) {
-    return isBareVertexApiHost(baseURL) ? '' : formatApiHost(baseURL, appendApiVersion)
-  }
-
-  // Endpoint-driven formatting
-  if (endpointType === ENDPOINT_TYPE.OLLAMA_CHAT || endpointType === ENDPOINT_TYPE.OLLAMA_GENERATE) {
-    return formatOllamaApiHost(baseURL)
-  }
-  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
-    return formatApiHost(baseURL, appendApiVersion, 'v1beta')
-  }
-
-  // Google serves OpenAI-compatible chat under a separate prefix from native Gemini.
-  if (
-    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
-    withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
-  ) {
-    return 'https://generativelanguage.googleapis.com/v1beta/openai'
-  }
-
-  // Provider-driven formatting (for providers without endpoint type info)
-  if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
-  if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
-
-  // Providers that don't append API version
-  const noVersionProviders = ['copilot', CHERRYAI_PROVIDER_ID, 'perplexity', 'newapi', 'new-api', 'azure-openai']
-  if (noVersionProviders.includes(provider.id) || noVersionProviders.includes(provider.presetProviderId ?? '')) {
-    return formatApiHost(baseURL, false)
-  }
-
-  return formatApiHost(baseURL, appendApiVersion)
-}
-
 /** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
 const IMAGE_EXTENSION_PRESETS = [
   SystemProviderIds.modelscope,
@@ -161,7 +106,7 @@ const IMAGE_EXTENSION_PRESETS = [
  * yields `https://maas.qwencloudapi.com` (chat/custom hosts track the user config).
  */
 function deriveImageBaseURL(provider: Provider): string {
-  const baseURL = formatBaseURL(
+  const baseURL = formatServingBaseUrl(
     getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS),
     provider,
     ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
@@ -238,7 +183,7 @@ export async function resolveProviderAiSdkConfig(
 
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
-  const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
+  const formattedBaseUrl = formatServingBaseUrl(baseUrl, provider, endpointType)
   const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
   const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
@@ -979,7 +924,7 @@ function buildOpenResponsesConfig(ctx: BuilderContext): ProviderConfig<'open-res
 function buildEndpointBaseURLs(provider: Provider): Partial<Record<EndpointType, string>> {
   const entries = Object.entries(provider.endpointConfigs ?? {}).flatMap(([endpointType, config]) => {
     if (!config?.baseUrl) return []
-    const formatted = formatBaseURL(config.baseUrl, provider, endpointType as EndpointType)
+    const formatted = formatServingBaseUrl(config.baseUrl, provider, endpointType as EndpointType)
     return [[endpointType, routeToEndpoint(formatted).baseURL] as const]
   })
   return Object.fromEntries(entries)

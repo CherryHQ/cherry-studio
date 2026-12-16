@@ -1,7 +1,15 @@
+import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
-import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, type Model, type ModelListingSource } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { formatApiHost } from '@shared/utils/api'
+import {
+  formatApiHost,
+  formatOllamaApiHost,
+  isBareVertexApiHost,
+  isWithTrailingSharp,
+  withoutTrailingSlash
+} from '@shared/utils/api'
+import { isVertexProvider, isGeminiProvider, isOllamaProvider } from '@shared/utils/provider'
 
 const PRIMARY_CHAT_ENDPOINT_PRIORITY: EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -77,21 +85,62 @@ export function resolveModelListingRoute(provider: Provider | undefined) {
   return endpoint && baseUrl ? { providerId: provider.id, endpoint, baseUrl } : null
 }
 
+/** Applies endpoint-/provider-specific formatting (API version, Ollama/Gemini paths). */
+export function formatServingBaseUrl(baseURL: string, provider: Provider, endpointType?: EndpointType): string {
+  if (!baseURL) return ''
+
+  const appendApiVersion = !isWithTrailingSharp(baseURL)
+
+  // The SDK derives bare Vertex hosts. Explicit overrides retain their host, port and path.
+  if (isVertexProvider(provider)) {
+    return isBareVertexApiHost(baseURL) ? '' : formatApiHost(baseURL, appendApiVersion)
+  }
+
+  // Endpoint-driven formatting
+  if (endpointType === ENDPOINT_TYPE.OLLAMA_CHAT || endpointType === ENDPOINT_TYPE.OLLAMA_GENERATE) {
+    return formatOllamaApiHost(baseURL)
+  }
+  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+    return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+  }
+
+  // Google serves OpenAI-compatible chat under a separate prefix from native Gemini.
+  if (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    return 'https://generativelanguage.googleapis.com/v1beta/openai'
+  }
+
+  // Provider-driven formatting (for providers without endpoint type info)
+  if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
+  if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+
+  // Providers that don't append API version
+  const noVersionProviders = ['copilot', CHERRYAI_PROVIDER_ID, 'perplexity', 'newapi', 'new-api', 'azure-openai']
+  if (noVersionProviders.includes(provider.id) || noVersionProviders.includes(provider.presetProviderId ?? '')) {
+    return formatApiHost(baseURL, false)
+  }
+
+  return formatApiHost(baseURL, appendApiVersion)
+}
+
 export function isModelRoutedToListingSource(
   provider: Provider | undefined,
   model: Model,
-  source: ReturnType<typeof resolveModelListingRoute>
+  source: ModelListingSource | null | undefined
 ): boolean {
   if (!provider || !source || provider.id !== source.providerId || model.providerId !== source.providerId) return false
-  const endpoint =
-    model.endpointTypes?.[0] ??
-    resolveGatewayChatRoute(provider, model)?.endpointType ??
-    provider.defaultChatEndpoint ??
-    source.endpoint
-  if (endpoint !== source.endpoint) return false
+  const listingUrl = withoutTrailingSlash(source.baseUrl.trim())
+  if (!listingUrl) return false
 
-  const baseUrl = provider.endpointConfigs?.[endpoint]?.baseUrl || resolveModelListingRoute(provider)?.baseUrl
-  const version = endpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? 'v1beta' : 'v1'
-  const listingUrl = formatApiHost(source.baseUrl)
-  return !!listingUrl && formatApiHost(baseUrl, true, version) === listingUrl
+  // A secondary route can still serve this model even when the default cannot.
+  const endpoints = model.endpointTypes?.length
+    ? model.endpointTypes
+    : [resolveGatewayChatRoute(provider, model)?.endpointType ?? provider.defaultChatEndpoint ?? source.endpoint]
+  return endpoints.every((endpoint) => {
+    if (endpoint !== source.endpoint) return false
+    const rawBaseUrl = provider.endpointConfigs?.[endpoint]?.baseUrl || resolveModelListingRoute(provider)?.baseUrl
+    return withoutTrailingSlash(formatServingBaseUrl(rawBaseUrl ?? '', provider, endpoint)) === listingUrl
+  })
 }

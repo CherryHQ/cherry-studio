@@ -477,6 +477,13 @@ export const ModelSchema = z.object({
 
 export type Model = z.infer<typeof ModelSchema>
 
+export const ModelListingSourceSchema = z.object({
+  providerId: z.string(),
+  endpoint: z.enum(objectValues(ENDPOINT_TYPE)),
+  baseUrl: z.string()
+})
+export type ModelListingSource = z.infer<typeof ModelListingSourceSchema>
+
 /**
  * The result of listing a provider's models. A provider may list entries that
  * cannot be offered as models — it drops them, and a caller that only received
@@ -492,4 +499,6 @@ export interface ListedModels<M = Partial<Model>> {
   skippedModels?: string[]
   /** Raw ids whose declared endpoints cannot be used, for explicit stale-model cleanup. */
   unsupportedModelIds?: string[]
+  /** Actual catalog base URL after any provider-specific fallback. */
+  unsupportedModelSource?: ModelListingSource
 }

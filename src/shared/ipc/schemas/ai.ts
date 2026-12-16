@@ -64,6 +64,7 @@ import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
+  ModelListingSourceSchema,
   ModelSchema,
   ServiceTierSelectionSchema,
   UniqueModelIdSchema
@@ -438,7 +439,8 @@ export const aiRequestSchemas = {
     output: z.object({
       models: z.array(ModelSchema.partial()),
       skippedModels: z.array(z.string()).optional(),
-      unsupportedModelIds: z.array(z.string()).optional()
+      unsupportedModelIds: z.array(z.string()).optional(),
+      unsupportedModelSource: ModelListingSourceSchema.optional()
     })
   }),
   'ai.provider.model.check': defineRoute({

@@ -149,6 +149,67 @@ describe('useProviderModelPullReconcile', () => {
     endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' } }
   }
 
+  const listingSource = {
+    providerId: listingProvider.id,
+    endpoint: listingProvider.defaultChatEndpoint,
+    baseUrl: 'https://a.example/v1'
+  }
+
+  it.each([
+    {
+      reason: 'LM Studio fallback',
+      provider: {
+        ...listingProvider,
+        id: 'lmstudio',
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://relay.example/api/v0' } }
+      },
+      source: { ...listingSource, providerId: 'lmstudio', baseUrl: 'http://relay.example/v1' },
+      endpointTypes: undefined
+    },
+    {
+      reason: 'secondary Messages host',
+      provider: {
+        ...listingProvider,
+        endpointConfigs: {
+          ...listingProvider.endpointConfigs,
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://b.example/v1' }
+        }
+      },
+      source: listingSource,
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    },
+    { reason: 'missing source', provider: listingProvider, source: undefined, endpointTypes: undefined }
+  ])('protects a custom model during cleanup with $reason', async ({ provider, source, endpointTypes }) => {
+    const saved = {
+      ...localModel,
+      id: provider.id + '::local-model',
+      providerId: provider.id,
+      presetModelId: null,
+      endpointTypes
+    }
+    useModelsMock.mockReturnValue({ models: [saved] })
+    useProviderMock.mockReturnValue({
+      provider: endpointTypes ? { ...provider, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES } : provider
+    })
+    const { result, rerender } = renderHook(() => useProviderModelPullReconcile(provider.id))
+    useProviderMock.mockReturnValue({ provider })
+    rerender()
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [],
+      unsupportedModelIds: [saved.apiModelId],
+      unsupportedModelSource: source
+    })
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect.soft(result.current.allModels[0].supportsChat).not.toBe(false)
+    expect.soft(result.current.staleModelIds).toEqual([])
+    await act(async () => {
+      await result.current.cleanStaleModels()
+    })
+    expect(deleteModelsMock).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['https://b.example/v1', null],
     ['https://a.example/v1', null],
@@ -165,7 +226,11 @@ describe('useProviderModelPullReconcile', () => {
       }
     })
     useModelsMock.mockReturnValue({ models: [saved] })
-    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [], unsupportedModelIds: [saved.apiModelId] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [],
+      unsupportedModelIds: [saved.apiModelId],
+      unsupportedModelSource: listingSource
+    })
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
     await act(async () => {
       await result.current.reloadModels()
@@ -183,7 +248,11 @@ describe('useProviderModelPullReconcile', () => {
     const saved = { ...localModel, presetModelId: null }
     useProviderMock.mockReturnValue({ provider: listingProvider })
     useModelsMock.mockReturnValue({ models: [saved] })
-    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [], unsupportedModelIds: [saved.apiModelId] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [],
+      unsupportedModelIds: [saved.apiModelId],
+      unsupportedModelSource: listingSource
+    })
     const { result, rerender } = renderHook(() => useProviderModelPullReconcile('openai'))
     await act(async () => {
       await result.current.reloadModels()
@@ -235,7 +304,8 @@ describe('useProviderModelPullReconcile', () => {
     useModelsMock.mockReturnValue({ models: [decision, protectedRow, other] })
     fetchResolvedProviderModelsMock.mockResolvedValueOnce({
       models: [chat],
-      unsupportedModelIds: [decision.apiModelId, protectedRow.apiModelId]
+      unsupportedModelIds: [decision.apiModelId, protectedRow.apiModelId],
+      unsupportedModelSource: listingSource
     })
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
     await act(async () => {

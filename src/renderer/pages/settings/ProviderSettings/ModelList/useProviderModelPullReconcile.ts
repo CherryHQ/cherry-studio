@@ -16,10 +16,10 @@ import { toast } from '@renderer/services/toast'
 import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
 import { MODELS_BATCH_MAX_ITEMS } from '@shared/data/api/schemas/models'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import type { Model, ModelListingSource, UniqueModelId } from '@shared/data/types/model'
 import { getRawModelId } from '@shared/utils/model'
 import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
-import { isModelRoutedToListingSource, resolveModelListingRoute } from '@shared/utils/providerTopology'
+import { isModelRoutedToListingSource } from '@shared/utils/providerTopology'
 
 import { chunkArray } from '../utils/chunkArray'
 import { getModelInUseAsDefaultUniqueModelId } from './errorMessage'
@@ -78,7 +78,7 @@ export function useProviderModelPullReconcile(providerId: string) {
   const [fetchedModels, setFetchedModels] = useState<Model[]>([])
   const [unsupported, setUnsupported] = useState<{
     ids: Set<string>
-    source: ReturnType<typeof resolveModelListingRoute>
+    source: ModelListingSource
   } | null>(null)
   const [isLoadingModels, setIsLoadingModels] = useState(false)
   const [hasLoadedCompleteRemoteModels, setHasLoadedCompleteRemoteModels] = useState(false)
@@ -134,7 +134,6 @@ export function useProviderModelPullReconcile(providerId: string) {
   const staleModelIds = useMemo(() => staleModels.map((model) => model.id), [staleModels])
 
   const loadModels = useCallback(async (): Promise<ProviderModelLoadResult | null> => {
-    const source = resolveModelListingRoute(provider)
     const sequence = ++loadModelsSequenceRef.current
     const isLatestLoad = () => sequence === loadModelsSequenceRef.current
     setIsLoadingModels(true)
@@ -142,7 +141,12 @@ export function useProviderModelPullReconcile(providerId: string) {
     setUnsupported(null)
     setLoadErrorMessage(null)
     try {
-      const { models, skippedModels = [], unsupportedModelIds } = await fetchResolvedProviderModels(providerId)
+      const {
+        models,
+        skippedModels = [],
+        unsupportedModelIds,
+        unsupportedModelSource
+      } = await fetchResolvedProviderModels(providerId)
       if (!isLatestLoad()) return null
 
       const fetched = models.filter((model) => model.name?.trim())
@@ -153,7 +157,11 @@ export function useProviderModelPullReconcile(providerId: string) {
         })
       }
       setFetchedModels(fetched)
-      setUnsupported({ ids: new Set(unsupportedModelIds), source })
+      setUnsupported(
+        unsupportedModelIds?.length && unsupportedModelSource
+          ? { ids: new Set(unsupportedModelIds), source: unsupportedModelSource }
+          : null
+      )
       setHasLoadedCompleteRemoteModels(true)
       return { models: uniqueById(fetched), error: null }
     } catch (error) {
@@ -172,7 +180,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } finally {
       if (isLatestLoad()) setIsLoadingModels(false)
     }
-  }, [provider, providerId, t])
+  }, [providerId, t])
 
   const openPullReconcile = useCallback(() => {
     setPullReconcileDrawerOpen(true)

@@ -4690,11 +4690,21 @@ describe('AiService.listModels', () => {
   it('keeps unsupported models out of registry supplements and reports their raw ids', async () => {
     const service = createService()
     mockProviderGetByProviderId.mockReturnValue({ id: 'custom', supplementModelsFromRegistry: true })
-    mockListModelsFromProvider.mockResolvedValueOnce({ models: [], unsupportedModelIds: ['decision'] })
+    const unsupportedModelSource = {
+      providerId: 'custom',
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example/v1'
+    }
+    mockListModelsFromProvider.mockResolvedValueOnce({
+      models: [],
+      unsupportedModelIds: ['decision'],
+      unsupportedModelSource
+    })
     mockListProviderRegistryModels.mockReturnValueOnce([{ apiModelId: 'decision' }, { apiModelId: 'extra' }])
     expect(await service.listModels({ providerId: 'custom' })).toEqual({
       models: [{ apiModelId: 'extra' }],
-      unsupportedModelIds: ['decision']
+      unsupportedModelIds: ['decision'],
+      unsupportedModelSource
     })
   })
 
