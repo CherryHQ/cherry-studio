@@ -1,15 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { appGetMock, pkg } = vi.hoisted(() => ({
-  appGetMock: vi.fn(),
-  pkg: { uploadDxt: vi.fn(), uploadMcpb: vi.fn() }
+const { appGetMock } = vi.hoisted(() => ({
+  appGetMock: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
-vi.mock('@main/ai/mcp/McpPackageService', () => ({ mcpPackageService: pkg }))
 
 import { mcpHandlers } from '../mcp'
 
-const runtime = { abortTool: vi.fn() }
+const runtime = { abortTool: vi.fn(), authorizeServer: vi.fn(), removeServer: vi.fn() }
 const catalog = { refreshTools: vi.fn() }
 const ctx = { senderId: 'w1' }
 
@@ -23,9 +21,15 @@ beforeEach(() => {
 })
 
 describe('mcpHandlers', () => {
-  it('refresh_tools delegates to the separate McpCatalogService with the caller windowId', async () => {
+  it('refresh_tools triggers passive background discovery without interactive OAuth', async () => {
     await mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx)
-    expect(catalog.refreshTools).toHaveBeenCalledWith('s', 'w1')
+    expect(catalog.refreshTools).toHaveBeenCalledWith('s')
+  })
+
+  it('authorize delegates explicitly to McpRuntimeService.authorizeServer with sender windowId', async () => {
+    runtime.authorizeServer.mockResolvedValue(undefined)
+    await mcpHandlers['mcp.server.authorize']({ serverId: 's' }, ctx)
+    expect(runtime.authorizeServer).toHaveBeenCalledWith('s', 'w1')
   })
 
   it('abort_tool_call forwards the callId and isolation scope', async () => {
@@ -33,13 +37,9 @@ describe('mcpHandlers', () => {
     expect(runtime.abortTool).toHaveBeenCalledWith('c', 'topic-1')
   })
 
-  it('upload_dxt / upload_mcpb delegate to McpPackageService with the buffer + fileName', async () => {
-    const buffer = new ArrayBuffer(4)
-    pkg.uploadDxt.mockResolvedValue({ success: true })
-    pkg.uploadMcpb.mockResolvedValue({ success: true })
-    await mcpHandlers['mcp.package.upload_dxt']({ buffer, fileName: 'a.dxt' }, ctx)
-    await mcpHandlers['mcp.package.upload_mcpb']({ buffer, fileName: 'b.mcpb' }, ctx)
-    expect(pkg.uploadDxt).toHaveBeenCalledWith(buffer, 'a.dxt')
-    expect(pkg.uploadMcpb).toHaveBeenCalledWith(buffer, 'b.mcpb')
+  it('server.remove delegates directly to McpRuntimeService.removeServer', async () => {
+    runtime.removeServer.mockResolvedValue(undefined)
+    await mcpHandlers['mcp.server.remove']({ serverId: 'srv-1' }, ctx)
+    expect(runtime.removeServer).toHaveBeenCalledWith('srv-1')
   })
 })

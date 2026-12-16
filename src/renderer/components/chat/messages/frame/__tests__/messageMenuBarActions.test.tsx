@@ -727,6 +727,33 @@ describe('messageMenuBarActions', () => {
     })
   })
 
+  it.each([false, true])('does not report an empty Inline UI reply as copied (rich clipboard: %s)', async (rich) => {
+    const copyText = vi.fn()
+    const copyRichContent = vi.fn()
+    const setCopied = vi.fn()
+    const context = createActionContext({
+      actions: { copyText, ...(rich ? { copyRichContent } : {}) },
+      setCopied,
+      messageParts: [
+        {
+          type: 'tool-render_ui',
+          toolCallId: 'render-1',
+          state: 'output-available',
+          input: {
+            elements: [{ id: 'button', type: 'Button', props: { label: 'Continue', message: 'Continue the task' } }]
+          },
+          output: {}
+        }
+      ]
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+
+    expect(copyText).not.toHaveBeenCalled()
+    expect(copyRichContent).not.toHaveBeenCalled()
+    expect(setCopied).not.toHaveBeenCalled()
+  })
+
   it('saves the original main text through the local file action', async () => {
     const saveTextFile = vi.fn()
     const context = createActionContext({

@@ -19,6 +19,7 @@ export const paintingTable = sqliteTable(
     id: uuidPrimaryKey(),
     providerId: text('provider_id').notNull(),
     modelId: text('model_id'),
+    requestedSize: text('requested_size'),
     prompt: text().notNull(),
     ...orderKeyColumns,
     ...createUpdateDeleteTimestamps

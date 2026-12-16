@@ -1,11 +1,16 @@
 import { renderHook } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import en from '@renderer/i18n/locales/en-us.json'
 import { anyFileExt } from '@renderer/utils/file'
-import { type Model, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
+import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
 import { useComposerFileCapabilities } from '../useComposerFileCapabilities'
+
+const { providers } = vi.hoisted(() => ({ providers: [] as Provider[] }))
+vi.mock('@renderer/hooks/useProvider', () => ({ useProviders: () => ({ providers }) }))
 
 const model = (id: string, capabilities: ModelCapability[] = []) => ({ id, capabilities }) as unknown as Model
 const containsAll = (haystack: string[], needles: readonly string[]) => needles.every((n) => haystack.includes(n))
@@ -75,4 +80,59 @@ describe('useComposerFileCapabilities', () => {
       expect(containsAll(result.current.supportedExts, audioExts)).toBe(true)
     })
   })
+})
+
+describe('Astra audio attachments', () => {
+  const maxBytes = 39_321_576
+  const astra = {
+    ...model('astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
+    apiModelId: 'gpt-6.3-astra',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+  }
+
+  it.each(['.mp3', '.wav', '.ogg'])('enforces the raw size limit for %s files', (ext) => {
+    const { result } = renderHook(() => useComposerFileCapabilities({ models: [astra], fallbackModel: undefined }))
+    expect(result.current.supportedExts).toContain(ext)
+    expect(result.current.acceptsFile({ ext, size: 1024 })).toBe(true)
+    expect(result.current.acceptsFile({ ext, size: maxBytes })).toBe(true)
+    expect(result.current.acceptsFile({ ext, size: 39_321_577 })).toBe(false)
+    expect(result.current.acceptsFile({ ext, size: 39_321_600 })).toBe(false)
+  })
+
+  it('advertises the accepted raw byte maximum in English', () => {
+    expect(en['chat.input.unsupported_audio_file']).toContain(maxBytes.toLocaleString('en-US'))
+  })
+
+  it('restricts chat audio regardless of extension case without restricting agent files', () => {
+    const { result } = renderHook(() => useComposerFileCapabilities({ models: [astra], fallbackModel: undefined }))
+    expect(result.current.supportedExts).not.toContain('.aac')
+    expect(result.current.supportedExts).not.toContain('.flac')
+    expect(result.current.acceptsFile({ ext: '.aac', size: 1024 })).toBe(false)
+    expect(result.current.acceptsFile({ ext: '.flac', size: 1024 })).toBe(false)
+    expect(result.current.acceptsFile({ ext: '.WAV', size: maxBytes })).toBe(true)
+    expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
+    const { result: agent } = renderHook(() => useComposerFileCapabilities(astra))
+    expect(agent.current.acceptsFile({ ext: '.flac', size: 40 * 1024 * 1024 })).toBe(true)
+  })
+})
+
+it.each(['openai', 'aihubmix'])('validates synced %s Astra without endpoint metadata', (providerId) => {
+  providers.splice(0, providers.length, {
+    id: providerId,
+    presetProviderId: providerId,
+    defaultChatEndpoint:
+      providerId === 'aihubmix' ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS : ENDPOINT_TYPE.OPENAI_RESPONSES,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://example.test' } }
+  } as Provider)
+  const astra = {
+    ...model('synced-astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
+    providerId,
+    apiModelId: 'gpt-6.3-astra'
+  }
+  const { result } = renderHook(() => useComposerFileCapabilities({ models: [], fallbackModel: astra }))
+  expect(result.current.acceptsFile({ ext: '.flac', size: 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.aac', size: 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.wav', size: 1024 })).toBe(true)
+  providers.length = 0
 })

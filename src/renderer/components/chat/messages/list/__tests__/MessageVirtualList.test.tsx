@@ -159,15 +159,10 @@ describe('MessageVirtualList', () => {
     expect(scroller).toHaveFocus()
   })
 
-  it('takes keyboard scroll ownership after direct interaction with plain message content', () => {
+  it('takes keyboard scroll ownership when plain message content is wheeled with nothing focused', () => {
     const scroller = renderMessageList(() => <span data-testid="plain-message-content">content</span>)
-    const content = screen.getByTestId('plain-message-content')
 
-    fireEvent.pointerDown(content)
-    expect(scroller).toHaveFocus()
-
-    scroller.blur()
-    fireEvent.wheel(content, { deltaY: 40 })
+    fireEvent.wheel(screen.getByTestId('plain-message-content'), { deltaY: 40 })
     expect(scroller).toHaveFocus()
   })
 
@@ -623,7 +618,7 @@ describe('MessageVirtualList', () => {
     expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function))
   })
 
-  it('renders a scroll-to-bottom button when the runtime is far from bottom', () => {
+  it('jumps to the bottom when the user clicks the button from far above', () => {
     runtimeMockState.isScrollToBottomButtonVisible = true
 
     render(
@@ -641,6 +636,6 @@ describe('MessageVirtualList', () => {
 
     fireEvent.click(button)
 
-    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledWith()
+    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledExactlyOnceWith('instant')
   })
 })

@@ -11,15 +11,14 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { resolveClaudeLaunch } from '@main/ai/runtime/claudeCode/localClaudeLaunch'
 import { t } from '@main/i18n'
-import { CodeCliService } from '@main/services/codeCli/CodeCliService'
-import { openLocalAgentTerminal } from '@main/services/codeCli/localAgentCli'
+import { CodeCliService } from '@main/services/cliHost/CodeCliService'
+import { openLocalAgentTerminal } from '@main/services/localRuntime/localAgentCli'
+import { LocalAgentOverlayService } from '@main/services/localRuntime/LocalAgentOverlayService'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { createUniqueModelId } from '@shared/data/types/model'
 
 import { bindLaunchModel } from '../launchBinding'
-import { LocalAgentOverlayService } from '../LocalAgentOverlayService'
-
 vi.mock('@main/utils/shellEnv', () => ({ getRawShellEnv: vi.fn(async () => ({})) }))
 
 const ADDRESS = 'port:wire-model'

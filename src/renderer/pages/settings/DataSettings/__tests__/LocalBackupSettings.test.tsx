@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18n from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
@@ -43,12 +44,24 @@ describe('LocalBackupSettings', () => {
     MockUsePreferenceUtils.setPreferenceValue('data.backup.local.dir', '/saved-backups')
     vi.stubGlobal('api', {
       ipcApi: {
-        request: vi.fn(async (route: string) => ({ ok: true, data: route === 'app.get_info' ? appInfo : undefined })),
+        request: vi.fn(async (route: string, input?: unknown) => {
+          switch (route) {
+            case 'app.get_info':
+              return { ok: true, data: appInfo }
+            case 'app.path.resolve':
+              return { ok: true, data: input }
+            case 'app.path.is_inside': {
+              const { childPath, parentPath } = input as { childPath: string; parentPath: string }
+              return { ok: true, data: childPath.startsWith(parentPath) }
+            }
+            case 'app.path.has_write_permission':
+              return { ok: true, data: true }
+            default:
+              return { ok: true, data: undefined }
+          }
+        }),
         on: vi.fn(() => () => {})
-      },
-      resolvePath: vi.fn(async (value: string) => value),
-      isPathInside: vi.fn(async (child: string, parent: string) => child.startsWith(parent)),
-      hasWritePermission: vi.fn(async () => true)
+      }
     })
   })
 
@@ -72,6 +85,7 @@ describe('LocalBackupSettings', () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledOnce()
     })
+    expect(toast.error).toHaveBeenCalledWith(i18n.t('settings.data.local.directory.select_error_app_data_path'))
     expect(MockUsePreferenceUtils.getPreferenceValue('data.backup.local.dir')).toBe('/saved-backups')
     expect(input).toHaveValue('/saved-backups')
   })

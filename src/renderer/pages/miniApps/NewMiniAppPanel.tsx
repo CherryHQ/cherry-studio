@@ -191,15 +191,15 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
 
   const siteForm = (
     <>
-      <div className="grid gap-4 py-4">
+      <div className="grid min-w-0 gap-3 py-3">
         <Field>
-          <div className="flex flex-col items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              className="rounded-md outline-none transition-opacity focus-visible:opacity-80"
+              className="rounded-xl transition-opacity focus-visible:opacity-80"
               onClick={() => fileInputRef.current?.click()}
               aria-label={t('settings.miniApps.custom.logo_upload_label')}>
-              <MiniAppLogoAvatar logo={logoValue} size={64} alt="" />
+              <MiniAppLogoAvatar logo={logoValue} size={48} alt="" />
             </button>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -216,11 +216,12 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
           <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
         </Field>
 
-        <Field>
-          <FieldLabel htmlFor="miniapp-name" required>
+        <Field className="gap-1.5">
+          <FieldLabel className="text-[13px]" htmlFor="miniapp-name" required>
             {t('settings.miniApps.custom.name')}
           </FieldLabel>
           <Input
+            className="h-8 text-[13px] md:text-[13px]"
             id="miniapp-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -228,11 +229,12 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
           />
         </Field>
 
-        <Field>
-          <FieldLabel htmlFor="miniapp-url" required>
+        <Field className="gap-1.5">
+          <FieldLabel className="text-[13px]" htmlFor="miniapp-url" required>
             {t('settings.miniApps.custom.url')}
           </FieldLabel>
           <Input
+            className="h-8 text-[13px] md:text-[13px]"
             id="miniapp-url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
@@ -245,7 +247,7 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
         <DialogClose asChild>
           <Button variant="outline">{t('common.cancel')}</Button>
         </DialogClose>
-        <Button onClick={handleSubmit} disabled={!canSubmit} loading={submitting}>
+        <Button variant="emphasis" onClick={handleSubmit} disabled={!canSubmit} loading={submitting}>
           {t('common.save')}
         </Button>
       </DialogFooter>
@@ -254,7 +256,7 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined}>
+      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined} size="compact">
         <DialogHeader>
           <DialogTitle>{t(isEditing ? 'settings.miniApps.custom.edit_title' : 'miniApp.add.title')}</DialogTitle>
         </DialogHeader>
@@ -262,7 +264,7 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
         {isEditing ? (
           siteForm
         ) : (
-          <Tabs value={tab} onValueChange={(value) => setTab(value as AddTab)} className="min-w-0">
+          <Tabs value={tab} onValueChange={(value) => setTab(value as AddTab)} className="min-w-0 gap-1">
             <TabsList className="w-full">
               <TabsTrigger value="site" className="flex-1">
                 <Globe className="size-4" />
@@ -277,9 +279,9 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
             {/* Mounted only while chosen: its unmount releases any pending consent token. */}
             {tab === 'app' && (
               <TabsContent value="app">
-                <div className="mt-3 flex items-center gap-3 rounded-lg bg-muted px-3 py-2.5">
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-background-subtle px-3 py-2.5">
                   <Package className="size-4 shrink-0 text-muted-foreground" />
-                  <p className="min-w-0 flex-1 text-sm">{t('miniApp.add.app_description')}</p>
+                  <p className="min-w-0 flex-[1_1_12rem] text-[13px] leading-5">{t('miniApp.add.app_description')}</p>
                   <Button
                     type="button"
                     variant="link"
