@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "進階",
   "settings.mcp.addServer.create": "快速建立",
   "settings.mcp.addServer.createDescription": "填寫連線詳細資訊以建立伺服器；其他所有設定稍後都可以調整。",
+  "settings.mcp.addServer.importFrom.alreadyExists": "MCP 伺服器已存在：{{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "連線失敗",
   "settings.mcp.addServer.importFrom.dxt": "匯入 DXT 套件",
   "settings.mcp.addServer.importFrom.dxtFile": "DXT 套件檔案",

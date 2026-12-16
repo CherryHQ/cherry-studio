@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "Προχωρημένο",
   "settings.mcp.addServer.create": "Γρήγορη Δημιουργία",
   "settings.mcp.addServer.createDescription": "Συμπληρώστε τα στοιχεία σύνδεσης για να δημιουργήσετε τον διακομιστή· όλα τα υπόλοιπα μπορούν να προσαρμοστούν αργότερα.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "Ο διακομιστής MCP υπάρχει ήδη: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "Αποτυχία Σύνδεσης",
   "settings.mcp.addServer.importFrom.dxt": "Εισαγωγή Πακέτου DXT",
   "settings.mcp.addServer.importFrom.dxtFile": "Αρχείο Πακέτου DXT",

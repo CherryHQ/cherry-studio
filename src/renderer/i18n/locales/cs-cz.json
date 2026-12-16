@@ -5918,6 +5918,7 @@
   "settings.mcp.addServer.advanced": "Pokročilé",
   "settings.mcp.addServer.create": "Rychlé vytvoření",
   "settings.mcp.addServer.createDescription": "Vyplňte údaje o připojení a vytvořte server; ostatní nastavení lze upravit později.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "Server MCP již existuje: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "Připojení selhalo",
   "settings.mcp.addServer.importFrom.dxt": "Importovat balíček DXT",
   "settings.mcp.addServer.importFrom.dxtFile": "Soubor balíčku DXT",

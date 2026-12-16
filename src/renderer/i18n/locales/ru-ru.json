@@ -6008,6 +6008,7 @@
   "settings.mcp.addServer.advanced": "Продвинутый",
   "settings.mcp.addServer.create": "Быстрое создание",
   "settings.mcp.addServer.createDescription": "Заполните данные подключения, чтобы создать сервер; всё остальное можно настроить позже.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "Сервер MCP уже существует: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "Сбой подключения",
   "settings.mcp.addServer.importFrom.dxt": "Импорт DXT-пакета",
   "settings.mcp.addServer.importFrom.dxtFile": "DXT-пакет",

@@ -5918,6 +5918,7 @@
   "settings.mcp.addServer.advanced": "Avansat",
   "settings.mcp.addServer.create": "Creare rapidă",
   "settings.mcp.addServer.createDescription": "Completează detaliile conexiunii pentru a crea serverul; toate celelalte setări pot fi ajustate ulterior.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "Serverul MCP există deja: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "Conexiune eșuată",
   "settings.mcp.addServer.importFrom.dxt": "Importă pachet DXT",
   "settings.mcp.addServer.importFrom.dxtFile": "Fișier pachet DXT",

@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "Erweitert",
   "settings.mcp.addServer.create": "Schnell erstellen",
   "settings.mcp.addServer.createDescription": "Geben Sie die Verbindungsdetails ein, um den Server zu erstellen; alles andere kann später angepasst werden.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "MCP-Server bereits vorhanden: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "Verbindung fehlgeschlagen",
   "settings.mcp.addServer.importFrom.dxt": "DXT-Paket importieren",
   "settings.mcp.addServer.importFrom.dxtFile": "DXT-Paket-Datei",

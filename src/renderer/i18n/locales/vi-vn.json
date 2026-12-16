@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "Nâng cao",
   "settings.mcp.addServer.create": "Tạo nhanh",
   "settings.mcp.addServer.createDescription": "Điền thông tin kết nối để tạo máy chủ; mọi thứ khác có thể điều chỉnh sau.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "Máy chủ MCP đã tồn tại: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "Kết nối thất bại",
   "settings.mcp.addServer.importFrom.dxt": "Nhập gói DXT",
   "settings.mcp.addServer.importFrom.dxtFile": "Tệp gói DXT",

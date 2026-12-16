@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "고급",
   "settings.mcp.addServer.create": "빠른 생성",
   "settings.mcp.addServer.createDescription": "연결 정보를 입력하여 서버를 만드세요. 나머지는 나중에 조정할 수 있습니다.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "MCP 서버가 이미 존재합니다: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "연결 실패",
   "settings.mcp.addServer.importFrom.dxt": "DXT 패키지 가져오기",
   "settings.mcp.addServer.importFrom.dxtFile": "DXT 패키지 파일",

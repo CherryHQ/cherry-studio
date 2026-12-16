@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "Gelişmiş",
   "settings.mcp.addServer.create": "Hızlı Oluştur",
   "settings.mcp.addServer.createDescription": "Sunucuyu oluşturmak için bağlantı ayrıntılarını doldurun; diğer tüm ayarlar daha sonra düzenlenebilir.",
+  "settings.mcp.addServer.importFrom.alreadyExists": "MCP sunucusu zaten mevcut: {{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "Bağlantı başarısız oldu",
   "settings.mcp.addServer.importFrom.dxt": "DXT Paketini İçe Aktar",
   "settings.mcp.addServer.importFrom.dxtFile": "DXT Paket Dosyası",

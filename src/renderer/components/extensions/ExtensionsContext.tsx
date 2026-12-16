@@ -8,8 +8,8 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { createMcpServersSequentially } from '@renderer/utils/mcpServerDraft'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isPluginManagedSkill, isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
@@ -78,7 +78,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
   const { data: skills = [], refetch: refetchSkills } = useQuery('/skills')
-  const { mcpServers, addMcpServer } = useMcpServers()
+  const { mcpServers, addMcpServer, importMcpServers } = useMcpServers()
 
   const [pluginsCatalog, setPluginsCatalog] = useState<readonly PluginCatalogItem[]>([])
   const [pluginsCatalogStatus, setPluginsCatalogStatus] = useState<PluginsCatalogStatus>('loading')
@@ -276,13 +276,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   }, [])
 
   const handleCreateMcpServers = useCallback(
-    async (dtos: CreateMcpServerDto[]): Promise<McpServer[]> => {
-      const created: McpServer[] = []
-      for (const dto of dtos) {
-        created.push(await addMcpServer(dto))
-      }
-      return created
-    },
+    (dtos: CreateMcpServerDto[]) => createMcpServersSequentially(dtos, addMcpServer),
     [addMcpServer]
   )
 
@@ -351,6 +345,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         initialTab={mcpDialogOpts.tab}
         initialJson={mcpDialogOpts.json}
         onCreateServers={handleCreateMcpServers}
+        onImportServers={importMcpServers}
         onCreated={(servers, opts) => {
           const first = servers[0]
           if (opts?.openDetail && first) {
