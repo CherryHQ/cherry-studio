@@ -260,6 +260,36 @@ describe('DiffReviewPanel', () => {
     })
   })
 
+  it('navigates directly to turn and tool-call targets via targetRequest', async () => {
+    const registry = new UiPluginRegistry()
+    const { rerender } = render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        targetRequest={{ seq: 1, target: { kind: 'turn', turnId: 'm1', filePath: 'src/deleted.ts' } }}
+        registry={registry}
+      />
+    )
+
+    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('Turn 1 (1)')
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/deleted.ts')
+
+    rerender(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: 'src/tool.ts' } }}
+        registry={registry}
+      />
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:tool-call:tc-9->new:src/tool.ts')
+    })
+  })
+
   it('opens distinct patches for a literal backslash filename and a nested Git path', async () => {
     const user = userEvent.setup()
     const registry = new UiPluginRegistry()
@@ -314,34 +344,37 @@ describe('DiffReviewPanel', () => {
     expect(await screen.findByText(/\+root/)).toBeInTheDocument()
   })
 
-  it('navigates directly to turn and tool-call targets via targetRequest', async () => {
-    const registry = new UiPluginRegistry()
-    const { rerender } = render(
+  it.each([
+    { workspacePath: 'C:\\repo', paths: ['src/index.ts', 'index.ts'] },
+    { workspacePath: 'C:\\repo', paths: ['index.ts', 'src/index.ts'] },
+    { workspacePath: '\\\\server\\share', paths: ['index.ts', 'src/index.ts'] }
+  ])('opens the longest matching tool-call path in $workspacePath with $paths', async ({ workspacePath, paths }) => {
+    const source: AgentDiffSourceContribution = {
+      ...makeTurnBuiltInSource(),
+      listFiles: async () =>
+        paths.map((path) => ({
+          path,
+          previousPath: null,
+          kind: 'modified' as const,
+          additions: 1,
+          deletions: 1,
+          binary: false
+        }))
+    }
+    render(
       <DiffReviewPanel
         active
-        scope={baseSessionScope}
-        builtInSource={makeTurnBuiltInSource()}
-        targetRequest={{ seq: 1, target: { kind: 'turn', turnId: 'm1', filePath: 'src/deleted.ts' } }}
-        registry={registry}
+        scope={{ ...baseSessionScope, workspacePath }}
+        builtInSource={source}
+        registry={new UiPluginRegistry()}
+        targetRequest={{
+          seq: 1,
+          target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: workspacePath + '\\src/index.ts' }
+        }}
       />
     )
 
-    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('Turn 1 (1)')
-    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/deleted.ts')
-
-    rerender(
-      <DiffReviewPanel
-        active
-        scope={baseSessionScope}
-        builtInSource={makeTurnBuiltInSource()}
-        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: 'src/tool.ts' } }}
-        registry={registry}
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:tool-call:tc-9->new:src/tool.ts')
-    })
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:tool-call:tc-9->new:src/index.ts')
   })
 
   it('upgrades hunks to contents via loadFileContents and toggles expandUnchanged when available', async () => {
