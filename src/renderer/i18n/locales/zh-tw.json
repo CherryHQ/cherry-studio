@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "歷史",
   "agent.diff.scope_group.session": "工作階段",
   "agent.diff.scope_group.workspace": "工作區",
+  "agent.diff.scope_unavailable": "請求的差異範圍已不可用。",
   "agent.diff.search_files": "篩選變更檔案…",
   "agent.diff.show_file_tree": "顯示檔案樹",
   "agent.diff.switch_to_split": "並排檢視",

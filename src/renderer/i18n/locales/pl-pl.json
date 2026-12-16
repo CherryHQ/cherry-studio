@@ -175,6 +175,7 @@
   "agent.diff.scope_group.history": "Historia",
   "agent.diff.scope_group.session": "Sesja",
   "agent.diff.scope_group.workspace": "Obszar roboczy",
+  "agent.diff.scope_unavailable": "Żądany zakres zmian nie jest już dostępny.",
   "agent.diff.search_files": "Filtruj zmienione pliki...",
   "agent.diff.show_file_tree": "Pokaż drzewo plików",
   "agent.diff.switch_to_split": "Widok podzielony",

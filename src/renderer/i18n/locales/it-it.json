@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "Cronologia",
   "agent.diff.scope_group.session": "Sessione",
   "agent.diff.scope_group.workspace": "Spazio di lavoro",
+  "agent.diff.scope_unavailable": "L'ambito di diff richiesto non è più disponibile.",
   "agent.diff.search_files": "Filtra file modificati...",
   "agent.diff.show_file_tree": "Mostra albero file",
   "agent.diff.switch_to_split": "Vista divisa",

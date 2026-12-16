@@ -175,6 +175,7 @@
   "agent.diff.scope_group.history": "История",
   "agent.diff.scope_group.session": "Сессия",
   "agent.diff.scope_group.workspace": "Рабочая область",
+  "agent.diff.scope_unavailable": "Запрошенная область сравнения больше недоступна.",
   "agent.diff.search_files": "Фильтр изменённых файлов...",
   "agent.diff.show_file_tree": "Показать дерево файлов",
   "agent.diff.switch_to_split": "Раздельный вид",

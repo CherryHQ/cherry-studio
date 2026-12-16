@@ -18,7 +18,7 @@ import type {
   RightPanelReadiness
 } from '@cherrystudio/protocol/ui/right-panel'
 
-import { defineSlot, type SlotContributionBase } from '..'
+import { type AnyContractRouter, type ContractRouterClient, defineSlot, type SlotContributionBase } from '..'
 
 export type {
   AgentSessionScope,
@@ -123,6 +123,8 @@ export const agentWorkspaceInlineStatusSlot =
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope
   readonly signal?: AbortSignal
+  readonly createRpcClient?: <TContract extends AnyContractRouter>() => ContractRouterClient<TContract>
+  readonly t?: (key: string, vars?: Record<string, unknown>) => string
 }
 
 export interface AgentDiffHeaderActionProps {

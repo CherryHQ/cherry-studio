@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "历史",
   "agent.diff.scope_group.session": "会话",
   "agent.diff.scope_group.workspace": "工作区",
+  "agent.diff.scope_unavailable": "请求的差异范围已不可用。",
   "agent.diff.search_files": "筛选变更文件…",
   "agent.diff.show_file_tree": "显示文件树",
   "agent.diff.switch_to_split": "双栏视图",
