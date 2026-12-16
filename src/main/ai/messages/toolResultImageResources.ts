@@ -1,10 +1,21 @@
 import * as z from 'zod'
 
+import { application } from '@application'
+import { fileEntryService } from '@data/services/FileEntryService'
+import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
+import { persistedToolImageRefSchema } from '@shared/ai/toolMediaRef'
 import { isPersistedToolOutput, type DeferredToolResultRef } from '@shared/ai/transport'
 
 import { findPersistedToolOutput, resolvePersistedToolOutput, resolveToolResultRead } from './persistedToolOutput'
 
-const imageSchema = z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string().startsWith('image/') })
+const inlineImageSchema = z.object({
+  type: z.literal('image'),
+  data: z.string(),
+  mimeType: z.string().startsWith('image/')
+})
+const toolResultImageSchema = z.union([inlineImageSchema, persistedToolImageRefSchema])
+type ToolResultImageNode = z.infer<typeof toolResultImageSchema>
+
 const resourceIdentitySchema = z.object({
   topicId: z.string().min(1),
   messageId: z.string().min(1),
@@ -40,7 +51,7 @@ export function projectToolResultImageResources(output: unknown, ref: DeferredTo
   const prefix = [ref.topicId, ref.messageId, ref.toolCallId].map(encodeURIComponent).join('/')
   const visit = (value: unknown, depth: number): unknown => {
     if (depth > 12 || !value || typeof value !== 'object') return value
-    const image = imageSchema.safeParse(value)
+    const image = toolResultImageSchema.safeParse(value)
     if (image.success) {
       return {
         type: 'resource_link',
@@ -63,9 +74,9 @@ export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex
   const result = live.found ? live : await findPersistedToolOutput(topicId, messageId, toolCallId)
   if (!result.found) return undefined
   let index = 0
-  const find = (value: unknown, depth: number): z.infer<typeof imageSchema> | undefined => {
+  const find = (value: unknown, depth: number): ToolResultImageNode | undefined => {
     if (depth > 12 || !value || typeof value !== 'object') return undefined
-    const image = imageSchema.safeParse(value)
+    const image = toolResultImageSchema.safeParse(value)
     if (image.success) return index++ === imageIndex ? image.data : undefined
     for (const item of Array.isArray(value) ? value : Object.values(value)) {
       const found = find(item, depth + 1)
@@ -75,5 +86,16 @@ export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex
   }
   const output = isPersistedToolOutput(result.output) ? await resolvePersistedToolOutput(result.output) : result.output
   const image = find(output, 0)
-  return image ? { data: Buffer.from(image.data, 'base64'), mimeType: image.mimeType } : undefined
+  if (!image) return undefined
+  if (image.type === 'image') {
+    return { data: Buffer.from(image.data, 'base64'), mimeType: image.mimeType }
+  }
+  try {
+    const entry = fileEntryService.findById(image.fileEntryId)
+    if (!entry || !isToolOutputMediaEntry(entry)) return undefined
+    const { content } = await application.get('FileManager').read(image.fileEntryId, { encoding: 'binary' })
+    return { data: Buffer.from(content), mimeType: image.mimeType }
+  } catch {
+    return undefined
+  }
 }

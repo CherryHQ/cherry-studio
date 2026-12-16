@@ -1,17 +1,50 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { parseToolResultImageUrl, projectToolResultImageResources } from '../toolResultImageResources'
+const mocks = vi.hoisted(() => ({
+  findById: vi.fn(),
+  readFile: vi.fn(),
+  getDeferredToolOutput: vi.fn(() => ({ found: false as const })),
+  resolveMessageId: vi.fn(() => undefined),
+  getSessionToolOutput: vi.fn()
+}))
+
+vi.mock('@application', () => ({
+  application: {
+    get: (name: string) => {
+      if (name === 'AiStreamManager') return { getDeferredToolOutput: mocks.getDeferredToolOutput }
+      if (name === 'FileManager') return { read: mocks.readFile }
+      return {}
+    }
+  }
+}))
+
+vi.mock('@data/services/FileEntryService', () => ({
+  fileEntryService: { findById: mocks.findById }
+}))
+
+vi.mock('@data/services/AgentSessionMessageService', () => ({
+  agentSessionMessageService: {
+    resolveToolResultMessageId: mocks.resolveMessageId,
+    getSessionToolOutput: mocks.getSessionToolOutput
+  }
+}))
+
+import {
+  parseToolResultImageUrl,
+  projectToolResultImageResources,
+  readToolResultImage
+} from '../toolResultImageResources'
 
 const ref = { topicId: 'topic:1', messageId: 'message/1', toolCallId: 'call 1' }
 
 describe('tool result image resource projection', () => {
-  it('replaces oversized inline bytes with latest-identity links and keeps sibling resources', () => {
+  it('replaces inline images and image_ref blocks with resource links while keeping sibling resources', () => {
     const output = {
       content: [
         { type: 'text', text: 'caption' },
         { type: 'image', data: 'A'.repeat(2 * 1024 * 1024), mimeType: 'image/png' },
         { type: 'resource_link', uri: 'file:///existing.png', name: 'existing' },
-        { type: 'image', data: 'BBBB', mimeType: 'image/jpeg' }
+        { type: 'image_ref', fileEntryId: 'file-entry-2', mimeType: 'image/jpeg', bytes: 1234 }
       ]
     }
     const preview = projectToolResultImageResources(output, ref)
@@ -54,5 +87,26 @@ describe('tool result image resource projection', () => {
     ]) {
       expect(parseToolResultImageUrl(new URL(`cherry-media://tool-result/${suffix}`))).toBeUndefined()
     }
+  })
+
+  it('reads image_ref bytes through FileManager only for internal auto-cleanup entries', async () => {
+    const agentRef = { topicId: 'agent-session:s1', messageId: 'msg-1', toolCallId: 'call-1' }
+    mocks.getSessionToolOutput.mockReturnValue({
+      found: true,
+      output: {
+        content: [{ type: 'image_ref', fileEntryId: 'fe-1', mimeType: 'image/webp', bytes: 3 }]
+      }
+    })
+    mocks.findById.mockReturnValue({ id: 'fe-1', origin: 'internal', cleanupPolicy: 'delete_when_unreferenced' })
+    mocks.readFile.mockResolvedValue({ content: new Uint8Array([1, 2, 3]), mime: 'image/webp' })
+
+    await expect(readToolResultImage(agentRef, 0)).resolves.toEqual({
+      data: Buffer.from([1, 2, 3]),
+      mimeType: 'image/webp'
+    })
+
+    // Non-internal entries fail closed
+    mocks.findById.mockReturnValue({ id: 'fe-1', origin: 'user', cleanupPolicy: 'keep' })
+    await expect(readToolResultImage(agentRef, 0)).resolves.toBeUndefined()
   })
 })

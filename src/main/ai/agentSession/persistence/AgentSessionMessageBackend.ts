@@ -11,6 +11,10 @@ import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContex
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
+import {
+  externalizePersistedAgentSessionToolMedia,
+  hasInlineToolOutputMedia
+} from '@main/ai/contextBuild/toolMediaStore'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
@@ -107,6 +111,15 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       saved = save()
     }
     this.opts.onPersisted?.()
+    if (hasInlineToolOutputMedia(partBody)) {
+      void externalizePersistedAgentSessionToolMedia(this.opts.sessionId, saved.id, partBody).catch((error) => {
+        logger.warn('Failed to externalize persisted agent session tool media', {
+          sessionId: this.opts.sessionId,
+          messageId: saved.id,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      })
+    }
     return {
       messageId: saved.id,
       messageRevision: String(Date.parse(saved.updatedAt)),

@@ -26,6 +26,7 @@ import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
+import { externalizeToolOutputMediaInParts } from '@main/ai/contextBuild/toolMediaStore'
 import { extractPersistableText, persistToolOutputText, spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { registry } from '@main/ai/tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '@main/ai/tools/adapters/aiSdk/types'
@@ -108,11 +109,13 @@ export async function trimOversizedToolOutputs(
   parts: CherryMessagePart[],
   assistantOverride?: ContextSettingsOverride | null
 ): Promise<CherryMessagePart[]> {
+  const mediaExternalized = await externalizeToolOutputMediaInParts(parts)
+
   // Same layering as the in-flight middleware's gate (`contextBuild.ts`):
   // persist-time globals + the turn's assistant override snapshot, so both
   // lanes trim at the same effective threshold.
   const settings = resolveContextSettings({ globals: resolveGlobalContextSettings(), assistant: assistantOverride })
-  if (!settings.enabled) return parts
+  if (!settings.enabled) return mediaExternalized
   const threshold = settings.truncateThreshold
 
   // MCP entries never register here, so the process-wide builtin registry is
@@ -120,8 +123,8 @@ export async function trimOversizedToolOutputs(
   const builtins = new Map(registry.getAll().map((entry) => [entry.name, entry]))
 
   let trimmed: CherryMessagePart[] | undefined
-  for (let index = 0; index < parts.length; index++) {
-    const part = parts[index]
+  for (let index = 0; index < mediaExternalized.length; index++) {
+    const part = mediaExternalized[index]
     if (!isToolUIPart(part) || part.state !== 'output-available') continue
     if (isPersistedToolOutput(part.output) || isDeferredToolOutput(part.output)) continue
     const entry = builtins.get(getToolName(part))
@@ -133,7 +136,7 @@ export async function trimOversizedToolOutputs(
         : await trimWholeText(part.output, threshold)
       if (!ref) continue
       const output: PersistedToolOutput = { $persistedToolOutput: ref }
-      trimmed ??= [...parts]
+      trimmed ??= [...mediaExternalized]
       trimmed[index] = { ...part, output }
     } catch (error) {
       logger.error('tool-output trim failed; keeping the full output in message data', error as Error, {
@@ -141,5 +144,5 @@ export async function trimOversizedToolOutputs(
       })
     }
   }
-  return trimmed ?? parts
+  return trimmed ?? mediaExternalized
 }

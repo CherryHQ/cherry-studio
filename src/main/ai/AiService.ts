@@ -84,6 +84,12 @@ import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
+import {
+  compactOutboundMedia,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia,
+  upstreamBodyLimit
+} from './messages/outboundMediaBudget'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
@@ -922,6 +928,28 @@ export class AiService extends BaseService {
       signal
     })
 
+    let effectiveMessages = preparedMessages
+    if (request.contextOwner !== 'caller') {
+      const bodyLimit = upstreamBodyLimit(provider)
+      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit })
+      if (compacted.reencodedCount > 0) {
+        logger.info('Compacted oversized outbound images for Chat request', {
+          reencodedCount: compacted.reencodedCount,
+          savedBytes: compacted.savedBytes
+        })
+      }
+      const budgeted = pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model), {
+        recoveryHint: 'read_file'
+      })
+      if (budgeted.omittedCount > 0) {
+        logger.info('Omitted historical outbound media over Chat request budget', {
+          omittedCount: budgeted.omittedCount,
+          omittedBytes: budgeted.omittedBytes
+        })
+      }
+      effectiveMessages = budgeted.messages
+    }
+
     // An explicit per-request `maxRetries: 0` means "no retries for this request"
     // — honor it (like embedding/rerank), overriding the global retry preference.
     const retryDisabledForRequest = request.contextOwner === 'caller' || request.requestOptions?.maxRetries === 0
@@ -1065,7 +1093,7 @@ export class AiService extends BaseService {
     })
     agentRef.current = agent
 
-    return { kind: 'chunks', stream: agent.stream(preparedMessages, signal) }
+    return { kind: 'chunks', stream: agent.stream(effectiveMessages, signal) }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {

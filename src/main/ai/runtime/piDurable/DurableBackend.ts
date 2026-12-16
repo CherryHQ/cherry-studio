@@ -34,6 +34,7 @@ import { getRawModelId } from '@shared/utils/model'
 
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
+import { createDurableMediaTasksExtension } from './durableMediaExtension'
 import { readDurableRequest } from './durableRequest'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { createPiBehaviorHost } from './piBehaviorHost'
@@ -116,7 +117,9 @@ export class DurableBackend {
       import('@earendil-works/pi-durable'),
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
-    const owner = new DurableBackend(createRegistry())
+    const registry = createRegistry()
+    registry.install(createDurableMediaTasksExtension())
+    const owner = new DurableBackend(registry)
     // Store preparation precedes all workspace access by the runtime.
     const root = await prepareDurableRoot(context.id).catch((error: unknown) => {
       input.onStartupReleased?.()

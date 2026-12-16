@@ -69,6 +69,62 @@ export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<B
 }
 
 /**
+ * Re-encode image bytes at the same pixel dimensions, choosing WebP for images with an alpha
+ * channel and flattened JPEG otherwise. Throws on undecodable input.
+ */
+export async function reencodeImageSameDimensions(
+  bytes: Uint8Array,
+  quality = 80
+): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' }> {
+  const sharp = (await import('sharp')).default
+  const { hasAlpha } = await sharp(bytes, { failOn: 'none' }).metadata()
+  if (hasAlpha) {
+    const data = await sharp(bytes, { failOn: 'none' }).rotate().webp({ quality }).toBuffer()
+    return { data, mimeType: 'image/webp' }
+  }
+  const data = await sharp(bytes, { failOn: 'none' })
+    .rotate()
+    .flatten({ background: '#ffffff' })
+    .jpeg({ quality })
+    .toBuffer()
+  return { data, mimeType: 'image/jpeg' }
+}
+
+function base64WireLength(byteLength: number): number {
+  return Math.ceil(byteLength / 3) * 4
+}
+
+/**
+ * Downscale a historical image inside `maxEdge` and re-encode via alpha-aware quality ladder
+ * (`75 -> 60`) targeting at most `targetWireBytes` base64 length. Throws on undecodable input.
+ */
+export async function compactHistoricalImage(
+  bytes: Uint8Array,
+  options?: { maxEdge?: number; targetWireBytes?: number }
+): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' }> {
+  const maxEdge = options?.maxEdge ?? 1568
+  const targetWireBytes = options?.targetWireBytes ?? 384 * 1024
+  const sharp = (await import('sharp')).default
+  const { hasAlpha } = await sharp(bytes, { failOn: 'none' }).metadata()
+
+  const renderAt = (quality: number) => {
+    const pipeline = sharp(bytes, { failOn: 'none' })
+      .rotate()
+      .resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
+    return hasAlpha
+      ? pipeline.webp({ quality }).toBuffer()
+      : pipeline.flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
+  }
+
+  const mimeType: 'image/jpeg' | 'image/webp' = hasAlpha ? 'image/webp' : 'image/jpeg'
+  const q75 = await renderAt(75)
+  if (base64WireLength(q75.byteLength) <= targetWireBytes) {
+    return { data: q75, mimeType }
+  }
+  return { data: await renderAt(60), mimeType }
+}
+
+/**
  * Crop a region out of PNG bytes, in the source image's own pixel space.
  * Used to hand the OCR engine just the selected region instead of a full display.
  * Rejects a region reaching past the image rather than silently shrinking it, so a
