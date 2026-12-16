@@ -26,6 +26,40 @@ describe('slashCommandsTool', () => {
     expect(getBuiltinSlashCommandDescriptionKey('/deploy')).toBeUndefined()
   })
 
+  it.each(['/skill:review', '/review', '/$review'])(
+    'distinguishes %s from the library skill and keeps the short chip label',
+    (command) => {
+      const launchers = slashCommandsTool.composer!.menuItems!.createItems({
+        actions: { onTextChange: vi.fn() },
+        session: { slashCommands: [{ command, skill: true, description: 'Review changes' }] },
+        t: (key: string) => key
+      } as any)
+      const root = createUnifiedQuickPanelOpenOptions(
+        [
+          {
+            id: 'agent-skills',
+            kind: 'panel',
+            sources: ['root-panel'],
+            label: 'Skills',
+            icon: 'skill',
+            rootSearchItems: [{ id: 'skill:review', label: 'review', icon: 'skill', action: vi.fn() }],
+            action: vi.fn()
+          },
+          ...launchers
+        ],
+        { quickPanel: {} as QuickPanelContextType }
+      )
+      const matches = root.list.filter((item) => root.filterFn!(item, 'review', /review/i, new WeakMap()))
+      expect(matches.map((item) => item.label)).toEqual(['review', command])
+
+      const tokens: unknown[] = []
+      launchers[0].action?.({
+        inputAdapter: { insertToken: (token: unknown) => tokens.push(token), focus: vi.fn() }
+      } as any)
+      expect(tokens).toMatchObject([{ kind: 'skill', label: 'review', promptText: command }])
+    }
+  )
+
   it('offers Goal independently at the root and preserves its native command', async () => {
     mockGetBuiltinSlashCommands.mockReturnValue([{ command: '/goal', description: 'Set a goal' }])
     const english = createInstance()
