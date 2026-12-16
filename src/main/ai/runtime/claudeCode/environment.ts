@@ -110,6 +110,48 @@ export function resolveRequestedOutputTokens(
   return Math.min(declared, MAX_REQUESTED_OUTPUT_TOKENS, inputRoom)
 }
 
+export interface ClaudeContextBudget {
+  env: Record<string, string>
+  autoCompactWindow?: number
+}
+
+export function resolveClaudeContextBudget({
+  contextWindow,
+  maxOutputTokens,
+  compactionPercent,
+  existingEnv
+}: {
+  contextWindow?: number
+  maxOutputTokens?: number
+  compactionPercent?: number
+  existingEnv: Readonly<Record<string, string | undefined>>
+}): ClaudeContextBudget {
+  const env: Record<string, string> = {}
+  const requestedOutput = resolveRequestedOutputTokens(
+    contextWindow,
+    maxOutputTokens,
+    existingEnv.CLAUDE_CODE_MAX_OUTPUT_TOKENS
+  )
+  const autoCompactWindow = resolveAutoCompactWindow(contextWindow, requestedOutput)
+  // Only pin the request when we also budget for it.
+  if (autoCompactWindow !== undefined && existingEnv.CLAUDE_CODE_MAX_OUTPUT_TOKENS === undefined) {
+    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(requestedOutput)
+  }
+  // Claude Code otherwise treats unrecognized models as having a 200K context window.
+  if (
+    autoCompactWindow !== undefined &&
+    contextWindow !== undefined &&
+    existingEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS === undefined
+  ) {
+    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(contextWindow)
+  }
+  // The percentage applies even when the model declares no usable context window.
+  if (existingEnv.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
+    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(compactionPercent ?? AUTO_COMPACT_TRIGGER_PCT)
+  }
+  return { env, ...(autoCompactWindow === undefined ? {} : { autoCompactWindow }) }
+}
+
 export function resolveClaudeExecutablePath(): string {
   return application.get('ClaudeCodeBinaryService').requireExecutable()
 }

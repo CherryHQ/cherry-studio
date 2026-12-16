@@ -173,7 +173,14 @@ export function claudeEffortControl(
   modelId: string,
   selected: string | undefined
 ): RuntimeEffortControl<ClaudeEffort> | undefined {
-  const model = models.find((entry) => entry.value === modelId || entry.resolvedModel === modelId)
+  let model = models.find((entry) => entry.value === modelId || entry.resolvedModel === modelId)
+  const contextSuffix = /\[1m\]$/i
+  if (!model && !contextSuffix.test(modelId)) {
+    const candidates = models.filter(
+      ({ value }) => contextSuffix.test(value) && value.replace(contextSuffix, '') === modelId
+    )
+    if (candidates.length === 1) model = candidates[0]
+  }
   const advertised = claudeEffortOptions(model)
   if (!advertised.length) return
   const options: RuntimeEffortControl<ClaudeEffort>['options'] = [{ value: 'default', name: 'Default' }, ...advertised]

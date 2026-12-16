@@ -74,13 +74,7 @@ import type { CherryToolMeta } from '@shared/data/types/uiParts'
 import { isExternalCliProvider } from '@shared/utils/provider'
 
 import type { ToolPolicySnapshot } from './ClaudeCodeSessionStateService'
-import {
-  AUTO_COMPACT_TRIGGER_PCT,
-  buildEnvironment,
-  resolveAutoCompactWindow,
-  resolveClaudeExecutablePath,
-  resolveRequestedOutputTokens
-} from './environment'
+import { buildEnvironment, resolveClaudeContextBudget, resolveClaudeExecutablePath } from './environment'
 import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
 import {
   approvalRequiredRuntimeNames,
@@ -343,31 +337,13 @@ export async function buildClaudeCodeSessionSettings(
   ]
 
   // 9. Build settings
-  const declaredContextWindow = options?.contextWindow
-  const requestedOutputTokens = resolveRequestedOutputTokens(
-    declaredContextWindow,
-    options?.maxOutputTokens,
-    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS
-  )
-  const autoCompactWindow = resolveAutoCompactWindow(declaredContextWindow, requestedOutputTokens)
-  // Only pin the request when we also budget for it; otherwise the CLI's own default applies.
-  if (autoCompactWindow !== undefined && env.CLAUDE_CODE_MAX_OUTPUT_TOKENS === undefined) {
-    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(requestedOutputTokens)
-  }
-  // Undocumented, and the only way to declare a third-party model's window — without it every
-  // non-`claude-*` model is treated as 200K. The budget belongs in `autoCompactWindow`.
-  if (
-    autoCompactWindow !== undefined &&
-    declaredContextWindow !== undefined &&
-    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS === undefined
-  ) {
-    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(declaredContextWindow)
-  }
-  // Unconditional: unlike the window, a trigger percentage is meaningful even for models that
-  // declare no usable context window. An explicit agent `env_vars` entry still wins.
-  if (env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
-    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(options?.compactionPercent ?? AUTO_COMPACT_TRIGGER_PCT)
-  }
+  const { env: budgetEnv, autoCompactWindow } = resolveClaudeContextBudget({
+    contextWindow: options?.contextWindow,
+    maxOutputTokens: options?.maxOutputTokens,
+    compactionPercent: options?.compactionPercent,
+    existingEnv: env
+  })
+  Object.assign(env, budgetEnv)
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.
   const hideCommitAttribution = application.get('PreferenceService').get('agent.commit_attribution.enabled') === false
