@@ -1,6 +1,12 @@
-import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelBundleId } from '@shared/data/presets/localModel'
+import { LOCAL_LLM_MODELS, type LocalLlmModel } from '@shared/data/presets/localLlm'
+import {
+  type BuiltinLocalModelBundleId,
+  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
+  type LocalModelBundleId
+} from '@shared/data/presets/localModel'
 
 import chatCandidateReleases from './chatCandidateReleases.json'
+import { localModelCloudCatalog } from './cloudCatalog'
 import ffmpegRelease from './ffmpegRelease.json'
 import kokoroRelease from './kokoro-v1.1.json'
 import llamaServerRelease from './llamaServerRelease.json'
@@ -982,12 +988,27 @@ export const LOCAL_MODEL_BUNDLES = {
     ),
     tunedFor: 'amd'
   }
-} as const satisfies Record<LocalModelBundleId, ModelBundle>
+} as const satisfies Record<BuiltinLocalModelBundleId, ModelBundle>
 
-export const ALL_MODEL_BUNDLE_IDS = Object.keys(LOCAL_MODEL_BUNDLES) as readonly LocalModelBundleId[]
+export const ALL_MODEL_BUNDLE_IDS = Object.keys(LOCAL_MODEL_BUNDLES) as readonly BuiltinLocalModelBundleId[]
 
 export function getModelBundle(id: LocalModelBundleId): ModelBundle {
-  return LOCAL_MODEL_BUNDLES[id]
+  const builtin = (LOCAL_MODEL_BUNDLES as Record<string, ModelBundle | undefined>)[id]
+  if (builtin) return builtin
+  const dynamic = localModelCloudCatalog.getDynamicBundle(id)
+  if (dynamic) return dynamic
+  throw new Error(`Unknown local model bundle: ${id}`)
+}
+
+export function getAllKnownModelBundles(): ModelBundle[] {
+  return [
+    ...ALL_MODEL_BUNDLE_IDS.map((id) => LOCAL_MODEL_BUNDLES[id]),
+    ...localModelCloudCatalog.getDynamicModels().map((item) => item.bundle)
+  ]
+}
+
+export function resolveLocalLlmModel(id: LocalModelBundleId): LocalLlmModel | undefined {
+  return LOCAL_LLM_MODELS.find((entry) => entry.bundleId === id) ?? localModelCloudCatalog.getDynamicLlmModel(id)
 }
 
 export function getSharedArtifact(id: SharedArtifactId): SharedArtifact {

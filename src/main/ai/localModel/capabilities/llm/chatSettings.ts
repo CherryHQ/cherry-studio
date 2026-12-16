@@ -3,13 +3,12 @@ import { isEqual } from 'es-toolkit/compat'
 import { application } from '@application'
 import {
   DEFAULT_IDLE_UNLOAD_MINUTES,
-  LOCAL_LLM_MODELS,
   type LocalChatSettings,
   localChatSettingsSchema
 } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { getModelBundle } from '../../catalog/catalog'
+import { getModelBundle, resolveLocalLlmModel } from '../../catalog/catalog'
 import { localModelCloudCatalog } from '../../catalog/cloudCatalog'
 
 const key = 'feature.local_model.chat_settings'
@@ -20,7 +19,7 @@ function fitsModel(settings: LocalChatSettings, contextWindow: number): boolean 
 
 export function getLocalChatSettings(id: LocalModelBundleId) {
   const runtime = getModelBundle(id).runtime?.chat
-  const model = LOCAL_LLM_MODELS.find((entry) => entry.bundleId === id)
+  const model = resolveLocalLlmModel(id)
   if (!runtime || !model) throw new Error(`${id} is not a local chat model`)
   const cloudContext = localModelCloudCatalog.getCachedEntry(id)?.contextSize
   const contextSize =

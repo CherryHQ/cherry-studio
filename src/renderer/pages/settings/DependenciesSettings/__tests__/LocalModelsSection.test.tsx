@@ -776,6 +776,50 @@ describe('LocalModelsSection', () => {
     expect(orderedNames).toEqual(['gpt-oss-20b', 'Qwen3.5 9B', 'Qwen3.5 4B', 'LFM2.5-1.2B-Instruct'])
   })
 
+  it('renders and searches dynamic cloud models missing from static MODEL_CARDS', async () => {
+    const user = userEvent.setup()
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'amd' },
+            models: [
+              {
+                id: 'qwen4-35b-a3b-ud-q4_k_m',
+                capability: 'llm',
+                weightBytes: 19_000_000_000,
+                priority: 1,
+                display: {
+                  name: { 'en-US': 'Qwen4 35B A3B', 'zh-CN': 'Qwen4 35B A3B' },
+                  vendor: 'Qwen',
+                  quant: 'UD-Q4_K_M',
+                  summary: { 'en-US': 'Fast MoE local model.', 'zh-CN': '高吞吐稀疏混合专家模型。' },
+                  repoLinks: ['unsloth/Qwen4-35B-A3B-GGUF']
+                },
+                memory: { fit: 'recommended', contextSize: 65_536 }
+              },
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 2,
+                memory: { fit: 'recommended' }
+              }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+
+    const rows = await screen.findAllByRole('listitem')
+    expect(within(rows[0]).getByText('Qwen4 35B A3B')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('UD-Q4_K_M')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('settings.dependencies.localModels.fit.recommended')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'UD-Q4_K_M')
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText('Qwen4 35B A3B')).toBeInTheDocument()
+  })
+
   it('lists a detected NPU as not enabled and leaves the row out when none was found', async () => {
     const user = userEvent.setup()
     const listWith = (host: typeof HOST & { npu?: string }) =>

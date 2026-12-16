@@ -26,7 +26,13 @@ import {
 import { readNpuName } from './acquisition/npuDetection'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
-import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
+import {
+  ALL_MODEL_BUNDLE_IDS,
+  defaultBundleForCapability,
+  getAllKnownModelBundles,
+  getModelBundle,
+  getSharedArtifact
+} from './catalog/catalog'
 import { type CloudCatalogRequest, localModelCloudCatalog, resolveEffectiveChatFit } from './catalog/cloudCatalog'
 import type { ModelBundle, SharedArtifactId } from './catalog/types'
 import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
@@ -83,26 +89,21 @@ async function freeBytesForChatModels(): Promise<number | undefined> {
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
   private readonly artifactBundleSweeps = new Map<SharedArtifactId, Set<Promise<void>>>()
+  private readonly installers = new Map<LocalModelBundleId, BundleInstaller>()
 
-  private readonly installers = Object.fromEntries(
-    ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const bundle = getModelBundle(id)
-      return [
-        id,
-        new BundleInstaller(
-          bundle,
-          capabilityHooksFor(bundle.capability, id),
-          (snapshot) => this.publishStatus(id, snapshot),
-          () => this.gcSharedArtifacts(),
-          (signal) => this.waitForPathsSweep(bundle, signal)
-        )
-      ]
-    })
-  ) as Record<LocalModelBundleId, BundleInstaller>
+  private createInstaller(bundle: ModelBundle): BundleInstaller {
+    return new BundleInstaller(
+      bundle,
+      capabilityHooksFor(bundle.capability, bundle.id),
+      (snapshot) => this.publishStatus(bundle.id, snapshot),
+      () => this.gcSharedArtifacts(),
+      (signal) => this.waitForPathsSweep(bundle, signal)
+    )
+  }
 
   protected async onInit(): Promise<void> {
-    const tasks = ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const bundle = getModelBundle(id)
+    const tasks = getAllKnownModelBundles().map((bundle) => {
+      const id = bundle.id
       const task = (async () => {
         try {
           await localModelStorageService.sweepStaleDownloads(bundle)
@@ -134,11 +135,11 @@ export class LocalModelService extends BaseService {
 
   protected async onAllReady(): Promise<void> {
     // Files may have been added or deleted while the app was closed.
-    await Promise.all(ALL_MODEL_BUNDLE_IDS.map((id) => this.installerFor(id).syncInstallState()))
+    await Promise.all(getAllKnownModelBundles().map((bundle) => this.installerFor(bundle.id).syncInstallState()))
   }
 
   protected async onStop(): Promise<void> {
-    await Promise.all(ALL_MODEL_BUNDLE_IDS.map((id) => this.installerFor(id).settle()))
+    await Promise.all([...this.installers.values()].map((installer) => installer.settle()))
   }
 
   async listModels() {
@@ -173,12 +174,29 @@ export class LocalModelService extends BaseService {
     }
     // Always read the persisted local cloud cache synchronously and refresh in the background.
     const cloudOverrides = localModelCloudCatalog.getCachedOverrides(cloudRequest)
+    const activeDynamic = localModelCloudCatalog.getDynamicModels(cloudRequest)
+    const dynamicById = new Map(activeDynamic.map((item) => [item.id, item]))
+    // Keep already-installed dynamic cloud models visible even if host fingerprint drifted.
+    for (const item of localModelCloudCatalog.getDynamicModels()) {
+      if (!dynamicById.has(item.id) && localModelStorageService.scanBundleFiles(item.bundle).status === 'installed') {
+        dynamicById.set(item.id, item)
+      }
+    }
     void localModelCloudCatalog.maybeRefresh(cloudRequest)
     const totalMemoryPoolBytes =
       host.totalBytes + (host.gpuMemory?.kind === 'dedicated' ? (host.gpuMemory.totalBytes ?? 0) : 0)
 
-    const models: OutputFor<'local_model.list'>['models'] = ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const { capability, runtime, files, requires, tunedFor } = getModelBundle(id)
+    const bundleEntries: Array<{
+      id: LocalModelBundleId
+      bundle: ModelBundle
+      display?: OutputFor<'local_model.list'>['models'][number]['display']
+    }> = [
+      ...ALL_MODEL_BUNDLE_IDS.map((id) => ({ id, bundle: getModelBundle(id) })),
+      ...[...dynamicById.values()].map((item) => ({ id: item.id, bundle: item.bundle, display: item.display }))
+    ]
+
+    const models: OutputFor<'local_model.list'>['models'] = bundleEntries.map(({ id, bundle, display }) => {
+      const { capability, runtime, files, requires, tunedFor } = bundle
       const cloudEntry = cloudOverrides.get(id)
       const weightBytes = files.every((file) => file.sizeBytes !== undefined)
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
@@ -189,7 +207,8 @@ export class LocalModelService extends BaseService {
           id,
           capability,
           weightBytes,
-          ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority })
+          ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority }),
+          ...(display && { display })
         }
       }
       const localFit = chatModelMemoryFit(
@@ -210,6 +229,7 @@ export class LocalModelService extends BaseService {
         tunedFor,
         ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority }),
         fitSource,
+        ...(display && { display }),
         memory: {
           bytes: chat.memoryBytes?.maxContext,
           contextSize: cloudEntry?.contextSize ?? chat.maxContextSize,
@@ -273,7 +293,11 @@ export class LocalModelService extends BaseService {
   }
 
   private installerFor(id: LocalModelBundleId): BundleInstaller {
-    return this.installers[id]
+    const existing = this.installers.get(id)
+    if (existing) return existing
+    const installer = this.createInstaller(getModelBundle(id))
+    this.installers.set(id, installer)
+    return installer
   }
 
   private waitForPathsSweep(bundle: ModelBundle, signal: AbortSignal): Promise<void> {
@@ -344,8 +368,7 @@ export class LocalModelService extends BaseService {
     const known = new Set<SharedArtifactId>()
     const stillNeeded = new Set<SharedArtifactId>()
 
-    for (const id of ALL_MODEL_BUNDLE_IDS) {
-      const bundle = getModelBundle(id)
+    for (const bundle of getAllKnownModelBundles()) {
       const installed = localModelStorageService.scanBundleFiles(bundle).status === 'installed'
       if (
         bundle.requires.includes('llama-server') &&

@@ -90,7 +90,15 @@ export const LOCAL_MODEL_BUNDLE_IDS = [
   'gpt-oss-20b-mxfp4',
   'qwen3.8-flash-next-iq4_nl'
 ] as const
-export type LocalModelBundleId = (typeof LOCAL_MODEL_BUNDLE_IDS)[number]
+export type BuiltinLocalModelBundleId = (typeof LOCAL_MODEL_BUNDLE_IDS)[number]
+export type LocalModelBundleId = BuiltinLocalModelBundleId | (string & {})
+
+export const LOCAL_MODEL_BUNDLE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
+
+/** Validates both built-in IDs and dynamic cloud-delivered bundle IDs as safe directory/route keys. */
+export function isValidLocalModelBundleId(id: string): boolean {
+  return LOCAL_MODEL_BUNDLE_ID_PATTERN.test(id) && !id.includes('..')
+}
 
 export type LocalModelStatusSnapshots = Partial<Record<LocalModelBundleId, LocalModelStatusSnapshot>>
 export const LOCAL_MODEL_STATUS_CACHE_KEY = 'local_model.statuses' as const
@@ -108,4 +116,4 @@ export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY = {
   asr: 'funasr-nano-int8',
   tts: 'qwen3-tts-0.6b-customvoice-8bit',
   llm: 'qwen3.5-4b-q4_k_m'
-} as const satisfies Record<LocalModelCapability, LocalModelBundleId>
+} as const satisfies Record<LocalModelCapability, BuiltinLocalModelBundleId>

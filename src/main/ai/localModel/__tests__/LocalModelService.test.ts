@@ -13,7 +13,7 @@ import {
 } from '@shared/data/presets/localModel'
 
 import { getModelBundle } from '../catalog/catalog'
-import { localModelCloudCatalog } from '../catalog/cloudCatalog'
+import { localModelCloudCatalog, materializeDynamicChatModel } from '../catalog/cloudCatalog'
 import type { InstallState } from '../catalog/types'
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
@@ -247,6 +247,49 @@ it('prefers cached cloud recommendations with OOM safety floor, falls back local
   const twentyB = models.find((m) => m.id === 'gpt-oss-20b-mxfp4')
   const expectedTwentyBFit = 12_109_566_624 >= os.totalmem() ? 'not_recommended' : 'recommended'
   expect(twentyB?.memory?.fit).toBe(expectedTwentyBFit)
+})
+
+it('includes dynamic cloud GGUF models in listModels and resolves their bundle status', async () => {
+  const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
+  const dynamicRecord = materializeDynamicChatModel({
+    id: dynamicId,
+    capability: 'llm',
+    name: { 'zh-CN': 'Qwen4 35B A3B', 'en-US': 'Qwen4 35B A3B' },
+    vendor: 'Qwen',
+    quant: 'UD-Q4_K_M',
+    fit: 'recommended',
+    priority: 1,
+    contextSize: 65_536,
+    files: [
+      {
+        relPath: 'Qwen4-35B-A3B-UD-Q4_K_M.gguf',
+        sha256: 'a'.repeat(64),
+        sizeBytes: 19_000_000_000,
+        sources: [{ source: 'modelscope', repo: 'unsloth/Qwen4-35B-A3B-GGUF' }]
+      }
+    ]
+  })!
+
+  vi.spyOn(localModelCloudCatalog, 'getCachedOverrides').mockReturnValueOnce(
+    new Map([[dynamicId, { id: dynamicId, fit: 'recommended', priority: 1, contextSize: 65_536 }]])
+  )
+  vi.spyOn(localModelCloudCatalog, 'getDynamicModels').mockReturnValue([dynamicRecord])
+  vi.spyOn(localModelCloudCatalog, 'getDynamicBundle').mockImplementation((id) =>
+    id === dynamicId ? dynamicRecord.bundle : undefined
+  )
+  vi.spyOn(localModelCloudCatalog, 'maybeRefresh').mockResolvedValueOnce(false)
+
+  const { models } = await localModelService.listModels()
+  const listed = models.find((m) => m.id === dynamicId)
+  expect(listed).toMatchObject({
+    id: dynamicId,
+    capability: 'llm',
+    weightBytes: 19_000_000_000,
+    priority: 1,
+    fitSource: 'cloud',
+    display: { vendor: 'Qwen', quant: 'UD-Q4_K_M' }
+  })
+  expect(localModelService.refreshStatus(dynamicId)).toEqual({ status: 'not_downloaded' })
 })
 
 describe('status snapshots', () => {

@@ -2,8 +2,8 @@ import * as z from 'zod'
 
 import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
 import {
+  isValidLocalModelBundleId,
   LOCAL_CHAT_MODEL_FITS,
-  LOCAL_MODEL_BUNDLE_IDS,
   LOCAL_MODEL_CAPABILITIES,
   LOCAL_MODEL_DOWNLOAD_RESULTS,
   LOCAL_MODEL_ERROR_CODES,
@@ -24,7 +24,8 @@ import { defineRoute } from '../define'
  */
 
 /** Input shared by routes that target one installable bundle. */
-const bundleInput = z.object({ id: z.enum(LOCAL_MODEL_BUNDLE_IDS) })
+const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid local model bundle id')
+const bundleInput = z.object({ id: bundleIdSchema })
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
@@ -75,12 +76,21 @@ export const localModelRequestSchemas = {
       }),
       models: z.array(
         z.object({
-          id: z.enum(LOCAL_MODEL_BUNDLE_IDS),
+          id: bundleIdSchema,
           capability: z.enum(LOCAL_MODEL_CAPABILITIES),
           weightBytes: z.number().optional(),
           tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
           priority: z.number().optional(),
           fitSource: z.enum(['cloud', 'local']).optional(),
+          display: z
+            .object({
+              name: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              summary: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              vendor: z.string().optional(),
+              quant: z.string().optional(),
+              repoLinks: z.array(z.string()).optional()
+            })
+            .optional(),
           memory: z
             .object({
               bytes: z.number().optional(),

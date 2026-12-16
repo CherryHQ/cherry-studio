@@ -1,13 +1,14 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
 import { localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
+import { localModelCloudCatalog } from '../../catalog/cloudCatalog'
 import { capabilityHooksFor } from '../capabilityHooks'
 
 describe('OCR capability removal', () => {
@@ -57,5 +58,31 @@ describe('local chat install state', () => {
 
     await hooks.syncInstallState?.(false)
     expect(await isListed(id)).toBe(false)
+  })
+
+  it('creates and enables a local-llm model row on install for dynamic cloud models', async () => {
+    new LocalModelSeeder().run(dbh.db)
+    const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
+    const spy = vi.spyOn(localModelCloudCatalog, 'getDynamicLlmModel').mockReturnValue({
+      bundleId: dynamicId,
+      name: 'Qwen4 35B A3B',
+      group: 'Qwen',
+      contextWindow: 131_072,
+      inputModalities: ['text', 'image'],
+      thinkingToggle: true
+    })
+    try {
+      const hooks = capabilityHooksFor('llm', dynamicId)
+      await hooks.syncInstallState?.(false)
+      expect(await isListed(dynamicId)).toBeUndefined()
+
+      await hooks.syncInstallState?.(true)
+      expect(await isListed(dynamicId)).toBe(true)
+
+      await hooks.syncInstallState?.(false)
+      expect(await isListed(dynamicId)).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type CloudCatalogRequest,
   LocalModelCloudCatalog,
+  materializeDynamicChatModel,
   parseCloudCatalogResponse,
   resolveEffectiveChatFit
 } from '../cloudCatalog'
@@ -109,6 +110,97 @@ describe('resolveEffectiveChatFit', () => {
         totalMemoryPoolBytes: 34_000_000_000
       })
     ).toEqual({ fit: 'runnable', fitSource: 'local' })
+  })
+})
+
+describe('materializeDynamicChatModel', () => {
+  it('materializes text-only and multimodal cloud GGUF entries while rejecting built-in IDs and unsafe paths', () => {
+    const textOnly = materializeDynamicChatModel({
+      id: 'qwen3-4b-instruct-2507-q4_k_m',
+      capability: 'llm',
+      name: 'Qwen3-4B-Instruct-2507',
+      vendor: 'Qwen',
+      quant: 'Q4_K_M',
+      fit: 'recommended',
+      contextSize: 32_768,
+      files: [
+        {
+          relPath: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
+          sha256: 'a'.repeat(64),
+          sizeBytes: 2_500_000_000,
+          sources: [{ source: 'huggingface', repo: 'unsloth/Qwen3-4B-Instruct-2507-GGUF', revision: 'rev1' }]
+        }
+      ]
+    })
+    expect(textOnly?.bundle).toMatchObject({
+      id: 'qwen3-4b-instruct-2507-q4_k_m',
+      installDirKey: 'feature.llm.cloud_models',
+      rootSubdir: 'qwen3-4b-instruct-2507-q4_k_m',
+      requires: ['node-llama-cpp']
+    })
+    expect(textOnly?.llmModel).toMatchObject({
+      bundleId: 'qwen3-4b-instruct-2507-q4_k_m',
+      name: 'Qwen3-4B-Instruct-2507',
+      inputModalities: ['text']
+    })
+
+    const multimodal = materializeDynamicChatModel({
+      id: 'qwen4-35b-a3b-ud-q4_k_m',
+      capability: 'llm',
+      fit: 'recommended',
+      files: [
+        {
+          relPath: 'Qwen4-35B-A3B-UD-Q4_K_M.gguf',
+          sha256: 'b'.repeat(64),
+          sizeBytes: 19_000_000_000,
+          sources: [{ source: 'modelscope', repo: 'unsloth/Qwen4-35B-A3B-GGUF' }]
+        },
+        {
+          relPath: 'mmproj-F16.gguf',
+          sha256: 'c'.repeat(64),
+          sizeBytes: 850_000_000,
+          sources: [{ source: 'modelscope', repo: 'unsloth/Qwen4-35B-A3B-GGUF' }]
+        }
+      ]
+    })
+    expect(multimodal?.bundle.requires).toEqual(['llama-server', 'ffmpeg'])
+    expect(multimodal?.bundle.files.map((f) => f.key)).toEqual(['weights', 'projector'])
+    expect(multimodal?.llmModel.inputModalities).toEqual(['text', 'image'])
+    expect(multimodal?.display.repoLinks).toEqual(['unsloth/Qwen4-35B-A3B-GGUF'])
+
+    // Built-in bundle IDs are overrides, not duplicate dynamic bundles.
+    expect(
+      materializeDynamicChatModel({
+        id: 'qwen3.5-4b-q4_k_m',
+        capability: 'llm',
+        fit: 'recommended',
+        files: [
+          {
+            relPath: 'Qwen3.5-4B-Q4_K_M.gguf',
+            sha256: 'd'.repeat(64),
+            sizeBytes: 2_740_937_888,
+            sources: [{ source: 'huggingface', repo: 'unsloth/Qwen3.5-4B-GGUF' }]
+          }
+        ]
+      })
+    ).toBeNull()
+
+    // Path traversal inside relPath is rejected cleanly.
+    expect(
+      materializeDynamicChatModel({
+        id: 'safe-id-q4',
+        capability: 'llm',
+        fit: 'recommended',
+        files: [
+          {
+            relPath: '../escape.gguf',
+            sha256: 'e'.repeat(64),
+            sizeBytes: 1_000_000,
+            sources: [{ source: 'huggingface', repo: 'unsloth/Safe-GGUF' }]
+          }
+        ]
+      })
+    ).toBeNull()
   })
 })
 
