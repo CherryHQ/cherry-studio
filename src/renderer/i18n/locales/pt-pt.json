@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "Falha ao mover a base de conhecimento",
   "knowledge.error.failed_to_reorder": "Não foi possível guardar a ordem das bases de conhecimento",
   "knowledge.error.indexing_interrupted": "A indexação foi interrompida porque a aplicação foi fechado. Reindexe este item para concluir.",
+  "knowledge.error.local_ocr_model_not_downloaded": "O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, clique em «Descarregar» e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.",
   "knowledge.error.missing_embedding_model": "O modelo de embeddings utilizado por esta base de conhecimento não foi encontrado durante a migração. Reconstrua a base de conhecimento e escolha um novo modelo de embeddings.",
   "knowledge.error.missing_vector_store": "O armazenamento de vetores desta base de conhecimento não pôde ser lido durante a migração (ausente, vazio ou bloqueado). A base de conhecimento foi mantida; re-indexe-a para recuperar.",
   "knowledge.groups.add": "Novo Grupo",

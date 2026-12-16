@@ -2425,6 +2425,7 @@
   "knowledge.error.failed_to_move": "Znalostní bázi se nepodařilo přesunout",
   "knowledge.error.failed_to_reorder": "Pořadí znalostních bází se nepodařilo uložit",
   "knowledge.error.indexing_interrupted": "Indexování bylo přerušeno, protože se aplikace zavřela. Dokončete jej znovu indexováním této položky.",
+  "knowledge.error.local_ocr_model_not_downloaded": "Lokální model OCR ještě není stažený. Stáhněte ho v části Nastavení → Lokální modely → Lokální model OCR a poté spusťte indexování znovu. Nastavení jazyka systémového OCR nemá vliv na lokální analýzu dokumentů, která používá model PaddleOCR.",
   "knowledge.error.missing_embedding_model": "Model pro embeddingy použitý touto znalostní bází nebyl při migraci nalezen. Znovu vytvořte znalostní bázi a vyberte nový model pro embeddingy.",
   "knowledge.error.missing_vector_store": "Vektorové úložiště této znalostní báze nebylo při migraci možné načíst (chybí, je prázdné nebo zamčené). Znalostní báze byla zachována; obnovíte ji opětovným indexováním.",
   "knowledge.groups.add": "Nová skupina",

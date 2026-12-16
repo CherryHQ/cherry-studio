@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "ナレッジベースの移動に失敗しました",
   "knowledge.error.failed_to_reorder": "ナレッジベースの順序を保存できませんでした",
   "knowledge.error.indexing_interrupted": "インデックス作成はアプリが終了したため中断されました。この項目を再インデックスして完了してください。",
+  "knowledge.error.local_ocr_model_not_downloaded": "ローカルOCRモデルがまだダウンロードされていません。「設定 → ローカルモデル → ローカルOCR」からダウンロードし、「再インデックス」を選択してください。ローカルでのドキュメント解析にはPaddleOCRモデルを使用するため、システムのOCR言語設定は影響しません。",
   "knowledge.error.missing_embedding_model": "このナレッジベースで使用されていた埋め込みモデルは移行中に見つかりませんでした。ナレッジベースを再構築し、新しい埋め込みモデルを選択してください。",
   "knowledge.error.missing_vector_store": "このナレッジベースのベクターストアは移行中に読み取れませんでした（存在しない、空、またはロックされています）。ナレッジベースは保持されました。再インデックスを実行して復旧してください。",
   "knowledge.groups.add": "新しいグループ",

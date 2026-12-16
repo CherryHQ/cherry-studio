@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "知識庫移動失敗",
   "knowledge.error.failed_to_reorder": "儲存知識庫順序失敗",
   "knowledge.error.indexing_interrupted": "索引因應用程式關閉而中斷，請重新索引以完成。",
+  "knowledge.error.local_ocr_model_not_downloaded": "尚未下載本機 OCR 模型。請前往「設定 → 本機模型 → 本機 OCR 模型」下載，完成後重新索引。本機文件解析使用 PaddleOCR 模型，不受系統 OCR 語言設定的影響。",
   "knowledge.error.missing_embedding_model": "移轉時未找到原知識庫使用的嵌入模型，請重建知識庫並選擇新的嵌入模型。",
   "knowledge.error.missing_vector_store": "移轉時無法讀取此知識庫的向量儲存庫（遺失、空白或遭鎖定）。知識庫已保留；請重新建立索引以復原。",
   "knowledge.groups.add": "新增群組",

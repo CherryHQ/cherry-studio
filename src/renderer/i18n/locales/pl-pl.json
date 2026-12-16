@@ -2452,6 +2452,7 @@
   "knowledge.error.failed_to_move": "Nie udało się przenieść bazy wiedzy",
   "knowledge.error.failed_to_reorder": "Nie udało się zapisać kolejności baz wiedzy",
   "knowledge.error.indexing_interrupted": "Indeksowanie zostało przerwane z powodu zamknięcia aplikacji. Zaindeksuj ten element ponownie, aby dokończyć.",
+  "knowledge.error.local_ocr_model_not_downloaded": "Lokalny model OCR nie został jeszcze pobrany. Pobierz go w sekcji Ustawienia → Modele lokalne → Lokalny OCR, a następnie wybierz „Zindeksuj ponownie”. Ustawienia języka systemowego OCR nie wpływają na lokalną analizę dokumentów, która korzysta z modelu PaddleOCR.",
   "knowledge.error.missing_embedding_model": "Model embeddingów używany przez tę bazę wiedzy nie został odnaleziony podczas migracji. Odbuduj bazę wiedzy i wybierz nowy model embeddingów.",
   "knowledge.error.missing_vector_store": "Nie można odczytać magazynu wektorowego tej bazy wiedzy podczas migracji (brak, pusty lub zablokowany). Baza wiedzy została zachowana; zaindeksuj ją ponownie, aby ją przywrócić.",
   "knowledge.groups.add": "Nowa grupa",

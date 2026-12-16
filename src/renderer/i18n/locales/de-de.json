@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "Fehler beim Verschieben der Wissensdatenbank",
   "knowledge.error.failed_to_reorder": "Reihenfolge der Wissensdatenbanken konnte nicht gespeichert werden",
   "knowledge.error.indexing_interrupted": "Die Indizierung wurde unterbrochen, weil die App geschlossen wurde. Indizieren Sie dieses Element erneut, um den Vorgang abzuschließen.",
+  "knowledge.error.local_ocr_model_not_downloaded": "Das lokale OCR-Modell wurde noch nicht heruntergeladen. Laden Sie es unter Einstellungen → Lokale Modelle → Lokale OCR herunter und starten Sie anschließend die Neuindizierung. Die Spracheinstellungen der systemeigenen OCR haben keinen Einfluss auf die lokale Dokumentenanalyse mit dem PaddleOCR-Modell.",
   "knowledge.error.missing_embedding_model": "Das Embedding-Modell dieser Wissensdatenbank wurde während der Migration nicht gefunden. Erstellen Sie die Wissensdatenbank neu und wählen Sie ein neues Embedding-Modell.",
   "knowledge.error.missing_vector_store": "Der Vektorspeicher dieser Wissensdatenbank konnte während der Migration nicht gelesen werden (fehlend, leer oder gesperrt). Die Wissensdatenbank wurde beibehalten; indizieren Sie sie neu, um sie wiederherzustellen.",
   "knowledge.groups.add": "Neue Gruppe",

@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "Failed to move knowledge base",
   "knowledge.error.failed_to_reorder": "Failed to save knowledge base order",
   "knowledge.error.indexing_interrupted": "Indexing was interrupted because the app closed. Reindex this item to finish.",
+  "knowledge.error.local_ocr_model_not_downloaded": "Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.",
   "knowledge.error.missing_embedding_model": "The embedding model used by this knowledge base was not found during migration. Rebuild the knowledge base and choose a new embedding model.",
   "knowledge.error.missing_vector_store": "This knowledge base's vector store could not be read during migration (missing, empty, or locked). The knowledge base was kept; re-index it to recover.",
   "knowledge.groups.add": "New Group",

@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "知识库移动失败",
   "knowledge.error.failed_to_reorder": "保存知识库顺序失败",
   "knowledge.error.indexing_interrupted": "索引因应用关闭而中断，请重新索引以完成。",
+  "knowledge.error.local_ocr_model_not_downloaded": "尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。",
   "knowledge.error.missing_embedding_model": "迁移时未找到原知识库使用的嵌入模型，请重建知识库并选择新的嵌入模型。",
   "knowledge.error.missing_vector_store": "迁移时未能读取该知识库的向量库（缺失、为空或被占用），知识库已保留，请重新索引以恢复。",
   "knowledge.groups.add": "新建分组",

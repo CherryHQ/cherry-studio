@@ -2422,6 +2422,7 @@
   "knowledge.error.failed_to_move": "지식 베이스를 이동하지 못했습니다",
   "knowledge.error.failed_to_reorder": "지식 베이스 순서를 저장하지 못했습니다",
   "knowledge.error.indexing_interrupted": "앱이 종료되어 색인이 중단되었습니다. 완료하려면 이 항목을 다시 색인하세요.",
+  "knowledge.error.local_ocr_model_not_downloaded": "로컬 OCR 모델을 아직 다운로드하지 않았습니다. 설정 → 로컬 모델 → 로컬 OCR에서 모델을 다운로드한 후 ‘다시 색인’을 선택하세요. 로컬 문서 분석에는 PaddleOCR 모델을 사용하므로 시스템 OCR 언어 설정의 영향을 받지 않습니다.",
   "knowledge.error.missing_embedding_model": "마이그레이션 중 이 지식 베이스에서 사용하던 임베딩 모델을 찾을 수 없었습니다. 지식 베이스를 다시 구축하고 새 임베딩 모델을 선택하세요.",
   "knowledge.error.missing_vector_store": "마이그레이션 중 이 지식 베이스의 벡터 저장소를 읽지 못했습니다(누락, 비어 있음 또는 잠김). 지식 베이스는 유지되었습니다. 복구하려면 다시 색인하세요.",
   "knowledge.groups.add": "새 그룹",
