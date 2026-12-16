@@ -181,16 +181,30 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   // a language switch instead of replaying the wording captured at failure. Only
   // the record the dialog was opened for may reword it — matched by its stamped
   // seq, so a later failure of the same tool and action leaves the open dialog's
-  // diagnostic alone.
+  // diagnostic alone. And once the record has reworded the dialog, a later
+  // refresh that moves the record on (a retry elsewhere, a success, a new
+  // failure sequence) keeps the last wording the record gave: the fallback to
+  // the captured message would step a dialog that already learned the app's new
+  // language back into the language of the failure.
+  const lastReRenderedMessageRef = useRef<string | null>(null)
+  const displayedErrorSourceRef = useRef<BinaryOperationError & { fromOperation?: boolean; operationSeq?: number } | null>(null)
+  if (displayedErrorSourceRef.current !== installError) {
+    displayedErrorSourceRef.current = installError
+    lastReRenderedMessageRef.current = null
+  }
   const displayedInstallError = useMemo(() => {
     if (!installError?.fromOperation) return installError
     const operation = snapshots[installError.name]?.operation
-    return operation?.status === 'failed' &&
+    const matched = operation?.status === 'failed' &&
       operation.seq !== undefined &&
       operation.seq === installError.operationSeq &&
       operation.action === installError.action
-      ? { ...installError, message: operation.error }
-      : installError
+    if (matched && operation) {
+      lastReRenderedMessageRef.current = operation.error
+      return { ...installError, message: operation.error }
+    }
+    const reRendered = lastReRenderedMessageRef.current
+    return reRendered ? { ...installError, message: reRendered } : installError
   }, [installError, snapshots])
   // A custom tool whose backend cleanup was blocked: preserve the typed result so
   // the second confirmation can explain why cleanup stopped before offering the
@@ -206,7 +220,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
     custom: false
   })
   if (deleteTarget) deleteTargetRef.current = deleteTarget
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const mountedRef = useRef(true)
   const resolutionRequestIdRef = useRef(0)
@@ -279,9 +293,15 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
     [refreshState, t]
   )
 
+  // Snapshots carry the operation diagnostics main rendered at read time, so
+  // they are language-bearing state: a language change must re-read them, or an
+  // open failure dialog (and the card rows) keep the previous wording even as
+  // the translated controls around them switch (#27492). Main's
+  // PreferenceService already holds the new language before the renderer's
+  // i18n hears of it, so the re-read renders in the language the user chose.
   useEffect(() => {
     void refreshState()
-  }, [refreshState])
+  }, [refreshState, i18n.language])
 
   useEffect(() => {
     // Update-version data is only rendered in the full view; mini mode (mounted
