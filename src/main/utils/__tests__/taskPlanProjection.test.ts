@@ -152,6 +152,26 @@ describe('main taskPlanProjection', () => {
     status: 'in_progress'
   })
 
+  it('uses description for an ID-only task and still accepts an explicit rename', () => {
+    const projector = createTaskPlanProjector()
+    projector.applyMessage('m0', [updateSeven])
+    const described = projector.applyMessage('m1', [
+      toolPart('describe', 'TaskUpdate', undefined, 'output-available', { taskId: '7', description: 'Check logs' })
+    ])
+    expect(described.entries).toMatchObject([{ id: '7', content: 'Check logs' }])
+
+    const renamed = projector.applyMessage('m2', [
+      toolPart('rename', 'TaskUpdate', undefined, 'output-available', {
+        taskId: '7',
+        subject: 'Review failures',
+        description: 'Inspect the first error'
+      })
+    ])
+    expect(renamed.entries).toMatchObject([
+      { id: '7', content: 'Review failures', activeForm: 'Inspect the first error' }
+    ])
+  })
+
   it('publishes an empty replacement for an unresolved new plan and recovers from a later list', () => {
     const projector = createTaskPlanProjector()
     projector.applyMessage('m0', [updateSeven])
