@@ -50,8 +50,8 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.install.cancel': async ({ previewId }, ctx) => {
     await application.get('PluginManagerService').cancelInstall(previewId, ctx.senderId)
   },
-  'plugin.uninstall': async ({ pluginId }) => {
-    await application.get('PluginManagerService').uninstall(pluginId)
+  'plugin.uninstall': async ({ pluginId, cleanupOnly }) => {
+    await application.get('PluginManagerService').uninstall(pluginId, { cleanupOnly })
   },
   'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
   'plugin.settings.set': async ({ pluginId, key, value, generation }) => {

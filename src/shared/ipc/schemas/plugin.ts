@@ -206,7 +206,7 @@ export const pluginRequestSchemas = {
     output: z.void()
   }),
   'plugin.uninstall': defineRoute({
-    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    input: z.object({ pluginId: z.string().min(1).max(128), cleanupOnly: z.literal(true).optional() }).strict(),
     output: z.void()
   }),
   'plugin.settings.get': defineRoute({

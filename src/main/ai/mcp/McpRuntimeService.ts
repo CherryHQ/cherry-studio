@@ -649,6 +649,7 @@ export class McpRuntimeService extends BaseService {
     // Prewarm can precede plugin recovery. A launch could recreate the directory awaiting restore.
     if (
       server.sourcePluginId &&
+      mcpTransportKind(server) === 'stdio' &&
       lstatSync(application.getPath('feature.plugins.uninstalls', server.sourcePluginId), { throwIfNoEntry: false })
     ) {
       throw new McpConfigurationError(`MCP server ${server.name} is awaiting plugin uninstall recovery`)

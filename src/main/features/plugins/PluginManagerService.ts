@@ -942,12 +942,20 @@ export class PluginManagerService extends BaseService {
     })
   }
 
-  async uninstall(pluginId: string): Promise<void> {
+  async uninstall(pluginId: string, options?: { readonly cleanupOnly?: boolean }): Promise<void> {
     if (findBuiltin(pluginId)) {
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Built-in plugin "${pluginId}" cannot be uninstalled`)
     }
 
     await this.getPluginLock(pluginId).runExclusive(async () => {
+      if (options?.cleanupOnly) {
+        // A queued retry must never remove a replacement installed by another window.
+        if (pluginInstallationService.getById(pluginId)) {
+          throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Cannot retry cleanup for an installed plugin')
+        }
+        this.recoverUninstall(pluginId)
+        return
+      }
       await this.uninstallLocked(pluginId)
     })
   }

@@ -1059,7 +1059,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     // Now render detail page for the installed external plugin
     let attempts = 0
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.get') return installedItem
+      if (route === 'plugin.get') return attempts ? null : installedItem
       if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       if (route === 'plugin.uninstall' && ++attempts === 1) {
         emitIpcEvent('plugin.state_changed', {
@@ -1094,11 +1094,12 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
     })
     expect(navigateMock).not.toHaveBeenCalled()
-    const retry = await screen.findByRole('button', { name: /(uninstall|卸载)/i })
+    const retry = await screen.findByRole('button', { name: /(retry|重试)/i })
     await waitFor(() => expect(retry).toBeEnabled())
     await user.click(retry)
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
     expect(attempts).toBe(2)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare', cleanupOnly: true })
   })
 
   it('navigates when clicking a flat plugin list row and filters via search', async () => {

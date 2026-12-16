@@ -339,6 +339,29 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('keeps remote MCP tools available while a staged stdio directory awaits recovery', async () => {
+    const target = path.join(tempRoot, 'remote-recovery')
+    createSamplePackage(target)
+    await manager.installPackageDirect({ kind: 'local_dir', target })
+    const pluginId = 'acme-tools'
+    const remote = mcpServerService.listBySourcePluginId(pluginId).find((entry) => entry.baseUrl)!
+    const pending = application.getPath('feature.plugins.uninstalls', pluginId)
+    writeFile(pending, 'data/private.txt', 'old')
+    fs.rmSync(application.getPath('feature.plugins.data', pluginId), { recursive: true, force: true })
+    listToolsSpy.mockRestore()
+    vi.spyOn(runtime as any, 'createConnection').mockResolvedValue({
+      era: 'modern',
+      listTools: async () => [{ name: 'search', inputSchema: { type: 'object' } }],
+      close: async () => {}
+    })
+    const catalog = new McpCatalogService()
+    catalogServiceOverride = catalog
+    await catalog.refreshTools(remote.id)
+    await manager.clearData(pluginId)
+    expect(catalog.listTools(remote.id)).toHaveLength(1)
+    expect(fs.existsSync(pending)).toBe(false)
+  })
+
   it('recovers interrupted removals on startup using the installation row even when skills reconcile first', async () => {
     const target = path.join(tempRoot, 'source-interrupted')
     createSamplePackage(target, { dropFirstSkill: true })
@@ -423,10 +446,35 @@ describe('PluginManagerService (SQLite integration)', () => {
     } finally {
       blocked.mockRestore()
     }
-    await manager.uninstall('acme-tools')
+    const retry = pluginRequestSchemas['plugin.uninstall'].input.parse({ pluginId: 'acme-tools', cleanupOnly: true })
+    await pluginHandlers['plugin.uninstall'](retry, {} as never)
     expect(fs.existsSync(pending)).toBe(false)
     await install()
     expect(fs.existsSync(path.join(privateDir, 'private.txt'))).toBe(false)
+  })
+
+  it('never uninstalls a same-ID replacement when cleanup queues behind its install', async () => {
+    const target = path.join(tempRoot, 'replacement')
+    createSamplePackage(target)
+    const pluginId = 'acme-tools'
+    const pending = application.getPath('feature.plugins.uninstalls', pluginId)
+    writeFile(pending, 'data/private.txt', 'old')
+    const started = createDeferred<void>()
+    const resume = createDeferred<void>()
+    const prepare = skillService.preparePluginSkillsSync.bind(skillService)
+    vi.spyOn(skillService, 'preparePluginSkillsSync').mockImplementationOnce(async (...args) => {
+      started.resolve(undefined)
+      await resume.promise
+      return prepare(...args)
+    })
+    const install = manager.installPackageDirect({ kind: 'local_dir', target })
+    await started.promise
+    const retry = pluginHandlers['plugin.uninstall']({ pluginId, cleanupOnly: true }, {} as never)
+    resume.resolve(undefined)
+    await Promise.all([install, expect(retry).rejects.toThrow(/installed/i)])
+    expect(pluginInstallationService.getById(pluginId)?.id).toBe(pluginId)
+    expect(mcpServerService.listBySourcePluginId(pluginId)).toHaveLength(2)
+    expect(fs.existsSync(path.join(tempRoot, 'packages', pluginId, 'plugin.json'))).toBe(true)
   })
 
   it('keeps legacy skill ownership across a failed uninstall and library reconciliation', async () => {

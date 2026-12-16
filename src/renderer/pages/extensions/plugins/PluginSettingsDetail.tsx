@@ -220,7 +220,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const [uninstalling, setUninstalling] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
-  const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
+  const [uninstallDialog, setUninstallDialog] = useState<'confirm' | 'cleanup' | null>(null)
   const [showAllSkills, setShowAllSkills] = useState(false)
   const [subtitleExpanded, setSubtitleExpanded] = useState(false)
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
@@ -285,8 +285,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       const nextItem = item ?? null
       setCatalogItem(nextItem)
       syncCachedPlugin(pluginId, nextItem)
+      return nextItem
     } catch {
       // Preserve current catalog item on transient read failure.
+      return undefined
     }
   }, [pluginId, syncCachedPlugin])
 
@@ -357,7 +359,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       return
     }
     const current = catalogItemRef.current
-    if (!current) setConfirmUninstallOpen(false)
+    if (!current) setUninstallDialog(null)
     setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
     patchCachedPlugin(pluginId, summary)
     if (!current || summary.version !== current.version) {
@@ -453,16 +455,21 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const handleConfirmUninstall = async () => {
     setUninstalling(true)
     try {
-      await ipcApi.request('plugin.uninstall', { pluginId })
+      await ipcApi.request(
+        'plugin.uninstall',
+        uninstallDialog === 'cleanup' ? { pluginId, cleanupOnly: true } : { pluginId }
+      )
       clearPluginUiPersistCache(pluginId)
       syncCachedPlugin(pluginId, null)
-      setConfirmUninstallOpen(false)
+      setUninstallDialog(null)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
       void navigate({ to: '/app/marketplace/plugins' })
       return true
     } catch {
       toast.error({ title: t('settings.plugins.uninstallFailed', { name: title }) })
-      return false
+      const installed = await reloadCatalogItem()
+      setUninstallDialog(installed ? null : 'cleanup')
+      return Boolean(installed)
     } finally {
       setUninstalling(false)
     }
@@ -599,7 +606,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                     <DropdownMenuItem
                       disabled={isBusy}
                       className="text-destructive focus:text-destructive"
-                      onSelect={() => setConfirmUninstallOpen(true)}>
+                      onSelect={() => setUninstallDialog('confirm')}>
                       <Trash2 className="lucide-custom size-3.5" />
                       <span>{t('settings.plugins.uninstall')}</span>
                     </DropdownMenuItem>
@@ -830,14 +837,14 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       />
 
       <ConfirmDialog
-        open={confirmUninstallOpen}
+        open={uninstallDialog !== null}
         onOpenChange={(open) => {
-          if (!open && !uninstalling) setConfirmUninstallOpen(false)
+          if (!open && !uninstalling) setUninstallDialog(null)
         }}
         destructive
         title={t('settings.plugins.uninstallConfirmTitle', { name: title })}
         description={t('settings.plugins.uninstallConfirmDescription', { name: title })}
-        confirmText={t('settings.plugins.uninstall')}
+        confirmText={uninstallDialog === 'cleanup' ? t('common.retry') : t('settings.plugins.uninstall')}
         confirmLoading={uninstalling}
         onConfirm={handleConfirmUninstall}
       />
