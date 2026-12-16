@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "Vektör modelleri",
   "settings.dependencies.localModels.group.llm": "Dil modelleri",
   "settings.dependencies.localModels.group.ocr": "OCR modelleri",
-  "settings.dependencies.localModels.group.support": "Yardımcı modeller",
   "settings.dependencies.localModels.group.tts": "Konuşma sentezi modelleri",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} model gizlendi: bu cihazın belleğini aşıyor",
   "settings.dependencies.localModels.hideIncompatible": "Gizle",

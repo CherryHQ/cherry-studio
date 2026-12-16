@@ -5242,7 +5242,6 @@
   "settings.dependencies.localModels.group.embedding": "Векторные модели",
   "settings.dependencies.localModels.group.llm": "Языковые модели",
   "settings.dependencies.localModels.group.ocr": "Модели OCR",
-  "settings.dependencies.localModels.group.support": "Вспомогательные модели",
   "settings.dependencies.localModels.group.tts": "Модели синтеза речи",
   "settings.dependencies.localModels.hiddenIncompatible": "Скрыто: {{count}} — не хватает памяти этого устройства",
   "settings.dependencies.localModels.hideIncompatible": "Скрыть",

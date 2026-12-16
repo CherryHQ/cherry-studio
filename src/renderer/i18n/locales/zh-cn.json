@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "向量模型",
   "settings.dependencies.localModels.group.llm": "语言模型",
   "settings.dependencies.localModels.group.ocr": "OCR 模型",
-  "settings.dependencies.localModels.group.support": "功能模型",
   "settings.dependencies.localModels.group.tts": "语音合成模型",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} 个模型超出本机内存，已隐藏",
   "settings.dependencies.localModels.hideIncompatible": "收起",

@@ -1,15 +1,10 @@
 import MarkdownIt from 'markdown-it'
 import removeMarkdown from 'remove-markdown'
 
-import { getProviderLabelKey } from '@renderer/i18n/label'
+import { getProviderLabelKey, isCanonicalLocalizedProviderId } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
-import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
-import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
 import { sanitizeFilename } from '@shared/utils/file'
-import { isSystemProviderId } from '@shared/utils/systemProviderId'
-
-const LOCAL_BUILTIN_PROVIDER_IDS: ReadonlySet<string> = new Set([LOCAL_EMBEDDING_PROVIDER_ID, LOCAL_LLM_PROVIDER_ID])
 
 /**
  * 从模型 ID 中提取默认组名。
@@ -122,9 +117,7 @@ export function getProviderDisplayNameById(providerId: string): string {
  */
 export function getProviderDisplayName(provider: Pick<Provider, 'id' | 'name'> | undefined): string {
   if (!provider) return ''
-  return isSystemProviderId(provider.id) || LOCAL_BUILTIN_PROVIDER_IDS.has(provider.id)
-    ? getProviderDisplayNameById(provider.id)
-    : provider.name
+  return isCanonicalLocalizedProviderId(provider.id) ? getProviderDisplayNameById(provider.id) : provider.name
 }
 
 // \uFE0F = VS16 (emoji-presentation selector); \u20E3 = combining enclosing keycap (1️⃣);

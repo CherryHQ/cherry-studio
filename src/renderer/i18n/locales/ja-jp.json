@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "ベクトルモデル",
   "settings.dependencies.localModels.group.llm": "言語モデル",
   "settings.dependencies.localModels.group.ocr": "OCR モデル",
-  "settings.dependencies.localModels.group.support": "機能モデル",
   "settings.dependencies.localModels.group.tts": "音声合成モデル",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} 件のモデルはこのマシンのメモリを超えるため非表示",
   "settings.dependencies.localModels.hideIncompatible": "隠す",

@@ -5242,7 +5242,6 @@
   "settings.dependencies.localModels.group.embedding": "Modele wektorowe",
   "settings.dependencies.localModels.group.llm": "Modele językowe",
   "settings.dependencies.localModels.group.ocr": "Modele OCR",
-  "settings.dependencies.localModels.group.support": "Modele pomocnicze",
   "settings.dependencies.localModels.group.tts": "Modele syntezy mowy",
   "settings.dependencies.localModels.hiddenIncompatible": "Ukryto: {{count}} — przekraczają pamięć tego urządzenia",
   "settings.dependencies.localModels.hideIncompatible": "Ukryj",

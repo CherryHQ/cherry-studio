@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "Μοντέλα διανυσμάτων",
   "settings.dependencies.localModels.group.llm": "Γλωσσικά μοντέλα",
   "settings.dependencies.localModels.group.ocr": "Μοντέλα OCR",
-  "settings.dependencies.localModels.group.support": "Βοηθητικά μοντέλα",
   "settings.dependencies.localModels.group.tts": "Μοντέλα σύνθεσης ομιλίας",
   "settings.dependencies.localModels.hiddenIncompatible": "Κρύφτηκαν {{count}}: υπερβαίνουν τη μνήμη αυτής της συσκευής",
   "settings.dependencies.localModels.hideIncompatible": "Απόκρυψη",

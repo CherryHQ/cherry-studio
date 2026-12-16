@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "โมเดลเวกเตอร์",
   "settings.dependencies.localModels.group.llm": "โมเดลภาษา",
   "settings.dependencies.localModels.group.ocr": "โมเดล OCR",
-  "settings.dependencies.localModels.group.support": "โมเดลเสริม",
   "settings.dependencies.localModels.group.tts": "โมเดลการสังเคราะห์เสียงพูด",
   "settings.dependencies.localModels.hiddenIncompatible": "ซ่อน {{count}} โมเดลที่เกินหน่วยความจำของเครื่องนี้",
   "settings.dependencies.localModels.hideIncompatible": "ซ่อน",

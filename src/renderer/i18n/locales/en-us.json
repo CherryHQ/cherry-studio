@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "Embedding models",
   "settings.dependencies.localModels.group.llm": "Language models",
   "settings.dependencies.localModels.group.ocr": "OCR models",
-  "settings.dependencies.localModels.group.support": "Supporting models",
   "settings.dependencies.localModels.group.tts": "Speech synthesis models",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} hidden because they exceed this machine's memory",
   "settings.dependencies.localModels.hideIncompatible": "Hide",

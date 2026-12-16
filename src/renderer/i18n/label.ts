@@ -5,7 +5,10 @@
  */
 
 import { loggerService } from '@logger'
+import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
+import { isSystemProviderId } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('i18n:label')
 
@@ -18,6 +21,11 @@ const getLabelKey = (keyMap: Record<string, string>, key: string, fallback?: str
     return fallback ?? key
   }
 }
+
+const localBuiltinProviderKeyMap = {
+  [LOCAL_EMBEDDING_PROVIDER_ID]: 'provider.local-embedding',
+  [LOCAL_LLM_PROVIDER_ID]: 'provider.local-llm'
+} as const
 
 const providerKeyMap = {
   '302ai': 'provider.302ai',
@@ -98,11 +106,13 @@ const providerKeyMap = {
   'minimax-global': 'provider.minimax-global',
   'moonshot-global': 'provider.moonshot-global',
   zai: 'provider.zai',
-  'local-embedding': 'provider.local-embedding',
-  'local-llm': 'provider.local-llm',
+  ...localBuiltinProviderKeyMap,
   opencode: 'provider.opencode',
   comfyui: 'provider.comfyui'
 } as const
+
+export const isCanonicalLocalizedProviderId = (id: string): boolean =>
+  isSystemProviderId(id) || Object.hasOwn(localBuiltinProviderKeyMap, id)
 
 /**
  * 获取内置供应商的本地化标签

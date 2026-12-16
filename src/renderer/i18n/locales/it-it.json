@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "Modelli vettoriali",
   "settings.dependencies.localModels.group.llm": "Modelli linguistici",
   "settings.dependencies.localModels.group.ocr": "Modelli OCR",
-  "settings.dependencies.localModels.group.support": "Modelli di supporto",
   "settings.dependencies.localModels.group.tts": "Modelli di sintesi vocale",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} nascosti perché superano la memoria di questo computer",
   "settings.dependencies.localModels.hideIncompatible": "Nascondi",

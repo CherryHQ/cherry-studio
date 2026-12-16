@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "Mô hình vector",
   "settings.dependencies.localModels.group.llm": "Mô hình ngôn ngữ",
   "settings.dependencies.localModels.group.ocr": "Mô hình OCR",
-  "settings.dependencies.localModels.group.support": "Mô hình hỗ trợ",
   "settings.dependencies.localModels.group.tts": "Mô hình tổng hợp giọng nói",
   "settings.dependencies.localModels.hiddenIncompatible": "Đã ẩn {{count}} mô hình vượt quá bộ nhớ của máy này",
   "settings.dependencies.localModels.hideIncompatible": "Ẩn",

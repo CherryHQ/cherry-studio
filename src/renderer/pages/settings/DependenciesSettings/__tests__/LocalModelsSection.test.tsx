@@ -535,9 +535,6 @@ describe('LocalModelsSection', () => {
         screen.getByRole('heading', { name: `settings.dependencies.localModels.group.${key}` })
       ).toBeInTheDocument()
     }
-    expect(
-      screen.queryByRole('heading', { name: 'settings.dependencies.localModels.group.support' })
-    ).not.toBeInTheDocument()
     // Speech recognition and synthesis share the audio tab, each card still saying which it is.
     await userEvent.click(tabs.getByRole('radio', { name: /category\.audio/ }))
     const audio = screen.getAllByRole('listitem').map((card) => card.textContent)

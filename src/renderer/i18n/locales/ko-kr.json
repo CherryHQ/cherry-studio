@@ -5170,7 +5170,6 @@
   "settings.dependencies.localModels.group.embedding": "벡터 모델",
   "settings.dependencies.localModels.group.llm": "언어 모델",
   "settings.dependencies.localModels.group.ocr": "OCR 모델",
-  "settings.dependencies.localModels.group.support": "기능 모델",
   "settings.dependencies.localModels.group.tts": "음성 합성 모델",
   "settings.dependencies.localModels.hiddenIncompatible": "이 기기의 메모리를 초과하는 모델 {{count}}개가 숨겨짐",
   "settings.dependencies.localModels.hideIncompatible": "숨기기",
