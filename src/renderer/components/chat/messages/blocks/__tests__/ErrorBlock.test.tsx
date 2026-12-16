@@ -1678,6 +1678,33 @@ required service tier.`
     expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
   })
 
+  it('explains server tool configuration, keeps the rejection and opens provider settings', async () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    const error = serializeError(
+      new APICallError({
+        message: detail,
+        statusCode: 400,
+        url: 'https://local.test/v1/chat/completions',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={error}
+        message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+      />
+    )
+    expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
+  })
+
   it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {
     const navigateErrorTarget = vi.fn()
     mocks.actions = { navigateErrorTarget }

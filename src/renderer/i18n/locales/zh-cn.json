@@ -1845,6 +1845,7 @@
   "error.diagnosis.ai_loading": "正在诊断",
   "error.diagnosis.ai_result": "AI 诊断结果",
   "error.diagnosis.auth": "API 密钥无效，请检查后重新配置",
+  "error.diagnosis.auto_tool_choice_unsupported": "服务商拒绝了工具调用。请联系服务器管理员启用 --enable-auto-tool-choice 并配置 --tool-call-parser，或在服务商设置中关闭此模型的“工具”能力。",
   "error.diagnosis.bad_request": "服务商请求失败（HTTP 400）",
   "error.diagnosis.chat_completions_disabled": "此服务商已禁用 Chat Completions。请在服务商设置中将此模型切换为 OpenAI Responses API，然后重试。",
   "error.diagnosis.codex_model_unsupported": "当前账号或 CLI 版本无法使用此模型。请切换模型，或前往智能体服务升级 Codex CLI 后重试。",

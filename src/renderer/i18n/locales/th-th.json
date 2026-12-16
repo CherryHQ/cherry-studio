@@ -1845,6 +1845,7 @@
   "error.diagnosis.ai_loading": "กำลังวินิจฉัย",
   "error.diagnosis.ai_result": "ผลการวินิจฉัยด้วย AI",
   "error.diagnosis.auth": "API Key ไม่ถูกต้อง กรุณาตรวจสอบและกำหนดค่าใหม่",
+  "error.diagnosis.auto_tool_choice_unsupported": "ผู้ให้บริการปฏิเสธการเรียกใช้เครื่องมือ โปรดขอให้ผู้ดูแลเซิร์ฟเวอร์เปิดใช้ --enable-auto-tool-choice และกำหนดค่า --tool-call-parser หรือปิด “เครื่องมือ” สำหรับโมเดลนี้ในการตั้งค่าผู้ให้บริการ",
   "error.diagnosis.bad_request": "คำขอไปยังผู้ให้บริการล้มเหลว (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "ผู้ให้บริการนี้ปิดใช้งาน Chat Completions แล้ว เปลี่ยนโมเดลนี้เป็น OpenAI Responses API ในการตั้งค่าผู้ให้บริการ แล้วลองอีกครั้ง",
   "error.diagnosis.codex_model_unsupported": "Codex ไม่สามารถใช้โมเดลนี้กับบัญชีหรือเวอร์ชัน CLI ปัจจุบันได้ โปรดเปลี่ยนโมเดล หรืออัปเกรด CLI ในบริการเอเจนต์แล้วลองอีกครั้ง",

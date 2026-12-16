@@ -32,6 +32,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
+import { chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
 import { insufficientCreditRetry } from './insufficientCreditRetry'
@@ -80,6 +81,7 @@ export interface CreateRetryableWrapOptions {
   fallbacks: FallbackResolver[]
   retryPolicy: RetryPolicy
   requestRepairRetries?: number
+  repairUnsupportedAutoToolChoice?: boolean
   repairResponsesDeveloperRole?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
   diagnosticContext?: Readonly<Record<string, unknown>>
@@ -133,6 +135,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ? [
         chatTokenFieldRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
+        ...(options.repairUnsupportedAutoToolChoice ? [chatAutoToolChoiceRetry(options.requestRepairRetries)] : []),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries)

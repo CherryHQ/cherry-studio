@@ -1845,6 +1845,7 @@
   "error.diagnosis.ai_loading": "診断中",
   "error.diagnosis.ai_result": "AI 診断結果",
   "error.diagnosis.auth": "API Key が無効です。確認して再設定してください",
+  "error.diagnosis.auto_tool_choice_unsupported": "プロバイダーがツール呼び出しを拒否しました。サーバー管理者に --enable-auto-tool-choice の有効化と --tool-call-parser の設定を依頼するか、プロバイダー設定でこのモデルの「ツール」をオフにしてください。",
   "error.diagnosis.bad_request": "プロバイダーへのリクエストに失敗しました（HTTP 400）",
   "error.diagnosis.chat_completions_disabled": "このプロバイダーは Chat Completions を無効にしています。プロバイダー設定でこのモデルを OpenAI Responses API に切り替えて、再試行してください。",
   "error.diagnosis.codex_model_unsupported": "現在のアカウントまたは CLI バージョンでは、Codex でこのモデルを使用できません。モデルを切り替えるか、エージェントサービスで CLI を更新して再試行してください。",

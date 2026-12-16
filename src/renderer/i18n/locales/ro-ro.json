@@ -1847,6 +1847,7 @@
   "error.diagnosis.ai_loading": "Se diagnostichează",
   "error.diagnosis.ai_result": "Rezultatul diagnosticului IA",
   "error.diagnosis.auth": "Cheia API nu este validă; verific-o și configureaz-o din nou",
+  "error.diagnosis.auto_tool_choice_unsupported": "Furnizorul a respins apelurile de instrumente. Cere administratorului serverului să activeze --enable-auto-tool-choice și să configureze --tool-call-parser sau dezactivează „Instrument” pentru acest model în setările furnizorului.",
   "error.diagnosis.bad_request": "Solicitarea către furnizor a eșuat (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Acest furnizor a dezactivat Chat Completions. Comutați acest model la OpenAI Responses API în setările furnizorului, apoi încercați din nou.",
   "error.diagnosis.codex_model_unsupported": "Codex nu poate folosi acest model cu contul sau versiunea CLI actuală. Schimbați modelul sau actualizați CLI în Servicii pentru agenți și încercați din nou.",

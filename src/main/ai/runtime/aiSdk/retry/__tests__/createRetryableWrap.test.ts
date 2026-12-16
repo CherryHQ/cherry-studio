@@ -90,6 +90,36 @@ function budgetError(message: string, body: unknown, statusCode = 400, responseB
 }
 
 describe('createRetryableWrap', () => {
+  it.each([400, 503])('keeps the tool repair bounded after HTTP %i', async (status) => {
+    const rejection = new APICallError({
+      message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      url: 'https://api.test/v1/chat/completions?version=1',
+      statusCode: 400,
+      requestBodyValues: { tools: [{ type: 'function', function: { name: 'fs_read' } }] }
+    })
+    const generate = vi
+      .fn()
+      .mockRejectedValueOnce(rejection)
+      .mockRejectedValueOnce(status === 400 ? rejection : makeApiError(503))
+      .mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ maxAttempts: 3 }),
+      requestRepairRetries: 3,
+      repairUnsupportedAutoToolChoice: true
+    })!
+    const model = wrap(makeFakeLanguageModel('local', generate))
+    const result = model.doGenerate({
+      prompt: [],
+      tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+    })
+    if (status === 400) await expect(result).rejects.toThrow('tool choice')
+    else await expect(result).resolves.toMatchObject({ content: okResult.content })
+    expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual(
+      status === 400 ? [1, 0] : [1, 0, 0]
+    )
+  })
+
   it('reports a terminal provider failure without starting retry status', async () => {
     const rejection = makeApiError(400)
     const onRetryEvent = vi.fn()

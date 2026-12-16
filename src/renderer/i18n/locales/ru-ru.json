@@ -1873,6 +1873,7 @@
   "error.diagnosis.ai_loading": "Диагностика",
   "error.diagnosis.ai_result": "Результат ИИ-диагностики",
   "error.diagnosis.auth": "API-ключ недействителен, проверьте и перенастройте",
+  "error.diagnosis.auto_tool_choice_unsupported": "Провайдер отклонил вызовы инструментов. Попросите администратора сервера включить --enable-auto-tool-choice и настроить --tool-call-parser или отключите «Инструкция» для этой модели в настройках провайдера.",
   "error.diagnosis.bad_request": "Ошибка запроса к провайдеру (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Этот провайдер отключил Chat Completions. Переключите эту модель на OpenAI Responses API в настройках провайдера и повторите попытку.",
   "error.diagnosis.codex_model_unsupported": "Codex не может использовать эту модель с текущей учётной записью или версией CLI. Выберите другую модель или обновите CLI в разделе сервисов агентов и повторите попытку.",

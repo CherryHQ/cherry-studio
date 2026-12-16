@@ -1845,6 +1845,7 @@
   "error.diagnosis.ai_loading": "Chẩn đoán",
   "error.diagnosis.ai_result": "Kết quả chẩn đoán AI",
   "error.diagnosis.auth": "Khóa API không hợp lệ, vui lòng kiểm tra và cấu hình lại",
+  "error.diagnosis.auto_tool_choice_unsupported": "Nhà cung cấp đã từ chối các lệnh gọi công cụ. Hãy yêu cầu quản trị viên máy chủ bật --enable-auto-tool-choice và cấu hình --tool-call-parser hoặc tắt “Gọi công cụ” cho mô hình này trong phần cài đặt nhà cung cấp.",
   "error.diagnosis.bad_request": "Yêu cầu đến nhà cung cấp thất bại (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Nhà cung cấp này đã tắt Chat Completions. Chuyển mô hình này sang OpenAI Responses API trong cài đặt nhà cung cấp rồi thử lại.",
   "error.diagnosis.codex_model_unsupported": "Codex không thể sử dụng mô hình này với tài khoản hoặc phiên bản CLI hiện tại. Hãy đổi mô hình hoặc nâng cấp CLI trong Dịch vụ tác nhân rồi thử lại.",

@@ -209,6 +209,14 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
     : undefined
 }
 
+function canRepairAutoToolChoice(endpointType: string | undefined, model: Model): boolean {
+  // Custom body parameters are applied by fetch after the SDK captures requestBodyValues.
+  return (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    !model.customParameters?.some(({ name }) => name === 'tool_choice' || name === 'tools')
+  )
+}
+
 function createCallerRetryWrap(
   request: Pick<AiChatRequest, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
@@ -968,6 +976,7 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
         diagnosticContext: {
           chatId: request.conversation.topicId,
           messageId: request.messageId,
@@ -1198,6 +1207,7 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
         diagnosticContext: { assistantId: request.assistantId },
         fallbacks: buildFallbackModels({
           request,

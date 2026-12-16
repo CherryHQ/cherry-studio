@@ -198,6 +198,7 @@ vi.mock('@main/data/services/MessageService', () => ({
 }))
 
 vi.mock('@cherrystudio/ai-core', () => ({
+  createExecutor: async () => ({ generateText: mockAgentGenerate }),
   createAgent: (...args: unknown[]) => mockCreateAgent(...args),
   definePlugin: (plugin: unknown) => plugin,
   embedMany: async (...args: unknown[]) => {
@@ -340,6 +341,52 @@ describe('AiService', () => {
     // tests override with mockRejectedValueOnce to exercise the failure path.
     mockRecordRequest.mockResolvedValue(undefined)
   })
+
+  it.each([
+    ['ordinary chat', undefined, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], true, 2],
+    ['disabled retries', undefined, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], false, 0],
+    ['caller', 'caller', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], false, 2],
+    ['Responses', undefined, ENDPOINT_TYPE.OPENAI_RESPONSES, [], false, 2],
+    [
+      'custom choice',
+      undefined,
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      [{ name: 'tool_choice', type: 'string', value: 'auto' }],
+      false,
+      2
+    ]
+  ] as const)(
+    'gates auto tool choice repair for %s in both text paths',
+    async (_case, contextOwner, endpointType, customParameters, enabled, maxRetries) => {
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'test-model' },
+        credentialReceipt: { attribution: 'unknown' },
+        provider: makeProvider(),
+        model: { ...makeModel(), customParameters },
+        endpointType,
+        plugins: [],
+        options: {},
+        hookParts: [],
+        nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(new ReadableStream())
+      const request = {
+        contextOwner,
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        requestOptions: { maxRetries, signal: new AbortController().signal }
+      }
+      await service.streamText({ ...request, trigger: 'submit-message', messages: [] })
+      stream.mockRestore()
+      await service.generateText({ ...request, uniqueModelId: 'test-provider::test-model', prompt: 'hello' })
+      expect(mockCreateRetryableWrap).toHaveBeenCalledTimes(2)
+      for (const [options] of mockCreateRetryableWrap.mock.calls) {
+        expect(!!options.repairUnsupportedAutoToolChoice).toBe(enabled)
+        if (maxRetries === 0) expect(options.requestRepairRetries).toBe(0)
+      }
+    }
+  )
 
   it('vetoes Doctor chat probes and saved chat requests for Decisions models only', async () => {
     const service = createService()

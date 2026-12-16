@@ -1,0 +1,83 @@
+import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
+import { APICallError, wrapLanguageModel } from 'ai'
+import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
+import { isPlainObject } from 'es-toolkit'
+
+import { buildGenUiGuidance, GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
+import { getSafeProviderErrorMessage, isAutoToolChoiceUnsupported } from '@shared/ai/providerError'
+
+import { getTerminalModelError } from '../../../utils/retryError'
+
+const AMBIENT_CHAT_BUILTIN_TOOL_NAMES = new Set([
+  'automation_repl',
+  'automation_repl_reset',
+  FS_READ_TOOL_NAME,
+  GEN_UI_TOOL_NAME
+])
+const INLINE_UI_GUIDANCE = buildGenUiGuidance(`\`${GEN_UI_TOOL_NAME}\``)
+
+function withoutInlineUi(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
+  const index = prompt.findIndex((message) => message.role === 'system')
+  const system = prompt[index]
+  if (system?.role !== 'system') return prompt
+  const sections = system.content.split('\n\n')
+  const section = sections.lastIndexOf(INLINE_UI_GUIDANCE)
+  if (section < 0) return prompt
+  sections.splice(section, 1)
+  const content = sections.join('\n\n')
+  const updated = prompt.slice()
+  if (content) updated[index] = { ...system, content }
+  else updated.splice(index, 1)
+  return updated
+}
+
+export function chatAutoToolChoiceRetry(maxRetries: number): Retryable<LanguageModel> {
+  const stripped = new WeakSet<LanguageModel>()
+  return ({ current, attempts }) => {
+    if (!isErrorAttempt(current) || current.options.abortSignal?.aborted) return
+    if (attempts.some((attempt) => stripped.has(attempt.model))) return
+    const error = getTerminalModelError(current.error)
+    if (!APICallError.isInstance(error) || error.statusCode !== 400) return
+    if (!error.url.split('?')[0].endsWith('/chat/completions')) return
+    const body = error.requestBodyValues
+    const { tools, toolChoice, prompt } = current.options
+    if (!isPlainObject(body) || body.tool_choice !== undefined || toolChoice !== undefined) return
+    if (!Array.isArray(body.tools) || !body.tools.length || !tools?.length) return
+    if (!tools.every((tool) => tool.type === 'function' && AMBIENT_CHAT_BUILTIN_TOOL_NAMES.has(tool.name))) {
+      return
+    }
+    if (
+      !body.tools.every((tool) => tool?.type === 'function' && AMBIENT_CHAT_BUILTIN_TOOL_NAMES.has(tool.function?.name))
+    ) {
+      return
+    }
+    if (!isAutoToolChoiceUnsupported(getSafeProviderErrorMessage(error))) return
+    if (
+      prompt.some(
+        (message) =>
+          message.role === 'tool' ||
+          (message.role === 'assistant' && message.content.some((part) => part.type === 'tool-call'))
+      )
+    ) {
+      return
+    }
+
+    // ai-retry merges only selected call options, so remove tools at the model boundary.
+    const removeGuidance = tools.some((tool) => tool.name === GEN_UI_TOOL_NAME)
+    const model = wrapLanguageModel({
+      model: current.model,
+      middleware: {
+        specificationVersion: 'v3',
+        transformParams: async ({ params }) => ({
+          ...params,
+          tools: undefined,
+          toolChoice: undefined,
+          prompt: removeGuidance ? withoutInlineUi(params.prompt) : params.prompt
+        })
+      }
+    })
+    stripped.add(model)
+    return { model, options: current.options, maxAttempts: maxRetries + 1 }
+  }
+}
