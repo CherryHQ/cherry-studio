@@ -548,12 +548,14 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
+              {props.bannerContent}
               {props.queueContent}
               <div className="relative z-1">{inputbarElement}</div>
               <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
+              {props.bannerContent}
               {props.queueContent}
               <div className="relative z-1">{inputbarElement}</div>
             </>
