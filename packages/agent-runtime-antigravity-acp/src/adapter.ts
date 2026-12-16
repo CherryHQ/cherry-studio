@@ -436,3 +436,5 @@ export const antigravityPreset = {
     return { model: configured ?? launch.nativeModel }
   }
 }
+
+export { readAntigravitySubscriptionUsage } from './accountUsage'

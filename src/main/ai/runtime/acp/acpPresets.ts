@@ -20,7 +20,12 @@ import {
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { ampAcpAdapter, ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
-import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
+import {
+  antigravityPreset,
+  createAntigravityAdapter,
+  readAntigravitySubscriptionUsage
+} from '@cherrystudio/agent-runtime-antigravity-acp'
+import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import {
@@ -131,7 +136,6 @@ type DesktopAcpPreset = {
         read(launch: LaunchSpec, spawn: SpawnStdio, signal: AbortSignal): Promise<RuntimeAccountResult>
       }
   subscriptionUsage?:
-    | 'unsupported'
     | { transport: 'acp'; read: AcpSubscriptionUsageReader }
     | (({ transport: 'cli'; executable: string } | { transport: 'terminal' }) & {
         read(
@@ -338,7 +342,11 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
           watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain'))
         })
       },
-      subscriptionUsage: 'unsupported'
+      subscriptionUsage: {
+        transport: 'cli',
+        executable: antigravityCli.executable,
+        read: readAntigravitySubscriptionUsage
+      }
     }
   ],
   [

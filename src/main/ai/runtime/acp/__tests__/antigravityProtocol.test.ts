@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, rm, appendFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it, vi } from 'vitest'
@@ -15,8 +15,10 @@ import {
 import {
   antigravityPreset,
   AntigravitySubagentBridge,
-  createAntigravityAdapter
+  createAntigravityAdapter,
+  readAntigravitySubscriptionUsage
 } from '@cherrystudio/agent-runtime-antigravity-acp'
+import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 
 import { readAntigravityCheckpoint } from '../antigravityCheckpoint'
 import { createAntigravityTranscriptWatcher } from '../antigravitySubagent'
@@ -829,5 +831,226 @@ describe('antigravityProtocol', () => {
     expect(session.describeCommand!({ name: 'plan', description: 'Plan' })).toBeUndefined()
     expect(session.describeCommand!({ name: 'clear', description: 'Clear' })).toBeUndefined()
     expect(session.describeCommand!({ name: 'poteto-mode', description: 'Skill' })).toEqual({ skill: true })
+  })
+
+  it('preserves quota groups and periods via agy usage --json and omits the zero-date sentinel', async () => {
+    const resetTime = '2026-12-19T21:51:57Z'
+    const calls: string[][] = []
+    const spawn: SpawnStdio = ({ args }) => {
+      calls.push([...args])
+      const payload = JSON.stringify({
+        status: 'SUCCESS',
+        num_turns: 0,
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Gemini Models',
+                buckets: [
+                  {
+                    id: 'gemini-5h',
+                    name: 'Five Hour Limit Remaining',
+                    window: '5h',
+                    remaining_fraction: 0.75,
+                    reset_time: resetTime
+                  },
+                  {
+                    id: 'gemini-weekly',
+                    name: 'Weekly Limit Remaining',
+                    window: 'weekly',
+                    remaining_fraction: 1,
+                    reset_time: '1970-01-01T00:00:00Z'
+                  }
+                ]
+              },
+              {
+                name: 'Claude and GPT models',
+                buckets: [
+                  {
+                    id: '3p-weekly',
+                    name: 'Weekly Limit Remaining',
+                    window: 'weekly',
+                    remaining_fraction: 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      })
+      const stdout = Readable.from([Buffer.from(payload)])
+      const closed: StdioProcess['closed'] = new Promise((resolve) => {
+        stdout.once('end', () => resolve({ kind: 'exited', code: 0, signal: null }))
+      })
+      return { stdout, stdin: new PassThrough(), stderr: new PassThrough().end(), closed, closeAndJoin: async () => {} }
+    }
+
+    const quota = await readAntigravitySubscriptionUsage(
+      { executable: 'agy', args: [], env: {}, cwd: '/test' },
+      spawn,
+      new AbortController().signal
+    )
+    expect(calls).toEqual([['usage', '--json']])
+    expect(quota).toMatchObject({
+      status: 'available',
+      windows: [
+        {
+          id: '0:gemini-5h',
+          groupLabel: 'Gemini Models',
+          label: 'Five Hour Limit',
+          durationMinutes: 300,
+          usedRatio: 0.25,
+          resetsAt: Date.parse(resetTime)
+        },
+        {
+          id: '0:gemini-weekly',
+          groupLabel: 'Gemini Models',
+          label: 'Weekly Limit',
+          durationMinutes: 10080,
+          usedRatio: 0,
+          resetsAt: undefined
+        },
+        {
+          id: '1:3p-weekly',
+          groupLabel: 'Claude and GPT models',
+          label: 'Weekly Limit',
+          durationMinutes: 10080,
+          usedRatio: 0,
+          resetsAt: undefined
+        }
+      ]
+    })
+  })
+
+  it('handles Antigravity API-key env guards, signed-out errors, legacy CLIs, missing fractions, and empty groups', async () => {
+    const noSpawn: SpawnStdio = vi.fn()
+    const guardedEnvs: ReadonlyArray<Record<string, string>> = [
+      { GEMINI_API_KEY: 'key' },
+      { GOOGLE_API_KEY: 'key' },
+      { GOOGLE_APPLICATION_CREDENTIALS: '/tmp/sa.json' },
+      { GOOGLE_CLOUD_PROJECT: 'proj' },
+      { GEMINI_HOME: '/tmp/gemini' }
+    ]
+    for (const env of guardedEnvs) {
+      await expect(
+        readAntigravitySubscriptionUsage(
+          { executable: 'agy', args: [], env, cwd: '/test' },
+          noSpawn,
+          new AbortController().signal
+        )
+      ).resolves.toEqual({ status: 'unsupported' })
+    }
+    expect(noSpawn).not.toHaveBeenCalled()
+
+    const mockRun = (code: number, stdoutText: string, stderrText = ''): SpawnStdio => {
+      return () => {
+        const stdout = Readable.from(stdoutText ? [Buffer.from(stdoutText)] : [])
+        const stderr = Readable.from(stderrText ? [Buffer.from(stderrText)] : [])
+        const closed: StdioProcess['closed'] = Promise.all([
+          new Promise<void>((resolve) => stdout.once('end', resolve)),
+          new Promise<void>((resolve) => stderr.once('end', resolve))
+        ]).then(() => ({ kind: 'exited', code, signal: null }))
+        return { stdout, stderr, stdin: new PassThrough(), closed, closeAndJoin: async () => {} }
+      }
+    }
+
+    await expect(
+      readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: {}, cwd: '/test' },
+        mockRun(1, 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n'),
+        new AbortController().signal
+      )
+    ).resolves.toEqual({ status: 'signed-out' })
+
+    await expect(
+      readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: {}, cwd: '/test' },
+        mockRun(2, '', 'Error: unexpected argument "usage".\n'),
+        new AbortController().signal
+      )
+    ).resolves.toEqual({ status: 'unsupported' })
+
+    await expect(
+      readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: {}, cwd: '/test' },
+        mockRun(2, '', 'flags provided but not defined: -json\n'),
+        new AbortController().signal
+      )
+    ).resolves.toEqual({ status: 'unsupported' })
+
+    await expect(
+      readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: {}, cwd: '/test' },
+        mockRun(
+          0,
+          JSON.stringify({
+            status: 'SUCCESS',
+            command: {
+              name: 'usage',
+              data: {
+                groups: [
+                  {
+                    name: 'Gemini Models',
+                    buckets: [
+                      { id: 'missing', name: 'Quota Remaining', window: '5h' },
+                      { id: 'ok', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.4 }
+                    ]
+                  }
+                ]
+              }
+            }
+          })
+        ),
+        new AbortController().signal
+      )
+    ).resolves.toMatchObject({
+      status: 'available',
+      windows: [{ id: '0:ok', label: 'Weekly Limit', durationMinutes: 10080 }]
+    })
+
+    await expect(
+      readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: {}, cwd: '/test' },
+        mockRun(
+          0,
+          JSON.stringify({
+            status: 'SUCCESS',
+            command: {
+              name: 'usage',
+              data: {
+                groups: [{ name: 'Gemini Models', buckets: [{ id: 'missing', name: 'Quota Remaining' }] }]
+              }
+            }
+          })
+        ),
+        new AbortController().signal
+      )
+    ).resolves.toEqual({ status: 'unavailable' })
+
+    await expect(
+      readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: {}, cwd: '/test' },
+        mockRun(
+          0,
+          JSON.stringify({
+            status: 'SUCCESS',
+            command: {
+              name: 'usage',
+              data: { groups: [{ name: 'Shared Workspace Pool' }] }
+            }
+          })
+        ),
+        new AbortController().signal
+      )
+    ).resolves.toEqual({ status: 'unsupported' })
+
+    await expect(
+      readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: {}, cwd: '/test' },
+        mockRun(0, '{not valid json'),
+        new AbortController().signal
+      )
+    ).resolves.toEqual({ status: 'unavailable' })
   })
 })
