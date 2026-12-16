@@ -26,6 +26,12 @@ function rehypeTaskIndex() {
 
 const REHYPE_PLUGINS = [rehypeTaskIndex]
 
+function omitHastNode<T extends { node?: unknown }>(props: T): Omit<T, 'node'> {
+  const { node, ...rest } = props
+  void node
+  return rest
+}
+
 /**
  * GitHub issue / PR / comment body rendered with the shared Markdown pipeline.
  * Links open externally; with `onToggleTask`, task checkboxes report their ordinal in the body.
@@ -42,18 +48,22 @@ export function IssueMarkdownBody({
   const id = useId()
   const components = useMemo(
     () => ({
-      a: ({ href, children, node: _node, ...rest }: ComponentProps<'a'> & { node?: unknown }) => (
-        <a
-          {...rest}
-          href={href}
-          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-            event.preventDefault()
-            if (href) onOpenUrl(href)
-          }}>
-          {children}
-        </a>
-      ),
-      input: ({ node: _node, ...rest }: ComponentProps<'input'> & { node?: unknown }) => {
+      a: (props: ComponentProps<'a'> & { node?: unknown }) => {
+        const { href, children, ...rest } = omitHastNode(props)
+        return (
+          <a
+            {...rest}
+            href={href}
+            onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              event.preventDefault()
+              if (href) onOpenUrl(href)
+            }}>
+            {children}
+          </a>
+        )
+      },
+      input: (props: ComponentProps<'input'> & { node?: unknown }) => {
+        const rest = omitHastNode(props)
         if (rest.type !== 'checkbox') return <input {...rest} />
         const taskIndex = Number((rest as Record<string, unknown>)['data-task-index'])
         const interactive = Boolean(onToggleTask) && Number.isInteger(taskIndex)
