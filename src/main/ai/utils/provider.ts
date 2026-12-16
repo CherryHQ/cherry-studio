@@ -1,9 +1,12 @@
+import type { FetchFunction } from '@ai-sdk/provider-utils'
+
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { TOKEN_DANCE_APP_URL } from '@main/ai/provider/constants'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { replaceUrlPathEnd, splitUrlParts } from '@shared/utils/api'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -109,9 +112,10 @@ export function headersWithoutCredentials(provider: Provider): Record<string, st
 export function routeToEndpoint(apiHost: string): { baseURL: string; endpoint: string } {
   const trimmedHost = (apiHost || '').trim()
   if (!trimmedHost.endsWith('#')) {
-    return { baseURL: trimmedHost.replace(/\/+$/, ''), endpoint: '' }
+    return { baseURL: replaceUrlPathEnd(trimmedHost, /\/+$/), endpoint: '' }
   }
-  const host = trimmedHost.slice(0, -1)
+  const { path: host, query } = splitUrlParts(trimmedHost.slice(0, -1))
+  const search = query ? '?' + query : ''
   const SUPPORTED_ENDPOINTS = [
     'chat/completions',
     'responses',
@@ -124,9 +128,47 @@ export function routeToEndpoint(apiHost: string): { baseURL: string; endpoint: s
   ]
   const endpointMatch = SUPPORTED_ENDPOINTS.find((ep) => host.endsWith(ep))
   if (!endpointMatch) {
-    return { baseURL: host.replace(/\/+$/, ''), endpoint: '' }
+    return { baseURL: host.replace(/\/+$/, '') + search, endpoint: '' }
   }
   const baseSegment = host.slice(0, host.length - endpointMatch.length)
   const baseURL = baseSegment.replace(/\/+$/, '').replace(/:$/, '')
-  return { baseURL, endpoint: endpointMatch }
+  return { baseURL: baseURL + search, endpoint: endpointMatch }
+}
+
+// Mutating URL.searchParams would also re-encode unrelated gateway parameters.
+export function setProviderQueryParam(url: URL, key: string, value: string): void {
+  const rest = url.search
+    ? url.search
+        .slice(1)
+        .split('&')
+        .filter((part) => !new URLSearchParams(part).has(key))
+    : []
+  url.search = [...rest, new URLSearchParams({ [key]: value }).toString()].join('&')
+}
+
+// Wrap the initial SDK request only. Redirects inside customFetch must not inherit tenant parameters.
+export function withBaseQueryParams(inner: FetchFunction, baseQuery: string, baseURL: string): FetchFunction {
+  if (!baseQuery) return inner
+  const base = URL.parse(baseURL)
+  if (!base) return inner
+  const prefix = base.pathname.replace(/\/+$/, '')
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.origin !== base.origin || (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')))
+      return inner(input, init)
+    if (!url.search) {
+      url.search = '?' + baseQuery
+    } else {
+      const missing = baseQuery.split('&').filter((raw) => {
+        const key = new URLSearchParams(raw).keys().next().value
+        return key === undefined || !url.searchParams.has(key)
+      })
+      if (!missing.length) return inner(input, init)
+      url.search += '&' + missing.join('&')
+    }
+    const rewritten = url.href
+    const target =
+      input instanceof Request ? new Request(rewritten, input) : input instanceof URL ? new URL(rewritten) : rewritten
+    return inner(target, init)
+  }
 }

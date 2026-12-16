@@ -2,7 +2,7 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { vertexAiService } from '@main/services/VertexAiService'
 import type { Provider } from '@shared/data/types/provider'
-import { isBareVertexApiHost, withoutTrailingSlash } from '@shared/utils/api'
+import { isBareVertexApiHost, replaceUrlPathEnd, withoutTrailingSlash } from '@shared/utils/api'
 
 import { getBaseUrl, getProviderAppHeaders } from '../../utils/provider'
 import { normalizeVertexCredentials } from '../vertex'
@@ -33,12 +33,7 @@ function getVertexServiceEndpoint(provider: Provider, location: string): string 
     return defaultHost
   }
 
-  const vertexResourcePath = /\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+$/
-  if (vertexResourcePath.test(apiHost)) {
-    return apiHost.replace(vertexResourcePath, '')
-  }
-
-  return apiHost.replace(/\/v1(?:beta1)?$/, '')
+  return replaceUrlPathEnd(apiHost, /\/v1(?:beta1)?(?:\/projects\/[^/]+\/locations\/[^/]+)?$/)
 }
 
 const EXCLUDED_VERTEX_PUBLISHER_MODEL_KEYWORDS = ['tts', 'audio'] as const

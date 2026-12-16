@@ -34,6 +34,7 @@ export interface DmxapiProviderSettings {
   endpointBaseURLs?: Partial<Record<EndpointType, string>>
   headers?: Record<string, string>
   fetch?: FetchFunction
+  fetchForEndpoint?: (type: EndpointType, baseURL: string) => FetchFunction
 }
 
 export interface DmxapiProvider extends ProviderV3 {
@@ -70,11 +71,13 @@ export function buildDmxapiTransport(settings: DmxapiProviderSettings): ImageGen
   if (!chatBaseURL) {
     throw new Error('DMXAPI provider requires a non-empty `baseURL` to build the image transport.')
   }
+  const root = withoutTrailingApiVersion(chatBaseURL)
   return createDmxapiTransport({
+    fetch: settings.fetchForEndpoint?.(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, root),
     apiKey: settings.apiKey ?? '',
     // The transport POSTs to host-root paths (`/v1/images/...`), so strip the
     // OpenAI-compat version suffix from the chat baseURL to avoid a double `/v1`.
-    baseURL: withoutTrailingApiVersion(chatBaseURL)
+    baseURL: root
   })
 }
 
@@ -104,12 +107,15 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
   const openaiBaseURL =
     settings.endpointBaseURLs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] ?? formatApiHost(nativeBaseURL, true)
 
+  const forEndpoint = settings.fetchForEndpoint ?? (() => customFetch)
+  const chatFetch = forEndpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, chatBaseURL)
+  const googleFetch = forEndpoint(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, geminiBaseURL)
   const googleProvider = () =>
     createGoogleGenerativeAI({
       baseURL: geminiBaseURL,
       apiKey: resolveApiKey(),
       headers: settings.headers,
-      fetch: customFetch
+      fetch: googleFetch
     })
 
   const googleImageModel = (modelId: string) => googleProvider().image(modelId)
@@ -120,7 +126,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
       baseURL: openaiBaseURL,
       apiKey: resolveApiKey(),
       headers: settings.headers,
-      fetch: customFetch
+      fetch: forEndpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, openaiBaseURL)
     }).chat(modelId)
 
   const transport = buildDmxapiTransport(settings)
@@ -132,7 +138,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
           provider: `${DMXAPI_PROVIDER_NAME}.anthropic`,
           baseURL: anthropicBaseURL,
           headers: () => ({ 'x-api-key': resolveApiKey(), ...settings.headers }),
-          fetch: customFetch,
+          fetch: forEndpoint(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, anthropicBaseURL),
           supportedUrls: () => ({ 'image/*': [/^https?:\/\/.*$/] }),
           supportsNativeStructuredOutput: false
         })
@@ -141,7 +147,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
           provider: `${DMXAPI_PROVIDER_NAME}.google`,
           baseURL: geminiBaseURL,
           headers: () => ({ 'x-goog-api-key': resolveApiKey(), ...settings.headers }),
-          fetch: customFetch,
+          fetch: googleFetch,
           generateId: generateGeminiId,
           supportedUrls: () => ({})
         })
@@ -152,7 +158,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
           provider: `${DMXAPI_PROVIDER_NAME}.chat`,
           url: compatUrl,
           headers: compatHeaders,
-          fetch: customFetch
+          fetch: chatFetch
         })
     }
   }
@@ -170,7 +176,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
           provider: `${DMXAPI_PROVIDER_NAME}.openai-image`,
           url: compatUrl,
           headers: compatHeaders,
-          fetch: customFetch
+          fetch: chatFetch
         })
       case 'gemini-native':
         return googleImageModel(modelId)
@@ -189,7 +195,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
       provider: `${DMXAPI_PROVIDER_NAME}.image`,
       url: compatUrl,
       headers: compatHeaders,
-      fetch: customFetch
+      fetch: chatFetch
     })
   }
 
@@ -204,7 +210,7 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
       provider: `${DMXAPI_PROVIDER_NAME}.embedding`,
       url: compatUrl,
       headers: compatHeaders,
-      fetch: customFetch
+      fetch: chatFetch
     })
   }
   provider.imageModel = createImageModelV3

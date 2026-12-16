@@ -1,7 +1,43 @@
 diff --git a/dist/index.js b/dist/index.js
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1495,7 +1495,7 @@
+@@ -765,4 +765,8 @@
+ // src/bedrock-chat-language-model.ts
++function appendBaseUrlPath(base, suffix) {
++  const query = base.indexOf("?");
++  return query < 0 ? base + suffix : base.slice(0, query) + suffix + base.slice(query);
++}
+ var BedrockChatLanguageModel = class {
+   constructor(modelId, config) {
+     this.modelId = modelId;
+@@ -1051,7 +1055,7 @@
+       warnings,
+       usesJsonResponseTool
+     } = await this.getArgs(options);
+-    const url = `${this.getUrl(this.modelId)}/converse`;
++    const url = appendBaseUrlPath(this.getUrl(this.modelId), `/converse`);
+     const { value: response, responseHeaders } = await (0, import_provider_utils4.postJsonToApi)({
+       url,
+       headers: await this.getHeaders({ headers: options.headers }),
+@@ -1173,7 +1177,7 @@
+     } = await this.getArgs(options);
+     const modelId = this.modelId;
+     const isMistral = isMistralModel(modelId);
+-    const url = `${this.getUrl(modelId)}/converse-stream`;
++    const url = appendBaseUrlPath(this.getUrl(modelId), `/converse-stream`);
+     const { value: response, responseHeaders } = await (0, import_provider_utils4.postJsonToApi)({
+       url,
+       headers: await this.getHeaders({ headers: options.headers }),
+@@ -1480,7 +1484,7 @@
+   }
+   getUrl(modelId) {
+     const encodedModelId = encodeURIComponent(modelId);
+-    return `${this.config.baseUrl()}/model/${encodedModelId}`;
++    return appendBaseUrlPath(this.config.baseUrl(), `/model/${encodedModelId}`);
+   }
+ };
+ var BedrockStopReasonSchema = import_v43.z.union([
+@@ -1495,7 +1499,7 @@
  var BedrockToolUseSchema = import_v43.z.object({
    toolUseId: import_v43.z.string(),
    name: import_v43.z.string(),
@@ -10,10 +46,73 @@ diff --git a/dist/index.js b/dist/index.js
  });
  var BedrockReasoningTextSchema = import_v43.z.object({
    signature: import_v43.z.string().nullish(),
+@@ -1664,7 +1668,7 @@
+   }
+   getUrl(modelId) {
+     const encodedModelId = encodeURIComponent(modelId);
+-    return `${this.config.baseUrl()}/model/${encodedModelId}/invoke`;
++    return appendBaseUrlPath(this.config.baseUrl(), `/model/${encodedModelId}/invoke`);
+   }
+   async doEmbed({
+     values,
+@@ -1799,7 +1803,7 @@
+   }
+   getUrl(modelId) {
+     const encodedModelId = encodeURIComponent(modelId);
+-    return `${this.config.baseUrl()}/model/${encodedModelId}/invoke`;
++    return appendBaseUrlPath(this.config.baseUrl(), `/model/${encodedModelId}/invoke`);
+   }
+   async doGenerate({
+     prompt,
+@@ -2135,7 +2139,7 @@
+       responseHeaders,
+       rawValue
+     } = await (0, import_provider_utils10.postJsonToApi)({
+-      url: `${this.config.baseUrl()}/rerank`,
++      url: appendBaseUrlPath(this.config.baseUrl(), `/rerank`),
+       headers: await (0, import_provider_utils10.resolve)(
+         (0, import_provider_utils10.combineHeaders)(await (0, import_provider_utils10.resolve)(this.config.headers), headers)
+       ),
 diff --git a/dist/index.mjs b/dist/index.mjs
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -1495,7 +1495,7 @@
+@@ -765,4 +765,8 @@
+ // src/bedrock-chat-language-model.ts
++function appendBaseUrlPath(base, suffix) {
++  const query = base.indexOf("?");
++  return query < 0 ? base + suffix : base.slice(0, query) + suffix + base.slice(query);
++}
+ var BedrockChatLanguageModel = class {
+   constructor(modelId, config) {
+     this.modelId = modelId;
+@@ -1051,7 +1055,7 @@
+       warnings,
+       usesJsonResponseTool
+     } = await this.getArgs(options);
+-    const url = `${this.getUrl(this.modelId)}/converse`;
++    const url = appendBaseUrlPath(this.getUrl(this.modelId), `/converse`);
+     const { value: response, responseHeaders } = await postJsonToApi({
+       url,
+       headers: await this.getHeaders({ headers: options.headers }),
+@@ -1173,7 +1177,7 @@
+     } = await this.getArgs(options);
+     const modelId = this.modelId;
+     const isMistral = isMistralModel(modelId);
+-    const url = `${this.getUrl(modelId)}/converse-stream`;
++    const url = appendBaseUrlPath(this.getUrl(modelId), `/converse-stream`);
+     const { value: response, responseHeaders } = await postJsonToApi({
+       url,
+       headers: await this.getHeaders({ headers: options.headers }),
+@@ -1480,7 +1484,7 @@
+   }
+   getUrl(modelId) {
+     const encodedModelId = encodeURIComponent(modelId);
+-    return `${this.config.baseUrl()}/model/${encodedModelId}`;
++    return appendBaseUrlPath(this.config.baseUrl(), `/model/${encodedModelId}`);
+   }
+ };
+ var BedrockStopReasonSchema = z3.union([
+@@ -1495,7 +1499,7 @@
  var BedrockToolUseSchema = z3.object({
    toolUseId: z3.string(),
    name: z3.string(),
@@ -22,3 +121,30 @@ diff --git a/dist/index.mjs b/dist/index.mjs
  });
  var BedrockReasoningTextSchema = z3.object({
    signature: z3.string().nullish(),
+@@ -1673,7 +1677,7 @@
+   }
+   getUrl(modelId) {
+     const encodedModelId = encodeURIComponent(modelId);
+-    return `${this.config.baseUrl()}/model/${encodedModelId}/invoke`;
++    return appendBaseUrlPath(this.config.baseUrl(), `/model/${encodedModelId}/invoke`);
+   }
+   async doEmbed({
+     values,
+@@ -1815,7 +1819,7 @@
+   }
+   getUrl(modelId) {
+     const encodedModelId = encodeURIComponent(modelId);
+-    return `${this.config.baseUrl()}/model/${encodedModelId}/invoke`;
++    return appendBaseUrlPath(this.config.baseUrl(), `/model/${encodedModelId}/invoke`);
+   }
+   async doGenerate({
+     prompt,
+@@ -2163,7 +2167,7 @@
+       responseHeaders,
+       rawValue
+     } = await postJsonToApi4({
+-      url: `${this.config.baseUrl()}/rerank`,
++      url: appendBaseUrlPath(this.config.baseUrl(), `/rerank`),
+       headers: await resolve4(
+         combineHeaders5(await resolve4(this.config.headers), headers)
+       ),

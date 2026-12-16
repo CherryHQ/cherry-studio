@@ -23,6 +23,7 @@ export interface DashScopeProviderSettings {
    * baseURL so custom hosts work without hardcoded region URLs.
    */
   imageBaseURL?: string
+  imageFetch?: FetchFunction
   headers?: Record<string, string>
   fetch?: FetchFunction
   includeUsage?: boolean
@@ -36,7 +37,7 @@ export interface DashScopeProvider extends ProviderV3 {
   rerankingModel(modelId: string): RerankingModelV3
 }
 
-const getDashScopeRerankBaseURL = (baseURL: string) => {
+export const getDashScopeRerankBaseURL = (baseURL: string) => {
   const normalized = withoutTrailingSlash(baseURL) ?? baseURL
   return normalized.endsWith(DASHSCOPE_CHAT_BASE_PATH)
     ? `${normalized.slice(0, -DASHSCOPE_CHAT_BASE_PATH.length)}${DASHSCOPE_RERANK_BASE_PATH}`
@@ -89,7 +90,7 @@ export function buildDashScopeTransport(settings: DashScopeProviderSettings): Im
     imageBaseURL: settings.imageBaseURL || DEFAULT_DASHSCOPE_IMAGE_BASE_URL,
     // Route native image traffic through the same proxy-aware fetch and
     // provider headers the chat models use.
-    fetch: settings.fetch,
+    fetch: settings.imageFetch ?? settings.fetch,
     headers: settings.headers
   })
 }

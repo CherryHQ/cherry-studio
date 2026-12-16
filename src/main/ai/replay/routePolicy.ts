@@ -29,7 +29,7 @@ export function needsPlainToolReasoning(endpoint: EndpointType | undefined, mode
 export function getReplayRouteId(
   connectionId: string,
   endpoint: EndpointType | undefined,
-  config: Pick<SdkConfig, 'providerId' | 'modelId' | 'providerSettings'>
+  config: Pick<SdkConfig, 'providerId' | 'modelId' | 'providerSettings' | 'baseQuery' | 'endpointQueries'>
 ): string {
   const endpointType = getReplayEndpoint(endpoint, config)
   const settings = config.providerSettings
@@ -50,6 +50,7 @@ export function getReplayRouteId(
     ('baseURL' in settings ? settings.baseURL : undefined) ||
     ('url' in settings ? settings.url : undefined)
   const url = typeof configuredUrl === 'string' ? URL.parse(configuredUrl) : null
+  const query = (endpointType && config.endpointQueries?.[endpointType]) ?? config.baseQuery
   const route = [
     connectionId,
     endpointType,
@@ -57,7 +58,9 @@ export function getReplayRouteId(
     config.modelId,
     url?.origin,
     url?.pathname.replace(/\/+$/, ''),
-    url?.searchParams.get('api-version') ?? ('apiVersion' in settings ? settings.apiVersion : undefined),
+    url?.searchParams.get('api-version') ??
+      new URLSearchParams(query).get('api-version') ??
+      ('apiVersion' in settings ? settings.apiVersion : undefined),
     'project' in settings ? settings.project : undefined,
     'location' in settings ? settings.location : undefined
   ]

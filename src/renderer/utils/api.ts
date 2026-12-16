@@ -4,6 +4,7 @@ import { formatApiHost, isBareVertexApiHost, withoutTrailingSlash } from '@share
 
 // Re-export from shared, for backward compatibility
 export {
+  appendUrlPath,
   formatApiHost,
   formatApiKeys,
   hasApiVersion,

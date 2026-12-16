@@ -3,7 +3,7 @@ import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { getReplayRouteId } from '../replay/routePolicy'
-import type { AppProviderSettingsMap } from '../types'
+import type { AppProviderSettingsMap, ProviderConfig } from '../types'
 import { resolveProviderAiSdkConfig } from './config'
 import type { ServingCredentialReceipt } from './credential'
 import { type ResolvedEndpoint, resolveProviderOptionsKey, resolveWireModelId } from './endpoint'
@@ -11,7 +11,10 @@ import { type ResolvedEndpoint, resolveProviderOptionsKey, resolveWireModelId } 
 export type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
 /** Provider config plus the wire model id and providerOptions namespace a call needs. */
-export interface SdkConfig<T extends AppProviderKey = AppProviderKey> {
+export interface SdkConfig<T extends AppProviderKey = AppProviderKey> extends Pick<
+  ProviderConfig,
+  'baseQuery' | 'endpointQueries'
+> {
   readonly providerId: T
   readonly providerOptionsKey: string
   readonly providerSettings: AppProviderSettingsMap[T]

@@ -1,8 +1,9 @@
 import { trim } from 'es-toolkit/compat'
 
-import { formatApiHost, validateApiHost } from '@renderer/utils/api'
+import { appendUrlPath, formatApiHost, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig } from '@shared/data/types/provider'
+import { formatOpenAIChatBaseHost } from '@shared/utils/api'
 
 export const CUSTOM_PROVIDER_TEXT_ENDPOINTS = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -84,8 +85,12 @@ export function buildCustomProviderEndpointPreview(baseUrl: string, endpointType
   }
 
   const formattedHost =
-    endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? formatApiHost(value, true, 'v1beta') : formatApiHost(value)
-  return `${formattedHost}${ENDPOINT_PATHS[endpointType]}`
+    endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      ? formatApiHost(value, true, 'v1beta')
+      : endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+        ? formatOpenAIChatBaseHost(value)
+        : formatApiHost(value)
+  return appendUrlPath(formattedHost, ENDPOINT_PATHS[endpointType])
 }
 
 export function findInvalidCustomProviderCreationUrl(

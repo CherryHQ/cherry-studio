@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { decideContinuationRoute, ToolContinuationRouteError } from '../routePolicy'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+
+import { decideContinuationRoute, getReplayRouteId, ToolContinuationRouteError } from '../routePolicy'
 import { type ActiveToolStep, maxReplayBinding, readReplayBinding } from '../types'
 
 describe('replay types', () => {
@@ -71,4 +73,19 @@ describe('decideContinuationRoute', () => {
       })
     ).toThrow(ToolContinuationRouteError)
   })
+})
+
+it('uses the routed Gemini version instead of the gateway default for replay', () => {
+  const google = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+  const base = 'https://relay.test/team-b/v1beta'
+  const route = (url: string, query?: string) =>
+    getReplayRouteId('gateway', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, {
+      providerId: 'aihubmix',
+      modelId: 'gemini-2.5-flash',
+      providerSettings: { endpointBaseURLs: { [google]: url } },
+      baseQuery: 'api-version=default',
+      endpointQueries: { [google]: query }
+    })
+  expect(route(base, 'api-version=google')).toBe(route(base + '?api-version=google'))
+  expect(route(base, '')).not.toBe(route(base, 'api-version=google'))
 })

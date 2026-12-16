@@ -1,5 +1,6 @@
 import { t } from '@main/i18n'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { appendUrlPath } from '@shared/utils/api'
 
 import type { ImageGenerationSubmitInput, ImageGenerationTransport } from '../imageGenerationModel'
 import { readErrorMessage } from '../readErrorMessage'
@@ -40,6 +41,7 @@ export interface DmxapiProviderParams {
 export interface DmxapiTransportSettings {
   apiKey: string
   baseURL?: string
+  fetch?: typeof fetch
 }
 
 /**
@@ -63,8 +65,10 @@ function extractUrlsFromText(text: string): string[] {
 class DmxapiTransport implements ImageGenerationTransport {
   private apiKey: string
   private baseURL: string
+  private doFetch?: typeof fetch
 
   constructor(settings: DmxapiTransportSettings) {
+    this.doFetch = settings.fetch
     this.apiKey = settings.apiKey
     this.baseURL = settings.baseURL || DEFAULT_DMXAPI_BASE_URL
   }
@@ -191,10 +195,10 @@ class DmxapiTransport implements ImageGenerationTransport {
     signal?: AbortSignal,
     opts?: { authHeader?: string; authValue?: string }
   ): Promise<unknown> {
-    const url = path.startsWith('http') ? path : `${this.baseURL}${path}`
+    const url = path.startsWith('http') ? path : appendUrlPath(this.baseURL, path)
     const authHeader = opts?.authHeader ?? 'Authorization'
     const authValue = opts?.authValue ?? `Bearer ${this.apiKey}`
-    const response = await fetch(url, {
+    const response = await (this.doFetch ?? fetch)(url, {
       method: 'POST',
       headers: {
         Accept: 'application/json',

@@ -54,6 +54,7 @@ export interface CherryInProviderSettings {
    * Optional custom fetch implementation.
    */
   fetch?: FetchFunction
+  fetchForEndpoint?: (family: 'openai' | 'anthropic' | 'gemini', baseURL: string) => FetchFunction
   /**
    * Base URL for OpenAI-compatible CherryIN endpoints.
    *
@@ -383,7 +384,7 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     baseURL = DEFAULT_CHERRYIN_BASE_URL,
     anthropicBaseURL = DEFAULT_CHERRYIN_ANTHROPIC_BASE_URL,
     geminiBaseURL = DEFAULT_CHERRYIN_GEMINI_BASE_URL,
-    fetch,
+    fetch: customFetch,
     endpointType
   } = options
 
@@ -391,14 +392,17 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
   const getAuthHeaders = createAuthHeadersGetter(options)
   const geminiApiRoot = geminiBaseURL.replace(/\/models\/?$|\/$/, '')
 
+  const forEndpoint = options.fetchForEndpoint ?? (() => customFetch)
+  const fetch = forEndpoint('openai', baseURL)
+  const googleFetch = forEndpoint('gemini', geminiApiRoot)
   const geminiFetch = (apiModelId: string): FetchFunction | undefined => {
     const modelId = stripGooglePrefix(apiModelId)
-    if (modelId === apiModelId) return fetch
+    if (modelId === apiModelId) return googleFetch
     // The SDK uses bare model IDs for feature detection; the relay needs the catalog ID.
     const sdkPath = `${geminiApiRoot}/models/${modelId}:`
     const relayPath = `${geminiApiRoot}/models/${apiModelId.replace(/^models\//i, '')}:`
     return (input, init) =>
-      (fetch ?? globalThis.fetch)(
+      (googleFetch ?? globalThis.fetch)(
         typeof input === 'string' && input.startsWith(sdkPath) ? `${relayPath}${input.slice(sdkPath.length)}` : input,
         init
       )
@@ -419,7 +423,7 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
           'x-api-key': apiKey
         }
       },
-      fetch,
+      fetch: forEndpoint('anthropic', anthropicBaseURL),
       supportedUrls: () => ({
         'image/*': [/^https?:\/\/.*$/]
       })

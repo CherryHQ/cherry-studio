@@ -21,10 +21,13 @@ import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
+  formatOpenAIChatBaseHost,
   formatApiHost,
   formatOllamaApiHost,
   isBareVertexApiHost,
   isWithTrailingSharp,
+  replaceUrlPathEnd,
+  stripUrlQuery,
   withoutTrailingApiVersion,
   withoutTrailingSlash
 } from '@shared/utils/api'
@@ -47,7 +50,9 @@ import {
   getExtraHeaders,
   getProviderAppHeaders,
   headersWithoutCredentials,
-  routeToEndpoint
+  routeToEndpoint,
+  setProviderQueryParam,
+  withBaseQueryParams
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
 import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
@@ -59,6 +64,7 @@ import { getCodexClientVersion } from './codexClientVersion'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
+import { getDashScopeRerankBaseURL } from './custom/dashscope/dashscopeProvider'
 import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
@@ -106,7 +112,7 @@ export interface ResolvedProviderAiSdkConfig {
 function formatBaseURL(baseURL: string, provider: Provider, endpointType?: EndpointType): string {
   if (!baseURL) return ''
 
-  const appendApiVersion = !isWithTrailingSharp(baseURL)
+  const appendApiVersion = !isWithTrailingSharp(baseURL.trim())
 
   // Preserve the v1 Vertex contract before generic endpoint formatting:
   // official bare hosts are SDK-derived, while every explicit override keeps
@@ -123,14 +129,6 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     return formatApiHost(baseURL, appendApiVersion, 'v1beta')
   }
 
-  // Google serves OpenAI-compatible chat under a separate prefix from native Gemini.
-  if (
-    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
-    withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
-  ) {
-    return 'https://generativelanguage.googleapis.com/v1beta/openai'
-  }
-
   // Provider-driven formatting (for providers without endpoint type info)
   if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
   if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
@@ -141,7 +139,9 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     return formatApiHost(baseURL, false)
   }
 
-  return formatApiHost(baseURL, appendApiVersion)
+  return endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    ? formatOpenAIChatBaseHost(baseURL, appendApiVersion)
+    : formatApiHost(baseURL, appendApiVersion)
 }
 
 /** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
@@ -166,9 +166,7 @@ function deriveImageBaseURL(provider: Provider): string {
     provider,
     ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   )
-  const normalized = withoutTrailingSlash(baseURL) ?? baseURL
-  const compatSuffix = '/compatible-mode/v1'
-  return normalized.endsWith(compatSuffix) ? normalized.slice(0, -compatSuffix.length) : normalized
+  return replaceUrlPathEnd(withoutTrailingSlash(baseURL), /\/compatible-mode\/v1$/)
 }
 
 // ── SDK Config Building ──
@@ -239,7 +237,8 @@ export async function resolveProviderAiSdkConfig(
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
   const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
-  const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
+  const { baseURL: rawBaseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
+  const { url: baseURL, query: baseQuery } = stripUrlQuery(rawBaseURL)
   const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
   const ctx: BuilderContext = {
@@ -384,20 +383,24 @@ export async function resolveProviderAiSdkConfig(
         isGenerateImageModel(model) &&
         imageExtensionPreset !== undefined &&
         (imageExtensionPreset !== SystemProviderIds.dmxapi || dmxapiUsesCustomTransport(model.apiModelId ?? model.id)),
-      build: withSelectedApiKey((ctx) => ({
-        // Non-null by the match above.
-        providerId: imageExtensionPreset!,
-        endpoint: ctx.endpoint,
-        providerSettings: {
-          ...ctx.baseConfig,
-          // QwenCloud's AIGC transport hangs off the chat host; the other presets
-          // pin their origin inside their transport defaults.
-          ...(imageExtensionPreset === SystemProviderIds.qwencloud && {
-            imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
-          }),
-          headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-        }
-      }))
+      build: withSelectedApiKey((ctx) =>
+        imageExtensionPreset === SystemProviderIds.dmxapi
+          ? buildDmxapiConfig(ctx)
+          : {
+              // Non-null by the match above.
+              providerId: imageExtensionPreset!,
+              endpoint: ctx.endpoint,
+              providerSettings: {
+                ...ctx.baseConfig,
+                // QwenCloud's AIGC transport hangs off the chat host; the other presets
+                // pin their origin inside their transport defaults.
+                ...(imageExtensionPreset === SystemProviderIds.qwencloud && {
+                  imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
+                }),
+                headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+              }
+            }
+      )
     },
     // Native image transports take precedence over the selected text adapter.
     { match: (_, id) => id === 'open-responses', build: withSelectedApiKey(buildOpenResponsesConfig) },
@@ -450,7 +453,47 @@ export async function resolveProviderAiSdkConfig(
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  const providerFetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  const settings = config.providerSettings
+  const selectedURL = 'baseURL' in settings ? settings.baseURL : 'url' in settings ? settings.url : undefined
+  let target = { url: typeof selectedURL === 'string' ? selectedURL : baseURL, query: baseQuery }
+  if (target.url.includes('?')) {
+    target = stripUrlQuery(target.url)
+    if ('baseURL' in settings) settings.baseURL = target.url
+    else if ('url' in settings) settings.url = target.url
+  }
+  if (target.query) config.baseQuery = target.query
+  if ('imageBaseURL' in settings && typeof settings.imageBaseURL === 'string') {
+    const imageTarget = stripUrlQuery(settings.imageBaseURL)
+    settings.imageBaseURL = imageTarget.url
+    Object.assign(settings, { imageFetch: withBaseQueryParams(providerFetch, imageTarget.query, imageTarget.url) })
+  }
+
+  settings.fetch = providerFetch
+  const receipt = resolved.credentialReceipt
+  if (config.providerId === 'bedrock' && receipt.attribution === 'auth' && receipt.method === 'iam-aws') {
+    // Bedrock signs before calling fetch, so the SDK must receive the complete proxy URL.
+    if (baseQuery && 'baseURL' in settings) settings.baseURL = formatApiHost(baseUrl, false)
+  } else if (config.endpointQueries && (baseQuery || Object.values(config.endpointQueries).some(Boolean))) {
+    const queries = config.endpointQueries
+    const fetchForEndpoint = (type: EndpointType, url: string) =>
+      withBaseQueryParams(providerFetch, queries[type] ?? baseQuery, url)
+    if ('endpointBaseURLs' in settings) {
+      settings.fetchForEndpoint = fetchForEndpoint
+    } else if ('geminiBaseURL' in settings) {
+      settings.fetchForEndpoint = (family, url) => {
+        if (family === 'gemini') return fetchForEndpoint(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, url)
+        if (family === 'anthropic') return fetchForEndpoint(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, url)
+        return withBaseQueryParams(providerFetch, baseQuery, url)
+      }
+    }
+  } else {
+    settings.fetch = withBaseQueryParams(providerFetch, target.query, target.url)
+    if (config.providerId === 'dashscope') {
+      const rerank = getDashScopeRerankBaseURL(target.url)
+      if (rerank !== target.url) settings.fetch = withBaseQueryParams(settings.fetch, target.query, rerank)
+    }
+  }
 
   return {
     config,
@@ -503,7 +546,7 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   // formatted one in baseConfig has `/v1` tacked on, which the codex path rejects.
   const rawBaseUrl =
     getBaseUrl(ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://chatgpt.com/backend-api/codex'
-  const baseURL = rawBaseUrl.replace(/\/+$/, '')
+  const baseURL = replaceUrlPathEnd(rawBaseUrl, /\/+$/)
 
   return {
     providerId: 'openai',
@@ -557,7 +600,7 @@ function buildGrokCliConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   // `/responses`); the formatted one in baseConfig would double the `/v1`.
   const rawBaseUrl =
     getBaseUrl(ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://cli-chat-proxy.grok.com/v1'
-  const baseURL = rawBaseUrl.replace(/\/+$/, '')
+  const baseURL = replaceUrlPathEnd(rawBaseUrl, /\/+$/)
 
   return {
     providerId: 'openai',
@@ -681,7 +724,7 @@ function buildComfyuiConfig(ctx: BuilderContext): ProviderConfig<'comfyui'> {
     endpoint: ctx.endpoint,
     providerSettings: {
       ...ctx.baseConfig,
-      baseURL: normalizeComfyuiBaseUrl(ctx.resolvedBaseUrl),
+      baseURL: normalizeComfyuiBaseUrl(stripUrlQuery(ctx.resolvedBaseUrl).url),
       headers: headersWithoutCredentials(ctx.actualProvider)
     }
   }
@@ -809,16 +852,22 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
   const anthropicBaseURL = formatApiHost(provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl)
   const geminiBaseURL = formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT), true, 'v1beta')
 
+  const anthropic = stripUrlQuery(anthropicBaseURL)
+  const gemini = stripUrlQuery(geminiBaseURL)
   const cherryinEndpointType = mapCherryinEndpointType(ctx.endpointType)
 
   return {
     providerId: ctx.aiSdkProviderId,
     endpoint: ctx.endpoint,
+    endpointQueries: {
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: anthropic.query,
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: gemini.query
+    },
     providerSettings: {
       ...ctx.baseConfig,
       endpointType: cherryinEndpointType,
-      anthropicBaseURL,
-      geminiBaseURL,
+      anthropicBaseURL: anthropic.url,
+      geminiBaseURL: gemini.url,
       headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
     }
   }
@@ -882,7 +931,7 @@ function buildAzureConfig(
     // The Azure SDK treats non-Azure hosts as complete URLs, so preserve Cherry's v1/version contract here.
     providerSettings.fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input)
-      url.searchParams.set('api-version', apiVersion || 'v1')
+      setProviderQueryParam(url, 'api-version', apiVersion || 'v1')
       return customFetch(url, init)
     }
   }
@@ -976,37 +1025,34 @@ function buildOpenResponsesConfig(ctx: BuilderContext): ProviderConfig<'open-res
   }
 }
 
-function buildEndpointBaseURLs(provider: Provider): Partial<Record<EndpointType, string>> {
-  const entries = Object.entries(provider.endpointConfigs ?? {}).flatMap(([endpointType, config]) => {
-    if (!config?.baseUrl) return []
-    const formatted = formatBaseURL(config.baseUrl, provider, endpointType as EndpointType)
-    return [[endpointType, routeToEndpoint(formatted).baseURL] as const]
-  })
-  return Object.fromEntries(entries)
+function buildGatewayConfig(ctx: BuilderContext) {
+  const endpointBaseURLs: Partial<Record<EndpointType, string>> = {}
+  const endpointQueries: Partial<Record<EndpointType, string>> = {}
+  for (const [key, config] of Object.entries(ctx.actualProvider.endpointConfigs ?? {})) {
+    if (!config?.baseUrl) continue
+    const type = key as EndpointType
+    const formatted = formatBaseURL(config.baseUrl, ctx.actualProvider, type)
+    const { url, query } = stripUrlQuery(routeToEndpoint(formatted).baseURL)
+    endpointBaseURLs[type] = url
+    endpointQueries[type] = query
+  }
+  return {
+    endpoint: ctx.endpoint,
+    endpointQueries,
+    providerSettings: {
+      ...ctx.baseConfig,
+      endpointBaseURLs,
+      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+    }
+  }
 }
 
 function buildAiHubMixConfig(ctx: BuilderContext): ProviderConfig<'aihubmix'> {
-  return {
-    providerId: 'aihubmix',
-    endpoint: ctx.endpoint,
-    providerSettings: {
-      ...ctx.baseConfig,
-      endpointBaseURLs: buildEndpointBaseURLs(ctx.actualProvider),
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-    }
-  }
+  return { providerId: 'aihubmix', ...buildGatewayConfig(ctx) }
 }
 
 function buildDmxapiConfig(ctx: BuilderContext): ProviderConfig<'dmxapi'> {
-  return {
-    providerId: 'dmxapi',
-    endpoint: ctx.endpoint,
-    providerSettings: {
-      ...ctx.baseConfig,
-      endpointBaseURLs: buildEndpointBaseURLs(ctx.actualProvider),
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-    }
-  }
+  return { providerId: 'dmxapi', ...buildGatewayConfig(ctx) }
 }
 
 function buildDashScopeConfig(ctx: BuilderContext): ProviderConfig<'dashscope'> {

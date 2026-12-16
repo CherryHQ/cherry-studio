@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { makeProvider } from '../../__tests__/fixtures'
-import { getBaseUrl, getExtraHeaders, routeToEndpoint } from '../provider'
+import { getBaseUrl, getExtraHeaders, routeToEndpoint, setProviderQueryParam, withBaseQueryParams } from '../provider'
 
 function relayProvider() {
   return makeProvider({
@@ -232,4 +232,48 @@ describe('routeToEndpoint', () => {
       endpoint: 'predict'
     })
   })
+})
+
+it('recognizes a full endpoint before a gateway query and override marker', () => {
+  expect(routeToEndpoint('https://example.com/v1/chat/completions?qa=1#')).toEqual({
+    baseURL: 'https://example.com/v1?qa=1',
+    endpoint: 'chat/completions'
+  })
+})
+
+it('preserves SDK parameters, repeated values and request bodies across retries', async () => {
+  const base = 'https://gateway.test/v1'
+  const send = withBaseQueryParams(
+    async (input) => {
+      const request = input instanceof Request ? input : new Request(input)
+      return Response.json({ url: request.url, body: await request.text() })
+    },
+    'tag=a+b&tag=b%20c&alt=other&api%2Dversion=old',
+    base
+  )
+  const url = new URL(base + '/messages?alt=sse&api-version=new')
+  const expected = url.href + '&tag=a+b&tag=b%20c'
+  expect(await (await send(url)).json()).toEqual({ url: expected, body: '' })
+  expect(await (await send(expected)).json()).toEqual({ url: expected, body: '' })
+  expect(await (await send(new Request(url, { method: 'POST', body: 'hello' }))).json()).toEqual({
+    url: expected,
+    body: 'hello'
+  })
+  expect(await (await send('https://other.test/path')).json()).toEqual({ url: 'https://other.test/path', body: '' })
+})
+
+it('preserves empty query segments when merging gateway and SDK parameters', async () => {
+  const base = 'https://relay.test/team'
+  const query = 'tag=x&&sig=foo&'
+  const send = withBaseQueryParams(async (input) => new Response(String(input)), query, base + '/')
+  expect(await (await send(base)).text()).toBe(base + '?' + query)
+  expect(await (await send(base + '/chat?tag=y')).text()).toBe(base + '/chat?tag=y&&sig=foo&')
+  const url = new URL(base + '?' + query)
+  setProviderQueryParam(url, 'page', '2')
+  expect(url.search).toBe('?' + query + '&page=2')
+})
+it('keeps gateway parameters inside the configured path', async () => {
+  const send = withBaseQueryParams(async (input) => new Response(String(input)), 'tenant=a', 'https://relay.test/team')
+  const other = 'https://relay.test/team-b/chat'
+  expect(await (await send(other)).text()).toBe(other)
 })
