@@ -186,6 +186,7 @@ export interface CommandFocusHost {
   registry: CommandFocusRegistry
   rootScope: CommandFocusScopeState
   forScope: (scope: CommandFocusScopeState) => CommandRuntime
+  hasKeyEventCommand: (event: KeyboardEvent) => boolean
 }
 
 export const CommandFocusHostContext = createContext<CommandFocusHost | null>(null)

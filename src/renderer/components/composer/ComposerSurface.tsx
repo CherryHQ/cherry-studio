@@ -3,6 +3,7 @@ import {
   type ComponentType,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  use,
   useCallback,
   useEffect,
   useRef,
@@ -16,6 +17,7 @@ import { loggerService } from '@logger'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
+import { CommandFocusHostContext } from '@renderer/hooks/command'
 import { useTabInputFocus } from '@renderer/hooks/tab'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
@@ -70,6 +72,7 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 }
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
+  const commandHost = use(CommandFocusHostContext)
   const { t } = useTranslation()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
@@ -440,6 +443,24 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
                   event.stopPropagation()
                   if (!event.repeat) props.onTextChange(props.promptSuggestion)
                   props.onDismissPromptSuggestion?.()
+                  return
+                }
+                if (
+                  matchesComposerShortcut(event, ['CommandOrControl', 'Enter']) &&
+                  !matchesComposerShortcut(event, sendMessageShortcut) &&
+                  !matchesComposerShortcut(event, newlineShortcut) &&
+                  !(props.steerShortcut && matchesComposerShortcut(event, props.steerShortcut))
+                ) {
+                  event.preventDefault()
+                  if (commandHost?.hasKeyEventCommand(event.nativeEvent)) return
+                  event.stopPropagation()
+                  if (event.repeat) return
+                  if (sendBlockedReasonRef.current) {
+                    showBlockedSendReason()
+                    return
+                  }
+                  props.onDismissPromptSuggestion?.()
+                  void props.onSendDraft({ text: props.promptSuggestion, tokens: [] })
                   return
                 }
               }
