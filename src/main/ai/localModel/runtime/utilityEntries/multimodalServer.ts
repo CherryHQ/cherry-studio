@@ -10,9 +10,9 @@ import { Agent } from 'undici'
 import {
   LLM_CONTEXT_OVERFLOW,
   type LlmChatMessage,
-  type LlmGenerateEvent,
   type LlmGenerateResult,
-  type LlmGenerationRequest
+  type LlmGenerationRequest,
+  type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
 
 interface ResidentServer {
@@ -112,7 +112,9 @@ async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
   })
   // A dedicated direct connection keeps attachments on loopback even when a global proxy is installed.
   const connection = new Agent({ headersTimeout: 0, bodyTimeout: 0 })
+  let exited = false
   child.once('close', () => {
+    exited = true
     void connection.destroy()
   })
   let effectiveContextSize: number | undefined
@@ -133,6 +135,10 @@ async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
     }
   } catch {
     // Best-effort probe; keep effectiveContextSize undefined when /props is unavailable.
+  }
+  if (exited || child.exitCode !== null || child.signalCode !== null) {
+    void connection.destroy()
+    throw new Error('Local multimodal runtime exited before initialization completed')
   }
   resident = {
     model: input.modelPath,
@@ -193,9 +199,12 @@ interface ChatChunk {
 export async function generateMultimodal(
   input: LlmGenerationRequest,
   signal: AbortSignal,
-  emit: (event: LlmGenerateEvent) => void
+  emit: (event: LlmWorkerGenerateEvent) => void
 ): Promise<LlmGenerateResult> {
   const server = await loadServer(input, signal)
+  if (server.effectiveContextSize !== undefined) {
+    emit({ type: 'context_info', effectiveContextSize: server.effectiveContextSize })
+  }
   const sampling = { ...input.runtime.sampling, ...input.sampling }
   const prompt = {
     messages: chatMessages(input.messages),

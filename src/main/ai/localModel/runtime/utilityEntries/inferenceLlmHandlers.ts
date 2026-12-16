@@ -99,6 +99,10 @@ export function isMemoryExhaustionError(error: unknown): boolean {
   )
 }
 
+export function isContextCreationError(error: unknown): boolean {
+  return error instanceof Error && /\bfailed to create context\b/i.test(error.message)
+}
+
 export async function loadModelWithContext<TContext extends LlmLoaderContext, TModel extends LlmLoaderModel<TContext>>(
   llamaInstance: {
     readonly gpu: Llama['gpu']
@@ -116,9 +120,11 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
   log: Pick<UtilityProcessLogger, 'warn'>
 ): Promise<{ model: TModel; llamaContext: TContext }> {
   let usedGpu = llamaInstance.gpu !== false
+  let creatingContext = false
 
   const loadFresh = async (gpuLayers: NodeLlamaCpp.LlamaModelOptions['gpuLayers']) => {
     usedGpu = gpuLayers !== 0
+    creatingContext = false
     const model = await llamaInstance.loadModel({
       modelPath,
       gpuLayers,
@@ -129,6 +135,7 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
     const threads = model.gpuLayers === 0 ? resolveCpuThreads(llamaInstance.cpuMathCores) : undefined
     try {
       signal.throwIfAborted()
+      creatingContext = true
       const llamaContext = await model.createContext({
         contextSize: { max: maxContextSize },
         ...(threads !== undefined && { threads }),
@@ -148,7 +155,11 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
   try {
     return await loadFresh({ fitContext: { contextSize: maxContextSize } })
   } catch (error) {
-    if (!signal.aborted && usedGpu && isMemoryExhaustionError(error)) {
+    if (
+      !signal.aborted &&
+      usedGpu &&
+      (isMemoryExhaustionError(error) || (creatingContext && isContextCreationError(error)))
+    ) {
       log.warn('GPU VRAM insufficient for local model; falling back to CPU', {
         gpu: llamaInstance.gpu,
         maxContextSize,
@@ -194,6 +205,7 @@ async function loadSequence(
       await loaded.context.sequence.context.dispose()
       loaded.context = undefined
     }
+    const wasGpu = loaded.model.gpuLayers > 0
     try {
       const threads = loaded.model.gpuLayers === 0 ? resolveCpuThreads(llama.cpuMathCores) : undefined
       const llamaContext = await loaded.model.createContext({
@@ -212,7 +224,9 @@ async function loadSequence(
     } catch (error) {
       await loaded.model.dispose().catch(() => undefined)
       loaded = undefined
-      if (signal.aborted || !isMemoryExhaustionError(error)) throw error
+      if (signal.aborted || (!isMemoryExhaustionError(error) && !(wasGpu && isContextCreationError(error)))) {
+        throw error
+      }
     }
   }
 
@@ -279,6 +293,7 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
       }
       const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
       signal.throwIfAborted()
+      emit({ type: 'context_info', effectiveContextSize: sequence.contextSize })
       const sampling = { ...input.runtime.sampling, ...input.sampling }
       // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
       // the hybrid model's state just before it, so the next turn resumes there instead of re-reading the prompt.

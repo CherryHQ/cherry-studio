@@ -353,7 +353,6 @@ export async function streamToFileVerified(url: string, dest: string, options: S
         concurrency,
         maxChunkRetries,
         stallTimeoutMs,
-        resolvedUrl: initialResponse.url || undefined,
         initialChunk,
         completedChunks: resumeState?.completed,
         onProgress,
@@ -566,7 +565,6 @@ async function parallelRangeDownload(
     concurrency: number
     maxChunkRetries: number
     stallTimeoutMs: number
-    resolvedUrl?: string
     initialChunk: { index: number; body: ReadableStream<Uint8Array>; requestController: AbortController } | null
     completedChunks?: ReadonlySet<number>
     onProgress?: (fraction: number) => void
@@ -581,7 +579,6 @@ async function parallelRangeDownload(
     concurrency,
     maxChunkRetries,
     stallTimeoutMs,
-    resolvedUrl,
     initialChunk,
     completedChunks,
     onProgress,
@@ -601,7 +598,6 @@ async function parallelRangeDownload(
   let renamed = false
   let shouldCleanupPart = false
   let unusedInitialChunk = initialChunk
-  let activeUrl = resolvedUrl || url
   const attemptController = new AbortController()
   const onCallerAbort = () => attemptController.abort(signal.reason)
   if (signal.aborted) {
@@ -753,7 +749,6 @@ async function parallelRangeDownload(
       let lastError: unknown
       for (let retry = 0; retry <= maxChunkRetries; retry += 1) {
         const chunkController = new AbortController()
-        let fetchUrl = activeUrl
         try {
           if (unusedInitialChunk && unusedInitialChunk.index === chunk.index && retry === 0) {
             const { body, requestController } = unusedInitialChunk
@@ -763,9 +758,8 @@ async function parallelRangeDownload(
             void persistMeta()
             return
           }
-          fetchUrl = activeUrl
           const res = await fetchWithHeaderTimeout(
-            fetchUrl,
+            url,
             { headers: { Range: `bytes=${chunk.start}-${chunk.end}` } },
             attemptController.signal,
             stallTimeoutMs,
@@ -774,7 +768,6 @@ async function parallelRangeDownload(
           if (res.status !== 206 || !res.body) {
             chunkController.abort()
             void res.body?.cancel().catch(() => {})
-            if (fetchUrl !== url) activeUrl = url
             throw new Error(`HTTP ${res.status} for chunk ${chunk.index} of ${url}`)
           }
           const rangeInfo = parseContentRange(res.headers.get('content-range'))
@@ -786,17 +779,14 @@ async function parallelRangeDownload(
           ) {
             chunkController.abort()
             void res.body.cancel().catch(() => {})
-            if (fetchUrl !== url) activeUrl = url
             throw new Error(`unexpected Content-Range "${res.headers.get('content-range')}" for chunk ${chunk.index}`)
           }
-          if (res.url) activeUrl = res.url
           await writeBodyToFile(activeHandle, res.body, chunk, attemptController.signal, chunkController)
           completed.add(chunk.index)
           void persistMeta()
           return
         } catch (error) {
           chunkController.abort(error)
-          if (fetchUrl !== url) activeUrl = url
           lastError = error
           resetChunkProgress(chunk.index)
           if ((error as NodeJS.ErrnoException)?.code === 'ENOSPC') {

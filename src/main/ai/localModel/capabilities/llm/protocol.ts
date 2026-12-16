@@ -35,6 +35,7 @@ export interface LlmGenerateInput {
 }
 
 export type LlmGenerateEvent = { type: 'text' | 'reasoning'; delta: string }
+export type LlmWorkerGenerateEvent = LlmGenerateEvent | { type: 'context_info'; effectiveContextSize: number }
 
 export interface LlmGenerateResult {
   finishReason: 'stop' | 'length' | 'tool-calls' | 'other'
@@ -53,7 +54,7 @@ export interface LlmGenerationRequest extends LlmGenerateInput {
 
 export type LlmInferenceContract = {
   methods: {
-    generate: UtilityProcessMethod<LlmGenerationRequest, LlmGenerateResult, LlmGenerateEvent>
+    generate: UtilityProcessMethod<LlmGenerationRequest, LlmGenerateResult, LlmWorkerGenerateEvent>
   }
 }
 

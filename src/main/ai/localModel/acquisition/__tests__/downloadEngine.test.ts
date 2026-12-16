@@ -563,45 +563,6 @@ describe('parallel Range downloads', () => {
     expect(atomicTempFilesFor(dest)).toEqual([])
   })
 
-  it('reuses resolved redirect URLs for Range chunks and refreshes from the base URL if the signed URL expires', async () => {
-    const big = Buffer.from('redirect-url-reuse-and-refresh-0123456789abcdef')
-    const digest = await sha256Of(big)
-    const seenUrls: string[] = []
-    let rejectedCdnOnce = false
-
-    vi.mocked(net.fetch).mockImplementation((async (input: unknown, init?: RequestInit) => {
-      const reqUrl = String(input)
-      seenUrls.push(reqUrl)
-      const range = (init?.headers as Record<string, string>)?.Range ?? ''
-      const m = /^bytes=(\d+)-(\d+)$/.exec(range)!
-      const start = Number(m[1])
-      const end = Number(m[2])
-      if (start === 20 && reqUrl.startsWith('https://cdn.example/') && !rejectedCdnOnce) {
-        rejectedCdnOnce = true
-        return { ok: false, status: 403, body: null, headers: { get: () => null } }
-      }
-      const res = partialResponse(big, start, end, big.length)
-      return {
-        ...res,
-        url: reqUrl === 'https://origin.example/model.gguf' ? 'https://cdn.example/signed?token=fresh' : reqUrl
-      }
-    }) as unknown as typeof net.fetch)
-
-    const dest = path.join(workDir, 'redirect-reuse.gguf')
-    await streamToFileVerified('https://origin.example/model.gguf', dest, {
-      sha256: digest,
-      sizeBytes: big.length,
-      signal: new AbortController().signal,
-      rangeOptions: { minBytes: 16, chunkBytes: 10, concurrency: 1, maxChunkRetries: 1 }
-    })
-
-    expect(seenUrls[0]).toBe('https://origin.example/model.gguf')
-    expect(seenUrls[1]).toBe('https://cdn.example/signed?token=fresh')
-    expect(rejectedCdnOnce).toBe(true)
-    expect(seenUrls).toContain('https://origin.example/model.gguf')
-    expect(readFileSync(dest)).toEqual(big)
-  })
-
   it('aborts sibling Range workers immediately when one chunk fails terminally and preserves the terminal error', async () => {
     const big = Buffer.from('sibling-abort-on-terminal-failure-0123456789abcdef')
     const digest = await sha256Of(big)

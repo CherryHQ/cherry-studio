@@ -50,6 +50,10 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     super(llmInferenceProcess, 'llm')
   }
 
+  protected override onWorkerStopped(): void {
+    this.effectiveContexts.clear()
+  }
+
   getEffectiveContextSize(modelId: LocalModelBundleId, configuredContextSize: number): number | undefined {
     const entry = this.effectiveContexts.get(modelId)
     return entry?.configured === configuredContextSize ? entry.effective : undefined
@@ -113,7 +117,19 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
           runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
         }
       },
-      options
+      {
+        ...options,
+        onEvent: (event) => {
+          if (event.type === 'context_info') {
+            this.effectiveContexts.set(modelId, {
+              configured: configuredContextSize,
+              effective: event.effectiveContextSize
+            })
+            return
+          }
+          options.onEvent(event)
+        }
+      }
     )
     if (result.effectiveContextSize !== undefined) {
       this.effectiveContexts.set(modelId, { configured: configuredContextSize, effective: result.effectiveContextSize })

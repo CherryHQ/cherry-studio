@@ -59,8 +59,11 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
       })
     )
     this.residentModelId = null
+    this.onWorkerStopped()
     await this.client.stop()
   }
+
+  protected onWorkerStopped(): void {}
 
   protected get client(): UtilityProcessClient<Contract> {
     return application.get('UtilityProcessManager').client(this.definition)
@@ -125,6 +128,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
       if (this.residentModelId !== null && this.residentModelId !== modelId) {
         await this.client.stop()
         this.residentModelId = null
+        this.onWorkerStopped()
       }
       await this.restartIfRuntimeChanged()
       dispatchSignal.throwIfAborted()
@@ -153,11 +157,15 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     if (this.launchedProfileId !== null && this.launchedProfileId !== profile.id) {
       this.logger.info('inference runtime configuration changed; restarting process')
       await this.client.stop()
+      this.residentModelId = null
+      this.onWorkerStopped()
     }
     this.launchedProfileId = profile.id
   }
 
   async terminate(): Promise<void> {
+    this.residentModelId = null
+    this.onWorkerStopped()
     await this.client.stop()
   }
 
@@ -180,6 +188,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
       if (this.residentModelId === modelId) {
         return await this.client.withStopped(async () => {
           this.residentModelId = null
+          this.onWorkerStopped()
           return after()
         })
       }

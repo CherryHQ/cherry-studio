@@ -222,4 +222,49 @@ describe('loadModelWithContext', () => {
     )
     expect(fallbackCpuModel.createContext).toHaveBeenCalledWith(expect.objectContaining({ threads: 8 }))
   })
+
+  it('falls back to CPU when node-llama-cpp throws Failed to create context after shrink retries', async () => {
+    const cpuContext = { contextSize: 4096, getSequence: vi.fn() as never, dispose: vi.fn(async () => undefined) }
+    const gpuModel = {
+      gpuLayers: 24,
+      createContext: vi.fn(async () => {
+        throw new Error('Failed to create context')
+      }),
+      dispose: vi.fn(async () => undefined)
+    }
+    const cpuModel = {
+      gpuLayers: 0,
+      createContext: vi.fn(async () => cpuContext),
+      dispose: vi.fn(async () => undefined)
+    }
+    const loadModel = vi.fn().mockResolvedValueOnce(gpuModel).mockResolvedValueOnce(cpuModel)
+    const warn = vi.fn()
+
+    const result = await loadModelWithContext(
+      { gpu: 'cuda', loadModel },
+      '/tmp/model.gguf',
+      8192,
+      new AbortController().signal,
+      { warn }
+    )
+
+    expect(gpuModel.dispose).toHaveBeenCalledTimes(1)
+    expect(loadModel).toHaveBeenNthCalledWith(2, expect.objectContaining({ gpuLayers: 0 }))
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ model: cpuModel, llamaContext: cpuContext })
+  })
+
+  it('does not retry on CPU when loadModel itself throws Failed to create context', async () => {
+    const loadModel = vi.fn(async () => {
+      throw new Error('Failed to create context')
+    })
+
+    await expect(
+      loadModelWithContext({ gpu: 'cuda', loadModel }, '/tmp/model.gguf', 8192, new AbortController().signal, {
+        warn: vi.fn()
+      })
+    ).rejects.toThrow('Failed to create context')
+
+    expect(loadModel).toHaveBeenCalledTimes(1)
+  })
 })
