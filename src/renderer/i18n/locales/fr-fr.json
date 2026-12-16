@@ -4342,6 +4342,7 @@
   "provider.silicon": "SiliconFlow",
   "provider.sophnet": "SophNet",
   "provider.stepfun": "StepFun",
+  "provider.synap402": "Synap402",
   "provider.system": "OCR système",
   "provider.tencent-cloud-ti": "Tencent Cloud TI",
   "provider.tesseract": "Tesseract",

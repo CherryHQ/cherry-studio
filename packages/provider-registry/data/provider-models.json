@@ -56827,6 +56827,10 @@
       },
       "modelId": "qwen3-coder-30b-a3b-instruct",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03375
+        },
         "input": {
           "currency": "USD",
           "perMillionTokens": 0.0675
@@ -59433,5 +59437,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "d8a8e99dcfcbca2a"
+  "version": "e9840eaa64635c45"
 }

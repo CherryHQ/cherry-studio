@@ -77,6 +77,7 @@ const providerKeyMap = {
   'rapid-mlx': 'provider.rapid-mlx',
   silicon: 'provider.silicon',
   stepfun: 'provider.stepfun',
+  synap402: 'provider.synap402',
   'tencent-cloud-ti': 'provider.tencent-cloud-ti',
   together: 'provider.together',
   tokendance: 'provider.tokendance',

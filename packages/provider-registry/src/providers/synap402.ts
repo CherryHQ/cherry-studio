@@ -3,7 +3,8 @@ import { openaiCompatible } from './types'
 /**
  * Synap402 serves these models on GPUs it operates. Prices and context windows mirror the public
  * feed at https://synap402.com/v1/models. Both offers set `limits.contextWindow` explicitly because
- * the serving window can be smaller than the creator's model window.
+ * the serving window can be smaller than the creator's model window. `cacheRead` is set only where
+ * the feed publishes `pricing.cached_prompt_per_million`; gpt-oss-20b has no cached-input rate there.
  */
 export default openaiCompatible({
   id: 'synap402',
@@ -32,7 +33,8 @@ export default openaiCompatible({
       limits: { contextWindow: 131072 },
       pricing: {
         input: { currency: 'USD', perMillionTokens: 0.0675 },
-        output: { currency: 'USD', perMillionTokens: 0.27 }
+        output: { currency: 'USD', perMillionTokens: 0.27 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.03375 }
       }
     }
   ]
