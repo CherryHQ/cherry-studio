@@ -183,8 +183,10 @@ the model’s numeric custom parameter, assistant `maxTokens` when enabled, then
 the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
 that never enabled it contributes no reservation. Turn-start durable compaction resolves the
 assistant and endpoint limits itself and uses the largest reservation across a multi-model send.
-In-loop compaction uses the resolved request limit, including call overrides and numeric custom
-parameters.
+In-loop compaction uses the resolved request limit. For Chat Completions, it reserves the larger of
+that limit and a positive integer `max_completion_tokens` custom parameter. The SDK can serialize the
+limit as either token field, so this may trigger compaction early when the SDK supplies the smaller
+value under the same field. The reservation does not change the outgoing request.
 
 The composer shows the context count saved on the active assistant reply when
 the count and model window are available. Turn-start compaction uses the latest

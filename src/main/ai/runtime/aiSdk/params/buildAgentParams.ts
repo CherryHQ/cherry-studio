@@ -368,8 +368,16 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     toolOutputCharCap: contextSettings.truncateThreshold
   }
 
+  // Chat adapters can serialize the SDK limit under either token field. Reserve for either winner
+  // without changing the SDK options or the raw body merge.
+  const completionLimit = customParameters.providerParams.max_completion_tokens
   const scope: RequestScope = {
-    requestedMaxOutputTokens,
+    requestedMaxOutputTokens:
+      endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+      Number.isSafeInteger(completionLimit) &&
+      completionLimit > 0
+        ? Math.max(requestedMaxOutputTokens ?? 0, completionLimit)
+        : requestedMaxOutputTokens,
     request,
     signal,
     registry,
