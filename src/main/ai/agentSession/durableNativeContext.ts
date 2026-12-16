@@ -32,7 +32,7 @@ const REQUIRED_DURABLE_TABLES = [
   'document_revisions'
 ] as const
 const STORE_DEFECT_MESSAGE_RE =
-  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is invalid|Native backend identity does not match|Durable context identity does not match/i
+  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match/i
 const logger = loggerService.withContext('durableNativeContext')
 
 export async function durableContextIdentity() {
@@ -338,9 +338,10 @@ export async function prepareDurableRoot(contextId: string) {
           contextId,
           durableStoreId: store.id,
           path,
+          diagnostics: collectDurableInitDiagnostics(path),
           error
         })
-        return unavailableNativeContext(context, 'Durable store path has unusable residue')
+        return unavailableNativeContext(context, 'Durable store path has unusable residue', error)
       }
       try {
         contexts.bindDurableStore(store.id)
@@ -365,7 +366,7 @@ export async function prepareDurableRoot(contextId: string) {
         const cause = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined) : undefined
         if (cause?.code !== 'EEXIST' || cause.path !== path) throw error
         logger.warn('Durable store path became occupied', { contextId, durableStoreId: store.id, path, error })
-        return unavailableNativeContext(context, 'Durable store path became occupied')
+        return unavailableNativeContext(context, 'Durable store path became occupied', error)
       }
     }
     try {
@@ -376,9 +377,10 @@ export async function prepareDurableRoot(contextId: string) {
           contextId,
           durableStoreId: store.id,
           path,
+          diagnostics: collectDurableInitDiagnostics(path),
           error
         })
-        return unavailableNativeContext(context, 'Durable store is corrupted or invalid')
+        return unavailableNativeContext(context, 'Durable store is corrupted or invalid', error)
       }
       throw error
     }
@@ -421,9 +423,10 @@ export async function prepareDurableRoot(contextId: string) {
         contextId,
         durableStoreId: store.id,
         path,
+        diagnostics: collectDurableInitDiagnostics(path),
         error
       })
-      return unavailableNativeContext(context, 'Durable context is corrupted or mismatched')
+      return unavailableNativeContext(context, 'Durable context is corrupted or mismatched', error)
     }
     throw error
   }

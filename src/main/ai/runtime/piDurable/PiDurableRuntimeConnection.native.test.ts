@@ -679,6 +679,51 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('surfaces database diagnostics when replacement store also loses durable_metadata', async () => {
+    runtimeDriverRegistry.register(driver)
+    const reserved = prepareDurableBranch(input.sessionId)
+    const original = await createDurableBackend(reserved.durableStoreId!)
+    function damageStore(fileName: string) {
+      const path = application.getPath('feature.agents.durable.stores', fileName)
+      const db = new DatabaseSync(path)
+      try {
+        db.exec('DROP TABLE durable_metadata')
+      } finally {
+        db.close()
+      }
+      return { path, bytes: readFileSync(path) }
+    }
+
+    const damaged = damageStore(original.fileName)
+    const idle = await driver.connect(input).catch((error: unknown) => error)
+    expect(idle).toBeInstanceOf(NativeContextUnavailableError)
+    expect.soft(serializeError(idle)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(damaged.path),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+
+    const bind = contexts.bindDurableStore.bind(contexts)
+    let replacement: ReturnType<typeof damageStore> | undefined
+    const bindings = vi.spyOn(contexts, 'bindDurableStore').mockImplementationOnce((id) => {
+      bind(id)
+      replacement = damageStore(contexts.durableStore(id).fileName)
+    })
+    input.headless = false
+    const caught = await driver.connect(input).catch((error: unknown) => error)
+    expect(caught).toBeInstanceOf(NativeContextUnavailableError)
+    expect(bindings).toHaveBeenCalledTimes(1)
+    if (!replacement) throw new Error('Expected a replacement store')
+    expect(replacement.path).not.toBe(damaged.path)
+    expect(readFileSync(damaged.path)).toEqual(damaged.bytes)
+    expect(readFileSync(replacement.path)).toEqual(replacement.bytes)
+    expect(serializeError(caught)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(replacement.path),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+  })
+
   it('rebuilds when staged follow-up recovery hits a missing submissions table', async () => {
     runtimeDriverRegistry.register(driver)
     const first = await connect()

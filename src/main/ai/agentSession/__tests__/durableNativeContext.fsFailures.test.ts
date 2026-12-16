@@ -151,6 +151,37 @@ describe('durable publication and recovery filesystem handling', () => {
     expect(contexts.durableStore(backend.id).state).toBe('creating')
   })
 
+  it('classifies a missing durable_metadata singleton as a database failure before cleanup', async () => {
+    const get = NodeSqliteDatabase.prototype.get
+    vi.spyOn(NodeSqliteDatabase.prototype, 'get').mockImplementationOnce(function (
+      this: NodeSqliteDatabase,
+      sql,
+      ...params
+    ) {
+      const db = new DatabaseSync(target)
+      try {
+        db.exec('DELETE FROM durable_metadata')
+      } finally {
+        db.close()
+      }
+      return get.call(this, sql, ...params)
+    })
+    const caught = await prepareDurableRoot(contextId).catch((error: unknown) => error)
+    expect(serializeError(caught)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(target),
+      cause: expect.stringContaining('Durable SQLite metadata is missing')
+    })
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        diagnostics: expect.objectContaining({ tables: expect.arrayContaining(['durable_metadata']) })
+      })
+    )
+    expect(fs.existsSync(target)).toBe(false)
+    expect(contexts.durableStore(backend.id).state).toBe('creating')
+  })
+
   it('retains the initialization failure when the diagnostic probe is denied', async () => {
     vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockImplementationOnce(async () => {
       vi.mocked(fs.lstatSync).mockImplementationOnce(() => {
@@ -173,6 +204,51 @@ describe('durable publication and recovery filesystem handling', () => {
     expect(fs.existsSync(target)).toBe(false)
   })
 
+  async function expectMissingMetadataDiagnostics() {
+    const result = await prepareDurableRoot(contextId)
+    expect.soft(result).toMatchObject({
+      status: 'native-context-unavailable',
+      cause: { i18nKey: 'durable_database_failed', message: expect.stringContaining(target) }
+    })
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        path: target,
+        diagnostics: expect.objectContaining({
+          journalMode: 'wal',
+          schemaVersion: 2,
+          tables: expect.arrayContaining(['durable_schema', 'tasks']),
+          files: expect.objectContaining({ database: expect.any(Number) })
+        })
+      })
+    )
+  }
+
+  it('allows rebuild when the diagnostic probe of a damaged bound store is denied', async () => {
+    await createDurableBackend(backend.id)
+    const bytes = dropMetadata()
+    const actual = await real()
+    let probed = false
+    vi.mocked(fs.lstatSync).mockImplementation((path, options) => {
+      if (path === target) {
+        if (probed) throw failure('EACCES', 'lstat')
+        probed = true
+      }
+      return actual.lstatSync(path, options)
+    })
+    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({
+      status: 'native-context-unavailable',
+      cause: { message: expect.stringContaining('no such table: durable_metadata') }
+    })
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        diagnostics: expect.objectContaining({ error: expect.stringContaining('EACCES') })
+      })
+    )
+    expect(fs.readFileSync(target)).toEqual(bytes)
+  })
+
   it.each(['creating', 'bound'] as const)(
     'preserves a %s database missing durable_metadata for rebuild',
     async (state) => {
@@ -185,7 +261,7 @@ describe('durable publication and recovery filesystem handling', () => {
         i18nKey: 'durable_database_failed',
         message: expect.stringContaining('no such table: durable_metadata')
       })
-      await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({ status: 'native-context-unavailable' })
+      await expectMissingMetadataDiagnostics()
       expect(fs.readFileSync(target)).toEqual(bytes)
     }
   )
@@ -197,7 +273,14 @@ describe('durable publication and recovery filesystem handling', () => {
       fs.writeFileSync(target, 'other owner')
       return stat
     })
-    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({ status: 'native-context-unavailable' })
+    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({
+      status: 'native-context-unavailable',
+      cause: { i18nKey: 'durable_storage_failed', cause: { code: 'EEXIST', path: target } }
+    })
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ diagnostics: expect.anything() })
+    )
     expect(fs.readFileSync(target, 'utf8')).toBe('other owner')
   })
 
@@ -208,7 +291,7 @@ describe('durable publication and recovery filesystem handling', () => {
       bind(id)
       bytes = dropMetadata()
     })
-    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({ status: 'native-context-unavailable' })
+    await expectMissingMetadataDiagnostics()
     expect(fs.readFileSync(target)).toEqual(bytes)
   })
 
