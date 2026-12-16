@@ -4883,11 +4883,15 @@ describe('BinaryManager', () => {
       const service = new BinaryManager()
 
       await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
-      const firstSeq = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states').fd.seq
+      const firstSeq = (
+        MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states') as { fd: { seq: number } }
+      ).fd.seq
       expect((await service.getToolSnapshots(['fd'])).fd.operation).toMatchObject({ seq: firstSeq })
 
       await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
-      const secondSeq = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states').fd.seq
+      const secondSeq = (
+        MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states') as { fd: { seq: number } }
+      ).fd.seq
 
       // A later failure of the same tool is a different record: its seq moves,
       // so a diagnostic held for the first failure is never reworded with the
