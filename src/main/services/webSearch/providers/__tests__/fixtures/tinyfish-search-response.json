@@ -1,0 +1,27 @@
+{
+  "query": "hello",
+  "results": [
+    {
+      "position": 1,
+      "site_name": "tinyfish.example",
+      "title": " TinyFish Title ",
+      "snippet": " TinyFish Snippet ",
+      "url": "https://tinyfish.example/result"
+    },
+    {
+      "position": 2,
+      "site_name": "no-title.example",
+      "title": "",
+      "snippet": "No title",
+      "url": "https://no-title.example/page"
+    },
+    {
+      "position": 3,
+      "site_name": "no-url.example",
+      "title": "Missing URL",
+      "snippet": "Dropped"
+    }
+  ],
+  "total_results": 3,
+  "page": 0
+}

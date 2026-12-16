@@ -55,7 +55,7 @@ export function validateWebSearchCall(call: WebSearchCall): readonly WebSearchVa
     if (call.config.useDefaultResultCount !== undefined && call.providerId !== 'yuanbao') {
       add('option_unsupported', ['config', 'useDefaultResultCount'], 'Only Yuanbao supports the default result count')
     }
-    if (call.config.excludeDomains?.length && !['bocha', 'querit', 'yuanbao'].includes(call.providerId)) {
+    if (call.config.excludeDomains?.length && !['bocha', 'querit', 'tinyfish', 'yuanbao'].includes(call.providerId)) {
       add('option_unsupported', ['config', 'excludeDomains'], 'This provider does not support domain exclusions')
     }
   } else if (call.capability === 'searchImages') {

@@ -58,6 +58,7 @@ import { SearxngProvider } from '../api/SearxngProvider'
 import { SerpKiteProvider } from '../api/SerpKiteProvider'
 import { SerplyProvider } from '../api/SerplyProvider'
 import { TavilyProvider } from '../api/TavilyProvider'
+import { TinyFishProvider } from '../api/TinyFishProvider'
 import { YuanbaoProvider } from '../api/YuanbaoProvider'
 import { ZhipuProvider } from '../api/ZhipuProvider'
 import { ExaMcpProvider } from '../mcp/ExaMcpProvider'
@@ -652,6 +653,109 @@ describe('main web search API providers', () => {
         }
       ]
     })
+  })
+
+  it('matches the TinyFish search request and sends the blocklist as plain domains', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('tinyfish-search-response.json')))
+
+    const provider = createProviderDriver(
+      TinyFishProvider,
+      createProvider({
+        id: 'tinyfish',
+        name: 'TinyFish',
+        apiKeys: ['tinyfish-key'],
+        apiHost: 'https://api.search.tinyfish.ai'
+      })
+    )
+
+    const result = await provider.searchKeywords('latest web research', runtimeConfig)
+
+    expect(toRequestSnapshot(fetchMock.mock.lastCall as [string, RequestInit | undefined])).toEqual({
+      body: null,
+      headers: {
+        accept: 'application/json',
+        'x-api-key': 'tinyfish-key',
+        'x-tf-client-name': 'cherry-studio'
+      },
+      method: 'GET',
+      url: 'https://api.search.tinyfish.ai/?query=latest+web+research&exclude_domains=example.com'
+    })
+    expect(result).toEqual({
+      capability: 'searchKeywords',
+      inputs: ['latest web research'],
+      providerId: 'tinyfish',
+      query: 'latest web research',
+      results: [
+        {
+          content: 'TinyFish Snippet',
+          sourceInput: 'latest web research',
+          title: 'TinyFish Title',
+          url: 'https://tinyfish.example/result'
+        },
+        {
+          content: 'No title',
+          sourceInput: 'latest web research',
+          title: 'no-title.example',
+          url: 'https://no-title.example/page'
+        }
+      ]
+    })
+  })
+
+  it('leaves path-scoped TinyFish blocklist rules to local filtering', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('tinyfish-search-response.json')))
+
+    const provider = createProviderDriver(
+      TinyFishProvider,
+      createProvider({
+        id: 'tinyfish',
+        name: 'TinyFish',
+        apiKeys: ['tinyfish-key'],
+        apiHost: 'https://api.search.tinyfish.ai'
+      })
+    )
+
+    await provider.searchKeywords('latest web research', {
+      ...runtimeConfig,
+      excludeDomains: ['https://example.com/private/*']
+    })
+
+    const request = toRequestSnapshot(fetchMock.mock.lastCall as [string, RequestInit | undefined])
+    expect(request.url).toBe('https://api.search.tinyfish.ai/?query=latest+web+research')
+  })
+
+  it('matches the TinyFish fetch request against the fetch host', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse(loadFixtureJson('tinyfish-fetch-response.json')))
+
+    const provider = createProviderDriver(
+      TinyFishProvider,
+      createProvider({
+        id: 'tinyfish',
+        name: 'TinyFish',
+        apiKeys: ['tinyfish-key'],
+        capabilities: [
+          { feature: 'searchKeywords', apiHost: 'https://api.search.tinyfish.ai' },
+          { feature: 'fetchUrls', apiHost: 'https://api.fetch.tinyfish.ai' }
+        ]
+      })
+    )
+
+    const result = await provider.fetchUrls('https://tinyfish.example/page', runtimeConfig)
+    const request = toRequestSnapshot(fetchMock.mock.lastCall as [string, RequestInit | undefined])
+
+    expect(request.url).toBe('https://api.fetch.tinyfish.ai/')
+    expect(request.method).toBe('POST')
+    expect(request.headers['x-api-key']).toBe('tinyfish-key')
+    expect(request.headers.authorization).toBeUndefined()
+    expect(request.body).toEqual({ urls: ['https://tinyfish.example/page'], format: 'markdown' })
+    expect(result.results).toEqual([
+      {
+        content: '# TinyFish Page\n\nPage body.',
+        sourceInput: 'https://tinyfish.example/page',
+        title: 'TinyFish Page',
+        url: 'https://tinyfish.example/page/'
+      }
+    ])
   })
 
   it('matches the DeepSeek search request and prefers the model-facing summary', async () => {

@@ -319,6 +319,21 @@
       },
       "default": "./dist/providers/serpkite.mjs"
     },
+    "./providers/tinyfish": {
+      "react-native": {
+        "types": "./dist/providers/tinyfish.d.mts",
+        "default": "./dist/providers/tinyfish.mjs"
+      },
+      "import": {
+        "types": "./dist/providers/tinyfish.d.mts",
+        "default": "./dist/providers/tinyfish.mjs"
+      },
+      "require": {
+        "types": "./dist/providers/tinyfish.d.cts",
+        "default": "./dist/providers/tinyfish.cjs"
+      },
+      "default": "./dist/providers/tinyfish.mjs"
+    },
     "./tools/config": {
       "react-native": {
         "types": "./dist/tools/config.d.mts",

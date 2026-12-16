@@ -121,6 +121,12 @@ const WEB_SEARCH_PROVIDER_DISPLAY_META: Record<WebSearchProviderId, WebSearchPro
     officialWebsite: 'https://tavily.com',
     apiKeyWebsite: 'https://app.tavily.com/home'
   },
+  tinyfish: {
+    descriptionKey: 'settings.tool.websearch.provider_description.tinyfish',
+    iconRef: providerIconRef('tinyfish'),
+    officialWebsite: 'https://www.tinyfish.ai',
+    apiKeyWebsite: 'https://agent.tinyfish.ai/api-keys'
+  },
   yuanbao: {
     descriptionKey: 'settings.tool.websearch.provider_description.yuanbao',
     iconRef: providerIconRef('yuanbao'),
