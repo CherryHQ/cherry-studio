@@ -1279,6 +1279,47 @@ describe('MessageService', () => {
       expect(messageService.search({ q: 'hidden@example.invalid' }).items).toEqual([])
     })
 
+    it('keeps literal email brackets beside autolinks in message search snippets', async () => {
+      const topicId = 'topic-literal-email'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(
+          'Code `<alice@example.invalid>`, escaped \\<alice@example.invalid>, link <alice@example.invalid>.'
+        ),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'alice@example.invalid' }).items).toMatchObject([
+        {
+          messageId: message.id,
+          snippet: 'Code <alice@example.invalid>, escaped <alice@example.invalid>, link alice@example.invalid.'
+        }
+      ])
+      expect(messageService.search({ q: '<alice@example.invalid>' }).items).toMatchObject([
+        {
+          messageId: message.id,
+          snippet: 'Code <alice@example.invalid>, escaped <alice@example.invalid>, link <alice@example.invalid>.'
+        }
+      ])
+    })
+
+    it('finds an email with both brackets escaped beyond the initial snippet window', async () => {
+      const topicId = 'topic-escaped-email'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(`${'unrelated\n'.repeat(20)}` + String.raw`\<alice@example.invalid\>`),
+        status: 'success'
+      })
+
+      const items = messageService.search({ q: 'alice@example.invalid' }).items
+      expect(items).toHaveLength(1)
+      expect(items[0].messageId).toBe(message.id)
+      expect(items[0].snippet).toContain('<alice@example.invalid>')
+      expect(items[0].snippet).not.toContain('\\')
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(

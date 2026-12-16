@@ -56,6 +56,7 @@ describe('searchSnippet', () => {
     const text = `<span title="x < y > z and <hidden@example.invalid>" data-note='other > value'>Contact</span>`
 
     expect(stripMarkdownFormatting(text)).toBe('Contact')
+    expect(buildSearchSnippet(text, ['Contact'], 'substring')).toBe('Contact')
   })
 
   it('preserves a bracketed address query alongside HTML and literal comparisons', () => {
@@ -78,6 +79,47 @@ describe('searchSnippet', () => {
       expect(buildSearchSnippet(line, ['Found'], 'substring')).toBe(line)
     }
   )
+
+  it.each([
+    ['`<alice@example.invalid>`', '<alice@example.invalid>'],
+    ['```text\n<alice@example.invalid>\n```', '<alice@example.invalid>'],
+    [String.raw`\<alice@example.invalid>`, '<alice@example.invalid>'],
+    [String.raw`\<alice@example.invalid\>`, '<alice@example.invalid>']
+  ])('keeps literal email brackets in %s', (text, expected) => {
+    expect(buildSearchSnippet(text, ['alice@example.invalid'], 'substring').trim()).toBe(expected)
+  })
+
+  it('distinguishes literal code and escaped brackets from autolinks on the same line', () => {
+    const text = 'Code `<alice@example.invalid>`, escaped \\<alice@example.invalid>, link <alice@example.invalid>.'
+
+    expect(buildSearchSnippet(text, ['alice@example.invalid'], 'substring')).toBe(
+      'Code <alice@example.invalid>, escaped <alice@example.invalid>, link alice@example.invalid.'
+    )
+  })
+
+  it('locates escaped addresses beyond the initial snippet window for plain and bracketed queries', () => {
+    const literal = String.raw`\<alice@example.invalid\>`
+    const text = `${'unrelated\n'.repeat(20)}${literal}\nend`
+
+    for (const query of ['alice@example.invalid', '<alice@example.invalid>']) {
+      expect(stripMarkdownFormatting(literal)).toBe('<alice@example.invalid>')
+      const snippet = buildSearchSnippet(text, [query], 'substring')
+      expect(snippet).toContain('<alice@example.invalid>')
+      expect(snippet).not.toContain('\\')
+    }
+  })
+
+  it('keeps snippet lines aligned when HTML attributes contain multiline Markdown', () => {
+    const text = `${'unrelated\n'.repeat(20)}<span title="\`\`\`text\nhidden@example.invalid\n\`\`\`">Contact</span> <alice@example.invalid>`
+
+    expect(buildSearchSnippet(text, ['alice@example.invalid'], 'substring')).toBe(
+      '...\nunrelated\nContact alice@example.invalid'
+    )
+    expect(buildSearchSnippet(text, ['<alice@example.invalid>'], 'substring')).toBe(
+      '...\nunrelated\nContact <alice@example.invalid>'
+    )
+    expect(stripMarkdownFormatting(text)).not.toContain('hidden@example.invalid')
+  })
 
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`
