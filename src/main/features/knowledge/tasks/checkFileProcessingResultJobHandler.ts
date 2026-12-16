@@ -53,6 +53,14 @@ export function createCheckFileProcessingResultJobHandler(
       }
 
       if (task.status === 'failed' || task.status === 'cancelled') {
+        logger.warn('File processing task did not complete for knowledge item', {
+          baseId,
+          itemId,
+          jobId: ctx.jobId,
+          fileProcessingTaskId,
+          processorId: task.processorId,
+          taskStatus: task.status
+        })
         markItemFailed(itemId, `File processing task ${fileProcessingTaskId} ${task.status}: ${task.error}`)
         reportKnowledgeProgress(ctx, 100, { stage: 'failed' })
         return

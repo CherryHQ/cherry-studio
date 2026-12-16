@@ -290,6 +290,25 @@ describe('KnowledgeItemRow', () => {
     }
   })
 
+  it('shows the OCR detail without the task ID for a persisted file processing failure', () => {
+    const taskId = '0192f0c1-7c1e-7b2a-9d3e-2b8f1f4a6c11'
+    const failureReason =
+      'Local OCR produced no readable text for 3 pages (rendered 3/3, recognized 0/3). Open Settings → Local Models → OCR to re-download the local OCR model and reindex.'
+    const item = {
+      ...createFileItem({ id: 'file-1' }),
+      status: 'failed' as const,
+      error: `File processing task ${taskId} failed: ${failureReason}`
+    }
+
+    render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+
+    const row = screen.getByRole('row')
+    const nameCell = within(row).getAllByRole('gridcell')[1]
+    expect(within(nameCell).getByText(failureReason)).toBeVisible()
+    expect(screen.getByLabelText(failureReason)).toHaveAttribute('aria-label', failureReason)
+    expect(row).not.toHaveTextContent(taskId)
+  })
+
   it('removes the inline failure reason when a retry starts', () => {
     const failureReason = 'Embedding request failed: provider quota exceeded.'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }
