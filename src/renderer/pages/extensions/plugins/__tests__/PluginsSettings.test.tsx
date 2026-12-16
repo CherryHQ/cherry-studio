@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Activity, type ReactElement, useEffect, useEffectEvent } from 'react'
 import { SWRConfig } from 'swr'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
@@ -1300,42 +1300,112 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
-  it('clamps long plugin descriptions with Expand/Collapse and hides synthetic v0.0.0 in detail header', async () => {
-    const registry = new UiPluginRegistry()
-    const user = userEvent.setup()
-    const longDescription = 'Long plugin description '.repeat(12).trim()
-    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.catalog' || route === 'plugin.get') {
-        const longItem = {
-          id: 'long-desc-plugin',
-          version: '0.0.0',
-          builtin: false,
-          installState: 'installed-enabled' as const,
-          runtimeState: 'active' as const,
-          generation: 1,
-          source: 'remote' as const,
-          manifestSource: 'skills-collection',
-          display: { displayName: 'Long Desc Plugin', shortDescription: longDescription },
-          skills: [],
-          mcpServers: [],
-          diagnostics: []
+  describe('plugin description overflow', () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      globalThis.ResizeObserver = originalResizeObserver
+    })
+
+    async function renderDescription(longDescription: string, initialHeight: number) {
+      let fullHeight = initialHeight
+      let notifyResize: (() => void) | undefined
+      globalThis.ResizeObserver = class {
+        constructor(private callback: ResizeObserverCallback) {}
+        private notify = () => this.callback([], this)
+        observe(target: Element) {
+          if (target instanceof HTMLParagraphElement && target.textContent === longDescription) {
+            notifyResize = this.notify
+          }
         }
-        return route === 'plugin.catalog' ? [longItem] : longItem
+        disconnect() {
+          if (notifyResize === this.notify) notifyResize = undefined
+        }
+        unobserve() {}
       }
-      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
-      return undefined
-    }) as typeof ipcApi.request)
 
-    renderWithSWR(<PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />)
+      // jsdom has no layout. Three 20px lines clip the paragraph only while collapsed.
+      vi.spyOn(HTMLParagraphElement.prototype, 'scrollHeight', 'get').mockImplementation(() => fullHeight)
+      vi.spyOn(HTMLParagraphElement.prototype, 'clientHeight', 'get').mockImplementation(
+        function (this: HTMLParagraphElement) {
+          return this.classList.contains('line-clamp-3') ? Math.min(60, fullHeight) : fullHeight
+        }
+      )
 
-    const descParagraph = await screen.findByText(longDescription)
-    expect(descParagraph).toHaveClass('line-clamp-3')
-    expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
+      const registry = new UiPluginRegistry()
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+        if (route === 'plugin.catalog' || route === 'plugin.get') {
+          const longItem = {
+            id: 'long-desc-plugin',
+            version: '0.0.0',
+            builtin: false,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'remote' as const,
+            manifestSource: 'skills-collection',
+            display: { displayName: 'Long Desc Plugin', shortDescription: longDescription },
+            skills: [],
+            mcpServers: [],
+            diagnostics: []
+          }
+          return route === 'plugin.catalog' ? [longItem] : longItem
+        }
+        if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+        return undefined
+      }) as typeof ipcApi.request)
 
-    const expandButton = screen.getByRole('button', { name: /(expand|展开)/i })
-    await user.click(expandButton)
-    expect(descParagraph).not.toHaveClass('line-clamp-3')
-    expect(screen.getByRole('button', { name: /(collapse|收起)/i })).toBeInTheDocument()
+      renderWithSWR(<PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />)
+
+      const paragraph = await screen.findByText(longDescription.replace(/\s+/g, ' '))
+      return {
+        paragraph,
+        resize(height: number) {
+          fullHeight = height
+          act(() => {
+            notifyResize?.()
+          })
+        }
+      }
+    }
+
+    async function expandAndCollapse(paragraph: HTMLElement) {
+      const user = userEvent.setup()
+      // A missing clamp on collapse would leave all lines visible after the second click.
+      expect(paragraph).toHaveClass('line-clamp-3')
+      await user.click(screen.getByRole('button', { name: 'Expand' }))
+      expect(paragraph).not.toHaveClass('line-clamp-3')
+      await user.click(screen.getByRole('button', { name: 'Collapse', expanded: true }))
+      expect(paragraph).toHaveClass('line-clamp-3')
+      expect(screen.getByRole('button', { name: 'Expand', expanded: false })).toBeVisible()
+    }
+
+    it('expands and reclamps 140 Chinese characters at 479px and hides synthetic v0.0.0', async () => {
+      const { paragraph } = await renderDescription('这是插件的详细说明文'.repeat(14), 80)
+      expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
+      await expandAndCollapse(paragraph)
+    })
+
+    it.each([
+      ['English', 'Long plugin description '.repeat(12).trim(), 100],
+      ['mixed Chinese and English', '插件功能 Plugin tools '.repeat(7).trim(), 80]
+    ] as const)('updates the %s description controls when the window resizes', async (_, description, height) => {
+      const { paragraph, resize } = await renderDescription(description, 40)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+      resize(height)
+      await expandAndCollapse(paragraph)
+      resize(40)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+    })
+
+    it.each(['Short description', 'Short\ndescription'])(
+      'omits Expand when "%s" fits on one line',
+      async (description) => {
+        await renderDescription(description, 20)
+        expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+      }
+    )
   })
 
   it('patches state_changed in place for loaded plugins without refetching plugin.catalog', async () => {
