@@ -22,6 +22,31 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships Fluence as a keyed aggregator with live model discovery over chat completions', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('fluence')
+
+    expect(provider).toMatchObject({
+      name: 'Fluence',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.fluence.cloud/v1',
+          modelsApiUrls: { default: 'https://api.fluence.cloud/v1/models' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://inference.fluence.cloud/app/keys',
+          docs: 'https://inference.fluence.cloud/docs',
+          official: 'https://inference.fluence.cloud'
+        }
+      }
+    })
+    expect(Object.keys(provider?.endpointConfigs ?? {})).toEqual(['openai-chat-completions'])
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
