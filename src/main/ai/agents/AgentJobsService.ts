@@ -275,8 +275,8 @@ export class AgentJobsService extends BaseService {
    */
   releaseRunSession(runId: string): void {
     if (this.isShuttingDown) return
-    const sessionId = agentTaskRunService.getReleasableRunSessionId(runId)
-    if (sessionId) this.trackWork(deleteRunSession(sessionId))
+    const released = agentTaskRunService.getReleasableRunSession(runId)
+    if (released) this.trackWork(deleteRunSession(released.sessionId, released))
   }
 
   /** Delete a run session its run no longer links to. */

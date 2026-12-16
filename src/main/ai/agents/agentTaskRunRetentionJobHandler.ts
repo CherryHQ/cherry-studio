@@ -40,15 +40,18 @@ const SESSION_BATCH_SIZE = 50
 const AUDIT_BATCH_SIZE = 500
 
 /**
- * Permanently delete one run session once its stream has settled.
+ * Permanently delete one run session once its stream has settled. Pass the run that links the
+ * session so its record stops offering the session's process.
  *
  * @returns false when the session is still busy or deletion failed; the next sweep retries it.
  */
-export async function deleteRunSession(sessionId: string): Promise<boolean> {
+export async function deleteRunSession(sessionId: string, run?: { taskId: string; runId: string }): Promise<boolean> {
   try {
     await application.get('AiStreamManager').whenTerminalDispatchSettled(buildAgentSessionTopicId(sessionId))
     const { deletedIds } = await application.get('AgentLifecycleService').deleteRunSessionsPermanently([sessionId])
-    return deletedIds.length > 0
+    if (deletedIds.length === 0) return false
+    if (run) agentTaskService.notifyRunChange(run.taskId, run.runId, 'projection')
+    return true
   } catch (error) {
     logger.warn('Run session deletion deferred to the next retention sweep', { sessionId, error })
     return false
@@ -70,8 +73,8 @@ export const agentTaskRunRetentionJobHandler: JobHandlerFor<'agent.task-run-rete
         afterRunId,
         limit: SESSION_BATCH_SIZE
       })
-      for (const { sessionId } of batch) {
-        if (await deleteRunSession(sessionId)) deletedSessions++
+      for (const { sessionId, ...run } of batch) {
+        if (await deleteRunSession(sessionId, run)) deletedSessions++
         else deferredSessions++
       }
       if (batch.length < SESSION_BATCH_SIZE) break

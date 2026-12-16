@@ -450,7 +450,9 @@ describe('AgentTaskRunService', () => {
       seedSession('run', 'background')
       seedSession('conversation')
       seedRun('run-1', taskId, { runSessionId: 'run', ...(typeof values === 'function' ? values() : values) })
-      expect(agentTaskRunService.getReleasableRunSessionId('run-1')).toBe(releasable ? 'run' : null)
+      expect(agentTaskRunService.getReleasableRunSession('run-1')).toEqual(
+        releasable ? { runId: 'run-1', taskId, sessionId: 'run' } : null
+      )
     })
 
     // Catches retention deleting a session too early, never, or while its run is still going.
@@ -472,13 +474,13 @@ describe('AgentTaskRunService', () => {
 
       const retainedBefore = now - 7 * DAY
       expect(agentTaskRunService.listExpiredRunSessions(retainedBefore, { limit: 10 })).toEqual([
-        { runId: 'run-completed', sessionId: 'completed' },
-        { runId: 'run-failed-old', sessionId: 'failed-old' },
-        { runId: 'run-interrupted-old', sessionId: 'interrupted-old' }
+        { runId: 'run-completed', taskId, sessionId: 'completed' },
+        { runId: 'run-failed-old', taskId, sessionId: 'failed-old' },
+        { runId: 'run-interrupted-old', taskId, sessionId: 'interrupted-old' }
       ])
       expect(
         agentTaskRunService.listExpiredRunSessions(retainedBefore, { limit: 1, afterRunId: 'run-completed' })
-      ).toEqual([{ runId: 'run-failed-old', sessionId: 'failed-old' }])
+      ).toEqual([{ runId: 'run-failed-old', taskId, sessionId: 'failed-old' }])
     })
 
     // Catches the audit purge dropping recent records, orphaning a run session no sweep would find again,

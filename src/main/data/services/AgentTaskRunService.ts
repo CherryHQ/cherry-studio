@@ -406,11 +406,11 @@ export class AgentTaskRunService {
    * The session of a completed run whose report was accepted for delivery, or that ended without
    * one. It is deleted right after the run; a report that never reached a conversation keeps it.
    */
-  getReleasableRunSessionId(runId: string): string | null {
+  getReleasableRunSession(runId: string): { runId: string; taskId: string; sessionId: string } | null {
     const row = this.selectRunSessions(application.get('DbService').getDb())
       .where(and(eq(agentTaskRunTable.id, runId), releasableRun()))
       .get()
-    return row?.sessionId ?? null
+    return row ?? null
   }
 
   /**
@@ -420,7 +420,7 @@ export class AgentTaskRunService {
   listExpiredRunSessions(
     retainedBefore: number,
     options: { afterRunId?: string; limit: number }
-  ): Array<{ runId: string; sessionId: string }> {
+  ): Array<{ runId: string; taskId: string; sessionId: string }> {
     const finishedAt = sql`coalesce(${agentTaskRunTable.finishedAt}, ${agentTaskRunTable.scheduledAt})`
     return this.selectRunSessions(application.get('DbService').getDb())
       .where(
@@ -586,7 +586,7 @@ export class AgentTaskRunService {
   /** Records with a live run session. Only background sessions count, so no conversation is ever a run's to delete. */
   private selectRunSessions(db: DbOrTx) {
     return db
-      .select({ runId: agentTaskRunTable.id, sessionId: agentSessionTable.id })
+      .select({ runId: agentTaskRunTable.id, taskId: agentTaskRunTable.taskId, sessionId: agentSessionTable.id })
       .from(agentTaskRunTable)
       .innerJoin(
         agentSessionTable,

@@ -2055,9 +2055,15 @@ describe('AgentJobsService', () => {
       seedRun('busy', task.id, { runSessionId: busy.id })
       runtime.isSessionBusyForArchive.mockImplementation((id: string) => id === busy.id)
 
+      notifyDataApiDataChangeMock.mockClear()
       for (const runId of ['completed', 'failed', 'busy']) service.releaseRunSession(runId)
       await service.drainInFlight({ timeoutMs: 5000 })
 
+      // An open run list stops offering the deleted session's process.
+      const runEffects = notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agents/:agentId/tasks/:taskId/logs')
+      expect(runEffects).toEqual([expect.objectContaining({ kind: 'projection', entityIds: ['completed'] })])
       expect(sessionRow(completed.id)).toBeUndefined()
       expect(sessionRow(failed.id)).toBeDefined()
       expect(sessionRow(busy.id)).toBeDefined()
@@ -2117,6 +2123,7 @@ describe('AgentJobsService', () => {
       })
       seedRun('e-old', task.id, { scheduledAt: Date.now() - 181 * DAY })
       runtime.isSessionBusyForArchive.mockImplementation((id: string) => id === sessions.busy)
+      notifyDataApiDataChangeMock.mockClear()
 
       await expect(
         agentTaskRunRetentionJobHandler.execute({
@@ -2125,6 +2132,16 @@ describe('AgentJobsService', () => {
           signal: new AbortController().signal
         } as never)
       ).resolves.toEqual({ deletedSessions: 2, deferredSessions: 1, purgedRecords: 1 })
+
+      const runEffects = notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agents/:agentId/tasks/:taskId/logs')
+        .map((effect) => [effect.kind, ...effect.entityIds])
+      expect(runEffects).toEqual([
+        ['projection', 'b-leftover'],
+        ['projection', 'c-failed-old'],
+        ['membership', 'e-old']
+      ])
 
       expect(sessionRow(sessions.leftover)).toBeUndefined()
       expect(sessionRow(sessions.failedOld)).toBeUndefined()
