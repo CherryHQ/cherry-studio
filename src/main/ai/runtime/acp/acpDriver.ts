@@ -6,7 +6,7 @@ import {
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
-import type { CliAuthCommandSpec } from '@main/services/codeCli'
+import type { CliAuthCommandSpec } from '@main/services/localRuntime'
 import { mergeEnvironment } from '@main/utils/env'
 import {
   getLocalPermissionChoice,
@@ -36,7 +36,10 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
           systemPrompt: input.systemPrompt,
           additionalDirectories: input.additionalDirectories
         }),
-      () => live.close()
+      async () => {
+        await live.close()
+        input.onStartupReleased?.()
+      }
     )
   }
   const live = await start()

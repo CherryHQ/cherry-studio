@@ -5,14 +5,21 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
 import { buildPiAgentPrompt } from '@main/ai/runtime/piDurable/piPrompt'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 
 import { buildAgentPrompt } from './buildAgentPrompt'
 import { PromptBuilder } from './promptContext'
@@ -174,6 +181,46 @@ describe('Agent prompt onboarding', () => {
     })
   })
 
+  // Catches Markdown pictures sent to a chat channel as raw text, and guidance the session cannot act on.
+  describe('picture guidance through each runtime prompt entry point', () => {
+    const agent = {
+      name: 'Agent',
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true },
+      modelName: null
+    }
+    const offers = {
+      'claude-code': async ({ channelLinked = false, webTools = true }) =>
+        buildClaudeAgentPrompt({
+          agent: { ...agent, type: 'claude-code' },
+          cwd: workspacePath,
+          agentDataPath: workspacePath,
+          channelLinked,
+          genUiEnabled: false,
+          disallowedTools: webTools ? [] : ['mcp__cherry-tools__web_search', 'mcp__cherry-tools__web_fetch']
+        }),
+      'pi-durable': async ({ channelLinked = false, webTools = true }) =>
+        buildPiAgentPrompt({
+          agent: { ...agent, type: 'pi-durable' },
+          workspacePath,
+          agentDataPath: workspacePath,
+          channelLinked,
+          genUiEnabled: false,
+          disabledTools: new Set(webTools ? [] : ['mcp__cherry_tools__web_search', 'mcp__cherry_tools__web_fetch']),
+          knowledgeBaseScope: []
+        })
+    }
+
+    it.each(['claude-code', 'pi-durable'] as const)('%s', async (runtime) => {
+      const hasPictures = async (session: { channelLinked?: boolean; webTools?: boolean }) =>
+        (await offers[runtime](session)).blocks.some(({ key }) => key === 'pictures')
+
+      expect(await hasPictures({})).toBe(true)
+      expect(await hasPictures({ channelLinked: true })).toBe(false)
+      expect(await hasPictures({ webTools: false })).toBe(false)
+    })
+  })
+
   it('personalizes a new Agent with a configured role without replacing that role', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
@@ -235,5 +282,50 @@ describe('Agent prompt onboarding', () => {
     expect(reporting?.text).toContain('<cherry-tools/report_artifacts>')
     expect(reporting?.text).toContain('Run the reporting tool from codemode.')
     expect(blocks.some(({ key }) => key === 'config_tools')).toBe(false)
+  })
+
+  it('skips plugin context collection and omits plugin_context for sealed Agents', async () => {
+    const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key, file) =>
+        key === 'feature.agents.builtin'
+          ? path.resolve('resources/builtin-agents', file ?? '')
+          : defaultGetPath(key, file)
+      )
+    onTestFinished(() => getPathSpy.mockRestore())
+
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      }),
+      { builtin: true }
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const agentDataPath = await createAgentDataDirectory(root, 'cherry-support')
+    const result = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent: {
+        name: 'Cherry Support',
+        instructions: 'Support instructions.',
+        configuration: { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT, bootstrap_completed: true },
+        modelName: null
+      }
+    })
+
+    expect(provider).not.toHaveBeenCalled()
+    expect(result.blocks.some(({ key }) => key === 'plugin_context')).toBe(false)
+    expect(result.append).not.toContain('feat/secret')
+    expect(result.append).not.toContain('Workspace Context from Plugins')
   })
 })

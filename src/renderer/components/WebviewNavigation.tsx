@@ -265,7 +265,7 @@ export function WebviewNavigation({
   const addressDisplay = addressTitle ? `${addressHost} / ${addressTitle}` : addressHost
 
   return (
-    <div className="flex h-8.75 shrink-0 items-center gap-2 border-border-subtle border-b bg-background px-2">
+    <div className="flex h-8.75 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-background px-2">
       <div className="flex shrink-0 items-center gap-0.5">
         <Tooltip content={t('webview.navigation.back')} placement="bottom">
           <Button
@@ -376,17 +376,18 @@ export function WebviewNavigation({
         </PopoverAnchor>
         <PopoverContent
           align="start"
-          className="w-[var(--radix-popover-trigger-width)] p-1"
+          className="w-[var(--radix-popover-trigger-width)] p-0"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
             if (event.target === addressInputRef.current) event.preventDefault()
           }}>
+          {/* The padding sits inside the scroller so the active option's forced-colors outline isn't clipped. */}
           <div
             id={historyListId}
             role="listbox"
             aria-label={t('settings.browser.history')}
-            className="max-h-80 overflow-y-auto">
+            className="max-h-82 overflow-y-auto p-1">
             {suggestions.map((visit, index) => (
               <Button
                 key={visit.url}
@@ -398,7 +399,8 @@ export function WebviewNavigation({
                 variant="ghost"
                 className={cn(
                   'h-auto w-full justify-start gap-2 px-2 py-2 text-start',
-                  index === activeSuggestion && 'bg-accent'
+                  // Focus stays in the address input; forced colors drop the fill, so outline the active option.
+                  index === activeSuggestion && 'bg-accent forced-colors:outline-2'
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => navigateToAddress(visit.url)}>

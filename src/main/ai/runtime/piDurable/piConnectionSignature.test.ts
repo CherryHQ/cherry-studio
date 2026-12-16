@@ -221,6 +221,47 @@ describe('capturePiConnectionSnapshot', () => {
     }
   )
 
+  it('resolves an enabled package-backed plugin Skill directly from feature.plugins.packages', async () => {
+    const packagesRoot = await mkdtemp(path.join(os.tmpdir(), 'pi-plugin-skills-'))
+    const descriptor = '---\nname: acme-lint\ndescription: Runs lint rules\n---\n# Acme lint'
+    const getPath = vi.mocked(application.getPath).getMockImplementation()!
+    const pathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key, filename) =>
+        key === 'feature.plugins.packages'
+          ? filename
+            ? path.join(packagesRoot, filename)
+            : packagesRoot
+          : getPath(key, filename)
+      )
+    try {
+      const directory = path.join(packagesRoot, 'acme-tools', 'skills', 'lint')
+      await mkdir(directory, { recursive: true })
+      await writeFile(path.join(directory, 'SKILL.md'), descriptor)
+      const { skillService } = await vi.importActual<typeof SkillServiceModule>('@main/ai/skills/SkillService')
+      mocks.getInstalledSkillDirectory.mockImplementationOnce(
+        skillService.getInstalledSkillDirectory.bind(skillService)
+      )
+      mocks.listSkills.mockResolvedValueOnce([
+        {
+          id: 'plugin-skill',
+          source: 'plugin',
+          sourcePluginId: 'acme-tools',
+          sourcePluginSkillPath: 'skills/lint',
+          folderName: 'acme-tools--lint',
+          isEnabled: true
+        }
+      ])
+
+      const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      expect(snapshot.additionalSkillPaths).toEqual([path.resolve(directory)])
+      await expect(readFile(path.join(snapshot.additionalSkillPaths[0], 'SKILL.md'), 'utf8')).resolves.toBe(descriptor)
+    } finally {
+      pathSpy.mockRestore()
+      await rm(packagesRoot, { recursive: true, force: true })
+    }
+  })
+
   it('signs current turn notification recipients independent of input order', async () => {
     mocks.getTurnTrustedNotifyChannels.mockReturnValue([
       { id: 'channel-2', type: 'feishu' },

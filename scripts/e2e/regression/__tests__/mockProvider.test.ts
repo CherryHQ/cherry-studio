@@ -1,10 +1,12 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { afterEach, beforeEach, vi } from 'vitest'
 
@@ -18,6 +20,7 @@ import {
 } from '../mockProvider'
 import { ensureRunDirectories, getRunPaths } from '../paths'
 import { findListeningPid, isAlive } from '../process'
+import * as processUtils from '../process'
 import { createRun, readRun, writeRun } from '../state'
 
 let paths: ReturnType<typeof getRunPaths>
@@ -78,6 +81,126 @@ it('refuses a stale PID identity and never terminates the process named by a for
     expect(isAlive(record.pid)).toBe(true)
   } finally {
     writeFileSync(join(paths.root, 'mock.json'), JSON.stringify(record))
+  }
+})
+
+it('accepts an authenticated listener when the command probe cannot read the process', async () => {
+  const record = await startMockProvider(paths)
+  const probe = vi.spyOn(processUtils, 'processCommand').mockReturnValue('')
+  try {
+    await expect(verifyMockProvider(paths)).resolves.toEqual(record)
+    expect((await startMockProvider(paths)).pid).toBe(record.pid)
+    await stopMockProvider(paths)
+    expect(isAlive(record.pid)).toBe(false)
+  } finally {
+    probe.mockRestore()
+  }
+})
+
+it('refuses an unrelated listener even when it reports the recorded PID and bearer token', async () => {
+  const token = randomUUID()
+  const script = `const server = require('node:http').createServer((req, res) => {
+    const token = req.headers.authorization.slice('Bearer '.length)
+    res.end(JSON.stringify({ pid: process.pid, token }))
+  })
+  server.listen(0, '127.0.0.1', () => process.send(server.address().port))`
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+  const exit = once(child, 'exit')
+  const file = join(paths.root, 'mock.json')
+  const platform = process.platform === 'win32' ? 'windows' : 'macos'
+  try {
+    const [port] = await once(child, 'message', { signal: AbortSignal.timeout(5_000) })
+    const pid = child.pid!
+    const record = { pid, token, port, version: AIMOCK_VERSION, platform }
+    writeFileSync(file, JSON.stringify(record))
+    expect(findListeningPid(platform, port)).toBe(pid)
+    const command = vi.spyOn(processUtils, 'processCommand').mockReturnValue(`${process.execPath} -e ${script}`)
+    const fetchRequests = vi.spyOn(globalThis, 'fetch')
+    try {
+      await expect(verifyMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+      await expect(startMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+      await expect(stopMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+      expect(isAlive(pid)).toBe(true)
+      expect(fetchRequests.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+      expect(readMockRecord(paths)).toEqual(record)
+    } finally {
+      fetchRequests.mockRestore()
+      command.mockRestore()
+    }
+  } finally {
+    child.kill()
+    await exit
+    rmSync(file, { force: true })
+  }
+})
+
+it.each(['different listener', 'different HTTP identity'])(
+  'rejects contradictory evidence from a %s without touching the worker',
+  async (conflict) => {
+    const record = await startMockProvider(paths)
+    const terminate = vi.spyOn(processUtils, 'terminateExactProcess')
+    const fetchRequests = vi.spyOn(globalThis, 'fetch')
+    const listener = vi.spyOn(processUtils, 'findListeningPid')
+    if (conflict === 'different listener') listener.mockReturnValue(process.pid)
+    else fetchRequests.mockImplementation(async () => Response.json({ pid: process.pid, token: record.token }))
+    try {
+      await expect(verifyMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+      await expect(stopMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+      expect(terminate).not.toHaveBeenCalled()
+      expect(fetchRequests.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+      expect(isAlive(record.pid)).toBe(true)
+      expect(readMockRecord(paths)).toEqual(record)
+    } finally {
+      listener.mockRestore()
+      fetchRequests.mockRestore()
+      terminate.mockRestore()
+    }
+  }
+)
+
+it('preserves an unconfirmed live record until the same worker can be reached again', async () => {
+  const record = await startMockProvider(paths)
+  const response = await fetch(`http://127.0.0.1:${record.port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'mock-chat', messages: [{ role: 'user', content: 'UNMATCHED_MARKER_987' }] })
+  })
+  expect(response.status).toBe(503)
+  await response.text()
+  const command = vi.spyOn(processUtils, 'processCommand').mockReturnValue('')
+  const health = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('Health timed out', 'TimeoutError'))
+  try {
+    await expect(startMockProvider(paths)).rejects.toThrow('Mock provider health check failed')
+    await expect(stopMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+    expect(readMockRecord(paths)).toEqual(record)
+    expect(isAlive(record.pid)).toBe(true)
+  } finally {
+    health.mockRestore()
+    command.mockRestore()
+    writeFileSync(join(paths.root, 'mock.json'), JSON.stringify(record))
+  }
+  await expect(startMockProvider(paths)).resolves.toEqual(record)
+  await stopMockProvider(paths)
+  expect(JSON.parse(readFileSync(join(paths.logs, 'aimock-summary.json'), 'utf8'))).toMatchObject({
+    requests: 1,
+    unmatched: 1
+  })
+})
+
+it('uses the verified command to stop an unreachable worker', async () => {
+  const record = await startMockProvider(paths)
+  const worker = fileURLToPath(new URL('../mockWorker.ts', import.meta.url))
+  const command = vi
+    .spyOn(processUtils, 'processCommand')
+    .mockReturnValue(`${process.execPath} ${worker} ${record.token}`)
+  const health = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('Health timed out', 'TimeoutError'))
+  try {
+    await stopMockProvider(paths)
+    expect(isAlive(record.pid)).toBe(false)
+    expect(findListeningPid(record.platform, record.port)).toBeUndefined()
+  } finally {
+    health.mockRestore()
+    command.mockRestore()
   }
 })
 

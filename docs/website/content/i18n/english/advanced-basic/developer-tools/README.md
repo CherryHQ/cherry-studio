@@ -10,8 +10,8 @@ This set of features is for users who need to manage coding CLIs, allow other lo
 
 | Entry Point | Purpose | Verify Before Use |
 | ----------------- | ---------------------------- | -------------- |
-| **Settings → Agent services** | Install, configure, and launch common coding CLIs | Installation source, model connection, and working directory |
-| [Settings] → [Unified Gateway] | Provide a compatible API to local programs; also a runtime dependency for Agent | Status, port, and key security |
+| **Settings → Agents** | Install, configure, and launch common coding CLIs | Installation source, model connection, and working directory |
+| [Launchpad] → [Unified Gateway] | Provide a compatible API to local programs; also a runtime dependency for Agent | Status, port, and key security |
 | [Settings] → [General] → [Developer Mode] | Inspect the call chain to locate model and tool errors | Logs may contain sensitive content |
 
 <figure><img src="../../../../assets/8389d7e8e55e98ac718eba8e.webp" alt="The Unified Gateway page showing Running status, address, API Key and Authorization Header"><figcaption><p>The Unified Gateway page centrally displays runtime status, address, port, and credentials. </p></figcaption></figure>

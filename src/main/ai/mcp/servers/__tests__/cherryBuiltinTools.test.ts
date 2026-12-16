@@ -143,6 +143,27 @@ describe('cherry-tools render_ui', () => {
     expect((await (await connect(false)).listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
   })
 
+  it('reports missing children and invalid sources in order without rejecting workspace files', async () => {
+    const elements = [
+      { id: 'local', type: 'Image', props: { src: 'out/map.png', alt: 'Map' } },
+      { id: 'file', type: 'Image', props: { src: 'file:///tmp/a.png', alt: 'File' } },
+      { id: 'data', type: 'Image', props: { src: 'data:image/png;base64,AAAA', alt: 'Data' } },
+      { id: 'network', type: 'Image', props: { src: '\\\\host\\share\\a.png', alt: 'Network' } },
+      { id: 'group', type: 'Stack', props: {}, children: ['missing'] }
+    ]
+    const expected = [
+      'The UI was not rendered. Fix these issues and call render_ui again:',
+      '- Element "group" lists missing child "missing".',
+      '- Image "file" src must be an http(s) URL or the path of a local image file.',
+      '- Image "data" src must be an http(s) URL or the path of a local image file.',
+      '- Image "network" src must be an http(s) URL or the path of a local image file.'
+    ].join('\n')
+    const client = await connect(true)
+    const result = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(expected)
+  })
+
   // Catches a broken structure reported as rendered, which leaves the model unaware that the UI is missing.
   it('returns the structural issues as a tool error', async () => {
     const client = await connect(true)
@@ -158,7 +179,7 @@ describe('cherry-tools render_ui', () => {
 
     const rendered = (await client.callTool({
       name: 'render_ui',
-      arguments: { elements: [{ id: 't', type: 'Text', props: { text: 'Hi' } }] }
+      arguments: { elements: [{ id: 'p', type: 'Image', props: { src: 'out/chart.png', alt: 'Chart' } }] }
     })) as Result
     expect(rendered.isError).toBeFalsy()
     expect(textOf(rendered)).toContain('The UI is now visible to the user.')
@@ -632,21 +653,24 @@ describe('cherry-tools builtin tools', () => {
     expect(schema.properties.image_ids).toBeUndefined()
   })
 
-  it('resolves image ids and calls the edit mode with edit-specific params', async () => {
+  it('passes multiple edit references to the painting model and enforces its input limit', async () => {
     const support = {
       modes: {
         generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } },
-        edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
+        edit: { maxInputImages: 2, supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
       }
     } satisfies ImageGenerationSupport
     getPreference.mockReturnValue('openai::gpt-image-1')
     getImageGenerationSupport.mockReturnValue(support)
-    fileRead.mockResolvedValue({ content: 'AAAA', mime: 'image/png' })
+    fileRead.mockImplementation(async (id: string) => ({
+      content: id === 'f1' ? 'AAAA' : 'BBBB',
+      mime: 'image/png'
+    }))
     generateImage.mockResolvedValue({ files: [] })
 
     const result = await callCherryTool('generate_image', {
       prompt: 'make it blue',
-      image_ids: ['f1'],
+      image_ids: ['f1', 'f2'],
       quality: 'high'
     })
 
@@ -655,10 +679,17 @@ describe('cherry-tools builtin tools', () => {
     expect(generateImage).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'edit',
-        inputImages: ['data:image/png;base64,AAAA'],
+        inputImages: ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB'],
         paramValues: { quality: 'high' }
       })
     )
+
+    const overflow = await callCherryTool('generate_image', {
+      prompt: 'make it blue',
+      image_ids: ['f1', 'f2', 'f3']
+    })
+    expect(overflow.isError).toBe(true)
+    expect(generateImage).toHaveBeenCalledTimes(1)
   })
 
   it('still summarizes generate_image when reading the file back for inline rendering fails', async () => {
@@ -672,6 +703,52 @@ describe('cherry-tools builtin tools', () => {
     expect(result.isError).toBeFalsy()
 
     expect(result.content).toHaveLength(1)
+  })
+
+  it('honors a painting model configured after the session started', async () => {
+    // One connection: the factory's once-per-connection tool decisions must not pin the model.
+    getPreference.mockReturnValue(null)
+    const client = await connectCherryTools()
+
+    const before = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(textOf(before)).toContain('No painting model is configured')
+
+    getPreference.mockReturnValue('openai::dall-e-3')
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
+    fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
+
+    const after = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(after.isError).toBeFalsy()
+    expect(generateImage).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: 'openai::dall-e-3' }))
+    expect(textOf(after)).toContain('image-1.png')
+  })
+
+  it('generates after switching from an edit-only model to a generation model mid-session', async () => {
+    const editOnly = {
+      modes: { edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } } }
+    } satisfies ImageGenerationSupport
+    const generateOnly = {
+      modes: { generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } } }
+    } satisfies ImageGenerationSupport
+    getPreference.mockReturnValue('dashscope::qwen-image-edit')
+    getImageGenerationSupport.mockReturnValue(editOnly)
+    const client = await connectCherryTools()
+
+    // The schema is registered once for the edit-only model, so it must not require `image_ids`.
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'generate_image')!
+    expect((tool.inputSchema as { required?: string[] }).required ?? []).not.toContain('image_ids')
+
+    getPreference.mockReturnValue('dashscope::qwen-image')
+    getImageGenerationSupport.mockReturnValue(generateOnly)
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
+    fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
+
+    const result = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(result.isError).toBeFalsy()
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({ uniqueModelId: 'dashscope::qwen-image', mode: 'generate' })
+    )
+    expect(textOf(result)).toContain('image-1.png')
   })
 
   it('steers the model to configure a painting model when none is set', async () => {

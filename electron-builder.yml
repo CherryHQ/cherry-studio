@@ -20,6 +20,14 @@ protocols:
 files:
   - "**/*"
   - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**" # ClaudeCodeBinaryService downloads the native runtime on demand
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk/browser-sdk.js"
+  - "!**/node_modules/@cursor/sdk/dist/{bundled,esm}/**" # The packaged main process loads the CommonJS entry.
+  - "!**/node_modules/@earendil-works/pi-coding-agent/dist/bundle/**" # Pi Durable imports the SDK from dist/index.js.
+  - "!**/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/assets/clankolas.png" # Terminal-only announcement.
+  - "!out/pi-acp/**" # The packaged app launches the bridge from extraResources.
+  - "!**/node_modules/@google/genai/dist/{web/**,index.cjs,index.mjs}" # Both require and import use dist/node.
+  # These OpenTelemetry packages resolve to build/src in Node, including ESM imports.
+  - "!**/node_modules/@opentelemetry/{api,api-logs,core,instrumentation,resources,sdk-trace,sdk-trace-base,semantic-conventions}/build/{esm,esnext}/**"
   - "!**/{.vscode,.yarn,.yarn-lock,.github,.cursorrules,.prettierrc}"
   - "!electron.vite.config.{js,ts,mjs,cjs}}"
   - "!electron.vite.pi.config.ts"
@@ -36,6 +44,7 @@ files:
   - "!**/{.editorconfig,.jekyll-metadata}"
   - "!src"
   - "!native"
+  - "!migrations/sqlite-drizzle/**" # The packaged migration reader uses extraResources.
   - "!config"
   - "!patches"
   - "!**/node_modules/**/*.cpp"
@@ -56,6 +65,10 @@ files:
   - "!**/{test,tests,__tests__,powered-test,coverage}/**"
   - "!**/{example,examples}/**"
   - "!**/*.{spec,test}.{js,jsx,ts,tsx}"
+  # The voice utility uses ts-ebml/lib, which requires ebml/lib/ebml.js.
+  - "!**/node_modules/ts-ebml/{lib/test.js,dist/**}"
+  - "!**/node_modules/ebml/{example.js,streamExample.js,media/test.webm,lib/ebml.*.js}"
+  - "!**/node_modules/zlibjs/bin/{*.dev.js,*.dev.min.js}"
   - "!**/*.min.*.map"
   - "!**/*.d.ts"
   - "!**/dist/es6/**"
@@ -65,16 +78,25 @@ files:
   - "!**/{LICENSE,license,LICENSE.*,*.LICENSE.txt,NOTICE.txt,README.md,readme.md,CHANGELOG.md}"
   - "!node_modules/mammoth/{mammoth.browser.js,mammoth.browser.min.js}"
   - "!**/node_modules/better-sqlite3/{bin,build,deps,src}/**"
-  - "!**/node_modules/{selection-hook,@earendil-works/pi-coding-agent}/docs/**"
+  - "!**/node_modules/{selection-hook,@earendil-works/pi-coding-agent,@earendil-works/chord,ai,@ai-sdk/gateway,undici}/docs/**"
+  - "!**/node_modules/{ts-ebml,bignumber.js}/doc/**"
+  - "!**/node_modules/@vectorstores/env/dist/index.{browser,edge-light,workerd}.js"
+  - "!**/node_modules/protobufjs/dist/**" # Node loads the root entry points and src/.
+  - "!**/node_modules/web-streams-polyfill/dist/*.{mjs,min.js}" # fetch-blob requires ponyfill.es2018.js.
+  - "!node_modules/@techstark/opencv-js/dist/opencv.js" # before-pack replaces the inline WASM with a local sibling.
   # node-gyp-build prefers build/Release over prebuilds/, so ship the prebuilds and drop the
   # host-arch rebuild — a cross-built arm64 package would otherwise load the x86-64 binary (#20530).
   - "!node_modules/selection-hook/build/**"
   - "!node_modules/selection-hook/node_modules" # we don't need what in the node_modules dir
   - "!node_modules/selection-hook/src" # we don't need source files
-  - "!node_modules/tesseract.js-core/{tesseract-core.js,tesseract-core.wasm,tesseract-core.wasm.js}" # we don't need source files
-  - "!node_modules/tesseract.js-core/{tesseract-core-lstm.js,tesseract-core-lstm.wasm,tesseract-core-lstm.wasm.js}" # we don't need source files
-  - "!node_modules/tesseract.js-core/{tesseract-core-simd.js,tesseract-core-simd.wasm,tesseract-core-simd.wasm.js}" # tesseract.js loads tesseract-core-simd-lstm (default LSTM_ONLY OEM on SIMD)
-  - "!**/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js"
+  - "!**/node_modules/tesseract.js/{docs,dist}/**" # The Node worker and its entry point are in src.
+  # In tesseract.js 6.0.1 the Node loader compares a boolean to numeric OEM modes and selects the full core.
+  # Both full cores use standalone WASM files.
+  - "!**/node_modules/tesseract.js-core/tesseract-core{-lstm,-simd-lstm}.{js,wasm}"
+  - "!**/node_modules/tesseract.js-core/tesseract-core*.wasm.js"
+  # The inference utility process requires transformers.node.cjs and loads the native ONNX Runtime separately.
+  - "!**/node_modules/@huggingface/transformers/src/**"
+  - "!**/node_modules/@huggingface/transformers/dist/{ort-wasm-simd-threaded.jsep.mjs,transformers{,.min,.web,.web.min}.js,transformers.node{,.min}.mjs,transformers.node.min.cjs}"
   - "!node_modules/onnxruntime-web/**" # transformers.js's browser/WASM backend; local inference always runs onnxruntime-node instead
   - "!node_modules/@huggingface/transformers/node_modules/onnxruntime-web/**" # same package, nested copy
   - "!node_modules/onnxruntime-node/bin/**" # native binary is downloaded on first use (Toolchain/onnxruntime), never bundled — see OnnxRuntimeBinaryService
@@ -82,7 +104,8 @@ files:
   - "!node_modules/@node-llama-cpp/**" # llama.cpp binaries are downloaded on first use; only the JS wrapper ships
   - "!node_modules/node-llama-cpp/llama/gitRelease.bundle" # llama.cpp source for local compiles, which the app never runs
   - "!**/*.{h,iobj,ipdb,tlog,recipe,vcxproj,vcxproj.filters,Makefile,*.Makefile}" # filter .node build files
-  - "resources/**/*" # include all files in resources, and unpack them from asar for runtime access
+  - "resources/**/*"
+  - "!resources/terminal/shellIntegration/**"
   - "!resources/devtools/**" # dev-only extensions are loaded from source in development
 asarUnpack:
   - "**/node_modules/@node-datachannel/*/**"
@@ -107,6 +130,8 @@ asarUnpack:
   - "node_modules/node-screenshots-*/**" # native N-API binary must be unpacked for runtime loading
   - "node_modules/node-mac-permissions/**" # native N-API binary must be unpacked for runtime loading
 extraResources:
+  - from: "resources/terminal/shellIntegration"
+    to: "terminal/shellIntegration"
   - from: "out/pi-acp"
     to: "pi-acp"
   - from: "packages/ui/licenses"
@@ -115,6 +140,9 @@ extraResources:
     to: "voice-audio/NOTICE.txt"
   - from: "migrations/sqlite-drizzle"
     to: "migrations/sqlite-drizzle"
+    filter:
+      - "*.sql"
+      - "meta/_journal.json"
   - from: "packages/provider-registry/data"
     to: "provider-registry"
   - from: "node_modules/pdfjs-dist/cmaps"
@@ -158,7 +186,7 @@ mac:
   # Keep unchanged renderer assets reusable across macOS ZIP updates.
   asarUnpack:
     - "out/renderer/assets/*.{wasm,ttf,woff,woff2}"
-    - "node_modules/@techstark/opencv-js/dist/opencv.js"
+    - ".opencv-*/opencv.{js,wasm}" # asarUnpack matches the staging path before the file set is relocated.
     - "node_modules/tesseract.js-core/*.wasm"
   extraFiles:
     - from: native/system-speech/dist/native/darwin-${arch}/cherry-system-speech
@@ -183,7 +211,8 @@ mac:
     - target: dmg
     - target: zip
 dmg:
-  format: ULFO
+  # ULMO support is backported in the app-builder-lib patch (electron-builder#10018).
+  format: ULMO
   writeUpdateInfo: false
   # PNGs are rendered from build/dmg-background.svg; Finder's title bar hides the bottom 32px.
   background: build/dmg-background.png
@@ -247,7 +276,7 @@ releaseInfo:
     - [Chat] Queued follow-up messages no longer dispatch out of order or pause unexpectedly when another drain trigger fires during an in-flight send.
     - [Chat] Link preview cards load Open Graph images from sites that send a same-origin Cross-Origin-Resource-Policy, and hide broken previews instead of showing a placeholder.
     - [Mini Apps] cherry.storage now handles keys named like Object.prototype properties (such as constructor, toString, and __proto__) without IPC errors, and saved values persist across reads.
-    - [Agent] Skills that are restricted to manual selection now work when chosen from the composer skill list, not only when typed as /skill:<name>.
+    - [Agent] Skills that are restricted to manual selection now work when chosen from the composer skill list, not only when typed as `/skill:<name>`.
     - [Agent] Pi Durable sessions, including forks, no longer get stuck unable to send, edit, or fork after a failed close.
     - [Agent] Closing a local ACP agent session no longer interrupts approval cancellation.
     - [Agent] Pending tool approvals are re-evaluated immediately when switching permission mode mid-turn.
@@ -304,7 +333,7 @@ releaseInfo:
     - [对话] 当一次发送尚未完成时又触发排空，排队的后续消息不再乱序发送或无故暂停。
     - [对话] 链接预览卡片可加载发送同源 Cross-Origin-Resource-Policy 的站点上的 Open Graph 图片，并隐藏损坏的预览而不是显示占位图。
     - [小程序] cherry.storage 现在可处理与 Object.prototype 属性同名的键（如 constructor、toString 和 __proto__），不再出现 IPC 错误，已保存的值在多次读取间保持有效。
-    - [智能体] 仅限手动选择的技能现在可从输入框技能列表中选择使用，而不只限于输入 /skill:<name>。
+    - [智能体] 仅限手动选择的技能现在可从输入框技能列表中选择使用，而不只限于输入 `/skill:<name>`。
     - [智能体] Pi Durable 会话（包括其分叉）在关闭失败后不再卡住，无法发送、编辑或分叉。
     - [智能体] 关闭本地 ACP 智能体会话不再中断审批取消。
     - [智能体] 在轮次中途切换权限模式时，挂起的工具审批会立即重新评估。
@@ -339,7 +368,7 @@ releaseInfo:
     - [智能体] 沙箱中的 Bash 不再读取 API 密钥或令牌，且只能访问其所需的用户主目录路径；当文件访问被阻止时，模型会提议在沙箱外重跑并请求批准。
     - [设置] 模型同步抽屉在添加全部模型前会请求确认。
     - [设置] 从「关于」页面移除沙箱诊断入口。
-    - [界面] MCP npx 搜索按钮和已答复的智能体问题带有无障碍名称和标签，状态不再仅依赖颜色；Selector 列表支持用方向键、Home 和 End 在选项间移动。
+    - [界面] MCP npx 搜索按钮和已答复的智能体问题带有无障碍名称和标签，状态不再仅依赖颜色；选择器列表支持用方向键、Home 和 End 在选项间移动。
     - [账号] 在帮助或外观子菜单中按 Escape 只关闭该子菜单并将焦点返回其中。
 
     ⚡ 性能优化

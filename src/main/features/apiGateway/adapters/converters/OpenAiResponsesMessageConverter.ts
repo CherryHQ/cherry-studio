@@ -76,9 +76,18 @@ interface FunctionOutputConversion {
   relocatedParts: Array<TextUIPart | FileUIPart>
 }
 
+function hasBase64PdfHeader(data: string): boolean {
+  return Buffer.from(data.trimStart().slice(0, 16), 'base64').toString('latin1', 0, 5) === '%PDF-'
+}
+
 function normalizeInlineFileDataUrl(fileData: string, parsed: DataUrlParts | null, mediaType: string): string {
   if (parsed === null) return `data:${mediaType};base64,${fileData}`
-  if (parsed.mediaType === 'application/pdf') {
+  // AI SDK's splitDataUrl overwrites part.mediaType with '' when a data URL omits it;
+  // only backfill PDF when the base64 payload itself carries a %PDF- header.
+  const isPdfDataUrl =
+    parsed.mediaType === 'application/pdf' ||
+    (!parsed.mediaType && mediaType === 'application/pdf' && parsed.isBase64 && hasBase64PdfHeader(parsed.data))
+  if (isPdfDataUrl) {
     const mediaTypeEnd = fileData.search(/[;,]/)
     if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
       return `data:application/pdf${fileData.slice(mediaTypeEnd)}`

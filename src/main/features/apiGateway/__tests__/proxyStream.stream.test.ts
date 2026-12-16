@@ -1687,6 +1687,95 @@ describe('processMessage (tool-input-error & file startup commitment)', () => {
     await expect(pending).rejects.toThrow('Invalid tool arguments for read_file: expected an object')
   })
 
+  it.each([
+    { input: [1, 2], serialized: '[1,2]' },
+    { input: 'Beijing', serialized: '"Beijing"' }
+  ])('returns non-object tool-input-available %j on non-streaming openai', async ({ input, serialized }) => {
+    const pending = processMessage({
+      params: { model: 'openai:gpt-4', stream: false, messages: [] },
+      inputFormat: 'openai',
+      outputFormat: 'openai'
+    })
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+
+    listener.onChunk({
+      type: 'tool-input-available',
+      toolCallId: 'call-1',
+      toolName: 'weather',
+      input
+    })
+    listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+    await listener.onDone({} as any)
+
+    const res = await pending
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      choices: Array<{ message: { tool_calls: Array<{ function: { name: string; arguments: string } }> } }>
+    }
+    expect(body.choices[0].message.tool_calls[0].function).toEqual({ name: 'weather', arguments: serialized })
+  })
+
+  it.each([
+    { outputFormat: 'openai', input: [1, 2], serialized: '[1,2]' },
+    { outputFormat: 'openai', input: 'Beijing', serialized: '"Beijing"' },
+    { outputFormat: 'openai-responses', input: [1, 2], serialized: '[1,2]' },
+    { outputFormat: 'openai-responses', input: 'Beijing', serialized: '"Beijing"' },
+    { outputFormat: 'anthropic', input: [1, 2], serialized: '[1,2]' },
+    { outputFormat: 'anthropic', input: 'Beijing', serialized: '"Beijing"' }
+  ] as const)(
+    'streams non-object tool-input-available $input on $outputFormat without failing',
+    async ({ outputFormat, input, serialized }) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: outputFormat === 'anthropic' ? 'anthropic' : 'openai',
+        outputFormat
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({ type: 'tool-input-start', toolCallId: 'call-1', toolName: 'weather' })
+      const res = await pending
+      expect(res.status).toBe(200)
+
+      listener.onChunk({ type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: serialized })
+      listener.onChunk({ type: 'tool-input-available', toolCallId: 'call-1', toolName: 'weather', input })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({} as any)
+
+      const body = await readAll(res.body)
+      expect(body).toContain(JSON.stringify(serialized))
+      expect(body).not.toContain('"error"')
+      if (outputFormat === 'anthropic') expect(body).toContain('message_stop')
+      else if (outputFormat === 'openai-responses') expect(body).toContain('response.completed')
+      else expect(body).toContain('data: [DONE]')
+    }
+  )
+
+  it.each(['anthropic', 'gemini'] as const)(
+    'rejects non-streaming %s when tool-input-available is non-object',
+    async (outputFormat) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: false, messages: [] },
+        inputFormat: outputFormat,
+        outputFormat
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({
+        type: 'tool-input-available',
+        toolCallId: 'call-1',
+        toolName: 'weather',
+        input: [1, 2]
+      })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({} as any)
+
+      await expect(pending).rejects.toThrow('Invalid tool arguments for weather: expected an object')
+    }
+  )
+
   it('rejects non-base64 Gemini file chunk before startup commitment', async () => {
     const pending = processMessage({
       params: { model: 'openai:gpt-4', stream: true, messages: [] },
