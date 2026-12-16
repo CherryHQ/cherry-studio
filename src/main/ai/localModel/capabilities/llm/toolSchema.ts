@@ -41,31 +41,39 @@ export function toToolArguments(schema: unknown, params: unknown): unknown {
   return stripUnsetOptionals(schema, params, {})
 }
 
-function convert(input: unknown, outerDefs: Schema): Schema {
+function convert(input: unknown, outerDefs: Schema, activeAllOf = new Set<string>()): Schema {
   if (!isRecord(input)) return ANY_VALUE
   const schema = input
   const defs = withLocalDefs(schema, outerDefs)
   const base: Schema = typeof schema.description === 'string' ? { description: schema.description } : {}
   const localDefs = schema.$defs ?? schema.definitions
   if (isRecord(localDefs)) {
-    base.$defs = Object.fromEntries(Object.entries(localDefs).map(([key, def]) => [key, convert(def, defs)]))
+    base.$defs = Object.fromEntries(
+      Object.entries(localDefs).map(([key, def]) => [key, convert(def, defs, activeAllOf)])
+    )
   }
 
-  if (Array.isArray(schema.allOf)) return convert(mergeAllOf(schema, defs), defs)
+  if (Array.isArray(schema.allOf)) {
+    const cycleKey = JSON.stringify(schema.allOf)
+    if (activeAllOf.has(cycleKey)) return { ...base, ...ANY_VALUE }
+    const nextActive = new Set(activeAllOf)
+    nextActive.add(cycleKey)
+    return convert(mergeAllOf(schema, defs), defs, nextActive)
+  }
   if (typeof schema.$ref === 'string') return { ...base, $ref: schema.$ref.replace('#/definitions/', '#/$defs/') }
   if ('const' in schema) return { ...base, const: schema.const }
-  if (Array.isArray(schema.enum)) return { ...base, enum: schema.enum }
+  if (Array.isArray(schema.enum)) return { ...base, enum: filterEnumValues(schema.enum, schema, defs) }
 
   if (Array.isArray(schema.anyOf ?? schema.oneOf)) {
     const distributed = distributeUnion(schema, defs)
     const options = (distributed.anyOf ?? distributed.oneOf) as unknown[]
-    return { ...base, oneOf: options.map((option) => convert(option, defs)) }
+    return { ...base, oneOf: options.map((option) => convert(option, defs, activeAllOf)) }
   }
 
   const types = Array.isArray(schema.type) ? schema.type : [schema.type ?? inferType(schema)]
   if (types.length !== 1) {
     if (types.every((type) => IMMUTABLE_TYPES.has(type))) return { ...base, type: types }
-    return { ...base, oneOf: types.map((type) => convert({ ...schema, type }, defs)) }
+    return { ...base, oneOf: types.map((type) => convert({ ...schema, type }, defs, activeAllOf)) }
   }
   const [type] = types
   switch (type) {
@@ -87,14 +95,16 @@ function convert(input: unknown, outerDefs: Schema): Schema {
         ...(properties && {
           properties: Object.fromEntries(
             Object.entries(properties).map(([key, value]) => {
-              const converted = convert(value, defs)
+              const converted = convert(value, defs, activeAllOf)
               return [key, required.has(key) || acceptsNull(value, defs) ? converted : nullable(converted)]
             })
           )
         }),
         ...(properties && required.size > 0 && { required: [...required].filter((key) => key in properties) }),
         // JSON Schema allows extra keys by default; the grammar only does when told to.
-        additionalProperties: isRecord(additional) ? convert(additional, defs) : (additional ?? !properties)
+        additionalProperties: isRecord(additional)
+          ? convert(additional, defs, activeAllOf)
+          : (additional ?? !properties)
       }
     }
     case 'array':
@@ -102,9 +112,9 @@ function convert(input: unknown, outerDefs: Schema): Schema {
         ...base,
         type,
         ...pick(schema, ['minItems', 'maxItems']),
-        ...('items' in schema && { items: convert(schema.items, defs) }),
+        ...('items' in schema && { items: convert(schema.items, defs, activeAllOf) }),
         ...(Array.isArray(schema.prefixItems) && {
-          prefixItems: schema.prefixItems.map((item) => convert(item, defs))
+          prefixItems: schema.prefixItems.map((item) => convert(item, defs, activeAllOf))
         })
       }
     default:
@@ -159,7 +169,9 @@ function matches(input: unknown, value: unknown, defs: Schema, seen = new Set<Sc
   const schema = expand(input, defs)
   if (typeof schema.$ref === 'string') return false
   if ('const' in schema) return isEqual(schema.const, value)
-  if (Array.isArray(schema.enum)) return schema.enum.some((option) => isEqual(option, value))
+  if (Array.isArray(schema.enum)) {
+    return filterEnumValues(schema.enum, schema, defs).some((option) => isEqual(option, value))
+  }
   const union = schema.anyOf ?? schema.oneOf
   if (Array.isArray(union)) return union.some((option) => matches(option, value, defs, seen))
   const types = Array.isArray(schema.type) ? schema.type : [schema.type ?? inferType(schema)]
@@ -313,7 +325,7 @@ function mergeObjectSchemas(target: Schema, source: Schema): Schema {
   const properties: Schema = { ...(target.properties as Schema) }
   for (const [key, value] of Object.entries((part.properties as Schema) ?? {})) {
     // Both parts constrain this property, so its value must meet both.
-    properties[key] = Object.hasOwn(properties, key) ? { allOf: [properties[key], value] } : value
+    properties[key] = Object.hasOwn(properties, key) ? intersectPair(properties[key], value) : value
   }
   // Both parts constrain the array items, so each item must meet both.
   const bothHaveItems = isRecord(target.items) && isRecord(part.items)
@@ -322,16 +334,23 @@ function mergeObjectSchemas(target: Schema, source: Schema): Schema {
   const prefixItems = Array.from({ length: Math.max(targetPrefix.length, sourcePrefix.length) }, (_, index) => {
     const left = itemSchema(target, index)
     const right = itemSchema(part, index)
-    return isRecord(left) && isRecord(right) ? { allOf: [left, right] } : (right ?? left)
+    return isRecord(left) && isRecord(right) ? intersectPair(left, right) : (right ?? left)
   })
+  const mergedType = intersectTypes(target.type, part.type)
+  const mergedEnum =
+    Array.isArray(target.enum) && Array.isArray(part.enum)
+      ? target.enum.filter((item) => part.enum.some((other) => isEqual(item, other)))
+      : (part.enum ?? target.enum)
   return {
     ...target,
     ...part,
+    ...(mergedType !== undefined && { type: mergedType }),
+    ...(mergedEnum !== undefined && { enum: mergedEnum }),
     ...(target.additionalProperties !== undefined &&
       part.additionalProperties !== undefined && {
         additionalProperties: intersectAdditionalProperties(target.additionalProperties, part.additionalProperties)
       }),
-    ...(bothHaveItems && { items: { allOf: [target.items, part.items] } }),
+    ...(bothHaveItems && { items: intersectPair(target.items, part.items) }),
     ...(prefixItems.length > 0 && { prefixItems }),
     ...(hasProperties && { properties }),
     ...(hasRequired && {
@@ -344,7 +363,37 @@ function intersectAdditionalProperties(left: unknown, right: unknown): unknown {
   if (left === false || right === false) return false
   if (left === true) return right
   if (right === true) return left
-  return { allOf: [left, right] }
+  return intersectPair(left, right)
+}
+
+function intersectPair(left: unknown, right: unknown): unknown {
+  return isEqual(normalizeRef(left), normalizeRef(right)) ? left : { allOf: [left, right] }
+}
+
+function normalizeRef(schema: unknown): unknown {
+  if (!isRecord(schema) || typeof schema.$ref !== 'string') return schema
+  return { ...schema, $ref: schema.$ref.replace('#/definitions/', '#/$defs/') }
+}
+
+function filterEnumValues(values: unknown[], schema: Schema, defs: Schema): unknown[] {
+  if (schema.type === undefined) return values
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+  return values.filter((value) => types.some((type) => matchesType(schema, type, value, defs)))
+}
+
+function intersectTypes(left: unknown, right: unknown): unknown {
+  if (left === undefined) return right
+  if (right === undefined) return left
+  const leftList = Array.isArray(left) ? left : [left]
+  const rightList = Array.isArray(right) ? right : [right]
+  const matchesRight = (type: unknown) =>
+    rightList.includes(type) || (type === 'integer' && rightList.includes('number'))
+  const matchesLeft = (type: unknown) => leftList.includes(type) || (type === 'integer' && leftList.includes('number'))
+  const combined = [
+    ...leftList.filter(matchesRight),
+    ...rightList.filter((type) => !leftList.includes(type) && matchesLeft(type))
+  ]
+  return combined.length === 1 ? combined[0] : combined
 }
 
 function pick(schema: Schema, keys: string[]): Schema {

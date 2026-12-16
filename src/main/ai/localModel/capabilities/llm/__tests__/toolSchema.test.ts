@@ -541,4 +541,58 @@ describe('toGbnfJsonSchema', () => {
     expect(generates(schema, { a: 'x', b: 'y' })).toBe(true)
     expect(generates(schema, { a: 'x' })).toBe(false)
   })
+
+  it('preserves identical recursive dictionary value references without infinite expansion', () => {
+    const dictionary = { type: 'object', additionalProperties: { $ref: '#/$defs/Node' } }
+    const schema = {
+      $defs: {
+        Node: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            note: { type: 'string' },
+            children: dictionary
+          },
+          required: ['name']
+        }
+      },
+      type: 'object',
+      properties: {
+        rows: { allOf: [dictionary, dictionary] }
+      },
+      required: ['rows']
+    }
+    const generated = {
+      rows: {
+        root: {
+          name: 'top',
+          note: null,
+          children: { child: { name: 'leaf', note: null, children: null } }
+        }
+      }
+    }
+
+    expect(generates(schema, generated)).toBe(true)
+    expect(toToolArguments(schema, generated)).toEqual({
+      rows: { root: { name: 'top', children: { child: { name: 'leaf' } } } }
+    })
+  })
+
+  it.each([false, true])('filters enum members against intersected type in either order (reverse: %s)', (reverse) => {
+    const parts = [{ enum: ['pending', null] }, { type: 'string' }]
+    const schema = {
+      type: 'object',
+      properties: {
+        rows: {
+          type: 'object',
+          additionalProperties: { allOf: reverse ? parts.toReversed() : parts }
+        }
+      },
+      required: ['rows']
+    }
+
+    expect(generates(schema, { rows: { status: 'pending' } })).toBe(true)
+    expect(generates(schema, { rows: { status: null } })).toBe(false)
+    expect(toToolArguments(schema, { rows: { status: 'pending' } })).toEqual({ rows: { status: 'pending' } })
+  })
 })
