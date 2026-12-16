@@ -98,11 +98,13 @@ export function extractPrFilterFacets(
 
 export function filterPrItems(
   items: readonly AccountPullRequestItem[],
-  filters: PrClientFilters
+  filters: PrClientFilters,
+  options?: { readonly serverFilteredLabels?: readonly string[] }
 ): AccountPullRequestItem[] {
   const authorLower = filters.author?.toLowerCase()
   const repoLower = filters.repo?.toLowerCase()
-  const requiredLabels = filters.labels.map((name) => name.toLowerCase())
+  const serverFilteredSet = new Set((options?.serverFilteredLabels ?? []).map((name) => name.toLowerCase()))
+  const requiredLabels = filters.labels.map((name) => name.toLowerCase()).filter((name) => !serverFilteredSet.has(name))
 
   return items.filter((item) => {
     if (authorLower && item.author.toLowerCase() !== authorLower) return false

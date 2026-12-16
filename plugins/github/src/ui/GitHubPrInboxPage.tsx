@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -69,6 +69,8 @@ import {
   prDiffCacheKey,
   prInboxCache,
   prInboxCacheKey,
+  subscribeGitHubCacheCleared,
+  syncGitHubIdentity,
   useIntentPrefetch
 } from './githubDataCache'
 import { PrDetailGhost } from './GitHubDetailGhosts'
@@ -85,30 +87,24 @@ import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisua
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
-import { applyReactionToggle, toggleMarkdownTask } from './prReviewLogic'
+import { applyReactionToggle, toggleMarkdownTaskAtOffset } from './prReviewLogic'
+
+const FULL_OID_RE = /^[0-9a-f]{40}$/i
+
+function isValidFullOid(oid: string | undefined | null): oid is string {
+  return Boolean(oid && FULL_OID_RE.test(oid))
+}
 
 interface PrTabRef {
   readonly key: string
+  readonly identityKey: string
   readonly owner: string
   readonly repo: string
   readonly number: number
 }
 
-function prTabKey(owner: string, repo: string, number: number): string {
-  return `${owner}/${repo}#${number}`
-}
-
-const PR_MERGE_METHOD_STORAGE_KEY = 'cherry.plugin.github.prMergeMethod.v1'
-
-function readInitialMergeMethod(): PrMergeMethod {
-  if (typeof window === 'undefined') return 'squash'
-  try {
-    const raw = window.localStorage.getItem(PR_MERGE_METHOD_STORAGE_KEY)
-    if (raw === 'merge' || raw === 'squash' || raw === 'rebase') return raw
-  } catch {
-    // Ignore blocked storage.
-  }
-  return 'squash'
+function prTabKey(identityKey: string, owner: string, repo: string, number: number): string {
+  return prDetailCacheKey(identityKey, owner, repo, number)
 }
 
 function PrStateGlyph({
@@ -209,6 +205,11 @@ export function GitHubPrInboxPage() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const activeCacheKeyRef = useRef('')
+  const activeIdentityRef = useRef<string | null>(null)
+  const listLoadSeqRef = useRef(0)
+  const latestBodyByKeyRef = useRef<Record<string, string>>({})
+  const pendingBodyByKeyRef = useRef<Record<string, string>>({})
+  const inFlightBodyWriteRef = useRef<Set<string>>(new Set())
 
   // Left-pane filters
   const [searchInput, setSearchInput] = useState('')
@@ -217,6 +218,7 @@ export function GitHubPrInboxPage() {
   const [stateFilter, setStateFilter] = useState<AccountPrStateFilter>('OPEN')
   const [sort, setSort] = useState<AccountPrSort>('updated')
   const [clientFilters, setClientFilters] = useState<PrClientFilters>(DEFAULT_PR_CLIENT_FILTERS)
+  const [appliedServerLabels, setAppliedServerLabels] = useState<readonly string[]>([])
   const [knownRepos, setKnownRepos] = useState<readonly string[]>([])
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
@@ -225,9 +227,9 @@ export function GitHubPrInboxPage() {
   const [openTabs, setOpenTabs] = useState<readonly PrTabRef[]>([])
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [detailsByKey, setDetailsByKey] = useState<Record<string, AccountPullRequestDetail>>({})
-  const [diffsByKey, setDiffsByKey] = useState<Record<string, { readonly diff: string; readonly truncated: boolean }>>(
-    {}
-  )
+  const [diffsByKey, setDiffsByKey] = useState<
+    Record<string, { readonly diff: string; readonly truncated: boolean; readonly commitOid?: string }>
+  >({})
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
   const [selectedCommitByKey, setSelectedCommitByKey] = useState<Record<string, string | null>>({})
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null)
@@ -238,10 +240,44 @@ export function GitHubPrInboxPage() {
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
   const [editingBody, setEditingBody] = useState(false)
+  const [commentDraftsByKey, setCommentDraftsByKey] = useState<Record<string, string>>({})
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
-  const [mergeMethod, setMergeMethod] = useState<PrMergeMethod>(readInitialMergeMethod)
+  const [rawMergeMethod, setRawMergeMethod] = usePersistCache<PrMergeMethod>('prMergeMethod', 'squash')
+  const mergeMethod: PrMergeMethod =
+    rawMergeMethod === 'merge' || rawMergeMethod === 'squash' || rawMergeMethod === 'rebase' ? rawMergeMethod : 'squash'
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
   const [copiedCheckout, setCopiedCheckout] = useState(false)
+
+  const resetPerAccountState = useCallback(() => {
+    activeCacheKeyRef.current = ''
+    latestBodyByKeyRef.current = {}
+    pendingBodyByKeyRef.current = {}
+    inFlightBodyWriteRef.current.clear()
+    setInbox(null)
+    setKnownRepos([])
+    setAppliedServerLabels([])
+    setOpenTabs([])
+    setActiveKey(null)
+    setDetailsByKey({})
+    setDiffsByKey({})
+    setSelectedCommitByKey({})
+    setCommentDraftsByKey({})
+    setReplyDrafts({})
+  }, [])
+
+  useEffect(() => {
+    return subscribeGitHubCacheCleared(() => {
+      listLoadSeqRef.current += 1
+      activeIdentityRef.current = null
+      setAuth(null)
+      setListError(null)
+      setLoadingList(false)
+      setLoadingMore(false)
+      setLoadingDetailKey(null)
+      setLoadingDiffKey(null)
+      resetPerAccountState()
+    })
+  }, [resetPerAccountState])
 
   useEffect(() => {
     setEditingTitle(false)
@@ -249,14 +285,12 @@ export function GitHubPrInboxPage() {
     setReviewPopoverOpen(false)
   }, [activeKey])
 
-  const updateMergeMethod = useCallback((next: PrMergeMethod) => {
-    setMergeMethod(next)
-    try {
-      window.localStorage.setItem(PR_MERGE_METHOD_STORAGE_KEY, next)
-    } catch {
-      // Ignore blocked storage.
-    }
-  }, [])
+  const updateMergeMethod = useCallback(
+    (next: PrMergeMethod) => {
+      setRawMergeMethod(next)
+    },
+    [setRawMergeMethod]
+  )
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(searchInput.trim()), 260)
@@ -265,62 +299,111 @@ export function GitHubPrInboxPage() {
 
   const loadInbox = useCallback(
     async (force = false) => {
-      const cacheKey = prInboxCacheKey({
-        query: debouncedQuery,
-        filter,
-        state: stateFilter,
-        sort,
-        repo: clientFilters.repo,
-        author: clientFilters.author,
-        labels: clientFilters.labels,
-        draft: clientFilters.draft,
-        review: clientFilters.review,
-        checks: clientFilters.checks,
-        limit: 30
-      })
-      activeCacheKeyRef.current = cacheKey
+      const seq = ++listLoadSeqRef.current
+      const requestedLabels = [...clientFilters.labels]
       setLoadingMore(false)
-      const cached = force ? null : prInboxCache.get(cacheKey)
-      const authCached = force ? null : authStatusCache.get('default')
 
-      if (cached) {
-        setInbox(cached.value)
-        setKnownRepos((prev) => mergeKnownRepos(prev, cached.value))
-        if (!auth && !authCached) {
-          setAuth({
-            installed: true,
-            authenticated: true,
-            binaryPath: null,
-            version: null,
-            host: 'github.com',
-            username: cached.value.viewerLogin
-          })
-        } else if (authCached) {
-          setAuth(authCached.value)
+      const authCached = force ? null : authStatusCache.get('default')
+      if (authCached && !authCached.isStale) {
+        const cachedAuth = authCached.value
+        const cachedIdentity = syncGitHubIdentity(cachedAuth)
+        if (activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
+          resetPerAccountState()
         }
-        setOpenTabs((prevTabs) => {
-          if (prevTabs.length > 0 || cached.value.items.length === 0) return prevTabs
-          const first = cached.value.items[0]
-          const firstKey = prTabKey(first.owner, first.repo, first.number)
-          setActiveKey(firstKey)
-          return [{ key: firstKey, owner: first.owner, repo: first.repo, number: first.number }]
-        })
-        if (!cached.isStale && authCached && !authCached.isStale) {
+        activeIdentityRef.current = cachedIdentity
+        setAuth(cachedAuth)
+
+        if (!cachedAuth.installed || !cachedAuth.authenticated || !cachedIdentity) {
+          activeCacheKeyRef.current = ''
+          setInbox(null)
           setListError(null)
           setLoadingList(false)
           return
+        }
+
+        const warmKey = prInboxCacheKey({
+          identityKey: cachedIdentity,
+          query: debouncedQuery,
+          filter,
+          state: stateFilter,
+          sort,
+          repo: clientFilters.repo,
+          author: clientFilters.author,
+          labels: requestedLabels,
+          draft: clientFilters.draft,
+          review: clientFilters.review,
+          checks: clientFilters.checks,
+          limit: 30
+        })
+        activeCacheKeyRef.current = warmKey
+        const warmInbox = prInboxCache.get(warmKey)
+        if (warmInbox) {
+          setInbox(warmInbox.value)
+          setAppliedServerLabels(requestedLabels)
+          setKnownRepos((prev) => mergeKnownRepos(prev, warmInbox.value))
+          setOpenTabs((prevTabs) => {
+            if (prevTabs.length > 0 || warmInbox.value.items.length === 0) return prevTabs
+            const first = warmInbox.value.items[0]
+            const firstKey = prTabKey(cachedIdentity, first.owner, first.repo, first.number)
+            setActiveKey(firstKey)
+            return [
+              {
+                key: firstKey,
+                identityKey: cachedIdentity,
+                owner: first.owner,
+                repo: first.repo,
+                number: first.number
+              }
+            ]
+          })
+          if (!warmInbox.isStale) {
+            setListError(null)
+            setLoadingList(false)
+            return
+          }
         }
       }
 
       setLoadingList(true)
       setListError(null)
       try {
-        const authRes = await authStatusCache.fetch('default', () => client.auth.status({}), { force })
+        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force }), { force })
+        if (listLoadSeqRef.current !== seq) return
+        let identityKey = syncGitHubIdentity(authRes)
+        if (activeIdentityRef.current !== null && activeIdentityRef.current !== identityKey) {
+          resetPerAccountState()
+        }
+        activeIdentityRef.current = identityKey
         setAuth(authRes)
-        if (!authRes.installed || !authRes.authenticated) {
+        if (!authRes.installed || !authRes.authenticated || !identityKey) {
+          activeCacheKeyRef.current = ''
           setInbox(null)
           return
         }
+
+        let cacheKey = prInboxCacheKey({
+          identityKey,
+          query: debouncedQuery,
+          filter,
+          state: stateFilter,
+          sort,
+          repo: clientFilters.repo,
+          author: clientFilters.author,
+          labels: requestedLabels,
+          draft: clientFilters.draft,
+          review: clientFilters.review,
+          checks: clientFilters.checks,
+          limit: 30
+        })
+        activeCacheKeyRef.current = cacheKey
+
+        const staleSnapshot = force ? null : prInboxCache.get(cacheKey)
+        if (staleSnapshot && !(authCached && !authCached.isStale)) {
+          setInbox(staleSnapshot.value)
+          setAppliedServerLabels(requestedLabels)
+          setKnownRepos((prev) => mergeKnownRepos(prev, staleSnapshot.value))
+        }
+
         const nextInbox = await prInboxCache.fetch(
           cacheKey,
           () =>
@@ -331,32 +414,79 @@ export function GitHubPrInboxPage() {
               sort,
               repo: clientFilters.repo,
               author: clientFilters.author,
-              labels: clientFilters.labels.length > 0 ? [...clientFilters.labels] : undefined,
+              labels: requestedLabels.length > 0 ? requestedLabels : undefined,
               draft: clientFilters.draft,
               review: clientFilters.review,
               checks: clientFilters.checks,
               limit: 30,
               force
             }),
-          { force, persist: !debouncedQuery }
+          { force, shouldCache: (val) => !val.partialFailures?.length }
         )
+        if (listLoadSeqRef.current !== seq) return
+
+        if (
+          nextInbox.viewerLogin &&
+          (!authRes.username || nextInbox.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
+        ) {
+          const nextIdentity = syncGitHubIdentity({ ...authRes, username: nextInbox.viewerLogin })
+          if (nextIdentity && nextIdentity !== identityKey) {
+            prInboxCache.delete(cacheKey)
+            resetPerAccountState()
+            identityKey = nextIdentity
+            activeIdentityRef.current = nextIdentity
+            cacheKey = prInboxCacheKey({
+              identityKey: nextIdentity,
+              query: debouncedQuery,
+              filter,
+              state: stateFilter,
+              sort,
+              repo: clientFilters.repo,
+              author: clientFilters.author,
+              labels: requestedLabels,
+              draft: clientFilters.draft,
+              review: clientFilters.review,
+              checks: clientFilters.checks,
+              limit: 30
+            })
+            activeCacheKeyRef.current = cacheKey
+            if (!nextInbox.partialFailures?.length) {
+              prInboxCache.set(cacheKey, nextInbox)
+            }
+          }
+        }
+
         setInbox(nextInbox)
+        setAppliedServerLabels(requestedLabels)
         setKnownRepos((prev) => mergeKnownRepos(prev, nextInbox))
-        setOpenTabs((prevTabs) => {
-          if (prevTabs.length > 0 || nextInbox.items.length === 0) return prevTabs
-          const first = nextInbox.items[0]
-          const firstKey = prTabKey(first.owner, first.repo, first.number)
-          setActiveKey(firstKey)
-          return [{ key: firstKey, owner: first.owner, repo: first.repo, number: first.number }]
-        })
+        if (identityKey) {
+          const resolvedIdentity = identityKey
+          setOpenTabs((prevTabs) => {
+            if (prevTabs.length > 0 || nextInbox.items.length === 0) return prevTabs
+            const first = nextInbox.items[0]
+            const firstKey = prTabKey(resolvedIdentity, first.owner, first.repo, first.number)
+            setActiveKey(firstKey)
+            return [
+              {
+                key: firstKey,
+                identityKey: resolvedIdentity,
+                owner: first.owner,
+                repo: first.repo,
+                number: first.number
+              }
+            ]
+          })
+        }
       } catch (err) {
+        if (listLoadSeqRef.current !== seq) return
         setListError(err instanceof Error ? err.message : String(err))
       } finally {
-        setLoadingList(false)
+        if (listLoadSeqRef.current === seq) {
+          setLoadingList(false)
+        }
       }
     },
     [
-      auth,
       client,
       clientFilters.author,
       clientFilters.checks,
@@ -366,22 +496,27 @@ export function GitHubPrInboxPage() {
       clientFilters.review,
       debouncedQuery,
       filter,
+      resetPerAccountState,
       sort,
       stateFilter
     ]
   )
 
   const handleLoadMore = useCallback(async () => {
-    if (loadingMore || loadingList || !inbox?.hasNextPage || !inbox.endCursor) return
+    const identityKey = activeIdentityRef.current
+    if (!identityKey || loadingMore || loadingList || !inbox?.hasNextPage || !inbox.endCursor) return
+    const seq = listLoadSeqRef.current
     const activeCursor = inbox.endCursor
+    const requestedLabels = [...clientFilters.labels]
     const cacheKey = prInboxCacheKey({
+      identityKey,
       query: debouncedQuery,
       filter,
       state: stateFilter,
       sort,
       repo: clientFilters.repo,
       author: clientFilters.author,
-      labels: clientFilters.labels,
+      labels: requestedLabels,
       draft: clientFilters.draft,
       review: clientFilters.review,
       checks: clientFilters.checks,
@@ -397,38 +532,52 @@ export function GitHubPrInboxPage() {
         sort,
         repo: clientFilters.repo,
         author: clientFilters.author,
-        labels: clientFilters.labels.length > 0 ? [...clientFilters.labels] : undefined,
+        labels: requestedLabels.length > 0 ? requestedLabels : undefined,
         draft: clientFilters.draft,
         review: clientFilters.review,
         checks: clientFilters.checks,
         limit: 30,
         cursor: activeCursor
       })
-      if (activeCacheKeyRef.current !== cacheKey) return
-      const seen = new Set(inbox.items.map((item) => prTabKey(item.owner, item.repo, item.number)))
+      if (
+        listLoadSeqRef.current !== seq ||
+        activeCacheKeyRef.current !== cacheKey ||
+        activeIdentityRef.current !== identityKey
+      ) {
+        return
+      }
+      const seen = new Set(inbox.items.map((item) => prTabKey(identityKey, item.owner, item.repo, item.number)))
       const mergedItems = [...inbox.items]
       for (const item of page.items) {
-        const key = prTabKey(item.owner, item.repo, item.number)
+        const key = prTabKey(identityKey, item.owner, item.repo, item.number)
         if (!seen.has(key)) {
           seen.add(key)
           mergedItems.push(item)
         }
       }
+      const combinedFailures = [...(inbox.partialFailures ?? []), ...(page.partialFailures ?? [])]
       const merged: AccountPullRequestInbox = {
         ...inbox,
         repositories: [...new Set([...inbox.repositories, ...page.repositories])],
         items: mergedItems,
         totalCount: page.totalCount ?? inbox.totalCount,
         hasNextPage: page.hasNextPage,
-        endCursor: page.endCursor
+        endCursor: page.endCursor,
+        ...(combinedFailures.length > 0 ? { partialFailures: combinedFailures } : {})
       }
       setInbox(merged)
-      prInboxCache.set(cacheKey, merged, { persist: !debouncedQuery })
+      setAppliedServerLabels(requestedLabels)
+      if (!merged.partialFailures?.length) {
+        prInboxCache.set(cacheKey, merged)
+      }
       setKnownRepos((reposPrev) => mergeKnownRepos(reposPrev, merged))
     } catch (err) {
+      if (listLoadSeqRef.current !== seq || activeIdentityRef.current !== identityKey) return
       setListError(err instanceof Error ? err.message : String(err))
     } finally {
-      setLoadingMore(false)
+      if (listLoadSeqRef.current === seq) {
+        setLoadingMore(false)
+      }
     }
   }, [
     client,
@@ -453,9 +602,19 @@ export function GitHubPrInboxPage() {
 
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
+      const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
+        const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
+        const optimisticBody = latestBodyByKeyRef.current[tab.key]
+        const nextDetail = hasPendingBody && optimisticBody !== undefined ? { ...detail, body: optimisticBody } : detail
+        if (!hasPendingBody) {
+          latestBodyByKeyRef.current[tab.key] = detail.body
+        }
+        return { ...prev, [tab.key]: nextDetail }
+      }
       const cached = force ? null : prDetailCache.get(tab.key)
       if (cached) {
-        setDetailsByKey((prev) => (prev[tab.key] ? prev : { ...prev, [tab.key]: cached.value }))
+        if (activeIdentityRef.current !== tab.identityKey) return
+        setDetailsByKey((prev) => (prev[tab.key] ? prev : mergePendingBody(prev, cached.value)))
         if (!cached.isStale) return
       }
       setLoadingDetailKey(tab.key)
@@ -474,8 +633,10 @@ export function GitHubPrInboxPage() {
           },
           { force }
         )
-        setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
+        if (activeIdentityRef.current !== tab.identityKey) return
+        setDetailsByKey((prev) => mergePendingBody(prev, detail))
       } catch (err) {
+        if (activeIdentityRef.current !== tab.identityKey) return
         if (!cached) {
           notify({
             level: 'error',
@@ -491,10 +652,25 @@ export function GitHubPrInboxPage() {
   )
 
   const loadDiff = useCallback(
-    async (tab: PrTabRef, commitOid: string | null = null, force = false) => {
-      const diffKey = prDiffCacheKey(tab.owner, tab.repo, tab.number, commitOid)
+    async (
+      tab: PrTabRef,
+      commitOid: string | null = null,
+      revision?: { readonly baseRefOid?: string; readonly headRefOid?: string },
+      force = false
+    ) => {
+      const pinnedBase = commitOid === null && isValidFullOid(revision?.baseRefOid) ? revision.baseRefOid : undefined
+      const pinnedHead = commitOid === null && isValidFullOid(revision?.headRefOid) ? revision.headRefOid : undefined
+      const diffRevision = commitOid
+        ? `commit:${commitOid}`
+        : pinnedBase && pinnedHead
+          ? `compare:${pinnedBase}...${pinnedHead}`
+          : pinnedHead
+            ? `head:${pinnedHead}`
+            : 'all'
+      const diffKey = prDiffCacheKey(tab.identityKey, tab.owner, tab.repo, tab.number, diffRevision)
       const cached = force ? null : prDiffCache.get(diffKey)
       if (cached) {
+        if (activeIdentityRef.current !== tab.identityKey) return
         setDiffsByKey((prev) => (prev[diffKey] ? prev : { ...prev, [diffKey]: cached.value }))
         if (!cached.isStale) return
       }
@@ -508,12 +684,19 @@ export function GitHubPrInboxPage() {
               repo: tab.repo,
               number: tab.number,
               commitOid: commitOid ?? undefined,
+              baseRefOid: pinnedBase,
+              headRefOid: pinnedHead,
               force
             }),
-          { force, persist: false }
+          {
+            force,
+            shouldCache: (val) => !(pinnedBase && pinnedHead) || val.commitOid === pinnedHead
+          }
         )
+        if (activeIdentityRef.current !== tab.identityKey) return
         setDiffsByKey((prev) => ({ ...prev, [diffKey]: res }))
       } catch (err) {
+        if (activeIdentityRef.current !== tab.identityKey) return
         if (!cached) {
           notify({
             level: 'error',
@@ -529,7 +712,9 @@ export function GitHubPrInboxPage() {
   )
 
   const prefetchPr = useIntentPrefetch<AccountPullRequestItem>((item) => {
-    const key = prDetailCacheKey(item.owner, item.repo, item.number)
+    const identityKey = activeIdentityRef.current
+    if (!identityKey) return
+    const key = prDetailCacheKey(identityKey, item.owner, item.repo, item.number)
     const existing = prDetailCache.get(key)
     if (existing && !existing.isStale) return
     void prDetailCache
@@ -539,6 +724,7 @@ export function GitHubPrInboxPage() {
         return fetched
       })
       .then((detail) => {
+        if (activeIdentityRef.current !== identityKey) return
         setDetailsByKey((prev) => (prev[key] ? prev : { ...prev, [key]: detail }))
       })
       .catch(() => {})
@@ -549,12 +735,26 @@ export function GitHubPrInboxPage() {
   const activeSeedItem = useMemo(
     () =>
       activeTab
-        ? (inbox?.items.find((item) => prTabKey(item.owner, item.repo, item.number) === activeTab.key) ?? null)
+        ? (inbox?.items.find(
+            (item) => prTabKey(activeTab.identityKey, item.owner, item.repo, item.number) === activeTab.key
+          ) ?? null)
         : null,
     [activeTab, inbox?.items]
   )
   const activeCommitOid = activeKey ? (selectedCommitByKey[activeKey] ?? null) : null
-  const activeDiffKey = activeKey ? `${activeKey}@${activeCommitOid ?? 'all'}` : null
+  const activeBaseRefOid = isValidFullOid(activeDetail?.baseRefOid) ? activeDetail.baseRefOid : undefined
+  const activeHeadRefOid = isValidFullOid(activeDetail?.headRefOid) ? activeDetail.headRefOid : undefined
+  const hasActiveDetail = activeDetail !== null
+  const activeDiffRevision = activeCommitOid
+    ? `commit:${activeCommitOid}`
+    : activeBaseRefOid && activeHeadRefOid
+      ? `compare:${activeBaseRefOid}...${activeHeadRefOid}`
+      : activeHeadRefOid
+        ? `head:${activeHeadRefOid}`
+        : 'all'
+  const activeDiffKey = activeTab
+    ? prDiffCacheKey(activeTab.identityKey, activeTab.owner, activeTab.repo, activeTab.number, activeDiffRevision)
+    : null
   const activeDiff = activeDiffKey ? (diffsByKey[activeDiffKey] ?? null) : null
 
   useEffect(() => {
@@ -564,15 +764,22 @@ export function GitHubPrInboxPage() {
 
   useEffect(() => {
     if (!activeTab || detailTab !== 'code') return
-    void loadDiff(activeTab, activeCommitOid)
-  }, [activeCommitOid, activeTab, detailTab, loadDiff])
+    if (activeCommitOid === null && !hasActiveDetail) return
+    void loadDiff(
+      activeTab,
+      activeCommitOid,
+      hasActiveDetail ? { baseRefOid: activeBaseRefOid, headRefOid: activeHeadRefOid } : undefined
+    )
+  }, [activeBaseRefOid, activeCommitOid, activeHeadRefOid, activeTab, detailTab, hasActiveDetail, loadDiff])
 
   const selectPr = (item: AccountPullRequestItem) => {
-    const key = prTabKey(item.owner, item.repo, item.number)
+    const identityKey = activeIdentityRef.current
+    if (!identityKey) return
+    const key = prTabKey(identityKey, item.owner, item.repo, item.number)
     setOpenTabs((prev) =>
       prev.some((tab) => tab.key === key)
         ? prev
-        : [...prev, { key, owner: item.owner, repo: item.repo, number: item.number }]
+        : [...prev, { key, identityKey, owner: item.owner, repo: item.repo, number: item.number }]
     )
     setActiveKey(key)
   }
@@ -601,6 +808,7 @@ export function GitHubPrInboxPage() {
   }
 
   const runMutation = async (
+    targetTab: PrTabRef,
     work: () => Promise<void>,
     opts?: {
       readonly successKey?: string
@@ -608,24 +816,27 @@ export function GitHubPrInboxPage() {
       readonly refreshInbox?: boolean
     }
   ): Promise<boolean> => {
-    if (!activeTab) return false
+    const targetIdentity = targetTab.identityKey
     setSubmitting(true)
     try {
       await work()
+      if (activeIdentityRef.current !== targetIdentity) return false
       if (opts?.successKey) {
         notify({ level: 'success', title: t(opts.successKey, opts.successVars) })
       }
-      invalidatePrCaches(activeTab.key)
+      invalidatePrCaches(targetTab.key)
       await (opts?.refreshInbox
-        ? Promise.all([loadDetail(activeTab, true), loadInbox(true)])
-        : loadDetail(activeTab, true))
+        ? Promise.all([loadDetail(targetTab, true), loadInbox(true)])
+        : loadDetail(targetTab, true))
       return true
     } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
+      if (activeIdentityRef.current === targetIdentity) {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      }
       return false
     } finally {
       setSubmitting(false)
@@ -637,14 +848,36 @@ export function GitHubPrInboxPage() {
     body: string,
     comments: readonly PendingReviewComment[]
   ): Promise<boolean> => {
-    if (!activeTab || !activeDetail) return false
-    return runMutation(
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail) return false
+    const headOid = targetDetail.headRefOid?.trim() ?? ''
+    if (comments.length > 0) {
+      const normalizedHead = headOid.toLowerCase()
+      const hasInvalidOrStale =
+        !isValidFullOid(headOid) || comments.some((c) => c.commitOid.toLowerCase() !== normalizedHead)
+      if (hasInvalidOrStale) {
+        const staleCount = isValidFullOid(headOid)
+          ? comments.filter((c) => c.commitOid.toLowerCase() !== normalizedHead).length
+          : comments.length
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: t('pr.composer.stale_drafts_warning', { count: staleCount })
+        })
+        return false
+      }
+    }
+    const commitId = isValidFullOid(headOid) ? headOid : undefined
+    let reviewFailed = false
+    const ok = await runMutation(
+      targetTab,
       () =>
         client.inbox
           .review({
-            owner: activeTab.owner,
-            repo: activeTab.repo,
-            number: activeTab.number,
+            owner: targetTab.owner,
+            repo: targetTab.repo,
+            number: targetTab.number,
             event,
             body,
             comments: comments.map((c) => ({
@@ -654,121 +887,197 @@ export function GitHubPrInboxPage() {
               ...(c.startLine !== undefined ? { startLine: c.startLine, startSide: c.startSide } : {}),
               body: c.body
             })),
-            ...(activeDetail.headRefOid ? { commitId: activeDetail.headRefOid } : {})
+            ...(commitId ? { commitId } : {})
           })
-          .then(() => undefined),
+          .then(() => undefined)
+          .catch((err) => {
+            reviewFailed = true
+            throw err
+          }),
       { successKey: 'toast.review_submitted', refreshInbox: true }
     )
+    if (!ok && reviewFailed && activeIdentityRef.current === targetTab.identityKey) {
+      invalidatePrCaches(targetTab.key)
+      void loadDetail(targetTab, true)
+    }
+    return ok
   }
 
   const handleAddComment = async (body: string): Promise<boolean> => {
-    if (!activeTab || !body.trim()) return false
-    return runMutation(
+    const targetTab = activeTab
+    const trimmed = body.trim()
+    if (!targetTab || !trimmed) return false
+    const ok = await runMutation(
+      targetTab,
       () =>
         client.inbox
           .comment({
-            owner: activeTab.owner,
-            repo: activeTab.repo,
-            number: activeTab.number,
-            body: body.trim()
+            owner: targetTab.owner,
+            repo: targetTab.repo,
+            number: targetTab.number,
+            body: trimmed
           })
           .then(() => undefined),
       { successKey: 'toast.comment_posted' }
     )
+    if (ok && activeIdentityRef.current === targetTab.identityKey) {
+      setCommentDraftsByKey((prev) => {
+        if (!(targetTab.key in prev)) return prev
+        const next = { ...prev }
+        delete next[targetTab.key]
+        return next
+      })
+    }
+    return ok
   }
 
   const handleReplyThread = async (threadId: string) => {
-    if (!activeTab) return
+    const targetTab = activeTab
+    if (!targetTab) return
     const body = replyDrafts[threadId]?.trim()
     if (!body) return
-    const ok = await runMutation(() =>
+    const ok = await runMutation(targetTab, () =>
       client.inbox
         .replyThread({
-          owner: activeTab.owner,
-          repo: activeTab.repo,
-          number: activeTab.number,
+          owner: targetTab.owner,
+          repo: targetTab.repo,
+          number: targetTab.number,
           threadId,
           body
         })
         .then(() => undefined)
     )
-    if (ok) setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
+    if (ok && activeIdentityRef.current === targetTab.identityKey) {
+      setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
+    }
   }
 
   const handleResolveThread = async (thread: PullRequestReviewThread) => {
-    await runMutation(() =>
+    const targetTab = activeTab
+    if (!targetTab) return
+    await runMutation(targetTab, () =>
       client.inbox.resolveThread({ threadId: thread.id, resolved: !thread.isResolved }).then(() => undefined)
     )
   }
 
   const handleMerge = async (method: PrMergeMethod) => {
-    if (!activeTab || !activeDetail) return
-    await runMutation(
-      () =>
-        client.inbox
-          .merge({
-            owner: activeTab.owner,
-            repo: activeTab.repo,
-            number: activeTab.number,
-            method,
-            deleteBranch: !activeDetail.isCrossRepository && deleteBranchOnMerge,
-            headRefName: activeDetail.headRefName
-          })
-          .then(() => undefined),
-      { successKey: 'toast.pr_merged', successVars: { number: activeDetail.number }, refreshInbox: true }
-    )
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail) return
+    const targetIdentity = targetTab.identityKey
+    const expectedHeadOid = isValidFullOid(targetDetail.headRefOid) ? targetDetail.headRefOid : undefined
+    setSubmitting(true)
+    try {
+      const res = await client.inbox.merge({
+        owner: targetTab.owner,
+        repo: targetTab.repo,
+        number: targetTab.number,
+        method,
+        deleteBranch: !targetDetail.isCrossRepository && deleteBranchOnMerge,
+        headRefName: targetDetail.headRefName,
+        ...(expectedHeadOid ? { headRefOid: expectedHeadOid } : {})
+      })
+      if (activeIdentityRef.current !== targetIdentity) return
+      if (res.status === 'queued') {
+        notify({ level: 'info', title: t('toast.pr_merge_queued', { number: targetDetail.number }) })
+      } else if (res.status === 'accepted') {
+        notify({
+          level: res.cleanupWarning ? 'warn' : 'info',
+          title: t('toast.pr_merge_accepted', { number: targetDetail.number }),
+          ...(res.cleanupWarning ? { description: res.cleanupWarning } : {})
+        })
+      } else if (res.cleanupWarning) {
+        notify({
+          level: 'warn',
+          title: t('toast.pr_merged_cleanup_warning', { number: targetDetail.number }),
+          description: res.cleanupWarning
+        })
+      } else {
+        notify({ level: 'success', title: t('toast.pr_merged', { number: targetDetail.number }) })
+      }
+      invalidatePrCaches(targetTab.key)
+      await Promise.all([loadDetail(targetTab, true), loadInbox(true)])
+    } catch (err) {
+      if (activeIdentityRef.current !== targetIdentity) return
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+      invalidatePrCaches(targetTab.key)
+      void loadDetail(targetTab, true)
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const handleSetDraft = async (draft: boolean) => {
-    if (!activeDetail) return
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail) return
     await runMutation(
+      targetTab,
       () =>
         client.inbox
           .setDraft({
-            owner: activeTab!.owner,
-            repo: activeTab!.repo,
-            number: activeTab!.number,
+            owner: targetTab.owner,
+            repo: targetTab.repo,
+            number: targetTab.number,
             draft
           })
           .then(() => undefined),
       {
         successKey: draft ? 'toast.pr_draft_enabled' : 'toast.pr_ready',
-        successVars: { number: activeDetail.number },
+        successVars: { number: targetDetail.number },
         refreshInbox: true
       }
     )
   }
 
   const handleSetState = async (state: 'OPEN' | 'CLOSED', comment?: string): Promise<boolean> => {
-    if (!activeTab || !activeDetail) return false
-    return runMutation(
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail) return false
+    const ok = await runMutation(
+      targetTab,
       () =>
         client.inbox
           .setState({
-            owner: activeTab.owner,
-            repo: activeTab.repo,
-            number: activeTab.number,
+            owner: targetTab.owner,
+            repo: targetTab.repo,
+            number: targetTab.number,
             state,
             ...(comment ? { comment } : {})
           })
           .then(() => undefined),
       {
         successKey: state === 'CLOSED' ? 'toast.pr_closed' : 'toast.pr_reopened',
-        successVars: { number: activeDetail.number },
+        successVars: { number: targetDetail.number },
         refreshInbox: true
       }
     )
+    if (ok && comment && activeIdentityRef.current === targetTab.identityKey) {
+      setCommentDraftsByKey((prev) => {
+        if (!(targetTab.key in prev)) return prev
+        const next = { ...prev }
+        delete next[targetTab.key]
+        return next
+      })
+    }
+    return ok
   }
 
   const handleUpdatePr = async (patch: { readonly title?: string; readonly body?: string }): Promise<boolean> => {
-    if (!activeTab) return false
+    const targetTab = activeTab
+    if (!targetTab) return false
     return runMutation(
+      targetTab,
       () =>
         client.inbox
           .update({
-            owner: activeTab.owner,
-            repo: activeTab.repo,
-            number: activeTab.number,
+            owner: targetTab.owner,
+            repo: targetTab.repo,
+            number: targetTab.number,
             ...patch
           })
           .then(() => undefined),
@@ -776,67 +1085,113 @@ export function GitHubPrInboxPage() {
     )
   }
 
-  const handleToggleTask = (taskIndex: number, checked: boolean) => {
-    if (!activeTab || !activeDetail) return
-    const nextBody = toggleMarkdownTask(activeDetail.body, taskIndex, checked)
+  const flushPendingBodyWrites = async (tab: PrTabRef) => {
+    if (inFlightBodyWriteRef.current.has(tab.key)) return
+    inFlightBodyWriteRef.current.add(tab.key)
+    try {
+      while (tab.key in pendingBodyByKeyRef.current) {
+        const nextBody = pendingBodyByKeyRef.current[tab.key]
+        delete pendingBodyByKeyRef.current[tab.key]
+        if (activeIdentityRef.current !== tab.identityKey) break
+        try {
+          await client.inbox.update({
+            owner: tab.owner,
+            repo: tab.repo,
+            number: tab.number,
+            body: nextBody
+          })
+          if (activeIdentityRef.current !== tab.identityKey) break
+          if (!(tab.key in pendingBodyByKeyRef.current)) {
+            const cachedDetail = prDetailCache.get(tab.key)?.value
+            if (cachedDetail) {
+              prDetailCache.set(tab.key, { ...cachedDetail, body: nextBody })
+            }
+          }
+        } catch (err) {
+          delete pendingBodyByKeyRef.current[tab.key]
+          delete latestBodyByKeyRef.current[tab.key]
+          if (activeIdentityRef.current === tab.identityKey) {
+            notify({
+              level: 'error',
+              title: t('toast.action_failed'),
+              description: err instanceof Error ? err.message : String(err)
+            })
+            invalidatePrCaches(tab.key)
+            void loadDetail(tab, true)
+          }
+          break
+        }
+      }
+    } finally {
+      inFlightBodyWriteRef.current.delete(tab.key)
+    }
+  }
+
+  const handleToggleTask = (checkboxOffset: number, checked: boolean) => {
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail) return
+    const currentBody = latestBodyByKeyRef.current[targetTab.key] ?? targetDetail.body
+    const nextBody = toggleMarkdownTaskAtOffset(currentBody, checkboxOffset, checked)
     if (nextBody === null) return
-    const prevDetail = activeDetail
-    setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: { ...prevDetail, body: nextBody } }))
-    void client.inbox
-      .update({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, body: nextBody })
-      .then(() => {
-        invalidatePrCaches(activeTab.key)
-      })
-      .catch((err) => {
-        setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: prevDetail }))
-        notify({
-          level: 'error',
-          title: t('toast.action_failed'),
-          description: err instanceof Error ? err.message : String(err)
-        })
-      })
+    latestBodyByKeyRef.current[targetTab.key] = nextBody
+    pendingBodyByKeyRef.current[targetTab.key] = nextBody
+    setDetailsByKey((prev) => {
+      const existing = prev[targetTab.key] ?? targetDetail
+      const updated = { ...existing, body: nextBody }
+      prDetailCache.set(targetTab.key, updated)
+      return { ...prev, [targetTab.key]: updated }
+    })
+    void flushPendingBodyWrites(targetTab)
   }
 
   const handleSetReviewer = (login: string, requested: boolean) => {
-    if (!activeTab) return
-    void runMutation(() =>
+    const targetTab = activeTab
+    if (!targetTab) return
+    void runMutation(targetTab, () =>
       client.inbox
-        .setReviewer({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, login, requested })
+        .setReviewer({ owner: targetTab.owner, repo: targetTab.repo, number: targetTab.number, login, requested })
         .then(() => undefined)
     )
   }
 
   const handleSetLabel = (label: string, added: boolean) => {
-    if (!activeTab) return
+    const targetTab = activeTab
+    if (!targetTab) return
     void runMutation(
+      targetTab,
       () =>
         client.inbox
-          .setLabel({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, label, added })
+          .setLabel({ owner: targetTab.owner, repo: targetTab.repo, number: targetTab.number, label, added })
           .then(() => undefined),
       { refreshInbox: true }
     )
   }
 
   const handleUpdateBranch = (method: 'MERGE' | 'REBASE') => {
-    if (!activeTab) return
+    const targetTab = activeTab
+    if (!targetTab) return
     void runMutation(
+      targetTab,
       () =>
         client.inbox
-          .updateBranch({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number, method })
+          .updateBranch({ owner: targetTab.owner, repo: targetTab.repo, number: targetTab.number, method })
           .then(() => undefined),
       { successKey: 'pr.branch.updated' }
     )
   }
 
   const handleSetAutoMerge = (enabled: boolean) => {
-    if (!activeTab) return
+    const targetTab = activeTab
+    if (!targetTab) return
     void runMutation(
+      targetTab,
       () =>
         client.inbox
           .setAutoMerge({
-            owner: activeTab.owner,
-            repo: activeTab.repo,
-            number: activeTab.number,
+            owner: targetTab.owner,
+            repo: targetTab.repo,
+            number: targetTab.number,
             enabled,
             ...(enabled ? { method: effectiveMergeMethod } : {})
           })
@@ -846,23 +1201,36 @@ export function GitHubPrInboxPage() {
   }
 
   const handleRevert = () => {
-    if (!activeTab) return
+    const targetTab = activeTab
+    if (!targetTab) return
+    const targetIdentity = targetTab.identityKey
     setSubmitting(true)
     void client.inbox
-      .revert({ owner: activeTab.owner, repo: activeTab.repo, number: activeTab.number })
+      .revert({ owner: targetTab.owner, repo: targetTab.repo, number: targetTab.number })
       .then((created) => {
+        if (activeIdentityRef.current !== targetIdentity) return
         notify({ level: 'success', title: t('pr.actions.revert_created', { number: created.number }) })
-        const key = prTabKey(activeTab.owner, activeTab.repo, created.number)
+        const key = prTabKey(targetIdentity, targetTab.owner, targetTab.repo, created.number)
         setOpenTabs((prev) =>
           prev.some((tab) => tab.key === key)
             ? prev
-            : [...prev, { key, owner: activeTab.owner, repo: activeTab.repo, number: created.number }]
+            : [
+                ...prev,
+                {
+                  key,
+                  identityKey: targetIdentity,
+                  owner: targetTab.owner,
+                  repo: targetTab.repo,
+                  number: created.number
+                }
+              ]
         )
         setActiveKey(key)
         invalidatePrCaches()
         void loadInbox(true)
       })
       .catch((err) => {
+        if (activeIdentityRef.current !== targetIdentity) return
         notify({
           level: 'error',
           title: t('toast.action_failed'),
@@ -873,23 +1241,31 @@ export function GitHubPrInboxPage() {
   }
 
   const handleDeleteBranch = () => {
-    if (!activeTab || !activeDetail) return
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail) return
     void runMutation(
+      targetTab,
       () =>
         client.inbox
-          .deleteBranch({ owner: activeTab.owner, repo: activeTab.repo, headRefName: activeDetail.headRefName })
+          .deleteBranch({ owner: targetTab.owner, repo: targetTab.repo, headRefName: targetDetail.headRefName })
           .then(() => undefined),
       { successKey: 'pr.actions.branch_deleted' }
     )
   }
 
   const handleEditComment = async (commentId: string, kind: 'issue' | 'review', body: string): Promise<boolean> => {
-    return runMutation(() => client.inbox.editComment({ commentId, kind, body }).then(() => undefined))
+    const targetTab = activeTab
+    if (!targetTab) return false
+    return runMutation(targetTab, () => client.inbox.editComment({ commentId, kind, body }).then(() => undefined))
   }
 
   const handleReact = (subjectId: string, content: PrReactionContent, add: boolean) => {
-    if (!activeTab || !activeDetail) return
-    const prevDetail = activeDetail
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail) return
+    const targetIdentity = targetTab.identityKey
+    const prevDetail = targetDetail
     const nextDetail: AccountPullRequestDetail = {
       ...prevDetail,
       comments: prevDetail.comments.map((c) =>
@@ -902,14 +1278,16 @@ export function GitHubPrInboxPage() {
         )
       }))
     }
-    setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: nextDetail }))
+    setDetailsByKey((prev) => ({ ...prev, [targetTab.key]: nextDetail }))
     void client.inbox
       .react({ subjectId, content, add })
       .then(() => {
-        invalidatePrCaches(activeTab.key)
+        if (activeIdentityRef.current !== targetIdentity) return
+        invalidatePrCaches(targetTab.key)
       })
       .catch((err) => {
-        setDetailsByKey((prev) => ({ ...prev, [activeTab.key]: prevDetail }))
+        if (activeIdentityRef.current !== targetIdentity) return
+        setDetailsByKey((prev) => ({ ...prev, [targetTab.key]: prevDetail }))
         notify({
           level: 'error',
           title: t('toast.action_failed'),
@@ -919,29 +1297,66 @@ export function GitHubPrInboxPage() {
   }
 
   const handleSetFileViewed = async (path: string, viewed: boolean): Promise<boolean> => {
-    if (!activeTab) return false
+    const targetTab = activeTab
+    if (!targetTab) return false
+    const targetIdentity = targetTab.identityKey
     try {
       await client.inbox.setFileViewed({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
+        owner: targetTab.owner,
+        repo: targetTab.repo,
+        number: targetTab.number,
         path,
         viewed
       })
-      invalidatePrCaches(activeTab.key)
+      if (activeIdentityRef.current !== targetIdentity) return true
+      const nextViewedState = viewed ? ('VIEWED' as const) : ('UNVIEWED' as const)
+      const reconcileFiles = (detail: AccountPullRequestDetail): AccountPullRequestDetail => {
+        let matched = false
+        const updatedFiles = detail.files.map((f) => {
+          if (f.path !== path) return f
+          matched = true
+          return { ...f, viewerViewedState: nextViewedState }
+        })
+        return matched
+          ? { ...detail, files: updatedFiles }
+          : {
+              ...detail,
+              files: [
+                ...updatedFiles,
+                { path, additions: 0, deletions: 0, changeType: 'MODIFIED', viewerViewedState: nextViewedState }
+              ]
+            }
+      }
+      setDetailsByKey((prev) => {
+        const current = prev[targetTab.key]
+        if (!current) {
+          const cachedDetail = prDetailCache.get(targetTab.key)?.value
+          if (cachedDetail) prDetailCache.set(targetTab.key, reconcileFiles(cachedDetail))
+          return prev
+        }
+        const updated = reconcileFiles(current)
+        prDetailCache.set(targetTab.key, updated)
+        return { ...prev, [targetTab.key]: updated }
+      })
+      prInboxCache.clear()
       return true
     } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
+      if (activeIdentityRef.current === targetIdentity) {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      }
       return false
     }
   }
 
   const filterFacets = useMemo(() => extractPrFilterFacets(inbox?.items ?? [], knownRepos), [inbox?.items, knownRepos])
-  const filteredItems = useMemo(() => filterPrItems(inbox?.items ?? [], clientFilters), [clientFilters, inbox?.items])
+  const filteredItems = useMemo(
+    () => filterPrItems(inbox?.items ?? [], clientFilters, { serverFilteredLabels: appliedServerLabels }),
+    [appliedServerLabels, clientFilters, inbox?.items]
+  )
 
   const groupedSections = useMemo(() => {
     const visibleCategories = filter === 'all' ? CATEGORY_ORDER : ([filter] as const)
@@ -1008,7 +1423,8 @@ export function GitHubPrInboxPage() {
   }
 
   const renderPrCard = (item: AccountPullRequestItem) => {
-    const key = prTabKey(item.owner, item.repo, item.number)
+    const identityKey = activeIdentityRef.current ?? ''
+    const key = prTabKey(identityKey, item.owner, item.repo, item.number)
     const isSelected = key === activeKey
     const readyToMerge =
       item.state === 'OPEN' &&
@@ -1186,6 +1602,32 @@ export function GitHubPrInboxPage() {
 
             <ScrollArea className="min-h-0 flex-1">
               <div className="space-y-2 p-2">
+                {inbox?.partialFailures && inbox.partialFailures.length > 0 && (
+                  <div
+                    data-testid="github-pr-partial-warning"
+                    className="flex items-start justify-between gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
+                    <div className="flex min-w-0 items-start gap-2">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <span className="break-words">
+                        {t('inbox.partial_load_warning', {
+                          categories: inbox.partialFailures
+                            .map((failure) => t(CATEGORY_LABEL_KEYS[failure.category]))
+                            .join(', ')
+                        })}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 shrink-0 px-2 text-xs"
+                      disabled={loadingList}
+                      onClick={() => void loadInbox(true)}>
+                      {t('common.refresh')}
+                    </Button>
+                  </div>
+                )}
+
                 {listError && (inbox?.items.length ?? 0) > 0 && (
                   <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                     <div className="flex min-w-0 items-start gap-2">
@@ -1335,6 +1777,7 @@ export function GitHubPrInboxPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <GitHubPrReviewPopover
                         prKey={activeTab.key}
+                        headRefOid={activeDetail.headRefOid}
                         open={reviewPopoverOpen}
                         onOpenChange={setReviewPopoverOpen}
                         submitting={submitting}
@@ -1350,14 +1793,16 @@ export function GitHubPrInboxPage() {
                         onReady={() => void handleSetDraft(false)}
                         onMerge={(method) => void handleMerge(method)}
                         onEnableAutoMerge={(method) => {
-                          if (!activeTab) return
+                          const targetTab = activeTab
+                          if (!targetTab) return
                           void runMutation(
+                            targetTab,
                             () =>
                               client.inbox
                                 .setAutoMerge({
-                                  owner: activeTab.owner,
-                                  repo: activeTab.repo,
-                                  number: activeTab.number,
+                                  owner: targetTab.owner,
+                                  repo: targetTab.repo,
+                                  number: targetTab.number,
                                   enabled: true,
                                   method
                                 })
@@ -1503,7 +1948,12 @@ export function GitHubPrInboxPage() {
                       </TabsTrigger>
                     </TabsList>
 
-                    <GitHubPrChecksPill checks={activeDetail.checks} onOpenUrl={openExternalUrl} t={t} />
+                    <GitHubPrChecksPill
+                      checks={activeDetail.checks}
+                      checksSummary={activeDetail.checksSummary}
+                      onOpenUrl={openExternalUrl}
+                      t={t}
+                    />
                   </div>
 
                   {detailTab === 'code' ? (
@@ -1572,7 +2022,7 @@ export function GitHubPrInboxPage() {
                                 <GitHubPrReviewerPicker
                                   owner={activeTab.owner}
                                   repo={activeTab.repo}
-                                  selected={activeDetail.reviewers.map((r) => r.login)}
+                                  selected={activeDetail.requestedReviewers.map((r) => r.login)}
                                   disabled={submitting}
                                   onToggle={handleSetReviewer}
                                   t={t}
@@ -1644,7 +2094,12 @@ export function GitHubPrInboxPage() {
                           </div>
 
                           {/* Collapsible Checks Summary (folded by default) */}
-                          <GitHubPrChecksSection checks={activeDetail.checks} onOpenUrl={openExternalUrl} t={t} />
+                          <GitHubPrChecksSection
+                            checks={activeDetail.checks}
+                            checksSummary={activeDetail.checksSummary}
+                            onOpenUrl={openExternalUrl}
+                            t={t}
+                          />
                         </TabsContent>
 
                         <TabsContent value="activity" className="m-0 space-y-5">
@@ -1664,6 +2119,8 @@ export function GitHubPrInboxPage() {
                           />
                           <GitHubPrCommentBox
                             detail={activeDetail}
+                            value={commentDraftsByKey[activeTab.key] ?? ''}
+                            onChange={(value) => setCommentDraftsByKey((prev) => ({ ...prev, [activeTab.key]: value }))}
                             submitting={submitting}
                             onAddComment={handleAddComment}
                             onSetStateWithComment={handleSetState}

@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createSwrCache } from '../githubDataCache'
+import {
+  clearAllGitHubUiCaches,
+  createSwrCache,
+  prInboxCache,
+  purgeLegacyGitHubLocalStorage,
+  subscribeGitHubCacheCleared,
+  syncGitHubIdentity
+} from '../githubDataCache'
+import { reviewDraftStore } from '../prReviewDraftStore'
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>()
@@ -79,56 +87,98 @@ describe('createSwrCache', () => {
     expect(cache.get('err-key')).toBeNull()
   })
 
-  it('hydrates from localStorage snapshot and enforces LRU eviction across persisted entries', async () => {
+  it('enforces in-memory LRU eviction, skips localStorage writes, and supports shouldCache', async () => {
     let now = 10_000
     vi.spyOn(Date, 'now').mockImplementation(() => now)
 
-    const storageKey = 'test.swr.lru'
-    const cacheA = createSwrCache<string>({
+    const cache = createSwrCache<string>({
       staleTimeMs: 5_000,
-      maxMemory: 5,
-      storageKey,
-      maxPersisted: 2
+      maxMemory: 2
     })
 
-    await cacheA.fetch('a', async () => 'val-a')
+    await cache.fetch('a', async () => 'val-a')
     now += 100
-    await cacheA.fetch('b', async () => 'val-b')
+    await cache.fetch('b', async () => 'val-b')
     now += 100
-    await cacheA.fetch('c', async () => 'val-c')
+    await cache.fetch('c', async () => 'val-c')
 
-    // Cold-start instance reads the same localStorage backend.
-    const cacheB = createSwrCache<string>({
-      staleTimeMs: 5_000,
-      maxMemory: 5,
-      storageKey,
-      maxPersisted: 2
-    })
-    expect(cacheB.get('a')).toBeNull()
-    expect(cacheB.get('b')).toMatchObject({ value: 'val-b', isStale: false, source: 'storage' })
-    expect(cacheB.get('c')).toMatchObject({ value: 'val-c', isStale: false, source: 'storage' })
+    expect(window.localStorage.length).toBe(0)
+    expect(cache.get('a')).toBeNull()
+    expect(cache.get('b')).toMatchObject({ value: 'val-b', isStale: false, source: 'memory' })
+    expect(cache.get('c')).toMatchObject({ value: 'val-c', isStale: false, source: 'memory' })
 
     now += 6_000
-    expect(cacheB.get('b')).toMatchObject({ value: 'val-b', isStale: true })
+    expect(cache.get('b')).toMatchObject({ value: 'val-b', isStale: true })
+
+    await expect(cache.fetch('partial', async () => 'partial-result', { shouldCache: () => false })).resolves.toBe(
+      'partial-result'
+    )
+    expect(cache.get('partial')).toBeNull()
   })
 
-  it('skips localStorage persistence when persist is false', async () => {
-    const storageKey = 'test.swr.no_persist'
-    const cacheA = createSwrCache<string>({
-      staleTimeMs: 10_000,
-      maxMemory: 5,
-      storageKey,
-      maxPersisted: 5
-    })
-    await cacheA.fetch('search:query', async () => 'ephemeral', { persist: false })
-    expect(cacheA.get('search:query')?.value).toBe('ephemeral')
+  it('purges legacy localStorage keys, fences pre-clear in-flight writes, and isolates identities', async () => {
+    window.localStorage.setItem('cherry.plugin.github.prInbox.v1', '{"stale":true}')
+    window.localStorage.setItem('cherry.github.pr.viewed.o/r#1', '["a.ts"]')
+    window.localStorage.setItem('unrelated.key', 'keep-me')
 
-    const cacheB = createSwrCache<string>({
-      staleTimeMs: 10_000,
-      maxMemory: 5,
-      storageKey,
-      maxPersisted: 5
+    purgeLegacyGitHubLocalStorage()
+    expect(window.localStorage.getItem('cherry.plugin.github.prInbox.v1')).toBeNull()
+    expect(window.localStorage.getItem('cherry.github.pr.viewed.o/r#1')).toBeNull()
+    expect(window.localStorage.getItem('unrelated.key')).toBe('keep-me')
+
+    const cache = createSwrCache<string>({ staleTimeMs: 10_000, maxMemory: 5 })
+    let resolveInFlight!: (val: string) => void
+    const inflightPromise = cache.fetch(
+      'k-clear',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveInFlight = resolve
+        })
+    )
+    cache.clear()
+    resolveInFlight('stale-flight-value')
+    await expect(inflightPromise).resolves.toBe('stale-flight-value')
+    expect(cache.get('k-clear')).toBeNull()
+
+    syncGitHubIdentity({ installed: true, authenticated: true, host: 'github.com', username: 'alice' })
+    prInboxCache.set('alice-inbox', {
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: [],
+      items: [],
+      hasNextPage: false,
+      endCursor: null,
+      counts: { authored: 0, review_requested: 0, assigned: 0, mentioned: 0 }
     })
-    expect(cacheB.get('search:query')).toBeNull()
+    reviewDraftStore.addComment('o/r#1', {
+      path: 'a.ts',
+      line: 1,
+      side: 'RIGHT',
+      body: 'alice draft',
+      commitOid: 'a'.repeat(40)
+    })
+
+    // Same identity (different case) retains caches; switching user wipes them.
+    syncGitHubIdentity({ installed: true, authenticated: true, host: 'GITHUB.COM', username: 'Alice' })
+    expect(prInboxCache.get('alice-inbox')).not.toBeNull()
+
+    syncGitHubIdentity({ installed: true, authenticated: true, host: 'github.com', username: 'bob' })
+    expect(prInboxCache.get('alice-inbox')).toBeNull()
+    expect(reviewDraftStore.get('o/r#1').comments).toEqual([])
+
+    const listener = vi.fn()
+    const unsub = subscribeGitHubCacheCleared(listener)
+    reviewDraftStore.addComment('o/r#2', {
+      path: 'b.ts',
+      line: 2,
+      side: 'RIGHT',
+      body: 'bob draft',
+      commitOid: 'b'.repeat(40)
+    })
+    clearAllGitHubUiCaches()
+    unsub()
+
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(reviewDraftStore.get('o/r#2').comments).toEqual([])
   })
 })

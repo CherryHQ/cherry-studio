@@ -160,7 +160,7 @@ export const PullRequestReviewSchema = z.object({
   author: z.string(),
   state: z.string(),
   body: z.string(),
-  submittedAt: z.string().optional(),
+  submittedAt: z.string().nullable().optional(),
   authorAvatarUrl: z.string().nullable().optional(),
   isBot: z.boolean().optional()
 })
@@ -259,6 +259,7 @@ export const AccountPullRequestItemSchema = z.object({
   checksPassed: z.number().int().nonnegative(),
   checksFailed: z.number().int().nonnegative(),
   checksPending: z.number().int().nonnegative(),
+  commentsCount: z.number().int().nonnegative().default(0),
   categories: z.array(AccountPrCategorySchema)
 })
 export type AccountPullRequestItem = z.infer<typeof AccountPullRequestItemSchema>
@@ -271,6 +272,7 @@ export const AccountPullRequestInboxSchema = z.object({
   totalCount: z.number().int().nonnegative().optional(),
   hasNextPage: z.boolean().default(false),
   endCursor: z.string().nullable().default(null),
+  partialFailures: z.array(z.object({ category: AccountPrCategorySchema, message: z.string() })).optional(),
   counts: z.object({
     authored: z.number().int().nonnegative(),
     review_requested: z.number().int().nonnegative(),
@@ -296,9 +298,21 @@ export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
   updatedAt: z.string(),
   labels: z.array(PrLabelSchema),
   reviewers: z.array(PrReviewerSchema),
+  requestedReviewers: z.array(PrReviewerSchema).default([]),
+  checksSummary: z
+    .object({
+      state: z.enum(['SUCCESS', 'FAILURE', 'PENDING', 'NONE']),
+      total: z.number().int().nonnegative(),
+      passed: z.number().int().nonnegative(),
+      failed: z.number().int().nonnegative(),
+      pending: z.number().int().nonnegative(),
+      truncated: z.boolean().optional()
+    })
+    .optional(),
   files: z.array(PrChangedFileSchema),
   commits: z.array(PrCommitSummarySchema).default([]),
   id: z.string().default(''),
+  baseRefOid: z.string().default(''),
   headRefOid: z.string().default(''),
   headRefExists: z.boolean().default(true),
   isCrossRepository: z.boolean().default(false),
@@ -433,7 +447,7 @@ export type StackedActionOutput = z.infer<typeof StackedActionOutputSchema>
 
 export const githubRpcContract = {
   auth: {
-    status: oc.input(z.object({})).output(GhAuthStatusSchema)
+    status: oc.input(z.object({ force: z.boolean().optional() })).output(GhAuthStatusSchema)
   },
   workspace: {
     status: oc
@@ -593,13 +607,22 @@ export const githubRpcContract = {
             .string()
             .regex(/^[0-9a-f]{7,40}$/i)
             .optional(),
+          baseRefOid: z
+            .string()
+            .regex(/^[0-9a-f]{40}$/i)
+            .optional(),
+          headRefOid: z
+            .string()
+            .regex(/^[0-9a-f]{40}$/i)
+            .optional(),
           force: z.boolean().optional()
         })
       )
       .output(
         z.object({
           diff: z.string(),
-          truncated: z.boolean()
+          truncated: z.boolean(),
+          commitOid: z.string().optional()
         })
       ),
     review: oc
@@ -773,10 +796,14 @@ export const githubRpcContract = {
           number: z.number().int().positive(),
           method: PrMergeMethodSchema,
           deleteBranch: z.boolean().optional(),
-          headRefName: z.string().optional()
+          headRefName: z.string().optional(),
+          headRefOid: z
+            .string()
+            .regex(/^[0-9a-f]{40}$/i)
+            .optional()
         })
       )
-      .output(z.object({ ok: z.boolean() })),
+      .output(MergePullRequestOutputSchema),
     setDraft: oc
       .input(
         z.object({

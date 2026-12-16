@@ -141,4 +141,43 @@ describe('diffFileTreeModel', () => {
     expect(isLineInFileDiff(deletedFile, 3, 'deletions')).toBe(true)
     expect(isLineInFileDiff(deletedFile, 1, 'additions')).toBe(false)
   })
+
+  it('does not misclassify files whose path contains " b/" as renames and handles quoted rename targets', () => {
+    const patch = [
+      'diff --git a/foo b/bar.txt b/foo b/bar.txt',
+      '--- a/foo b/bar.txt',
+      '+++ b/foo b/bar.txt',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      'diff --git a/dir b/file.ts b/dir b/file.ts',
+      '--- a/dir b/file.ts',
+      '+++ b/dir b/file.ts',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      'diff --git a/plain.ts "b/dir/with b/space.ts"',
+      'similarity index 100%',
+      'rename from plain.ts',
+      'rename to dir/with b/space.ts'
+    ].join('\n')
+
+    const files = parseUnifiedDiffFiles(patch)
+    expect(files).toHaveLength(3)
+    expect(files[0]).toMatchObject({
+      path: 'foo b/bar.txt',
+      status: 'M'
+    })
+    expect(files[0]?.prevPath).toBeUndefined()
+    expect(files[1]).toMatchObject({
+      path: 'dir b/file.ts',
+      status: 'M'
+    })
+    expect(files[1]?.prevPath).toBeUndefined()
+    expect(files[2]).toMatchObject({
+      path: 'dir/with b/space.ts',
+      prevPath: 'plain.ts',
+      status: 'R'
+    })
+  })
 })

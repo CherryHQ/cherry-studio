@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
 
-import type { PullRequestCheck } from '../server/rpcContract'
+import type { AccountPullRequestDetail, PullRequestCheck } from '../server/rpcContract'
 import { CheckStateIcon } from './githubVisuals'
 import { groupChecks } from './prReviewLogic'
 
@@ -80,30 +80,53 @@ function GroupedCheckList({
   )
 }
 
-function summarize(checks: readonly PullRequestCheck[]) {
+function resolveCheckCounts(
+  checks: readonly PullRequestCheck[],
+  checksSummary?: AccountPullRequestDetail['checksSummary']
+) {
+  if (checksSummary) {
+    return {
+      failed: checksSummary.failed,
+      pending: checksSummary.pending,
+      passed: checksSummary.passed,
+      total: checksSummary.total,
+      hasFailure: checksSummary.failed > 0 || checksSummary.state === 'FAILURE',
+      hasPending: checksSummary.pending > 0 || checksSummary.state === 'PENDING',
+      truncated: Boolean(checksSummary.truncated) || checks.length < checksSummary.total
+    }
+  }
   const { attention, running, completed } = groupChecks(checks)
   const passed = completed.filter((c) => c.normalizedState === 'SUCCESS').length
-  return { failed: attention.length, pending: running.length, passed, total: checks.length }
+  return {
+    failed: attention.length,
+    pending: running.length,
+    passed,
+    total: checks.length,
+    hasFailure: attention.length > 0,
+    hasPending: running.length > 0,
+    truncated: false
+  }
 }
 
 export function GitHubPrChecksPill({
   checks,
+  checksSummary,
   onOpenUrl,
   t
 }: {
   readonly checks: readonly PullRequestCheck[]
+  readonly checksSummary?: AccountPullRequestDetail['checksSummary']
   readonly onOpenUrl: (url: string) => void
   readonly t: TranslateFn
 }) {
-  if (checks.length === 0) return null
-  const counts = summarize(checks)
-  const allPassed = counts.failed === 0 && counts.pending === 0
-  const pillCls =
-    counts.failed > 0
-      ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
-      : counts.pending > 0
-        ? 'border-warning-border bg-warning-subtle text-warning-subtle-foreground'
-        : 'border-success-border bg-success-subtle text-success-subtle-foreground'
+  const counts = resolveCheckCounts(checks, checksSummary)
+  if (counts.total === 0 && checks.length === 0) return null
+  const allPassed = !counts.hasFailure && !counts.hasPending
+  const pillCls = counts.hasFailure
+    ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
+    : counts.hasPending
+      ? 'border-warning-border bg-warning-subtle text-warning-subtle-foreground'
+      : 'border-success-border bg-success-subtle text-success-subtle-foreground'
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -111,7 +134,7 @@ export function GitHubPrChecksPill({
           type="button"
           data-testid="github-pr-checks-pill"
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-85 ${pillCls}`}>
-          {counts.failed > 0 ? (
+          {counts.hasFailure ? (
             <XCircle className="size-3.5" />
           ) : allPassed ? (
             <CheckCircle2 className="size-3.5" />
@@ -127,6 +150,11 @@ export function GitHubPrChecksPill({
           <div className="mt-0.5 text-[11px] text-muted-foreground">
             {t('pr.checks.summary', { failed: counts.failed, pending: counts.pending, passed: counts.passed })}
           </div>
+          {counts.truncated && (
+            <div className="mt-1 text-[11px] text-warning">
+              {t('pr.checks.truncated_hint', { loaded: checks.length, total: counts.total })}
+            </div>
+          )}
         </div>
         <div className="max-h-72 overflow-y-auto">
           <GroupedCheckList checks={checks} onOpenUrl={onOpenUrl} t={t} />
@@ -139,16 +167,18 @@ export function GitHubPrChecksPill({
 /** Overview section; folded by default so the description leads the page. */
 export function GitHubPrChecksSection({
   checks,
+  checksSummary,
   onOpenUrl,
   t
 }: {
   readonly checks: readonly PullRequestCheck[]
+  readonly checksSummary?: AccountPullRequestDetail['checksSummary']
   readonly onOpenUrl: (url: string) => void
   readonly t: TranslateFn
 }) {
   const [open, setOpen] = useState(false)
-  if (checks.length === 0) return null
-  const counts = summarize(checks)
+  const counts = resolveCheckCounts(checks, checksSummary)
+  if (counts.total === 0 && checks.length === 0) return null
   return (
     <div className="rounded-lg border border-border bg-card">
       <button
@@ -170,6 +200,11 @@ export function GitHubPrChecksSection({
       </button>
       {open && (
         <div className="border-t border-border-subtle p-1.5">
+          {counts.truncated && (
+            <div className="px-2 pt-1 pb-1.5 text-[11px] text-warning">
+              {t('pr.checks.truncated_hint', { loaded: checks.length, total: counts.total })}
+            </div>
+          )}
           <GroupedCheckList checks={checks} onOpenUrl={onOpenUrl} t={t} />
         </div>
       )}

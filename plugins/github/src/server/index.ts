@@ -28,7 +28,7 @@ export const githubServerPlugin = defineServerPlugin({
     const os = implement(githubRpcContract).$context<CallContext>()
     const router = os.router({
       auth: {
-        status: os.auth.status.handler(({ context }) => adapter.getAuthStatus(context.signal))
+        status: os.auth.status.handler(({ input, context }) => adapter.getAuthStatus(context.signal, input.force))
       },
       workspace: {
         status: os.workspace.status.handler(({ input, context }) =>
@@ -114,7 +114,8 @@ export const githubServerPlugin = defineServerPlugin({
             input.number,
             input.commitOid,
             context.signal,
-            input.force
+            input.force,
+            { baseRefOid: input.baseRefOid, headRefOid: input.headRefOid }
           )
         ),
         review: os.inbox.review.handler(async ({ input, context }) => {
@@ -148,18 +149,18 @@ export const githubServerPlugin = defineServerPlugin({
           await adapter.setRepoReviewThreadResolved(input.threadId, input.resolved, context.signal)
           return { ok: true }
         }),
-        merge: os.inbox.merge.handler(async ({ input, context }) => {
-          await adapter.mergeRepoPullRequest(
+        merge: os.inbox.merge.handler(({ input, context }) =>
+          adapter.mergeRepoPullRequest(
             input.owner,
             input.repo,
             input.number,
             input.method,
             input.deleteBranch,
             input.headRefName,
-            context.signal
+            context.signal,
+            input.headRefOid
           )
-          return { ok: true }
-        }),
+        ),
         setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {
           await adapter.setRepoPullRequestDraft(input.owner, input.repo, input.number, input.draft, context.signal)
           return { ok: true }

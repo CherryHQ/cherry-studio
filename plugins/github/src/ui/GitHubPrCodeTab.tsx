@@ -75,22 +75,6 @@ const STATUS_DOT_CLS: Record<DiffFileStatusLetter, string> = {
   R: 'bg-violet-600 dark:bg-violet-400'
 }
 
-function readViewedPaths(storageKey: string): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(storageKey)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as unknown
-    if (!parsed || typeof parsed !== 'object') return {}
-    const next: Record<string, boolean> = {}
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (v === true) next[k] = true
-    }
-    return next
-  } catch {
-    return {}
-  }
-}
-
 type CodeTabAnnotation =
   | { readonly kind: 'thread'; readonly thread: PullRequestReviewThread }
   | { readonly kind: 'pending'; readonly comment: PendingReviewComment }
@@ -99,16 +83,12 @@ type CodeTabAnnotation =
 type TypedAnnotation = DiffLineAnnotation<CodeTabAnnotation>
 const EMPTY_ANNOTATIONS: TypedAnnotation[] = []
 
-function buildInitialViewedMap(
-  storageKey: string,
-  files: readonly AccountPullRequestDetail['files'][number][]
-): Record<string, boolean> {
-  const base = readViewedPaths(storageKey)
+function buildViewedMap(files: readonly AccountPullRequestDetail['files'][number][]): Record<string, boolean> {
+  const next: Record<string, boolean> = {}
   for (const f of files) {
-    if (f.viewerViewedState === 'VIEWED') base[f.path] = true
-    else if (f.viewerViewedState === 'UNVIEWED' || f.viewerViewedState === 'DISMISSED') delete base[f.path]
+    if (f.viewerViewedState === 'VIEWED') next[f.path] = true
   }
-  return base
+  return next
 }
 
 export function GitHubPrCodeTab({
@@ -132,7 +112,7 @@ export function GitHubPrCodeTab({
 }: {
   readonly prKey: string
   readonly detail: AccountPullRequestDetail
-  readonly diffData: { readonly diff: string; readonly truncated: boolean } | null
+  readonly diffData: { readonly diff: string; readonly truncated: boolean; readonly commitOid?: string } | null
   readonly loadingDiff: boolean
   readonly selectedCommitOid: string | null
   readonly onSelectCommit: (oid: string | null) => void
@@ -166,20 +146,33 @@ export function GitHubPrCodeTab({
   const [activeDraft, setActiveDraft] = useState<{ readonly path: string; readonly anchor: DraftAnchor } | null>(null)
   const [draftBody, setDraftBody] = useState('')
 
-  const viewedStorageKey = `cherry.github.pr.viewed.${detail.nameWithOwner}#${detail.number}`
-  const [viewedMap, setViewedMap] = useState<Record<string, boolean>>(() =>
-    buildInitialViewedMap(viewedStorageKey, detail.files)
-  )
+  const [viewedMap, setViewedMap] = useState<Record<string, boolean>>(() => buildViewedMap(detail.files))
 
   useEffect(() => {
-    setViewedMap(buildInitialViewedMap(viewedStorageKey, detail.files))
     setCollapsedFiles({})
     setCollapsedDirs({})
     setSelectedFilePath(null)
+    setEditingCommentId(null)
+  }, [prKey])
+
+  useEffect(() => {
+    setViewedMap(buildViewedMap(detail.files))
+  }, [detail.files])
+
+  const isSingleCommitView = selectedCommitOid !== null
+  const diffCommitOid = diffData?.commitOid ?? (isSingleCommitView ? selectedCommitOid : detail.headRefOid || undefined)
+  const isDiffRevisionOutdated =
+    !isSingleCommitView &&
+    Boolean(
+      diffData?.commitOid && detail.headRefOid && diffData.commitOid.toLowerCase() !== detail.headRefOid.toLowerCase()
+    )
+  const canDraftInlineComment =
+    !isSingleCommitView && !isDiffRevisionOutdated && Boolean(diffCommitOid && /^[0-9a-f]{40}$/i.test(diffCommitOid))
+
+  useEffect(() => {
     setActiveDraft(null)
     setDraftBody('')
-    setEditingCommentId(null)
-  }, [viewedStorageKey, detail.files])
+  }, [prKey, selectedCommitOid, diffCommitOid])
 
   const fileCardRefs = useRef(new Map<string, HTMLDivElement>())
 
@@ -230,11 +223,6 @@ export function GitHubPrCodeTab({
       const next = { ...prev }
       if (viewed) next[path] = true
       else delete next[path]
-      try {
-        window.localStorage.setItem(viewedStorageKey, JSON.stringify(next))
-      } catch {
-        // Ignore storage errors
-      }
       return next
     })
     // T3 behavior: ticking Viewed collapses the file; unticking expands it
@@ -245,11 +233,6 @@ export function GitHubPrCodeTab({
         const next = { ...prev }
         if (prevViewed) next[path] = true
         else delete next[path]
-        try {
-          window.localStorage.setItem(viewedStorageKey, JSON.stringify(next))
-        } catch {
-          // Ignore storage errors
-        }
         return next
       })
       setCollapsedFiles((prev) => ({ ...prev, [path]: prevCollapsed }))
@@ -331,6 +314,7 @@ export function GitHubPrCodeTab({
 
     for (const comment of draft.comments) {
       if (!fileMap.has(comment.path)) continue
+      if (!diffCommitOid || comment.commitOid.toLowerCase() !== diffCommitOid.toLowerCase()) continue
       const side = comment.side === 'LEFT' ? 'deletions' : 'additions'
       pushAnnotation(comment.path, {
         side,
@@ -339,7 +323,7 @@ export function GitHubPrCodeTab({
       })
     }
 
-    if (activeDraft && fileMap.has(activeDraft.path)) {
+    if (canDraftInlineComment && activeDraft && fileMap.has(activeDraft.path)) {
       const side = activeDraft.anchor.side === 'LEFT' ? 'deletions' : 'additions'
       pushAnnotation(activeDraft.path, {
         side,
@@ -349,7 +333,7 @@ export function GitHubPrCodeTab({
     }
 
     return { annotationsByFile: byFile, orphanThreads: orphans }
-  }, [activeDraft, detail.reviewThreads, draft.comments, visibleFiles])
+  }, [activeDraft, canDraftInlineComment, detail.reviewThreads, diffCommitOid, draft.comments, visibleFiles])
 
   const gutterHandlersByFile = useMemo(() => {
     const map = new Map<string, (range: DiffLineRange) => void>()
@@ -487,8 +471,8 @@ export function GitHubPrCodeTab({
       anchor.startLine && anchor.startLine !== anchor.line ? `L${anchor.startLine}-${anchor.line}` : `L${anchor.line}`
     const submitDraft = () => {
       const trimmed = draftBody.trim()
-      if (!trimmed) return
-      reviewDraftStore.addComment(prKey, { path, ...anchor, body: trimmed })
+      if (!trimmed || !canDraftInlineComment || !diffCommitOid) return
+      reviewDraftStore.addComment(prKey, { path, ...anchor, commitOid: diffCommitOid, body: trimmed })
       setDraftBody('')
       setActiveDraft(null)
     }
@@ -781,6 +765,18 @@ export function GitHubPrCodeTab({
         <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
           <ResizablePanel id="github-pr-diff-viewport" minSize="320px" className="flex min-h-0 min-w-0 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {isSingleCommitView && (
+                <div className="mb-3 rounded-md border border-border bg-background-subtle px-3 py-2 text-xs text-muted-foreground">
+                  {t('inbox.code.inline_comment_all_commits_only')}
+                </div>
+              )}
+
+              {isDiffRevisionOutdated && (
+                <div className="mb-3 rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
+                  {t('inbox.code.diff_outdated_warning')}
+                </div>
+              )}
+
               {diffData?.truncated && (
                 <div className="mb-3 rounded-md border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
                   {t('inbox.diff_truncated')}
@@ -873,7 +869,7 @@ export function GitHubPrCodeTab({
                           fontSize={12}
                           lineAnnotations={lineAnnotations}
                           renderAnnotation={(annotation) => renderCodeAnnotation(annotation.metadata)}
-                          onGutterAction={gutterHandlersByFile.get(file.path)}
+                          onGutterAction={canDraftInlineComment ? gutterHandlersByFile.get(file.path) : undefined}
                         />
                       )}
                     </div>

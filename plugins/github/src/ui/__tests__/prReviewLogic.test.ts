@@ -5,10 +5,11 @@ import { reviewDraftStore } from '../prReviewDraftStore'
 import {
   applyReactionToggle,
   buildConversation,
+  findMarkdownTaskCheckboxOffset,
   groupChecks,
   resolvePrimaryAction,
   selectionToDraftAnchor,
-  toggleMarkdownTask
+  toggleMarkdownTaskAtOffset
 } from '../prReviewLogic'
 
 function check(name: string, normalizedState: PullRequestCheck['normalizedState']): PullRequestCheck {
@@ -73,20 +74,49 @@ describe('resolvePrimaryAction', () => {
     )
     expect(resolvePrimaryAction({ ...openPr, mergeStateStatus: 'DIRTY' })).toBe('conflicts')
   })
+
+  it('respects checksSummary when pending checks sit beyond the loaded 100 checks', () => {
+    expect(
+      resolvePrimaryAction({
+        ...openPr,
+        checksSummary: { state: 'PENDING', total: 105, passed: 104, failed: 0, pending: 1, truncated: true }
+      })
+    ).toBe('enable-auto-merge')
+  })
 })
 
-describe('toggleMarkdownTask', () => {
-  const body = ['- [ ] first', '```md', '- [ ] not a task inside code', '```', '* [x] second', '- [ ] third'].join('\n')
+describe('findMarkdownTaskCheckboxOffset & toggleMarkdownTaskAtOffset', () => {
+  const body = [
+    '+ [ ] first plus',
+    '* [X] second star',
+    '1. [ ] third ordered',
+    '> - [ ] quoted task',
+    'Line ending check\r',
+    '- [ ] crlf task'
+  ].join('\n')
 
-  it('flips the n-th rendered task and skips task-like lines in fenced code', () => {
-    expect(toggleMarkdownTask(body, 1, false)).toBe(
-      ['- [ ] first', '```md', '- [ ] not a task inside code', '```', '* [ ] second', '- [ ] third'].join('\n')
-    )
-    expect(toggleMarkdownTask(body, 2, true)?.split('\n').at(-1)).toBe('- [x] third')
+  it('resolves exact checkbox offsets from AST positions across list styles and blockquotes', () => {
+    const plusOffset = findMarkdownTaskCheckboxOffset(body, { offset: 0, line: 1, column: 1 }, false)
+    expect(plusOffset).toBe(3)
+    expect(toggleMarkdownTaskAtOffset(body, plusOffset!, true)?.startsWith('+ [x] first plus')).toBe(true)
+
+    const quotedStart = body.indexOf('- [ ] quoted task')
+    const quotedOffset = findMarkdownTaskCheckboxOffset(body, { offset: quotedStart }, false)
+    expect(quotedOffset).toBe(quotedStart + 3)
+
+    const starLineOffset = findMarkdownTaskCheckboxOffset(body, { line: 2, column: 1 }, true)
+    expect(starLineOffset).toBe(body.indexOf('* [X]') + 3)
+    expect(toggleMarkdownTaskAtOffset(body, starLineOffset!, false)).toContain('* [ ] second star')
+
+    const orderedStart = body.indexOf('1. [ ]')
+    const orderedOffset = findMarkdownTaskCheckboxOffset(body, { offset: orderedStart }, false)
+    expect(toggleMarkdownTaskAtOffset(body, orderedOffset!, true)).toContain('1. [x] third ordered')
   })
 
-  it('returns null when the task no longer exists after a concurrent edit', () => {
-    expect(toggleMarkdownTask(body, 3, true)).toBeNull()
+  it('returns null when source checked state or bracket delimiters do not match', () => {
+    expect(findMarkdownTaskCheckboxOffset(body, { offset: 0, line: 1, column: 1 }, true)).toBeNull()
+    expect(toggleMarkdownTaskAtOffset(body, 0, true)).toBeNull()
+    expect(toggleMarkdownTaskAtOffset(body, body.length, true)).toBeNull()
   })
 })
 
@@ -170,17 +200,23 @@ describe('applyReactionToggle', () => {
 })
 
 describe('reviewDraftStore', () => {
-  it('keeps pending comments per pull request and removes only the targeted one', () => {
-    reviewDraftStore.clear('o/r#1')
-    reviewDraftStore.clear('o/r#2')
-    reviewDraftStore.addComment('o/r#1', { path: 'a.ts', line: 1, side: 'RIGHT', body: 'one' })
-    reviewDraftStore.addComment('o/r#1', { path: 'a.ts', line: 2, side: 'RIGHT', body: 'two' })
-    reviewDraftStore.addComment('o/r#2', { path: 'b.ts', line: 3, side: 'LEFT', body: 'other' })
+  const oid = 'a'.repeat(40)
+
+  it('keeps pending comments per pull request, binds commitOid, removes targeted items, and clears all on clearAll', () => {
+    reviewDraftStore.clearAll()
+    reviewDraftStore.addComment('o/r#1', { path: 'a.ts', line: 1, side: 'RIGHT', body: 'one', commitOid: oid })
+    reviewDraftStore.addComment('o/r#1', { path: 'a.ts', line: 2, side: 'RIGHT', body: 'two', commitOid: oid })
+    reviewDraftStore.addComment('o/r#2', { path: 'b.ts', line: 3, side: 'LEFT', body: 'other', commitOid: oid })
 
     const [first] = reviewDraftStore.get('o/r#1').comments
+    expect(first.commitOid).toBe(oid)
     reviewDraftStore.removeComment('o/r#1', first.id)
 
     expect(reviewDraftStore.get('o/r#1').comments.map((c) => c.body)).toEqual(['two'])
     expect(reviewDraftStore.get('o/r#2').comments.map((c) => c.body)).toEqual(['other'])
+
+    reviewDraftStore.clearAll()
+    expect(reviewDraftStore.get('o/r#1').comments).toEqual([])
+    expect(reviewDraftStore.get('o/r#2').comments).toEqual([])
   })
 })

@@ -9,6 +9,7 @@ export interface PendingReviewComment {
   readonly side: PrDiffSide
   readonly startLine?: number
   readonly startSide?: PrDiffSide
+  readonly commitOid: string
   readonly body: string
 }
 
@@ -17,55 +18,34 @@ interface PrReviewDraft {
   readonly summary: string
 }
 
-const STORAGE_KEY = 'cherry.plugin.github.reviewDrafts.v1'
-const MAX_PERSISTED_PRS = 20
 const EMPTY_DRAFT: PrReviewDraft = { comments: [], summary: '' }
 
 type DraftMap = Record<string, PrReviewDraft>
 
-function readStorage(): DraftMap {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as unknown
-    return parsed && typeof parsed === 'object' ? (parsed as DraftMap) : {}
-  } catch {
-    return {}
-  }
-}
-
-function writeStorage(map: DraftMap): void {
-  try {
-    const entries = Object.entries(map).filter(([, d]) => d.comments.length > 0 || d.summary.trim().length > 0)
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries.slice(-MAX_PERSISTED_PRS))))
-  } catch {
-    // Ignore blocked storage; drafts stay in memory.
-  }
-}
-
-let drafts: DraftMap | null = null
+let drafts: DraftMap = {}
 const listeners = new Set<() => void>()
 
-function current(): DraftMap {
-  if (drafts === null) drafts = typeof window === 'undefined' ? {} : readStorage()
-  return drafts
+function notifyListeners(): void {
+  for (const listener of listeners) listener()
 }
 
 function update(prKey: string, change: (draft: PrReviewDraft) => PrReviewDraft): void {
-  const map = current()
-  const { [prKey]: previous = EMPTY_DRAFT, ...rest } = map
-  // Re-inserting moves the PR to the end so the newest drafts survive the persistence cap.
-  drafts = { ...rest, [prKey]: change(previous) }
-  writeStorage(drafts)
-  for (const listener of listeners) listener()
+  const { [prKey]: previous = EMPTY_DRAFT, ...rest } = drafts
+  const next = change(previous)
+  if (next.comments.length === 0 && next.summary.trim().length === 0) {
+    drafts = rest
+  } else {
+    drafts = { ...rest, [prKey]: next }
+  }
+  notifyListeners()
 }
 
 let nextId = 0
 
-/** Line comments and the summary the reader is building before submitting one review. */
+/** In-memory line comments and summary drafts bound to their originating head commit OID. */
 export const reviewDraftStore = {
   get(prKey: string): PrReviewDraft {
-    return current()[prKey] ?? EMPTY_DRAFT
+    return drafts[prKey] ?? EMPTY_DRAFT
   },
   addComment(prKey: string, comment: Omit<PendingReviewComment, 'id'>): void {
     nextId += 1
@@ -79,6 +59,10 @@ export const reviewDraftStore = {
   },
   clear(prKey: string): void {
     update(prKey, () => EMPTY_DRAFT)
+  },
+  clearAll(): void {
+    drafts = {}
+    notifyListeners()
   },
   subscribe(listener: () => void): () => void {
     listeners.add(listener)

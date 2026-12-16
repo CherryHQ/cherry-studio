@@ -43,7 +43,14 @@ const MERGEABLE_NOW = new Set(['CLEAN', 'UNSTABLE', 'HAS_HOOKS'])
 export function resolvePrimaryAction(
   detail: Pick<
     AccountPullRequestDetail,
-    'state' | 'isDraft' | 'mergeable' | 'mergeStateStatus' | 'autoMerge' | 'viewerCanEnableAutoMerge' | 'checks'
+    | 'state'
+    | 'isDraft'
+    | 'mergeable'
+    | 'mergeStateStatus'
+    | 'autoMerge'
+    | 'viewerCanEnableAutoMerge'
+    | 'checks'
+    | 'checksSummary'
   >
 ): PrPrimaryAction {
   if (detail.state === 'MERGED') return 'merged'
@@ -51,38 +58,75 @@ export function resolvePrimaryAction(
   if (detail.isDraft) return 'ready'
   if (detail.autoMerge) return 'auto-merge-armed'
   if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') return 'conflicts'
-  const checksRunning = detail.checks.some((check) => check.normalizedState === 'PENDING')
+  const checksRunning = detail.checksSummary
+    ? detail.checksSummary.pending > 0 || detail.checksSummary.state === 'PENDING'
+    : detail.checks.some((check) => check.normalizedState === 'PENDING')
   const canMergeNow = MERGEABLE_NOW.has(detail.mergeStateStatus) && !checksRunning
   if (!canMergeNow && detail.viewerCanEnableAutoMerge) return 'enable-auto-merge'
   return 'merge'
 }
 
-const TASK_LINE_RE = /^(\s*[-*]\s+\[)([ xX])(\]\s+)/
+export interface MarkdownTaskSourcePosition {
+  readonly offset?: number
+  readonly line?: number
+  readonly column?: number
+}
+
+const TASK_ITEM_PREFIX_RE = /^([ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+\[)([ xX])(\](?=[ \t\r\n]|$))/
+
+function offsetFromLineColumn(body: string, line: number, column: number): number | null {
+  if (!Number.isInteger(line) || line < 1 || !Number.isInteger(column) || column < 1) return null
+  let curLine = 1
+  let index = 0
+  while (curLine < line && index < body.length) {
+    const nl = body.indexOf('\n', index)
+    if (nl < 0) return null
+    index = nl + 1
+    curLine += 1
+  }
+  if (curLine !== line) return null
+  const target = index + (column - 1)
+  return target >= 0 && target <= body.length ? target : null
+}
 
 /**
- * Flips the `taskIndex`-th task list checkbox, counting tasks the way `IssueMarkdownBody`
- * renders them (fenced code is skipped). Returns null when the task no longer exists.
+ * Resolves the exact character offset of a task checkbox (` `, `x`, `X`) from the AST list-item
+ * start position emitted by the Markdown parser. Returns null if the source no longer matches.
  */
-export function toggleMarkdownTask(body: string, taskIndex: number, checked: boolean): string | null {
-  const lines = body.split('\n')
-  let inFence = false
-  let seen = 0
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (line.trimStart().startsWith('```')) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-    const match = TASK_LINE_RE.exec(line.replace(/\r$/, ''))
+export function findMarkdownTaskCheckboxOffset(
+  body: string,
+  position: MarkdownTaskSourcePosition,
+  expectedChecked?: boolean
+): number | null {
+  const candidates: number[] = []
+  if (
+    typeof position.offset === 'number' &&
+    Number.isInteger(position.offset) &&
+    position.offset >= 0 &&
+    position.offset < body.length
+  ) {
+    candidates.push(position.offset)
+  }
+  if (position.line !== undefined && position.column !== undefined) {
+    const fromLc = offsetFromLineColumn(body, position.line, position.column)
+    if (fromLc !== null && !candidates.includes(fromLc)) candidates.push(fromLc)
+  }
+  for (const startIndex of candidates) {
+    const match = TASK_ITEM_PREFIX_RE.exec(body.slice(startIndex))
     if (!match) continue
-    if (seen === taskIndex) {
-      lines[i] = line.replace(TASK_LINE_RE, `$1${checked ? 'x' : ' '}$3`)
-      return lines.join('\n')
-    }
-    seen += 1
+    if (expectedChecked !== undefined && (match[2] !== ' ') !== expectedChecked) continue
+    return startIndex + match[1].length
   }
   return null
+}
+
+/** Flips the checkbox character at `checkboxOffset` inside `[ ]` / `[x]`, returning null if invalid. */
+export function toggleMarkdownTaskAtOffset(body: string, checkboxOffset: number, checked: boolean): string | null {
+  if (!Number.isInteger(checkboxOffset) || checkboxOffset <= 0 || checkboxOffset + 1 >= body.length) return null
+  if (body[checkboxOffset - 1] !== '[' || body[checkboxOffset + 1] !== ']' || !/[ xX]/.test(body[checkboxOffset])) {
+    return null
+  }
+  return `${body.slice(0, checkboxOffset)}${checked ? 'x' : ' '}${body.slice(checkboxOffset + 1)}`
 }
 
 export function isBotLogin(login: string): boolean {

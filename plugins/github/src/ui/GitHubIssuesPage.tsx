@@ -70,6 +70,8 @@ import {
   issueDetailCacheKey,
   issueListCache,
   issueListCacheKey,
+  subscribeGitHubCacheCleared,
+  syncGitHubIdentity,
   useIntentPrefetch
 } from './githubDataCache'
 import { IssueDetailGhost } from './GitHubDetailGhosts'
@@ -86,13 +88,14 @@ import { IssueMarkdownBody } from './IssueMarkdownBody'
 
 interface IssueTabRef {
   readonly key: string
+  readonly identityKey: string
   readonly owner: string
   readonly repo: string
   readonly number: number
 }
 
-function issueTabKey(owner: string, repo: string, number: number): string {
-  return `${owner}/${repo}#${number}`
+function issueTabKey(identityKey: string, owner: string, repo: string, number: number): string {
+  return issueDetailCacheKey(identityKey, owner, repo, number)
 }
 
 const SCOPE_LABEL_KEYS: Record<AccountIssueScope, string> = {
@@ -132,6 +135,8 @@ export function GitHubIssuesPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const leftPanelRef = useRef<ResizablePanelHandle | null>(null)
   const leftWidthRef = useRef(460)
+  const activeIdentityRef = useRef<string | null>(null)
+  const listLoadSeqRef = useRef(0)
 
   // Filters
   const [searchInput, setSearchInput] = useState('')
@@ -150,9 +155,36 @@ export function GitHubIssuesPage() {
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
   const [descriptionOpen, setDescriptionOpen] = useState(true)
   const [submitting, setSubmitting] = useState(false)
-  const [newComment, setNewComment] = useState('')
+  const [commentDraftsByKey, setCommentDraftsByKey] = useState<Record<string, string>>({})
   const [labelPopoverOpen, setLabelPopoverOpen] = useState(false)
   const [newLabelName, setNewLabelName] = useState('')
+
+  const resetPerAccountState = useCallback(() => {
+    setIssueList(null)
+    setOpenTabs([])
+    setActiveKey(null)
+    setDetailsByKey({})
+    setCommentDraftsByKey({})
+    setNewLabelName('')
+    setLabelPopoverOpen(false)
+  }, [])
+
+  useEffect(() => {
+    return subscribeGitHubCacheCleared(() => {
+      listLoadSeqRef.current += 1
+      activeIdentityRef.current = null
+      setAuth(null)
+      setListError(null)
+      setLoadingList(false)
+      setLoadingDetailKey(null)
+      resetPerAccountState()
+    })
+  }, [resetPerAccountState])
+
+  useEffect(() => {
+    setNewLabelName('')
+    setLabelPopoverOpen(false)
+  }, [activeKey])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(searchInput.trim()), 260)
@@ -161,55 +193,91 @@ export function GitHubIssuesPage() {
 
   const loadIssues = useCallback(
     async (force = false) => {
-      const cacheKey = issueListCacheKey({
-        query: debouncedQuery,
-        scope,
-        repo: selectedRepo,
-        label: selectedLabel,
-        state: stateFilter,
-        sort,
-        limit: 40
-      })
-      const cached = force ? null : issueListCache.get(cacheKey)
+      const seq = ++listLoadSeqRef.current
       const authCached = force ? null : authStatusCache.get('default')
-
-      if (cached) {
-        setIssueList(cached.value)
-        if (!auth && !authCached) {
-          setAuth({
-            installed: true,
-            authenticated: true,
-            binaryPath: null,
-            version: null,
-            host: 'github.com',
-            username: cached.value.viewerLogin
-          })
-        } else if (authCached) {
-          setAuth(authCached.value)
+      if (authCached && !authCached.isStale) {
+        const cachedAuth = authCached.value
+        const cachedIdentity = syncGitHubIdentity(cachedAuth)
+        if (activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
+          resetPerAccountState()
         }
-        setOpenTabs((prev) => {
-          if (prev.length > 0 || cached.value.items.length === 0) return prev
-          const first = cached.value.items[0]
-          const firstKey = issueTabKey(first.owner, first.repo, first.number)
-          setActiveKey(firstKey)
-          return [{ key: firstKey, owner: first.owner, repo: first.repo, number: first.number }]
-        })
-        if (!cached.isStale && authCached && !authCached.isStale) {
+        activeIdentityRef.current = cachedIdentity
+        setAuth(cachedAuth)
+
+        if (!cachedAuth.installed || !cachedAuth.authenticated || !cachedIdentity) {
+          setIssueList(null)
           setListError(null)
           setLoadingList(false)
           return
+        }
+
+        const warmKey = issueListCacheKey({
+          identityKey: cachedIdentity,
+          query: debouncedQuery,
+          scope,
+          repo: selectedRepo,
+          label: selectedLabel,
+          state: stateFilter,
+          sort,
+          limit: 40
+        })
+        const warmList = issueListCache.get(warmKey)
+        if (warmList) {
+          setIssueList(warmList.value)
+          setOpenTabs((prev) => {
+            if (prev.length > 0 || warmList.value.items.length === 0) return prev
+            const first = warmList.value.items[0]
+            const firstKey = issueTabKey(cachedIdentity, first.owner, first.repo, first.number)
+            setActiveKey(firstKey)
+            return [
+              {
+                key: firstKey,
+                identityKey: cachedIdentity,
+                owner: first.owner,
+                repo: first.repo,
+                number: first.number
+              }
+            ]
+          })
+          if (!warmList.isStale) {
+            setListError(null)
+            setLoadingList(false)
+            return
+          }
         }
       }
 
       setLoadingList(true)
       setListError(null)
       try {
-        const authRes = await authStatusCache.fetch('default', () => client.auth.status({}), { force })
+        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force }), { force })
+        if (listLoadSeqRef.current !== seq) return
+        let identityKey = syncGitHubIdentity(authRes)
+        if (activeIdentityRef.current !== null && activeIdentityRef.current !== identityKey) {
+          resetPerAccountState()
+        }
+        activeIdentityRef.current = identityKey
         setAuth(authRes)
-        if (!authRes.installed || !authRes.authenticated) {
+        if (!authRes.installed || !authRes.authenticated || !identityKey) {
           setIssueList(null)
           return
         }
+
+        let cacheKey = issueListCacheKey({
+          identityKey,
+          query: debouncedQuery,
+          scope,
+          repo: selectedRepo,
+          label: selectedLabel,
+          state: stateFilter,
+          sort,
+          limit: 40
+        })
+        const staleSnapshot = force ? null : issueListCache.get(cacheKey)
+        if (staleSnapshot && !(authCached && !authCached.isStale)) {
+          setIssueList(staleSnapshot.value)
+        }
+
         const next = await issueListCache.fetch(
           cacheKey,
           () =>
@@ -223,23 +291,63 @@ export function GitHubIssuesPage() {
               limit: 40,
               force
             }),
-          { force, persist: !debouncedQuery }
+          { force }
         )
+        if (listLoadSeqRef.current !== seq) return
+
+        if (
+          next.viewerLogin &&
+          (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
+        ) {
+          const nextIdentity = syncGitHubIdentity({ ...authRes, username: next.viewerLogin })
+          if (nextIdentity && nextIdentity !== identityKey) {
+            issueListCache.delete(cacheKey)
+            resetPerAccountState()
+            identityKey = nextIdentity
+            activeIdentityRef.current = nextIdentity
+            cacheKey = issueListCacheKey({
+              identityKey: nextIdentity,
+              query: debouncedQuery,
+              scope,
+              repo: selectedRepo,
+              label: selectedLabel,
+              state: stateFilter,
+              sort,
+              limit: 40
+            })
+            issueListCache.set(cacheKey, next)
+          }
+        }
+
         setIssueList(next)
-        setOpenTabs((prev) => {
-          if (prev.length > 0 || next.items.length === 0) return prev
-          const first = next.items[0]
-          const firstKey = issueTabKey(first.owner, first.repo, first.number)
-          setActiveKey(firstKey)
-          return [{ key: firstKey, owner: first.owner, repo: first.repo, number: first.number }]
-        })
+        if (identityKey) {
+          const resolvedIdentity = identityKey
+          setOpenTabs((prev) => {
+            if (prev.length > 0 || next.items.length === 0) return prev
+            const first = next.items[0]
+            const firstKey = issueTabKey(resolvedIdentity, first.owner, first.repo, first.number)
+            setActiveKey(firstKey)
+            return [
+              {
+                key: firstKey,
+                identityKey: resolvedIdentity,
+                owner: first.owner,
+                repo: first.repo,
+                number: first.number
+              }
+            ]
+          })
+        }
       } catch (err) {
+        if (listLoadSeqRef.current !== seq) return
         setListError(err instanceof Error ? err.message : String(err))
       } finally {
-        setLoadingList(false)
+        if (listLoadSeqRef.current === seq) {
+          setLoadingList(false)
+        }
       }
     },
-    [auth, client, debouncedQuery, scope, selectedLabel, selectedRepo, sort, stateFilter]
+    [client, debouncedQuery, resetPerAccountState, scope, selectedLabel, selectedRepo, sort, stateFilter]
   )
 
   useEffect(() => {
@@ -250,6 +358,7 @@ export function GitHubIssuesPage() {
     async (tab: IssueTabRef, force = false) => {
       const cached = force ? null : issueDetailCache.get(tab.key)
       if (cached) {
+        if (activeIdentityRef.current !== tab.identityKey) return
         setDetailsByKey((prev) => (prev[tab.key] ? prev : { ...prev, [tab.key]: cached.value }))
         if (!cached.isStale) return
       }
@@ -269,8 +378,10 @@ export function GitHubIssuesPage() {
           },
           { force }
         )
+        if (activeIdentityRef.current !== tab.identityKey) return
         setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
       } catch (err) {
+        if (activeIdentityRef.current !== tab.identityKey) return
         if (!cached) {
           notify({
             level: 'error',
@@ -286,7 +397,9 @@ export function GitHubIssuesPage() {
   )
 
   const prefetchIssue = useIntentPrefetch<AccountIssueItem>((item) => {
-    const key = issueDetailCacheKey(item.owner, item.repo, item.number)
+    const identityKey = activeIdentityRef.current
+    if (!identityKey) return
+    const key = issueDetailCacheKey(identityKey, item.owner, item.repo, item.number)
     const existing = issueDetailCache.get(key)
     if (existing && !existing.isStale) return
     void issueDetailCache
@@ -296,6 +409,7 @@ export function GitHubIssuesPage() {
         return fetched
       })
       .then((detail) => {
+        if (activeIdentityRef.current !== identityKey) return
         setDetailsByKey((prev) => (prev[key] ? prev : { ...prev, [key]: detail }))
       })
       .catch(() => {})
@@ -304,10 +418,13 @@ export function GitHubIssuesPage() {
   const activeTabIndex = useMemo(() => openTabs.findIndex((tab) => tab.key === activeKey), [activeKey, openTabs])
   const activeTab = activeTabIndex >= 0 ? openTabs[activeTabIndex] : null
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
+  const activeCommentDraft = activeKey ? (commentDraftsByKey[activeKey] ?? '') : ''
   const activeSeedItem = useMemo(
     () =>
       activeTab
-        ? (issueList?.items.find((item) => issueTabKey(item.owner, item.repo, item.number) === activeTab.key) ?? null)
+        ? (issueList?.items.find(
+            (item) => issueTabKey(activeTab.identityKey, item.owner, item.repo, item.number) === activeTab.key
+          ) ?? null)
         : null,
     [activeTab, issueList?.items]
   )
@@ -318,11 +435,13 @@ export function GitHubIssuesPage() {
   }, [activeTab, loadDetail])
 
   const selectIssue = (item: AccountIssueItem) => {
-    const key = issueTabKey(item.owner, item.repo, item.number)
+    const identityKey = activeIdentityRef.current
+    if (!identityKey) return
+    const key = issueTabKey(identityKey, item.owner, item.repo, item.number)
     setOpenTabs((prev) =>
       prev.some((tab) => tab.key === key)
         ? prev
-        : [...prev, { key, owner: item.owner, repo: item.repo, number: item.number }]
+        : [...prev, { key, identityKey, owner: item.owner, repo: item.repo, number: item.number }]
     )
     setActiveKey(key)
   }
@@ -351,11 +470,12 @@ export function GitHubIssuesPage() {
 
   const activeFilterCount = useMemo(() => {
     let count = 0
+    if (stateFilter !== 'OPEN') count += 1
     if (scope !== 'involves') count += 1
     if (selectedRepo) count += 1
     if (selectedLabel) count += 1
     return count
-  }, [scope, selectedLabel, selectedRepo])
+  }, [scope, selectedLabel, selectedRepo, stateFilter])
 
   const groupedByRepo = useMemo(() => {
     const map = new Map<string, AccountIssueItem[]>()
@@ -378,130 +498,163 @@ export function GitHubIssuesPage() {
   }
 
   const handleSetState = async (state: 'OPEN' | 'CLOSED', reason?: 'completed' | 'not_planned') => {
-    if (!activeTab) return
+    const targetTab = activeTab
+    if (!targetTab) return
+    const targetIdentity = targetTab.identityKey
     setSubmitting(true)
     try {
       await client.issues.setState({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
+        owner: targetTab.owner,
+        repo: targetTab.repo,
+        number: targetTab.number,
         state,
         reason
       })
+      if (activeIdentityRef.current !== targetIdentity) return
       notify({
         level: 'success',
         title: state === 'CLOSED' ? t('issues.toast.closed') : t('issues.toast.reopened')
       })
-      invalidateIssueCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
+      invalidateIssueCaches(targetTab.key)
+      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
+      if (activeIdentityRef.current === targetIdentity) {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      }
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleAddComment = async () => {
-    if (!activeTab || !newComment.trim() || submitting) return
+    const targetTab = activeTab
+    if (!targetTab || submitting) return
+    const draftBody = (commentDraftsByKey[targetTab.key] ?? '').trim()
+    if (!draftBody) return
+    const targetIdentity = targetTab.identityKey
     setSubmitting(true)
     try {
       await client.issues.comment({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
-        body: newComment.trim()
+        owner: targetTab.owner,
+        repo: targetTab.repo,
+        number: targetTab.number,
+        body: draftBody
       })
-      setNewComment('')
+      if (activeIdentityRef.current !== targetIdentity) return
+      setCommentDraftsByKey((prev) => {
+        if (!(targetTab.key in prev)) return prev
+        const next = { ...prev }
+        delete next[targetTab.key]
+        return next
+      })
       notify({ level: 'success', title: t('toast.comment_posted') })
-      invalidateIssueCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
+      invalidateIssueCaches(targetTab.key)
+      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
+      if (activeIdentityRef.current === targetIdentity) {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      }
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleToggleSelfAssign = async () => {
-    if (!activeTab || !activeDetail || !issueList?.viewerLogin) return
+    const targetTab = activeTab
+    const targetDetail = activeDetail
+    if (!targetTab || !targetDetail || !issueList?.viewerLogin) return
+    const targetIdentity = targetTab.identityKey
     const login = issueList.viewerLogin
-    const isAssigned = activeDetail.assignees.some((a) => a.login === login)
+    const isAssigned = targetDetail.assignees.some((a) => a.login === login)
     setSubmitting(true)
     try {
       await client.issues.toggleAssignee({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
+        owner: targetTab.owner,
+        repo: targetTab.repo,
+        number: targetTab.number,
         login,
         assigned: !isAssigned
       })
-      invalidateIssueCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
+      if (activeIdentityRef.current !== targetIdentity) return
+      invalidateIssueCaches(targetTab.key)
+      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
+      if (activeIdentityRef.current === targetIdentity) {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      }
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleAddLabel = async () => {
-    if (!activeTab || !newLabelName.trim()) return
+    const targetTab = activeTab
     const label = newLabelName.trim()
+    if (!targetTab || !label) return
+    const targetIdentity = targetTab.identityKey
     setSubmitting(true)
     try {
       await client.issues.toggleLabel({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
+        owner: targetTab.owner,
+        repo: targetTab.repo,
+        number: targetTab.number,
         label,
         added: true
       })
+      if (activeIdentityRef.current !== targetIdentity) return
       setNewLabelName('')
       setLabelPopoverOpen(false)
-      invalidateIssueCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
+      invalidateIssueCaches(targetTab.key)
+      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
+      if (activeIdentityRef.current === targetIdentity) {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      }
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleRemoveLabel = async (label: string) => {
-    if (!activeTab) return
+    const targetTab = activeTab
+    if (!targetTab) return
+    const targetIdentity = targetTab.identityKey
     setSubmitting(true)
     try {
       await client.issues.toggleLabel({
-        owner: activeTab.owner,
-        repo: activeTab.repo,
-        number: activeTab.number,
+        owner: targetTab.owner,
+        repo: targetTab.repo,
+        number: targetTab.number,
         label,
         added: false
       })
-      invalidateIssueCaches(activeTab.key)
-      await Promise.all([loadDetail(activeTab, true), loadIssues(true)])
+      if (activeIdentityRef.current !== targetIdentity) return
+      invalidateIssueCaches(targetTab.key)
+      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
+      if (activeIdentityRef.current === targetIdentity) {
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      }
     } finally {
       setSubmitting(false)
     }
@@ -545,7 +698,8 @@ export function GitHubIssuesPage() {
   }
 
   const renderIssueRow = (item: AccountIssueItem) => {
-    const key = issueTabKey(item.owner, item.repo, item.number)
+    const identityKey = activeIdentityRef.current ?? ''
+    const key = issueTabKey(identityKey, item.owner, item.repo, item.number)
     const isSelected = key === activeKey
     const visibleLabels = item.labels.slice(0, 3)
     const extraLabels = Math.max(0, item.labels.length - visibleLabels.length)
@@ -1179,8 +1333,12 @@ export function GitHubIssuesPage() {
             <div className="mx-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-border bg-composer-surface p-2.5 transition-colors focus-within:border-ring">
               <Textarea.Input
                 rows={2}
-                value={newComment}
-                onChange={(e) => setNewComment(e.target.value)}
+                value={activeCommentDraft}
+                onChange={(e) => {
+                  const targetKey = activeTab.key
+                  const val = e.target.value
+                  setCommentDraftsByKey((prev) => ({ ...prev, [targetKey]: val }))
+                }}
                 placeholder={t('issues.comment_placeholder')}
                 className="min-h-11 min-w-0 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-xs shadow-none focus-visible:ring-0"
                 onKeyDown={(e) => {
@@ -1193,7 +1351,7 @@ export function GitHubIssuesPage() {
               <Button
                 type="button"
                 size="icon"
-                disabled={submitting || !newComment.trim()}
+                disabled={submitting || !activeCommentDraft.trim()}
                 aria-label={t('pr.overview.post_comment')}
                 className="size-8 shrink-0 rounded-full"
                 onClick={() => void handleAddComment()}>

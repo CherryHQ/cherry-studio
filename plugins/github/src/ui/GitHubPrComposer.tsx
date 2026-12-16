@@ -1,5 +1,5 @@
 import { ShieldCheck, Trash2, X } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo } from 'react'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, Textarea, Tooltip } from '@cherrystudio/ui'
 
@@ -10,6 +10,7 @@ type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
 export function GitHubPrReviewPopover({
   prKey,
+  headRefOid,
   open,
   onOpenChange,
   submitting,
@@ -17,6 +18,7 @@ export function GitHubPrReviewPopover({
   t
 }: {
   readonly prKey: string
+  readonly headRefOid: string
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly submitting: boolean
@@ -28,9 +30,16 @@ export function GitHubPrReviewPopover({
   readonly t: TranslateFn
 }) {
   const draft = useReviewDraft(prKey)
+  const normalizedHead = headRefOid.trim().toLowerCase()
+  const staleComments = useMemo(
+    () => draft.comments.filter((c) => !normalizedHead || c.commitOid.toLowerCase() !== normalizedHead),
+    [draft.comments, normalizedHead]
+  )
+  const hasStaleComments = staleComments.length > 0
   const needsBody = !draft.summary.trim() && draft.comments.length === 0
 
   const submitReview = async (event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES') => {
+    if (hasStaleComments) return
     const ok = await onSubmitReview(event, draft.summary, draft.comments)
     if (ok) {
       reviewDraftStore.clear(prKey)
@@ -99,32 +108,46 @@ export function GitHubPrReviewPopover({
           </div>
         </div>
 
+        {hasStaleComments && (
+          <div
+            data-testid="github-pr-stale-drafts-warning"
+            className="rounded-md border border-warning-border bg-warning-subtle px-2.5 py-2 text-[11px] text-warning-subtle-foreground">
+            {t('pr.composer.stale_drafts_warning', { count: staleComments.length })}
+          </div>
+        )}
+
         {draft.comments.length > 0 && (
           <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
-            {draft.comments.map((c) => (
-              <div
-                key={c.id}
-                className="flex items-start justify-between gap-2 rounded-md border border-border-subtle bg-background-subtle px-2.5 py-1.5 text-xs">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono text-[11px] text-muted-foreground">
-                    {c.path}:{c.line}
+            {draft.comments.map((c) => {
+              const isStale = !normalizedHead || c.commitOid.toLowerCase() !== normalizedHead
+              return (
+                <div
+                  key={c.id}
+                  className={`flex items-start justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                    isStale ? 'border-warning-border bg-warning-subtle/60' : 'border-border-subtle bg-background-subtle'
+                  }`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-mono text-[11px] text-muted-foreground">
+                      {c.path}:{c.line}
+                      {isStale && <span className="ml-1.5 text-warning">({c.commitOid.slice(0, 7)})</span>}
+                    </div>
+                    <div className="line-clamp-2 text-foreground">{c.body}</div>
                   </div>
-                  <div className="line-clamp-2 text-foreground">{c.body}</div>
+                  <Tooltip content={t('pr.composer.remove_draft')}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={submitting}
+                      onClick={() => reviewDraftStore.removeComment(prKey, c.id)}
+                      aria-label={t('pr.composer.remove_draft')}
+                      className="size-5 text-muted-foreground hover:text-destructive">
+                      <X className="size-3" />
+                    </Button>
+                  </Tooltip>
                 </div>
-                <Tooltip content={t('pr.composer.remove_draft')}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={submitting}
-                    onClick={() => reviewDraftStore.removeComment(prKey, c.id)}
-                    aria-label={t('pr.composer.remove_draft')}
-                    className="size-5 text-muted-foreground hover:text-destructive">
-                    <X className="size-3" />
-                  </Button>
-                </Tooltip>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
 
@@ -140,7 +163,7 @@ export function GitHubPrReviewPopover({
             type="button"
             size="sm"
             variant="outline"
-            disabled={submitting || needsBody}
+            disabled={submitting || needsBody || hasStaleComments}
             className="h-7 text-xs"
             onClick={() => void submitReview('COMMENT')}>
             {t('pr.review.comment')}
@@ -149,7 +172,7 @@ export function GitHubPrReviewPopover({
             type="button"
             size="sm"
             variant="destructive"
-            disabled={submitting || needsBody}
+            disabled={submitting || needsBody || hasStaleComments}
             className="h-7 text-xs"
             onClick={() => void submitReview('REQUEST_CHANGES')}>
             {t('pr.review.request_changes')}
@@ -157,7 +180,7 @@ export function GitHubPrReviewPopover({
           <Button
             type="button"
             size="sm"
-            disabled={submitting}
+            disabled={submitting || hasStaleComments}
             className="h-7 text-xs"
             onClick={() => void submitReview('APPROVE')}>
             {t('pr.review.approve')}
@@ -170,32 +193,29 @@ export function GitHubPrReviewPopover({
 
 export function GitHubPrCommentBox({
   detail,
+  value,
+  onChange,
   submitting,
   onAddComment,
   onSetStateWithComment,
   t
 }: {
   readonly detail: Pick<AccountPullRequestDetail, 'state'>
+  readonly value: string
+  readonly onChange: (value: string) => void
   readonly submitting: boolean
   readonly onAddComment: (body: string) => Promise<boolean>
   readonly onSetStateWithComment: (state: 'OPEN' | 'CLOSED', comment?: string) => Promise<boolean>
   readonly t: TranslateFn
 }) {
-  const [commentBody, setCommentBody] = useState('')
-
   const postComment = async () => {
-    const trimmed = commentBody.trim()
+    const trimmed = value.trim()
     if (!trimmed) return
-    if (await onAddComment(trimmed)) {
-      setCommentBody('')
-    }
+    await onAddComment(trimmed)
   }
 
   const postStateComment = async (state: 'OPEN' | 'CLOSED') => {
-    const ok = await onSetStateWithComment(state, commentBody.trim() || undefined)
-    if (ok) {
-      setCommentBody('')
-    }
+    await onSetStateWithComment(state, value.trim() || undefined)
   }
 
   return (
@@ -204,11 +224,11 @@ export function GitHubPrCommentBox({
       className="space-y-2.5 rounded-xl border border-border bg-card p-3.5 shadow-2xs">
       <Textarea.Input
         rows={3}
-        value={commentBody}
-        onChange={(e) => setCommentBody(e.target.value)}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
         placeholder={t('pr.overview.add_comment_placeholder')}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && commentBody.trim() && !submitting) {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && value.trim() && !submitting) {
             e.preventDefault()
             void postComment()
           }
@@ -223,7 +243,7 @@ export function GitHubPrCommentBox({
             disabled={submitting}
             className="h-7 text-xs"
             onClick={() => void postStateComment('CLOSED')}>
-            {commentBody.trim() ? t('pr.composer.comment_and_close') : t('pr.actions.close')}
+            {value.trim() ? t('pr.composer.comment_and_close') : t('pr.actions.close')}
           </Button>
         )}
         {detail.state === 'CLOSED' && (
@@ -234,13 +254,13 @@ export function GitHubPrCommentBox({
             disabled={submitting}
             className="h-7 text-xs"
             onClick={() => void postStateComment('OPEN')}>
-            {commentBody.trim() ? t('pr.composer.comment_and_reopen') : t('pr.actions.reopen')}
+            {value.trim() ? t('pr.composer.comment_and_reopen') : t('pr.actions.reopen')}
           </Button>
         )}
         <Button
           type="button"
           size="sm"
-          disabled={submitting || !commentBody.trim()}
+          disabled={submitting || !value.trim()}
           className="h-7 text-xs"
           onClick={() => void postComment()}>
           {t('pr.overview.post_comment')}

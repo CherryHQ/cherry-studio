@@ -3,6 +3,7 @@ import { CircleDot, GitPullRequest } from 'lucide-react'
 import { appSidebarPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, agentSessionDetailsSlot, agentSessionHeaderSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import { clearAllGitHubUiCaches } from './githubDataCache'
 import { GitHubHeaderControl } from './GitHubHeaderControl'
 import { GitHubIssuesPage } from './GitHubIssuesPage'
 import { GitHubPrInboxPage } from './GitHubPrInboxPage'
@@ -110,5 +111,7 @@ export const githubUiPlugin = defineUiPlugin({
       },
       component: GitHubPrRightPanel
     })
+    ctx.onCacheCleared(() => clearAllGitHubUiCaches())
+    ctx.onDispose(() => clearAllGitHubUiCaches())
   }
 })

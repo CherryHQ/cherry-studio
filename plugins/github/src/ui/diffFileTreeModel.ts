@@ -253,7 +253,21 @@ function parseDiffGitHeader(line: string): { readonly aPath: string; readonly bP
     const bPath = readGitPathToken(rest.slice(firstEnd + 1).trimStart(), 'b/')
     return { aPath, bPath }
   }
-  const splitIdx = rest.indexOf(' b/')
+  if (rest.startsWith('a/')) {
+    const pLen = (rest.length - 5) / 2
+    if (Number.isInteger(pLen) && pLen > 0) {
+      const p = rest.slice(2, 2 + pLen)
+      if (rest === `a/${p} b/${p}`) return { aPath: p, bPath: p }
+    }
+  }
+  const quotedBSplit = rest.indexOf(' "b/')
+  if (quotedBSplit > 0) {
+    return {
+      aPath: stripDiffSidePrefix(rest.slice(0, quotedBSplit), 'a/'),
+      bPath: readGitPathToken(rest.slice(quotedBSplit + 1), 'b/')
+    }
+  }
+  const splitIdx = rest.lastIndexOf(' b/')
   if (splitIdx > 0) {
     return {
       aPath: stripDiffSidePrefix(rest.slice(0, splitIdx), 'a/'),
@@ -422,7 +436,10 @@ function parseSectionFileDiff(sectionLines: readonly string[]): ParsedUnifiedFil
   else if (deletedFileMode || plusPath === null) status = 'D'
   else if (
     (renameFrom && renameTo) ||
-    (headerPaths && headerPaths.aPath && headerPaths.bPath && headerPaths.aPath !== headerPaths.bPath)
+    (typeof minusPath === 'string' && typeof plusPath === 'string' && minusPath !== plusPath) ||
+    (minusPath === undefined &&
+      plusPath === undefined &&
+      Boolean(headerPaths && headerPaths.aPath && headerPaths.bPath && headerPaths.aPath !== headerPaths.bPath))
   ) {
     status = 'R'
   }

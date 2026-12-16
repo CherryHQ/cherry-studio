@@ -32,6 +32,7 @@ function makePr(overrides: Partial<AccountPullRequestItem> & { readonly number: 
     checksPassed: 1,
     checksFailed: 0,
     checksPending: 0,
+    commentsCount: 0,
     categories: ['authored'],
     ...overrides
   }
@@ -107,5 +108,27 @@ describe('prFilterLogic', () => {
         repo: 'CherryHQ/cherry-studio'
       })
     ).toBe(9)
+  })
+
+  it('trusts server-filtered labels when item labels are truncated beyond the fetched subset', () => {
+    const serverMatchedPr = makePr({
+      number: 99,
+      labels: [{ name: 'feature', color: '0e8a16' }]
+    })
+    expect(
+      filterPrItems(
+        [serverMatchedPr],
+        { ...DEFAULT_PR_CLIENT_FILTERS, labels: ['label-31'] },
+        { serverFilteredLabels: ['label-31'] }
+      ).map((p) => p.number)
+    ).toEqual([99])
+
+    expect(
+      filterPrItems(
+        [serverMatchedPr],
+        { ...DEFAULT_PR_CLIENT_FILTERS, labels: ['label-31', 'unmatched'] },
+        { serverFilteredLabels: ['label-31'] }
+      )
+    ).toEqual([])
   })
 })
