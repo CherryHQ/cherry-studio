@@ -535,6 +535,16 @@ export const COMMAND_DEFINITIONS = [
     keybinding: {
       defaultBinding: { default: ['CommandOrControl', 'Shift', 'Tab'], darwin: ['Ctrl', 'Shift', 'Tab'] }
     }
+  }),
+  defineCommand({
+    id: 'voice.realtime.toggle_mute',
+    titleKey: 'voice.realtime.mute',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: { default: ['Alt', 'M'] },
+      when: '!input.focused'
+    }
   })
 ] as const satisfies readonly CommandDefinition[]
 

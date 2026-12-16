@@ -143,6 +143,7 @@ export const MockCherrystudioUI = {
     />
   ),
   Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
+  DialogTrigger: ({ children }: { asChild?: boolean; children?: ReactNode }) => <>{children}</>,
   DialogContent: ({ children, closeOnOverlayClick, showCloseButton, surface, ...props }: any) => {
     void closeOnOverlayClick
     void showCloseButton

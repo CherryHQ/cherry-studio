@@ -326,7 +326,9 @@ export function useAgentMessageListProviderValue({
     () =>
       timeline.rows.filter(({ message, parts }) => {
         if (!parts.length) return true
-        if (message.role === 'system' && parts.every((part) => isHiddenPart(part))) return false
+        // Preserve `data-clear` system rows so MessageFrame renders the New Context divider.
+        if (message.role === 'system' && parts.every((part) => isHiddenPart(part) && part.type !== 'data-clear'))
+          return false
         if (
           message.role === 'system' &&
           message.metadata?.provenance?.source === 'workbuddy' &&

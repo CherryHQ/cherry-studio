@@ -6,6 +6,7 @@ import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useHostActions } from '@cherrystudio/plugin-sdk/ui'
+import { realtimeVoiceService } from '@renderer/services/voice'
 
 import SubWindowApp from '../SubWindowApp'
 
@@ -52,6 +53,7 @@ describe('SubWindowApp', () => {
   })
 
   afterEach(() => {
+    realtimeVoiceService.resetForTest()
     window.matchMedia = originalMatchMedia
     vi.restoreAllMocks()
   })
@@ -122,5 +124,47 @@ describe('SubWindowApp', () => {
       expect(reqSpy).toHaveBeenCalledWith('plugin.list', undefined)
     })
     expect(screen.getByTestId('subwindow-plugin-host-ok')).toHaveTextContent('ok')
+  })
+
+  it('mounts RealtimeVoiceFloatingPill so detached Agent windows keep active call controls', async () => {
+    await i18n.changeLanguage('en-US')
+    const snapshot = {
+      phase: 'listening' as const,
+      supportsWork: false,
+      muted: false,
+      outputMuted: false,
+      outputDeviceId: null,
+      turns: [],
+      userTranscript: '',
+      assistantTranscript: ''
+    }
+    const controller = {
+      subscribe: vi.fn(() => () => {}),
+      getSnapshot: () => snapshot,
+      getSessionId: () => 'detached-rt',
+      start: vi.fn(async () => {}),
+      end: vi.fn(async () => ({})),
+      setMuted: vi.fn()
+    }
+    vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'ai.voice.permission.microphone') return { ok: true, data: { status: 'granted' } }
+      return []
+    })
+
+    await realtimeVoiceService.openCall(
+      {
+        topicId: 'agent-session:detached-1',
+        agentName: 'Detached Agent',
+        modelName: 'GPT Realtime',
+        vendorId: 'openai',
+        providerName: 'OpenAI',
+        options: { topicId: 'agent-session:detached-1', modelId: 'openai::gpt-realtime' }
+      },
+      () => controller as never
+    )
+
+    render(<SubWindowApp />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mute microphone' })).toBeVisible())
+    expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible()
   })
 })

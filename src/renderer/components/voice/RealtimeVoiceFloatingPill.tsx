@@ -156,6 +156,7 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
 
   const expandOrReturn = () => {
     realtimeVoiceService.setMinimized(call.id, false)
+    realtimeVoiceService.requestReturnToSession(call.topicId)
     if (!call.sessionVisible && isAgentSessionTopic(call.topicId)) {
       const sessionId = extractAgentSessionId(call.topicId)
       if (sessionId) {

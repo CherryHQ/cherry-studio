@@ -2,18 +2,13 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
-import { getVoiceVendor } from '@cherrystudio/voice-runtime/catalog'
+import { getRealtimeCapabilities } from '@cherrystudio/voice-runtime/catalog'
 import type { VoiceVendorId } from '@cherrystudio/voice-runtime/contracts'
 import { settingsControlClasses } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { appLanguageOptions } from '@renderer/i18n/languages'
-import {
-  enumerateAudioOutputs,
-  enumerateMicrophones,
-  subscribeMicrophoneChanges,
-  type MicrophoneDevice
-} from '@renderer/services/voice'
+import { enumerateAudioDeviceGroups, subscribeMicrophoneChanges, type MicrophoneDevice } from '@renderer/services/voice'
 
 type DeviceKind = 'input' | 'output'
 const SYSTEM_DEFAULT = 'default'
@@ -36,10 +31,10 @@ export function RealtimeVoiceDevices({
   useEffect(() => {
     let current = true
     const refresh = () => {
-      void Promise.all([enumerateMicrophones(), enumerateAudioOutputs()]).then(
-        ([input, output]) => {
+      void enumerateAudioDeviceGroups().then(
+        ({ microphones, outputs }) => {
           if (!current) return
-          setDevices({ input, output })
+          setDevices({ input: microphones, output: outputs })
           setFailed(false)
         },
         () => {
@@ -113,10 +108,12 @@ const FOLLOW_INTERFACE = '__interface__'
 
 export function RealtimeVoicePreferences({
   vendorId,
+  modelId,
   compact = false,
   savePreference
 }: {
   vendorId?: VoiceVendorId
+  modelId?: string
   compact?: boolean
   savePreference: (write: () => Promise<void>) => void
 }) {
@@ -124,7 +121,7 @@ export function RealtimeVoicePreferences({
   const [language, setLanguage] = usePreference('feature.voice.realtime.language')
   const [sensitivity, setSensitivity] = usePreference('feature.voice.realtime.vad_eagerness')
   const [noiseReduction, setNoiseReduction] = usePreference('feature.voice.realtime.noise_reduction')
-  const capabilities = vendorId && getVoiceVendor(vendorId).realtimeCapabilities
+  const capabilities = vendorId && getRealtimeCapabilities(vendorId, modelId)
   if (
     !capabilities ||
     !(capabilities.supportsLanguage || capabilities.supportsVadEagerness || capabilities.supportsNoiseReduction)

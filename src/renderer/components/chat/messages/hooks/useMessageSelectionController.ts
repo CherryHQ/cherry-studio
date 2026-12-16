@@ -17,6 +17,7 @@ import {
 } from '@renderer/components/chat/messages/utils/messageSelection'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { realtimeVoiceService } from '@renderer/services/voice'
 import type { ExportMessages, MessageExportTarget } from '@renderer/types/messageExport'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
@@ -111,6 +112,14 @@ export function useMessageSelectionController({
     },
     [setIsMultiSelectMode, setSelectedMessageIds, stopLoadAll]
   )
+
+  useEffect(() => {
+    if (!topicId) return
+    return realtimeVoiceService.registerSessionReturn(topicId, () => {
+      exportSelectionEpochRef.current += 1
+      toggleMultiSelectMode(false)
+    })
+  }, [topicId, toggleMultiSelectMode])
 
   useEffect(() => {
     toggleMultiSelectMode(false)

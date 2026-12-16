@@ -5,6 +5,7 @@ import i18n from 'i18next'
 import { useEffect } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import { useActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import type { RealtimeVoiceSnapshot } from '@renderer/services/voice'
@@ -14,6 +15,7 @@ import type * as VoiceServiceModule from '@renderer/services/voice/VoiceService'
 import { RealtimeVoiceDock } from '../RealtimeVoiceDock'
 import { RealtimeVoiceFloatingPill } from '../RealtimeVoiceFloatingPill'
 import { advanceVoiceEnvelope, sampleAnalyserLevel, voiceBarScale } from '../voiceAudioEnvelope'
+import { formatCompactDuration, VoiceSessionMarker } from '../VoiceTranscriptCard'
 import {
   advanceTranscriptReveal,
   isSameUtteranceContinuation,
@@ -34,6 +36,7 @@ const initial: RealtimeVoiceSnapshot = {
 }
 
 const runtime = vi.hoisted(() => ({
+  getSessionId: vi.fn((): string | undefined => 'rt-session-1'),
   start: vi.fn(async () => {}),
   end: vi.fn(async () => ({})),
   setMuted: vi.fn(),
@@ -63,6 +66,7 @@ const hoisted = vi.hoisted(() => {
       return () => listeners.delete(listener)
     }
     getSnapshot = () => state
+    getSessionId = runtime.getSessionId
     start = runtime.start
     end = runtime.end
     setMuted = runtime.setMuted
@@ -85,9 +89,10 @@ const hoisted = vi.hoisted(() => {
 })
 const media = vi.hoisted(() => ({
   micStatus: vi.fn(async () => 'granted'),
-  openMicSettings: vi.fn(async () => {})
+  openMicSettings: vi.fn(async () => {}),
+  endRealtime: vi.fn(async () => ({}))
 }))
-const toastMocks = vi.hoisted(() => ({ error: vi.fn() }))
+const toastMocks = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
 
 function update(patch: Partial<RealtimeVoiceSnapshot>) {
   act(() => {
@@ -105,11 +110,12 @@ vi.mock('@renderer/services/voice/VoiceService', async (importOriginal) => {
     ...original,
     voiceService: {
       getMicrophoneStatus: media.micStatus,
-      openMicrophoneSettings: media.openMicSettings
+      openMicrophoneSettings: media.openMicSettings,
+      endRealtime: media.endRealtime
     }
   }
 })
-vi.mock('@renderer/services/toast', () => ({ toast: { error: toastMocks.error } }))
+vi.mock('@renderer/services/toast', () => ({ toast: { error: toastMocks.error, success: toastMocks.success } }))
 
 const topicId = 'agent-session:sess-1'
 const options = { topicId, modelId: 'openai::gpt-realtime' as const }
@@ -126,9 +132,12 @@ beforeEach(() => {
   hoisted.setState(initial)
   hoisted.listeners.clear()
   for (const mock of Object.values(runtime)) mock.mockClear()
+  runtime.getSessionId.mockReturnValue('rt-session-1')
   runtime.start.mockImplementation(async () => update({ phase: 'listening' }))
   for (const mock of Object.values(media)) mock.mockClear()
+  media.endRealtime.mockResolvedValue({})
   toastMocks.error.mockClear()
+  toastMocks.success.mockClear()
   media.micStatus.mockResolvedValue('granted')
 })
 
@@ -140,10 +149,12 @@ function DockHost({ id = topicId, showSession = true }: { id?: string; showSessi
     return realtimeVoiceService.registerSessionVisible(activeId)
   }, [activeId])
   return (
-    <>
-      {active && !active.minimized && <RealtimeVoiceDock call={active} />}
-      <RealtimeVoiceFloatingPill />
-    </>
+    <CommandContextKeyProvider>
+      <CommandProvider>
+        {active && !active.minimized && <RealtimeVoiceDock call={active} />}
+        <RealtimeVoiceFloatingPill />
+      </CommandProvider>
+    </CommandContextKeyProvider>
   )
 }
 
@@ -443,7 +454,7 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     expect(await screen.findByText('Listening. Ask anything.')).toBeVisible()
   })
 
-  it('surfaces an error toast when hang-up transcript persistence fails cleanly', async () => {
+  it('surfaces a retryable error toast when hang-up transcript persistence fails cleanly', async () => {
     runtime.end.mockResolvedValueOnce({ persistFailed: true })
     await openDockSession()
 
@@ -451,8 +462,166 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
       await realtimeVoiceService.endCall(topicId)
     })
 
-    expect(toastMocks.error).toHaveBeenCalledWith('Could not finish the conversation or save its transcript.')
+    expect(toastMocks.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Could not finish the conversation or save its transcript.',
+        action: expect.objectContaining({
+          label: 'Retry',
+          onClick: expect.any(Function)
+        })
+      })
+    )
     expect(realtimeVoiceService.getSnapshot()).toBeUndefined()
+
+    const retryAction = toastMocks.error.mock.calls[0][0].action
+    await act(async () => {
+      await retryAction.onClick()
+    })
+    expect(media.endRealtime).toHaveBeenCalledWith({ sessionId: 'rt-session-1' })
+    expect(toastMocks.success).toHaveBeenCalledTimes(1)
+  })
+
+  it('serializes competing call replacements while tearing down the previous call', async () => {
+    const firstEnd = Promise.withResolvers<{ persistFailed?: boolean }>()
+    const firstController = {
+      subscribe: vi.fn(() => () => {}),
+      getSnapshot: () => ({ ...initial, phase: 'listening' as const }),
+      getSessionId: () => 'rt-a',
+      start: vi.fn(async () => {}),
+      end: vi.fn(() => firstEnd.promise)
+    } as unknown as InstanceType<typeof hoisted.FakeController>
+    const createdControllers: Array<{ start: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> }> = []
+    const makeReplacementController = () => {
+      const controller = {
+        subscribe: vi.fn(() => () => {}),
+        getSnapshot: () => ({ ...initial, phase: 'listening' as const }),
+        getSessionId: () => `rt-b-${createdControllers.length + 1}`,
+        start: vi.fn(async () => {}),
+        end: vi.fn(async () => ({}))
+      }
+      createdControllers.push(controller)
+      return controller as unknown as InstanceType<typeof hoisted.FakeController>
+    }
+
+    await realtimeVoiceService.openCall(
+      {
+        topicId: 'agent-session:sess-a',
+        modelName: 'GPT Realtime',
+        vendorId: 'openai',
+        providerName: 'OpenAI',
+        options: { topicId: 'agent-session:sess-a', modelId: 'openai::gpt-realtime' }
+      },
+      () => firstController as never
+    )
+
+    const secondInput = {
+      topicId: 'agent-session:sess-b',
+      modelName: 'GPT Realtime',
+      vendorId: 'openai' as const,
+      providerName: 'OpenAI',
+      options: { topicId: 'agent-session:sess-b', modelId: 'openai::gpt-realtime' as const }
+    }
+    const attempt1 = realtimeVoiceService.openCall(secondInput, () => makeReplacementController() as never)
+    const attempt2 = realtimeVoiceService.openCall(secondInput, () => makeReplacementController() as never)
+
+    expect(firstController.end).toHaveBeenCalledTimes(1)
+    expect(createdControllers).toHaveLength(0)
+
+    firstEnd.resolve({})
+    await Promise.all([attempt1, attempt2])
+
+    expect(createdControllers).toHaveLength(1)
+    expect(createdControllers[0].start).toHaveBeenCalledTimes(1)
+    expect(realtimeVoiceService.getSnapshot()?.topicId).toBe('agent-session:sess-b')
+  })
+
+  it('clears the call and surfaces a toast when the controller terminates with an error', async () => {
+    await openDockSession()
+
+    update({ phase: 'error', error: 'timeout' })
+
+    expect(realtimeVoiceService.getSnapshot()).toBeUndefined()
+    expect(toastMocks.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the call language selector for Gemini Live models that ignore languageCode', async () => {
+    const user = userEvent.setup()
+    await realtimeVoiceService.openCall({
+      topicId,
+      modelName: 'Gemini 2.5 Native Audio',
+      vendorId: 'gemini',
+      providerName: 'Gemini',
+      options: { topicId, modelId: 'gemini::gemini-2.5-flash-native-audio-preview-12-2025' }
+    })
+    const { unmount } = render(<DockHost />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Call settings' })).toBeVisible())
+    await user.click(screen.getByRole('button', { name: 'Call settings' }))
+    expect(screen.queryByRole('combobox', { name: 'Call language' })).not.toBeInTheDocument()
+    unmount()
+
+    realtimeVoiceService.resetForTest()
+    await realtimeVoiceService.openCall({
+      topicId,
+      modelName: 'Gemini 3.8 Live',
+      vendorId: 'gemini',
+      providerName: 'Gemini',
+      options: { topicId, modelId: 'gemini::gemini-3.8-live' }
+    })
+    render(<DockHost />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Call settings' })).toBeVisible())
+    await user.click(screen.getByRole('button', { name: 'Call settings' }))
+    expect(screen.getByRole('combobox', { name: 'Call language' })).toBeVisible()
+  })
+
+  it('notifies registered session-return handlers (such as multi-select exit) when returning from the pill', async () => {
+    const onReturn = vi.fn()
+    const unregister = realtimeVoiceService.registerSessionReturn(topicId, onReturn)
+    try {
+      const user = userEvent.setup()
+      await realtimeVoiceService.openCall({
+        topicId,
+        agentName: 'Cherry Assistant',
+        modelName: 'GPT Realtime',
+        vendorId: 'openai',
+        providerName: 'OpenAI',
+        options
+      })
+      render(<DockHost showSession={false} />)
+      const returnButtons = await screen.findAllByRole('button', { name: 'Return to voice session' })
+      await user.click(returnButtons[0])
+      expect(onReturn).toHaveBeenCalledTimes(1)
+    } finally {
+      unregister()
+    }
+  })
+
+  it('restores keyboard focus to the Open button on Escape and localizes transcript durations', async () => {
+    expect(formatCompactDuration(122_000, 'en-US')).toBe('2m 02s')
+    expect(formatCompactDuration(122_000, 'zh-CN')).toContain('分钟')
+    expect(formatCompactDuration(122_000, 'zh-CN')).not.toMatch(/[hms]/)
+
+    const user = userEvent.setup()
+    const startedAt = new Date(2026, 11, 15, 17, 31).getTime()
+    render(
+      <VoiceSessionMarker
+        data={{
+          status: 'stopped',
+          startedAt,
+          endedAt: startedAt + 122_000,
+          durationMs: 122_000,
+          summary: 'Checked build status.',
+          turns: [{ role: 'user', text: 'Check the build.' }]
+        }}
+      />
+    )
+
+    const openButton = screen.getByRole('button', { name: 'Open' })
+    openButton.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(openButton).toHaveFocus()
   })
 
   it('hides the call duration timer until the realtime connection is established', async () => {

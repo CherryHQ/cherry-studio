@@ -1223,6 +1223,19 @@
       "description": "Command shortcut: tab.prev (unified command system)"
     },
     {
+      "targetKey": "shortcut.voice.realtime.toggle_mute",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [
+          "Alt",
+          "M"
+        ],
+        "enabled": true
+      },
+      "status": "classified",
+      "description": "Command shortcut: voice.realtime.toggle_mute (unified command system)"
+    },
+    {
       "targetKey": "menu.presentation_mode",
       "type": "PreferenceTypes.MenuPresentationMode",
       "defaultValue": "cherry",

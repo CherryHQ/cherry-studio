@@ -657,6 +657,38 @@ describe('useAgentMessageListProviderValue', () => {
     )
     expect(result.current.state.messages.map((message) => message.id)).toEqual(['task', 'quoted', 'other'])
   })
+
+  it('preserves data-clear New Context divider rows while hiding hidden system reference rows', () => {
+    const messages: CherryUIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Before clear' }] },
+      { id: 'clear-1', role: 'system', parts: [{ type: 'data-clear', data: {} }] },
+      {
+        id: 'hidden-ref',
+        role: 'system',
+        parts: [{ type: 'text', text: 'Voice reference context', providerMetadata: { cherry: { hidden: true } } }]
+      },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'After clear' }] }
+    ]
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: {
+          id: 'agent-session:clear-test',
+          assistantId: 'agent-1',
+          name: 'Clear Test',
+          messages: [],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          lastActivityAt: '2026-01-01T00:00:00.000Z'
+        },
+        messages,
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor'
+      })
+    )
+    expect(result.current.state.messages.map((message) => message.id)).toEqual(['u1', 'clear-1', 'u2'])
+    expect(result.current.state.messages.find((message) => message.id === 'clear-1')?.isContextBoundary).toBe(true)
+  })
   it('hides only the imported preamble at the actual start, keeping mid-turn pages and normal messages', () => {
     const imported = (id: string, role: CherryUIMessage['role'], text: string): CherryUIMessage => ({
       id,

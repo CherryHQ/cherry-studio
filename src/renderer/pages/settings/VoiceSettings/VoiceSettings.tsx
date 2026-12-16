@@ -82,7 +82,7 @@ import {
   supportsCloudTranscription
 } from '@shared/ai/voice'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
-import type { Model } from '@shared/data/types/model'
+import { type Model, parseUniqueModelId } from '@shared/data/types/model'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import { defaultLanguage as fallbackSampleCatalog } from '@shared/utils/languages'
 
@@ -298,13 +298,19 @@ function VoiceSettings() {
     const enabledProviders = new Map(providers.filter((provider) => provider.isEnabled).map((p) => [p.id, p]))
     const cloudTranscriptionModels: { value: Model['id']; label: string }[] = []
     const cloudSpeechModels: { value: Model['id']; label: string; vendor: VoiceVendorId }[] = []
-    const realtimeModels: typeof cloudSpeechModels = []
+    const realtimeModels: { value: Model['id']; label: string; vendor: VoiceVendorId; apiModelId: string }[] = []
     for (const model of providerModels) {
       const provider = enabledProviders.get(model.providerId)
       if (!provider || !model.isEnabled || !isCloudVoiceModelId(model.id)) continue
       const option = { value: model.id, label: `${model.name} (${provider.name})` }
       const vendor = resolveCloudVoiceVendor(provider)
-      if (supportsCloudRealtime(model, vendor)) realtimeModels.push({ ...option, vendor })
+      if (supportsCloudRealtime(model, vendor)) {
+        realtimeModels.push({
+          ...option,
+          vendor,
+          apiModelId: model.apiModelId ?? parseUniqueModelId(model.id).modelId
+        })
+      }
       if (supportsCloudTranscription(model, vendor)) cloudTranscriptionModels.push(option)
       if (supportsCloudSpeech(model, vendor)) cloudSpeechModels.push({ ...option, vendor })
     }
@@ -1594,7 +1600,11 @@ function VoiceSettings() {
             </SelectContent>
           </Select>
         </SettingRow>
-        <RealtimeVoicePreferences vendorId={realtimeOption?.vendor} savePreference={savePreference} />
+        <RealtimeVoicePreferences
+          vendorId={realtimeOption?.vendor}
+          modelId={realtimeOption?.apiModelId}
+          savePreference={savePreference}
+        />
         <SettingDivider />
         <SettingRow id="setting-voice-realtime-output-device" className="scroll-mt-6 flex-wrap gap-3">
           <SettingRowTitle>{t('settings.voice.realtime.output_device')}</SettingRowTitle>

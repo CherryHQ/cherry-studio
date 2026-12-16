@@ -18,6 +18,7 @@ import {
   voiceService
 } from '@renderer/services/voice'
 import { isMac } from '@renderer/utils/platform'
+import { parseUniqueModelId } from '@shared/data/types/model'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import { RealtimeVoiceDevices, RealtimeVoicePreferences } from './RealtimeVoiceDevices'
@@ -415,6 +416,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                   </div>
                   <RealtimeVoicePreferences
                     vendorId={call.vendorId}
+                    modelId={call.options.modelId ? parseUniqueModelId(call.options.modelId).modelId : undefined}
                     compact
                     savePreference={(write) => void perform(write)}
                   />

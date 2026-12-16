@@ -54,13 +54,33 @@ export function isMediaPermissionDeniedError(error: unknown): boolean {
   )
 }
 
+function realtimeErrorKey(reason: VoiceErrorReason): string {
+  switch (reason) {
+    case 'busy':
+      return 'settings.voice.playback.error.busy'
+    case 'microphone_permission':
+    case 'microphone_unavailable':
+    case 'microphone_unreadable':
+    case 'recording_failed':
+    case 'timeout':
+      return `settings.voice.status.${reason}`
+    default:
+      return 'settings.voice.status.operation_failed'
+  }
+}
+
 export class RealtimeVoiceService {
   private unsubscribeController?: () => void
   pillOffset = { x: 0, y: 0 }
 
   private active?: ActiveRealtimeVoiceCall
+  private transitionToken = 0
+  private pendingTeardown: Promise<void> = Promise.resolve()
+  private pendingOpenTopicId?: string
   private readonly listeners = new Set<() => void>()
   private readonly sessionVisibleCounts = new Map<string, number>()
+  private readonly sessionReturnHandlers = new Map<string, Set<() => void>>()
+  private readonly failedArchiveSessions = new Set<string>()
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -69,17 +89,72 @@ export class RealtimeVoiceService {
 
   getSnapshot = (): ActiveRealtimeVoiceCall | undefined => this.active
 
+  registerSessionReturn(topicId: string, onReturn: () => void): () => void {
+    let handlers = this.sessionReturnHandlers.get(topicId)
+    if (!handlers) {
+      handlers = new Set()
+      this.sessionReturnHandlers.set(topicId, handlers)
+    }
+    handlers.add(onReturn)
+    return () => {
+      handlers.delete(onReturn)
+      if (handlers.size === 0) this.sessionReturnHandlers.delete(topicId)
+    }
+  }
+
+  requestReturnToSession(topicId: string): void {
+    const handlers = this.sessionReturnHandlers.get(topicId)
+    if (!handlers) return
+    for (const handler of [...handlers]) handler()
+  }
+
+  private notifyPersistFailed(sessionId?: string): void {
+    if (sessionId) this.failedArchiveSessions.add(sessionId)
+    toast.error({
+      title: i18n.t('voice.realtime.end_failed'),
+      ...(sessionId && {
+        action: {
+          label: i18n.t('common.retry'),
+          onClick: () => void this.retryFailedArchive(sessionId)
+        }
+      })
+    })
+  }
+
+  async retryFailedArchive(sessionId: string): Promise<boolean> {
+    try {
+      const result = await voiceService.endRealtime({ sessionId })
+      if (result?.persistFailed) {
+        this.notifyPersistFailed(sessionId)
+        return false
+      }
+      this.failedArchiveSessions.delete(sessionId)
+      toast.success(i18n.t('common.success'))
+      return true
+    } catch {
+      this.notifyPersistFailed(sessionId)
+      return false
+    }
+  }
+
   async openCall(
     input: OpenRealtimeVoiceCallInput,
     controllerFactory: () => RealtimeVoiceController = () => new RealtimeVoiceController()
   ): Promise<void> {
     if (this.active?.topicId === input.topicId) {
+      this.transitionToken += 1
+      this.pendingOpenTopicId = undefined
       if (this.active.minimized) this.setMinimized(this.active.id, false)
       return
     }
+    const token = ++this.transitionToken
+    this.pendingOpenTopicId = input.topicId
     if (this.active) {
-      await this.endCall()
+      void this.endActiveCall(this.active)
     }
+    await this.pendingTeardown
+    if (this.transitionToken !== token) return
+    this.pendingOpenTopicId = undefined
     const call: ActiveRealtimeVoiceCall = {
       id: crypto.randomUUID(),
       topicId: input.topicId,
@@ -157,18 +232,39 @@ export class RealtimeVoiceService {
     await this.requestMicrophoneAndStart(callId, false)
   }
 
-  async endCall(topicId?: string): Promise<void> {
-    const current = this.active
-    if (!current) return
-    if (topicId && current.topicId !== topicId) return
+  private endActiveCall(current: ActiveRealtimeVoiceCall): Promise<void> {
+    const sessionId = current.controller.getSessionId?.()
     this.clearCall(current.id)
-    const result = await current.controller.end().catch(() => {
-      toast.error(i18n.t('voice.realtime.end_failed'))
-      return undefined
-    })
-    if (result?.persistFailed) {
-      toast.error(i18n.t('voice.realtime.end_failed'))
+    const teardown = current.controller
+      .end()
+      .then((result) => {
+        if (result?.persistFailed) {
+          this.notifyPersistFailed(sessionId)
+        }
+      })
+      .catch(() => {
+        this.notifyPersistFailed(sessionId)
+      })
+    this.pendingTeardown = this.pendingTeardown.then(
+      () => teardown,
+      () => teardown
+    )
+    return teardown
+  }
+
+  endCall(topicId?: string): Promise<void> {
+    const current = this.active
+    if (current && (!topicId || current.topicId === topicId)) {
+      this.transitionToken += 1
+      this.pendingOpenTopicId = undefined
+      return this.endActiveCall(current)
     }
+    if (!topicId || this.pendingOpenTopicId === topicId) {
+      this.transitionToken += 1
+      this.pendingOpenTopicId = undefined
+      return this.pendingTeardown
+    }
+    return Promise.resolve()
   }
 
   private clearCall(callId: string): void {
@@ -185,7 +281,12 @@ export class RealtimeVoiceService {
     this.unsubscribeController = undefined
     this.pillOffset = { x: 0, y: 0 }
     this.active = undefined
+    this.transitionToken = 0
+    this.pendingTeardown = Promise.resolve()
+    this.pendingOpenTopicId = undefined
     this.sessionVisibleCounts.clear()
+    this.sessionReturnHandlers.clear()
+    this.failedArchiveSessions.clear()
     this.listeners.clear()
   }
 
@@ -217,10 +318,20 @@ export class RealtimeVoiceService {
       }
       if (!this.patch(callId, { primer: undefined, startedAt: Date.now(), connectedAt: undefined })) return
       await target.controller.start(target.options)
-      if (this.active?.id !== callId) return
+      if (this.active?.id !== callId) {
+        // Release microphone and Main lease if another call replaced or ended this one mid-start.
+        await target.controller.end().catch(() => undefined)
+        return
+      }
       // Only a successful start owns a live call. A rejected start keeps its permission or retry UI.
       const onChange = () => {
-        if (target.controller.getSnapshot().phase === 'closed') this.clearCall(callId)
+        const snapshot = target.controller.getSnapshot()
+        if (snapshot.phase === 'closed' || snapshot.phase === 'error') {
+          this.clearCall(callId)
+          if (snapshot.phase === 'error' && snapshot.error && snapshot.error !== 'aborted') {
+            toast.error(i18n.t(realtimeErrorKey(snapshot.error)))
+          }
+        }
       }
       this.unsubscribeController = target.controller.subscribe(onChange)
       onChange()
