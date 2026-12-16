@@ -439,7 +439,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       remove(dir, options)
     })
     try {
-      await expect(manager.uninstall('acme-tools')).rejects.toThrow('cleanup denied')
+      await expect(manager.uninstall('acme-tools')).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
       expect(fs.existsSync(privateDir)).toBe(false)
       expect(fs.existsSync(path.join(pending, 'data', 'private.txt'))).toBe(true)
       await expect(install()).rejects.toThrow('cleanup denied')
@@ -471,7 +471,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     await started.promise
     const retry = pluginHandlers['plugin.uninstall']({ pluginId, cleanupOnly: true }, {} as never)
     resume.resolve(undefined)
-    await Promise.all([install, expect(retry).rejects.toThrow(/installed/i)])
+    await Promise.all([install, expect(retry).rejects.toMatchObject({ code: 'PLUGIN_INSTALLATION_CONFLICT' })])
     expect(pluginInstallationService.getById(pluginId)?.id).toBe(pluginId)
     expect(mcpServerService.listBySourcePluginId(pluginId)).toHaveLength(2)
     expect(fs.existsSync(path.join(tempRoot, 'packages', pluginId, 'plugin.json'))).toBe(true)

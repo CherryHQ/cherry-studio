@@ -147,10 +147,30 @@ describe('SessionMcpConnectorsSection', () => {
       errorText: null
     }
     let currentTasks: McpTaskSummary[] = [makeSummary()]
-    const currentWatches: McpEventSubscriptionSummary[] = [makeWatch()]
+    const currentWatches: McpEventSubscriptionSummary[] = [
+      makeWatch(),
+      makeWatch({
+        id: 'sub-standing',
+        scope: 'agent',
+        sessionId: null,
+        serverId: 'srv-idle',
+        serverName: 'github-mcp',
+        eventName: 'repo.push',
+        lifecycle: 'persistent',
+        instruction: 'Watch repo pushes'
+      }),
+      makeWatch({
+        id: 'sub-foreign',
+        scope: 'session',
+        sessionId: 'sess-other',
+        eventName: 'foreign-event',
+        instruction: 'Should not appear in sess-1'
+      })
+    ]
+    const seenWatchQueries: unknown[] = []
 
     try {
-      mockUseQuery.mockImplementation((path: any) => {
+      mockUseQuery.mockImplementation((path: any, opts?: any) => {
         const [, bump] = useState(0)
         if (path === '/mcp-tasks') {
           return {
@@ -166,6 +186,7 @@ describe('SessionMcpConnectorsSection', () => {
           }
         }
         if (path === '/mcp-event-subscriptions') {
+          seenWatchQueries.push(opts?.query)
           return {
             data: currentWatches,
             isLoading: false,
@@ -198,15 +219,21 @@ describe('SessionMcpConnectorsSection', () => {
       )
 
       await waitFor(() => {
+        expect(seenWatchQueries).toContainEqual({ agentId: 'agent-1' })
         expect(screen.getByText('everything-e2e')).toBeVisible()
         expect(screen.getByText('github-mcp')).toBeVisible()
         expect(screen.getByText('simulate-research-query')).toBeVisible()
         expect(screen.getByText('custom-event')).toBeVisible()
+        expect(screen.getByText('repo.push')).toBeVisible()
+        expect(screen.queryByText('foreign-event')).not.toBeInTheDocument()
         expect(screen.getByTestId('indicator')).toHaveTextContent('active')
       })
 
-      await user.click(screen.getByRole('button', { name: /Pause|暂停/i }))
+      const pauseButtons = screen.getAllByRole('button', { name: /Pause|暂停/i })
+      await user.click(pauseButtons[0])
       expect(requestSpy).toHaveBeenCalledWith('mcp.events.pause_subscription', { subscriptionId: 'sub-1' })
+      await user.click(pauseButtons[1])
+      expect(requestSpy).toHaveBeenCalledWith('mcp.events.pause_subscription', { subscriptionId: 'sub-standing' })
 
       currentTasks = [
         makeSummary({

@@ -939,8 +939,7 @@ export class McpEventSubscriptionService extends BaseService {
         name: `${row.serverName}: ${row.eventName}`,
         workspace: { type: 'system' }
       },
-      'conversation',
-      row.id
+      'conversation'
     )
     if (row.reuseSession) {
       application.get('DbService').withWriteTx((tx) => {

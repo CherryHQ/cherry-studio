@@ -21,6 +21,7 @@ import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import { normalizeFolderKey, resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 import type {
@@ -951,9 +952,9 @@ export class PluginManagerService extends BaseService {
       if (options?.cleanupOnly) {
         // A queued retry must never remove a replacement installed by another window.
         if (pluginInstallationService.getById(pluginId)) {
-          throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Cannot retry cleanup for an installed plugin')
+          throw new IpcError(pluginErrorCodes.INSTALLATION_CONFLICT, 'Cannot retry cleanup for an installed plugin')
         }
-        this.recoverUninstall(pluginId)
+        this.finishUninstall(pluginId)
         return
       }
       await this.uninstallLocked(pluginId)
@@ -1047,8 +1048,16 @@ export class PluginManagerService extends BaseService {
       runtimeState: 'disposed',
       generation: 0
     })
-    this.recoverUninstall(pluginId)
+    this.finishUninstall(pluginId)
     logger.info('Uninstalled plugin package', { pluginId })
+  }
+
+  private finishUninstall(pluginId: string): void {
+    try {
+      this.recoverUninstall(pluginId)
+    } catch (error) {
+      throw new IpcError(pluginErrorCodes.CLEANUP_PENDING, error instanceof Error ? error.message : String(error))
+    }
   }
 
   private async recoverPendingUninstalls(): Promise<void> {
