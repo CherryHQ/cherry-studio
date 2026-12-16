@@ -1504,7 +1504,15 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...PLUGIN_COMMON_ISOLATION_PATTERNS, PLUGIN_UI_BAN]
+          patterns: [
+            ...PLUGIN_COMMON_ISOLATION_PATTERNS,
+            PLUGIN_UI_BAN,
+            {
+              group: ['@pierre/diffs', '@pierre/diffs/**'],
+              message:
+                'Plugins must not import @pierre/diffs directly. Contribute a DiffSourceProvider through agentDiffSourceSlot instead.'
+            }
+          ]
         }
       ]
     }

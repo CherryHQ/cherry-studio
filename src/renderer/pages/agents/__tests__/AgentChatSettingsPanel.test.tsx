@@ -9,6 +9,7 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as TabHooks from '@renderer/hooks/tab'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import AgentChat from '../AgentChat'
@@ -298,9 +299,9 @@ vi.mock('../components/AgentRightPane', () => {
   return {
     AgentRightPane: {
       Scope: MockAgentRightPaneScope,
-      DetailsLayout: ({ children }: PropsWithChildren) => <>{children}</>,
       Shell: ({ children }: PropsWithChildren) => <>{children}</>,
       Viewport: () => <div data-testid="agent-right-pane-viewport" />,
+      BottomViewport: () => null,
       Shortcuts: () => <button type="button">Shortcuts</button>
     },
     AgentTaskProgressCapsule: () => null,
@@ -312,7 +313,8 @@ vi.mock('../components/AgentRightPane', () => {
       openArtifactFile: agentRightPanePropsMock.openArtifactFile,
       previewInputFileInRightPane: vi.fn()
     }),
-    useOptionalAgentRightPaneActions: () => undefined
+    useOptionalAgentRightPaneActions: () => undefined,
+    useOptionalAgentWorkbench: () => null
   }
 })
 
@@ -432,6 +434,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
@@ -871,6 +874,7 @@ describe('AgentChat workspace environment', () => {
   })
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false

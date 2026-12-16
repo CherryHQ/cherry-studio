@@ -1,10 +1,17 @@
 import { use, useDeferredValue, useMemo } from 'react'
 
+import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  CHERRY_CUSTOM_TOOL_TYPE,
+  CHERRY_MCP_SERVER,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
 import { parsePartialToolInput } from '../model/textBudget'
-import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
+import { getToolCallErrorText, getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { NavigateToolInline } from '../NavigateTool'
 import { isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
 import { StreamingContext, toolPhaseToStatus } from '../shared/GenericTools'
@@ -21,7 +28,6 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     isAskUserQuestionToolName(wireName) ||
     isAskUserQuestionToolName(displayName) ||
     isSubagentToolCall(originalView) ||
-    displayName === 'WebSearch' ||
     displayName === 'WebFetch' ||
     displayName === 'ToolSearch' ||
     wireName === 'mcp__assistant__navigate' ||
@@ -85,10 +91,18 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
       ? { approved: false, ...(execution.reason ? { reason: execution.reason } : {}) }
       : undefined)
 
+  const isCherryToMarkdownTool =
+    (canonical?.kind === 'custom' && canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN) ||
+    ((!identity.mcp ||
+      normalizeCherryMcpServerId(identity.mcp.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS ||
+      normalizeCherryMcpServerId(identity.mcp.serverName) === CHERRY_MCP_SERVER.CHERRY_TOOLS) &&
+      stripCherryBuiltinPrefixes(identity.wireName) === TO_MARKDOWN_TOOL_NAME)
+
   return (
     <>
       <AgentToolCallCard
         toolCallId={identity.toolCallId}
+        toolTaskId={wireName === 'bash' || wireName === 'powershell' ? identity.toolTaskId : undefined}
         toolName={identity.displayName}
         input={effectiveInput}
         output={rawOutput as ToolOutput | undefined}
@@ -96,7 +110,9 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
         isStreaming={isLoading}
         status={effectiveStatus}
         hasError={hasError}
+        errorText={getToolCallErrorText(view)}
         isCherrySessionTool={isCherrySessionToolResponse(view)}
+        isCherryToMarkdownTool={isCherryToMarkdownTool}
         openFlowOnClick={isSubagentTool}
         showInlineDetails={!isSubagentTool}
       />

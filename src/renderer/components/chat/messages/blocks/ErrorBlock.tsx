@@ -21,7 +21,8 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
-import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -45,8 +46,11 @@ const ErrorBlock: React.FC<Props> = ({ partId, error, message }) => {
 function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string | undefined {
   const exit = getClaudeCodeExitInfo(error)
   if (!exit) return undefined
-  const { reference, exitCode, exitSignal } = exit
-  if (exitCode !== undefined) return t('error.claude_code_exit.code', { code: exitCode, reference })
+  const { reference, exitCode, exitSignal, exitStatusName } = exit
+  if (exitCode !== undefined) {
+    const code = exitStatusName ? `${exitCode} (${exitStatusName})` : exitCode
+    return t('error.claude_code_exit.code', { code, reference })
+  }
   if (exitSignal !== undefined) return t('error.claude_code_exit.signal', { signal: exitSignal, reference })
   return t('error.claude_code_exit.start', { reference })
 }
@@ -130,12 +134,12 @@ const ErrorMessage: React.FC<{
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
 
-  // Skip generic HTTP advice that conflicts with the diagnosis (429 quota, 400 content filter).
+  // Skip generic HTTP advice that conflicts with the provider diagnosis.
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && category === 'content')
+    !(errorStatus === 400 && (category === 'content' || category === 'quota' || category === 'context_length'))
   ) {
     return (
       <span>
@@ -173,7 +177,9 @@ const MessageErrorInfo: React.FC<{
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   const isOutputTruncation =
     errorI18nKey === 'output_token_limit_reached' ||
-    (!errorI18nKey && errorMessage === 'Durable response ended: length')
+    (!errorI18nKey &&
+      (errorMessage === 'Durable response ended: length' ||
+        (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
     : typeof errorI18nKey === 'string'

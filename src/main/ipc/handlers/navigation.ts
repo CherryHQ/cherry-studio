@@ -25,6 +25,7 @@ export const navigationHandlers: IpcHandlersFor<typeof navigationRequestSchemas>
     if (senderId) {
       application.get('ProtocolService').onMainRendererReady(senderId)
       markMainRendererReadyForTabAttach(senderId)
+      application.get('RuntimeQuitConfirmationService').onMainRendererReady(senderId)
     }
   },
   'navigation.ack_open_route': async ({ requestId }, { senderId }) => {

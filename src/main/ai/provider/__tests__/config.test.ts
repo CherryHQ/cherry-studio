@@ -101,19 +101,48 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/**
- * The shared tail of providerToAiSdkConfig wraps the proxy-aware customFetch
- * with the reasoning-parameter fallback (#24593), so `settings.fetch` is never
- * identical to customFetch anymore. Assert delegation instead: a passthrough
- * request (200, no reasoning fields) must still land on net.fetch, Chromium's
- * proxy-aware stack.
- */
+// The reasoning fallback and compatible-chat SSE filter must still delegate
+// requests to Chromium's proxy-aware net.fetch.
 async function expectFetchDelegatesToCustomFetch(fetchFn: unknown) {
   expect(fetchFn).toEqual(expect.any(Function))
   vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
   await (fetchFn as typeof fetch)('https://example.com/v1/chat/completions', { method: 'POST', body: '{}' })
   expect(net.fetch).toHaveBeenCalled()
 }
+
+describe('SSE keepalive routing', () => {
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const heartbeat = 'data: : keepalive\n\n'
+
+  it.each([
+    [chat, undefined, 'openai-compatible', ': <omitted keepalive>\n'],
+    [undefined, undefined, 'openai-compatible', ': <omitted keepalive>\n'],
+    [chat, 'openai', 'openai-chat', heartbeat],
+    [responses, 'openai', 'openai', heartbeat],
+    [responses, undefined, 'open-responses', heartbeat],
+    [chat, 'openrouter', 'openrouter', heartbeat],
+    [chat, 'openai-compatible', 'moonshot', heartbeat, 'moonshot'],
+    [ENDPOINT_TYPE.OPENAI_EMBEDDINGS, undefined, 'openai-compatible', heartbeat]
+  ] as const)(
+    'routes %s with family %s to %s',
+    async (endpoint, adapterFamily, expectedId, expectedBody, presetProviderId?: string) => {
+      const provider = makeProvider({
+        id: 'custom',
+        presetProviderId,
+        endpointConfigs: { [endpoint ?? chat]: { baseUrl: 'https://example.test/v1', adapterFamily } }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: endpoint ? [endpoint] : [] })
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe(expectedId)
+      vi.mocked(net.fetch).mockResolvedValueOnce(
+        new Response(heartbeat, { headers: { 'content-type': 'text/event-stream' } })
+      )
+      const response = await config.providerSettings.fetch!('https://example.test/v1')
+      expect(await response.text()).toBe(expectedBody)
+    }
+  )
+})
 
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
   it.each([

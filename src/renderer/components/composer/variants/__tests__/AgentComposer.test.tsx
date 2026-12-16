@@ -11,6 +11,7 @@ import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { MODALITY } from '@cherrystudio/provider-registry'
 import * as ui from '@cherrystudio/ui'
 import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
@@ -20,11 +21,12 @@ import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
+import SendMessageButton from '@renderer/components/SendMessageButton'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
-import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
@@ -42,7 +44,7 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { FileUIPart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 
 import { installSyncRafMock } from '../../../../../../tests/__mocks__/requestAnimationFrame'
@@ -93,6 +95,7 @@ const mocks = vi.hoisted(() => ({
   updateModel: vi.fn(),
   updateSession: vi.fn(),
   reassignSessionAgent: vi.fn(),
+  executeCommand: vi.fn(),
   setFiles: vi.fn(),
   setSelectedKnowledgeBases: vi.fn(),
   inputAdapterFocus: vi.fn(),
@@ -621,7 +624,7 @@ vi.mock('@renderer/hooks/useCherryCloudQuotaExhaustion', () => ({
 }))
 
 vi.mock('@renderer/hooks/command', () => ({
-  useCommandRuntime: () => ({ execute: vi.fn() }),
+  useCommandRuntime: () => ({ execute: mocks.executeCommand }),
   useCommandHandler: (key: string, handler: () => void, options?: Record<string, unknown>) => {
     mocks.shortcutHandlers.set(key, handler)
     mocks.shortcutOptions.set(key, options)
@@ -1108,6 +1111,229 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
     render(<>{mocks.surfaceProps?.queueContent}</>)
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
+  })
+
+  describe('Work image input', () => {
+    const image = {
+      ...file,
+      id: 'png',
+      fileTokenSourceId: 'png',
+      name: 'photo.png',
+      origin_name: 'photo.png',
+      path: '/tmp/photo.png',
+      ext: '.png',
+      type: FILE_TYPE.IMAGE
+    }
+    const composer = (props: Partial<TestComposerProps> = {}) => (
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+        resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }}
+        {...props}
+      />
+    )
+    const send = async (steer = false) => {
+      const { text, tokens, onSendDraft } = mocks.surfaceProps!
+      await act(async () => {
+        await onSendDraft(
+          { text, tokens: tokens.map((token, index) => ({ ...token, index, textOffset: text.length })) },
+          { steer }
+        )
+      })
+    }
+    const notice = () => <>{mocks.surfaceProps?.queueContent}</>
+    const noticeText = 'agent.input.non_vision_image.blocked'
+    const switchModel = 'chat.input.quota_notice.switch_model'
+    const remove = 'agent.input.non_vision_image.remove_image'
+
+    beforeEach(() => {
+      mocks.files = [image]
+      const request = mocks.ipcApiRequest.getMockImplementation()!
+      mocks.ipcApiRequest.mockImplementation((route, input) =>
+        route === 'file.get_metadata' && input.path === '/p/fe-1.png'
+          ? Promise.resolve({ kind: 'file', mime: 'image/png', size: 42, mtime: 0 })
+          : request(route, input)
+      )
+      mocks.executeCommand.mockClear()
+    })
+
+    it('sends a workspace PNG selected through @ for a checksum', async () => {
+      mocks.files = []
+      const path = '/workspace/probe.png'
+      mocks.listDirectoryEntries.mockResolvedValue([{ path, isDirectory: false }])
+      const request = mocks.ipcApiRequest.getMockImplementation()!
+      mocks.ipcApiRequest.mockImplementation((route, input) =>
+        route === 'file.batch_get_metadata'
+          ? Promise.resolve({ [path]: { kind: 'file', mime: 'image/png', size: 42, mtime: 0 } })
+          : request(route, input)
+      )
+      const view = render(composer())
+      const source = mocks.surfaceProps!.suggestionSources![0]
+      const { editor } = buildComposerEditorMock()
+      const items = await source.items({ query: 'probe', editor })
+      const item = items.find((candidate) => candidate.label === 'probe.png')
+      if (!item?.id) throw new Error('Expected a PNG suggestion')
+      item.command?.({ editor, range: { from: 0, to: 0 }, item, query: 'probe' })
+      view.rerender(composer())
+      const text = 'Compute the SHA-256 checksum of this file'
+      act(() => mocks.surfaceProps?.onTextChange(text))
+      render(notice())
+      expect(mocks.surfaceProps?.tokens).toMatchObject([
+        { kind: 'file', label: 'probe.png', payload: { type: FILE_TYPE.IMAGE } }
+      ])
+      expect(screen.getByText(noticeText)).toBeVisible()
+      expect.soft(mocks.surfaceProps?.sendDisabled).toBe(false)
+      expect.soft(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'text', text }),
+          expect.objectContaining({
+            type: 'file',
+            url: 'file:///workspace/probe.png',
+            filename: 'probe.png',
+            mediaType: 'image/png'
+          })
+        ])
+      )
+      expect(mocks.createInternalEntry).not.toHaveBeenCalled()
+    })
+
+    it('offers model selection and sends an uploaded image by managed path', async () => {
+      render(composer())
+      act(() => mocks.surfaceProps?.onTextChange('hello'))
+      render(<SendMessageButton disabled={mocks.surfaceProps!.sendDisabled} sendMessage={send} shortcutLabel="Enter" />)
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'false')
+      expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+      render(notice())
+      expect(screen.getByText(noticeText).closest('[role="status"]')).toHaveAttribute(
+        'data-ui',
+        'agent.composer.non-vision-image-notice'
+      )
+      fireEvent.click(screen.getByRole('button', { name: switchModel }))
+      expect(mocks.executeCommand).toHaveBeenCalledWith('chat.model.select')
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({
+          type: 'file',
+          url: 'file:///p/fe-1.png',
+          filename: 'photo.png',
+          mediaType: 'image/png'
+        })
+      )
+    })
+
+    it.each([
+      { text: 'hello', mixed: false },
+      { text: 'hello', mixed: true },
+      { text: '', mixed: false }
+    ])(
+      'removes only images when model selection is unavailable (text "$text", mixed $mixed)',
+      async ({ text, mixed }) => {
+        const notes = { ...file, type: FILE_TYPE.TEXT, path: '/workspace/notes.md' }
+        if (mixed) {
+          mocks.files = [image, notes, { ...image, id: 'second', fileTokenSourceId: 'second', path: '/tmp/second.png' }]
+        }
+        const props = {
+          canChangeModel: false,
+          launchOptions: {
+            initialDraft: { text, tokens: [] },
+            editing: { messageId: 'message-1', onCancel: vi.fn() }
+          }
+        }
+        const view = render(composer(props))
+        act(() => mocks.surfaceProps?.onTextChange(text))
+        const slot = render(notice())
+        expect(screen.queryByRole('button', { name: switchModel })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: remove }))
+        view.rerender(composer(props))
+        slot.rerender(notice())
+        expect(screen.queryByText(noticeText)).toBeNull()
+        expect(mocks.surfaceProps?.tokens.map((token) => token.label)).toEqual(mixed ? ['notes.md'] : [])
+        expect(mocks.surfaceProps?.text).toBe(text)
+        expect(mocks.surfaceProps?.sendDisabled).toBe(!text)
+        if (text) {
+          await send()
+          expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+          if (mixed) {
+            expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+              expect.objectContaining({ filename: 'notes.md' })
+            )
+          }
+        }
+      }
+    )
+
+    it.each([
+      { capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] },
+      { capabilities: [], inputModalities: [MODALITY.IMAGE] }
+    ])('keeps the image when switching to a vision model %j', async (vision) => {
+      const view = render(composer())
+      const slot = render(notice())
+      expect(screen.getByText(noticeText)).toBeInTheDocument()
+      view.rerender(composer({ resolvedModel: { ...model, ...vision } }))
+      slot.rerender(notice())
+      expect(screen.queryByText(noticeText)).toBeNull()
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      await send()
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({ filename: 'photo.png', mediaType: 'image/png' })
+      )
+    })
+
+    it('allows text alone on the same non-vision model', async () => {
+      mocks.files = []
+      render(composer())
+      act(() => mocks.surfaceProps?.onTextChange('hello'))
+      render(notice())
+      expect(screen.queryByText(noticeText)).toBeNull()
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('queues a busy image draft', async () => {
+      render(composer({ isStreaming: true }))
+      await send()
+      expect(mocks.sendMessage).not.toHaveBeenCalled()
+      expect(getQueueDock()?.props.items).toHaveLength(1)
+    })
+
+    it('steers a busy image draft immediately', async () => {
+      render(composer({ isStreaming: true }))
+      await send(true)
+      expect(getQueueDock()).toBeFalsy()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({ filename: 'photo.png', mediaType: 'image/png' })
+      )
+    })
+
+    it.each(['claude-code', 'local'] as const)('allows images for %s', async (type) => {
+      render(
+        composer({
+          resolvedAgent: {
+            ...createControlledAgent(),
+            type,
+            localRuntime:
+              type === 'local'
+                ? { presetId: 'cursor', enabled: true, args: [], env: {}, providerId: 'cursor' }
+                : undefined
+          }
+        })
+      )
+      render(notice())
+      expect(screen.queryByText(noticeText)).toBeNull()
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('suggests a subscription after a provider ran out of quota, until the user sends or moves to Cherry Cloud', () => {
@@ -6749,6 +6975,97 @@ describe('AgentComposer', () => {
     await restore(false)
     expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'Queued question', tokens: [] })
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('captures generated text once into an immutable draft attachment and refuses another conversation', async () => {
+    const { unmount } = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const failed = async () => {
+      throw new Error('capture failed')
+    }
+    for (let i = 0; i < 128; i++) {
+      expect(
+        await attachGeneratedText({
+          intentId: String(i),
+          topicId: 'agent-session:session-1',
+          name: 'output.txt',
+          capture: failed
+        })
+      ).toEqual({ kind: 'failed' })
+    }
+    let text = 'original output'
+    const capture = vi.fn(async () => text)
+    expect(
+      await attachGeneratedText({ intentId: 'other', topicId: 'agent-session:other', name: 'output.txt', capture })
+    ).toEqual({ kind: 'unavailable' })
+    expect(capture).not.toHaveBeenCalled()
+    let result
+    await act(async () => {
+      result = await attachGeneratedText({
+        intentId: 'capture',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture
+      })
+    })
+    expect(result).toMatchObject({ kind: 'attached' })
+    text = 'replaced output'
+    await act(async () => {
+      await attachGeneratedText({
+        intentId: 'capture',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture
+      })
+    })
+    expect(mocks.files).toHaveLength(1)
+    const attachment = mocks.files[0]
+    if (!('blob' in attachment) || !(attachment.blob instanceof Blob)) throw new Error('Missing captured text')
+    const capturedBlob = attachment.blob
+    const captured = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(capturedBlob)
+    })
+    expect(captured).toBe('original output')
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('cancels an unfinished generated attachment when its Composer disappears', async () => {
+    const { unmount } = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const pending = Promise.withResolvers<string>()
+    const result = attachGeneratedText({
+      intentId: 'late',
+      topicId: 'agent-session:session-1',
+      name: 'output.txt',
+      capture: () => pending.promise
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    unmount()
+    expect(await result).toEqual({ kind: 'cancelled' })
+    pending.resolve('late output')
+    await Promise.resolve()
+    expect(mocks.files).toEqual([])
   })
 
   it('attaches a file or folder from the file pane once, and only in its own session', async () => {

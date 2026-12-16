@@ -514,11 +514,9 @@ const AgentPage = () => {
       })
       if (session.id === visibleSession?.id) {
         setActiveSession(session)
-      } else {
-        activateSession(session)
       }
     },
-    [activateSession, invalidateCache, setActiveSession, visibleSession?.id]
+    [invalidateCache, setActiveSession, visibleSession?.id]
   )
 
   const createAndActivateEmptySession = useCallback(
@@ -1134,7 +1132,7 @@ const AgentPage = () => {
     () =>
       activeResourceKind
         ? {
-            className: 'relative',
+            className: 'relative bg-transparent',
             hideLeftPane: true,
             content: (
               <ConversationResourceView
@@ -1149,7 +1147,7 @@ const AgentPage = () => {
   )
   const historyRecordsCenter = historyRecordsActive
     ? {
-        className: 'relative',
+        className: 'relative bg-transparent',
         hideLeftPane: true,
         content: (
           <HistoryRecordsView

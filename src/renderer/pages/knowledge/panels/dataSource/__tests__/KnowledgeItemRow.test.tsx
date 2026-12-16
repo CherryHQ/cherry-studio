@@ -1,9 +1,13 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import enUs from '@renderer/i18n/locales/en-us.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED } from '@shared/data/types/knowledge'
 
@@ -165,7 +169,7 @@ vi.mock('@renderer/components/command', async () => {
 })
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
+  useTranslation: vi.fn(() => ({
     i18n: {
       language: 'zh-CN'
     },
@@ -200,7 +204,7 @@ vi.mock('react-i18next', () => ({
       }
       return translations[key] ?? key
     }
-  })
+  }))
 }))
 
 const defaultHandlers = {
@@ -216,6 +220,7 @@ const defaultHandlers = {
 describe('KnowledgeItemRow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(useTranslation).mockReset()
     mockUseQuery.mockReturnValue({
       data: undefined,
       isLoading: false,
@@ -258,6 +263,45 @@ describe('KnowledgeItemRow', () => {
     const nameCell = within(screen.getByRole('row')).getAllByRole('gridcell')[1]
     expect(within(nameCell).getByText(failureReason)).toBeVisible()
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('updates the same failed OCR row and tooltip when switching languages both ways', async () => {
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en-US',
+      keySeparator: false,
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn } }
+    })
+    const user = userEvent.setup()
+    const item = {
+      ...createFileItem({ id: 'file-1' }),
+      status: 'failed' as const,
+      error: 'local_ocr_model_not_downloaded'
+    }
+    await vi.mocked(useTranslation).withImplementation(
+      () => useRealTranslation(undefined, { i18n }),
+      async () => {
+        render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+        const row = within(screen.getByRole('row'))
+        const key = 'knowledge.error.local_ocr_model_not_downloaded'
+        expect(row.getByText(enUs[key])).toBeVisible()
+        await user.hover(row.getByLabelText(enUs[key]))
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(enUs[key])
+        for (const [language, expected] of [
+          ['zh-CN', zhCn[key]],
+          ['en-US', enUs[key]]
+        ]) {
+          await act(async () => {
+            await i18n.changeLanguage(language)
+          })
+          expect(row.getByText(expected)).toBeVisible()
+          expect(screen.getByRole('tooltip')).toHaveTextContent(expected)
+        }
+      }
+    )
   })
 
   it('keeps the complete failure reason accessible from the status badge', async () => {

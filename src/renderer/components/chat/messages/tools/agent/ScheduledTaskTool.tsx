@@ -22,7 +22,7 @@ import type { ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import type { ScheduledTaskResult } from './scheduledTaskResult'
+import type { ScheduledTaskResult } from '../model/scheduledTaskResult'
 
 // Loaded on first edit: the editor pulls in selectors and lists that most cards never open.
 const SelectableTaskFormDialog = lazy(async () => {

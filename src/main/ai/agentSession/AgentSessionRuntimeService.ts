@@ -130,6 +130,7 @@ import {
   findProviderExchangeAttempt,
   finishProviderExchangeAttempt
 } from '../observability'
+import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
@@ -149,6 +150,7 @@ import type {
   AgentSessionUsageCapture,
   FollowupEditOwner
 } from '../runtime/types'
+import { NativeContextUnavailableError } from '../runtime/types'
 import type { AgentMessageStreamSource, AgentPartChange, ExecutionPart, MessageStreamEvent } from '../streamManager'
 import {
   finalizeInterruptedParts,
@@ -197,7 +199,12 @@ import { AgentSessionUsageAttribution } from './AgentSessionUsageAttribution'
 import { childTimelines } from './childTimelines'
 import { validateEditedInput } from './editInput'
 import { resolveLocalContext, resolveLocalSessionBinding } from './localContext'
-import { bindNativeInput, markLocalInput, nativeOutcomeTerminal } from './nativeSubmission'
+import {
+  bindNativeInput,
+  markLocalInput,
+  nativeOutcomeTerminal,
+  normalizeWorkOutputTruncationError
+} from './nativeSubmission'
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
@@ -254,6 +261,8 @@ export interface BeginAgentSessionTurnInput {
   assistantMessageId: string
   userMessage?: AgentSessionMessageEntity
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -290,6 +299,8 @@ export interface AgentSessionRuntimeSnapshot {
 }
 
 export interface AgentSessionInteractionState {
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   currentTurn: 'none' | 'interactive' | 'headless'
   userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -325,6 +336,8 @@ type AgentSessionRun = {
   parentId?: string
   origin?: AutonomousTurnOrigin
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
@@ -341,6 +354,8 @@ type QueuedAgentSessionInput = {
   steer?: boolean
   /** The follow-up must open a responder-less/headless turn. */
   headless?: boolean
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -485,9 +500,13 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'ClaudeCodeWarmQueryManager',
   'AutomationReplService',
   'LocalAgentMcpBridgeService',
+  'TerminalService',
+  'AgentWorkspaceStorageService',
   'RuntimeActivityService'
 ])
 export class AgentSessionRuntimeService extends BaseService {
+  private readonly workspaceChanges = new Set<string>()
+  private readonly workspaceUsage = new WeakMap<AgentRuntimeConnection, string>()
   private readonly forks = new AgentSessionForkOperations()
   private readonly interactiveLocalSessions = new Map<WindowId, string>()
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
@@ -497,7 +516,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly autoSettledBeforePresentation = new Set<string>()
 
   assertSessionWritable(sessionId: string): void {
-    if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
+    if (this.workspaceChanges.has(sessionId) || this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing)
+      throw new AgentSessionEditError('busy')
   }
 
   assertSessionEditable(sessionId: string, ownEdit = false): void {
@@ -531,6 +551,17 @@ export class AgentSessionRuntimeService extends BaseService {
     const parts = snapshot.user.data.parts ?? []
     await validateEditedInput(parts)
     return { messageId, version: snapshot.version, parts }
+  }
+
+  async changeWorkspace<T>(sessionId: string, commit: () => Promise<T>): Promise<T> {
+    this.assertSessionWritable(sessionId)
+    if (this.isSessionBusy(sessionId)) throw new AgentSessionEditError('busy')
+    this.workspaceChanges.add(sessionId)
+    try {
+      return await commit()
+    } finally {
+      this.workspaceChanges.delete(sessionId)
+    }
   }
 
   editSession<T>(
@@ -575,6 +606,8 @@ export class AgentSessionRuntimeService extends BaseService {
   public readonly onApprovalRequested: Event<ApprovalRequestedEvent> = this._onApprovalRequested.event
   private readonly _onTurnTerminal = new Emitter<AgentSessionTurnTerminalEvent>()
   readonly onTurnTerminal: Event<AgentSessionTurnTerminalEvent> = this._onTurnTerminal.event
+  private readonly _onInteractiveTurnStarted = new Emitter<{ sessionId: string }>()
+  readonly onInteractiveTurnStarted: Event<{ sessionId: string }> = this._onInteractiveTurnStarted.event
   private readonly _onRuntimeIdle = new Emitter<{ sessionId: string }>()
   readonly onRuntimeIdle: Event<{ sessionId: string }> = this._onRuntimeIdle.event
   private runtimeActivity?: Disposable
@@ -1122,11 +1155,16 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? []) ?? [],
       fastMode: input.fastMode === true,
       headless: input.headless === true,
+      ...(input.headless === true && input.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
+      ...(input.headless === true && input.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       permissionModeOverride: input.permissionModeOverride,
       trustedNotifyChannels: input.trustedNotifyChannels
     })
     const { turnId } = turn
     agentSessionMessageService.linkReply(input.sessionId, turn.taskIds, input.assistantMessageId)
+    if (input.headless !== true) {
+      this._onInteractiveTurnStarted.fire({ sessionId: input.sessionId })
+    }
 
     // Prewarming can replace the entry while prepareBranch awaits closure, so recheck before reuse.
     if (
@@ -1781,6 +1819,8 @@ export class AgentSessionRuntimeService extends BaseService {
     message: AgentSessionMessageEntity,
     opts: {
       headless?: boolean
+      autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
       permissionModeOverride?: AgentPermissionMode
       trustedNotifyChannels?: readonly NotifyChannel[]
       messageSnapshot?: MessageSnapshot
@@ -1836,6 +1876,8 @@ export class AgentSessionRuntimeService extends BaseService {
       fastMode,
       steer: !opts.followUp,
       ...(headless ? { headless } : {}),
+      ...(headless && opts.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
+      ...(headless && opts.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       ...(opts.permissionModeOverride ? { permissionModeOverride: opts.permissionModeOverride } : {}),
       ...(trustedNotifyChannels !== undefined ? { trustedNotifyChannels } : {}),
       ...(messageSnapshot ? { messageSnapshot } : {})
@@ -2130,7 +2172,7 @@ export class AgentSessionRuntimeService extends BaseService {
    * `beginTurn`.
    */
   isSessionBusy(sessionId: string): boolean {
-    if (this.forks.edits.has(sessionId)) return true
+    if (this.workspaceChanges.has(sessionId) || this.forks.edits.has(sessionId)) return true
     const entry = this.entries.get(sessionId)
     if (!entry) return false
     return entry.closing === true || !!entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)
@@ -2600,6 +2642,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.presentedApprovals.clear()
     this.autoSettledBeforePresentation.clear()
     this._onTurnTerminal.dispose()
+    this._onInteractiveTurnStarted.dispose()
     this._onRuntimeIdle.dispose()
   }
 
@@ -2935,46 +2978,58 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
-      // The owner's entry may still be closing; passing it lets a successful retry finish that close.
-      retryClose: (connection, sessionId) =>
-        this.closeRuntimeConnection(
-          connection,
-          [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection) ?? sessionId,
-          true
-        )
+      retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
     }
-    const connection = await driver.connect(request).catch((error: unknown) => {
+    const session = agentSessionService.getById(entry.sessionId)
+    const workspace = session.workspace
+    const cwd = getSessionWorkingDirectory(session)
+    const storage = application.get('AgentWorkspaceStorageService')
+    const usageId = await storage.acquireUsage({
+      sessionId: entry.sessionId,
+      cwd,
+      owner: { kind: 'runtime', contextId: attemptId }
+    })
+    let released = false
+    request.onStartupReleased = () => {
+      released = true
+    }
+    const connection = await driver.connect(request).catch(async (error: unknown) => {
+      if (
+        released ||
+        error instanceof NativeContextUnavailableError ||
+        (driver.type === 'local' && isAgentSessionWorkspaceError(error))
+      ) {
+        storage.releaseUsage(usageId)
+      } else {
+        storage.markUsageUnconfirmed(usageId)
+      }
       if (error instanceof LocalAgentSessionRestoreError)
         this.publishLocalSessionInfo(entry, null, { restoreUnavailable: true })
       throw error
     })
     const attempt = this.connectionAttempts.get(entry)
     const interrupt = attempt?.id === attemptId && attempt.interrupt
+    if (this.workspaceUsage.has(connection)) storage.releaseUsage(usageId)
+    else this.workspaceUsage.set(connection, usageId)
     const owner = connection.contextId && this.entryForContext(entry.sessionId, connection.contextId)
     if (owner && owner !== entry && this.currentConnection(owner) === connection) {
       if (this.isCurrentEntry(entry)) throw new AgentSessionEditError('busy')
       return false
     }
-    let staleLocal = false
-    if (connection.localRuntime) {
-      try {
-        staleLocal = (await connection.reconcile(target)) !== 'current'
-      } catch (error) {
-        await this.closeRuntimeConnection(connection, entry, false, interrupt)
-        throw error
-      }
-    }
-    if (
-      staleLocal ||
-      !this.isCurrentGeneration(entry, attemptId) ||
-      entry.closing ||
-      !this.connectionTargetEquals(entry, target)
-    ) {
-      await this.closeRuntimeConnection(connection, entry, false, interrupt)
-      return false
-    }
-
+    const stale = () =>
+      !this.isCurrentGeneration(entry, attemptId) || entry.closing || !this.connectionTargetEquals(entry, target)
     try {
+      const staleLocal = connection.localRuntime && !stale() && (await connection.reconcile(target)) !== 'current'
+      const current = staleLocal || stale() ? undefined : agentSessionService.getById(entry.sessionId)
+      if (
+        !current ||
+        current.workspace.id !== workspace.id ||
+        current.workspace.path !== workspace.path ||
+        getSessionWorkingDirectory(current) !== cwd
+      ) {
+        await this.closeRuntimeConnection(connection, entry, false, interrupt)
+        return false
+      }
       if (localOverrides && !(await this.restoreLocalSessionOverrides(entry, connection, attemptId, localOverrides))) {
         await this.closeRuntimeConnection(connection, entry, false, interrupt)
         return false
@@ -4544,7 +4599,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, {
         type: 'runtime-terminal',
         turn,
-        outcome: { status: 'error', error }
+        outcome: { status: 'error', error: normalizeWorkOutputTruncationError(error) }
       })
     } else if (isAbortError(error)) {
       // Expected when a turn was interrupted/closed — the connection ending is not a fault.
@@ -4950,6 +5005,10 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: pending.knowledgeBaseIds,
       fastMode: pending.fastMode,
       headless: pending.headless,
+      ...(pending.headless === true && pending.autoApproveHeadlessTools === true
+        ? { autoApproveHeadlessTools: true }
+        : {}),
+      ...(pending.headless === true && pending.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       permissionModeOverride: pending.permissionModeOverride,
       trustedNotifyChannels: pending.trustedNotifyChannels
     })
@@ -5086,12 +5145,29 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
-    if (execution.kind === 'run-handoff')
-      return { currentTurn, userResponse: execution.reply.turn.headless ? 'unavailable' : 'stream' }
+    if (execution.kind === 'run-handoff') {
+      const replyTurn = execution.reply.turn
+      return {
+        currentTurn,
+        userResponse: replyTurn.headless ? 'unavailable' : 'stream',
+        ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
+          ? { autoApproveHeadlessTools: true }
+          : {}),
+        ...(replyTurn.headless === true && replyTurn.readonlyEventTurn === true ? { readonlyEventTurn: true } : {})
+      }
+    }
+    const unattended: AgentSessionInteractionState = {
+      currentTurn,
+      userResponse: 'unavailable',
+      ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
+        ? { autoApproveHeadlessTools: true }
+        : {}),
+      ...(currentTurn === 'headless' && turn?.readonlyEventTurn === true ? { readonlyEventTurn: true } : {})
+    }
     const backgroundResponder = getAgentSessionRuntimeOccupancy(entry.runtimeState)?.background?.responder
     if (backgroundResponder) {
       if (backgroundResponder === 'headless') {
-        return { currentTurn, userResponse: 'unavailable' }
+        return unattended
       }
       // A background wake is deliberately an independent interaction. It must not attach approval
       // UI to a prior turn's stream merely because the receive-only projection is still opening.
@@ -5100,7 +5176,7 @@ export class AgentSessionRuntimeService extends BaseService {
         hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
       return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
     }
-    if (currentTurn !== 'interactive') return { currentTurn, userResponse: 'unavailable' }
+    if (currentTurn !== 'interactive') return unattended
     const hasStream =
       hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
     return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
@@ -5630,6 +5706,26 @@ export class AgentSessionRuntimeService extends BaseService {
     void this.closeRuntimeConnection(connection, entry)
   }
 
+  private retryConnectionClose(connection: AgentRuntimeConnection, sessionId: string) {
+    // A retained archive close needs its original entry to finish after the connection drains.
+    const entry = [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection)
+    return this.closeRuntimeConnection(connection, entry ?? sessionId, true)
+  }
+
+  async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    for (const [sessionId, connections] of this.failedClosures) {
+      for (const connection of connections) {
+        if (this.workspaceUsage.get(connection) !== usageId && !connection.ownsRecoveryUsage?.(usageId)) continue
+        await this.retryConnectionClose(connection, sessionId)
+        return true
+      }
+    }
+    for (const driver of runtimeDriverRegistry.getAgentSessionDrivers()) {
+      if (await driver.retryWorkspaceCleanup?.(usageId)) return true
+    }
+    return false
+  }
+
   private async closeRuntimeConnection(
     connection: AgentRuntimeConnection | undefined,
     owner: AgentSessionRuntimeEntry | string,
@@ -5664,6 +5760,11 @@ export class AgentSessionRuntimeService extends BaseService {
           : close()
       await Promise.race([
         Promise.resolve(closing).then(() => {
+          const usageId = this.workspaceUsage.get(connection)
+          if (usageId) {
+            this.workspaceUsage.delete(connection)
+            application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
+          }
           const failed = this.failedClosures.get(sessionId)
           const completedLate = failed?.delete(connection)
           this.failedClosureResumeTokens.delete(connection)
@@ -5681,6 +5782,8 @@ export class AgentSessionRuntimeService extends BaseService {
         })
       ])
     } catch (error) {
+      const usageId = this.workspaceUsage.get(connection)
+      if (usageId) application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(usageId)
       const failed = this.failedClosures.get(sessionId) ?? new Set<AgentRuntimeConnection>()
       failed.add(connection)
       if (resumeToken) this.failedClosureResumeTokens.set(connection, resumeToken)

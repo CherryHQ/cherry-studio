@@ -101,16 +101,19 @@ export class JobService {
   }
 
   list(filter: JobListFilter = {}): JobSnapshot[] {
-    const db = this.getDb()
+    return this.listTx(this.getDb(), filter)
+  }
+
+  listTx(tx: DbOrTx, filter: JobListFilter = {}): JobSnapshot[] {
     const conditions = this.listConditions(filter)
 
     const baseQuery = conditions.length
-      ? db
+      ? tx
           .select()
           .from(jobTable)
           .where(and(...conditions))
           .orderBy(desc(jobTable.createdAt), desc(jobTable.id))
-      : db.select().from(jobTable).orderBy(desc(jobTable.createdAt), desc(jobTable.id))
+      : tx.select().from(jobTable).orderBy(desc(jobTable.createdAt), desc(jobTable.id))
 
     // SQLite uses LIMIT -1 for an unbounded offset. Drizzle omits a negative numeric limit unless it is bound.
     const rows = baseQuery
@@ -142,7 +145,11 @@ export class JobService {
   }
 
   getById(id: string): JobSnapshot | null {
-    const [row] = this.getDb().select().from(jobTable).where(eq(jobTable.id, id)).limit(1).all()
+    return this.getByIdTx(this.getDb(), id)
+  }
+
+  getByIdTx(tx: DbOrTx, id: string): JobSnapshot | null {
+    const [row] = tx.select().from(jobTable).where(eq(jobTable.id, id)).limit(1).all()
     return row ? this.rowToSnapshot(row) : null
   }
 
@@ -548,12 +555,40 @@ export class JobService {
    * gives a deterministic "newest" pick.
    */
   getActiveByType(type: string): JobRow[] {
-    return this.getDb()
+    return this.getActiveByTypeTx(this.getDb(), type)
+  }
+
+  getActiveByTypeTx(tx: DbOrTx, type: string): JobRow[] {
+    return tx
       .select()
       .from(jobTable)
       .where(and(eq(jobTable.type, type), inArray(jobTable.status, ACTIVE_JOB_STATUSES)))
       .orderBy(desc(jobTable.createdAt), desc(jobTable.id))
       .all()
+  }
+
+  /**
+   * Return jobs of `type` that have a non-null top-level `metadata[metadataKey]`
+   * marker, ordered oldest-updated first so retry sweeps process backlogs fairly.
+   */
+  listByMetadataKeyPresent(
+    type: string,
+    metadataKey: string,
+    opts?: { limit?: number; offset?: number }
+  ): JobSnapshot[] {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(metadataKey)) {
+      throw new Error(`Invalid job metadata key: ${metadataKey}`)
+    }
+    const jsonPath = `$.${metadataKey}`
+    const rows = this.getDb()
+      .select()
+      .from(jobTable)
+      .where(and(eq(jobTable.type, type), sql`json_extract(${jobTable.metadata}, ${jsonPath}) IS NOT NULL`))
+      .orderBy(asc(jobTable.updatedAt), asc(jobTable.id))
+      .limit(sql.placeholder('limit'))
+      .offset(opts?.offset ?? 0)
+      .all({ limit: opts?.limit ?? -1 })
+    return rows.map((r) => this.rowToSnapshot(r))
   }
 
   /**

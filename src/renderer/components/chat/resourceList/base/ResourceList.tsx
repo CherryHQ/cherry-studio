@@ -104,7 +104,7 @@ function Frame({ className, presentation = 'left-panel', active = true, ref, ...
           data-resource-list-presentation={presentation}
           data-resource-list-variant={meta.variant}
           className={cn(
-            'flex min-h-0 flex-1 flex-col overflow-hidden bg-background p-1.5 text-foreground',
+            'flex min-h-0 flex-1 flex-col overflow-hidden p-1.5 text-foreground',
             presentationClassNames.frame,
             className
           )}
@@ -208,8 +208,8 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         ref={ref}
         variant={variant}
         className={cn(
-          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg py-1 text-sm shadow-none transition-all duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
-          icon ? 'px-1.5' : 'px-2.5',
+          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg text-sm shadow-none transition-all duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
+          icon ? 'px-1.5 py-0.5' : 'px-2.5 py-1',
           command ? 'w-full shrink' : 'flex-1',
           className
         )}
@@ -238,7 +238,7 @@ function HeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-4!',
+        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-4!',
         className
       )}
       {...props}
@@ -259,7 +259,7 @@ function GroupHeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center gap-0 rounded-md p-0 text-muted-foreground! leading-none shadow-none hover:bg-muted hover:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-3.5! [&_svg]:shrink-0',
+        'inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center gap-0 rounded-md p-0 text-muted-foreground! leading-none shadow-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-3.5! [&_svg]:shrink-0',
         className
       )}
       {...props}

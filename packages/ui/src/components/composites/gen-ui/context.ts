@@ -7,6 +7,8 @@ import type { GenUiImageComponent } from './image'
 export interface GenUiContextValue {
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
+  /** Whether this `render_ui` input is still streaming. */
+  streaming: boolean
   missingFieldHint?: string
   imageComponent?: GenUiImageComponent
   resolveImagePath?: (path: string) => string | undefined
@@ -19,6 +21,7 @@ export interface GenUiContextValue {
 
 export const GenUiContext = createContext<GenUiContextValue>({
   interactive: false,
+  streaming: false,
   fields: new Map(),
   valueOf: () => undefined,
   setValue: () => {},

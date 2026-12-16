@@ -30,15 +30,23 @@ type AppItem = {
 }
 
 const uiMocks = vi.hoisted(() => ({
+  isLinux: false,
   isMac: false,
+  isWin: false,
   sortableCalls: [] as any[],
   contextMenuOpenChange: undefined as ((open: boolean) => void) | undefined
 }))
 
 vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
   ...(await importOriginal()),
+  get isLinux() {
+    return uiMocks.isLinux
+  },
   get isMac() {
     return uiMocks.isMac
+  },
+  get isWin() {
+    return uiMocks.isWin
   }
 }))
 
@@ -49,7 +57,6 @@ vi.mock('@cherrystudio/ui', async () => {
   const { Button } = await vi.importActual<typeof ButtonModule>('@cherrystudio/ui/components/primitives/button')
   return {
     Button,
-    ...(await vi.importActual('@cherrystudio/ui/components/primitives/separator')),
     Tooltip: (await vi.importActual<typeof TooltipModule>('@cherrystudio/ui/components/primitives/tooltip')).Tooltip,
     ...menuList,
     ...popover,
@@ -131,7 +138,9 @@ const entries: ResolvedSidebarEntry[] = items.map(appEntry)
 const INTERMEDIATE_WIDTH = SIDEBAR_ICON_WIDTH + 30
 
 afterEach(() => {
+  uiMocks.isLinux = false
   uiMocks.isMac = false
+  uiMocks.isWin = false
   vi.useRealTimers()
   uiMocks.sortableCalls.length = 0
   uiMocks.contextMenuOpenChange = undefined
@@ -241,6 +250,16 @@ describe('Sidebar resize handle', () => {
     expect(getSidebarDisplayWidth(SIDEBAR_FULL_THRESHOLD)).toBe(SIDEBAR_FULL_THRESHOLD)
   })
 
+  it.each(['macOS', 'Windows', 'Linux'])('renders a 48px icon sidebar on %s', (platform) => {
+    uiMocks.isMac = platform === 'macOS'
+    uiMocks.isWin = platform === 'Windows'
+    uiMocks.isLinux = platform === 'Linux'
+
+    const { container } = render(<Sidebar width={SIDEBAR_ICON_WIDTH} setWidth={vi.fn()} entries={entries} />)
+
+    expect(container.firstElementChild).toHaveStyle({ width: '48px' })
+  })
+
   it('normalizes persisted intermediate widths to icon width', () => {
     expect(normalizeSidebarWidth(SIDEBAR_ICON_WIDTH)).toBe(SIDEBAR_ICON_WIDTH)
     expect(normalizeSidebarWidth(INTERMEDIATE_WIDTH)).toBe(SIDEBAR_ICON_WIDTH)
@@ -259,72 +278,46 @@ describe('Sidebar resize handle', () => {
     expect(setWidth).toHaveBeenLastCalledWith(SIDEBAR_FULL_THRESHOLD)
   })
 
-  it.each([
-    { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
-    { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
-    { name: 'floating', width: 0, isFloating: true }
-  ])('renders the $name account entry as an accessible header button', async ({ width, isFloating }) => {
-    const user = userEvent.setup()
-    const onAccountClick = vi.fn()
-    render(
-      <Sidebar
-        width={width}
-        setWidth={vi.fn()}
-        entries={entries}
-        user={{ name: 'User', onClick: onAccountClick }}
-        isFloating={isFloating}
-        renderUserTrigger={(trigger: ReactElement) => <div data-testid="header-account-trigger">{trigger}</div>}
-      />
-    )
+  describe.each(['macOS', 'Windows', 'Linux'] as const)('%s account placement', (platform) => {
+    it.each([
+      { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
+      { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
+      { name: 'floating', width: 0, isFloating: true }
+    ])('keeps the $name account entry after navigation and settings', async ({ width, isFloating }) => {
+      uiMocks.isLinux = platform === 'Linux'
+      uiMocks.isMac = platform === 'macOS'
+      uiMocks.isWin = platform === 'Windows'
+      const user = userEvent.setup()
+      const onAccountClick = vi.fn()
+      const props = {
+        width,
+        setWidth: vi.fn(),
+        entries,
+        user: { name: 'User', onClick: onAccountClick },
+        isFloating,
+        actions: <button type="button">Settings</button>
+      }
+      const { rerender } = render(<Sidebar {...props} />)
 
-    const accountButton = screen.getByRole('button', { name: 'User' })
+      const expectFooterAccount = () => {
+        const accountButton = screen.getByRole('button', { name: 'User' })
+        for (const name of ['Chat', 'Settings']) {
+          expect(
+            screen.getByRole('button', { name }).compareDocumentPosition(accountButton) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).toBeTruthy()
+        }
+      }
 
-    expect(screen.getByTestId('header-account-trigger')).toContainElement(accountButton)
-    expect(
-      accountButton.compareDocumentPosition(screen.getByRole('button', { name: 'Chat' })) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-    await user.click(accountButton)
-    expect(onAccountClick).toHaveBeenCalledOnce()
-  })
+      expectFooterAccount()
+      rerender(<Sidebar {...props} isFullscreen />)
+      expectFooterAccount()
+      rerender(<Sidebar {...props} />)
+      expectFooterAccount()
 
-  it.each([
-    { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
-    { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
-    { name: 'floating', width: 0, isFloating: true }
-  ])('moves the macOS $name account entry between footer and fullscreen header', ({ width, isFloating }) => {
-    uiMocks.isMac = true
-    const props = {
-      width,
-      setWidth: vi.fn(),
-      entries,
-      user: { name: 'User' },
-      isFloating,
-      actions: <button type="button">Settings</button>
-    }
-    const { rerender } = render(<Sidebar {...props} />)
-
-    const accountButton = screen.getByRole('button', { name: 'User' })
-    for (const name of ['Chat', 'Settings']) {
-      expect(
-        screen.getByRole('button', { name }).compareDocumentPosition(accountButton) & Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy()
-    }
-
-    rerender(<Sidebar {...props} isFullscreen />)
-    expect(screen.getAllByRole('button', { name: 'User' })).toHaveLength(1)
-    expect(
-      screen
-        .getByRole('button', { name: 'User' })
-        .compareDocumentPosition(screen.getByRole('button', { name: 'Chat' })) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-
-    rerender(<Sidebar {...props} />)
-    expect(
-      screen
-        .getByRole('button', { name: 'Settings' })
-        .compareDocumentPosition(screen.getByRole('button', { name: 'User' })) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: 'User' }))
+      expect(onAccountClick).toHaveBeenCalledOnce()
+    })
   })
 
   it('exposes account menu state and restores focus to its macOS footer trigger', async () => {
@@ -457,6 +450,24 @@ describe('Sidebar resize handle', () => {
     await user.click(screen.getByRole('button', { name: 'Remove from Sidebar' }))
 
     expect(onRemove).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the floating sidebar visible and inert until its exit finishes', async () => {
+    vi.useFakeTimers()
+    const props = { width: 0, setWidth: vi.fn(), entries, isFloating: true }
+    const { rerender } = render(<Sidebar {...props} />)
+    const shortcut = screen.getByRole('button', { name: 'Chat' })
+
+    rerender(<Sidebar {...props} floatingOpen={false} />)
+
+    expect(shortcut).toBeVisible()
+    expect(shortcut.closest('[inert]')).not.toBeNull()
+
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync()
+    })
+
+    expect(shortcut).not.toBeInTheDocument()
   })
 
   it('keeps the floating sidebar open while a context menu is open', () => {
@@ -763,13 +774,22 @@ describe('Sidebar resize handle', () => {
 
 describe('Sidebar icon presentation', () => {
   it.each([
-    [SIDEBAR_FULL_THRESHOLD, { slotSize: 18, glyphSize: 16 }],
-    [SIDEBAR_ICON_WIDTH, { slotSize: 24, glyphSize: 18 }]
-  ])('uses one fixed icon slot at width %s', (width, expectedPresentation) => {
+    { name: 'full sidebar', width: SIDEBAR_FULL_THRESHOLD, isMac: false, slotSize: 18, glyphSize: 16 },
+    {
+      name: 'compact sidebar on Windows and Linux',
+      width: SIDEBAR_ICON_WIDTH,
+      isMac: false,
+      slotSize: 24,
+      glyphSize: 17
+    },
+    { name: 'compact macOS sidebar', width: SIDEBAR_ICON_WIDTH, isMac: true, slotSize: 24, glyphSize: 18 }
+  ])('uses consistent icon sizing in the $name', ({ width, isMac, slotSize, glyphSize }) => {
+    uiMocks.isMac = isMac
+    const renderIcon = vi.fn(() => <span />)
     const mixedEntries: ResolvedSidebarEntry[] = ['glyph', 'avatar'].map((kind) => ({
       key: kind,
       label: kind,
-      renderIcon: () => <span>{kind}</span>,
+      renderIcon,
       isActive: false,
       onOpen: vi.fn()
     }))
@@ -780,9 +800,10 @@ describe('Sidebar icon presentation', () => {
     expect(slots).toHaveLength(2)
     for (const slot of slots) {
       expect(slot).toHaveStyle({
-        width: `${expectedPresentation.slotSize}px`,
-        height: `${expectedPresentation.slotSize}px`
+        width: `${slotSize}px`,
+        height: `${slotSize}px`
       })
     }
+    expect(renderIcon).toHaveBeenCalledWith({ slotSize, glyphSize, active: false })
   })
 })

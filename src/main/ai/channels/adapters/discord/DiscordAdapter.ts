@@ -226,6 +226,9 @@ class DiscordAdapter extends ChannelAdapter {
   private resumeGatewayUrl: string | null = null
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectAbort: AbortController | null = null
+  // Bumped on disconnect and each startGateway attempt so unsettled fetches cannot hijack a newer session.
+  private connectAttemptId = 0
   private isConnecting = false
   private shouldStop = false
 
@@ -249,18 +252,28 @@ class DiscordAdapter extends ChannelAdapter {
   protected override async performConnect(signal: AbortSignal): Promise<void> {
     if (!this.botToken) throw new Error('Discord bot token is required')
     this.shouldStop = false
+    this.reconnectAttempts = 0
+    this.abortReconnect()
     await this.startGateway(signal)
     this.log.info('Discord bot started')
   }
 
   protected override async performDisconnect(): Promise<void> {
     this.shouldStop = true
+    this.connectAttemptId++
+    this.isConnecting = false
+    this.abortReconnect()
     for (const controller of this.streamingControllers.values()) {
       controller.dispose()
     }
     this.streamingControllers.clear()
     this.cleanup()
     this.log.info('Discord bot stopped')
+  }
+
+  override abortConnect(): void {
+    super.abortConnect()
+    this.abortReconnect()
   }
 
   // ─── Gateway Connection ───────────────────────────────────────
@@ -282,14 +295,15 @@ class DiscordAdapter extends ChannelAdapter {
   }
 
   private async startGateway(signal?: AbortSignal): Promise<void> {
-    if (this.isConnecting || this.shouldStop) return
+    if (this.isConnecting || this.shouldStop || signal?.aborted) return
     this.isConnecting = true
+    const attemptId = ++this.connectAttemptId
 
     try {
       this.cleanup()
 
       const gatewayUrl = this.resumeGatewayUrl ?? (await this.getGatewayUrl(signal))
-      if (signal?.aborted || this.shouldStop) return
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       const wsUrl = `${gatewayUrl}?v=10&encoding=json`
       this.log.info('Connecting to Discord gateway', { url: wsUrl })
 
@@ -330,13 +344,18 @@ class DiscordAdapter extends ChannelAdapter {
         })
       })
     } catch (error) {
-      if (signal?.aborted || this.shouldStop) return
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       this.log.error('Failed to start Discord gateway', {
         error: error instanceof Error ? error.message : String(error)
       })
       this.scheduleReconnect()
     } finally {
-      this.isConnecting = false
+      if (this.connectAttemptId === attemptId) {
+        this.isConnecting = false
+        if (this.reconnectAbort?.signal === signal) {
+          this.reconnectAbort = null
+        }
+      }
     }
   }
 
@@ -843,6 +862,11 @@ class DiscordAdapter extends ChannelAdapter {
     }
   }
 
+  private abortReconnect(): void {
+    this.reconnectAbort?.abort()
+    this.reconnectAbort = null
+  }
+
   private cleanup(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
@@ -867,8 +891,10 @@ class DiscordAdapter extends ChannelAdapter {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      if (!this.shouldStop) {
-        this.startGateway().catch((err) => {
+      if (!this.shouldStop && !this.isConnecting) {
+        const controller = new AbortController()
+        this.reconnectAbort = controller
+        this.startGateway(controller.signal).catch((err) => {
           this.log.error('Reconnect failed', {
             error: err instanceof Error ? err.message : String(err)
           })

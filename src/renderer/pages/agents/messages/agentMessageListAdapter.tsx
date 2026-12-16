@@ -52,6 +52,7 @@ import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
+import { buildAgentSessionTurnDiffModel } from '../diff/agentTurnDiffModel'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
@@ -61,6 +62,7 @@ import {
   settleAgentSessionImageActionRequest
 } from './agentSessionImageActionBus'
 import type { AgentTimelineRow } from './agentTimeline'
+import { AgentTurnDiffBar } from './AgentTurnDiffBar'
 import { useAgentTimeline } from './useAgentTimeline'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
@@ -153,6 +155,7 @@ interface AgentMessageListParams {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   previewInputFile?: MessageListActions['previewInputFile']
@@ -227,6 +230,7 @@ export function useAgentMessageListProviderValue({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   previewInputFile,
   openBrowserUrl,
   openExternalUrl,
@@ -565,6 +569,68 @@ export function useAgentMessageListProviderValue({
     }),
     [renderConfig]
   )
+
+  const turnDiffModel = useMemo(
+    () =>
+      normalInteractionsEnabled && openDiffReview
+        ? buildAgentSessionTurnDiffModel(timelineMessages, displayPartsByMessageId, workspacePath)
+        : null,
+    [displayPartsByMessageId, normalInteractionsEnabled, openDiffReview, timelineMessages, workspacePath]
+  )
+
+  const turnDiffBarCacheRef = useRef(
+    new Map<
+      string,
+      {
+        fingerprint: string
+        onReview: MessageListActions['openDiffReview']
+        node: ReactNode
+      }
+    >()
+  )
+
+  const messageFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
+    if (!normalInteractionsEnabled || !openDiffReview || !turnDiffModel || turnDiffModel.turns.length === 0) {
+      turnDiffBarCacheRef.current.clear()
+      return undefined
+    }
+    const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
+    const nextMap = new Map<string, ReactNode>()
+    const nextCache = new Map<
+      string,
+      {
+        fingerprint: string
+        onReview: MessageListActions['openDiffReview']
+        node: ReactNode
+      }
+    >()
+
+    for (const row of visibleRows) {
+      if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
+      if (row.isRunBoundary === false) continue
+      const status = row.message.metadata?.status
+      if (status === 'pending' || liveIds.has(row.id)) continue
+
+      const turnId = row.sourceMessageId ?? row.id
+      const summary = turnDiffModel.turnById.get(turnId)
+      if (!summary) continue
+
+      const cached = turnDiffBarCacheRef.current.get(row.id)
+      const node =
+        cached && cached.fingerprint === summary.fingerprint && cached.onReview === openDiffReview ? (
+          cached.node
+        ) : (
+          <AgentTurnDiffBar summary={summary} onReview={openDiffReview} />
+        )
+
+      nextMap.set(row.id, node)
+      nextCache.set(row.id, { fingerprint: summary.fingerprint, onReview: openDiffReview, node })
+    }
+
+    turnDiffBarCacheRef.current = nextCache
+    return nextMap.size > 0 ? nextMap : undefined
+  }, [displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, turnDiffModel, visibleRows])
+
   const state = useMemo<MessageListState>(
     () => ({
       topic,
@@ -590,6 +656,7 @@ export function useAgentMessageListProviderValue({
             }
           : undefined,
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
+      messageFooters,
       isInitialLoading: isLoading && messageItems.length === 0,
       hasOlder,
       messageNavigation,
@@ -620,6 +687,7 @@ export function useAgentMessageListProviderValue({
       messageActivityStore,
       messageTail,
       afterMessages,
+      messageFooters,
       normalInteractionsEnabled,
       timeline.parts,
       renderActiveTurnStatus,
@@ -703,6 +771,7 @@ export function useAgentMessageListProviderValue({
       sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       openCitationsPanel,
       openAgentToolFlow,
+      openDiffReview,
       abortTool,
       bindMessageRuntime,
       bindMessageGroupRuntime,
@@ -747,6 +816,7 @@ export function useAgentMessageListProviderValue({
       openBrowserUrl,
       openExternalUrl,
       openAgentToolFlow,
+      openDiffReview,
       openPath,
       respondToolApproval,
       resolvePath,

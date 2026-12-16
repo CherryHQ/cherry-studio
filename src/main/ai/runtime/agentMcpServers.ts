@@ -67,11 +67,13 @@ export function buildAgentMcpServers(
   agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  contextId?: string
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
+    agentId: agent.id,
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,
@@ -87,6 +89,7 @@ export function buildAgentMcpServers(
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
   })
 
+  const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
       const serverSnapshot = mcpServerSnapshots?.get(mcpId)
@@ -101,6 +104,16 @@ export function buildAgentMcpServers(
         throw new Error(`MCP server not found in request snapshot: ${mcpId}`)
       }
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
+      const existingMount = mountedMcpServerIds.get(legacyServer.id)
+      if (existingMount !== undefined) {
+        logger.warn('Skipping duplicate MCP server mount with the same server id', {
+          serverId: legacyServer.id,
+          mcpId,
+          existingMount
+        })
+        continue
+      }
+      mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,
@@ -128,6 +141,7 @@ export function buildAgentMcpServers(
         agentId: agent.id,
         agentDataPath,
         sessionId: session.id,
+        contextId,
         workspaceSource,
         workspacePath: workingDirectory,
         trustedNotifyChannels: notificationContext.channels,

@@ -67,6 +67,7 @@ import { sanitizeConversationTitle } from '@shared/utils/conversationTitle'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { ensureAgentSessionRootTx } from './agentSessionMessageTree'
+import { evictAgentWorkbenchTabGroups } from './agentWorkbenchTabGroupsStore'
 import {
   deleteImportedHistoryTx,
   findImportedSessionTx,
@@ -300,6 +301,7 @@ export class AgentSessionService {
   notifyPurged(sessionIds: readonly string[]): void {
     if (sessionIds.length === 0) return
     this.notifyReadModelChange(sessionIds, 'membership')
+    evictAgentWorkbenchTabGroups(sessionIds)
     notifyDataApiDataChange([
       { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership' },
       { endpoint: '/agent-sessions/:sessionId/messages/:messageId' },
@@ -1002,7 +1004,10 @@ export class AgentSessionService {
       'membership'
     )
     getDataService('AgentSessionMessageService').publishDeliveryChanges(result.deliveryResults)
-    if (result.deletedDuplicateSessionIds.length > 0) pinService.notifyPurged()
+    if (result.deletedDuplicateSessionIds.length > 0) {
+      evictAgentWorkbenchTabGroups(result.deletedDuplicateSessionIds)
+      pinService.notifyPurged()
+    }
     return {
       session: result.session,
       created: result.created,
@@ -1401,11 +1406,14 @@ export class AgentSessionService {
     return { row, clearedTaskScheduleIds, artifactOwnershipChanged }
   }
 
+  assertWorkspaceChangeAllowed(id: string): void {
+    this.assertSessionHasNoMessagesTx(application.get('DbService').getDb(), id)
+  }
+
   /**
    * Replace a session's workspace. Only an empty session (no messages) may
    * change its workspace; once a conversation has started the binding is
-   * permanent. Lives on `PUT /agent-sessions/:id/workspace` rather than the
-   * generic PATCH because it creates/deletes the backing system workspace row.
+   * permanent. The lifecycle service coordinates runtime admission before this transaction.
    */
   setWorkspace(id: string, source: AgentSessionWorkspaceSource): AgentSessionEntity {
     withSqliteErrors(
@@ -1585,7 +1593,10 @@ export class AgentSessionService {
     publishTaskReadModelChanges(result.taskScheduleIds)
     getDataService('AgentSessionMessageService').publishDeliveryChanges(result.deliveryResults)
     this.notifyReadModelChange(result.deletedIds, 'membership')
-    if (result.deletedIds.length > 0) pinService.notifyPurged()
+    if (result.deletedIds.length > 0) {
+      evictAgentWorkbenchTabGroups(result.deletedIds)
+      pinService.notifyPurged()
+    }
     return result
   }
 
@@ -1680,7 +1691,10 @@ export class AgentSessionService {
     publishTaskReadModelChanges(result.taskScheduleIds)
     getDataService('AgentSessionMessageService').publishDeliveryChanges(result.deliveryResults)
     this.notifyReadModelChange(result.deletedIds, 'membership')
-    if (result.deletedIds.length > 0) pinService.notifyPurged()
+    if (result.deletedIds.length > 0) {
+      if (options.permanent === true) evictAgentWorkbenchTabGroups(result.deletedIds)
+      pinService.notifyPurged()
+    }
     logger.info(options.permanent === true ? 'Permanently deleted sessions' : 'Moved sessions to Recycle Bin', {
       count: result.deletedIds.length
     })
@@ -1910,6 +1924,7 @@ export class AgentSessionService {
     })
     publishTaskReadModelChanges([...result.taskScheduleIds, ...result.taskReferences.map((task) => task.id)])
     this.notifyReadModelChange(result.deletedIds, 'membership')
+    if (result.deletedIds.length > 0) evictAgentWorkbenchTabGroups(result.deletedIds)
     pinService.notifyPurged()
     logger.info('Deleted user workspace', {
       workspaceId,
@@ -1976,7 +1991,10 @@ export class AgentSessionService {
     publishTaskReadModelChanges(result.taskScheduleIds)
     getDataService('AgentSessionMessageService').publishDeliveryChanges(result.deliveryResults)
     this.notifyReadModelChange(result.deletedIds, 'membership')
-    if (result.deletedIds.length > 0) pinService.notifyPurged()
+    if (result.deletedIds.length > 0) {
+      if (options.permanent === true) evictAgentWorkbenchTabGroups(result.deletedIds)
+      pinService.notifyPurged()
+    }
     logger.info(
       options.permanent === true ? 'Permanently deleted agent sessions' : 'Moved agent sessions to Recycle Bin',
       {
@@ -2065,6 +2083,18 @@ export class AgentSessionService {
       .from(sessionsTable)
       .where(eq(sessionsTable.workspaceId, workspaceId))
       .orderBy(asc(sessionsTable.id))
+      .all()
+      .map((row) => row.id)
+  }
+
+  listIdsTrashedWithAgent(agentId: string): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
+      .innerJoin(agentsTable, eq(sessionsTable.agentId, agentsTable.id))
+      .where(and(eq(sessionsTable.agentId, agentId), eq(sessionsTable.deletedAt, agentsTable.deletedAt)))
       .all()
       .map((row) => row.id)
   }

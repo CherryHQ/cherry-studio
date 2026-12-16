@@ -15,6 +15,7 @@ export interface SidebarIconPresentation {
 export interface ResolvedSidebarEntry {
   /** Stable identity used as both React key and reorder key. */
   key: string
+  dataUi?: string
   label: string
   renderIcon: (presentation: SidebarIconPresentation) => ReactNode
   isActive: boolean

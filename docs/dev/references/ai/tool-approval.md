@@ -7,7 +7,7 @@ sources:
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
-  - src/renderer/pages/settings/McpSettings/McpSettings.tsx
+  - src/renderer/pages/extensions/mcp/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/sandboxSettings.ts
   - src/main/ai/toolApproval/sandboxPolicy.ts
@@ -29,6 +29,10 @@ sources:
   - src/main/ai/runtime/piDurable/piApprovalFacts.ts
   - packages/agent-behavior/src/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
+  - src/main/ai/toolApproval/toolGuards.ts
+  - src/main/ai/toolApproval/dependencyGuard.ts
+  - src/main/ai/toolApproval/userDataSqliteGuard.ts
+  - src/main/ai/runtime/claudeCode/guardRules.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
   - src/main/ai/mcp/McpRuntimeService.ts
   - src/main/ai/mcp/mcpRequestOptions.ts
@@ -299,11 +303,36 @@ and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandb
 `sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
 requires approval.
 
+## Pi Durable headless tool approval
+
+Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
+`autoApproveHeadlessTools` for their active headless turn. Pi can run native file
+tools within their allowed roots without a card. The same applies to mounted
+external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
+require manual approval (`prompt`). Unattended turns block these calls both
+directly and through `codemode`, except in Full Access (`bypassPermissions`).
+An external `filesystem` server can write or delete within its own `baseDir` as
+checked by `validatePath`. Pi's native roots do not constrain that server. Use
+`disabledTools` to prevent the Agent from calling a tool.
+
+The grant stays in memory and expires with the turn. Interactive turns, channels
+with inherited or overridden permissions, autonomous runs, Pi Durable runtime-recovered
+runs, and stale contexts receive no such grant. A scheduled job retried as a new
+turn after restart receives a fresh grant. Shell commands, built-in privileged tools and
+cross-session delegation retain their own checks. Plan restrictions, disabled tools,
+protected SQLite files and native path checks still apply. Claude Code keeps its
+existing SDK and workspace rules.
+
+Pi Durable checks the calling root's own turn for `cron` mutations. External
+channels and other headless turns without the grant can use `cron list`
+but cannot create, update, or remove scheduled tasks through `cron`. This applies
+even when the channel uses Full Access.
+
 ## Persistent decisions
 
 MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
 Users toggle them in MCP Settings
-(`src/renderer/pages/settings/McpSettings/McpSettings.tsx`), which persists the server's
+(`src/renderer/pages/extensions/mcp/McpSettings.tsx`), which persists the server's
 `disabledAutoApproveTools` list, while chat message leaves read that setting through
 `useMessageLeafCapabilities`
 (`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
@@ -454,6 +483,17 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 | Explicit `updatedInput` from another caller | The decision adapter accepts replacement input; argument fidelity above describes this dialog, not every possible approval sender (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`). |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |
 
+## Shared built-in tool guards
+
+Claude Code and Pi Durable share the implementations for dependency-install checks
+and protection against writes to user SQLite data. Each runtime supplies its own
+invocation context to these checks; the rules run in-process, not as user shell hooks.
+
+| Check | Shared implementation | Claude Code adapter | Pi Durable adapter |
+|---|---|---|---|
+| Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
+| User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
+
 ## Why this design
 
 - **No renderer writes** — the renderer cannot PATCH approval state. If
@@ -471,5 +511,5 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 - IpcApi route: `src/main/ipc/handlers/ai.ts` (`ai.tool.respond_approval`)
 - Main decision owner: `src/main/ai/AiService.ts` (`respondToolApproval`)
 - Renderer bridge: `src/renderer/pages/home/hooks/useToolApprovalBridge.ts`
-- Persistent decisions: `src/renderer/pages/settings/McpSettings/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
+- Persistent decisions: `src/renderer/pages/extensions/mcp/McpSettings.tsx` & `src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`
 - Status broadcast: [Stream Manager](./stream-manager.md)

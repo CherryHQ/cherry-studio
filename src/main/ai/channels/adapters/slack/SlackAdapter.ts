@@ -201,6 +201,9 @@ class SlackAdapter extends ChannelAdapter {
   private botUserId: string | null = null
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectAbort: AbortController | null = null
+  // Bumped on disconnect and each startSocketMode attempt so unsettled fetches cannot hijack a newer session.
+  private connectAttemptId = 0
   private isConnecting = false
   private shouldStop = false
   private pingTimer: ReturnType<typeof setInterval> | null = null
@@ -230,6 +233,8 @@ class SlackAdapter extends ChannelAdapter {
     if (!this.botToken) throw new Error('Slack bot token (xoxb-...) is required')
     if (!this.appToken) throw new Error('Slack app-level token (xapp-...) is required for Socket Mode')
     this.shouldStop = false
+    this.reconnectAttempts = 0
+    this.abortReconnect()
     await this.fetchBotUserId(signal)
     if (signal.aborted || this.shouldStop) return
     await this.startSocketMode(signal)
@@ -238,6 +243,9 @@ class SlackAdapter extends ChannelAdapter {
 
   protected override async performDisconnect(): Promise<void> {
     this.shouldStop = true
+    this.connectAttemptId++
+    this.isConnecting = false
+    this.abortReconnect()
     for (const controller of this.streamingControllers.values()) {
       controller.dispose()
     }
@@ -245,6 +253,11 @@ class SlackAdapter extends ChannelAdapter {
     this.pendingReactions.clear()
     this.cleanup()
     this.log.info('Slack bot stopped')
+  }
+
+  override abortConnect(): void {
+    super.abortConnect()
+    this.abortReconnect()
   }
 
   // ─── Socket Mode Connection ─────────────────────────────────
@@ -285,14 +298,15 @@ class SlackAdapter extends ChannelAdapter {
   }
 
   private async startSocketMode(signal?: AbortSignal): Promise<void> {
-    if (this.isConnecting || this.shouldStop) return
+    if (this.isConnecting || this.shouldStop || signal?.aborted) return
     this.isConnecting = true
+    const attemptId = ++this.connectAttemptId
 
     try {
       this.cleanup()
 
       const wsUrl = await this.getSocketModeUrl(signal)
-      if (signal?.aborted || this.shouldStop) return
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       this.log.info('Connecting to Slack Socket Mode')
 
       const ws = new WebSocket(wsUrl)
@@ -337,13 +351,18 @@ class SlackAdapter extends ChannelAdapter {
         this.log.error('Slack WebSocket error', { error: err.message })
       })
     } catch (error) {
-      if (signal?.aborted || this.shouldStop) return
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       this.log.error('Failed to start Slack Socket Mode', {
         error: error instanceof Error ? error.message : String(error)
       })
       this.scheduleReconnect()
     } finally {
-      this.isConnecting = false
+      if (this.connectAttemptId === attemptId) {
+        this.isConnecting = false
+        if (this.reconnectAbort?.signal === signal) {
+          this.reconnectAbort = null
+        }
+      }
     }
   }
 
@@ -711,6 +730,11 @@ class SlackAdapter extends ChannelAdapter {
     }
   }
 
+  private abortReconnect(): void {
+    this.reconnectAbort?.abort()
+    this.reconnectAbort = null
+  }
+
   private cleanup(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
@@ -735,8 +759,10 @@ class SlackAdapter extends ChannelAdapter {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      if (!this.shouldStop) {
-        this.startSocketMode().catch((err) => {
+      if (!this.shouldStop && !this.isConnecting) {
+        const controller = new AbortController()
+        this.reconnectAbort = controller
+        this.startSocketMode(controller.signal).catch((err) => {
           this.log.error('Reconnect failed', {
             error: err instanceof Error ? err.message : String(err)
           })

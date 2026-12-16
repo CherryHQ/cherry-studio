@@ -10,12 +10,13 @@ import { LocalAgentCliConfig } from './components/LocalAgentCliConfig'
 import { LocalAgentDetails, LocalAgentDirectory } from './components/LocalAgentDirectory'
 import { ManagedLocalAgentDetails } from './components/ManagedLocalAgentDetails'
 
-export default function LocalAgentsPage() {
+export default function LocalAgentsPage({ routePath }: { routePath?: '/app/local-agents' }) {
   const { t } = useTranslation()
   const { isPinned, setPinned } = useSidebarShortcuts()
   return (
     <TooltipProvider delayDuration={800}>
       <LocalAgentDirectory
+        routePath={routePath}
         getRowMenuItems={(id, tool, name) => {
           const target = createSidebarShortcutTarget(
             tool ? SIDEBAR_SHORTCUT_PROVIDER_IDS.CODE_CLI : SIDEBAR_SHORTCUT_PROVIDER_IDS.LOCAL_AGENT,

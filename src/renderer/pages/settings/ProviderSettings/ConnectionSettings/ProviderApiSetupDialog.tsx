@@ -506,10 +506,10 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
           showCloseButton={step !== 'verification' || !isBusy}
           size="lg"
           className={cn(
-            'gap-5 [&_[data-slot=dialog-close]]:top-7',
+            'gap-4',
             step === 'models' && 'h-[min(720px,calc(100vh-2rem))] grid-rows-[auto_minmax(0,1fr)_auto]'
           )}>
-          <DialogHeader className="pr-8">
+          <DialogHeader>
             <div className="flex min-w-0 items-center gap-2">
               {headerBackAction ? (
                 <Tooltip content={headerBackAction.label}>

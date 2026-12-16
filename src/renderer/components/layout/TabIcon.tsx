@@ -42,7 +42,14 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
   if (icon) {
     // Per-entity emoji (chat assistant / agent avatar), stored as `emoji:<glyph>`.
     if (icon.startsWith(TAB_ICON_EMOJI_PREFIX)) {
-      return <AvatarGlyph emoji={icon.slice(TAB_ICON_EMOJI_PREFIX.length)} size={size} className={className} />
+      return (
+        <span
+          aria-hidden="true"
+          className={cn('shrink-0 select-none leading-none', className)}
+          style={{ fontSize: size }}>
+          {icon.slice(TAB_ICON_EMOJI_PREFIX.length)}
+        </span>
+      )
     }
     if (isCherryIpAvatar(icon)) return <AvatarGlyph emoji={icon} size={size} className={className} />
     if (getMiniAppsLogoRef(icon)) {

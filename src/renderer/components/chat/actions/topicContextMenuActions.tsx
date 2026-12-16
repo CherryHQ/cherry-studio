@@ -64,7 +64,6 @@ type TopicDeleteHandler = (topic: Topic) => void | Promise<void>
 export interface TopicActionContext {
   exportMenuOptions: TopicExportMenuOptions
   isArchiveBlocked: boolean
-  isActiveInCurrentTab: boolean
   isRenaming: boolean
   onAutoRename: TopicMenuHandler
   onClearMessages: TopicMenuHandler
@@ -181,9 +180,9 @@ topicActionRegistry.registerCommand({
 
 topicActionRegistry.registerCommand({
   id: 'topic.open-in-new-tab',
-  availability: ({ isActiveInCurrentTab, onOpenInNewTab }) => ({
-    visible: !!onOpenInNewTab && !isActiveInCurrentTab,
-    enabled: !!onOpenInNewTab && !isActiveInCurrentTab
+  availability: ({ onOpenInNewTab }) => ({
+    visible: !!onOpenInNewTab,
+    enabled: !!onOpenInNewTab
   }),
   run: ({ onOpenInNewTab, topic }) => onOpenInNewTab?.(topic)
 })
@@ -419,6 +418,7 @@ topicActionRegistry.registerAction({
   commandId: 'topic.open-in-new-tab',
   label: ({ t }) => t('common.open_in_new_tab'),
   icon: () => <ExternalLink size={14} />,
+  group: 'open',
   order: 35,
   surface: 'menu'
 })
@@ -428,6 +428,7 @@ topicActionRegistry.registerAction({
   commandId: 'topic.open-in-new-window',
   label: ({ t }) => t('tab.open_in_new_window'),
   icon: () => <OpenInNewWindowIcon size={14} />,
+  group: 'open',
   order: 37,
   surface: 'menu'
 })

@@ -80,13 +80,16 @@ export function resolveContainedLexicalPath(
 export async function resolveContainedPath(
   rootDir: string,
   relativePath: string,
-  options?: { readonly requireDotSlash?: boolean }
+  options?: { readonly requireDotSlash?: boolean; readonly realRoot?: string }
 ): Promise<string | null> {
   const lexical = resolveContainedLexicalPath(rootDir, relativePath, options)
   if (!lexical) return null
 
   try {
-    const [realRoot, realTarget] = await Promise.all([fs.promises.realpath(rootDir), fs.promises.realpath(lexical)])
+    const [realRoot, realTarget] = await Promise.all([
+      options?.realRoot !== undefined ? Promise.resolve(options.realRoot) : fs.promises.realpath(rootDir),
+      fs.promises.realpath(lexical)
+    ])
     const rel = path.relative(realRoot, realTarget)
     if (rel && isOutsidePath(rel)) return null
     return realTarget

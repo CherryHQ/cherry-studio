@@ -365,6 +365,9 @@ describe('WorkspaceEnvironmentComposerBar', () => {
   // Catches react-i18next skipping re-renders when a plugin locale bundle finishes loading after mount.
   it('updates mounted provisioner labels when the plugin i18n bundle arrives after mount', async () => {
     const ns = getPluginI18nNamespace('vcs')
+    // Finish the empty namespace load before exercising the later plugin bundle notification.
+    await i18n.loadNamespaces(ns)
+    const language = i18n.language
     request.mockImplementation(async (route: string) => {
       if (route === 'agent.workspace.environment.list_provisioners') {
         return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'vcs.new_worktree' }]
@@ -385,12 +388,12 @@ describe('WorkspaceEnvironmentComposerBar', () => {
       expect(await screen.findByRole('checkbox', { name: 'vcs.new_worktree' })).toBeInTheDocument()
 
       act(() => {
-        i18n.addResourceBundle('en-US', ns, { 'vcs.new_worktree': 'New Git worktree' }, true, true)
+        i18n.addResourceBundle(language, ns, { 'vcs.new_worktree': 'New Git worktree' }, true, true)
       })
 
       await waitFor(() => expect(screen.getByRole('checkbox', { name: 'New Git worktree' })).toBeInTheDocument())
     } finally {
-      i18n.removeResourceBundle('en-US', ns)
+      i18n.removeResourceBundle(language, ns)
     }
   })
 })

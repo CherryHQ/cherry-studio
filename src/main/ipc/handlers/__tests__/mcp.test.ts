@@ -7,7 +7,7 @@ vi.mock('@application', () => ({ application: { get: appGetMock } }))
 
 import { mcpHandlers } from '../mcp'
 
-const runtime = { abortTool: vi.fn(), removeServer: vi.fn() }
+const runtime = { abortTool: vi.fn(), authorizeServer: vi.fn(), removeServer: vi.fn() }
 const catalog = { refreshTools: vi.fn() }
 const ctx = { senderId: 'w1' }
 
@@ -21,9 +21,15 @@ beforeEach(() => {
 })
 
 describe('mcpHandlers', () => {
-  it('refresh_tools delegates to the separate McpCatalogService with the caller windowId', async () => {
+  it('refresh_tools triggers passive background discovery without interactive OAuth', async () => {
     await mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx)
-    expect(catalog.refreshTools).toHaveBeenCalledWith('s', 'w1')
+    expect(catalog.refreshTools).toHaveBeenCalledWith('s')
+  })
+
+  it('authorize delegates explicitly to McpRuntimeService.authorizeServer with sender windowId', async () => {
+    runtime.authorizeServer.mockResolvedValue(undefined)
+    await mcpHandlers['mcp.server.authorize']({ serverId: 's' }, ctx)
+    expect(runtime.authorizeServer).toHaveBeenCalledWith('s', 'w1')
   })
 
   it('abort_tool_call forwards the callId and isolation scope', async () => {

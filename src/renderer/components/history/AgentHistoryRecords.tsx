@@ -389,7 +389,6 @@ const AgentHistoryRecords = ({
   const getSessionActionContext = useCallback(
     (session: AgentSessionEntity): SessionActionContext =>
       createSessionActionContext({
-        isActiveInCurrentTab: false,
         isBusy: isAgentHistorySessionBusy(session.id),
         onDelete: () => {
           void handleDeleteSession(session.id)

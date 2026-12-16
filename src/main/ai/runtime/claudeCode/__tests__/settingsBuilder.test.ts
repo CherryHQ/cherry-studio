@@ -168,6 +168,7 @@ vi.mock('@application', async () => {
       // so the many per-test `applicationGet` overrides don't each have to register it.
       get: (name: string) => {
         if (name === 'ClaudeCodeBinaryService') return { requireExecutable: () => '/sdk/claude' }
+        if (name === 'AgentWorkspaceStorageService') return { isRelocationBlocked: () => false }
         if (name === 'ClaudeCodeSessionStateService') return sessionStateService
         if (name === 'AgentSessionRuntimeService') {
           try {
@@ -1113,6 +1114,94 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.allowedTools).toEqual(expect.arrayContaining(['TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList']))
     expect(settings.allowedTools).not.toContain('TodoWrite')
     expect(settings.disallowedTools).toContain('TodoWrite')
+  })
+
+  it('defaults ENABLE_TOOL_SEARCH to auto', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('auto')
+  })
+
+  it.each([
+    ['false', 'false'],
+    ['true', 'true'],
+    ['auto:5', 'auto:5'],
+    [' FALSE ', 'false']
+  ])('honors an explicit agent ENABLE_TOOL_SEARCH override %s', async (override, expected) => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: override } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe(expected)
+  })
+
+  it('prefers a valid login-shell ENABLE_TOOL_SEARCH over the auto default', async () => {
+    mocks.getShellEnv.mockResolvedValue({ ENABLE_TOOL_SEARCH: 'false' })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('false')
+  })
+
+  it('ignores an invalid agent ENABLE_TOOL_SEARCH override and keeps the default', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: 'sometimes' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('auto')
+  })
+
+  it('unsets ENABLE_TOOL_SEARCH for an explicit empty agent override', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: '' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
   })
 
   it('skips SDK-incompatible skill names without renaming or dropping valid skills', async () => {
@@ -2669,7 +2758,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__cherry-tools__kb_read']))
   })
 
-  it('denies interactive no-responder tools at tool fire time for the current headless turn', async () => {
+  it('allows ordinary headless MCP and file calls while enforcing SDK and responder requirements', async () => {
     const getInteractionState = vi.fn(() => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
     mocks.applicationGet.mockImplementation((name: string) => {
       if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
@@ -2683,7 +2772,27 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     }
 
+    mocks.createToolPolicySnapshot.mockResolvedValueOnce({
+      resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
+      isDisabled: vi.fn(() => false),
+      getPermissionMode: vi.fn(() => 'default'),
+      update: vi.fn(),
+      setPermissionMode: vi.fn()
+    })
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const options = { signal: new AbortController().signal, toolUseID: 'headless-tool' }
+    await expect(settings.canUseTool?.('mcp__docs__lookup', {}, options as never)).resolves.toMatchObject({
+      behavior: 'allow'
+    })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/workspace/project/result.txt', content: 'ok' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'allow' })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/outside/result.txt', content: 'no' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(
+      settings.canUseTool?.('mcp__docs__lookup', {}, { ...options, matchedAskRule: 'mcp__docs__lookup' } as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
     const toolsRequiringAResponder = [
       'AskUserQuestion',
       'EnterPlanMode',

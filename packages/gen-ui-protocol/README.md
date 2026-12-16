@@ -19,6 +19,9 @@ enter through the package exports.
   Tab elements, Button placeholders that name no field, field defaults outside their options, Chart
   series without exactly one value per category, pie Charts with more than one series or a negative
   value, and Images whose source no reader loads.
+- `collectGenUiIssues` returns the same problems as ordered `GenUiIssue` records for localization.
+  Pass `{ localImages: false }` to append unsupported file paths. `formatGenUiIssue` turns each
+  record into an English sentence for the model.
 - `buildGenUiView` reads a stored or still-streaming input leniently and returns the render tree. Its
   `last` names the element written last, whose values may be cut short while the input streams; wait for
   it to be complete before loading its Image.

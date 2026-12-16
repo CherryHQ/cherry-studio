@@ -110,6 +110,28 @@ export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>
 export type PluginInstallPreview = z.infer<typeof pluginInstallPreviewSchema>
 export type PluginInstallSourceRequest = z.infer<typeof pluginInstallSourceInputSchema>
 
+export const localPluginPlacementSchema = z.object({
+  sourceName: z.string(),
+  directoryPath: z.string()
+})
+
+export const localPluginCandidateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  version: z.string(),
+  description: z.string().optional(),
+  directoryPath: z.string(),
+  skillCount: z.number().int().nonnegative(),
+  mcpServerCount: z.number().int().nonnegative(),
+  status: z.enum(['available', 'installed']),
+  placements: z.array(localPluginPlacementSchema)
+})
+
+export type LocalPluginPlacement = z.infer<typeof localPluginPlacementSchema>
+export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
+
+const settingsGenerationSchema = z.int().nonnegative()
+
 export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
@@ -137,6 +159,14 @@ export const pluginRequestSchemas = {
     input: z.void(),
     output: z.array(pluginCatalogItemSchema)
   }),
+  'plugin.discover_local': defineRoute({
+    input: z.void(),
+    output: z.array(localPluginCandidateSchema)
+  }),
+  'plugin.get': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    output: pluginCatalogItemSchema.nullable()
+  }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
     output: pluginDescriptorSummarySchema
@@ -163,7 +193,7 @@ export const pluginRequestSchemas = {
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({
-    input: z.object({ previewId: z.string().min(1).max(128) }).strict(),
+    input: z.object({ previewId: z.string().min(1).max(128), requireSkills: z.boolean().optional() }).strict(),
     output: pluginCatalogItemSchema
   }),
   'plugin.install.cancel': defineRoute({
@@ -176,7 +206,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.settings.get': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
-    output: z.record(z.string(), z.unknown())
+    output: z.object({ generation: settingsGenerationSchema, values: z.record(z.string(), z.unknown()) })
   }),
   'plugin.settings.set': defineRoute({
     input: z
@@ -187,17 +217,17 @@ export const pluginRequestSchemas = {
           .min(1)
           .max(MAX_PLUGIN_SETTING_KEY_LENGTH)
           .refine((key) => isValidPluginSettingKey(key), { message: 'Plugin setting key is reserved' }),
-        value: z.unknown()
+        value: z.unknown(),
+        generation: settingsGenerationSchema
       })
       .strict(),
     output: z.void()
   })
 }
 
-export type PluginStorageClearedEvent = {
-  readonly pluginId: string
-  readonly scope: 'cache' | 'data'
-}
+export type PluginStorageClearedEvent =
+  | { readonly pluginId: string; readonly scope: 'data'; readonly generation: number }
+  | { readonly pluginId: string; readonly scope: 'cache' }
 
 export type PluginEventSchemas = {
   'plugin.event': PluginEventEnvelope

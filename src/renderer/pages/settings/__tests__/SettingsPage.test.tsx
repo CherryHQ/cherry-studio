@@ -1,9 +1,10 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
+import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
 
@@ -71,12 +72,12 @@ vi.mock('react-i18next', () => ({
         'deviceConnections.title': '设备互联',
         'local_agents.beta_badge': 'Beta',
         'local_agents.beta_tooltip': zhCN['local_agents.beta_tooltip'],
-        'local_agents.title': '智能体服务',
+        'local_agents.title': zhCN['local_agents.title'],
         'selection.name': '划词助手',
         'settings.appearance.title': '外观',
         'settings.voice.title': '语音',
         'settings.channels.title': '频道',
-        'settings.dependencies.title': '环境依赖',
+        'settings.dependencies.title': zhCN['settings.dependencies.title'],
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
         'settings.menuGroups.automation': '效率',
@@ -84,7 +85,6 @@ vi.mock('react-i18next', () => ({
         'settings.menuGroups.capabilities': '扩展',
         'settings.menuGroups.personal': '偏好',
         'settings.menuGroups.quickAccess': '快捷入口',
-        'settings.menuGroups.system': '系统',
         'settings.model': '默认模型',
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
@@ -181,28 +181,19 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/voice' })
   })
 
-  it('opens dependency settings', () => {
+  it('omits removed capability entries and opens built-in prompt management', () => {
     render(<SettingsPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: '环境依赖' }))
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/dependencies' })
-  })
-
-  it('opens skills and built-in prompt management', () => {
-    render(<SettingsPage />)
-
-    expect(screen.getByText('扩展', { exact: true })).toBeVisible()
-    const skillsItem = screen.getByRole('button', { name: '技能' })
-
-    fireEvent.click(skillsItem)
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/skills' })
+    expect(screen.queryByText('扩展', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument()
 
     const builtinToolsItem = screen.getByRole('button', { name: '工具' })
     fireEvent.click(builtinToolsItem)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/prompts' })
   })
 
-  it('shows the seven built-in settings destinations in a secondary menu and preserves their routes', () => {
+  it('opens tool settings from the secondary menu', () => {
     locationMock.pathname = '/settings/browser'
     render(<SettingsPage />)
     const menu = within(screen.getByRole('navigation', { name: '工具' }))
@@ -213,7 +204,8 @@ describe('SettingsPage', () => {
       ['界面组件', '/settings/gen-ui'],
       ['网络搜索', '/settings/websearch'],
       ['文档解析', '/settings/file-processing'],
-      ['OCR', '/settings/ocr']
+      ['OCR', '/settings/ocr'],
+      ['本地工具', '/settings/dependencies']
     ]
     expect(menu.getAllByRole('button').map((button) => button.textContent)).toEqual(
       destinations.map(([label]) => label)
@@ -233,10 +225,10 @@ describe('SettingsPage', () => {
     expect(selectedItem().getByRole('button', { name: '浏览器' })).toHaveAttribute('data-active', 'true')
     expect(screen.getByRole('button', { name: '工具' })).toHaveAttribute('data-active', 'true')
 
-    locationMock.pathname = '/settings/ocr'
+    locationMock.pathname = '/settings/dependencies'
     rerender(<SettingsPage />)
     expect(selectedItem().getByRole('button', { name: '浏览器' })).not.toHaveAttribute('data-active')
-    expect(selectedItem().getByRole('button', { name: 'OCR' })).toHaveAttribute('data-active', 'true')
+    expect(selectedItem().getByRole('button', { name: '本地工具' })).toHaveAttribute('data-active', 'true')
 
     locationMock.pathname = '/settings/data'
     rerender(<SettingsPage />)
@@ -244,13 +236,39 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: '工具' })).not.toHaveAttribute('data-active')
   })
 
-  it('shows a Beta badge with tooltip copy on the Agent services menu item and navigates when clicked', () => {
-    render(<SettingsPage />)
+  it('uses the current English Agents menu name in the Beta tooltip', () => {
+    expect(enUS['local_agents.beta_tooltip']).toContain(enUS['local_agents.title'])
+    expect(enUS['local_agents.beta_tooltip']).not.toMatch(/agent services/i)
+  })
 
-    const localAgentsItem = screen.getByRole('button', { name: '智能体服务' })
-    expect(within(localAgentsItem).getByText('Beta')).toBeInTheDocument()
+  it('shows the current Agents name on Beta hover before and after reopening settings and navigates on click', () => {
+    vi.useFakeTimers()
+    try {
+      const hoverAgentsBadge = () => {
+        const item = screen.getByRole('button', { name: '智能体' })
+        const badge = within(item).getByText('Beta')
+        expect(badge).toBeInTheDocument()
+        fireEvent.pointerMove(badge)
+        act(() => {
+          vi.advanceTimersByTime(800)
+        })
+        const tooltip = screen.getByRole('tooltip')
+        expect(tooltip).toHaveTextContent(zhCN['local_agents.beta_tooltip'])
+        expect(tooltip).toHaveTextContent(zhCN['local_agents.title'])
+        expect(tooltip).not.toHaveTextContent('智能体服务')
+        return item
+      }
 
-    fireEvent.click(localAgentsItem)
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/local-agents' })
+      const { unmount } = render(<SettingsPage />)
+      fireEvent.click(hoverAgentsBadge())
+      expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/local-agents' })
+
+      unmount()
+      locationMock.pathname = '/settings/local-agents'
+      render(<SettingsPage />)
+      hoverAgentsBadge()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

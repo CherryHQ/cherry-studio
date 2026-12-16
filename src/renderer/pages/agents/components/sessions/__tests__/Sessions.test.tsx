@@ -838,10 +838,15 @@ async function openSessionListOptions() {
   return screen.findByRole('menu', { name: /^Group by/ })
 }
 
+function getSessionArchiveAction(row: HTMLElement) {
+  fireEvent.contextMenu(row)
+  const contextMenu = row.closest('[data-testid="context-menu"]')
+  const menuContent = contextMenu?.querySelector('[data-testid="context-menu-content"]')
+  return within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Archive' })
+}
+
 function deleteSessionRow(row: HTMLElement) {
-  act(() => {
-    fireEvent.click(within(row).getByLabelText('Archive'))
-  })
+  fireEvent.click(getSessionArchiveAction(row))
 }
 
 function readSessionListItems() {
@@ -1267,6 +1272,29 @@ describe('Sessions', () => {
       </Activity>
     )
     expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('shows every task in the right panel without clicking Expand display', () => {
+    setupSessions({
+      sessions: [
+        ...Array.from({ length: 56 }, (_, index) =>
+          createSession({
+            id: `session-${index + 1}`,
+            name: `Session ${index + 1}`,
+            orderKey: String(index + 1).padStart(3, '0')
+          })
+        ),
+        createSession({ id: 'session-old', name: 'Older session', orderKey: 'zzz', updatedAt: EARLIER_SESSION_ISO })
+      ]
+    })
+
+    render(<SessionsForTest agentIdFilter="agent-a" presentation="right-panel" />)
+
+    for (let index = 1; index <= 56; index++) {
+      expect(screen.getByText(`Session ${index}`)).toBeInTheDocument()
+    }
+    expect(screen.getByText('Older session')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Expand display' })).not.toBeInTheDocument()
   })
 
   it.each(['time', 'agent', 'workdir'])('expands all sessions in %s groups with one click', async (displayMode) => {
@@ -2173,33 +2201,62 @@ describe('Sessions', () => {
     expect(sessionDataMocks.updateSession).not.toHaveBeenCalled()
   })
 
-  it('opens a session message page in a new app tab from the context menu', async () => {
-    render(<SessionsForTest />)
+  it.each(['sidebar', 'right-panel'] as const)(
+    'groups both destinations for the current session in %s',
+    async (mode) => {
+      const setActiveSessionId = vi.fn()
+      render(
+        <SessionsForTest
+          activeSessionId="session-a"
+          agentIdFilter={mode === 'right-panel' ? 'agent-a' : undefined}
+          setActiveSessionId={setActiveSessionId}
+          presentation={mode === 'right-panel' ? mode : undefined}
+          onSetPanePosition={vi.fn()}
+          panePosition={mode === 'right-panel' ? 'right' : 'left'}
+        />
+      )
 
-    fireEvent.contextMenu(screen.getByText('Beta session'))
-    const betaMenu = screen.getByText('Beta session').closest('[data-testid="context-menu"]')
-    const menuContent = betaMenu?.querySelector('[data-testid="context-menu-content"]')
-    const animationFrameCallbacks: FrameRequestCallback[] = []
-    const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-      animationFrameCallbacks.push(callback)
-      return animationFrameCallbacks.length
-    })
+      const session = screen.getByText('Alpha session')
+      fireEvent.contextMenu(session)
+      const menu = session.closest('[data-testid="context-menu"]')
+      const menuContent = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
+      const openInTab = menuContent.getByRole('menuitem', { name: 'Open in new tab' })
+      const openInWindow = menuContent.getByRole('menuitem', { name: 'Open in New Window' })
+      expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      expect(openInTab.nextElementSibling).toBe(openInWindow)
+      expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      const animationFrameCallbacks: FrameRequestCallback[] = []
+      const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        animationFrameCallbacks.push(callback)
+        return animationFrameCallbacks.length
+      })
 
-    fireEvent.click(within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Open in new tab' }))
+      try {
+        fireEvent.click(openInTab)
+        expect(tabsContextMocks.openTab).not.toHaveBeenCalled()
+        act(() => {
+          for (const callback of animationFrameCallbacks.splice(0)) callback(0)
+        })
+        expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/agents?sessionId=session-a', {
+          forceNew: true,
+          title: 'Alpha session'
+        })
 
-    expect(tabsContextMocks.openTab).not.toHaveBeenCalled()
-
-    act(() => {
-      for (const callback of animationFrameCallbacks.splice(0)) {
-        callback(0)
+        fireEvent.contextMenu(session)
+        fireEvent.click(menuContent.getByRole('menuitem', { name: 'Open in New Window' }))
+        act(() => {
+          for (const callback of animationFrameCallbacks.splice(0)) callback(0)
+        })
+        expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith(
+          'tab.detach',
+          expect.objectContaining({ url: '/app/agents?sessionId=session-a', title: 'Alpha session', type: 'route' })
+        )
+        expect(setActiveSessionId).not.toHaveBeenCalled()
+      } finally {
+        requestAnimationFrameSpy.mockRestore()
       }
-    })
-    expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/agents?sessionId=session-b', {
-      forceNew: true,
-      title: 'Beta session'
-    })
-    requestAnimationFrameSpy.mockRestore()
-  })
+    }
+  )
 
   it('captures inactive session images offscreen without switching the active session', async () => {
     preferenceMocks.values.set('data.export.menus.image', true)
@@ -2350,7 +2407,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('allows archiving pinned sessions from the inline actions', async () => {
+  it('archives pinned sessions from the context menu only', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2367,7 +2424,8 @@ describe('Sessions', () => {
     const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
     expect(unpinButton).toBeInTheDocument()
     expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    await user.click(within(pinnedRow as HTMLElement).getByRole('button', { name: 'Archive' }))
+    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
@@ -2379,11 +2437,8 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const sessionRow = screen.getByText('Alpha session').closest('[role="option"]')
-    const deleteButton = within(sessionRow as HTMLElement).getByLabelText('Archive')
-
-    act(() => {
-      fireEvent.click(deleteButton)
-    })
+    expect(within(sessionRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    deleteSessionRow(sessionRow as HTMLElement)
 
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
