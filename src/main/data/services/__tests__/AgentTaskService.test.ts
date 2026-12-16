@@ -96,6 +96,7 @@ describe('AgentTaskService (read side)', () => {
     vi.clearAllMocks()
   })
 
+  // Catches a rename or deletion leaving run lists with the old name or deleted runs.
   it('owns and publishes every task read-model projection', () => {
     agentTaskService.notifyReadModelChange([TASK_ID, TASK_ID])
     agentTaskService.notifyReadModelChange([])
@@ -106,6 +107,7 @@ describe('AgentTaskService (read side)', () => {
       { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [TASK_ID] },
       { endpoint: '/agent-tasks/:taskId', entityIds: [TASK_ID] },
       { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [TASK_ID] },
+      { endpoint: '/agent-task-runs', kind: 'projection' },
       { endpoint: '/agent-workspaces', kind: 'membership' }
     ])
   })
