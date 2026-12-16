@@ -146,7 +146,7 @@ export const PluginSidebarEntries = memo(function PluginSidebarEntries({
                   matchesCurrent: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url,
                   matchesTab: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url
                 },
-                { inNewTab }
+                inNewTab ? 'new-tab' : 'current'
               )
             }}
           />
