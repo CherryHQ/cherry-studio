@@ -1,9 +1,11 @@
 import { act, render } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { technical, translation, writing } from '../settings'
 import { StreamFollow } from '../StreamFollow'
-import { StreamText } from '../StreamText'
+import { StreamStartContext, StreamText } from '../StreamText'
+import { StreamWait } from '../StreamWait'
 
 const resizeObserver = ResizeObserver
 
@@ -20,6 +22,36 @@ describe('stream presentation', () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('replaces Thinking with a held first word while live and keeps the complete reply', () => {
+    vi.useFakeTimers()
+    function Answer({ source, live }: { source: string; live: boolean }) {
+      const [started, setStarted] = useState(false)
+      return (
+        <StreamStartContext value={started ? null : () => setStarted(true)}>
+          {!started && <StreamWait label="Thinking" />}
+          <StreamText source={source} live={live} markdown />
+        </StreamStartContext>
+      )
+    }
+
+    const view = render(<Answer source="" live />, { reactStrictMode: true })
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    expect(view.getByRole('status')).toHaveTextContent('Thinking')
+    view.rerender(<Answer source="HELD_RESPONSE" live />)
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(view.container.textContent).toBe('HELD_RESPONSE')
+    expect(view.queryByRole('status')).toBeNull()
+    view.rerender(<Answer source="HELD_RESPONSE complete" live={false} />)
+    act(() => {
+      vi.advanceTimersByTime(400)
+    })
+    expect(view.container.textContent).toBe('HELD_RESPONSE complete')
   })
 
   it('settles the soft edge on a stalled live answer and stops requesting frames', () => {

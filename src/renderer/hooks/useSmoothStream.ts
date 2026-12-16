@@ -15,6 +15,7 @@ interface UseSmoothStreamOptions {
 
 export const DEFAULT_STREAM_SPEED = 110
 const DRAIN_MS = 300
+const WORD_STALL_FLUSH_MS = 250
 
 function createQueue(text: string) {
   return {
@@ -34,71 +35,109 @@ function createQueue(text: string) {
   }
 }
 
+function enqueue(q: ReturnType<typeof createQueue>, split: ReturnType<typeof splitStream>) {
+  q.continuation = split.continuation
+  q.rest = split.rest
+  q.fence = split.fence
+  for (const chunk of split.chunks) {
+    q.chunks.push(chunk)
+    q.backlog += chunk.size
+  }
+}
+
 export function useSmoothStream(options: UseSmoothStreamOptions) {
   const [pending, setPending] = useState(false)
   const config = useRef(options)
   const state = useRef<ReturnType<typeof createQueue> | null>(null)
   if (!state.current) state.current = createQueue(options.initialText ?? '')
 
-  const tick = useCallback(function advance(now: number) {
-    const q = state.current!
-    const { onUpdate, minDelay = 0, speed = DEFAULT_STREAM_SPEED } = config.current
-    const elapsed = q.last ? now - q.last : 16
-    if (!q.done && q.last && elapsed < minDelay) {
-      streamFrameService.request(advance)
-      return
-    }
-    const dt = Math.min(100, elapsed) / 1000
-    q.last = now
-    const target = Math.max(speed * 0.4, q.backlog / 0.4)
-    q.rate += (target - q.rate) * Math.min(1, dt * 5)
-    if (q.done) {
-      const remaining = q.deadline - now
-      q.credit =
-        remaining <= 16
-          ? q.backlog
-          : q.credit + Math.max(q.rate * dt, ((q.backlog - q.credit) * elapsed) / (remaining + elapsed))
-    } else q.credit += q.rate * dt
-    let end = q.shown.length
-    while (q.head < q.chunks.length) {
-      const next = q.chunks[q.head]
-      if (next.size > q.credit) break
-      end += next.text.length
-      q.credit = Math.max(0, q.credit - next.size)
-      q.backlog -= next.size
-      q.head++
-    }
-    if (q.head > 512) {
-      q.chunks = q.chunks.slice(q.head)
-      q.head = 0
-    }
-    if (q.backlog) streamFrameService.request(advance)
-    else {
-      setPending(false)
-      q.chunks = []
-      q.head = 0
-      q.last = 0
-      q.credit = 0
-    }
-    if (end !== q.shown.length) {
-      q.shown = q.source.slice(0, end)
-      onUpdate(q.shown)
-    }
+  const stallTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const clearStallTimer = useCallback(() => {
+    if (stallTimer.current === undefined) return
+    clearTimeout(stallTimer.current)
+    stallTimer.current = undefined
   }, [])
+
+  const scheduleStallFlush = useCallback((advance: (now: number) => void) => {
+    const q = state.current!
+    if (stallTimer.current !== undefined || config.current.unit !== 'word' || q.done || q.backlog || !q.rest) return
+    stallTimer.current = setTimeout(function flushStalled() {
+      stallTimer.current = undefined
+      const { unit, markdown } = config.current
+      if (unit !== 'word' || q.done || q.backlog || !q.rest) return
+      // A partial fence must stay together so the next arrival can establish its delimiter.
+      if (markdown && /^ {0,3}(?:`+|~+)$/.test(q.rest)) return
+      enqueue(q, splitStream(q.rest, unit, true, q.fence, markdown, q.continuation))
+      setPending(true)
+      streamFrameService.request(advance)
+    }, WORD_STALL_FLUSH_MS)
+  }, [])
+
+  const tick = useCallback(
+    function advance(now: number) {
+      const q = state.current!
+      const { onUpdate, minDelay = 0, speed = DEFAULT_STREAM_SPEED } = config.current
+      const elapsed = q.last ? now - q.last : 16
+      if (!q.done && q.last && elapsed < minDelay) {
+        streamFrameService.request(advance)
+        return
+      }
+      const dt = Math.min(100, elapsed) / 1000
+      q.last = now
+      const target = Math.max(speed * 0.4, q.backlog / 0.4)
+      q.rate += (target - q.rate) * Math.min(1, dt * 5)
+      if (q.done) {
+        const remaining = q.deadline - now
+        q.credit =
+          remaining <= 16
+            ? q.backlog
+            : q.credit + Math.max(q.rate * dt, ((q.backlog - q.credit) * elapsed) / (remaining + elapsed))
+      } else q.credit += q.rate * dt
+      let end = q.shown.length
+      while (q.head < q.chunks.length) {
+        const next = q.chunks[q.head]
+        if (next.size > q.credit) break
+        end += next.text.length
+        q.credit = Math.max(0, q.credit - next.size)
+        q.backlog -= next.size
+        q.head++
+      }
+      if (q.head > 512) {
+        q.chunks = q.chunks.slice(q.head)
+        q.head = 0
+      }
+      if (q.backlog) streamFrameService.request(advance)
+      else {
+        setPending(false)
+        q.chunks = []
+        q.head = 0
+        q.last = 0
+        q.credit = 0
+        scheduleStallFlush(advance)
+      }
+      if (end !== q.shown.length) {
+        q.shown = q.source.slice(0, end)
+        onUpdate(q.shown)
+      }
+    },
+    [scheduleStallFlush]
+  )
 
   const reset = useCallback(
     (text = '') => {
+      clearStallTimer()
       streamFrameService.cancel(tick)
       setPending(false)
       state.current = createQueue(text)
       config.current.onUpdate(text)
     },
-    [tick]
+    [clearStallTimer, tick]
   )
 
   const update = useCallback(
     (source: string, done: boolean) => {
       let q = state.current!
+      if (done || source !== q.source) clearStallTimer()
       if (!source.startsWith(q.source)) {
         // A provider correction or final trim replaces obsolete pending text.
         if (!source.startsWith(q.shown)) return reset(source)
@@ -120,31 +159,18 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
         q.source = source
         return
       }
-      const { chunks, rest, fence, continuation } = splitStream(
-        q.rest + delta,
-        unit,
-        done,
-        q.fence,
-        markdown,
-        q.continuation
-      )
-      q.continuation = continuation
+      enqueue(q, splitStream(q.rest + delta, unit, done, q.fence, markdown, q.continuation))
       q.source = source
-      q.rest = rest
-      q.fence = fence
-      for (const chunk of chunks) {
-        q.chunks.push(chunk)
-        q.backlog += chunk.size
-      }
       if (done && !q.done) q.deadline = performance.now() + DRAIN_MS
       q.done = done
       if (!q.backlog && !q.rest) setPending(false)
       if (q.backlog) {
+        clearStallTimer()
         setPending(true)
         streamFrameService.request(tick)
-      }
+      } else scheduleStallFlush(tick)
     },
-    [reset, tick]
+    [clearStallTimer, reset, scheduleStallFlush, tick]
   )
 
   const addChunk = useCallback((delta: string) => update(state.current!.source + delta, false), [update])
@@ -155,7 +181,11 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
     const q = state.current!
     if (options.streamDone !== undefined && q.done !== options.streamDone) update(q.source, options.streamDone)
     if (q.backlog) streamFrameService.request(tick)
-    return () => streamFrameService.cancel(tick)
-  }, [options.streamDone, tick, update])
+    else scheduleStallFlush(tick)
+    return () => {
+      clearStallTimer()
+      streamFrameService.cancel(tick)
+    }
+  }, [clearStallTimer, options.streamDone, scheduleStallFlush, tick, update])
   return { addChunk, update, reset, pending }
 }
