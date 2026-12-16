@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -33,6 +33,13 @@ export function AddSubscriptionDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    setUrl('')
+    setError('')
+  }, [open])
+
   return (
     <Dialog
       open={open}
