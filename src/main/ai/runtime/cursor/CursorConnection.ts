@@ -7,7 +7,11 @@ import {
   type SDKAgent
 } from '@cherrystudio/agent-runtime-cursor'
 import { CURSOR_PERMISSION_MODES, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
+import { projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { getShellEnv } from '@main/utils/shellEnv'
+import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
 import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
@@ -146,14 +150,23 @@ export class CursorConnection extends LocalConnection {
           append: (kind, text) => {
             if (!signal.aborted) this.content(text, kind)
           },
-          toolStarted: (id, name, args) => {
+          toolStarted: (id, name, args, toolCall) => {
             if (!signal.aborted && !this.tools.has(id)) {
               this.endContent()
-              this.tool(id, name, args)
+              const canonicalTool = projectBuiltinToolCall(name, args) ?? projectCursorToolCall(toolCall)
+              this.tool(id, name, args, false, buildCherryProviderMetadata({ canonicalTool }))
             }
           },
-          toolCompleted: (id, output, failed) => {
-            if (!signal.aborted) this.result(id, output, failed)
+          toolCompleted: (id, output, failed, toolCall) => {
+            if (signal.aborted) return
+            const slot = this.tools.get(id)
+            if (slot) {
+              const rawCanonical =
+                projectBuiltinToolCall(slot.name, slot.input, output) ?? projectCursorToolCall(toolCall)
+              const canonicalTool = stripCanonicalToolOutput(rawCanonical)
+              this.tool(id, slot.name, slot.input, true, buildCherryProviderMetadata({ canonicalTool }))
+            }
+            this.result(id, output, failed)
           },
           compactionStarted: () => {
             if (!signal.aborted) this.events.push({ type: 'compaction-start', trigger: 'auto' })

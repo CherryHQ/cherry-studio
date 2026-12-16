@@ -78,7 +78,7 @@ const tabsTriggerVariants = cva(
   [
     'inline-flex cursor-pointer items-center justify-center text-[13px] font-medium whitespace-nowrap',
     'disabled:pointer-events-none disabled:opacity-50',
-    'transition-[color,background-color,box-shadow] outline-none',
+    'transition-[color,background-color,box-shadow]',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4'
   ],
   {
@@ -87,14 +87,13 @@ const tabsTriggerVariants = cva(
         default: [
           'h-full flex-1 gap-1.5 rounded-[6px] px-2.5',
           'text-muted-foreground hover:text-foreground',
-          'focus-visible:ring-2 focus-visible:ring-primary/40',
           'data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs',
           'dark:data-[state=active]:bg-foreground/[0.12] dark:data-[state=active]:text-foreground dark:data-[state=active]:shadow-none'
         ],
         line: [
           'relative gap-1.5 px-0.5 py-2',
           'font-normal text-muted-foreground hover:text-foreground',
-          'focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
+          'rounded-sm focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
           'data-[state=active]:font-medium data-[state=active]:text-foreground',
           'after:absolute after:rounded-full after:bg-transparent after:transition-colors',
           'data-[state=active]:after:bg-foreground'
@@ -102,7 +101,7 @@ const tabsTriggerVariants = cva(
         underline: [
           'relative gap-1.5 px-2.5 py-2',
           'font-normal text-muted-foreground hover:text-foreground',
-          'focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
+          'rounded-sm focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
           'data-[state=active]:font-medium data-[state=active]:text-foreground',
           'after:absolute after:rounded-full after:bg-transparent after:transition-colors',
           'data-[state=active]:after:bg-foreground'
@@ -163,7 +162,16 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
 }
 
 function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content data-slot="tabs-content" className={cn('flex-1 outline-none', className)} {...props} />
+  // Without a tabindex the browser makes a panel a Tab stop only when it scrolls with nothing focusable
+  // inside, and a click no longer parks focus on a panel that cannot scroll; the radius shapes that halo.
+  return (
+    <TabsPrimitive.Content
+      data-slot="tabs-content"
+      tabIndex={undefined}
+      className={cn('flex-1 rounded-lg', className)}
+      {...props}
+    />
+  )
 }
 
 export { Tabs, TabsContent, TabsList, TabsTrigger }

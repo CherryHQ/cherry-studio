@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { isToolUIPart } from 'ai'
+import { type DynamicToolUIPart, isToolUIPart } from 'ai'
 import { eq } from 'drizzle-orm'
 import { expect, it, vi } from 'vitest'
 
@@ -9,6 +9,7 @@ import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionToolOutputTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
@@ -113,6 +114,46 @@ it('opens a fresh reply without reading settled parts and restores only the repl
   expect(reads.mock.calls.map(([, id]) => id)).toEqual([old])
   expect(bodies.mock.calls.every(([, id]) => id === old)).toBe(true)
 })
+
+it.each(['same reasoning', 'explicit timing', 'changed text', 'changed state', 'changed metadata'] as const)(
+  'refreshes stored reasoning with %s at the same part address',
+  (scenario) => {
+    const f = fixture()
+    const id = f.reply()
+    const reasoning = {
+      type: 'reasoning' as const,
+      text: 'Consider the options',
+      state: 'done' as const,
+      providerMetadata: { cherry: { note: 'retain this', startedAt: 1000, thinkingMs: 25 } }
+    }
+    const source: CherryUIMessage = { id: 'reasoning-source', role: 'assistant', parts: [reasoning] }
+    f.projection.accept(f.update([source]), id)
+    f.save(id)
+    const [original] = messages.getStoredMessageParts(f.sessionId, id)
+    const incoming = {
+      ...reasoning,
+      text: scenario === 'changed text' ? 'Reconsider the options' : reasoning.text,
+      state: scenario === 'changed state' ? ('streaming' as const) : reasoning.state,
+      providerMetadata: {
+        cherry: {
+          note: scenario === 'changed metadata' ? 'new metadata' : 'retain this',
+          ...(scenario === 'explicit timing' && { startedAt: 2000 })
+        }
+      }
+    }
+    const next = f.reopen()
+    const updated = { ...source, parts: [incoming, ...text('', 'Answer').parts] }
+    next.accept(f.update([updated], { live: [], refresh: [source.id] }))
+    saveProjection(f.sessionId, id, next)
+
+    const parts = messages.getStoredMessageParts(f.sessionId, id)
+    expect(parts.map(({ payload }) => payload)).toEqual([
+      scenario === 'same reasoning' ? reasoning : incoming,
+      updated.parts[1]
+    ])
+    expect(parts[0].partId).toBe(original.partId)
+  }
+)
 
 it('restores the stable part address without loading the archived tool result into the live reply', () => {
   const f = fixture()
@@ -1476,4 +1517,591 @@ it('restores checkpoints with coexisting legacy/canonical sources or overlapping
     { type: 'text', text: 'Overlap', state: 'done' },
     { type: 'text', text: 'Updated B1', state: 'done' }
   ])
+})
+
+it.each([
+  { path: 'reopen', trigger: 'metadata', taskId: '1' },
+  { path: 'reopen', trigger: 'output', taskId: '7' },
+  { path: 'committed reply', trigger: 'output', taskId: '7' },
+  { path: 'same reply', trigger: 'metadata', taskId: '1' }
+])('retains an offloaded TaskCreate title after $path ($trigger)', ({ path, trigger, taskId }) => {
+  const f = fixture()
+  const reply1 = f.reply()
+  const large = 'x'.repeat(40 * 1024)
+  const subject = 'Build shared projector'
+  f.projection.accept(
+    f.update([
+      {
+        id: 'native-create',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'Read',
+            toolCallId: 'read',
+            state: 'output-available',
+            input: {},
+            output: 'UNRELATED_LIVE_SENTINEL' + large
+          },
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskCreate',
+            toolCallId: 'create',
+            state: 'output-available',
+            input: { subject },
+            output: { task: { id: taskId, subject }, ...(trigger === 'output' && { details: large }) },
+            ...(trigger === 'metadata' && { resultProviderMetadata: { provider: { details: large } } })
+          }
+        ]
+      }
+    ]),
+    reply1
+  )
+
+  if (path === 'same reply') {
+    const completed = f.projection.completions(f.projection.replyEntries(reply1)!)
+    expect(messages.saveCompletedMessageParts(f.sessionId, reply1, completed)).toBe(true)
+    f.projection.committed(reply1, completed.parts)
+  } else {
+    f.save(reply1)
+    f.projection.committedReply(reply1)
+  }
+
+  const column = agentSessionToolOutputTable.output
+  const decode = column.mapFromDriverValue.bind(column)
+  const guard = vi.spyOn(column, 'mapFromDriverValue').mockImplementation((raw) => {
+    if (typeof raw === 'string' && raw.includes('UNRELATED_LIVE_SENTINEL')) throw new Error('Decoded unrelated Read')
+    return decode(raw)
+  })
+  try {
+    const projection = path === 'reopen' ? f.reopen() : f.projection
+    const target = path === 'same reply' ? reply1 : f.reply()
+    projection.accept(
+      f.update([
+        {
+          id: 'native-update',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'TaskUpdate',
+              toolCallId: 'update',
+              state: 'output-available',
+              input: { taskId, status: 'completed' },
+              output: { success: true }
+            }
+          ]
+        }
+      ]),
+      target
+    )
+    expect(projection.parts(target)).toContainEqual({
+      type: 'data-agent-plan',
+      id: 'task-plan',
+      data: { entries: [{ id: taskId, content: subject, status: 'completed' }] }
+    })
+    for (const entries of [messages.getStoredMessageParts(f.sessionId, reply1), projection.replyEntries(reply1)!]) {
+      for (const toolCallId of ['read', 'create']) {
+        const entry = entries.find(({ payload }) => isToolUIPart(payload) && payload.toolCallId === toolCallId)
+        expect(entry?.payload).toMatchObject({
+          output: {
+            $deferredToolResult: { toolCallId, partId: entry?.partId },
+            ...(toolCallId === 'create' && trigger === 'metadata' && { archivedProviderMetadata: true })
+          }
+        })
+      }
+    }
+  } finally {
+    guard.mockRestore()
+  }
+})
+
+it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate after reopen, and fills legacy history on read', () => {
+  const f = fixture()
+  const reply1 = f.reply()
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn-1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'create-1',
+            toolName: 'TaskCreate',
+            state: 'output-available',
+            input: { subject: 'Build shared projector', activeForm: 'Building shared projector' },
+            output: { task: { id: '1', subject: 'Build shared projector' } }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    ]),
+    reply1
+  )
+  expect(f.projection.parts(reply1)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [
+        {
+          id: '1',
+          content: 'Build shared projector',
+          status: 'pending',
+          activeForm: 'Building shared projector'
+        }
+      ]
+    }
+  })
+  f.save(reply1)
+
+  const reopened = f.reopen()
+  const reply2 = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'turn-2',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'update-1',
+            toolName: 'TaskUpdate',
+            state: 'output-available',
+            input: { taskId: '1', status: 'completed' },
+            output: { success: true }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    ]),
+    reply2
+  )
+  expect(reopened.parts(reply2)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [
+        {
+          id: '1',
+          content: 'Build shared projector',
+          status: 'completed',
+          activeForm: 'Building shared projector'
+        }
+      ]
+    }
+  })
+  saveProjection(f.sessionId, reply2, reopened)
+
+  const liveTodoReply = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'turn-3',
+        role: 'assistant',
+        parts: []
+      }
+    ]),
+    liveTodoReply
+  )
+  const livePatches = reopened.changePart({
+    type: 'message.parts',
+    ref: {
+      session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+      id: runtimeId<'item'>('turn-3')
+    },
+    changes: [
+      {
+        type: 'put',
+        part: 0,
+        value: {
+          type: 'dynamic-tool',
+          toolCallId: 'todo-live',
+          toolName: 'todo_write',
+          state: 'input-available',
+          input: { todos: [{ content: 'Live step', status: 'in_progress' }] },
+          callProviderMetadata: {
+            cherry: {
+              transport: 'acp',
+              canonicalTool: {
+                kind: 'todo_write',
+                rawName: 'todo_write',
+                todos: [{ content: 'Live step', status: 'in_progress', activeForm: 'Running live step' }]
+              }
+            }
+          }
+        }
+      }
+    ]
+  })
+  expect(livePatches.map((entry) => entry.patch)).toContainEqual(
+    expect.objectContaining({
+      type: 'part-add',
+      part: {
+        type: 'data-agent-plan',
+        id: 'task-plan',
+        data: {
+          entries: [
+            {
+              id: 'todo:0:Live step',
+              content: 'Live step',
+              status: 'in_progress',
+              activeForm: 'Running live step'
+            }
+          ]
+        }
+      }
+    })
+  )
+
+  const legacyReply = messages.saveMessage({
+    sessionId: f.sessionId,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'legacy-todo',
+            toolName: 'TodoWrite',
+            state: 'output-available',
+            input: { todos: [{ content: 'Legacy step', status: 'completed' }] }
+          } as unknown as CherryUIMessage['parts'][number]
+        ]
+      }
+    }
+  }).id
+  const history = messages.listSessionMessages(f.sessionId, { deferToolOutputs: true })
+  const restoredLegacy = history.items.find((item) => item.id === legacyReply)
+  expect(restoredLegacy?.data.parts).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {
+      entries: [{ id: 'todo:0:Legacy step', content: 'Legacy step', status: 'completed' }]
+    }
+  })
+})
+
+it.each(['live', 'interrupted'])('rolls back an optimistic TodoWrite on %s failure through save and reopen', (mode) => {
+  const f = fixture()
+  const first = f.reply()
+  const tool = (content: string) => ({
+    type: 'dynamic-tool' as const,
+    toolName: 'TodoWrite',
+    toolCallId: content,
+    input: { todos: [{ content, status: 'pending' }] }
+  })
+  f.projection.accept(
+    f.update([
+      { id: 'previous', role: 'assistant', parts: [{ ...tool('Step 1'), state: 'output-available', output: 'ok' }] }
+    ]),
+    first
+  )
+  f.save(first)
+  const second = f.reply()
+  const pending = { ...tool('Step 2'), state: 'input-available' as const }
+  f.projection.accept(f.update([{ id: 'current', role: 'assistant', parts: [pending] }]), second)
+  const slot = f.projection.replyEntries(second)!.find((entry) => entry.payload.type === 'data-agent-plan')!
+  expect(slot.payload).toMatchObject({ data: { entries: [{ content: 'Step 2' }] } })
+  const rollback = { type: 'data-agent-plan', id: 'task-plan', data: {} }
+  if (mode === 'live') {
+    const changes = f.projection.changePart({
+      type: 'message.tool-output',
+      part: 0,
+      ref: { session: { backendId: runtimeId('test'), id: runtimeId('thread') }, id: runtimeId('current') },
+      tool: { ...pending, state: 'output-error', errorText: 'Cannot save' }
+    })
+    expect(changes.map((change) => change.patch)).toContainEqual(
+      expect.objectContaining({ type: 'part-put', partId: slot.partId, part: rollback })
+    )
+  } else {
+    const prepared = f.projection.prepare(
+      { id: second, role: 'assistant', parts: f.projection.parts(second)! },
+      'error'
+    )
+    expect(prepared.parts).toContainEqual(expect.objectContaining({ state: 'output-error' }))
+    expect(prepared.parts).toContainEqual(rollback)
+  }
+  f.save(second)
+  const reopened = f.reopen()
+  expect(reopened.parts(first)).toContainEqual(
+    expect.objectContaining({
+      type: 'data-agent-plan',
+      data: { entries: [expect.objectContaining({ content: 'Step 1' })] }
+    })
+  )
+  expect(reopened.parts(second)?.filter((part) => part.type === 'data-agent-plan')).toEqual([rollback])
+  expect(reopened.parts(second)).toContainEqual(
+    expect.objectContaining({
+      type: 'dynamic-tool',
+      toolName: 'TodoWrite',
+      toolCallId: 'Step 2',
+      state: 'output-error',
+      errorText: mode === 'live' ? 'Cannot save' : 'Stream errored before tool completed'
+    })
+  )
+})
+
+const listEntries = [
+  { id: '1', content: 'Build plan', status: 'pending' },
+  { id: '2', content: 'Verify plan', status: 'pending' }
+]
+const listPlan = { type: 'data-agent-plan', id: 'task-plan', data: { entries: listEntries } }
+const readTool = {
+  type: 'dynamic-tool',
+  toolName: 'Read',
+  toolCallId: 'read',
+  state: 'input-available',
+  input: {}
+} as const
+const wrongTodo = {
+  type: 'dynamic-tool',
+  toolName: 'TodoWrite',
+  toolCallId: 'wrong',
+  state: 'input-available',
+  input: { todos: [{ content: 'Wrong', status: 'pending' }] }
+} as const
+
+function deferredListFixture() {
+  const f = fixture()
+  const reply = f.reply()
+  const ref = {
+    session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+    id: runtimeId<'item'>('turn')
+  }
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskList',
+            toolCallId: 'list',
+            state: 'output-available',
+            input: {},
+            output: {
+              tasks: [
+                { id: '1', subject: 'Build plan', description: 'x'.repeat(34 * 1024) },
+                { id: '2', subject: 'Verify plan' }
+              ]
+            }
+          },
+          readTool
+        ]
+      }
+    ]),
+    reply
+  )
+  expect(f.projection.parts(reply)).toContainEqual(listPlan)
+  const completed = f.projection.completions(f.projection.replyEntries(reply)!)
+  expect(messages.saveCompletedMessageParts(f.sessionId, reply, completed)).toBeTruthy()
+  f.projection.committed(reply, completed.parts)
+  const expectDeferred = () => {
+    expect(
+      f.projection.replyEntries(reply)?.find(({ payload }) => isToolUIPart(payload) && payload.toolCallId === 'list')
+        ?.payload
+    ).toMatchObject({ output: { $deferredToolResult: { messageId: reply, toolCallId: 'list' } } })
+  }
+  expectDeferred()
+  const finishRead = () =>
+    f.projection.changePart({
+      type: 'message.tool-output',
+      ref,
+      part: 1,
+      tool: { ...readTool, state: 'output-available', output: 'ok' }
+    })
+  const putTodo = (value: DynamicToolUIPart, part = 2) =>
+    f.projection.changePart({
+      type: 'message.parts',
+      ref,
+      changes: [{ type: 'put', part, value }]
+    })
+  const failTodo = () =>
+    f.projection.changePart({
+      type: 'message.tool-output',
+      ref,
+      part: 2,
+      tool: { ...wrongTodo, state: 'output-error', errorText: 'Cannot save' }
+    })
+  return { ...f, replyId: reply, finishRead, putTodo, failTodo, expectDeferred }
+}
+
+it('preserves a deferred TaskList without a plan patch when Read completes', () => {
+  const f = deferredListFixture()
+  expect(f.finishRead().map(({ patch }) => patch)).not.toContainEqual(
+    expect.objectContaining({ type: 'part-put', part: expect.objectContaining({ type: 'data-agent-plan' }) })
+  )
+  expect(f.projection.parts(f.replyId)).toContainEqual(listPlan)
+  f.save(f.replyId)
+  expect(f.reopen().parts(f.replyId)).toContainEqual(listPlan)
+})
+
+it.each(['paused', 'error'] as const)('preserves a deferred TaskList when Read ends with %s', (status) => {
+  const f = deferredListFixture()
+  const prepared = f.projection.prepare(
+    { id: f.replyId, role: 'assistant', parts: f.projection.parts(f.replyId)! },
+    status
+  )
+  expect(prepared.parts).toContainEqual(listPlan)
+  f.expectDeferred()
+  f.save(f.replyId)
+  expect(f.reopen().parts(f.replyId)).toContainEqual(listPlan)
+})
+
+it('replays deferred task titles and siblings for a later reply after reopen', () => {
+  const f = deferredListFixture()
+  f.save(f.replyId)
+  const reopened = f.reopen()
+  const reply2 = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'next',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskUpdate',
+            toolCallId: 'update',
+            state: 'output-available',
+            input: { taskId: '1', status: 'completed' },
+            output: { success: true }
+          }
+        ]
+      }
+    ]),
+    reply2
+  )
+  expect(reopened.parts(reply2)).toContainEqual({
+    ...listPlan,
+    data: { entries: [{ ...listEntries[0], status: 'completed' }, listEntries[1]] }
+  })
+})
+
+it('rolls back a failed optimistic TodoWrite to a deferred TaskList', () => {
+  const f = deferredListFixture()
+  f.putTodo(wrongTodo)
+  expect(f.projection.parts(f.replyId)).toContainEqual(
+    expect.objectContaining({
+      type: 'data-agent-plan',
+      data: { entries: [expect.objectContaining({ content: 'Wrong' })] }
+    })
+  )
+  f.failTodo()
+  expect(f.projection.parts(f.replyId)).toContainEqual(listPlan)
+})
+
+it('retains the plan until a terminal TodoWrite replaces an unavailable TaskList', () => {
+  const f = deferredListFixture()
+  const lookup = vi.spyOn(messages, 'getSessionToolOutput').mockReturnValue({ found: false })
+  try {
+    f.finishRead()
+    expect.soft(f.projection.parts(f.replyId)).toContainEqual(listPlan)
+    f.putTodo(wrongTodo)
+    expect.soft(f.projection.parts(f.replyId)).toContainEqual(listPlan)
+    f.failTodo()
+    expect.soft(f.projection.parts(f.replyId)).toContainEqual(listPlan)
+    f.save(f.replyId)
+    expect.soft(f.reopen().parts(f.replyId)).toContainEqual(listPlan)
+    f.putTodo(
+      {
+        ...wrongTodo,
+        toolCallId: 'new',
+        state: 'output-available',
+        input: { todos: [{ content: 'New step', status: 'pending' }] },
+        output: 'ok'
+      },
+      3
+    )
+    expect(f.projection.parts(f.replyId)).toContainEqual(
+      expect.objectContaining({
+        type: 'data-agent-plan',
+        data: { entries: [expect.objectContaining({ content: 'New step' })] }
+      })
+    )
+  } finally {
+    lookup.mockRestore()
+  }
+})
+
+it('keeps an archived task title when an offloaded failed TaskList replays', () => {
+  const f = fixture()
+  const archived = f.reply()
+  const taskControl = (action: 'create' | 'list' | 'update') => ({
+    cherry: { transport: 'acp', canonicalTool: { kind: 'task_control', action } }
+  })
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskCreate',
+            toolCallId: 'create',
+            state: 'output-available',
+            input: { subject: 'Keep this title' },
+            output: { task: { id: '7', subject: 'Keep this title' } },
+            callProviderMetadata: taskControl('create')
+          },
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskList',
+            toolCallId: 'list',
+            state: 'output-available',
+            input: {},
+            output: { isError: true, tasks: [], detail: 'x'.repeat(40000) },
+            callProviderMetadata: taskControl('list')
+          }
+        ]
+      }
+    ]),
+    archived
+  )
+  messages.saveMessage(
+    {
+      sessionId: f.sessionId,
+      partBody: f.projection.partBody(archived)!,
+      message: { id: archived, role: 'assistant', status: 'success', data: {} }
+    },
+    { projection: f.projection.checkpoint() }
+  )
+  expect(messages.getStoredMessageParts(f.sessionId, archived)).toContainEqual(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        toolCallId: 'list',
+        output: expect.objectContaining({ $deferredToolResult: expect.anything() })
+      })
+    })
+  )
+
+  const reopened = f.reopen()
+  const reply = f.reply()
+  reopened.accept(
+    f.update([
+      {
+        id: 'next',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'TaskUpdate',
+            toolCallId: 'update',
+            state: 'output-available',
+            input: { taskId: '7', status: 'completed' },
+            output: { success: true },
+            callProviderMetadata: taskControl('update')
+          }
+        ]
+      }
+    ]),
+    reply
+  )
+  expect(reopened.parts(reply)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: { entries: [{ id: '7', content: 'Keep this title', status: 'completed' }] }
+  })
 })

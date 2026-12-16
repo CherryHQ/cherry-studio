@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   classifyErrorCategory,
+  extractHttpStatus,
+  extractProviderRequestStatus,
+  isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
   parseInsufficientCreditMaxTokens
@@ -83,6 +86,27 @@ describe('classifyErrorCategory HTTP 400', () => {
       '400 {"message":"Unexpected role \\"tool\\". Allowed roles are \\"user\\", \\"assistant\\" or \\"system\\"","type":"invalid_request_error","code":"bad_request"}'
 
     expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  // #25617: the stream path rebuilds the provider error from chunk text, dropping the structured
+  // status; an explicit HTTP-400 marker in that text must still read as a request failure, not a
+  // stream interruption.
+  it('recovers a leading 400 marker from status-less chunk text', () => {
+    expect(
+      classifyErrorCategory({ text: '400: At most 3 image(s) may be provided in one prompt. (parameter=image)' })
+    ).toBe('bad_request')
+  })
+
+  it('recovers an HTTP-syntax 400 marker from status-less text', () => {
+    expect(classifyErrorCategory({ text: 'HTTP 400 invalid image count' })).toBe('bad_request')
+  })
+
+  it('prefers a structured status over a text marker', () => {
+    expect(classifyErrorCategory({ text: '400: rejected', status: 429 })).toBe('rate_limit')
+  })
+
+  it('leaves status-less text without an HTTP marker as unknown', () => {
+    expect(classifyErrorCategory({ text: 'At most 3 image(s) may be provided in one prompt.' })).toBe('unknown')
   })
 
   it.each([
@@ -187,6 +211,47 @@ describe('classifyErrorCategory oMLX prefill memory rejection', () => {
   })
 })
 
+describe('DashScope moderation wording', () => {
+  const sentence = 'Input text data may contain inappropriate content.'
+  const code = 'data_inspection_failed'
+  const body = JSON.stringify({
+    error: { code, param: null, message: sentence, type: code },
+    id: 'chatcmpl-<redacted>'
+  })
+  const frame = `data: ${body}`
+  const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
+
+  it.each([
+    sentence,
+    sentence.toUpperCase(),
+    body,
+    workError,
+    `Request declined.\n${code}\nbad_request`,
+    JSON.stringify({ error: { type: code, message: 'Request declined.' } }),
+    JSON.stringify({ message: JSON.stringify({ code }) }),
+    JSON.stringify({ message: JSON.stringify({ type: code }) })
+  ])('recognizes the rejection in %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('recognizes the Work envelope without a structured status', () => {
+    expect(classifyErrorCategory({ text: workError })).toBe('content')
+  })
+
+  it.each([
+    'Invalid parameter: temperature',
+    'Unknown field data_inspection_failed',
+    'Unknown field data_inspection_failed_flag',
+    'Input text data is too long for field name'
+  ])('keeps validation errors as bad requests for %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('preserves server status precedence', () => {
+    expect(classifyErrorCategory({ text: workError, status: 503 })).toBe('server')
+  })
+})
+
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
   const safetySettingsRejection =
@@ -206,6 +271,31 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
   ])('diagnoses a rejected request: %s', (text) => {
     expect(classifyErrorCategory({ text })).toBe('content')
     expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  const sensenovaSecurityRejection = 'Inappropriate input/output rejected for security reasons'
+  const sensenovaRecordedPayload = `HTTP 400 {"error":{"message":"${sensenovaSecurityRejection}","type":"invalid_request_error","code":"18"}}`
+  const sensenovaInvalidParameterPayload =
+    'HTTP 400 {"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+
+  it.each([
+    sensenovaSecurityRejection,
+    'INAPPROPRIATE INPUT/OUTPUT REJECTED FOR SECURITY REASONS',
+    sensenovaRecordedPayload
+  ])('diagnoses SenseNova security rejection wording: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('does not infer content from SenseNova invalid-parameter payload with code 18', () => {
+    const statuslessJson = '{"error":{"message":"Invalid parameter","type":"invalid_request_error","code":"18"}}'
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: sensenovaInvalidParameterPayload, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text: statuslessJson })).toBe('bad_request')
+  })
+
+  it('does not infer content from a shortened security rejection phrase', () => {
+    expect(classifyErrorCategory({ text: 'rejected for security reasons', status: 400 })).toBe('bad_request')
   })
 
   it.each([
@@ -270,6 +360,8 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     'Candidate was blocked due to SAFETY',
     'Response was blocked due to safety settings',
     'Response was blocked due to safety_settings',
+    'Request was blocked due to safety_settings',
+    'Response was blocked due to safety_settings: high risk content',
     'Response was blocked due to safety_settings (request id: req-26778)',
     'Response was blocked due to safety settings (request id: req-26778)',
     'Response was blocked due to safety_settings (request id: 202610131228436002837148268d9d6lvrPR1di',
@@ -684,6 +776,73 @@ describe('request body buffer limit', () => {
   })
 })
 
+describe('provider request status recovery', () => {
+  it.each([
+    '400: Invalid image count',
+    'HTTP 400 Invalid image count',
+    'HTTP/1.1 400 Bad Request',
+    'API Error: 400 Invalid image count',
+    'HTTP 400.1',
+    'API Error: 400/429',
+    'Request rejected (400)',
+    'API error (400)'
+  ])('recovers the provider request marker: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+    '  eRrOr CoDe: 400: invalid request',
+    'Error code: 400'
+  ])('recovers a leading Error code marker: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'The supplied image URL returned Error code: 400',
+    'Error code: 400-01',
+    'Error code: 400-A1',
+    'Error code: 400.1',
+    'Error code: 400/abc',
+    'Error code: 4000',
+    'Error code: 400ms',
+    'exited with code 429'
+  ])('ignores an embedded marker or non-HTTP code: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBeUndefined()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+
+  it('recovers a leading 429 only as a general HTTP status', () => {
+    const text = 'Error code: 429 - Too many requests'
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBe(429)
+  })
+
+  it.each([
+    [409, 'unknown'],
+    [429, 'rate_limit']
+  ] as const)('prefers structured status %i over the Error code text marker', (status, category) => {
+    expect(classifyErrorCategory({ text: 'Error code: 400 - rejected', status })).toBe(category)
+  })
+
+  it.each([400, 404, 429, 500])('ignores nested resource HTTP %s in validation text', (status) => {
+    const text = `invalid_request_error: The supplied image URL returned HTTP ${status}`
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+  })
+
+  it('does not promote an embedded 400 without validation evidence', () => {
+    const text = 'The supplied image URL returned HTTP 400'
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+})
+
 describe('malformed tool argument JSON (#25401)', () => {
   const truncatedAskUserQuestion =
     'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "宋汐承接行业打压，沈时晞承接职场施压；两人都要有地位跃升。不再加人。", "label": "就用宋汐+沈时晞（推荐）"}, {"description": "新增一位起点最低的女主，后期跃'
@@ -747,4 +906,45 @@ describe('local provider resolution failures (#25414)', () => {
       expect(classifyErrorCategory({ text: "Provider with id 'custom-1' not found", status })).toBe(expected)
     }
   )
+})
+
+describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
+  const unsafeOneOf =
+    'Tool "mcp__schema_server__unsafe" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.'
+  const unsafeReference =
+    'Tool "mcp__schema_server__unsafe" has a maxLength above 10000 in a schema with references that cannot be removed safely.'
+  const invalidMaxLength =
+    'Tool "mcp__schema_server__unsafe" has an invalid maxLength. Expected a non-negative integer.'
+
+  it.each([unsafeOneOf, unsafeReference, invalidMaxLength])(
+    'does not report a CherryIN schema rejection as an MCP connection failure: %s',
+    (text) => {
+      expect(isMcpErrorMessage(text)).toBe(false)
+      // Matches the non-MCP tool behavior: unknown without a status, bad_request with HTTP 400.
+      expect(classifyErrorCategory({ text })).toBe('unknown')
+      expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    }
+  )
+
+  it('matches the non-MCP tool rejection behavior', () => {
+    const text =
+      'Tool "workflow" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.'
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it.each([
+    'MCP connection failed: ConnectionRefused (tool mcp__schema_server__unsafe)',
+    'mcp__schema_server__unsafe failed to connect: ECONNREFUSED'
+  ])('keeps a genuine MCP failure mentioning a tool id as mcp: %s', (text) => {
+    expect(isMcpErrorMessage(text)).toBe(true)
+    expect(classifyErrorCategory({ text })).toBe('mcp')
+  })
+
+  it('leaves a bare MCP tool mention without failure semantics unclassified', () => {
+    const text = 'Tool "mcp__schema_server__unsafe" finished successfully.'
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
 })

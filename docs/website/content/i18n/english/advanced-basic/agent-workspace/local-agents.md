@@ -5,7 +5,7 @@ icon: terminal
 
 # Connect a Local Agent
 
-Open **Settings** → **Agent services** to connect a local agent such as Codex, Claude Code, or Cursor. Once enabled, you can chat with it in **Work**. The agent runs on your computer, and its selected model may be provided over the network.
+Open **Launchpad** → **Agents** or **Settings** → **Agents** to connect a local agent such as Codex, Claude Code, or Cursor. Once enabled, you can chat with it in **Work**. The agent runs on your computer, and its selected model may be provided over the network.
 
 ## Run Your First Task with Codex
 
@@ -13,9 +13,9 @@ Open **Settings** → **Agent services** to connect a local agent such as Codex,
 {% step %}
 ### 1. Find or Install Codex
 
-Select **Codex** in **Agent services**. If it's already installed, check that **Program** shows the version you want to use. If you see **Not installed**, click **Install**. Follow the on-screen instructions for other agents. Cursor, for example, lets you sign in without installing a separate CLI.
+Select **Codex** in **Agents**. If it's already installed, check that **Program** shows the version you want to use. If you see **Not installed**, click **Install**. Follow the on-screen instructions for other agents. Cursor, for example, lets you sign in without installing a separate CLI.
 
-<figure><img src="../../../../assets/local-agent-codex-settings-en.webp" alt="Codex selected in Agent services, showing the Installed status, Check connection icon, Sign in button, and enable switch"><figcaption></figcaption></figure>
+<figure><img src="../../../../assets/local-agent-codex-settings-en.webp" alt="Codex selected in Agents, showing the Installed status, Check connection icon, Sign in button, and enable switch"><figcaption></figcaption></figure>
 {% endstep %}
 
 {% step %}
@@ -29,7 +29,7 @@ If Cherry Studio detects an existing Codex sign-in, click **Check connection**. 
 {% step %}
 ### 3. Enable Codex and Open a Chat
 
-Turn on the switch in the upper right, then click **Chat**. You can also open Codex from the agent list in **Work**. Start with the default model. To change models, set a default in **Agent services** or choose an available model in the conversation.
+Turn on the switch in the upper right, then click **Chat**. You can also open Codex from the agent list in **Work**. Start with the default model. To change models, set a default in **Agents** or choose an available model in the conversation.
 {% endstep %}
 
 {% step %}
@@ -48,7 +48,7 @@ Once you receive a summary based on the README, you can ask follow-up questions 
 ## Choose a Model Source
 
 * To use the agent's own models, sign in or configure credentials using the method it supports. The agent supplies the model list. If it provides no choices, use its native configuration.
-* If the agent supports models from a Cherry Studio provider, configure the provider in **Settings** → **Model Provider**, then return to **Agent services** and choose a compatible model. Cherry Studio routes requests locally. You can leave the **Unified Gateway** service off.
+* If the agent supports models from a Cherry Studio provider, configure the provider in **Settings** → **Model Provider**, then return to **Agents** and choose a compatible model. Cherry Studio routes requests locally. You can leave the **Unified Gateway** service off.
 
 ## If the Connection Fails
 

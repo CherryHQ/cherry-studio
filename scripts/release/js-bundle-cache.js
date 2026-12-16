@@ -62,8 +62,8 @@ const BUNDLE_UNITS = [
     excludeFromCache: ['release-metadata.js'],
     inputPaths: RENDERER_SHARED_INPUTS,
     excludeInputPaths: [
-      'src/renderer/windows/quickAssistant',
-      'src/renderer/windows/selection',
+      'src/renderer/windows/selection/toolbar',
+      'src/renderer/windows/selection/capsule',
       'src/renderer/windows/databaseUpgrade',
       'src/renderer/windows/legacyUpgrade',
       'src/renderer/windows/userDataRelocation',
@@ -87,6 +87,8 @@ const BUNDLE_UNITS = [
       'packages/ai-sdk-provider',
       'packages/provider-registry',
       'packages/web-search',
+      'packages/ui/icons/general',
+      'packages/ui/icons/providers',
       'packages/ui/src/styles',
       'packages/ui/scripts/build-theme-css.ts',
       'packages/agent-behavior',
@@ -120,6 +122,9 @@ const BUNDLE_UNITS = [
     excludeInputPaths: [
       'src/renderer/windows/main',
       'src/renderer/windows/subWindow',
+      'src/renderer/windows/quickAssistant',
+      'src/renderer/windows/selection/action',
+      'src/renderer/windows/selection/agent',
       'src/renderer/routes',
       'src/renderer/routeTree.gen.ts',
       ...EXTERNAL_ICON_EXCLUDE_PATHS

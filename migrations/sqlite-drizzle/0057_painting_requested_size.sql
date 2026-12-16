@@ -1,0 +1,1 @@
+ALTER TABLE `painting` ADD `requested_size` text;

@@ -18,11 +18,12 @@ interface EditNameDialogProps {
   initialName: string
   inputLabel?: string
   onOpenChange: (open: boolean) => void
-  onSubmit: (name: string) => void | Promise<void>
+  onSubmit: (name: string) => boolean | void | Promise<boolean | void>
   open: boolean
   placeholder?: string
   submitLabel?: string
   title: string
+  validateName?: (trimmedName: string) => string | null
 }
 
 const EditNameDialog = ({
@@ -33,7 +34,8 @@ const EditNameDialog = ({
   open,
   placeholder,
   submitLabel,
-  title
+  title,
+  validateName
 }: EditNameDialogProps) => {
   const { t } = useTranslation()
   const inputId = useId()
@@ -54,11 +56,14 @@ const EditNameDialog = ({
     setIsSubmitting(false)
   }, [initialName, open])
 
+  const trimmedName = name.trim()
+  const nameError = trimmedName ? validateName?.(trimmedName) : undefined
+  const fieldError = hasAttemptedSubmit && !trimmedName ? t('common.required_field') : nameError
+
   const submitName = async () => {
-    const trimmedName = name.trim()
     setHasAttemptedSubmit(true)
 
-    if (!trimmedName) return
+    if (!trimmedName || nameError) return
 
     if (trimmedName === initialName.trim()) {
       onOpenChange(false)
@@ -67,8 +72,8 @@ const EditNameDialog = ({
 
     setIsSubmitting(true)
     try {
-      await onSubmit(trimmedName)
-      onOpenChange(false)
+      const result = await onSubmit(trimmedName)
+      if (result !== false) onOpenChange(false)
     } finally {
       setIsSubmitting(false)
     }
@@ -101,20 +106,18 @@ const EditNameDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        closeOnOverlayClick={false}
-        className="max-w-md gap-0 overflow-hidden rounded-2xl border-border-subtle p-0">
-        <DialogHeader className="gap-0.5 border-b border-border-subtle px-4 py-3 text-left">
-          <DialogTitle className="leading-4">{title}</DialogTitle>
+      <DialogContent closeOnOverlayClick={false} size="sm">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <form className="flex flex-col" onSubmit={handleSubmit}>
-          <div className="space-y-1 px-4 py-3">
-            <Label htmlFor={inputId} className="leading-4 text-muted-foreground">
+        <form className="flex min-w-0 flex-col gap-4" onSubmit={handleSubmit}>
+          <div className="space-y-1.5">
+            <Label htmlFor={inputId} className="text-[13px] leading-5">
               {inputLabel ?? t('common.name')}
             </Label>
             <Input
               id={inputId}
-              aria-invalid={hasAttemptedSubmit && !name.trim()}
+              aria-invalid={!!fieldError}
               autoFocus
               className="h-8 rounded-lg px-2.5 leading-4 placeholder:text-muted-foreground"
               placeholder={placeholder}
@@ -125,15 +128,13 @@ const EditNameDialog = ({
               }}
               onKeyDown={handleKeyDown}
             />
-            {hasAttemptedSubmit && !name.trim() ? (
-              <FieldError className="leading-4">{t('common.required_field')}</FieldError>
-            ) : null}
+            {fieldError ? <FieldError className="leading-4">{fieldError}</FieldError> : null}
           </div>
-          <DialogFooter className="gap-2 border-t border-border-subtle px-4 py-3 sm:justify-end">
-            <Button type="button" variant="outline" className="h-8 rounded-lg px-3" onClick={() => onOpenChange(false)}>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" loading={isSubmitting} className="h-8 rounded-lg px-3">
+            <Button type="submit" loading={isSubmitting} variant="emphasis">
               {submitLabel ?? t('common.save')}
             </Button>
           </DialogFooter>
