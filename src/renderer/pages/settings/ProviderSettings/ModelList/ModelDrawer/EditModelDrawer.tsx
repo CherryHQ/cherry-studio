@@ -162,7 +162,10 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
   const handleUpdateModel = useCallback(
     async ({ providerId, modelId, patch }: AutoSaveQueueItem) => {
-      await updateModel(providerId, modelId, patch)
+      const updated = await updateModel(providerId, modelId, patch)
+      if (patch.name === null && updated?.name && updated.id === previousModelRef.current?.id) {
+        setName((current) => current || updated.name)
+      }
     },
     [updateModel]
   )
@@ -224,7 +227,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
       return {
         ...(overrides?.reasoning ? { reasoning: overrides.reasoning } : {}),
-        name: nextName || model.name,
+        name: nextName || (model.presetModelId ? null : model.name),
         group: nextGroup || model.group,
         ...(hasPurposeFieldsOverride && resolvedPurposeFields
           ? { endpointTypes: [...resolvedPurposeFields.endpointTypes] }

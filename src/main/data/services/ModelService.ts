@@ -632,6 +632,14 @@ class ModelService {
       const value = dto[dtoKey]
       if (value === undefined) continue
 
+      if (dbKey === 'name' && value === null) {
+        if (!existing.presetModelId) {
+          throw DataApiErrorFactory.validation({ name: ['Custom models require a non-null display name'] })
+        }
+        updates.name = null
+        continue
+      }
+
       if (dtoKey === 'reasoning') {
         updates.reasoning = mergeUserReasoning(existing.reasoning, dto.reasoning)
         continue

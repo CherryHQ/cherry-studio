@@ -469,7 +469,7 @@ export function synthesizePresetFromOverride(override: ProtoProviderModelOverrid
   const capabilities = override.capabilities?.force ?? override.capabilities?.add ?? []
   return {
     id: override.modelId,
-    name: override.name ?? override.modelId,
+    name: override.name ?? deriveResolvedModelName(override.apiModelId ?? override.modelId, null, null),
     description: override.description,
     family: override.family,
     ownedBy: override.ownedBy,
@@ -568,7 +568,10 @@ function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: 
     ? [...presetModel.outputModalities]
     : undefined
   let endpointTypes: EndpointType[] | undefined = undefined
-  const name = catalogOverride?.name ?? presetModel.name ?? presetModel.id
+  const name =
+    catalogOverride?.name ??
+    presetModel.name ??
+    deriveResolvedModelName(catalogOverride?.apiModelId ?? presetModel.id, null, null)
   const description = presetModel.description
   let contextWindow = presetModel.contextWindow
   let maxOutputTokens = presetModel.maxOutputTokens

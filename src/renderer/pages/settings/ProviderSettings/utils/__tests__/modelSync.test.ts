@@ -27,6 +27,20 @@ beforeEach(() => {
 })
 
 describe('fetchResolvedProviderModels', () => {
+  it.each(['Qwen 3.8 Flash Next', 'Qwen3.8 Flash Next'])(
+    'uses the resolved AMD name %s and keeps the served ID when adding models',
+    async (name) => {
+      const providerId = 'radeon-cloud'
+      const apiModelId = 'Qwen3.8-Flash-Next'
+      const fetched = { id: 'radeon-cloud::Qwen3.8-Flash-Next', providerId, apiModelId, name: apiModelId }
+      listModelsMock.mockResolvedValueOnce({ models: [fetched] })
+      dataApiGetMock.mockResolvedValueOnce([{ ...fetched, presetModelId: 'qwen3-8-flash-next', name }])
+
+      const { models } = await fetchResolvedProviderModels(providerId)
+      expect(toCreateModelDto(providerId, models[0])).toMatchObject({ providerId, modelId: apiModelId, name })
+    }
+  )
+
   it('throws when upstream model listing fails instead of returning an empty list', async () => {
     const apiKey = 'sk-should-not-reach-logs'
     const loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})

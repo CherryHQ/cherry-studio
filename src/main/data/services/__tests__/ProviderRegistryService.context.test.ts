@@ -4,7 +4,9 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { modelService } from '@data/services/ModelService'
 import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { isAudioModel, isVisionModel } from '@shared/utils/model'
@@ -25,6 +27,7 @@ describe('ProviderRegistryService explicit provider context', () => {
   })
 
   afterEach(() => {
+    vi.mocked(application.get('DbService').getDb).mockReset()
     vi.restoreAllMocks()
     providerRegistryService.clearCache()
   })
@@ -94,6 +97,74 @@ describe('ProviderRegistryService explicit provider context', () => {
     expect(result.serviceTierControl).toMatchObject({
       default: 'standard',
       options: ['standard', 'auto', 'fast', 'flex']
+    })
+  })
+
+  it('preserves a deliberate MiniMax preset ID rename', () => {
+    const providerId = 'minimax'
+    const modelId = 'MiniMax-M4'
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId, presetProviderId: providerId, name: 'MiniMax', orderKey: 'a0' })
+      .run()
+    modelService.create([
+      { dto: { providerId, modelId }, registryData: providerRegistryService.lookupModel(providerId, modelId) }
+    ])
+    modelService.update(providerId, modelId, { name: 'minimax-m4' })
+    expect(dbh.db.select().from(userModelTable).get()).toMatchObject({
+      presetModelId: 'minimax-m4',
+      name: 'minimax-m4'
+    })
+    expect(modelService.getByKey(providerId, modelId).name).toBe('minimax-m4')
+  })
+
+  describe('AMD GPU Cloud model names', () => {
+    const providerId = 'radeon-cloud'
+    const modelId = 'Qwen3.8-Flash-Next'
+    const presetModelId = 'qwen3-8-flash-next'
+    const id = 'radeon-cloud::Qwen3.8-Flash-Next'
+
+    beforeEach(() => {
+      dbh.db
+        .insert(userProviderTable)
+        .values({ providerId, presetProviderId: providerId, name: 'AMD GPU Cloud', orderKey: 'a0' })
+        .run()
+    })
+
+    it('inherits the resolved catalog name without changing the served ID', () => {
+      const [resolved] = providerRegistryService.resolveModels(providerId, [modelId])
+      modelService.create([
+        {
+          dto: { providerId, modelId: resolved.apiModelId!, name: resolved.name },
+          registryData: providerRegistryService.lookupModel(providerId, modelId)
+        }
+      ])
+      expect(dbh.db.select().from(userModelTable).get()).toMatchObject({ modelId, presetModelId, name: null })
+      expect(modelService.list({ providerId })).toMatchObject([{ apiModelId: modelId, name: 'Qwen 3.8 Flash Next' }])
+      expect(modelService.getNamesByUniqueIdsTx(dbh.db, [id]).get(id)).toBe('Qwen 3.8 Flash Next')
+      expect(modelService.getByKey(providerId, modelId)).toMatchObject({
+        apiModelId: modelId,
+        name: 'Qwen 3.8 Flash Next'
+      })
+    })
+
+    it('resets a legacy name only on request and respects subsequent renames', () => {
+      dbh.db
+        .insert(userModelTable)
+        .values({ id, providerId, modelId, presetModelId, name: presetModelId, orderKey: 'a0' })
+        .run()
+      expect(modelService.getByKey(providerId, modelId).name).toBe(presetModelId)
+      expect(modelService.update(providerId, modelId, { name: null }).name).toBe('Qwen 3.8 Flash Next')
+      expect(modelService.list({ providerId })).toMatchObject([{ apiModelId: modelId, name: 'Qwen 3.8 Flash Next' }])
+      expect(modelService.getByKey(providerId, modelId).name).toBe('Qwen 3.8 Flash Next')
+      expect(modelService.getNamesByUniqueIdsTx(dbh.db, [id]).get(id)).toBe('Qwen 3.8 Flash Next')
+      expect(dbh.db.select().from(userModelTable).get()?.name).toBeNull()
+
+      modelService.update(providerId, modelId, { name: 'My Custom Qwen' })
+      expect(modelService.list({ providerId })).toMatchObject([{ apiModelId: modelId, name: 'My Custom Qwen' }])
+
+      modelService.update(providerId, modelId, { name: presetModelId })
+      expect(modelService.getByKey(providerId, modelId).name).toBe(presetModelId)
     })
   })
 
