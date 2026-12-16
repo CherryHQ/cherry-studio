@@ -1,0 +1,4 @@
+{"case":"A-list-cancel","elapsed":96,"requestId":5}
+{"case":"A2-retry-ok","uri":"mp://project/brief"}
+{"case":"B-read-preflight-cancel","elapsed":93,"requestId":15}
+{"case":"C-read-body-cancel","elapsed":101,"requestId":21}

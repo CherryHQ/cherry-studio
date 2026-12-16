@@ -1,0 +1,11 @@
+Running global setup...
+Global setup complete
+
+Running 1 test using 1 worker
+
+  ✓  1 [electron] › tests/e2e/smoke/mcpCatalogPause28227.test.ts:63:1 › MCP directory requests cancel when Chat is paused (#28227) (8.1s)
+Running global teardown...
+Global teardown complete
+
+  1 passed (8.5s)
+PW_EXIT=0

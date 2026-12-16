@@ -1,0 +1,16 @@
+{"ts":1797440241989,"event":"started","pid":39758}
+{"ts":1797440242016,"event":"started","pid":39759}
+{"ts":1797440242019,"event":"request","method":"resources/list","id":1}
+{"ts":1797440242829,"event":"request","method":"resources/list","id":5}
+{"ts":1797440242829,"event":"hanging","method":"resources/list","id":5}
+{"ts":1797440242829,"event":"request","method":"resources/templates/list","id":6}
+{"ts":1797440242867,"event":"cancelled","requestId":5,"reason":"user-requested"}
+{"ts":1797440243116,"event":"request","method":"resources/list","id":10}
+{"ts":1797440243116,"event":"request","method":"resources/templates/list","id":11}
+{"ts":1797440243467,"event":"request","method":"resources/list","id":15}
+{"ts":1797440243467,"event":"hanging","method":"resources/list","id":15}
+{"ts":1797440243604,"event":"cancelled","requestId":15,"reason":"user-requested"}
+{"ts":1797440243877,"event":"request","method":"resources/list","id":19}
+{"ts":1797440243879,"event":"request","method":"resources/read","id":21,"uri":"mp://project/brief"}
+{"ts":1797440243879,"event":"hanging","method":"resources/read","id":21}
+{"ts":1797440244031,"event":"cancelled","requestId":21,"reason":"user-requested"}
