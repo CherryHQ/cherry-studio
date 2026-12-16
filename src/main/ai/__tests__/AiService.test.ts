@@ -26,6 +26,7 @@ import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
+import { canRepairAutoToolChoice } from '../runtime/aiSdk/retry/chatAutoToolChoiceRetry'
 import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
 import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
@@ -382,9 +383,43 @@ describe('AiService', () => {
       await service.generateText({ ...request, uniqueModelId: 'test-provider::test-model', prompt: 'hello' })
       expect(mockCreateRetryableWrap).toHaveBeenCalledTimes(2)
       for (const [options] of mockCreateRetryableWrap.mock.calls) {
-        expect(!!options.repairUnsupportedAutoToolChoice).toBe(enabled)
+        const primary = options.primaryToolChoice
+        expect(!!primary && canRepairAutoToolChoice(primary.endpointType, primary.model)).toBe(enabled)
         if (maxRetries === 0) expect(options.requestRepairRetries).toBe(0)
       }
+    }
+  )
+
+  it.each([false, true])(
+    'tracks archived outputs across compaction and in-loop offload (retained %s)',
+    async (retained) => {
+      const service = createService()
+      const persistedOutputPaths = new Set<string>()
+      vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'test-model' },
+        credentialReceipt: { attribution: 'unknown' },
+        provider: makeProvider(),
+        model: makeModel(),
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        plugins: [],
+        options: { context: { persistedOutputPaths } },
+        hookParts: [],
+        nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(new ReadableStream())
+      await service.streamText({
+        trigger: 'submit-message',
+        messages: [],
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        retainedContext: { fileAttachments: [], persistedOutputPaths: new Set(retained ? ['/abs/blob'] : []) },
+        requestOptions: { maxRetries: 2, signal: new AbortController().signal }
+      })
+      stream.mockRestore()
+      const { hasPersistedOutputs } = mockCreateRetryableWrap.mock.calls[0][0]
+      expect(hasPersistedOutputs?.()).toBe(retained)
+      persistedOutputPaths.add('/abs/new')
+      expect(hasPersistedOutputs?.()).toBe(true)
     }
   )
 

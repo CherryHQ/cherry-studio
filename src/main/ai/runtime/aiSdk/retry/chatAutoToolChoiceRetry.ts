@@ -6,6 +6,7 @@ import { isPlainObject } from 'es-toolkit'
 import { buildGenUiGuidance, GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import { getSafeProviderErrorMessage, isAutoToolChoiceUnsupported } from '@shared/ai/providerError'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 
@@ -32,11 +33,31 @@ function withoutInlineUi(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
   return updated
 }
 
-export function chatAutoToolChoiceRetry(maxRetries: number): Retryable<LanguageModel> {
+export function canRepairAutoToolChoice(
+  endpointType: string | undefined,
+  model: Pick<Model, 'customParameters'>
+): boolean {
+  // Custom body parameters are applied by fetch after the SDK captures requestBodyValues.
+  return (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    !model.customParameters?.some(({ name }) => name === 'tool_choice' || name === 'tools')
+  )
+}
+
+export function chatAutoToolChoiceRetry(
+  maxRetries: number,
+  {
+    canRepairModel,
+    hasPersistedOutputs
+  }: {
+    canRepairModel: (model: LanguageModel) => boolean
+    hasPersistedOutputs?: () => boolean
+  }
+): Retryable<LanguageModel> {
   const stripped = new WeakSet<LanguageModel>()
-  return ({ current, attempts }) => {
+  return ({ current }) => {
     if (!isErrorAttempt(current) || current.options.abortSignal?.aborted) return
-    if (attempts.some((attempt) => stripped.has(attempt.model))) return
+    if (stripped.has(current.model) || !canRepairModel(current.model)) return
     const error = getTerminalModelError(current.error)
     if (!APICallError.isInstance(error) || error.statusCode !== 400) return
     if (!error.url.split('?')[0].endsWith('/chat/completions')) return
@@ -44,12 +65,13 @@ export function chatAutoToolChoiceRetry(maxRetries: number): Retryable<LanguageM
     const { tools, toolChoice, prompt } = current.options
     if (!isPlainObject(body) || body.tool_choice !== undefined || toolChoice !== undefined) return
     if (!Array.isArray(body.tools) || !body.tools.length || !tools?.length) return
-    if (!tools.every((tool) => tool.type === 'function' && AMBIENT_CHAT_BUILTIN_TOOL_NAMES.has(tool.name))) {
+    // Compaction can leave only a user summary pointing to archived tool output.
+    const isAmbient = (name: string) =>
+      AMBIENT_CHAT_BUILTIN_TOOL_NAMES.has(name) && !(name === FS_READ_TOOL_NAME && hasPersistedOutputs?.())
+    if (!tools.every((tool) => tool.type === 'function' && isAmbient(tool.name))) {
       return
     }
-    if (
-      !body.tools.every((tool) => tool?.type === 'function' && AMBIENT_CHAT_BUILTIN_TOOL_NAMES.has(tool.function?.name))
-    ) {
+    if (!body.tools.every((tool) => tool?.type === 'function' && isAmbient(tool.function?.name))) {
       return
     }
     if (!isAutoToolChoiceUnsupported(getSafeProviderErrorMessage(error))) return

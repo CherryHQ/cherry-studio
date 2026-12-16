@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
@@ -90,13 +91,76 @@ function budgetError(message: string, body: unknown, statusCode = 400, responseB
 }
 
 describe('createRetryableWrap', () => {
-  it.each([400, 503])('keeps the tool repair bounded after HTTP %i', async (status) => {
-    const rejection = new APICallError({
-      message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
-      url: 'https://api.test/v1/chat/completions?version=1',
-      statusCode: 400,
-      requestBodyValues: { tools: [{ type: 'function', function: { name: 'fs_read' } }] }
+  const toolChoiceMessage = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+  const toolRequest: LanguageModelV3CallOptions = {
+    prompt: [],
+    tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+  }
+  const rejection = new APICallError({
+    message: toolChoiceMessage,
+    url: 'https://api.test/v1/chat/completions?version=1',
+    statusCode: 400,
+    requestBodyValues: { tools: [{ type: 'function', function: { name: 'fs_read' } }] }
+  })
+
+  it('preserves an explicit auto choice injected by the fallback fetch', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const provider = createOpenAICompatible({
+      name: 'local',
+      baseURL: 'https://local.test/v1',
+      fetch: createCustomParamsFetch(
+        async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          return Response.json({ error: { message: toolChoiceMessage } }, { status: 400 })
+        },
+        { tool_choice: 'auto' },
+        true
+      )
     })
+    const wrap = createRetryableWrap({
+      fallbacks: [async () => ({ model: provider.chatModel('local'), repairUnsupportedAutoToolChoice: false })],
+      retryPolicy: policy(),
+      requestRepairRetries: 3,
+      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn().mockRejectedValue(makeApiError(500))))
+    await expect(model.doGenerate(toolRequest)).rejects.toMatchObject({
+      lastError: { statusCode: 400, message: toolChoiceMessage }
+    })
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({ tool_choice: 'auto', tools: [{ function: { name: 'fs_read' } }] })
+  })
+
+  it.each(['ineligible primary', 'repaired primary', 'replacement key'])(
+    'allows one tool repair after switching from %s',
+    async (scenario) => {
+      const key = scenario === 'replacement key'
+      const primary = vi.fn().mockRejectedValue(makeApiError(key ? 401 : 503))
+      if (scenario === 'repaired primary') primary.mockRejectedValueOnce(rejection)
+      const generate = vi.fn().mockRejectedValueOnce(rejection).mockResolvedValue(okResult)
+      const model = makeFakeLanguageModel(key ? 'primary' : 'fallback', generate)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: key ? [fallbackOf(model)] : [],
+        fallbacks: key
+          ? []
+          : [async () => ({ model, repairUnsupportedAutoToolChoice: true, options: { temperature: undefined } })],
+        retryPolicy: policy(),
+        shouldRetryError: () => false,
+        requestRepairRetries: 3,
+        primaryToolChoice: {
+          endpointType:
+            scenario === 'ineligible primary' ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          model: {}
+        }
+      })!
+      await expect(wrap(makeFakeLanguageModel('primary', primary)).doGenerate(toolRequest)).resolves.toMatchObject({
+        content: okResult.content
+      })
+      expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual([1, 0])
+    }
+  )
+
+  it.each([400, 503])('keeps the tool repair bounded after HTTP %i', async (status) => {
     const generate = vi
       .fn()
       .mockRejectedValueOnce(rejection)
@@ -106,13 +170,10 @@ describe('createRetryableWrap', () => {
       fallbacks: [],
       retryPolicy: policy({ maxAttempts: 3 }),
       requestRepairRetries: 3,
-      repairUnsupportedAutoToolChoice: true
+      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
     })!
     const model = wrap(makeFakeLanguageModel('local', generate))
-    const result = model.doGenerate({
-      prompt: [],
-      tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
-    })
+    const result = model.doGenerate(toolRequest)
     if (status === 400) await expect(result).rejects.toThrow('tool choice')
     else await expect(result).resolves.toMatchObject({ content: okResult.content })
     expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual(

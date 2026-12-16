@@ -4,6 +4,7 @@ import { streamText, jsonSchema, tool } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { buildGenUiGuidance } from '@main/ai/tools/genUi'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { createRetryableWrap } from '../createRetryableWrap'
 
@@ -19,7 +20,7 @@ const prompt: LanguageModelV3CallOptions['prompt'] = [
   { role: 'user', content: [{ type: 'text', text: 'Hello' }] }
 ]
 
-function endpoint(message = rejection) {
+function endpoint(message = rejection, hasPersistedOutputs?: () => boolean) {
   const bodies: Record<string, unknown>[] = []
   const provider = createOpenAICompatible({
     name: 'local',
@@ -43,7 +44,8 @@ function endpoint(message = rejection) {
     fallbacks: [],
     retryPolicy: { enabled: false, maxAttempts: 3, backoffEnabled: false, fallbackModelIds: [] },
     requestRepairRetries: 3,
-    repairUnsupportedAutoToolChoice: true
+    primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} },
+    hasPersistedOutputs
   })!
   return { bodies, model: wrap(provider.chatModel('qwen3-8b-awq')) }
 }
@@ -84,6 +86,20 @@ describe('Chat Completions auto tool choice repair', () => {
       { role: 'user', content: 'Hello' }
     ])
   })
+
+  it.each([{ attached: tools }, { attached: tools.filter(({ name }) => name === 'fs_read') }])(
+    'preserves fs_read for a compacted user summary (tool count $attached.length)',
+    async ({ attached }) => {
+      const { model, bodies } = endpoint(rejection, () => true)
+      const text =
+        '[Tool output archived from this conversation remains readable in full via the fs_read tool at: /abs/blob]'
+      await expect(
+        model.doGenerate({ tools: attached, prompt: [{ role: 'user', content: [{ type: 'text', text }] }] })
+      ).rejects.toMatchObject({ statusCode: 400, message: rejection })
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].tools).toHaveLength(attached.length)
+    }
+  )
 
   it.each<[string, Partial<LanguageModelV3CallOptions>, string?]>([
     ['explicit search', { tools: [...tools, { ...tools[0], name: 'web_search' }] }],
