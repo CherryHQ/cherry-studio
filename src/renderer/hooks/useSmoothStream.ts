@@ -2,11 +2,13 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { streamFrameService } from '@renderer/services/StreamFrameService'
 import {
+  advanceLinePrefix,
   type Continuation,
+  hasIncompleteMarkdown,
+  type LinePrefix,
   type RevealChunk,
   type RevealUnit,
-  splitStream,
-  streamFenceMarker
+  splitStream
 } from '@renderer/utils/streamUnits'
 
 interface UseSmoothStreamOptions {
@@ -29,6 +31,7 @@ function createQueue(text: string) {
     shown: text,
     rest: '',
     fence: '',
+    linePrefix: advanceLinePrefix('', text) satisfies LinePrefix,
     continuation: undefined as Continuation,
     chunks: [] as RevealChunk[],
     head: 0,
@@ -45,25 +48,16 @@ function enqueue(q: ReturnType<typeof createQueue>, split: ReturnType<typeof spl
   q.continuation = split.continuation
   q.rest = split.rest
   q.fence = split.fence
+  q.linePrefix = split.linePrefix
   for (const chunk of split.chunks) {
     q.chunks.push(chunk)
     q.backlog += chunk.size
   }
 }
 
-// Keep splitStream's Markdown boundaries intact. Inside a fence only possible delimiters are held.
-function hasIncompleteMarkdown(rest: string, fence: string) {
-  if (fence) return true
-  const newline = rest.indexOf('\n')
-  const line = newline < 0 ? rest : rest.slice(0, newline + 1)
-  if (newline < 0 && /^ {0,3}(`{1,2}|~{1,2})$/.test(line)) return true
-  if (streamFenceMarker(line, fence)) return newline < 0 || rest.indexOf('\n', newline + 1) < 0
-  return newline < 0 && /^\s*\|/.test(line)
-}
-
 function canStallFlush(q: ReturnType<typeof createQueue>, { unit, markdown }: UseSmoothStreamOptions) {
   if (unit !== 'word' || q.done || q.backlog || !q.rest) return false
-  return !markdown || !hasIncompleteMarkdown(q.rest, q.fence)
+  return !markdown || !hasIncompleteMarkdown(q.rest, q.fence, q.linePrefix)
 }
 
 export function useSmoothStream(options: UseSmoothStreamOptions) {
@@ -85,7 +79,7 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
     stallTimer.current = setTimeout(function flushStalled() {
       stallTimer.current = undefined
       if (!canStallFlush(q, config.current)) return
-      enqueue(q, splitStream(q.rest, 'word', true, q.fence, config.current.markdown, q.continuation))
+      enqueue(q, splitStream(q.rest, 'word', true, q.fence, config.current.markdown, q.continuation, q.linePrefix))
       setPending(true)
       streamFrameService.request(advance)
     }, WORD_STALL_FLUSH_MS)
@@ -177,7 +171,7 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
         q.source = source
         return
       }
-      enqueue(q, splitStream(q.rest + delta, unit, done, q.fence, markdown, q.continuation))
+      enqueue(q, splitStream(q.rest + delta, unit, done, q.fence, markdown, q.continuation, q.linePrefix))
       q.source = source
       if (done && !q.done) q.deadline = performance.now() + DRAIN_MS
       q.done = done

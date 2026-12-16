@@ -235,6 +235,82 @@ describe('useSmoothStream', () => {
       expect(rafCallbacks.size).toBe(0)
     })
 
+    function afterStalledWord() {
+      const stream = wordStream()
+      act(() => {
+        stream.result.current.addChunk('A')
+        vi.advanceTimersByTime(250)
+        tick(16, 60)
+      })
+      expect(lastText(stream.onUpdate)).toBe('A')
+      return stream
+    }
+
+    it('plays complete words after a mid-line pipe without waiting for another stall', () => {
+      const { result, onUpdate } = afterStalledWord()
+      act(() => {
+        result.current.addChunk('|B means either option ')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('A|B means either option ')
+      act(() => {
+        result.current.addChunk('or C ')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('A|B means either option or C ')
+    })
+
+    it('flushes a stalled mid-line pipe without a word boundary', () => {
+      const { result, onUpdate } = afterStalledWord()
+      act(() => {
+        result.current.addChunk('|B')
+        vi.advanceTimersByTime(250)
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('A|B')
+    })
+
+    it('holds only the table on the next line after a mid-line pipe', () => {
+      const { result, onUpdate } = afterStalledWord()
+      act(() => {
+        result.current.addChunk('|B\n| City | Name')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('A|B\n')
+      act(() => {
+        vi.advanceTimersByTime(250)
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('A|B\n')
+      act(() => {
+        result.current.addChunk(' |\n')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('A|B\n| City | Name |\n')
+    })
+
+    it('keeps word playback after mid-line triple backticks', () => {
+      const { result, onUpdate } = afterStalledWord()
+      act(() => {
+        result.current.addChunk('```inline``` next\nplain word ')
+        result.current.addChunk('more')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('A```inline``` next\nplain word ')
+    })
+
+    it('resumes word playback when closing fence indentation arrives separately', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('```ts\ncode\n')
+        result.current.addChunk('  ')
+        result.current.addChunk('```\nNext sentence ')
+        result.current.addChunk('more')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('```ts\ncode\n  ```\nNext sentence ')
+    })
+
     it('preserves a Markdown fence split across a pause', () => {
       const { result, onUpdate } = wordStream()
       act(() => {

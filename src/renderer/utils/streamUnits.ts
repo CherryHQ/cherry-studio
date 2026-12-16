@@ -21,6 +21,32 @@ export function streamFenceMarker(line: string, open: string) {
   return marker
 }
 
+// A tab represents whitespace that permits a table but is too deep or non-space for a fence.
+// null means the emitted part of the current line already contains non-whitespace.
+export type LinePrefix = '' | ' ' | '  ' | '   ' | '\t' | null
+
+export function advanceLinePrefix(prefix: LinePrefix, text: string): LinePrefix {
+  const newline = text.lastIndexOf('\n')
+  if (newline >= 0) prefix = ''
+  else if (prefix === null) return null
+  const tail = text.slice(newline + 1)
+  if (/\S/.test(tail)) return null
+  const indent = prefix + tail
+  if (indent === '' || indent === ' ' || indent === '  ' || indent === '   ') return indent
+  return '\t'
+}
+
+// Keep splitStream's Markdown boundaries intact. Inside a fence only possible delimiters are held.
+export function hasIncompleteMarkdown(rest: string, fence: string, linePrefix: LinePrefix = '') {
+  if (fence) return true
+  if (linePrefix === null) return false
+  const newline = rest.indexOf('\n')
+  const line = linePrefix + (newline < 0 ? rest : rest.slice(0, newline + 1))
+  if (newline < 0 && /^ {0,3}(`{1,2}|~{1,2})$/.test(line)) return true
+  if (streamFenceMarker(line, fence)) return newline < 0 || rest.indexOf('\n', newline + 1) < 0
+  return newline < 0 && /^\s*\|/.test(line)
+}
+
 // Only the unfinished unit crosses arrivals. Keep Markdown delimiters in the source.
 export function splitStream(
   source: string,
@@ -28,11 +54,13 @@ export function splitStream(
   done: boolean,
   inFence = '',
   markdown = false,
-  continuation?: Continuation
+  continuation?: Continuation,
+  linePrefix: LinePrefix = ''
 ) {
   const chunks: RevealChunk[] = []
   let start = 0
   let fence = inFence
+  let prefix = linePrefix
   let cursor = 0
   function emit(end: number, letters = false) {
     if (end <= start) return
@@ -49,23 +77,26 @@ export function splitStream(
     const boundary = continuation === 'inline' ? /[`\n]/.exec(source) : /\s/.exec(source)
     cursor = boundary ? boundary.index + Number(boundary[0] === '`') : source.length
     emit(cursor, true)
+    prefix = advanceLinePrefix(prefix, source.slice(0, cursor))
     if (boundary) continuation = undefined
   }
   while (cursor < source.length) {
     const newline = source.indexOf('\n', cursor)
     const end = newline < 0 ? source.length : newline + 1
     const line = source.slice(cursor, end)
-    if (markdown && newline < 0 && !done && /^ {0,3}(`{1,2}|~{1,2})$/.test(line)) break
-    const marker = markdown && streamFenceMarker(line, fence)
+    const prefixed = prefix === null ? null : prefix + line
+    if (markdown && prefixed !== null && newline < 0 && !done && /^ {0,3}(`{1,2}|~{1,2})$/.test(prefixed)) break
+    const marker = markdown && prefixed !== null && streamFenceMarker(prefixed, fence)
     if (marker) {
       if (!done && (newline < 0 || (!fence && source.indexOf('\n', end) < 0))) break
       emit(end)
       fence = fence ? '' : marker
       cursor = end
+      prefix = ''
       continue
     }
     if (fence) emit(end, true)
-    else if (markdown && /^\s*\|/.test(line)) {
+    else if (markdown && prefixed !== null && /^\s*\|/.test(prefixed)) {
       if (newline < 0 && !done) break
       emit(end)
     } else if (unit === 'letter') emit(end, true)
@@ -100,7 +131,14 @@ export function splitStream(
       }
     }
     cursor = end
+    if (newline >= 0) prefix = ''
   }
   if (done) emit(source.length)
-  return { chunks, rest: source.slice(start), fence, continuation }
+  return {
+    chunks,
+    rest: source.slice(start),
+    fence,
+    continuation,
+    linePrefix: advanceLinePrefix(linePrefix, source.slice(0, start))
+  }
 }

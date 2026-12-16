@@ -65,6 +65,30 @@ describe('stream boundaries', () => {
     expect(suffix.chunks.map((c) => c.text)).toEqual(Array.from(last))
     expect(suffix.rest).toBe(' next phrase')
   })
+  it('treats pipes and fence markers after prose as ordinary inline content', () => {
+    const pipe = splitStream('|B means ', 'word', false, '', true, undefined, null)
+    expect(pipe.chunks.map((c) => c.text)).toEqual(['|B ', 'means '])
+    const inline = splitStream('```inline``` next\nplain word ', 'word', false, '', true, undefined, null)
+    expect(inline.fence).toBe('')
+    expect(inline.chunks.at(-1)?.text).toBe('word ')
+  })
+
+  it('counts only emitted indentation when matching fences and tables across chunks', () => {
+    const indent = splitStream('text\n  ', 'word', false, '', true)
+    expect(indent.linePrefix).toBe('  ')
+    const code = splitStream(' ```ts\ncode\n', 'word', false, '', true, undefined, indent.linePrefix)
+    expect(code.fence).toBe('```')
+    expect(code.linePrefix).toBe('')
+    const spaces = splitStream('  | City | Name', 'word', false, '', true, undefined, indent.linePrefix)
+    expect(spaces.rest).toBe('  | City | Name')
+    expect(spaces.linePrefix).toBe('  ')
+    const deep = splitStream('  ', 'word', false, '', true, undefined, indent.linePrefix)
+    expect(deep.linePrefix).toBe('\t')
+    expect(splitStream('```ts\ncode\n', 'word', false, '', true, undefined, deep.linePrefix).fence).toBe('')
+    expect(splitStream('| City | Name', 'word', false, '', true, undefined, deep.linePrefix).rest).toBe('| City | Name')
+    expect(splitStream('word ', 'word', false, '', true, undefined, deep.linePrefix).linePrefix).toBeNull()
+  })
+
   it('holds a table header until its first complete line', () => {
     expect(splitStream('| City | Name', 'word', false, '', true).chunks).toEqual([])
     expect(splitStream('| City | Name |\n', 'word', false, '', true).rest).toBe('')
