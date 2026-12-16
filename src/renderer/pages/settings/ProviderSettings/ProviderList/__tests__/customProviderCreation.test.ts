@@ -106,6 +106,16 @@ describe('custom provider creation', () => {
     ).toEqual({ field: 'textEndpointRequired' })
   })
 
+  it('blocks creation and hides the request preview for a space in the hostname', () => {
+    const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const url = 'https://example .com/v1'
+    expect(findInvalidCustomProviderCreationUrl({ endpointUrls: { [endpointType]: url } })).toEqual({
+      field: 'endpointUrl',
+      endpointType
+    })
+    expect(buildCustomProviderEndpointPreview(url, endpointType)).toBe('')
+  })
+
   it('identifies the invalid endpoint URL and suppresses its preview', () => {
     const input = {
       endpointUrls: {

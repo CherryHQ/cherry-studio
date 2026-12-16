@@ -33,6 +33,33 @@ export function formatVertexApiHost(input: { apiHost?: string; project: string; 
   return formatApiHost(trimmedHost)
 }
 
+const IPV6_HOSTNAME_REGEX = /^\[[0-9a-fA-F:]+\]$/
+const FORBIDDEN_HOST_CHAR_REGEX = /[\s%#/:<>?@[\\\]^|]/
+
+function hasRawHostWhitespace(trimmedUrl: string): boolean {
+  const authorityMatch = /^https?:\/\/([^/?#\\]*)/i.exec(trimmedUrl)
+  if (!authorityMatch) {
+    return false
+  }
+  const authority = authorityMatch[1]
+  // URL strips tabs and newlines before parsing. Check the original host and port, excluding userinfo.
+  const rawHostPort = authority.slice(authority.lastIndexOf('@') + 1)
+  return /\s/.test(rawHostPort)
+}
+
+function hasForbiddenDomainChar(hostname: string): boolean {
+  if (FORBIDDEN_HOST_CHAR_REGEX.test(hostname)) {
+    return true
+  }
+  for (let i = 0; i < hostname.length; i += 1) {
+    const code = hostname.charCodeAt(i)
+    if (code <= 0x20 || code === 0x7f) {
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * 验证 API 主机地址是否合法。
  *
@@ -41,13 +68,25 @@ export function formatVertexApiHost(input: { apiHost?: string; project: string; 
  */
 export function validateApiHost(apiHost: string): boolean {
   // 允许apiHost为空
-  if (!apiHost || !trim(apiHost)) {
+  const trimmed = trim(apiHost)
+  if (!trimmed) {
     return true
   }
+  if (hasRawHostWhitespace(trimmed)) {
+    return false
+  }
   try {
-    const url = new URL(trim(apiHost))
+    const url = new URL(trimmed)
     // 验证协议是否为 http 或 https
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return false
+    }
+    if (!url.hostname) {
+      return false
+    }
+    // Chromium can encode forbidden hostname characters (e.g. example%20.com)
+    // that Node rejects when the main process sends the request.
+    if (!IPV6_HOSTNAME_REGEX.test(url.hostname) && hasForbiddenDomainChar(url.hostname)) {
       return false
     }
     return true

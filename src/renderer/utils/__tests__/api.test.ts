@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { formatVertexApiHost, splitApiKeyString, validateApiHost } from '../api'
 
@@ -63,6 +63,63 @@ describe('api', () => {
     it('accepts empty or whitespace-only host', () => {
       expect(validateApiHost('')).toBe(true)
       expect(validateApiHost('   ')).toBe(true)
+    })
+
+    it.each([
+      'https://example .com/v1',
+      'https:// example.com/v1',
+      'https://example.com /v1',
+      'https://example .com:8080/v1',
+      'https://example%20.com/v1',
+      'https://example\t.com/v1',
+      'https://example\n.com/v1',
+      'https://example\r.com/v1',
+      'https://example\u00a0.com/v1',
+      'https://example\u3000.com/v1',
+      'https://   /v1',
+      'https://user:pass@example .com/v1',
+      'http://[::1 ]/v1',
+      'abc',
+      'ftp://x',
+      '://example.com'
+    ])('rejects invalid API address %j', (input) => {
+      expect(validateApiHost(input)).toBe(false)
+    })
+
+    it.each(['https://example .com/v1', 'https://example%20.com/v1'])(
+      'rejects %s even when Chromium returns an encoded hostname',
+      (input) => {
+        vi.stubGlobal(
+          'URL',
+          class {
+            protocol = 'https:'
+            hostname = 'example%20.com'
+            host = 'example%20.com'
+            href = 'https://example%20.com/v1'
+          }
+        )
+        try {
+          expect(validateApiHost(input)).toBe(false)
+        } finally {
+          vi.unstubAllGlobals()
+        }
+      }
+    )
+
+    it.each([
+      'http://localhost:11434',
+      'https://api.example.com:8443/custom/v2/?a=1#',
+      'http://127.0.0.1:8080/v1',
+      'http://[::1]:8080/v1',
+      'http://[2001:db8::1]/v1',
+      'http://[::ffff:192.0.2.128]:8080/v1',
+      'http://my_service:8080/v1',
+      'https://xn--r8jz45g.jp/v1',
+      'https://例え.jp/v1',
+      '  https://api.example.com/v1  ',
+      'https://user:pass word@example.com/a b?q=c d#'
+    ])('accepts valid API address %s', (input) => {
+      expect(validateApiHost(input)).toBe(true)
     })
 
     it('rejects unsupported protocols', () => {
