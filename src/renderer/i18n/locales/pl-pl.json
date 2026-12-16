@@ -6295,6 +6295,7 @@
   "settings.models.context_management.compress_enabled_description": "Automatycznie podsumowuj starsze tury w miarę zbliżania się do okna kontekstu. Asystenci mogą to nadpisać",
   "settings.models.context_management.compress_model": "Model kompresji",
   "settings.models.context_management.compress_model_follow": "Zgodnie z bieżącym modelem",
+  "settings.models.context_management.compress_model_unavailable": "Ten model nie może kompresować rozmów. Wybierz inny model.",
   "settings.models.context_management.compress_threshold": "Próg wyzwolenia kompresji",
   "settings.models.context_management.compress_threshold_description": "Kompresuj, gdy rozmowa przekroczy ten procent dostępnego kontekstu wejściowego (okno kontekstu modelu pomniejszone o zarezerwowaną długość odpowiedzi). Asystenci mogą to nadpisać",
   "settings.models.context_management.enabled": "Włącz zarządzanie kontekstem",

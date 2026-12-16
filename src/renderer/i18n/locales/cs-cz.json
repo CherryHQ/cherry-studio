@@ -6197,6 +6197,7 @@
   "settings.models.context_management.compress_enabled_description": "Při blížícím se limitu kontextového okna automaticky shrnout starší části konverzace. Asistenti mohou toto nastavení přepsat",
   "settings.models.context_management.compress_model": "Model pro kompresi",
   "settings.models.context_management.compress_model_follow": "Použít aktuální model",
+  "settings.models.context_management.compress_model_unavailable": "Tento model nemůže komprimovat konverzace. Vyberte jiný model.",
   "settings.models.context_management.compress_threshold": "Práh spuštění komprese",
   "settings.models.context_management.compress_threshold_description": "Kompresi spustit, jakmile konverzace překročí toto procento dostupného vstupního kontextu (kontextové okno modelu minus rezervovaný výstup). Asistenti mohou toto nastavení přepsat",
   "settings.models.context_management.enabled": "Povolit správu kontextu",

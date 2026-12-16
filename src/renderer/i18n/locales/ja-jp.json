@@ -6193,6 +6193,7 @@
   "settings.models.context_management.compress_enabled_description": "コンテキストウィンドウの上限に近づいたとき、古いやり取りを自動で要約します。アシスタントごとに上書きできます",
   "settings.models.context_management.compress_model": "圧縮モデル",
   "settings.models.context_management.compress_model_follow": "現在のモデルに従う",
+  "settings.models.context_management.compress_model_unavailable": "このモデルでは会話を圧縮できません。別のモデルを選択してください。",
   "settings.models.context_management.compress_threshold": "圧縮のしきい値",
   "settings.models.context_management.compress_threshold_description": "会話が利用可能な入力コンテキスト（モデルのコンテキストウィンドウから予約済み出力を引いた分）のこの割合を超えたら圧縮します。アシスタントごとに上書きできます",
   "settings.models.context_management.enabled": "コンテキスト管理を有効にする",

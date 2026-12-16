@@ -6193,6 +6193,7 @@
   "settings.models.context_management.compress_enabled_description": "接近上下文視窗上限時自動摘要較早的對話。助理可單獨覆寫",
   "settings.models.context_management.compress_model": "壓縮模型",
   "settings.models.context_management.compress_model_follow": "跟隨目前模型",
+  "settings.models.context_management.compress_model_unavailable": "此模型無法壓縮對話，請選擇其他模型。",
   "settings.models.context_management.compress_threshold": "壓縮觸發閾值",
   "settings.models.context_management.compress_threshold_description": "對話超過可用輸入上下文（模型上下文視窗減去預留輸出）的該百分比時觸發壓縮。助手可單獨覆寫",
   "settings.models.context_management.enabled": "啟用上下文管理",

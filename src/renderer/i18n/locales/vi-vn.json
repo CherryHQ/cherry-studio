@@ -6193,6 +6193,7 @@
   "settings.models.context_management.compress_enabled_description": "Tự động tóm tắt các lượt cũ khi gần chạm giới hạn cửa sổ ngữ cảnh. Trợ lý có thể ghi đè cài đặt này",
   "settings.models.context_management.compress_model": "Mô hình nén",
   "settings.models.context_management.compress_model_follow": "Theo mô hình hiện tại",
+  "settings.models.context_management.compress_model_unavailable": "Mô hình này không thể nén cuộc trò chuyện. Hãy chọn mô hình khác.",
   "settings.models.context_management.compress_threshold": "Ngưỡng kích hoạt nén",
   "settings.models.context_management.compress_threshold_description": "Nén khi cuộc trò chuyện vượt quá tỷ lệ phần trăm này của ngữ cảnh đầu vào khả dụng (cửa sổ ngữ cảnh của mô hình trừ đi phần đầu ra được dành riêng). Trợ lý có thể ghi đè cài đặt này",
   "settings.models.context_management.enabled": "Bật quản lý ngữ cảnh",

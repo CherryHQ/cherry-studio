@@ -6193,6 +6193,7 @@
   "settings.models.context_management.compress_enabled_description": "接近上下文窗口上限时自动摘要较早的对话。助手可单独覆盖",
   "settings.models.context_management.compress_model": "压缩模型",
   "settings.models.context_management.compress_model_follow": "跟随当前模型",
+  "settings.models.context_management.compress_model_unavailable": "此模型无法压缩对话，请选择其他模型。",
   "settings.models.context_management.compress_threshold": "压缩触发阈值",
   "settings.models.context_management.compress_threshold_description": "对话超过可用输入上下文（模型上下文窗口减去预留输出）的该百分比时触发压缩。助手可单独覆盖",
   "settings.models.context_management.enabled": "启用上下文管理",

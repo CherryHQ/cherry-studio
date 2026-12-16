@@ -6193,6 +6193,7 @@
   "settings.models.context_management.compress_enabled_description": "Bağlam penceresi sınırına yaklaşırken eski etkileşimleri otomatik olarak özetler. Asistanlar bunu geçersiz kılabilir",
   "settings.models.context_management.compress_model": "Sıkıştırma modeli",
   "settings.models.context_management.compress_model_follow": "Geçerli modeli kullan",
+  "settings.models.context_management.compress_model_unavailable": "Bu model konuşmaları sıkıştıramaz. Başka bir model seçin.",
   "settings.models.context_management.compress_threshold": "Sıkıştırmayı tetikleme eşiği",
   "settings.models.context_management.compress_threshold_description": "Konuşma, kullanılabilir giriş bağlamının (modelin bağlam penceresi eksi çıktı için ayrılan bölüm) bu yüzdesini aştığında sıkıştırılır. Asistanlar bu ayarı geçersiz kılabilir.",
   "settings.models.context_management.enabled": "Bağlam yönetimini etkinleştir",
