@@ -2585,6 +2585,7 @@
   "knowledge.recall.submit": "Szukaj",
   "knowledge.recall.top_score": "Najwyższa: {{score}}",
   "knowledge.reindex.directory_blocked": "Ten folder zawiera dokumenty dodane pojedynczo. Otwórz folder i wybierz dokumenty do ponownego zindeksowania. Dokumenty pozostały na swoim miejscu.",
+  "knowledge.reindex.schedule_failed": "Nie udało się zaplanować ponownego indeksowania po zresetowaniu: {{message}}",
   "knowledge.rename_title": "Zmień nazwę bazy wiedzy",
   "knowledge.restore.action": "Odbuduj bazę wiedzy",
   "knowledge.restore.default_name": "{{name}}_bak",

@@ -304,6 +304,46 @@ describe('KnowledgeItemRow', () => {
     )
   })
 
+  it.each([
+    '重置后调度重新索引失败：enqueue failed',
+    'Failed to schedule reindex after reset: enqueue failed',
+    'reindex_schedule_failed:enqueue failed',
+    '重置后调度重新索引失败：' + zhCn['knowledge.error.local_ocr_model_not_downloaded']
+  ])('localizes the reopened failed row and tooltip for %s', async (error) => {
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'zh-CN',
+      keySeparator: false,
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn } }
+    })
+    const user = userEvent.setup()
+    const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error }
+    await vi.mocked(useTranslation).withImplementation(
+      () => useRealTranslation(undefined, { i18n }),
+      async () => {
+        for (const language of ['zh-CN', 'en-US', 'zh-CN']) {
+          await i18n.changeLanguage(language)
+          const { unmount } = render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+          const row = within(screen.getByRole('row'))
+          const catalog = language === 'en-US' ? enUs : zhCn
+          const expected = error.endsWith('enqueue failed')
+            ? language === 'en-US'
+              ? 'Failed to schedule reindex after reset: enqueue failed'
+              : '重置后调度重新索引失败：enqueue failed'
+            : catalog['knowledge.error.local_ocr_model_not_downloaded']
+          expect(row.getByText(catalog['knowledge.data_source.status.error'])).toBeVisible()
+          expect(row.getByText(expected)).toBeVisible()
+          await user.hover(row.getByLabelText(expected))
+          expect(await screen.findByRole('tooltip')).toHaveTextContent(expected)
+          unmount()
+        }
+      }
+    )
+  })
+
   it('keeps the complete failure reason accessible from the status badge', async () => {
     const user = userEvent.setup()
     const failureReason =

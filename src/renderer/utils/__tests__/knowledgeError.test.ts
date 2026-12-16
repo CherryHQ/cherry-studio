@@ -40,6 +40,34 @@ describe('getKnowledgeItemFailureReason', () => {
     expect(getKnowledgeItemFailureReason({ error: diagnostic }, t)).toBe(diagnostic)
   })
 
+  it.each([
+    ['en-US', enUs, 'Failed to schedule reindex after reset: '],
+    ['zh-CN', zhCn, '重置后调度重新索引失败：'],
+    ['pt-PT', ptPt, 'Não foi possível agendar a reindexação após a reposição: ']
+  ] as const)('renders stored reindex diagnostics in %s', async (locale, translation, prefix) => {
+    const i18n = createInstance()
+    await i18n.init({ lng: locale, fallbackLng: false, keySeparator: false, resources: { [locale]: { translation } } })
+    const reason = (error: string) => getKnowledgeItemFailureReason({ error }, i18n.getFixedT(locale))
+    for (const storedPrefix of [
+      'reindex_schedule_failed:',
+      '重置后调度重新索引失败：',
+      'Failed to schedule reindex after reset: ',
+      'Impossible de planifier la réindexation après la réinitialisation\u00a0: '
+    ]) {
+      expect.soft(reason(storedPrefix + 'enqueue failed')).toBe(prefix + 'enqueue failed')
+    }
+    expect(reason('Failed to schedule reindex after reset: unknown')).toBe(prefix + 'unknown')
+    expect(reason('Failed to schedule reindex after reset:')).toBe(prefix.trim())
+    expect(reason('reindex_schedule_failed:')).toBe(prefix.trim())
+    expect(reason('indexing_interrupted')).toBe(translation['knowledge.error.indexing_interrupted'])
+    expect(reason('reindex_schedule_failed:indexing_interrupted')).toBe(
+      prefix + translation['knowledge.error.indexing_interrupted']
+    )
+    expect(reason('重置后调度重新索引失败：' + enUs['knowledge.error.empty_indexable_text'])).toBe(
+      prefix + translation['knowledge.error.empty_indexable_text']
+    )
+  })
+
   it('translates stored OCR codes and legacy guidance in the active language without changing other diagnostics', async () => {
     const english =
       'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
@@ -68,6 +96,9 @@ describe('getKnowledgeItemFailureReason', () => {
       for (const error of [
         english,
         chinese,
+        `重置后调度重新索引失败：${chinese}`,
+        `reindex_schedule_failed:${english}`,
+        'reindex_schedule_failed:local_ocr_model_not_downloaded',
         originalGreek,
         `Failed to schedule reindex after reset: ${originalGreek}`,
         originalPortuguese,
@@ -83,7 +114,6 @@ describe('getKnowledgeItemFailureReason', () => {
       }
       for (const error of [
         `Parser error: ${english}`,
-        'Failed to schedule reindex after reset: unknown',
         'Failed to schedule knowledge child item job: unknown',
         'File processing task fp-task-1 failed: unknown'
       ]) {

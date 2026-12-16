@@ -1,10 +1,12 @@
 import {
+  KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED,
   type KnowledgeBase,
   type KnowledgeBaseErrorCode,
   KnowledgeBaseErrorCodeSchema,
   type KnowledgeItem,
   type KnowledgeItemErrorCode,
-  KnowledgeItemErrorCodeSchema
+  KnowledgeItemErrorCodeSchema,
+  parseKnowledgeItemReindexScheduleFailedError
 } from '@shared/data/types/knowledge'
 
 type KnowledgeErrorTranslator = (
@@ -16,14 +18,49 @@ type KnowledgeErrorTranslator = (
     | 'knowledge.error.empty_indexable_text'
     | 'knowledge.error.indexing_interrupted'
     | 'knowledge.error.local_ocr_model_not_downloaded'
+    | 'knowledge.reindex.schedule_failed',
+  options?: { message: string }
 ) => string
 
 // Historical production value persisted before empty-text failures used an item error code.
 const LEGACY_EMPTY_INDEXABLE_TEXT_ERROR =
   'No indexable text was extracted. Check the source, OCR, or document processing settings, then reindex.'
 
+// Preserve the exact prefixes persisted by #28027 independently of future translation edits.
+const LEGACY_REINDEX_SCHEDULE_FAILED_PREFIXES: readonly string[] = [
+  'Po resetování se nepodařilo naplánovat nové indexování: ',
+  'Die erneute Indexierung konnte nach dem Zurücksetzen nicht eingeplant werden: ',
+  'Δεν ήταν δυνατός ο προγραμματισμός της εκ νέου ευρετηρίασης μετά την επαναφορά: ',
+  'Failed to schedule reindex after reset: ',
+  'No se pudo programar la reindexación tras el restablecimiento: ',
+  'Impossible de planifier la réindexation après la réinitialisation\xa0: ',
+  'Impossibile pianificare la reindicizzazione dopo il ripristino: ',
+  'リセット後に再インデックス作成をスケジュールできませんでした：',
+  '초기화 후 재색인 일정을 예약하지 못했습니다: ',
+  'Nie udało się zaplanować ponownego indeksowania po zresetowaniu: ',
+  'Não foi possível agendar a reindexação após a reposição: ',
+  'Nu s-a putut programa reindexarea după resetare: ',
+  'Не удалось запланировать повторную индексацию после сброса: ',
+  'ไม่สามารถกำหนดเวลาสร้างดัชนีใหม่หลังจากรีเซ็ตได้: ',
+  'Sıfırlamadan sonra yeniden dizine ekleme planlanamadı: ',
+  'Không thể lên lịch lập chỉ mục lại sau khi đặt lại: ',
+  '重置后调度重新索引失败：',
+  '重設後無法排程重新索引：'
+]
+
+function extractReindexScheduleFailedDetail(error: string): string | null {
+  const detail = parseKnowledgeItemReindexScheduleFailedError(error)
+  if (detail !== null) return detail
+
+  for (const prefix of LEGACY_REINDEX_SCHEDULE_FAILED_PREFIXES) {
+    if (error.startsWith(prefix)) return error.slice(prefix.length)
+    if (error === prefix.trim()) return ''
+  }
+  return null
+}
+
 const LEGACY_LOCAL_OCR_ERROR_PREFIX =
-  /^(?:Failed to schedule (?:reindex after reset|knowledge child item job|knowledge item job)|File processing task [^\s:]+ failed): /
+  /^(?:Failed to schedule knowledge (?:child )?item job|File processing task [^\s:]+ failed): /
 
 // Keep the exact messages persisted by #27788, #27891 and #28004 even when the live translations change.
 const LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS: ReadonlySet<string> = new Set([
@@ -101,6 +138,24 @@ export const getKnowledgeItemFailureReason = (item: Pick<KnowledgeItem, 'error'>
 
   if (item.error === LEGACY_EMPTY_INDEXABLE_TEXT_ERROR) {
     return t('knowledge.error.empty_indexable_text')
+  }
+
+  const detail = item.error ? extractReindexScheduleFailedDetail(item.error) : null
+  if (detail !== null) {
+    if (
+      detail === KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED ||
+      LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS.has(detail)
+    ) {
+      return t('knowledge.error.local_ocr_model_not_downloaded')
+    }
+
+    const code = KnowledgeItemErrorCodeSchema.safeParse(detail)
+    const message = code.success
+      ? translateKnowledgeItemErrorCode(code.data, t)
+      : detail === LEGACY_EMPTY_INDEXABLE_TEXT_ERROR
+        ? t('knowledge.error.empty_indexable_text')
+        : detail
+    return t('knowledge.reindex.schedule_failed', { message }).trim()
   }
 
   if (
