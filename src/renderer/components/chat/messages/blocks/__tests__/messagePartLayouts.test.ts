@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
+  classifyMessagePart,
   findOpenTextTailIndex,
+  getPartHistoryKind,
   type MessagePartLayoutItem,
   type PartEntry,
   projectCompletedMessageParts,
@@ -406,9 +408,14 @@ describe('findOpenTextTailIndex', () => {
 describe('projectCompletedMessageParts', () => {
   it('keeps ACP media in the answer while folding media from thoughts into process history', () => {
     const parts = entries([
-      { type: 'data-acp-content', data: { content: { type: 'image' }, reasoning: true } },
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,aW1hZ2U=',
+        providerMetadata: { cherry: { reasoning: true } }
+      },
       { type: 'text', text: 'Report' },
-      { type: 'data-acp-content', data: { content: { type: 'resource' }, reasoning: false } }
+      { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,cmVwb3J0' }
     ])
     const completed = projectCompletedMessageParts(parts)
     expect(indexes(historyEntries(completed.items))).toEqual([0])
@@ -416,15 +423,6 @@ describe('projectCompletedMessageParts', () => {
     const live = projectLiveMessageParts(parts)
     expect(live[0]).toMatchObject({ kind: 'process', entries: [{ index: 0 }] })
     expect(live.slice(1).map((item) => item.kind)).toEqual(['part', 'part'])
-
-    const externalParts = entries([
-      { type: 'data-external-content', data: { content: { type: 'image' }, reasoning: true } },
-      { type: 'text', text: 'Report' },
-      { type: 'data-external-content', data: { content: { type: 'resource' }, reasoning: false } }
-    ])
-    const externalCompleted = projectCompletedMessageParts(externalParts)
-    expect(indexes(historyEntries(externalCompleted.items))).toEqual([0])
-    expect(indexes(inlineEntries(externalCompleted.items))).toEqual([1, 2])
   })
 
   it('keeps special parts in their existing completed lanes when enabled', () => {
@@ -725,85 +723,199 @@ it('preserves imported reasoning and tool chronology outside the answer lane', (
   expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
 })
 
-it('groups markdown-only agent plans in process history and hides removed plans', () => {
+it('renders markdown agent plans inline while hiding entries-only and removed plans from the message stream', () => {
   const layout = projectCompletedMessageParts(
     entries([
       { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      {
+        type: 'data-agent-plan',
+        data: { entries: [{ content: 'Step 1', priority: 'medium', status: 'in_progress' }] }
+      },
       { type: 'data-agent-plan', data: { removed: true } },
       { type: 'text', text: 'Final answer' }
     ])
   )
-  expect(indexes(historyEntries(layout.items))).toEqual([0])
-  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 3])
 
-  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
-  expect(removedOnly).toEqual([])
-})
-
-it('renders non-empty session messages inline and hides empty ones', () => {
-  const layout = projectCompletedMessageParts(
+  const liveHidden = projectLiveMessageParts(
     entries([
       {
-        type: 'data-acp-session-message',
-        data: {
-          messageId: 'm1',
-          senderSessionId: 'root',
-          recipientSessionId: 'child',
-          content: [{ type: 'text', text: 'Go' }]
-        }
+        type: 'data-agent-plan',
+        data: { entries: [{ content: 'Step 1', priority: 'medium', status: 'in_progress' }] }
       },
-      {
-        type: 'data-acp-session-message',
-        data: { messageId: 'm2', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
-      },
-      { type: 'text', text: 'Done' }
+      { type: 'data-agent-plan', data: { removed: true } }
     ])
   )
-  expect(indexes(historyEntries(layout.items))).toEqual([])
-  expect(indexes(inlineEntries(layout.items))).toEqual([0, 2])
+  expect(liveHidden).toEqual([])
+})
 
-  const emptyOnly = projectLiveMessageParts(
-    entries([{ type: 'data-acp-session-message', data: { messageId: 'm2', content: [] } }])
-  )
-  expect(emptyOnly).toEqual([])
+it('hides task-list and todo tool calls from live and completed layouts while keeping approvals and TaskOutput/TaskStop visible', () => {
+  const hiddenTools = [
+    { type: 'dynamic-tool', toolCallId: 't1', toolName: 'TodoWrite', state: 'output-available', input: { todos: [] } },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't2',
+      toolName: 'todo_write',
+      state: 'input-available',
+      input: { steps: [] },
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'todo_write', todos: [] } } }
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't3',
+      toolName: 'TaskCreate',
+      state: 'output-available',
+      input: { subject: 'A' }
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't4',
+      toolName: 'TaskUpdate',
+      state: 'output-available',
+      input: { taskId: '1' }
+    },
+    { type: 'dynamic-tool', toolCallId: 't5', toolName: 'TaskList', state: 'output-available', input: {} },
+    { type: 'dynamic-tool', toolCallId: 't6', toolName: 'TaskGet', state: 'output-available', input: { taskId: '1' } }
+  ]
+  const approvalTodo = {
+    type: 'dynamic-tool',
+    toolCallId: 't-approval',
+    toolName: 'TodoWrite',
+    state: 'approval-requested',
+    approval: { id: 'apr-1' },
+    input: { todos: [] }
+  }
+  const taskOutput = {
+    type: 'dynamic-tool',
+    toolCallId: 't-output',
+    toolName: 'TaskOutput',
+    state: 'output-available',
+    input: { task_id: 'shell-1' }
+  }
+  const taskStop = {
+    type: 'dynamic-tool',
+    toolCallId: 't-stop',
+    toolName: 'TaskStop',
+    state: 'output-available',
+    input: { task_id: 'shell-1' }
+  }
 
+  const parts = entries([...hiddenTools, approvalTodo, taskOutput, taskStop, { type: 'text', text: 'Done' }])
+  const completed = projectCompletedMessageParts(parts)
+  expect(indexes(historyEntries(completed.items))).toEqual([6, 7, 8])
+  expect(indexes(inlineEntries(completed.items))).toEqual([9])
+
+  const live = projectLiveMessageParts(entries(hiddenTools))
+  expect(live).toEqual([])
+})
+
+it('folds session messages into process history when a main answer follows, without splitting tool groups, and keeps trailing ones inline otherwise', () => {
   const canonicalLayout = projectCompletedMessageParts(
     entries([
+      { type: 'dynamic-tool', toolCallId: 't1', toolName: 'Read', state: 'output-available' },
       {
-        type: 'data-agent-session-message',
-        data: {
-          messageId: 'm3',
-          senderSessionId: 'root',
-          recipientSessionId: 'child',
-          content: [{ type: 'text', text: 'Canonical' }]
+        type: 'text',
+        text: 'Canonical summary',
+        providerMetadata: {
+          cherry: {
+            subagentMessage: {
+              messageId: 'm3',
+              direction: 'incoming',
+              senderSessionId: 'child',
+              recipientSessionId: 'root'
+            }
+          }
         }
       },
       {
-        type: 'data-agent-session-message',
-        data: { messageId: 'm4', senderSessionId: 'child', recipientSessionId: 'root', content: [] }
+        type: 'text',
+        text: '   ',
+        providerMetadata: {
+          cherry: {
+            subagentMessage: {
+              messageId: 'm4',
+              senderSessionId: 'child',
+              recipientSessionId: 'root'
+            }
+          }
+        }
       },
+      { type: 'dynamic-tool', toolCallId: 't2', toolName: 'Read', state: 'output-available' },
       { type: 'text', text: 'Done' }
     ])
   )
-  expect(indexes(inlineEntries(canonicalLayout.items))).toEqual([0, 2])
+  expect(canonicalLayout.items.filter((item) => item.kind === 'process')).toHaveLength(1)
+  expect(indexes(historyEntries(canonicalLayout.items))).toEqual([0, 1, 3])
+  expect(indexes(inlineEntries(canonicalLayout.items))).toEqual([4])
+
+  const trailingOnlyLayout = projectCompletedMessageParts(
+    entries([
+      { type: 'dynamic-tool', toolCallId: 't1', toolName: 'Read', state: 'output-available' },
+      {
+        type: 'text',
+        text: 'Trailing summary',
+        providerMetadata: {
+          cherry: {
+            subagentMessage: {
+              messageId: 'm5',
+              direction: 'incoming',
+              senderSessionId: 'child',
+              recipientSessionId: 'root'
+            }
+          }
+        }
+      }
+    ])
+  )
+  expect(indexes(historyEntries(trailingOnlyLayout.items))).toEqual([0])
+  expect(indexes(inlineEntries(trailingOnlyLayout.items))).toEqual([1])
+
+  const emptyOnly = projectLiveMessageParts(
+    entries([
+      {
+        type: 'text',
+        text: '',
+        providerMetadata: { cherry: { subagentMessage: { messageId: 'm2' } } }
+      }
+    ])
+  )
+  expect(emptyOnly).toEqual([])
 })
 
-it('keeps persisted ACP AskUserQuestion parts inline instead of folding into process history', () => {
+it('keeps canonical ACP AskUserQuestion parts inline instead of folding into process history', () => {
   const layout = projectCompletedMessageParts(
     entries([
       { type: 'reasoning', text: 'Thinking', state: 'done' },
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-ask-inline',
-        toolName: 'ACP: AskUserQuestion',
+        toolName: 'AskUserQuestion',
         state: 'output-available',
         input: {
-          localAcpTool: {
-            title: 'AskUserQuestion',
-            name: 'AskUserQuestion',
-            status: 'completed',
-            rawInput: {
-              questions: [{ question: 'Deploy target?', options: [{ label: 'Staging' }, { label: 'Prod' }] }]
+          questions: [
+            {
+              question: 'Deploy target?',
+              header: 'Deploy target?',
+              multiSelect: false,
+              options: [{ label: 'Staging' }, { label: 'Prod' }]
+            }
+          ]
+        },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'ask_user_question',
+              rawName: 'AskUserQuestion',
+              questions: [
+                {
+                  question: 'Deploy target?',
+                  header: 'Deploy target?',
+                  multiSelect: false,
+                  options: [{ label: 'Staging' }, { label: 'Prod' }]
+                }
+              ],
+              answers: { 'Deploy target?': 'Prod' }
             }
           }
         },
@@ -816,3 +928,120 @@ it('keeps persisted ACP AskUserQuestion parts inline instead of folding into pro
   expect(indexes(historyEntries(layout.items))).toEqual([0])
   expect(indexes(inlineEntries(layout.items))).toEqual([1, 2])
 })
+
+describe('classifyMessagePart and getPartHistoryKind', () => {
+  it('classifies hidden, report, subagent-message, process, inline, and content parts consistently', () => {
+    const hiddenPart = { type: 'step-start' } as CherryMessagePart
+    const reportPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'rep-1',
+      toolName: 'report_artifacts',
+      state: 'output-available'
+    } as unknown as CherryMessagePart
+    const subagentMsgPart = {
+      type: 'text',
+      text: 'Summary from worker',
+      providerMetadata: {
+        cherry: {
+          subagentMessage: { messageId: 'm1', direction: 'incoming', senderSessionId: 's1' }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const processToolPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'read-1',
+      toolName: 'Read',
+      state: 'output-available'
+    } as unknown as CherryMessagePart
+    const askPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'ask-1',
+      toolName: 'AskUserQuestion',
+      state: 'output-available'
+    } as unknown as CherryMessagePart
+    const textPart = { type: 'text', text: 'Intermediate note' } as CherryMessagePart
+
+    expect(classifyMessagePart(hiddenPart)).toBe('hidden')
+    expect(classifyMessagePart(reportPart)).toBe('report')
+    expect(classifyMessagePart(subagentMsgPart)).toBe('subagent-message')
+    expect(classifyMessagePart(processToolPart)).toBe('process')
+    expect(classifyMessagePart(askPart)).toBe('inline')
+    expect(classifyMessagePart(textPart)).toBe('content')
+    expect(classifyMessagePart(textPart, { keepIntermediateAssistantText: true })).toBe('inline')
+    expect(classifyMessagePart(subagentMsgPart, { keepIntermediateAssistantText: true })).toBe('subagent-message')
+  })
+
+  it('derives history run kinds for process, images, video, barrier, and content', () => {
+    const reasoning = { type: 'reasoning', text: 'Thinking', state: 'done' } as CherryMessagePart
+    const imageFile = { type: 'file', url: 'file:///a.png', mediaType: 'image/png' } as CherryMessagePart
+    const videoPart = { type: 'data-video', data: { filePath: '/a.mp4' } } as unknown as CherryMessagePart
+    const plainText = { type: 'text', text: 'Hello' } as CherryMessagePart
+
+    expect(getPartHistoryKind(reasoning)).toBe('process')
+    expect(getPartHistoryKind(imageFile)).toBe('images')
+    expect(getPartHistoryKind(videoPart)).toBe('video')
+    expect(getPartHistoryKind(plainText)).toBe('content')
+    expect(getPartHistoryKind(plainText, true)).toBe('barrier')
+  })
+})
+
+describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])(
+  '%s plan visibility',
+  (toolName) => {
+    const canonical = toolName.startsWith('Task')
+      ? { kind: 'task_control', action: toolName.slice(4).toLowerCase() }
+      : { kind: 'todo_write', todos: [] }
+    const failed = { callProviderMetadata: { cherry: { canonicalTool: { ...canonical, status: 'failed' } } } }
+    const base = {
+      type: 'dynamic-tool',
+      toolName,
+      toolCallId: 'plan',
+      input: {},
+      state: 'output-available',
+      ...(toolName === 'SetTodoList' && { callProviderMetadata: { cherry: { canonicalTool: canonical } } })
+    }
+    function checkLayouts(cases: Record<string, unknown>[], visible: boolean) {
+      const parts = entries(cases.map((overrides, index) => ({ ...base, ...overrides, toolCallId: String(index) })))
+      const expected = visible ? indexes(parts) : []
+      expect(indexes(historyEntries(projectLiveMessageParts(parts)))).toEqual(expected)
+      expect(indexes(historyEntries(projectCompletedMessageParts(parts).items))).toEqual(expected)
+      if (!visible) expect(parts.map(({ part }) => classifyMessagePart(part))).toEqual(parts.map(() => 'hidden'))
+    }
+    it('keeps failures, denials and approval requests in activity', () => {
+      checkLayouts(
+        [
+          { state: 'output-error', errorText: 'Cannot save' },
+          { state: 'output-denied', approval: { id: 'a', approved: false } },
+          { state: 'approval-responded', approval: { id: 'a', approved: false } },
+          { state: 'approval-requested', approval: { id: 'a' } },
+          { ...failed, output: { error: 'Unavailable' } },
+          { ...failed, output: { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: '5' } } },
+          { output: { isError: true, content: [{ type: 'text', text: 'Unavailable' }] } },
+          { output: { isError: true, content: 'Cannot save' } },
+          ...(toolName === 'TaskUpdate'
+            ? [
+                { output: { success: false, error: 'Unavailable' } },
+                { output: { success: false, content: 'Task unavailable' } },
+                { output: { success: false, content: [{ type: 'text', text: 'Task unavailable' }] } }
+              ]
+            : [])
+        ],
+        true
+      )
+    })
+    it('hides successful, running and explicitly hidden calls', () => {
+      checkLayouts(
+        [
+          { output: { success: true } },
+          { output: { success: true, content: 'Updated' } },
+          { state: 'input-available' },
+          { state: 'input-streaming' },
+          { state: 'approval-responded', approval: { id: 'a', approved: true } },
+          { ...failed, preliminary: true, output: { isError: true } },
+          { state: 'output-error', errorText: 'Unavailable', providerMetadata: { cherry: { hidden: true } } }
+        ],
+        false
+      )
+    })
+  }
+)

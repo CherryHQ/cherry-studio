@@ -22,6 +22,7 @@ export function isAlive(pid: number): boolean {
   }
 }
 
+/** Command line of a PID, or an empty string when the probe cannot read it; empty never proves the PID is foreign. */
 export function processCommand(pid: number, platform: Platform): string {
   try {
     return platform === 'windows'

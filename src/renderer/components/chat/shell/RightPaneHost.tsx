@@ -67,6 +67,8 @@ export interface PersistentRightPaneHostProps extends ResizableRightPaneProps {
   onDragClose?: () => void
 }
 
+const dockedPaneBackground = 'bg-[color:var(--shell-conversation-surface,var(--chat-message-well-solid))]'
+
 function clampRightPaneWidth(width: number, minWidth: number, maxWidth: number | undefined): number {
   return Math.min(maxWidth ?? Number.POSITIVE_INFINITY, Math.max(minWidth, Math.round(width)))
 }
@@ -320,7 +322,11 @@ export function RightPaneHost({ children, open, width = CHAT_SHELL_PANE_WIDTH, c
           transition={CHAT_SHELL_TRANSITION}
           data-ui="part:conversation-navigation"
           data-right-pane
-          className={cn('h-full min-h-0 shrink-0 overflow-hidden', className)}
+          className={cn(
+            'h-full min-h-0 shrink-0 overflow-hidden bg-[image:var(--shell-conversation-top-background,none)]',
+            dockedPaneBackground,
+            className
+          )}
           style={style}>
           <ErrorBoundary>{children}</ErrorBoundary>
         </motion.div>
@@ -573,8 +579,8 @@ export function PersistentRightPaneHost({
               onResize: setPaneWidth,
               invert: true
             })}
-            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize focus-visible:bg-border-strong focus-visible:outline-none">
-            <div className="absolute top-0 right-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/right-pane-resize-handle:opacity-100 group-data-[resizing=true]/right-pane-resize-handle:bg-border-strong group-data-[resizing=true]/right-pane-resize-handle:opacity-100" />
+            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize focus-visible:outline-none">
+            <div className="absolute top-0 right-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/right-pane-resize-handle:opacity-100 group-focus-visible/right-pane-resize-handle:border-r-2 group-focus-visible/right-pane-resize-handle:border-ring group-focus-visible/right-pane-resize-handle:opacity-100 group-data-[resizing=true]/right-pane-resize-handle:bg-border-strong group-data-[resizing=true]/right-pane-resize-handle:opacity-100" />
           </div>
         )}
       </motion.div>
@@ -601,9 +607,9 @@ export function PersistentRightPaneHost({
             composerInset === null ? undefined : ({ '--chat-composer-inset': `${composerInset}px` } as CSSProperties)
           }
           className={cn(
-            // One opaque surface in every layout: the theme's background carries alpha in dark mode,
-            // so a translucent pane both shows the chat it covers and flips colour when a phase settles.
-            'relative h-full min-h-0 overflow-hidden bg-card',
+            'relative h-full min-h-0 overflow-hidden bg-[image:var(--shell-conversation-top-background,none)]',
+            // Use the shell surface when the pane has its own space. Cover the chat in overlay phases.
+            reservesDockedSpace && !fullWidthLayout ? dockedPaneBackground : 'bg-chat-message-well-solid',
             !interactionHidden && 'pointer-events-auto',
             resizable && !fullWidthLayout && '[border-left:0.5px_solid_var(--border)]'
           )}>

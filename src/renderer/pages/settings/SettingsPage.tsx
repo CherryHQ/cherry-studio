@@ -4,8 +4,9 @@ import type { CSSProperties, FC, MouseEvent } from 'react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, MenuDivider, MenuItem, MenuList, PageHeader, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { Badge, Button, MenuDivider, MenuList, PageHeader, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { BUILTIN_TOOLS_GROUP_KEY, settingsMenu } from '@renderer/components/settingsMenu'
+import { workspacePaneHeaderClassName, workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import SettingsFocusScroll from '@renderer/pages/settings/settingsSearch/SettingsFocusScroll'
 import SettingsFocusUrl from '@renderer/pages/settings/settingsSearch/SettingsFocusUrl'
@@ -13,15 +14,13 @@ import SettingsSearchBox from '@renderer/pages/settings/settingsSearch/SettingsS
 import { SettingsSearchDomIdsProvider } from '@renderer/pages/settings/settingsSearch/SettingsSearchDomIds'
 import {
   settingsSubmenuDividerClassName,
-  settingsSubmenuHeaderClassName,
-  settingsSubmenuItemClassName,
-  settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
-  settingsSubmenuScrollClassName,
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+
+import { SettingsSubmenu, SettingsSubmenuItem } from './SettingsSubmenu'
 
 const builtinTools = settingsMenu.filter((item) => item.groupKey === BUILTIN_TOOLS_GROUP_KEY)
 
@@ -68,7 +67,7 @@ const SettingsPage: FC = () => {
           <div
             data-ui="settings.navigation"
             className="flex min-h-0 w-(--settings-width) min-w-(--settings-width) flex-col border-r-[0.5px] border-border">
-            <div className={settingsSubmenuHeaderClassName}>
+            <div className="flex h-(--navbar-height) shrink-0 items-center">
               {searchOpen ? (
                 <div className="flex h-8 w-full items-center px-2.5">
                   <SettingsSearchBox onCollapse={() => setSearchOpen(false)} />
@@ -76,29 +75,30 @@ const SettingsPage: FC = () => {
               ) : (
                 <PageHeader
                   title={t('title.settings')}
-                  className="my-0 w-full"
+                  className={cn(workspacePaneHeaderClassName, 'w-full')}
                   action={
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-sm"
                       aria-label={t('settings.search.placeholder')}
                       onClick={() => setSearchOpen(true)}
-                      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground">
-                      <Search className="size-4" />
-                    </button>
+                      className={cn(workspaceToolClassName, 'size-7.5')}>
+                      <Search />
+                    </Button>
                   }
                 />
               )}
             </div>
-            <ScrollArea className="min-h-0 flex-1 select-none">
-              <MenuList className={settingsSubmenuListClassName}>
+            {/* The top padding keeps the first item's focus halo inside the scroll clip; the margin cancels it. */}
+            <ScrollArea className="-mt-[3px] min-h-0 flex-1 select-none">
+              <MenuList className={cn(settingsSubmenuListClassName, 'gap-0.5 pt-[3px]')}>
                 {settingsMenu.map((item, index) => {
                   if (item.groupKey === BUILTIN_TOOLS_GROUP_KEY) {
                     if (item !== builtinTools[0]) return null
                     return (
-                      <MenuItem
+                      <SettingsSubmenuItem
                         key={item.route}
-                        className={settingsSubmenuItemClassName}
-                        labelClassName={settingsSubmenuItemLabelClassName}
                         icon={<Wrench />}
                         label={t(BUILTIN_TOOLS_GROUP_KEY)}
                         active={activeBuiltinTool}
@@ -117,9 +117,7 @@ const SettingsPage: FC = () => {
                           )}
                         </>
                       )}
-                      <MenuItem
-                        className={settingsSubmenuItemClassName}
-                        labelClassName={settingsSubmenuItemLabelClassName}
+                      <SettingsSubmenuItem
                         icon={item.icon}
                         label={t(item.titleKey)}
                         aria-label={item.badgeKey ? t(item.titleKey) : undefined}
@@ -148,33 +146,22 @@ const SettingsPage: FC = () => {
           </div>
           <div className="flex h-full min-h-0 min-w-0 flex-1">
             {activeBuiltinTool && (
-              <nav
-                aria-label={t(BUILTIN_TOOLS_GROUP_KEY)}
-                className={cn('flex flex-col', settingsSubmenuScrollClassName)}>
-                <div className={settingsSubmenuHeaderClassName}>
-                  <PageHeader title={t(BUILTIN_TOOLS_GROUP_KEY)} className="my-0 w-full" />
-                </div>
-                <ScrollArea className="min-h-0 flex-1">
-                  <MenuList className={settingsSubmenuListClassName}>
-                    {builtinTools.map((tool) => (
-                      <MenuItem
-                        key={tool.route}
-                        className={settingsSubmenuItemClassName}
-                        labelClassName={settingsSubmenuItemLabelClassName}
-                        icon={tool.icon}
-                        label={t(tool.titleKey)}
-                        active={isActive(tool.route)}
-                        onClick={() => go(tool.route)}
-                      />
-                    ))}
-                  </MenuList>
-                </ScrollArea>
-              </nav>
+              <SettingsSubmenu label={t(BUILTIN_TOOLS_GROUP_KEY)}>
+                {builtinTools.map((tool) => (
+                  <SettingsSubmenuItem
+                    key={tool.route}
+                    icon={tool.icon}
+                    label={t(tool.titleKey)}
+                    active={isActive(tool.route)}
+                    onClick={() => go(tool.route)}
+                  />
+                ))}
+              </SettingsSubmenu>
             )}
             <div
               ref={contentRef}
               data-ui="settings.content"
-              className="flex min-h-0 min-w-0 flex-1 overflow-hidden text-foreground">
+              className="@container/settings flex min-h-0 min-w-0 flex-1 overflow-hidden text-foreground">
               <Outlet />
               <SettingsFocusUrl />
               <SettingsFocusScroll scopeRef={contentRef} />

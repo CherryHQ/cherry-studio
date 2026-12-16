@@ -13,9 +13,7 @@ import { StaticMarkdown } from '@renderer/components/markdown'
 import { cn } from '@renderer/utils/style'
 
 // The first lines stop short of the corner controls instead of running under them.
-const promptEditorExtensions = [
-  EditorView.theme({ '&.cm-focused': { outline: 'none' }, '.cm-line:nth-child(-n+2)': { paddingRight: '4rem' } })
-]
+const promptEditorExtensions = [EditorView.theme({ '.cm-line:nth-child(-n+2)': { paddingRight: '4rem' } })]
 
 /** A control in the editor's style: icon-only and named by its tooltip, or with `showLabel` its text beside the icon. */
 export function PromptEditorIconButton({

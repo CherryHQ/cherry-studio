@@ -48,6 +48,26 @@ export interface ResolvedSandbox {
   readonly trustedPath: string
 }
 
+const SANDBOX_ENV_ALLOWLIST = new Set([
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'LANGUAGE',
+  'TERM',
+  'TZ',
+  'COLORTERM'
+])
+
+/**
+ * Whether a contained command may inherit this environment variable. Contained calls run without a
+ * card and their output reaches the model, so every runtime passes them only these, never secrets.
+ */
+export function isSandboxSafeEnvKey(key: string): boolean {
+  return SANDBOX_ENV_ALLOWLIST.has(key) || key.startsWith('LC_')
+}
+
 const BASE_SANDBOX_POLICY = { allowedDomains: [], deniedDomains: [], writablePaths: [] } as const
 
 const SHELL_STARTUP_FILES = new Set([

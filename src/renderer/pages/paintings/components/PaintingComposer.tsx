@@ -32,7 +32,13 @@ import { fileToComposerToken } from '@renderer/components/composer/variants/shar
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
+import {
+  isNanoBanana3ModelId,
+  isNanoBanana3Upscale8kTier,
+  meetsNanoBanana3Upscale8kInputSize
+} from '@shared/ai/nanoBanana3Upscale'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { FILE_TYPE } from '@shared/types/file'
 import { imageExts, toSafeFileUrl } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
@@ -46,6 +52,7 @@ import { useImageGenerationSupport } from '../hooks/useImageGenerationSupport'
 import { type InputCapability, usePaintingComposerInputFiles } from '../hooks/usePaintingComposerInputFiles'
 import type { MaterializeInputs } from '../hooks/usePaintingGenerationSubmit'
 import type { PaintingData } from '../model/types/paintingData'
+import { computeImageNaturalSize } from '../utils/computeImageNaturalSize'
 import { computeModeSwitchPatch } from '../utils/computeModelFieldReset'
 import { supportsImageRequestTimeout } from '../utils/imageGenerationTimeout'
 import { supportsMaskedEditing } from '../utils/paintingMask'
@@ -144,6 +151,11 @@ function paramsSummary(
 
 export interface PaintingComposerProps {
   painting: PaintingData
+  /**
+   * The selected provider's runtime row. Drives provider-scoped capabilities
+   * (endpoint families) the model id alone cannot answer.
+   */
+  provider?: Provider
   disabled?: boolean
   onFocusTargetChange?: ComposerSurfaceProps['onFocusTargetChange']
   /** Data-derived: a generation is running for this painting (possibly resumed). */
@@ -166,9 +178,11 @@ export interface PaintingComposerProps {
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
 const PaintingParamsButton: FC<{
   painting: PaintingData
+  iconOnly: boolean
+  upscale8kDisabled: boolean
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
-}> = ({ painting, onConfigChange, onGenerateRandomSeed }) => {
+}> = ({ painting, iconOnly, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
   const { t } = useTranslation()
   const { files } = useComposerToolState()
   const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
@@ -190,10 +204,14 @@ const PaintingParamsButton: FC<{
           type="button"
           variant="ghost"
           size="sm"
-          className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'text-muted-foreground')}
+          className={cn(
+            COMPOSER_SELECTOR_BUTTON_CLASS,
+            'text-muted-foreground',
+            iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+          )}
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
-          {summary && (
+          {summary && !iconOnly && (
             <span className="max-w-55 truncate" title={summary}>
               {summary}
             </span>
@@ -205,6 +223,7 @@ const PaintingParamsButton: FC<{
           <PaintingSettings
             painting={painting}
             inputImageCount={imageCount}
+            upscale8kDisabled={upscale8kDisabled}
             onConfigChange={onConfigChange}
             onGenerateRandomSeed={onGenerateRandomSeed}
           />
@@ -221,6 +240,7 @@ interface PaintingComposerInnerProps extends PaintingComposerProps {
 
 const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   painting,
+  provider,
   disabled,
   onFocusTargetChange,
   generating,
@@ -284,6 +304,32 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const draftImages = useMemo(() => files.filter((file) => file.type === FILE_TYPE.IMAGE), [files])
   const draftImageCount = draftImages.length
   const missingRequiredImage = (imageRequired || upscaleActive) && draftImageCount === 0
+  const imageSources =
+    upscaleActive && isNanoBanana3ModelId(painting.model)
+      ? draftImages.flatMap((file) =>
+          file.path ? [toSafeFileUrl(file.path, file.ext.replace(/^\./, '').toLowerCase() || null)] : []
+        )
+      : []
+  const imageSourcesKey = imageSources.join('\n')
+  const [upscale8kInputTooSmall, setUpscale8kInputTooSmall] = useState(false)
+  useEffect(() => {
+    setUpscale8kInputTooSmall(false)
+    if (!imageSourcesKey) return
+
+    let cancelled = false
+    void Promise.all(imageSourcesKey.split('\n').map((source) => computeImageNaturalSize(source))).then((sizes) => {
+      if (cancelled) return
+      setUpscale8kInputTooSmall(
+        sizes.some(
+          (size) => size !== null && !meetsNanoBanana3Upscale8kInputSize(size.naturalWidth, size.naturalHeight)
+        )
+      )
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [imageSourcesKey])
+  const upscale8kBlocked = upscale8kInputTooSmall && isNanoBanana3Upscale8kTier(painting.params?.imageResolution)
 
   const placeholder = upscaleActive
     ? t('paintings.upscale.prompt_placeholder')
@@ -315,8 +361,12 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model)
+  const maskSupported = supportsMaskedEditing(painting.model, provider, model)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && maskSupported
   const hasMask = !!painting.maskDataUrl
+  const isSvgOutput =
+    typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
+  const maskSvgConflict = maskEditable && hasMask && isSvgOutput
   const [maskEditorOpen, setMaskEditorOpen] = useState(false)
   const previousFirstImageIdRef = useRef(firstImageId)
   useEffect(() => {
@@ -328,7 +378,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   }, [firstImageId, hasMask, onConfigChange])
   useEffect(() => {
     if (!maskEditable) setMaskEditorOpen(false)
-  }, [maskEditable])
+    // A model still loading may override a mask-incompatible provider default.
+    if (hasMask && provider && model && !maskSupported) onConfigChange({ maskDataUrl: undefined })
+  }, [maskEditable, hasMask, provider, model, maskSupported, onConfigChange])
 
   // `unknown` while the model is still resolving from the async catalog; `accept`
   // once it resolves to an edit-capable model, `reject` otherwise. Drives the
@@ -385,15 +437,24 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
             />
           ) : undefined
         }
-        leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
-          generating || submitting || !model || (text.trim().length === 0 && files.length === 0) || missingRequiredImage
+          generating ||
+          submitting ||
+          !model ||
+          (text.trim().length === 0 && files.length === 0) ||
+          missingRequiredImage ||
+          maskSvgConflict ||
+          upscale8kBlocked
         }
         sendBlockedReason={
           missingRequiredImage
             ? t(upscaleActive ? 'paintings.upscale.image_required' : 'paintings.edit.image_required')
-            : undefined
+            : maskSvgConflict
+              ? t('paintings.mask.svg_conflict')
+              : upscale8kBlocked
+                ? t('paintings.upscale.requires_2k_for_8k')
+                : undefined
         }
         isLoading={generating}
         onSendDraft={handleSendDraft}
@@ -416,6 +477,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
           <ComposerToolbarControls
             inputAdapter={inputAdapter}
             unifiedPanelControl={unifiedPanelControl}
+            leading={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
+            showToolMenu={!couldAddImageFile}
             renderContextControls={({ iconOnly }) => (
               <>
                 <PaintingModelSelector
@@ -438,6 +501,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                 )}
                 <PaintingParamsButton
                   painting={painting}
+                  iconOnly={iconOnly}
+                  upscale8kDisabled={upscale8kInputTooSmall}
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}
                 />
@@ -505,7 +570,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
  */
 const PaintingComposer: FC<PaintingComposerProps> = (props) => {
   const { painting } = props
-  const { models } = useModels(painting.providerId ? { providerId: painting.providerId } : undefined)
+  const { models } = useModels()
   const model = useMemo(
     () =>
       painting.model

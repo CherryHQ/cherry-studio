@@ -16,6 +16,7 @@ import {
 } from '@main/ai/agents/agentDataDirectory'
 import {
   digestRelocationArtifact as digest,
+  isSameRelocationArtifact as sameArtifact,
   relocationArtifactExists as exists
 } from '@main/ai/agents/agentRelocationFiles'
 import {
@@ -26,7 +27,6 @@ import {
   workspaceDirectoryIdentity,
   type WorkspaceStorageRecord
 } from '@main/ai/agents/agentWorkspaceStorage'
-import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { RelocatedCheckpoint } from '@main/ai/runtime/workspaceRelocation'
 import { atomicWriteFile } from '@main/utils/file'
@@ -170,7 +170,7 @@ async function recover(root: string, directory: string, journal: Journal): Promi
     { mode: 0o600 }
   )
   await removeAgentStorageSubdirectory(root, directory)
-  agentWorkspaceStorageService.completeRelocation(journal.oldPath, journal.newPath)
+  application.get('AgentWorkspaceStorageService').completeRelocation(journal.oldPath, journal.newPath)
 }
 
 async function relocate(root: string, workspace: { id: string; path: string }, newPath: string) {
@@ -240,7 +240,8 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
       artifactPath(root, targetRelative, newPath)
       await assertNoPendingRelocation(sourceRelative, targetRelative)
       await assertAgentStoragePath(root, target)
-      if (source !== target && (await exists(target))) throw new Error(`Relocation target already exists: ${target}`)
+      if ((await exists(target)) && !(await sameArtifact(source, target)))
+        throw new Error(`Relocation target already exists: ${target}`)
       const before = await digest(root, source)
       const staged = path.join(directory, 'staged', String(journal.operations.length))
       if (prepared) {
@@ -305,7 +306,8 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
       }
       const target = artifactPath(root, operation.target, newPath)
       await ensureAgentStorageDirectory(root, path.dirname(target))
-      if (source !== target && (await exists(target))) throw new Error('Runtime history target conflict')
+      if ((await exists(target)) && !(await sameArtifact(source, target)))
+        throw new Error('Runtime history target conflict')
       await rename(source, path.join(directory, 'backup', String(index)))
       if (await exists(target)) throw new Error('Runtime history target conflict')
       await rename(path.join(directory, 'staged', String(index)), target)
@@ -332,7 +334,7 @@ export async function relocateSystemWorkspaces(): Promise<Set<string>> {
   function failed(workspaceId: string, error: unknown) {
     logger.error('Failed to relocate system workspace; original history retained', { workspaceId, error })
     const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
-    agentWorkspaceStorageService.blockRelocation(workspace.path)
+    application.get('AgentWorkspaceStorageService').blockRelocation(workspace.path)
     for (const row of agentSessionMessageService.readWorkspaceRelocationHistory(workspaceId))
       protectedSessions.add(row.sessionId)
   }

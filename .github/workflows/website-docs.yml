@@ -33,13 +33,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: Enable the renderer's pinned package manager
         run: npm install --global corepack && corepack enable
       - name: Build candidate documentation with the pinned website renderer
         env:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
-        run: corepack pnpm website-docs:build
+        # Run the Node entry point directly to avoid pnpm's implicit desktop workspace install.
+        run: node scripts/websiteDocs/render.mjs build
 
   plan:
     name: Website docs plan
@@ -52,7 +53,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: Compare the proposed result with both main branches
         env:
           GH_TOKEN: ${{ github.token }}

@@ -14,11 +14,21 @@ import { ResourceCardMenu } from '../ResourceCardMenu'
 import { ResourceCard } from '../ResourceCards'
 import { ResourceGrid } from '../ResourceGrid'
 
-const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock } = vi.hoisted(() => ({
-  deleteGroupMock: vi.fn(),
-  updateGroupMock: vi.fn(),
-  updateAssistantMock: vi.fn(),
-  updateSkillGlobalEnabledMock: vi.fn()
+const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock, extensionsContextMock } =
+  vi.hoisted(() => ({
+    deleteGroupMock: vi.fn(),
+    updateGroupMock: vi.fn(),
+    updateAssistantMock: vi.fn(),
+    updateSkillGlobalEnabledMock: vi.fn(),
+    extensionsContextMock: {
+      value: {
+        standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+      }
+    }
+  }))
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => extensionsContextMock.value
 }))
 
 vi.mock('react-i18next', () => ({
@@ -516,7 +526,7 @@ describe('ResourceGrid empty state copy', () => {
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
     await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
 
-    fireEvent.change(screen.getByPlaceholderText('library.toolbar.search_placeholder'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')
@@ -571,6 +581,34 @@ describe('ResourceGrid empty state copy', () => {
 
     expect(screen.getByText('library.empty_state.no_match_title')).toBeInTheDocument()
     expect(screen.getByText('library.empty_state.no_match_description')).toBeInTheDocument()
+  })
+
+  it('partitions secondary plugin skills under the splitSecondarySection heading in settings layout', () => {
+    const primary = {
+      ...(createSkillResource() as Extract<ResourceItem, { type: 'skill' }>),
+      id: 'direct-skill',
+      name: 'Direct Skill'
+    }
+    const baseBundled = createSkillResource() as Extract<ResourceItem, { type: 'skill' }>
+    const bundled = {
+      ...baseBundled,
+      id: 'bundled-skill',
+      name: 'Bundled Skill',
+      raw: { ...baseBundled.raw, source: 'plugin' as const, sourcePluginId: 'acme-tools' }
+    }
+
+    renderResourceGrid({
+      activeResourceType: 'skill',
+      variant: 'settings',
+      resources: [primary, bundled],
+      splitSecondarySection: {
+        title: 'From Plugins',
+        predicate: (r) => r.type === 'skill' && r.raw.sourcePluginId === 'acme-tools'
+      }
+    })
+
+    expect(screen.getByText('From Plugins')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bundled Skill' })).toBeInTheDocument()
   })
 })
 
@@ -1063,6 +1101,81 @@ describe('ResourceCardMenu group binding', () => {
 
     await user.click(screen.getByRole('button', { name: /common.more/ }))
     expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
+  })
+
+  it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {
+    const user = userEvent.setup()
+    const onManagePlugin = vi.fn()
+    const pluginSkill = createSkillResource()
+    pluginSkill.raw = {
+      ...pluginSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+
+    render(
+      <ResourceCardMenu
+        resource={pluginSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={onManagePlugin}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ }))
+    await waitFor(() => expect(onManagePlugin).toHaveBeenCalledWith('acme-tools'))
+  })
+
+  it('keeps uninstall available for standalone marketplace wrapper skills', async () => {
+    const user = userEvent.setup()
+    const wrapperSkill = createSkillResource()
+    wrapperSkill.raw = {
+      ...wrapperSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'cherryin-writer-1a2b3c4d'
+    }
+
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+    }
+    const { rerender } = render(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).not.toBeInTheDocument()
+
+    // Failing closed when expanded or wrapper ownership is absent hides direct uninstall.
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set()
+    }
+    rerender(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).toBeInTheDocument()
   })
 
   it('offers archive without permanent deletion for assistant resources', async () => {

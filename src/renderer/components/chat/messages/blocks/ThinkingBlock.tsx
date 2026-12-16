@@ -1,16 +1,15 @@
 import { type CSSProperties, memo, useCallback, useEffect, useId, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import BeatLoader from 'react-spinners/BeatLoader'
 
 import { type MarkdownSource, ScrollArea } from '@cherrystudio/ui'
+import { technical, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
-import { getDistanceToBottom, getRealBottom } from '../list/scrollGeometry'
-import { VERTICAL_SCROLL_OVERFLOW_TOLERANCE_PX } from '../list/ScrollOwnershipContext'
 import ChatMarkdown from '../markdown/ChatMarkdown'
 import { useMessageRenderConfig } from '../MessageListProvider'
+import { PlaceholderShimmerText } from './PlaceholderShimmerText'
 import ThinkingEffect from './ThinkingEffect'
 import { normalizeThinkingPreview, scanThinkingPreview, type ThinkingPreviewScanState } from './thinkingPreview'
 import { useMinimumDisplayDuration } from './useMinimumDisplayDuration'
@@ -74,7 +73,11 @@ export const ThinkingBlockContent = memo(
             fontSize
           } as CSSProperties
         }>
-        <ChatMarkdown block={block} />
+        <StreamText source={content} live={isStreaming} settings={technical} markdown>
+          {(shown, busy) => (
+            <ChatMarkdown block={{ ...block, content: shown, status: busy ? 'streaming' : 'success' }} />
+          )}
+        </StreamText>
       </div>
     )
   }
@@ -95,27 +98,15 @@ const ThinkingBlock: React.FC<Props> = ({
   const [isExpanded, setIsExpanded] = useMessageDisclosureState(`reasoning:${id}`, !thoughtAutoCollapse)
   const contentId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
-  const followingRef = useRef(true)
   const [previousThoughtAutoCollapse, setPreviousThoughtAutoCollapse] = useMessageDisclosureState(
     `reasoning-preference:${id}`,
     thoughtAutoCollapse
   )
-  const hasContent = !!content
 
   const toggleExpanded = useCallback(() => {
     setIsExpanded((expanded) => !expanded)
   }, [setIsExpanded])
 
-  useEffect(() => {
-    const panel = contentRef.current
-    if (!panel || !isExpanded || !isStreaming) return
-    const observer = new ResizeObserver(() => {
-      if (followingRef.current) panel.scrollTop = getRealBottom(panel)
-    })
-    observer.observe(panel)
-    if (panel.firstElementChild) observer.observe(panel.firstElementChild)
-    return () => observer.disconnect()
-  }, [hasContent, isExpanded, isStreaming])
   const thinkingPreviewScanStateRef = useRef<ThinkingPreviewScanState | undefined>(undefined)
   const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
 
@@ -155,13 +146,13 @@ const ThinkingBlock: React.FC<Props> = ({
     <div
       ref={anchorRef}
       data-ui="part:message-reasoning"
-      className="message-thought-container group/thought mb-0.5 max-w-full">
+      className="message-thought-container group/thought relative mb-0.5 max-w-full">
       <div
         role="button"
         tabIndex={0}
         aria-expanded={isExpanded}
         aria-controls={contentId}
-        className="w-full rounded border-0 bg-transparent p-0 text-left focus-visible:bg-accent/50 focus-visible:outline-none"
+        className="w-full rounded border-0 bg-transparent p-0 text-left focus-visible:bg-accent/50"
         onClick={() => withScrollAnchor(toggleExpanded, { enterReadingMode: !isExpanded })}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return
@@ -175,21 +166,13 @@ const ThinkingBlock: React.FC<Props> = ({
           isExpanded={isExpanded}
           trailing={
             isThinking ? (
-              <>
+              streamingPreviewText ? (
                 <span
                   aria-hidden="true"
-                  className="flex shrink-0 items-center text-foreground-tertiary"
-                  data-testid="thinking-loading-indicator">
-                  <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
+                  className="min-w-0 flex-1 overflow-hidden text-[13px] leading-5 whitespace-nowrap text-muted-foreground">
+                  {streamingPreviewText}
                 </span>
-                {streamingPreviewText && (
-                  <span
-                    aria-hidden="true"
-                    className="min-w-0 flex-1 overflow-hidden text-[13px] leading-5 whitespace-nowrap text-muted-foreground">
-                    {streamingPreviewText}
-                  </span>
-                )}
-              </>
+              ) : null
             ) : showTitlePreview && previewText ? (
               <span
                 aria-hidden="true"
@@ -203,12 +186,7 @@ const ThinkingBlock: React.FC<Props> = ({
       <ScrollArea
         viewportProps={{
           ref: contentRef,
-          id: contentId,
-          onScroll: () => {
-            const panel = contentRef.current
-            if (!panel || !isExpanded || !isStreaming) return
-            followingRef.current = getDistanceToBottom(panel) <= VERTICAL_SCROLL_OVERFLOW_TOLERANCE_PX
-          }
+          id: contentId
         }}
 
         hidden={!isExpanded}
@@ -217,6 +195,7 @@ const ThinkingBlock: React.FC<Props> = ({
         className={isStreaming ? THINKING_CONTENT_PANEL_CAPPED_CLASSNAME : THINKING_CONTENT_PANEL_BASE_CLASSNAME}>
         <ThinkingBlockContent id={id} content={content} isStreaming={isStreaming} />
       </ScrollArea>
+      {isStreaming && isExpanded && <StreamFollow viewport={contentRef} />}
     </div>
   )
 }
@@ -224,7 +203,13 @@ const ThinkingBlock: React.FC<Props> = ({
 const ThinkingTimeSeconds = memo(({ isThinking }: { isThinking: boolean }) => {
   const { t } = useTranslation()
 
-  if (isThinking) return t('message.tools.placeholder.thinking')
+  if (isThinking) {
+    return (
+      <PlaceholderShimmerText data-testid="thinking-loading-indicator">
+        {t('message.tools.placeholder.thinking')}
+      </PlaceholderShimmerText>
+    )
+  }
   return t('common.reasoning_content')
 })
 
