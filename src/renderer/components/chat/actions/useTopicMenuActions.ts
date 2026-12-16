@@ -28,7 +28,6 @@ type TopicMoveToCustomGroupHandler = (topic: Topic, groupId: string | null) => v
 export interface TopicMenuActionOptions {
   exportMenuOptions: TopicExportMenuOptions
   isArchiveBlocked: boolean
-  isActiveInCurrentTab: boolean
   isRenaming: boolean
   notesPath: string
   onAutoRename: TopicMenuHandler
@@ -59,7 +58,6 @@ export interface TopicMenuActionOptions {
 export function createTopicActionContext({
   exportMenuOptions,
   isArchiveBlocked,
-  isActiveInCurrentTab,
   isRenaming,
   notesPath,
   assistantMoveTargets = [],
@@ -89,7 +87,6 @@ export function createTopicActionContext({
   return {
     exportMenuOptions,
     isArchiveBlocked,
-    isActiveInCurrentTab,
     isRenaming,
     onAutoRename,
     onClearMessages,
@@ -226,7 +223,6 @@ export function useTopicMenuActions(options: TopicMenuActionOptions) {
   const {
     exportMenuOptions,
     isArchiveBlocked,
-    isActiveInCurrentTab,
     isRenaming,
     notesPath,
     assistantMoveTargets,
@@ -258,7 +254,6 @@ export function useTopicMenuActions(options: TopicMenuActionOptions) {
       createTopicActionContext({
         exportMenuOptions,
         isArchiveBlocked,
-        isActiveInCurrentTab,
         isRenaming,
         notesPath,
         assistantMoveTargets,
@@ -288,7 +283,6 @@ export function useTopicMenuActions(options: TopicMenuActionOptions) {
     [
       exportMenuOptions,
       isArchiveBlocked,
-      isActiveInCurrentTab,
       isRenaming,
       notesPath,
       assistantMoveTargets,

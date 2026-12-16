@@ -1,7 +1,6 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -130,11 +129,9 @@ describe('ApiGatewayPanel', () => {
     const state = gatewayState()
     const running = { ...state, apiGatewayRunning: true }
     useApiGatewayMock.mockReturnValue(running)
-    const renderHeader = (controls: ReactNode) => <header>{controls}</header>
-    const { rerender } = render(<ApiGatewayPanel renderHeader={renderHeader} />)
-    const header = within(screen.getByRole('banner'))
-    const more = () => header.getByRole('button', { name: 'More' })
-    expect(header.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
+    const { rerender } = render(<ApiGatewayPanel />)
+    const more = () => screen.getByRole('button', { name: 'More' })
+    expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
 
     const enabled = {
       ...running,
@@ -142,30 +139,32 @@ describe('ApiGatewayPanel', () => {
       restartApiGateway: () => restart.promise
     }
     useApiGatewayMock.mockReturnValue(enabled)
-    rerender(<ApiGatewayPanel renderHeader={renderHeader} />)
+    rerender(<ApiGatewayPanel />)
     await user.click(more())
     await user.click(await screen.findByRole('menuitem', { name: 'Restart' }))
 
     useApiGatewayMock.mockReturnValue({ ...enabled, apiGatewayRunning: false })
-    rerender(<ApiGatewayPanel renderHeader={renderHeader} />)
+    rerender(<ApiGatewayPanel />)
     expect(more()).toBeDisabled()
-    expect(header.getByRole('button', { name: 'Stop' })).toBeDisabled()
-    expect(header.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
 
     useApiGatewayMock.mockReturnValue(enabled)
     await act(async () => restart.resolve())
     expect(more()).toBeEnabled()
   })
 
-  it('keeps the LAN key out of local setup and remasks it after rotation', async () => {
+  it('moves the key from advanced settings into LAN sharing and remasks it after rotation', async () => {
     const user = userEvent.setup()
     const state = gatewayState()
     const { rerender } = render(<ApiGatewayPanel />)
-    expect(screen.queryByLabelText(en['apiGateway.fields.apiKey.label'])).not.toBeInTheDocument()
+    const lan = within(screen.getByRole('region', { name: en['apiGateway.connections.lan_title'] }))
+    expect(screen.getByLabelText(en['apiGateway.fields.apiKey.label'])).toHaveAttribute('type', 'password')
+    expect(lan.queryByLabelText(en['apiGateway.fields.apiKey.label'])).not.toBeInTheDocument()
     MockUsePreferenceUtils.setPreferenceValue('feature.api_gateway.lan_http_enabled', true)
     rerender(<ApiGatewayPanel />)
 
-    const keyField = () => screen.getByLabelText(en['apiGateway.fields.apiKey.label'])
+    const keyField = () => lan.getByLabelText(en['apiGateway.fields.apiKey.label'])
     expect(keyField()).toHaveAttribute('type', 'password')
     await user.click(screen.getByRole('button', { name: en['settings.provider.api_key.show_key'] }))
     expect(keyField()).toHaveAttribute('type', 'text')
@@ -180,7 +179,7 @@ describe('ApiGatewayPanel', () => {
   it('provides LAN help and describes the key transport when sharing is enabled in settings', () => {
     const description = en['apiGateway.connections.lan_description']
     const warning = en['apiGateway.connections.lan_http']
-    const { rerender } = render(<ApiGatewayPanel settingsLayout />)
+    const { rerender } = render(<ApiGatewayPanel />)
 
     expect(screen.getByRole('img', { name: description })).toBeVisible()
     expect(screen.getByRole('switch', { name: en['apiGateway.connections.lan'] })).toHaveAccessibleDescription(
@@ -189,13 +188,13 @@ describe('ApiGatewayPanel', () => {
     expect(screen.queryByText(warning)).not.toBeInTheDocument()
 
     MockUsePreferenceUtils.setPreferenceValue('feature.api_gateway.lan_http_enabled', true)
-    rerender(<ApiGatewayPanel settingsLayout />)
+    rerender(<ApiGatewayPanel />)
 
     expect(screen.getByText(warning)).toBeVisible()
     expect(screen.getByLabelText(en['apiGateway.fields.apiKey.label'])).toHaveAccessibleDescription(warning)
   })
 
-  it('renders a labeled ghost-sm address selector when multiple LAN origins exist and updates copied endpoints', async () => {
+  it('updates copied endpoints when the user selects a different LAN address', async () => {
     const firstOrigin = 'http://192.168.0.162:23335'
     const secondOrigin = 'http://10.0.0.5:23335'
     const state = gatewayState()
@@ -227,8 +226,6 @@ describe('ApiGatewayPanel', () => {
     const trigger = await within(lanRegion).findByRole('combobox', { name: en['deviceConnections.pairing.address'] })
     expect(within(lanRegion).getByText(en['apiGateway.connections.lan_description'])).toBeVisible()
     expect(within(lanRegion).getByText(en['deviceConnections.pairing.address'])).toBeVisible()
-    expect(trigger).toHaveAttribute('data-variant', 'ghost')
-    expect(trigger).toHaveAttribute('data-size', 'sm')
     expect(trigger).toHaveTextContent(firstOrigin)
 
     await user.click(trigger)

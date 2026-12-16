@@ -21,6 +21,13 @@ import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
+import {
+  compactInlineImages,
+  imageHistoryBudgetFor,
+  maxInlineImageBytesFor,
+  pruneHistoryImages,
+  upstreamBodyLimit
+} from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
@@ -152,9 +159,31 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     claudeCodeSession !== undefined,
     adapter
   )
+  // Agent runtimes replay every earlier tool image; bound them so the session cannot outgrow the upstream body limit.
+  // Runs before the synthetic continuation so the real latest user message keeps its images.
+  const bodyLimit = upstreamBodyLimit(provider)
+  const compacted = internal
+    ? await compactInlineImages(positionedMessages, maxInlineImageBytesFor(bodyLimit))
+    : undefined
+  if (compacted?.reencodedCount) {
+    logger.info('Re-encoded oversized inline images as JPEG', {
+      ...logContext,
+      reencodedCount: compacted.reencodedCount,
+      savedBytes: compacted.savedBytes
+    })
+  }
+  const imageBudget = compacted ? pruneHistoryImages(compacted.messages, imageHistoryBudgetFor(bodyLimit)) : undefined
+  if (imageBudget?.omittedCount) {
+    logger.info('Omitted history images over the request image budget', {
+      ...logContext,
+      omittedCount: imageBudget.omittedCount,
+      omittedBytes: imageBudget.omittedBytes
+    })
+  }
+  const budgetedMessages = imageBudget?.messages ?? positionedMessages
   const messages = isInternalAnthropicAgentRequest
-    ? appendInternalAgentContinuation(positionedMessages)
-    : positionedMessages
+    ? appendInternalAgentContinuation(budgetedMessages)
+    : budgetedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
   if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
@@ -229,6 +258,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     callOverrides,
     adapterOptions,
     internal,
+    continuationAppended: messages !== budgetedMessages,
     modelString: request.modelString
   }
 }

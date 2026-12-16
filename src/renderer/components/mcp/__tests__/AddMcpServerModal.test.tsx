@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useInvalidateCache } from '@data/hooks/useDataApi'
+import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -147,6 +148,33 @@ describe('AddMcpServerModal', () => {
         if (body.isTrusted !== undefined) mocks.persistedIsTrusted.set(id, body.isTrusted)
       }
     )
+  })
+
+  it('retains the JSON and shows an inline conflict without activating a server', async () => {
+    const onClose = vi.fn()
+    const onSuccess = vi
+      .fn()
+      .mockRejectedValue(DataApiErrorFactory.create(ErrorCode.CONFLICT, 'Conflict', { identifiers: ['demo'] }))
+    const config = JSON.stringify({ mcpServers: { demo: { command: 'npx' } } })
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="json" />)
+    const editor = screen.getByRole('textbox', { name: 'server config' })
+    fireEvent.change(editor, { target: { value: config } })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.confirm' }))
+    const message = 'settings.mcp.addServer.importFrom.alreadyExists'
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(mocks.toastError).toHaveBeenCalledWith(message)
+    expect(editor).toHaveValue(config)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(mocks.patch).not.toHaveBeenCalled()
+  })
+
+  it('shows the HTTP requirement instead of importing Kling as an in-memory server', async () => {
+    const name = '@cherry/kling'
+    const { onSuccess } = await importJson({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    expect(error.textContent).not.toContain('not a builtin MCP server')
+    expect(onSuccess).not.toHaveBeenCalled()
   })
 
   it('imports JSON servers as untrusted and disabled without connecting on generic Confirm', async () => {

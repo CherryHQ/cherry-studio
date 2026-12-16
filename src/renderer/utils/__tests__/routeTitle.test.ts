@@ -10,6 +10,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'agent.sidebar_title': '任务',
         'title.work': '工作',
         'title.paintings': '绘画',
+        'extensions.title': '扩展',
         'title.translate': '翻译',
         'title.apps': '小程序',
         'title.knowledge': '知识库',
@@ -37,6 +38,13 @@ describe('routeTitle', () => {
 
   it('names the mini app tab like its sidebar entry', () => {
     expect(getRouteTitleKey('/app/mini-app')).toBe(getSidebarIconLabelKey('mini_app'))
+  })
+
+  it('names the Extensions Center tab like its sidebar entry', () => {
+    expect(getRouteTitleKey('/app/marketplace')).toBe(getSidebarIconLabelKey('marketplace'))
+    expect(getRouteTitleKey('/app/marketplace/plugins')).toBe('extensions.title')
+    expect(getDefaultRouteTitle('/app/marketplace')).toBe('扩展')
+    expect(isTopLevelRoute('/app/marketplace')).toBe(true)
   })
 
   it('localizes the gateway tab title', () => {

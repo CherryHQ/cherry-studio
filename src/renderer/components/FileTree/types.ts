@@ -75,6 +75,8 @@ export interface FileTreeProps {
   contentProps?: React.ComponentProps<'div'>
   /** When true, folder rows are treated as sticky headers by the default virtualizer. Default: true. */
   stickyFolders?: boolean
+  /** Opaque background to use only while a folder row is pinned. */
+  stuckFolderBackground?: string
 
   /** When true, renders a controlled search input above the tree. Filtering is the caller's responsibility - pass already-filtered `nodes`. */
   showSearch?: boolean

@@ -723,19 +723,91 @@ it('preserves imported reasoning and tool chronology outside the answer lane', (
   expect(indexes(inlineEntries(layout.items))).toEqual([4, 5])
 })
 
-it('groups markdown-only agent plans in process history and hides removed plans', () => {
+it('renders markdown agent plans inline while hiding entries-only and removed plans from the message stream', () => {
   const layout = projectCompletedMessageParts(
     entries([
       { type: 'data-agent-plan', data: { markdown: { content: '- Step 1', path: '/tmp/plan.md' } } },
+      {
+        type: 'data-agent-plan',
+        data: { entries: [{ content: 'Step 1', priority: 'medium', status: 'in_progress' }] }
+      },
       { type: 'data-agent-plan', data: { removed: true } },
       { type: 'text', text: 'Final answer' }
     ])
   )
-  expect(indexes(historyEntries(layout.items))).toEqual([0])
-  expect(indexes(inlineEntries(layout.items))).toEqual([2])
+  expect(indexes(historyEntries(layout.items))).toEqual([])
+  expect(indexes(inlineEntries(layout.items))).toEqual([0, 3])
 
-  const removedOnly = projectLiveMessageParts(entries([{ type: 'data-agent-plan', data: { removed: true } }]))
-  expect(removedOnly).toEqual([])
+  const liveHidden = projectLiveMessageParts(
+    entries([
+      {
+        type: 'data-agent-plan',
+        data: { entries: [{ content: 'Step 1', priority: 'medium', status: 'in_progress' }] }
+      },
+      { type: 'data-agent-plan', data: { removed: true } }
+    ])
+  )
+  expect(liveHidden).toEqual([])
+})
+
+it('hides task-list and todo tool calls from live and completed layouts while keeping approvals and TaskOutput/TaskStop visible', () => {
+  const hiddenTools = [
+    { type: 'dynamic-tool', toolCallId: 't1', toolName: 'TodoWrite', state: 'output-available', input: { todos: [] } },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't2',
+      toolName: 'todo_write',
+      state: 'input-available',
+      input: { steps: [] },
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'todo_write', todos: [] } } }
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't3',
+      toolName: 'TaskCreate',
+      state: 'output-available',
+      input: { subject: 'A' }
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 't4',
+      toolName: 'TaskUpdate',
+      state: 'output-available',
+      input: { taskId: '1' }
+    },
+    { type: 'dynamic-tool', toolCallId: 't5', toolName: 'TaskList', state: 'output-available', input: {} },
+    { type: 'dynamic-tool', toolCallId: 't6', toolName: 'TaskGet', state: 'output-available', input: { taskId: '1' } }
+  ]
+  const approvalTodo = {
+    type: 'dynamic-tool',
+    toolCallId: 't-approval',
+    toolName: 'TodoWrite',
+    state: 'approval-requested',
+    approval: { id: 'apr-1' },
+    input: { todos: [] }
+  }
+  const taskOutput = {
+    type: 'dynamic-tool',
+    toolCallId: 't-output',
+    toolName: 'TaskOutput',
+    state: 'output-available',
+    input: { task_id: 'shell-1' }
+  }
+  const taskStop = {
+    type: 'dynamic-tool',
+    toolCallId: 't-stop',
+    toolName: 'TaskStop',
+    state: 'output-available',
+    input: { task_id: 'shell-1' }
+  }
+
+  const parts = entries([...hiddenTools, approvalTodo, taskOutput, taskStop, { type: 'text', text: 'Done' }])
+  const completed = projectCompletedMessageParts(parts)
+  expect(indexes(historyEntries(completed.items))).toEqual([6, 7, 8])
+  expect(indexes(inlineEntries(completed.items))).toEqual([9])
+
+  const live = projectLiveMessageParts(entries(hiddenTools))
+  expect(live).toEqual([])
 })
 
 it('folds session messages into process history when a main answer follows, without splitting tool groups, and keeps trailing ones inline otherwise', () => {
@@ -912,3 +984,64 @@ describe('classifyMessagePart and getPartHistoryKind', () => {
     expect(getPartHistoryKind(plainText, true)).toBe('barrier')
   })
 })
+
+describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])(
+  '%s plan visibility',
+  (toolName) => {
+    const canonical = toolName.startsWith('Task')
+      ? { kind: 'task_control', action: toolName.slice(4).toLowerCase() }
+      : { kind: 'todo_write', todos: [] }
+    const failed = { callProviderMetadata: { cherry: { canonicalTool: { ...canonical, status: 'failed' } } } }
+    const base = {
+      type: 'dynamic-tool',
+      toolName,
+      toolCallId: 'plan',
+      input: {},
+      state: 'output-available',
+      ...(toolName === 'SetTodoList' && { callProviderMetadata: { cherry: { canonicalTool: canonical } } })
+    }
+    function checkLayouts(cases: Record<string, unknown>[], visible: boolean) {
+      const parts = entries(cases.map((overrides, index) => ({ ...base, ...overrides, toolCallId: String(index) })))
+      const expected = visible ? indexes(parts) : []
+      expect(indexes(historyEntries(projectLiveMessageParts(parts)))).toEqual(expected)
+      expect(indexes(historyEntries(projectCompletedMessageParts(parts).items))).toEqual(expected)
+      if (!visible) expect(parts.map(({ part }) => classifyMessagePart(part))).toEqual(parts.map(() => 'hidden'))
+    }
+    it('keeps failures, denials and approval requests in activity', () => {
+      checkLayouts(
+        [
+          { state: 'output-error', errorText: 'Cannot save' },
+          { state: 'output-denied', approval: { id: 'a', approved: false } },
+          { state: 'approval-responded', approval: { id: 'a', approved: false } },
+          { state: 'approval-requested', approval: { id: 'a' } },
+          { ...failed, output: { error: 'Unavailable' } },
+          { ...failed, output: { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: '5' } } },
+          { output: { isError: true, content: [{ type: 'text', text: 'Unavailable' }] } },
+          { output: { isError: true, content: 'Cannot save' } },
+          ...(toolName === 'TaskUpdate'
+            ? [
+                { output: { success: false, error: 'Unavailable' } },
+                { output: { success: false, content: 'Task unavailable' } },
+                { output: { success: false, content: [{ type: 'text', text: 'Task unavailable' }] } }
+              ]
+            : [])
+        ],
+        true
+      )
+    })
+    it('hides successful, running and explicitly hidden calls', () => {
+      checkLayouts(
+        [
+          { output: { success: true } },
+          { output: { success: true, content: 'Updated' } },
+          { state: 'input-available' },
+          { state: 'input-streaming' },
+          { state: 'approval-responded', approval: { id: 'a', approved: true } },
+          { ...failed, preliminary: true, output: { isError: true } },
+          { state: 'output-error', errorText: 'Unavailable', providerMetadata: { cherry: { hidden: true } } }
+        ],
+        false
+      )
+    })
+  }
+)

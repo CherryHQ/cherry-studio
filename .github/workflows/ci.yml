@@ -252,6 +252,12 @@ jobs:
         id: dependencies
       - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
         run: ":"
+      - name: Install zsh for terminal integration tests
+        run: |
+          if ! command -v zsh >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq zsh
+          fi
       - run: pnpm exec vitest run --changed HEAD^1 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   main-test-shard:
@@ -275,7 +281,7 @@ jobs:
       - name: Linux shell sandbox prerequisites
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap socat
+          sudo apt-get install -y -qq bubblewrap socat zsh
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi

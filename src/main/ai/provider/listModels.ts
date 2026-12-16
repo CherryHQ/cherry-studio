@@ -40,6 +40,7 @@ import {
   isAIGatewayProvider,
   isGeminiProvider,
   isOllamaProvider,
+  isSupportedOpenRouterChatModel,
   isVertexProvider,
   matchesPreset
 } from '@shared/utils/provider'
@@ -736,14 +737,6 @@ const tokenDanceFetcher: ModelFetcher = {
   }
 }
 
-// These Jev IDs use the Decisions API, not chat (#20806). Jev Router supports chat,
-// so exclude only known decision-only IDs rather than the entire Jev name family.
-const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
-
-function isSupportedOpenRouterChatModel(modelId: string): boolean {
-  return !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
-}
-
 const openRouterFetcher: ModelFetcher = {
   match: (p) => p.id === SystemProviderIds.openrouter,
   fetch: async (provider, signal, options) => {
@@ -804,7 +797,7 @@ const openRouterFetcher: ModelFetcher = {
       ...embedModelsResponse.data,
       ...imageModelsResponse.data,
       ...rerankModelsResponse.data
-    ].filter((m) => isSupportedOpenRouterChatModel(m.id))
+    ].filter((m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m))
     return listing(
       dedup(all, (m) => m.id).map((m) => {
         const imageModel = imageModelsById.get(m.id)
@@ -1038,6 +1031,28 @@ const openAIFetcher: ModelFetcher = {
   }
 }
 
+function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] | undefined {
+  function normalize(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) return undefined
+    const modalities = value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+    return modalities.length ? modalities : undefined
+  }
+
+  const { architecture } = model
+  if (architecture && typeof architecture === 'object' && 'output_modalities' in architecture) {
+    return normalize(architecture.output_modalities) ?? normalize(model.output)
+  }
+  return normalize(model.output)
+}
+
+function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  const modalities = readDeclaredOutputModalities(model)
+  return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
+}
+
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
@@ -1050,8 +1065,12 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
+  const models = dedup(response.data, (m) => m.id)
+  const chatModels = models.filter(
+    (m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m)
+  )
   return listing(
-    dedup(response.data, (m) => m.id).map((m) =>
+    chatModels.map((m) =>
       toModel(m.id, provider, {
         name: m.name || m.id,
         ownedBy: m.owned_by

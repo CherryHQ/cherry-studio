@@ -1,12 +1,22 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, openSync, realpathSync, unlinkSync } from 'node:fs'
+import { readdir, readlink, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { promisify } from 'node:util'
 
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import {
+  agentWorkspaceEnvironmentService,
+  containsResolvedPath,
+  resolvePathVariantsSafe
+} from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
+import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   createPathContainmentCheck,
   createPathOverlapCheck,
@@ -15,13 +25,19 @@ import {
 } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import {
+  workspaceUsageRecordSchema as usageRecord,
+  type WorkspaceUsageRecord as UsageRecord
+} from '@shared/types/workspaceUsage'
 
 import * as storage from './agentWorkspaceStorage'
 
 const logger = loggerService.withContext('AgentWorkspaceStorageService')
+type Quiesce = (sessionId: string) => Promise<void>
 type Workspace = { id: string; path: string }
 type ArchiveRecord = Extract<storage.WorkspaceStorageRecord, { operation: 'archive' }>
 type RestoreRecord = Extract<storage.WorkspaceStorageRecord, { operation: 'restore' }>
+export type WorkspaceUsage = Pick<UsageRecord, 'sessionId' | 'owner'> & { cwd: string }
 
 function probeNameBehavior(directory: string): PathNameBehavior {
   const name = `.cherry-path-${randomUUID()}-Aa-é`
@@ -45,8 +61,107 @@ function probeNameBehavior(directory: string): PathNameBehavior {
   }
 }
 
-class AgentWorkspaceStorageService {
+// Check live directories, never signal a process or infer ownership from a PID.
+async function processDirectories(): Promise<string[]> {
+  if (process.platform === 'win32') return [] // Managed terminal jobs terminate with their owning Job Object.
+  const uid = process.getuid!()
+  if (process.platform === 'darwin') {
+    const { stdout } = await promisify(execFile)(
+      '/usr/sbin/lsof',
+      ['-nP', '-a', '-u', String(uid), '-d', 'cwd', '-Fn0'],
+      { timeout: 5000, maxBuffer: 8 * 1024 * 1024 }
+    )
+    const paths = stdout
+      .split('\0')
+      .filter((field) => field.startsWith('n/'))
+      .map((field) => field.slice(1))
+    if (!paths.length) throw new Error('Process working directories unavailable')
+    return [...new Set(paths)]
+  }
+  const paths: string[] = []
+  let sawSelf = false
+  for (const pid of await readdir('/proc')) {
+    if (!/^\d+$/.test(pid)) continue
+    try {
+      if ((await stat('/proc/' + pid)).uid !== uid) continue
+      paths.push(await readlink('/proc/' + pid + '/cwd'))
+      if (pid === String(process.pid)) sawSelf = true
+    } catch (error) {
+      // A process can exit or deny cwd access independently of the rest of procfs.
+      if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    }
+  }
+  if (!sawSelf) throw new Error('Process working directories unavailable')
+  return [...new Set(paths)]
+}
+
+@Injectable('AgentWorkspaceStorageService')
+@ServicePhase(Phase.WhenReady)
+export class AgentWorkspaceStorageService extends BaseService {
   private readonly blockedRelocations = new Set<string>()
+  private readonly usage = new Map<
+    string,
+    { record: UsageRecord; realPath: string; current?: string; uncertain?: boolean }
+  >()
+  private readonly reclaiming = new Map<(cwd: string) => boolean, Promise<void>>()
+
+  async acquireUsage(input: WorkspaceUsage, options?: { waitForReclaim: boolean }): Promise<string> {
+    const record = usageRecord.parse({ ...input, id: randomUUID() })
+    for (;;) {
+      const active = [...this.reclaiming].find(([contains]) => contains(record.cwd))
+      if (!active) break
+      if (!options?.waitForReclaim) throw new Error('Workspace reclaim is in progress; retry admission')
+      await active[1]
+    }
+    this.usage.set(record.id, { record, realPath: nearestExistingRealPathSync(record.cwd) })
+    return record.id
+  }
+
+  observeUsageCwd(id: string, cwd: string): void {
+    const lease = this.usage.get(id)
+    if (lease && path.isAbsolute(cwd)) lease.current = cwd
+  }
+
+  releaseUsage(id: string): void {
+    const lease = this.usage.get(id)
+    this.usage.delete(id)
+    if (lease?.uncertain) this.notifyCleanupChanged()
+  }
+
+  cleanupStatus() {
+    let count = 0
+    for (const lease of this.usage.values()) if (lease.uncertain) count++
+    return { count }
+  }
+
+  markUsageUnconfirmed(id: string): void {
+    const lease = this.usage.get(id)
+    if (!lease || lease.uncertain) return
+    lease.uncertain = true
+    this.notifyCleanupChanged()
+  }
+
+  private notifyCleanupChanged(): void {
+    try {
+      application.get('IpcApiService').broadcast('agent.workspace.cleanup_changed', undefined)
+    } catch (error) {
+      logger.warn('Could not notify windows of workspace cleanup change', { error })
+    }
+  }
+
+  listUnconfirmedUsage(sessionId?: string): UsageRecord[] {
+    return [...this.usage.values()].flatMap(({ record, uncertain }) =>
+      uncertain && (sessionId === undefined || record.sessionId === sessionId)
+        ? [{ ...record, owner: { ...record.owner } }]
+        : []
+    )
+  }
+
+  private inUse(contains: (cwd: string) => boolean): boolean {
+    return [...this.usage.values()].some(
+      ({ record, realPath, current }) => contains(realPath) || contains(record.cwd) || (!!current && contains(current))
+    )
+  }
 
   blockRelocation(workspacePath: string): void {
     this.blockedRelocations.add(path.resolve(workspacePath))
@@ -67,11 +182,67 @@ class AgentWorkspaceStorageService {
     contains: (candidate: string) => boolean
   }>()
 
-  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
-    if ([...this.reservations].some((reservation) => reservation.contains(workspacePath.trim()))) {
+  assertWorkspacePathRegistrable(workspacePath: string): void {
+    const trimmed = workspacePath.trim()
+    if ([...this.reservations].some((reservation) => reservation.contains(trimmed))) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
+    if (trimmed && path.isAbsolute(trimmed)) {
+      const activeEnvPaths = agentWorkspaceEnvironmentService.listActivePaths()
+      if (activeEnvPaths.length > 0) {
+        const candidate = resolvePathVariantsSafe(trimmed)
+        if (activeEnvPaths.some((envPath) => containsResolvedPath(resolvePathVariantsSafe(envPath), candidate))) {
+          throw DataApiErrorFactory.conflict(
+            `Workspace path '${trimmed}' is in use by an active workspace environment`,
+            'Workspace'
+          )
+        }
+      }
+    }
+  }
+
+  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
+    this.assertWorkspacePathRegistrable(workspacePath)
     return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
+  }
+
+  /** Runs workspace path admission synchronously outside `withWriteTx`, then enters the write transaction with no await gap. */
+  runWithAdmittedWorkspace<T>(
+    workspacePath: string | null | undefined,
+    run: (tx: DbOrTx, resolveWorkspaceIdTx: () => string) => T
+  ): T {
+    if (workspacePath != null) {
+      this.assertWorkspacePathRegistrable(workspacePath)
+    }
+    return application.get('DbService').withWriteTx((tx) =>
+      run(tx, () => {
+        if (workspacePath == null) {
+          throw DataApiErrorFactory.validation({ path: ['Workspace path is required'] })
+        }
+        return agentWorkspaceService.findOrCreateByPathTx(tx, workspacePath).id
+      })
+    )
+  }
+
+  /** Reserves an environment directory against concurrent workspace registration while releasing. */
+  reserveEnvironmentPath(envPath: string): () => void {
+    const paths = [envPath]
+    const reserved = resolvePathVariantsSafe(envPath)
+    const reservation = {
+      paths,
+      overlaps: (candidate: string) => {
+        const target = resolvePathVariantsSafe(candidate)
+        return containsResolvedPath(reserved, target) || containsResolvedPath(target, reserved)
+      },
+      contains: (candidate: string) => containsResolvedPath(reserved, resolvePathVariantsSafe(candidate))
+    }
+    this.reservations.add(reservation)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.reservations.delete(reservation)
+    }
   }
 
   /**
@@ -83,7 +254,7 @@ class AgentWorkspaceStorageService {
   reserveWorkspaceStorage(
     paths: readonly string[],
     ownerPaths: string | readonly string[] = []
-  ): (() => void) | 'claimed' | 'in-use' | undefined {
+  ): ((() => void) & { contains: (candidate: string) => boolean }) | 'claimed' | 'in-use' | undefined {
     const managedRoot = application.getPath('feature.agents.system_workspaces')
     if (!existsSync(managedRoot)) return undefined
     const rootStat = lstatSync(managedRoot)
@@ -151,21 +322,20 @@ class AgentWorkspaceStorageService {
       return 'in-use'
     const reservation = { paths, overlaps, contains }
     this.reservations.add(reservation)
-    return () => {
-      this.reservations.delete(reservation)
-    }
+    return Object.assign(
+      () => {
+        this.reservations.delete(reservation)
+      },
+      { contains }
+    )
   }
 
   workspaceStoragePaths(workspace: string): string[] {
     return ['', ...storage.WORKSPACE_STORAGE_SUFFIXES].map((suffix) => `${workspace}${suffix}`)
   }
 
-  private async withSystemWorkspaceStorage<T>(
-    workspace: string,
-    operation: () => Promise<T>,
-    orphan = false
-  ): Promise<T | undefined> {
-    const release = this.reserveWorkspaceStorage(this.workspaceStoragePaths(workspace), orphan ? [] : workspace)
+  private async withSystemWorkspaceStorage<T>(workspace: string, operation: () => Promise<T>): Promise<T | undefined> {
+    const release = this.reserveWorkspaceStorage(this.workspaceStoragePaths(workspace), workspace)
     if (typeof release !== 'function') return undefined
     try {
       return await operation()
@@ -184,14 +354,15 @@ class AgentWorkspaceStorageService {
    */
   async archiveWorkspace(
     workspace: Workspace,
+    quiesce: Quiesce,
     isStillArchivable?: () => boolean
   ): Promise<'archived' | 'busy' | 'blocked' | 'skipped'> {
-    if (!existsSync(application.getPath('feature.agents.system_workspaces'))) await this.quiesce(workspace.id)
+    if (!existsSync(application.getPath('feature.agents.system_workspaces'))) await quiesce(workspace.id)
     const release = this.reserveWorkspaceStorage(this.workspaceStoragePaths(workspace.path), workspace.path)
     if (release === undefined) return 'archived' // no managed storage root: nothing to pack
     if (typeof release !== 'function') return release === 'claimed' ? 'blocked' : 'busy'
     try {
-      await this.quiesce(workspace.id)
+      await quiesce(workspace.id)
       // The strict close above can wait arbitrarily long; a purge committed
       // meanwhile must not be packed over. Revalidate the business state under
       // the reservation, after the close, before any packing starts (issue
@@ -209,11 +380,11 @@ class AgentWorkspaceStorageService {
     }
   }
 
-  async restoreWorkspaces<T>(workspaces: Workspace[], activate: () => T): Promise<T> {
+  async restoreWorkspaces<T>(workspaces: Workspace[], activate: () => T, quiesce: Quiesce): Promise<T> {
     if (!workspaces.length) return activate()
     const root = application.getPath('feature.agents.system_workspaces')
     if (!existsSync(root)) {
-      for (const workspace of workspaces) await this.quiesce(workspace.id)
+      for (const workspace of workspaces) await quiesce(workspace.id)
       if (!existsSync(root)) return activate()
     }
     const paths = [...new Set(workspaces.map((workspace) => workspace.path))].sort()
@@ -231,7 +402,7 @@ class AgentWorkspaceStorageService {
     try {
       const restored: Array<{ path: string; record: RestoreRecord }> = []
       for (const workspace of workspaces) {
-        await this.quiesce(workspace.id)
+        await quiesce(workspace.id)
         const record = await this.restore(root, workspace)
         if (record) restored.push({ path: workspace.path, record })
       }
@@ -260,6 +431,7 @@ class AgentWorkspaceStorageService {
   async reconcileWorkspace(
     workspace: Workspace,
     lifecycle: 'active' | 'archived',
+    quiesce: Quiesce,
     options: { pack?: () => Promise<void> } = {}
   ): Promise<void> {
     let packNeeded = false
@@ -267,7 +439,7 @@ class AgentWorkspaceStorageService {
       const root = application.getPath('feature.agents.system_workspaces')
       const state = await this.inspect(root, workspace)
       if (!state || (lifecycle === 'active' && !state.record)) return
-      if (lifecycle === 'archived') await this.quiesce(workspace.id)
+      if (lifecycle === 'archived') await quiesce(workspace.id)
       if (state.record?.operation === 'restore') {
         const record = await this.restore(root, workspace)
         if (record && lifecycle === 'active') await this.commitRestore(root, workspace.path, record)
@@ -285,7 +457,7 @@ class AgentWorkspaceStorageService {
    * left for the orphan sweep. Callers that report reclamation success must
    * propagate this instead of silently claiming the files are gone.
    */
-  async purgeWorkspace(workspace: Workspace): Promise<boolean> {
+  async purgeWorkspace(workspace: Workspace, quiesce: Quiesce): Promise<boolean> {
     // Distinguish the two ways no reservation comes back: an absent managed
     // storage root means no workspace files exist at all — cleanup is COMPLETE,
     // not deferred (mirrors archiveWorkspace's 'archived' shortcut) — while
@@ -294,37 +466,55 @@ class AgentWorkspaceStorageService {
     if (release === undefined) return true
     if (typeof release !== 'function') return false
     try {
-      await this.purge(workspace)
+      await this.purge(workspace, quiesce)
       return true
     } finally {
       release()
     }
   }
 
-  async reclaimOrphanWorkspace(workspacePath: string, options: OrphanSessionReclaimOptions): Promise<string[]> {
-    return (
-      (await this.withSystemWorkspaceStorage(
-        workspacePath,
-        async () => {
-          const artifacts: string[] = []
-          for (const target of this.workspaceStoragePaths(workspacePath)) {
-            const newest = await newestMtimeMs(target)
-            if (newest === null) continue
-            if (options.now - newest <= options.freshnessGateMs) return []
-            artifacts.push(target)
-          }
-          if (artifacts.length) await this.purge({ id: path.basename(workspacePath), path: workspacePath })
-          return artifacts
-        },
-        true
-      )) ?? []
-    )
+  createOrphanSweep(options: OrphanSessionReclaimOptions) {
+    let snapshot: Promise<string[]> | undefined
+    return (workspacePath: string) =>
+      this.reclaimOrphanWorkspace(workspacePath, options, () => (snapshot ??= processDirectories()))
   }
 
-  private async quiesce(sessionId: string): Promise<void> {
-    const runtime = application.get('AgentSessionRuntimeService')
-    await runtime.cancelSessionForks(sessionId)
-    await runtime.closeSessionForArchive(sessionId)
+  async reclaimOrphanWorkspace(
+    workspacePath: string,
+    options: OrphanSessionReclaimOptions,
+    directories = processDirectories
+  ): Promise<string[]> {
+    const paths = this.workspaceStoragePaths(workspacePath)
+    const release = this.reserveWorkspaceStorage(paths)
+    if (typeof release !== 'function') return []
+    const done = Promise.withResolvers<void>()
+    const { contains } = release
+    this.reclaiming.set(contains, done.promise)
+    try {
+      if (this.inUse(contains)) return []
+      const artifacts: string[] = []
+      for (const target of paths) {
+        const newest = await newestMtimeMs(target)
+        if (newest === null) continue
+        if (options.now - newest <= options.freshnessGateMs) return []
+        artifacts.push(target)
+      }
+      if (!artifacts.length) return []
+      const workingDirectories = await directories()
+      // OS cwd entries are physical paths. Don't resolve unrelated processes' paths on the main thread.
+      const roots = paths.map(nearestExistingRealPathSync)
+      if (
+        workingDirectories.some((cwd) => roots.some((root) => cwd === root || cwd.startsWith(root + path.sep))) ||
+        this.inUse(contains)
+      )
+        return []
+      await this.purge({ id: path.basename(workspacePath), path: workspacePath })
+      return artifacts
+    } finally {
+      this.reclaiming.delete(contains)
+      release()
+      done.resolve()
+    }
   }
 
   private async inspect(root: string, workspace: Workspace) {
@@ -506,7 +696,7 @@ class AgentWorkspaceStorageService {
     await storage.clearWorkspaceStorageRecord(workspace)
   }
 
-  private async purge(workspace: Workspace): Promise<void> {
+  private async purge(workspace: Workspace, quiesce?: Quiesce): Promise<void> {
     const root = application.getPath('feature.agents.system_workspaces')
     const state = await this.inspect(root, workspace)
     if (!state || !this.workspaceStoragePaths(workspace.path).some(existsSync)) return
@@ -521,12 +711,10 @@ class AgentWorkspaceStorageService {
             phase: 'deleting'
           }
     await storage.writeWorkspaceStorageRecord(workspace.path, record)
-    await this.quiesce(record.sessionId)
+    await quiesce?.(record.sessionId)
     for (const target of this.workspaceStoragePaths(workspace.path)) {
       if (target !== `${workspace.path}.storage.json`) await storage.removeWorkspaceArtifact(root, target)
     }
     await storage.clearWorkspaceStorageRecord(workspace.path)
   }
 }
-
-export const agentWorkspaceStorageService = new AgentWorkspaceStorageService()

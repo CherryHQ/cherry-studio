@@ -669,12 +669,53 @@ describe('CommandContextMenu', () => {
       expect(showNativePopupMenuMock).toHaveBeenCalledWith(
         expect.objectContaining({
           items: expect.arrayContaining([
-            expect.objectContaining({ type: 'custom', id: 'topic:rename', shortcutLabel: '⌘N' })
+            expect.objectContaining({
+              type: 'custom',
+              id: 'topic:rename',
+              shortcutLabel: '⌘N',
+              accelerator: 'CommandOrControl+N'
+            })
           ])
         }),
         expect.any(Object)
       )
     })
+
+    try {
+      preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'N'], enabled: false }
+      cleanup()
+      showNativePopupMenuMock.mockResolvedValueOnce(undefined)
+      renderMenu({
+        extraItems: [
+          {
+            type: 'item',
+            id: 'topic:rename',
+            label: 'Rename Topic',
+            shortcutCommand: 'topic.create',
+            onSelect: vi.fn()
+          }
+        ]
+      })
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
+
+      await waitFor(() => {
+        expect(showNativePopupMenuMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            items: expect.arrayContaining([
+              expect.objectContaining({
+                type: 'custom',
+                id: 'topic:rename',
+                shortcutLabel: undefined,
+                accelerator: undefined
+              })
+            ])
+          }),
+          expect.any(Object)
+        )
+      })
+    } finally {
+      delete preferenceValues['topic.create']
+    }
   })
 
   it('renders and selects extra items in cherry mode', async () => {

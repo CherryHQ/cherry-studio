@@ -243,7 +243,7 @@ export function SelectDropdown<T extends { id: string }>({
             aria-selected={isSelected}
             tabIndex={-1}
             onClick={() => selectOption(item.id)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-hidden hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset">
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:bg-accent focus-visible:outline-hidden">
             {renderItem(item, isSelected)}
           </button>
           <button
@@ -266,9 +266,8 @@ export function SelectDropdown<T extends { id: string }>({
         tabIndex={-1}
         onClick={() => selectOption(item.id)}
         className={cn(
-          'w-full rounded-md px-2.5 py-1.5 text-left text-sm outline-hidden transition-[color]',
-          isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted focus-visible:bg-muted',
-          'focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset'
+          'w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color] focus-visible:bg-accent focus-visible:outline-hidden',
+          isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted'
         )}>
         {renderItem(item, isSelected)}
       </button>
@@ -283,7 +282,7 @@ export function SelectDropdown<T extends { id: string }>({
           type="button"
           onKeyDown={handleTriggerKeyDown}
           className={cn(
-            'flex h-9 w-full items-center justify-between rounded-md border bg-transparent px-3 text-sm transition-colors hover:bg-muted/30',
+            'flex h-9 w-full items-center justify-between rounded-md border bg-transparent px-3 text-sm transition-colors hover:bg-muted/30 focus-visible:border-ring',
             open ? 'border-primary/40 ring-1 ring-primary/15' : 'border-border-subtle',
             triggerClassName
           )}>

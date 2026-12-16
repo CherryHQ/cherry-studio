@@ -103,14 +103,14 @@ export function FileTreeRow(props: FileTreeRowProps) {
       title={node.name}
       style={indent}
       className={cn(
-        'group relative flex items-center gap-1.5 rounded-md py-1 pr-2 text-left text-sm select-none',
-        'transition-[color]',
+        'group relative flex items-center gap-1.5 rounded-lg py-1 pr-2 text-left text-[13px] leading-5 select-none',
+        'transition-colors focus-visible:bg-resource-list-row-hover focus-visible:text-foreground',
         isFolder
           ? 'text-foreground hover:bg-resource-list-row-hover'
           : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground',
         menuOpen && 'bg-resource-list-row-hover text-foreground',
         isSelected &&
-          'bg-resource-list-row-selected text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected',
+          'bg-resource-list-row-selected font-medium text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected',
         isDragging && 'opacity-50',
         dragPosition === 'inside' && 'bg-primary/15 ring-1 ring-primary/40',
         dragPosition === 'before' &&
@@ -150,7 +150,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
           {...renameSlot.inputProps}
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            'min-w-0 flex-1 rounded border bg-background px-1 text-sm leading-4 outline-none',
+            'min-w-0 flex-1 rounded border bg-background px-1 text-[13px] leading-4 outline-none',
             renameSlot.inputProps.className
           )}
           autoFocus

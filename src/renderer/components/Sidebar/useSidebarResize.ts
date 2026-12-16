@@ -12,7 +12,8 @@ import {
 export function useSidebarResize(
   width: number,
   setWidth: (width: number) => void,
-  onResizePreview?: (width: number | null) => void
+  onResizePreview?: (width: number | null) => void,
+  onResizeCollapse?: (previousWidth: number) => void
 ) {
   const isResizing = useRef(false)
   const resizeCleanupRef = useRef<(() => void) | null>(null)
@@ -72,6 +73,7 @@ export function useSidebarResize(
         if (lastWidth !== null && isIntermediateSidebarWidth(lastWidth)) {
           setWidth(lastWidth > startWidth ? SIDEBAR_FULL_THRESHOLD : SIDEBAR_ICON_WIDTH)
         }
+        if (lastWidth === 0 && startWidth >= SIDEBAR_HIDDEN_THRESHOLD) onResizeCollapse?.(startWidth)
         cleanup()
       }
 
@@ -79,7 +81,7 @@ export function useSidebarResize(
       document.addEventListener('mouseup', onMouseUp)
       resizeCleanupRef.current = cleanup
     },
-    [onResizePreview, setWidth, width]
+    [onResizeCollapse, onResizePreview, setWidth, width]
   )
 
   return { sidebarRef, startResizing }

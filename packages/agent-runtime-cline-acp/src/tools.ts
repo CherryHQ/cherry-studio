@@ -7,12 +7,51 @@ import {
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
-  mapAcpContentBlocks,
   nonEmptyString,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
+
+const CLINE_SEARCH_START_RE = /^[-<]{7}\s+SEARCH\s*$/
+const CLINE_DIVIDER_RE = /^={7}\s*$/
+const CLINE_REPLACE_END_RE = /^[+>]{7}\s+REPLACE\s*$/
+
+function parseClineSearchReplaceDiff(diffText: string): Array<{ oldString: string; newString: string }> | null {
+  const lines = diffText.split(/\r?\n/)
+  const blocks: Array<{ oldString: string; newString: string }> = []
+  let state: 'outside' | 'search' | 'replace' = 'outside'
+  let searchLines: string[] = []
+  let replaceLines: string[] = []
+
+  for (const line of lines) {
+    if (state === 'outside') {
+      if (CLINE_SEARCH_START_RE.test(line)) {
+        searchLines = []
+        replaceLines = []
+        state = 'search'
+      }
+      continue
+    }
+    if (state === 'search') {
+      if (CLINE_DIVIDER_RE.test(line)) {
+        state = 'replace'
+      } else {
+        searchLines.push(line)
+      }
+      continue
+    }
+    if (CLINE_REPLACE_END_RE.test(line)) {
+      blocks.push({ oldString: searchLines.join('\n'), newString: replaceLines.join('\n') })
+      state = 'outside'
+    } else {
+      replaceLines.push(line)
+    }
+  }
+
+  return state === 'outside' && blocks.length > 0 ? blocks : null
+}
 
 export type ClineToolName =
   | 'read_file'
@@ -69,17 +108,48 @@ export function projectClineToolCall(tool: AcpToolCallState, output?: unknown): 
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     case 'replace_in_file': {
-      const diff = mapAcpContentBlocks(tool, tool.content).find((b) => b.type === 'diff')
-      const targetPath = filePath ?? (diff?.type === 'diff' ? diff.path : undefined)
-      const oldString =
-        asString(args.old_string) ?? (diff?.type === 'diff' && diff.oldText != null ? diff.oldText : undefined)
-      const newString = asString(args.new_string ?? args.diff) ?? (diff?.type === 'diff' ? diff.newText : undefined)
+      const explicitOld = asString(args.old_string)
+      const explicitNew = asString(args.new_string)
+      if (explicitOld !== undefined || explicitNew !== undefined) {
+        return {
+          kind: 'edit',
+          ...common,
+          ...(filePath && { filePath }),
+          ...(explicitOld !== undefined && { oldString: explicitOld }),
+          ...(explicitNew !== undefined && { newString: explicitNew }),
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+      const rawDiff = asString(args.diff)
+      if (rawDiff !== undefined) {
+        const parsedBlocks = parseClineSearchReplaceDiff(rawDiff)
+        if (parsedBlocks && parsedBlocks.length > 1) {
+          return {
+            kind: 'multi_edit',
+            ...common,
+            ...(filePath && { filePath }),
+            edits: parsedBlocks,
+            ...(resolvedOutput !== undefined && { output: resolvedOutput })
+          }
+        }
+        if (parsedBlocks && parsedBlocks.length === 1) {
+          return {
+            kind: 'edit',
+            ...common,
+            ...(filePath && { filePath }),
+            oldString: parsedBlocks[0].oldString,
+            newString: parsedBlocks[0].newString,
+            ...(resolvedOutput !== undefined && { output: resolvedOutput })
+          }
+        }
+      }
+      const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+      if (acpFallback) return acpFallback
       return {
         kind: 'edit',
         ...common,
-        ...(targetPath && { filePath: targetPath }),
-        ...(oldString !== undefined && { oldString }),
-        ...(newString !== undefined && { newString }),
+        ...(filePath && { filePath }),
+        ...(rawDiff !== undefined && { newString: rawDiff }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }

@@ -316,7 +316,6 @@ const TopicRow = memo(function TopicRow({
   const { getMenuActions, handleMenuAction } = useTopicMenuActions({
     exportMenuOptions,
     isArchiveBlocked,
-    isActiveInCurrentTab: isActive,
     isRenaming,
     notesPath,
     assistantMoveTargets,

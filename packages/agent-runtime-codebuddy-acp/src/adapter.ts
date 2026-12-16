@@ -282,6 +282,6 @@ export const codeBuddyWebUi = {
     )
   },
   matches(html: string) {
-    return /<title>CodeBuddy\b/i.test(html)
+    return /<title>\s*(?:CodeBuddy|WorkBuddy)\s+Code\b/i.test(html)
   }
 }

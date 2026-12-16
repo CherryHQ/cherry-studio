@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { buildSearchSnippet, stripMarkdownFormatting } from '../searchSnippet'
 
+const emailAutolinkText = 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+
 describe('searchSnippet', () => {
   it('strips markdown before snippet matching', () => {
     const snippet = buildSearchSnippet(
@@ -35,6 +37,31 @@ describe('searchSnippet', () => {
 
     expect(stripMarkdownFormatting(text)).toBe('needle')
   })
+
+  it('unwraps digit-leading email autolinks while preserving literal comparisons', () => {
+    const snippet = buildSearchSnippet(emailAutolinkText, ['314qa@example.invalid'], 'substring')
+
+    expect(snippet).toBe('Contact 314qa@example.invalid if 41<42 and demand > 10.')
+  })
+
+  it('keeps the keyword after a tag-like comparison followed by an email autolink', () => {
+    const text = 'If x<y, email <314qa@example.invalid>. Demand > 10.'
+
+    expect(buildSearchSnippet(text, ['Demand'], 'substring')).toContain('Demand > 10.')
+  })
+
+  it('preserves email autolink brackets when the query includes them', () => {
+    expect(buildSearchSnippet(emailAutolinkText, ['<314qa@example.invalid>'], 'substring')).toBe(emailAutolinkText)
+  })
+
+  it.each(['1<2 and 3@4>5', '<1@-host>', '<1@host.>', '<1@host', '<@scope/pkg>'])(
+    'keeps angle brackets in text that is not an email autolink: %s',
+    (text) => {
+      const line = `Found ${text}`
+
+      expect(buildSearchSnippet(line, ['Found'], 'substring')).toBe(line)
+    }
+  )
 
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`

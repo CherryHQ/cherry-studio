@@ -57,6 +57,7 @@ describe('@cherrystudio/protocol package boundary', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       './domain/agent-session',
       './domain/entity',
+      './ui/diff',
       './ui/right-panel'
     ])
   })
@@ -65,6 +66,7 @@ describe('@cherrystudio/protocol package boundary', () => {
     for (const entry of [
       '../../src/domain/agentSession.ts',
       '../../src/domain/entity.ts',
+      '../../src/ui/diff.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
       const emitted = transpile(entry)
@@ -75,10 +77,12 @@ describe('@cherrystudio/protocol package boundary', () => {
   })
 
   it('stays free of concrete plugin or domain-specific SPI leaks', () => {
-    const forbidden = /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i
+    const forbidden =
+      /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest|working-tree|staged|unstaged|branch-range|merge-base|commit|pull-request)\b/i
     for (const entry of [
       '../../src/domain/agentSession.ts',
       '../../src/domain/entity.ts',
+      '../../src/ui/diff.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
       expect(read(entry)).not.toMatch(forbidden)

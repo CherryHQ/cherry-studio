@@ -275,7 +275,7 @@ function SubmitResult({
           </Button>
         </div>
         <Textarea.Input
-          className="min-h-24 max-h-48 resize-none rounded-none border-0 px-4 py-2 text-sm leading-relaxed focus-visible:ring-0"
+          className="min-h-24 max-h-48 resize-none rounded-none border-0 px-4 py-2 text-sm leading-relaxed focus-visible:ring-0 focus-visible:outline-none"
           autoFocus
           value={text}
           maxLength={10000}

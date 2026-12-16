@@ -5,6 +5,9 @@ const SEARCH_SNIPPET_MAX_LINES = 12
 const SEARCH_SNIPPET_MAX_LINE_LENGTH = 160
 const SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS = 40
 const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
+// Format only digit-leading autolinks, which survive tag stripping, to preserve existing search matches.
+const EMAIL_AUTOLINK_REGEX =
+  /<([0-9][\w.#$%&'*+/=?^`{|}~-]*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
 
 export function stripMarkdownFormatting(text: string) {
   return text
@@ -86,6 +89,7 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
   }
 
   const nonEmptyTerms = terms.filter((term) => term.length > 0)
+  const preserveAngleBrackets = nonEmptyTerms.some((term) => /[<>]/.test(term))
   const regexes = buildKeywordRegexes(nonEmptyTerms, { matchMode, flags: 'gi' })
   const matchedLineIndexes: number[] = []
 
@@ -132,7 +136,8 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
         truncated = true
         break
       }
-      outputLines.push(buildLineSnippet(lines[i], regexes))
+      const line = preserveAngleBrackets ? lines[i] : lines[i].replace(EMAIL_AUTOLINK_REGEX, '$1')
+      outputLines.push(buildLineSnippet(line, regexes))
     }
     if (truncated) {
       break

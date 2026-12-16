@@ -18,6 +18,24 @@ function relayProvider() {
 }
 
 describe('getBaseUrl', () => {
+  it('keeps ZhiPu images on the configured OpenAI host unless an image host is specified', () => {
+    const provider = makeProvider({
+      ...relayProvider(),
+      presetProviderId: 'zhipu',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+    expect(getBaseUrl(provider)).toBe('https://relay.example/anthropic')
+    expect(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)).toBe('https://relay.example/openai')
+    const imageOverride = {
+      ...provider,
+      endpointConfigs: {
+        ...provider.endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://images.example/v4' }
+      }
+    }
+    expect(getBaseUrl(imageOverride, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)).toBe('https://images.example/v4')
+  })
+
   it('prefers preferredEndpoint over defaultChatEndpoint when both have baseUrl', () => {
     expect(getBaseUrl(relayProvider(), ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('https://relay.example/anthropic')
   })
