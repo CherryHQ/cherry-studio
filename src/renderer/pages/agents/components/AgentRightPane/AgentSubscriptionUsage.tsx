@@ -1,34 +1,90 @@
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Button, Progress, Tooltip } from '@cherrystudio/ui'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 
-export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string; sessionId?: string }) {
+export function AgentSubscriptionUsage({
+  agentId,
+  sessionId,
+  cacheKey
+}: {
+  agentId: string
+  sessionId?: string
+  cacheKey?: string
+}) {
   const { t, i18n } = useTranslation()
   const titleId = useId()
-  const [refresh, setRefresh] = useState(0)
-  const [snapshot, setSnapshot] = useState<{ refresh: number; usage: SubscriptionUsage }>()
-  const usage = snapshot?.usage
-  useEffect(() => {
-    let active = true
-    void ipcApi.request('ai.local_agents.subscription_usage', { agentId, ...(sessionId && { sessionId }) }).then(
-      (result) => {
-        if (active) setSnapshot({ refresh, usage: result })
-      },
-      () => {
-        if (active) setSnapshot({ refresh, usage: { status: 'unavailable' } })
-      }
-    )
-    return () => {
-      active = false
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
+  const lastSessionIdRef = useRef(sessionId)
+  const [refreshing, setRefreshing] = useState(false)
+  const manualRefreshingRef = useRef(false)
+
+  const { data, error, isValidating, mutate } = useSWR<SubscriptionUsage>(
+    ['local-agent/subscription-usage', agentId, cacheKey ?? ''],
+    () =>
+      ipcApi.request('ai.local_agents.subscription_usage', {
+        agentId,
+        ...(sessionIdRef.current && { sessionId: sessionIdRef.current })
+      }),
+    {
+      revalidateOnMount: true,
+      revalidateOnFocus: !refreshing,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+      dedupingInterval: 0
     }
-  }, [agentId, sessionId, refresh])
+  )
+
+  // Revalidate when switching sessions that share the same agent route without remounting.
+  useEffect(() => {
+    if (lastSessionIdRef.current === sessionId) return
+    lastSessionIdRef.current = sessionId
+    void mutate()
+  }, [mutate, sessionId])
+
+  useIpcOn('ai.local_agents.subscription_usage_updated', (payload) => {
+    if (payload.agentId !== agentId) return
+    if (payload.usage.status === 'unsupported') {
+      void mutate(payload.usage, { revalidate: false })
+      return
+    }
+    // Revalidate the visible session's own route instead of overwriting with another session's payload.
+    if (isValidating || manualRefreshingRef.current) return
+    void mutate()
+  })
+
+  const handleRefresh = useCallback(() => {
+    if (manualRefreshingRef.current) return
+    manualRefreshingRef.current = true
+    setRefreshing(true)
+    void mutate(
+      async () => {
+        try {
+          return await ipcApi.request('ai.local_agents.subscription_usage', {
+            agentId,
+            ...(sessionIdRef.current && { sessionId: sessionIdRef.current }),
+            force: true
+          })
+        } catch {
+          return { status: 'unavailable' as const }
+        }
+      },
+      { revalidate: false, throwOnError: false }
+    ).finally(() => {
+      manualRefreshingRef.current = false
+      setRefreshing(false)
+    })
+  }, [agentId, mutate])
+
+  const usage: SubscriptionUsage | undefined = data ?? (error ? { status: 'unavailable' } : undefined)
   if (!usage || usage.status === 'unsupported') return null
 
   const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 1 })
@@ -43,9 +99,9 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
   const refreshLabel = t('common.refresh')
 
   return (
-    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-3">
-      <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
-        <h3 id={titleId} className="text-xs font-medium text-muted-foreground">
+    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-2">
+      <div className="mb-2 flex min-h-7 items-center gap-1">
+        <h3 id={titleId} className="text-xs font-medium text-popover-foreground">
           {t('agent.right_pane.info.subscription_quota')}
         </h3>
         <Tooltip content={refreshLabel}>
@@ -54,8 +110,8 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
             variant="ghost"
             aria-label={refreshLabel}
             className="text-muted-foreground"
-            disabled={snapshot?.refresh !== refresh}
-            onClick={() => setRefresh((value) => value + 1)}>
+            disabled={refreshing}
+            onClick={handleRefresh}>
             <RefreshCw className="size-3.5" strokeWidth={1.5} />
           </Button>
         </Tooltip>

@@ -527,3 +527,64 @@ it('waits stopGraceMs for graceful exit before calling child.kill()', async () =
   await output
   await proc.instance.stop()
 })
+
+it('forwards child warnings to cleanup issues before disposing MxcProcess', async () => {
+  const { MxcProcess } = await vi.importActual<typeof mxc>('@microsoft/mxc-sdk/v1')
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const errors = new PassThrough()
+  let running = true
+  const child = new MxcProcess({
+    id: 3,
+    standardInput: input,
+    standardOutput: output,
+    standardError: errors,
+    poll: () => ({ running, exitCode: 0, timedOut: false }),
+    wait: async () => {
+      while (running) await new Promise((resolve) => setTimeout(resolve, 10))
+      return { exitCode: 0, timedOut: false }
+    },
+    warnings: () => ['Ignored legacy path fallback'],
+    outputMetadata: () => undefined,
+    kill() {
+      running = false
+    },
+    killForTimeout() {
+      running = false
+    },
+    free: async () => undefined
+  })
+  spawn.mockResolvedValue(child)
+  const request = spec()
+  const lease = createLease(request, async () => compilePolicy(request))
+  const instance = createInstance('child-warnings', request, lease, 'mxc')
+  const stdoutDone = readAll(instance.stdout)
+  const stderrDone = readAll(instance.stderr)
+  await instance.ready
+  running = false
+  output.end()
+  errors.end()
+  const completion = await instance.completion
+  await Promise.all([stdoutDone, stderrDone])
+  expect(completion.cleanup).toBe('complete')
+  expect(completion.issues).toEqual([{ code: 'BACKEND_WARNING', message: 'Ignored legacy path fallback' }])
+})
+
+it('maps malformed_request MxcError rejections from spawn to INVALID_SPEC without leaking details', async () => {
+  spawn.mockRejectedValueOnce(
+    Object.assign(new Error('Invalid policy path'), {
+      code: 'malformed_request',
+      remediation: 'Use an absolute path',
+      details: { secretPath: '/Users/alice/private/token.json' }
+    })
+  )
+  const request = spec()
+  const lease = createLease(request, async () => compilePolicy(request))
+  await expect(lease.started).rejects.toMatchObject({ code: 'INVALID_SPEC' })
+  const failure = await lease.failure
+  expect(failure.code).toBe('INVALID_SPEC')
+  expect(failure.message).toContain('Use an absolute path')
+  expect(failure.message).not.toContain('/Users/alice/private/token.json')
+  await lease.terminate({ graceMs: 10, timeoutMs: 500 })
+  await lease.cleanup({ timeoutMs: 500 })
+})

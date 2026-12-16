@@ -19,12 +19,18 @@ import { isUuid, nativeIdentity, rejected, runtimeError } from './identity'
 import { ClaudeOwner } from './owner'
 import type { ClaudeProjection } from './projection'
 import type {
-  ClaudeInput,
   ClaudeCodeRuntime,
   ClaudeCodeRuntimeOptions,
+  ClaudeInput,
+  ClaudeLoadedSettings,
   ClaudeSessionOptions,
   ClaudeThreadHandle
 } from './types'
+
+const builtinMessageCommands = new Set(['init', 'pr-comments', 'review', 'security-review', 'team-onboarding'])
+
+// The SDK's Query implements `getSettings()`, but its type declaration omits it.
+type SettingsQuery = { getSettings(): Promise<ClaudeLoadedSettings> }
 
 export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): ClaudeCodeRuntime {
   options = { ...options }
@@ -189,9 +195,17 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
             const commands = await query.supportedCommands()
             const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
             return commands.flatMap((command) => {
-              if (command.builtin) return [command]
+              if (command.builtin) {
+                return [
+                  builtinMessageCommands.has(command.name) ? { ...command, submitAsMessage: true as const } : command
+                ]
+              }
               if (builtins.has(command.name)) return []
-              return [skills.has(command.name) ? { ...command, skill: true as const } : command]
+              return [
+                skills.has(command.name)
+                  ? { ...command, skill: true as const }
+                  : { ...command, submitAsMessage: true as const }
+              ]
             })
           }),
         executeCommand:
@@ -200,6 +214,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
         supportedModels: () => control('supportedModels', (query) => query.supportedModels()),
         setEffort: (effort) => control('setEffort', (query) => query.applyFlagSettings({ effortLevel: effort })),
         setPermissionMode: (mode) => control('setPermissionMode', (query) => query.setPermissionMode(mode)),
+        settings: () => control('settings', (query) => (query as unknown as SettingsQuery).getSettings()),
         input: claudeInput,
         observe,
         archive: (options) =>

@@ -27,7 +27,7 @@ class SelectiveDispatcher extends Dispatcher {
     super()
   }
 
-  dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandlers) {
+  dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) {
     if (opts.origin && this.shouldByPass(opts.origin.toString())) {
       return this.directDispatcher.dispatch(opts, handler)
     }

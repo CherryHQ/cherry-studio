@@ -40,6 +40,8 @@ export type PreferenceShortcutType = {
 /** Global menu presentation mode: native system menus or Cherry custom menus. */
 export type MenuPresentationMode = 'native' | 'cherry'
 
+export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
+
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
 
@@ -162,6 +164,7 @@ export const SIDEBAR_FAVORITES = [
   'code_tools',
   'notes',
   'api_gateway',
+  'usage',
   'openclaw'
 ] as const
 
@@ -389,6 +392,7 @@ export const CODE_CLI_IDS = [...Object.values(CodeCli), 'gemini-cli'] as unknown
   'qoder-cli',
   'github-copilot-cli',
   'pi',
+  'omp',
   'hermes',
   'minimax-code'
 ]

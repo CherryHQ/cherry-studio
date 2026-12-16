@@ -4,7 +4,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as UI from '@cherrystudio/ui'
 import { useTabsContext } from '@renderer/hooks/tab'
@@ -12,7 +12,6 @@ import { useTabsContext } from '@renderer/hooks/tab'
 import { TabsProvider } from '../TabsProvider'
 
 const mocks = vi.hoisted(() => ({
-  emojiIconProps: [] as Array<{ emoji: string; size?: number; fontSize?: number; className?: string }>,
   emitResourceListReveal: vi.fn(),
   ipcRequest: vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined),
   macTransparentState: { value: false },
@@ -47,10 +46,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       </button>
     )
   },
-  EmojiIcon: (props: { emoji: string; size?: number; fontSize?: number; className?: string }) => {
-    mocks.emojiIconProps.push(props)
-    return <span data-testid="emoji-tab-icon">{props.emoji}</span>
-  },
   Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>
 }))
 
@@ -62,7 +57,9 @@ vi.mock('@renderer/utils/platform', () => ({
   get isMac() {
     return mocks.platformState.isMac
   },
-  isLinux: false,
+  get isLinux() {
+    return !mocks.platformState.isMac && !mocks.platformState.isWin
+  },
   get isWin() {
     return mocks.platformState.isWin
   },
@@ -99,7 +96,8 @@ vi.mock('@renderer/utils/error', () => ({
 }))
 
 vi.mock('../ShellTabBarActions', () => ({
-  ShellTabBarActions: () => <div data-testid="shell-tab-actions" />
+  ShellTabBarActions: () => <div data-testid="shell-tab-actions" />,
+  TabBarAccountMenu: () => <button type="button">Account menu</button>
 }))
 
 vi.mock('../../WindowControls', () => ({
@@ -148,6 +146,8 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 import { AppShellTabBar, getTabCapabilities } from '../AppShellTabBar'
 
+const DefaultResizeObserver = globalThis.ResizeObserver
+
 const createTab = (id: string, overrides: Partial<Tab> = {}): Tab => ({
   id,
   type: 'route',
@@ -192,7 +192,6 @@ afterEach(() => {
   cleanup()
   MockUseCacheUtils.resetMocks()
   vi.clearAllMocks()
-  mocks.emojiIconProps.length = 0
   mocks.macTransparentState.value = false
   mocks.platformState.isMac = false
   mocks.platformState.isWin = false
@@ -201,6 +200,11 @@ afterEach(() => {
 })
 
 describe('AppShellTabBar', () => {
+  beforeEach(() => {
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    vi.stubGlobal('ResizeObserver', DefaultResizeObserver)
+  })
+
   it('does not mount a separate notification entry in the focused settings tab bar', () => {
     renderTabBar({
       tabs: [createTab('settings', { url: '/settings/notifications' })],
@@ -215,6 +219,54 @@ describe('AppShellTabBar', () => {
     expect(document.querySelector<HTMLElement>('[data-ui="app.tab-bar"]')?.style.minHeight).toBe(
       'env(titlebar-area-height, 0px)'
     )
+  })
+
+  it('starts the Electron drag region after the space reserved for workspace navigation', () => {
+    mocks.platformState.isWin = true
+    renderTabBar({ hasWorkspaceNavigation: true })
+
+    const header = screen.getByRole('banner')
+    expect(header.style.paddingLeft).toBe('var(--workspace-navigation-tab-inset)')
+    expect(header).not.toHaveClass('[-webkit-app-region:drag]')
+    expect(header.querySelector('.shell-tab-bar-drag-region')).toHaveClass(
+      'left-(--workspace-navigation-tab-inset)',
+      '[-webkit-app-region:drag]'
+    )
+  })
+
+  it.each(['Windows', 'Linux'] as const)(
+    'puts the %s account menu before pinned and unpinned tabs when the sidebar is hidden',
+    (platform) => {
+      mocks.platformState.isWin = platform === 'Windows'
+      renderTabBar({ tabs: [createTab('home', { isPinned: true }), createTab('a')] })
+
+      const accountMenu = screen.getByRole('button', { name: 'Account menu' })
+      expect(accountMenu).toAppearBefore(screen.getByRole('button', { name: 'Chat' }))
+      expect(accountMenu).toAppearBefore(screen.getByRole('button', { name: 'A' }))
+    }
+  )
+
+  it('reserves leading Linux window controls before the account menu and tabs', () => {
+    const overlay = Object.assign(new EventTarget(), {
+      visible: true,
+      getTitlebarAreaRect: () => new DOMRect(120, 0, 800, 40)
+    })
+    Object.defineProperty(navigator, 'windowControlsOverlay', { configurable: true, value: overlay })
+    renderTabBar()
+
+    const header = screen.getByRole('banner')
+    expect(header.style.paddingLeft).toContain('env(titlebar-area-x, 0px)')
+    expect(screen.getByRole('button', { name: 'Account menu' })).toAppearBefore(
+      screen.getByRole('button', { name: 'Chat' })
+    )
+  })
+
+  it('leaves the account menu in the Windows sidebar when it is visible', () => {
+    mocks.platformState.isWin = true
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 50)
+    renderTabBar()
+
+    expect(screen.queryByRole('button', { name: 'Account menu' })).not.toBeInTheDocument()
   })
 
   const renderTabBar = (
@@ -233,7 +285,6 @@ describe('AppShellTabBar', () => {
           reorderTabs={vi.fn()}
           pinTab={vi.fn()}
           unpinTab={vi.fn()}
-          openTab={vi.fn()}
           closeTabs={vi.fn()}
           {...props}
           closeTab={closeTab}
@@ -283,6 +334,39 @@ describe('AppShellTabBar', () => {
     expect(header.style.paddingLeft).toBe('calc(88px)')
   })
 
+  it('scrolls the active tab and its join into view when zoom reduces the strip width', () => {
+    let notifyResize = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback)
+          notifyResize = () => callback([], this)
+        }
+      }
+    )
+    renderTabBar({ tabs: [createTab('a'), createTab('b'), createTab('c')], activeTabId: 'c' })
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    const activeTab = screen.getByRole('button', { name: 'C' })
+    strip.style.paddingRight = '12px'
+    let stripWidth = 320
+    Object.defineProperties(strip, {
+      clientWidth: { get: () => stripWidth },
+      scrollWidth: { get: () => 320 }
+    })
+    vi.spyOn(strip, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, stripWidth, 42))
+    vi.spyOn(activeTab, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(220 - strip.scrollLeft, 6, 80, 36)
+    )
+
+    notifyResize()
+    expect(strip.scrollLeft).toBe(0)
+
+    stripWidth = 210
+    notifyResize()
+    expect(activeTab.getBoundingClientRect().right).toBeLessThanOrEqual(strip.getBoundingClientRect().right - 12)
+  })
+
   it('shows supplied hints on pinned and normal tabs without changing their accessible names', () => {
     renderTabBar({
       tabs: [createTab('p', { isPinned: true }), createTab('a')],
@@ -295,12 +379,67 @@ describe('AppShellTabBar', () => {
     expect(within(screen.getByRole('button', { name: 'A' })).getByText('⌃2')).toBeVisible()
   })
 
-  it('keeps the account avatar out of the tab bar when the sidebar is hidden', () => {
-    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
-    renderTabBar({ tabs: [createTab('home')] })
+  it.each(['p', 'a'])('keeps the divider between pinned and regular tabs visible when %s is active', (activeTabId) => {
+    renderTabBar({ tabs: [createTab('p', { isPinned: true }), createTab('a')], activeTabId })
 
-    expect(screen.queryByRole('button', { name: 'sidebar.account_menu' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('app-shell-tab-strip').querySelector('[data-tab-id="home"]')).toBeVisible()
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    const groupDivider = Array.from(strip.children).find((child) => child.hasAttribute('data-tab-divider'))
+    expect(groupDivider).toHaveAttribute('data-visible', 'true')
+  })
+
+  it('keeps tabs accessible across layouts and shows the Launchpad button only when the sidebar is hidden', async () => {
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.pinned_tabs', [createTab('home', { isPinned: true })])
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [createTab('files')])
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.active_tab_id', 'home')
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 50)
+    function TabBar() {
+      return <AppShellTabBar {...useTabsContext()} />
+    }
+    const { result, rerender } = renderHook(useTabsContext, {
+      wrapper: ({ children }) => (
+        <TabsProvider>
+          {children}
+          <TabBar />
+        </TabsProvider>
+      )
+    })
+    const strip = within(screen.getByTestId('app-shell-tab-strip'))
+    expect(strip.queryByRole('button', { name: 'Launchpad' })).not.toBeInTheDocument()
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    rerender()
+
+    const launchpad = strip.getByRole('button', { name: 'Launchpad' })
+    const user = userEvent.setup()
+    await user.click(launchpad)
+    expect(launchpad).not.toHaveAttribute('aria-current')
+    const firstLaunchpadId = result.current.activeTabId
+    expect(firstLaunchpadId).not.toBe('home')
+    expect(result.current.activeTab?.url).toBe('/app/launchpad')
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['home', 'files', firstLaunchpadId])
+
+    await user.click(launchpad)
+    const secondLaunchpadId = result.current.activeTabId
+    expect(secondLaunchpadId).not.toBe(firstLaunchpadId)
+    expect(result.current.activeTab?.url).toBe('/app/launchpad')
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['home', 'files', firstLaunchpadId, secondLaunchpadId])
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 170)
+    rerender()
+
+    expect(launchpad).not.toBeInTheDocument()
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
+    expect(result.current.activeTabId).toBe(secondLaunchpadId)
+    strip.getByRole('button', { name: 'Chat' }).focus()
+    await user.keyboard('{Enter}')
+    expect(result.current.activeTabId).toBe('home')
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    rerender()
+
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
+    expect(result.current.activeTabId).toBe('home')
   })
 
   it('names an icon-only pinned tab after its title, not its emoji', () => {
@@ -309,33 +448,7 @@ describe('AppShellTabBar', () => {
     renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
 
     expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
-  })
-
-  it('appends a fresh launchpad from the plus button while a middle tab is active', async () => {
-    const user = userEvent.setup()
-    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [createTab('home'), createTab('a'), createTab('b')])
-    MockUseCacheUtils.setPersistCacheValue('ui.tab.active_tab_id', 'a')
-    function TabBar() {
-      return <AppShellTabBar {...useTabsContext()} />
-    }
-    const { result } = renderHook(useTabsContext, {
-      wrapper: ({ children }) => (
-        <TabsProvider>
-          {children}
-          <TabBar />
-        </TabsProvider>
-      )
-    })
-
-    for (const count of [4, 5]) {
-      act(() => result.current.setActiveTab('a'))
-      await user.click(screen.getByRole('button', { name: 'Launchpad' }))
-
-      expect(result.current.tabs).toHaveLength(count)
-      expect(result.current.tabs.slice(0, 3).map((tab) => tab.id)).toEqual(['home', 'a', 'b'])
-      expect(result.current.tabs.at(-1)?.url).toBe('/app/launchpad')
-      expect(result.current.activeTabId).toBe(result.current.tabs.at(-1)?.id)
-    }
+    expect(screen.getByText('🎉')).toHaveStyle({ fontSize: '14px' })
   })
 
   // Protect the persistent selected-tab indicator across selection and pointer closing.
@@ -926,8 +1039,7 @@ describe('AppShellTabBar', () => {
         closeTabs: vi.fn(),
         reorderTabs: vi.fn(),
         pinTab: vi.fn(),
-        unpinTab: vi.fn(),
-        openTab: vi.fn()
+        unpinTab: vi.fn()
       }
 
       const { rerender } = render(<AppShellTabBar {...baseProps} closeTab={staleCloseTab} />)
@@ -970,7 +1082,6 @@ describe('AppShellTabBar', () => {
           reorderTabs={vi.fn()}
           pinTab={vi.fn()}
           unpinTab={vi.fn()}
-          openTab={vi.fn()}
         />
       )
 

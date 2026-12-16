@@ -3,10 +3,16 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseDataChange, mockUseInvalidateCache, mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { act, type ReactNode } from 'react'
 import { getI18n } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { RightPanelProvider } from '@renderer/components/chat/panes/Shell'
+import {
+  ConversationTopBarPortalHost,
+  ConversationTopBarPortalProvider
+} from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type * as ToolApprovalOverridesModule from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import type * as RendererIpc from '@renderer/ipc'
@@ -59,6 +65,7 @@ let capturedOnSend:
       options?: { userMessageParts?: CherryMessagePart[]; chatTarget?: ComposerChatTarget }
     ) => Promise<void> | void)
   | undefined
+let capturedControlsChange: ((snapshot: { submittedMentionedModels: Array<{ id: string }> } | null) => void) | undefined
 
 vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   useChatWithHistory: (...args: unknown[]) => mockUseChatWithHistory(...args)
@@ -166,7 +173,8 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     onDraftAssistantChange,
     contextUsage,
     lastUsedModelId,
-    chatTarget
+    chatTarget,
+    onConversationControlsChange
   }: {
     placement: 'home' | 'docked'
     onSend: (
@@ -178,8 +186,10 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     contextUsage?: { contextTokens: number; modelId: string } | null
     lastUsedModelId?: string | null
     chatTarget?: ComposerChatTarget
+    onConversationControlsChange?: typeof capturedControlsChange
   }) => {
     capturedOnSend = onSend
+    capturedControlsChange = onConversationControlsChange
     if (placement === 'home') {
       return (
         <>
@@ -248,6 +258,7 @@ vi.mock('../messages/homeMessageListAdapter', () => ({
       liveMessageIds: readonly string[]
     }
     onBindRuntime?: (runtime: unknown) => void | (() => void)
+    sendMessage?: (text: string) => Promise<boolean>
     isInitialLoading?: boolean
     messageHead?: { content: ReactNode }
     afterMessages?: ReactNode
@@ -260,7 +271,7 @@ vi.mock('../messages/homeMessageListAdapter', () => ({
       messageHead: params.messageHead,
       afterMessages: params.afterMessages
     },
-    actions: { bindRuntime: params.onBindRuntime },
+    actions: { bindRuntime: params.onBindRuntime, sendMessage: params.sendMessage },
     meta: {}
   })
 }))
@@ -353,6 +364,7 @@ describe('ChatContent', () => {
     ;(window as any).api = originalApi
     vi.clearAllMocks()
     capturedOnSend = undefined
+    capturedControlsChange = undefined
     mockMessageListValue.current = null
     mockChatWriteValue.current = null
     mockEventEmit.mockReset()
@@ -415,6 +427,25 @@ describe('ChatContent', () => {
     })
     render(<ChatContent topic={topic} />)
     expect(screen.getByTestId('seed-composer')).toHaveAttribute('data-last-used-model', 'provider::actual')
+  })
+
+  // Catches a Button answered by the assistant's default model while the top bar shows another.
+  it('sends an inline UI Button message with the models the top bar selected', async () => {
+    render(<ChatContent topic={topic} />)
+    await screen.findByRole('button', { name: 'send' })
+    act(() => capturedControlsChange?.({ submittedMentionedModels: [{ id: 'provider-b::model-b' }] }))
+
+    await act(async () => {
+      await mockMessageListValue.current?.actions.sendMessage('Book the 9:00 train')
+    })
+
+    expect(streamOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'submit-message',
+        mentionedModelIds: ['provider-b::model-b'],
+        userMessageParts: [{ type: 'text', text: 'Book the 9:00 train' }]
+      })
+    )
   })
 
   it('opens a stream against the active branch node', async () => {
@@ -643,6 +674,41 @@ describe('ChatContent', () => {
     fireEvent.error(greeting.querySelector('img')!)
     expect(within(greeting).getAllByText('🦊').length).toBeGreaterThan(0)
     expect(within(greeting).queryAllByText('🤖')).toHaveLength(0)
+  })
+
+  it('keeps the assistant profile accessible after the only reply is deleted', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const assistantContext = {
+      assistant: { id: topic.assistantId, name: 'Fox', emoji: '🦊', settings: {} }
+    } as NonNullable<Parameters<typeof ChatContent>[0]['assistantContext']>
+    const view = () => (
+      <RightPanelProvider
+        scope={{}}
+        capabilities={[
+          {
+            component: () => null,
+            resolve: () => ({ id: 'profile', instanceKey: 'profile', title: 'Profile', readiness: 'ready' })
+          }
+        ]}
+        onOpenChange={onOpenChange}>
+        <ConversationTopBarPortalProvider>
+          <ConversationTopBarPortalHost />
+          <ChatContent topic={topic} assistantContext={assistantContext} />
+        </ConversationTopBarPortalProvider>
+      </RightPanelProvider>
+    )
+    const { rerender } = render(view())
+    mockUseTopicMessages.mockReturnValue({
+      ...mockUseTopicMessages(),
+      uiMessages: [createUiMessage('history-user', 'user')],
+      activeNodeId: 'history-user'
+    })
+    rerender(view())
+
+    expect(screen.queryByText(getI18n().t('chat.home.welcome_title'))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: getI18n().t('chat.profile_pane.open', { name: 'Fox' }) }))
+    expect(onOpenChange).toHaveBeenCalledWith(true)
   })
 
   it('keeps the composer visible while topic history is loading', () => {

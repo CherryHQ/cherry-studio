@@ -6,6 +6,8 @@ sources:
   - src/shared/data/presets/localAgents.ts
   - src/shared/ai/localAgentModel.ts
   - src/shared/ai/agentPermissionMode.ts
+  - src/shared/ai/agentSessionRuntimeControls.ts
+  - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/agentSessionCost.ts
   - src/shared/ai/executionIdentity.ts
   - src/main/ai/runtime/LocalRuntimeDriver.ts
@@ -28,28 +30,32 @@ sources:
   - packages/agent-runtime-grok-acp/src
   - packages/agent-runtime-junie-acp/src
   - packages/agent-runtime-kiro-acp/src
+  - packages/agent-runtime-qwen-acp/src
   - packages/agent-runtime-vibe-acp/src
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/data/services/AgentProviderService.ts
   - src/main/data/db/schemas/agentProvider.ts
-  - src/main/services/codeCli
-  - src/main/services/LocalAgentAuthService.ts
+  - src/main/services/cliHost
+  - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
-  - src/renderer/pages/code/components/LocalAgentDirectory.tsx
-  - src/renderer/pages/code/CodeCliPage.tsx
+  - src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx
+  - src/renderer/pages/localAgents/LocalAgentsPage.tsx
 ---
 
 # Local Agent Runtime
 
-Settings → Agent Services manages local CLI installation, sign-in, models and
-configuration. The launchpad, sidebar shortcuts and legacy `/app/code` URLs open
-the same settings tab and preserve the selected Agent. The conversation sidebar
-shows enabled Agents. Local refers to the CLI process, which may call a remote
-model. A Cherry model provider is optional.
+Agent Services manages local CLI installation, sign-in, models and configuration.
+Open it as a standalone page from Launchpad or its pinned app shortcut, or open
+it from Settings. Individual tool and agent shortcuts open the selected entry
+in Settings, or on the standalone page when opened in a new tab. Legacy
+`/app/code` URLs still open Settings. Login, help and feedback links use the
+system browser. The conversation sidebar shows
+enabled Agents. Local refers to the CLI process, which may call a remote model.
+A Cherry model provider is optional.
 
 Each preset has a stable Agent ID. Custom ACP Agents have independent IDs.
 For a standalone item in the services list, Delete archives the Agent and its
@@ -210,7 +216,8 @@ a structured Skill input. ZCode recognizes the published `$<name>` as a Skill an
 The ACP command format also permits entries without a type.
 Every local preset declares where its Skill identity comes from and how it is invoked.
 When a preset cannot confirm Skill identity, its ACP commands use ordinary command handling.
-Grok Build distinguishes Skills and workflows using different ACP metadata.
+Grok Build distinguishes Skills, workflows, and plugin/user commands using ACP metadata: Skills insert Skill tokens, while workflows and plugin/user commands (even without arguments) route through ordinary user-message admission.
+Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
 OpenCode and Amp offer namespaced selections from their native Skill catalogs.
 Cherry requests the selected Skill by name through the runtime's own Skill tool.
 
@@ -219,8 +226,10 @@ For Cursor, Cherry completes `/skill:<name>` from `.cursor/skills` and
 current descriptor and asks the Cursor SDK agent to read it using its existing
 tool permissions. ACP sessions get Skill commands from the harness catalog.
 Antigravity advertises Skills and controls with the same slash syntax. Its adapter keeps
-known controls on the command route and sends other advertised invocations as ordinary user
-messages. Antigravity receives the original invocation and expands its Skills natively.
+known session controls (such as bare `/compact` and `/plan`) on the command route, while built-in
+task/prompt invocations (such as `/swarm`, `/teamwork`, and `/grill-me`, even without arguments)
+and other advertised Skills route through ordinary user-message admission. Antigravity receives
+the original invocation and expands its Skills and tasks natively.
 
 ### Models and configuration
 
@@ -343,7 +352,7 @@ the running service in a separate action. External services are open-only.
 ## Installation and connection
 
 The [preset catalog](../../../../src/shared/data/presets/localAgents.ts) and
-[installation recipes](../../../../src/main/services/codeCli/installRecipe.ts)
+[installation recipes](../../../../src/main/services/cliHost/installRecipe.ts)
 own executable names, arguments and package sources.
 
 - Discovery favors system commands and user-directory entries over legacy mise
@@ -506,8 +515,13 @@ on a model reported by its legacy catalog. A reconnect validates saved effort
 against the live control and model before applying it.
 
 Full Access requires confirmation. Shift+Tab toggles the advertised Plan or
-read-only mode and exits to a safe working mode. Prompt suggestions stay disabled
-while the Agent configuration or the live session requires Plan mode.
+read-only mode and exits to a safe working mode. Each local preset also declares
+its `promptSuggestion` capability (`sdk` for Claude Code, `acp` for Grok Build and
+Qwen Code, `unavailable` for other presets and custom ACP executables, and `retired`
+for retired presets), and active sessions publish the effective declaration in runtime
+controls.
+Prompt suggestions stay disabled when the declaration is `unavailable` or `retired`,
+or while the Agent configuration or the live session requires Plan mode.
 
 ### Approval and content
 
@@ -568,10 +582,15 @@ while the Agent configuration or the live session requires Plan mode.
   numbers open read-only previews at the reported line. Snapshots remain readable
   after the process exits. Completed writes can appear under **File changes** and
   explicit artifacts under **Outputs**.
-- ACP sends images only when the Agent advertises image input. File attachments
-  use encoded resource links or embedded content when advertised. Embedded
-  non-UTF-8 text files are sent as blobs with their original bytes.
-  Missing files fail before prompting. The CLI still governs native file access.
+- Local Agents (ACP, Codex, Cursor, and Claude Code) deliver local file
+  attachments as an `Attached files` absolute-path list in prompt text so the
+  CLI can read them directly with its own tools. ACP, Codex, Cursor, and
+  Claude Code also send native `image` blocks (and native `audio` blocks on
+  ACP when advertised) alongside the file path when the runtime supports them;
+  unsupported modalities or unreadable raster images degrade to their local
+  file path instead of blocking the composer or failing the turn. Missing
+  files and unsupported inline-only media without a local file path still fail
+  before prompting. The CLI still governs native file access.
 
 ### Failure, cancellation and usage
 
@@ -608,12 +627,14 @@ display and gateway attribution.
 
 ## Structured questions
 
-ACP `elicitation/create` form mode uses the AskUserQuestion composer. The request
-must match the active connection and turn. URL mode is unsupported and requests
-outside a conversation return `cancel`. Flat fields keep native IDs and types.
-Users can review defaults and explicitly submit, decline or cancel. Renderer and
-Main validate against the schema. Cancellation and shutdown release pending
-questions.
+ACP `elicitation/create` form mode uses the AskUserQuestion composer, and active
+interactive sessions also support URL mode (`elicitation.url`) by asking the user
+to approve before opening the `http`/`https` link in the system browser. Both
+modes require the active connection and turn; headless/scheduled runs do not
+advertise URL elicitation, and requests outside a conversation return `cancel`.
+Flat fields keep native IDs and types. Users can review defaults and explicitly
+submit, decline or cancel. `notifications/elicitation/complete`, turn cancellation,
+and shutdown release pending questions and URL prompts.
 
 Grok Build uses two native reverse requests. For `ask_user_question`, Cherry
 returns the selected labels as an array for each answered question. A free-text

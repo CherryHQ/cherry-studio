@@ -183,6 +183,7 @@ describe('Pi approval identity', () => {
     const ask = (sessionId: string) =>
       createPiInteractionPorts({
         input: { sessionId, agentId: 'agent', modelId: 'test::model' },
+        root: () => call.thread,
         approval: {
           sessionId,
           workspacePath: '/workspace',
@@ -227,6 +228,7 @@ describe('Pi approval identity', () => {
     const ids: string[] = []
     const ports = createPiInteractionPorts({
       input: { sessionId: 's1', agentId: 'agent', modelId: 'test::model' },
+      root: () => call.thread,
       approval: {
         sessionId: 's1',
         workspacePath: '/workspace',

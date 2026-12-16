@@ -36,6 +36,101 @@ function captureRequest() {
   return { requests, fetch }
 }
 
+describe('CherryIN image routing', () => {
+  it('uses generateContent with the full Nano Banana 2.1 ID on the default chat endpoint', async () => {
+    const { requests, fetch } = captureRequest()
+    const provider = createCherryIn({
+      apiKey: 'test-key',
+      endpointType: 'openai',
+      geminiBaseURL: 'https://open.cherryin.ai/v1beta',
+      fetch
+    })
+    const model = provider.imageModel('google/gemini-nano-banana-2.1')
+    const prompt = 'A red apple on a white table.'
+
+    await expect(
+      model.doGenerate({
+        prompt,
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      })
+    ).rejects.toMatchObject({ statusCode: 400 })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://open.cherryin.ai/v1beta/models/google/gemini-nano-banana-2.1:generateContent')
+    expect(requests[0].body.contents).toEqual([{ role: 'user', parts: [{ text: prompt }] }])
+  })
+
+  describe('Nano Banana 3 imageConfig', () => {
+    const createNanoBanana3 = () => {
+      const capture = captureRequest()
+      const provider = createCherryIn({
+        apiKey: 'test-key',
+        endpointType: 'openai',
+        geminiBaseURL: 'https://open.cherryin.ai/v1beta',
+        fetch: capture.fetch
+      })
+      return { ...capture, model: provider.imageModel('google/gemini-nano-banana-3') }
+    }
+    const baseOptions = {
+      prompt: 'a banana',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: undefined,
+      mask: undefined
+    }
+    const generationConfigOf = (body: unknown) =>
+      (body as { generationConfig: Record<string, unknown> }).generationConfig
+
+    it('forwards 8K, background and svg output from the cherryin bag', async () => {
+      const { requests, model } = createNanoBanana3()
+
+      await expect(
+        model.doGenerate({
+          ...baseOptions,
+          aspectRatio: '16:9',
+          providerOptions: { cherryin: { imageResolution: '8K', background: 'transparent', outputFormat: 'svg' } }
+        })
+      ).rejects.toMatchObject({ statusCode: 400 })
+
+      expect(generationConfigOf(requests[0].body)).toEqual(
+        expect.objectContaining({
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio: '16:9', imageSize: '8K', background: 'TRANSPARENT', task: 'SVG_LAYERING' }
+        })
+      )
+    })
+
+    it('omits the prompt and aspectRatio for an UPSCALE task', async () => {
+      const { requests, model } = createNanoBanana3()
+
+      await expect(
+        model.doGenerate({
+          ...baseOptions,
+          aspectRatio: '1:1',
+          files: [{ type: 'file', mediaType: 'image/png', data: 'QkFTRQ==' }],
+          providerOptions: {
+            google: { imageConfig: { aspectRatio: '1:1', task: 'UPSCALE' } },
+            cherryin: { imageResolution: '4K' }
+          }
+        })
+      ).rejects.toMatchObject({ statusCode: 400 })
+
+      expect(requests[0].body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'QkFTRQ==' } }] }
+      ])
+      expect(generationConfigOf(requests[0].body).imageConfig).toEqual({ imageSize: '4K', task: 'UPSCALE' })
+    })
+  })
+})
+
 function successfulAnthropicFetch(): typeof globalThis.fetch {
   return async (_input, init) => {
     const message = {
@@ -79,6 +174,140 @@ function callOptions(tool = exampleTool()): LanguageModelV3CallOptions {
 }
 
 const advancedBeta = 'advanced-tool-use-2025-11-20'
+
+it.each(['none', 'low', 'high', 'xhigh'] as const)(
+  'sends Qwen4 Max reasoning selection %s on both CherryIN endpoints',
+  async (effort) => {
+    const { requests, fetch } = captureRequest()
+    const id = 'qwen/qwen4-max'
+    const chat = createCherryIn({ apiKey: 'test-key', endpointType: 'openai', fetch })(id)
+    const messages = createCherryIn({ apiKey: 'test-key', endpointType: 'anthropic', fetch })(id)
+    const prompt = callOptions().prompt
+    const chatOptions =
+      effort === 'none' ? { enable_thinking: false } : { enable_thinking: true, reasoningEffort: effort }
+    const messagesOptions = effort === 'none' ? { thinking: { type: 'disabled' } } : { effort }
+
+    await expect(
+      chat.doGenerate({ prompt, maxOutputTokens: 4096, providerOptions: { cherryin: chatOptions } })
+    ).rejects.toMatchObject({ statusCode: 400 })
+    await expect(
+      messages.doGenerate({ prompt, maxOutputTokens: 4096, providerOptions: { anthropic: messagesOptions } })
+    ).rejects.toMatchObject({
+      statusCode: 400
+    })
+
+    expect(new URL(requests[0].url).pathname).toBe('/v1/chat/completions')
+    expect(new URL(requests[1].url).pathname).toBe('/v1/messages')
+    expect(requests.map(({ body }) => body)).toEqual([
+      expect.objectContaining({ max_tokens: 4096 }),
+      expect.objectContaining({ max_tokens: 4096 })
+    ])
+    if (effort === 'none') {
+      expect(requests[0].body).toMatchObject({ model: id, enable_thinking: false })
+      expect(requests[0].body).not.toHaveProperty('reasoning_effort')
+      expect(requests[1].body).toMatchObject({ model: id, thinking: { type: 'disabled' } })
+      expect(requests[1].body).not.toHaveProperty('output_config')
+    } else {
+      expect(requests[0].body).toMatchObject({ model: id, enable_thinking: true, reasoning_effort: effort })
+      expect(requests[0].body).not.toHaveProperty('thinking_budget')
+      expect(requests[1].body).toMatchObject({ model: id, output_config: { effort } })
+      expect(requests[1].body).not.toHaveProperty('thinking')
+    }
+  }
+)
+
+it('caps the explicit Chat Completions output budget when Qwen4 Max reasoning effort is none', async () => {
+  const { requests, fetch } = captureRequest()
+  const model = createCherryIn({ apiKey: 'test-key', endpointType: 'openai', fetch })('qwen/qwen4-max')
+  await expect(
+    model.doGenerate({
+      prompt: callOptions().prompt,
+      providerOptions: { cherryin: { reasoningEffort: 'none', max_completion_tokens: 262_144 } }
+    })
+  ).rejects.toMatchObject({ statusCode: 400 })
+
+  expect(requests[0].body).toMatchObject({ reasoning_effort: 'none', max_completion_tokens: 131_072 })
+})
+
+it.each(['generate', 'stream'] as const)(
+  'counts Gemini tool prompt tokens and preserves modality details on %s',
+  async (mode) => {
+    const payload = {
+      candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+      usageMetadata: {
+        promptTokenCount: 30,
+        toolUsePromptTokenCount: 12,
+        cachedContentTokenCount: 8,
+        candidatesTokenCount: 7,
+        thoughtsTokenCount: 3,
+        totalTokenCount: 52,
+        promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 6 }],
+        toolUsePromptTokensDetails: [{ modality: 'AUDIO', tokenCount: 4 }],
+        candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 5 }]
+      }
+    }
+    const fetch: typeof globalThis.fetch = async (input) => {
+      expect(new URL(String(input)).pathname).toBe(
+        `/v1beta/models/google/gemini-3.1-flash-lite:${mode === 'generate' ? 'generateContent' : 'streamGenerateContent'}`
+      )
+      return mode === 'generate'
+        ? Response.json(payload)
+        : new Response(`data: ${JSON.stringify(payload)}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    }
+    const model = createCherryIn({ apiKey: 'test-key', endpointType: 'gemini', fetch })('google/gemini-3.1-flash-lite')
+    const { prompt } = callOptions()
+    const usage = await (async () => {
+      if (mode === 'generate') return (await model.doGenerate({ prompt })).usage
+      const { stream } = await model.doStream({ prompt })
+      for await (const chunk of stream as unknown as AsyncIterable<LanguageModelV3StreamPart>) {
+        if (chunk.type === 'finish') return chunk.usage
+      }
+      return undefined
+    })()
+
+    expect(usage).toMatchObject({
+      inputTokens: { total: 42, noCache: 34, cacheRead: 8 },
+      outputTokens: { total: 10, text: 7, reasoning: 3 },
+      raw: payload.usageMetadata
+    })
+  }
+)
+
+it.each(['google/gemini-2.5-flash-image', 'google/gemini-nano-banana-2.1'])(
+  'generates images through Gemini for %s',
+  async (modelId) => {
+    const fetch: typeof globalThis.fetch = async (input, options) => {
+      expect(new URL(String(input)).pathname).toBe(`/v1beta/models/${modelId}:generateContent`)
+      expect(JSON.parse(String(options?.body)).generationConfig).toMatchObject({ responseModalities: ['IMAGE'] })
+      return Response.json({
+        candidates: [
+          {
+            content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } }] },
+            finishReason: 'STOP'
+          }
+        ]
+      })
+    }
+    const provider = createCherryIn({
+      apiKey: 'test-key',
+      geminiBaseURL: 'https://proxy.example/v1beta/models/',
+      fetch
+    })
+    const model = provider.image(modelId)
+    const result = await model.doGenerate({
+      prompt: 'Draw a square',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: undefined,
+      mask: undefined,
+      providerOptions: {}
+    })
+
+    expect(result.images).toEqual(['aW1hZ2U='])
+  }
+)
 
 describe('CherryIN Anthropic tool streaming', () => {
   it.each(['anthropic/claude-sonnet-4.5', 'claude-sonnet-4-5-20250929'])(
@@ -194,7 +423,7 @@ describe('CherryIN Anthropic tool input examples', () => {
         }
       ])
     } else {
-      expect(new URL(url).pathname).toBe('/v1beta/models/models/gemini-3.5-flash:generateContent')
+      expect(new URL(url).pathname).toBe('/v1beta/models/gemini-3.5-flash:generateContent')
       expect(body.contents).toEqual([{ role: 'user', parts: [{ text: 'hello' }] }])
       expect(body.tools[0].functionDeclarations).toEqual([
         {
@@ -492,6 +721,97 @@ describe('CherryIN Anthropic strict tools', () => {
     } else {
       expect(new URL(requests[0].url).pathname).toBe('/v1/responses')
       expect(requests[0].body.tools[0]).toMatchObject({ name: 'lookup', strict })
+    }
+  })
+})
+
+describe('CherryIN Gemini parallel tool call IDs', () => {
+  const geminiParallelResponse = {
+    candidates: [
+      {
+        content: {
+          role: 'model',
+          parts: [
+            { functionCall: { name: 'get_weather', args: { city: 'Tokyo' } } },
+            { functionCall: { name: 'get_time', args: { tz: 'Asia/Tokyo' } } }
+          ]
+        },
+        finishReason: 'STOP'
+      }
+    ],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 12, totalTokenCount: 22 }
+  }
+
+  const promptOptions: LanguageModelV3CallOptions = {
+    prompt: [{ role: 'user', content: [{ type: 'text', text: 'Check weather and time in Tokyo' }] }],
+    tools: [
+      {
+        type: 'function',
+        name: 'get_weather',
+        inputSchema: { type: 'object', properties: { city: { type: 'string' } } }
+      },
+      {
+        type: 'function',
+        name: 'get_time',
+        inputSchema: { type: 'object', properties: { tz: { type: 'string' } } }
+      }
+    ]
+  }
+
+  it('assigns distinct toolCallIds to parallel Gemini functionCall parts in doGenerate', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_734_000_000_000)
+    try {
+      const fetch: typeof globalThis.fetch = async () =>
+        new Response(JSON.stringify(geminiParallelResponse), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      const model = createCherryIn({ apiKey: 'test-key', fetch })('google/gemini-2.5-pro')
+      const result = await model.doGenerate(promptOptions)
+
+      const toolCalls = result.content.filter((part) => part.type === 'tool-call')
+      expect(toolCalls).toHaveLength(2)
+      expect(toolCalls.map((call) => call.toolName)).toEqual(['get_weather', 'get_time'])
+      const ids = toolCalls.map((call) => call.toolCallId)
+      expect(new Set(ids).size).toBe(2)
+      for (const id of ids) {
+        expect(id).toMatch(/^cherryin-[A-Za-z0-9]+$/)
+      }
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('assigns distinct toolCallIds to parallel Gemini functionCall parts in doStream', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_734_000_000_000)
+    try {
+      const ssePayload = `data: ${JSON.stringify(geminiParallelResponse)}\n\n`
+      const fetch: typeof globalThis.fetch = async () =>
+        new Response(ssePayload, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' }
+        })
+      const model = createCherryIn({ apiKey: 'test-key', fetch })('google/gemini-2.5-pro')
+      const { stream } = await model.doStream(promptOptions)
+
+      const parts: LanguageModelV3StreamPart[] = []
+      const reader = stream.getReader()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        parts.push(value)
+      }
+
+      const toolCalls = parts.filter((part) => part.type === 'tool-call')
+      expect(toolCalls).toHaveLength(2)
+      expect(toolCalls.map((call) => call.toolName)).toEqual(['get_weather', 'get_time'])
+      const ids = toolCalls.map((call) => call.toolCallId)
+      expect(new Set(ids).size).toBe(2)
+      for (const id of ids) {
+        expect(id).toMatch(/^cherryin-[A-Za-z0-9]+$/)
+      }
+    } finally {
+      nowSpy.mockRestore()
     }
   })
 })

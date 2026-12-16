@@ -89,6 +89,11 @@ vi.mock('../config', async () => {
 const { DeepSeekHarnessService } = await import('../DeepSeekHarnessService')
 
 class FakeChild extends EventEmitter {
+  override once(event: string, listener: (...args: unknown[]) => void): this {
+    if (event === 'spawn' && this.pid) queueMicrotask(() => this.emit('spawn'))
+    return super.once(event, listener)
+  }
+
   stdout = new PassThrough()
   stderr = new PassThrough()
   pid: number
@@ -139,12 +144,16 @@ const startInput = {
   permissionMode: 'workspace-write' as const
 }
 
+const { ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('DeepSeekHarnessService', () => {
   const children: FakeChild[] = []
   let processKill: MockInstance<typeof process.kill>
 
   beforeEach(() => {
     BaseService.resetInstances()
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     mocks.isWin = false
     children.length = 0
@@ -163,6 +172,7 @@ describe('DeepSeekHarnessService', () => {
       ) => callback(null, '', '')
     )
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -517,6 +527,59 @@ describe('DeepSeekHarnessService', () => {
     })
   })
 
+  it('prepares session-scoped gateway or native overrides without mutating global preferences or enabling modelSwitch', async () => {
+    await withGatewayHome(async ({ home, preferences }) => {
+      const pollutedProfile = [
+        USER_PROFILE,
+        `      ${route}:`,
+        '        apiKeyEnv: CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY',
+        '        models:',
+        '          - id: openai:legacy-model',
+        '            name: Legacy'
+      ].join('\n')
+      await writeFile(path.join(home, 'cordis.patch.yml'), pollutedProfile)
+      const saved = {
+        [CodeCli.DEEPSEEK_HARNESS]: {
+          current: CLI_API_GATEWAY_PROVIDER_ID,
+          providers: {
+            [CLI_API_GATEWAY_PROVIDER_ID]: { modelId: 'anthropic::previous' as const, config: { agentPreset: 'code' } }
+          }
+        }
+      }
+      await preferences.set('feature.code_cli.configs', saved)
+      const service = new DeepSeekHarnessService()
+      const other = { ...model, id: 'anthropic::other', apiModelId: 'other', name: 'Other model' }
+      mocks.modelList.mockReturnValue([other, model])
+
+      const cherry = await service.prepareAgent('session-cherry', {
+        kind: 'cherry',
+        modelId: startInput.uniqueModelId
+      })
+      expect(cherry?.nativeModel).toBe(JSON.stringify([route, 'anthropic:claude-sonnet']))
+      expect(cherry?.gateway?.modelSwitch).toBeUndefined()
+      expect(cherry?.gateway?.contextWindow).toBe(model.contextWindow)
+      const overlay = parse(await readFile(cherry!.gateway!.patchPath, 'utf8'))
+      expect(overlay[0]).toEqual({ id: 'acp', config: { provider: route, model: 'anthropic:claude-sonnet' } })
+      expect(overlay[1].config.providers[route].models.map((entry: { id: string }) => entry.id)).toEqual([
+        'anthropic:claude-sonnet'
+      ])
+      expect(overlay[1].config.providers['another-route']).toEqual({
+        api: 'openai-responses',
+        baseURL: 'https://example.org'
+      })
+      expect(preferences.get('feature.code_cli.configs')).toEqual(saved)
+      expect(await readFile(path.join(home, 'cordis.patch.yml'), 'utf8')).toBe(pollutedProfile)
+      await cherry!.gateway!.dispose()
+
+      const native = await service.prepareAgent('session-native', {
+        kind: 'native',
+        modelId: '["deepseek","deepseek-chat"]'
+      })
+      expect(native).toBeUndefined()
+      expect(mocks.writeConfig).not.toHaveBeenCalled()
+    })
+  })
+
   it('keeps an available historical model in the ACP catalog when the selected model changes', async () => {
     await withGatewayHome(async () => {
       const previous = {
@@ -814,8 +877,8 @@ describe('DeepSeekHarnessService', () => {
 
     expect(mocks.execFile).toHaveBeenCalledWith(
       'taskkill',
-      ['/PID', String(child.pid), '/T'],
-      { windowsHide: true },
+      ['/PID', String(child.pid), '/T', '/F'],
+      { windowsHide: true, timeout: expect.any(Number), killSignal: 'SIGKILL' },
       expect.any(Function)
     )
     expect(processKill).not.toHaveBeenCalled()

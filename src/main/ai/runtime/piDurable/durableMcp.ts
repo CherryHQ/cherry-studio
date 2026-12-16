@@ -4,10 +4,16 @@ import type { ToolRegistration } from '@earendil-works/pi-durable'
 import type { Schema } from '@earendil-works/pi-schema'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 
+import { loggerService } from '@logger'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
+import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
+import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { buildPiMcpToolName } from './piMcpExtension'
+
+const logger = loggerService.withContext('DurableMcp')
 
 /** Native Durable tools retain replay policy; MCP remains a desktop transport. */
 export async function createDurableMcp(servers: Record<string, AgentMcpServer>) {
@@ -17,6 +23,14 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
   const close = () => Promise.all(clients.map((client) => client.close())).then(() => undefined)
   const tools: ToolRegistration[] = []
   try {
+    type DiscoveredTool = {
+      server: AgentMcpServer
+      client: Client
+      serverId: string
+      tool: Awaited<ReturnType<Client['listTools']>>['tools'][number]
+    }
+    const discovered: DiscoveredTool[] = []
+    const seenServerTools = new Map<string, { serverName: string }>()
     for (const server of Object.values(servers)) {
       const client = new Client(
         { name: 'cherry-pi-durable', version: '1' },
@@ -34,50 +48,85 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>) 
         cursor = page.nextCursor
       } while (cursor)
       const serverId = server.id ?? server.name
-      const names = catalog.map((tool) => buildPiMcpToolName(serverId, tool.name))
       for (const tool of catalog) {
-        const raw = buildPiMcpToolName(serverId, tool.name)
-        const name = buildPiMcpToolName(serverId, tool.name, names.indexOf(raw) !== names.lastIndexOf(raw))
-        metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
-        const parameters: Schema<Record<string, unknown>> = tool.inputSchema
-        tools.push(
-          defineTool({
-            name,
-            contextSource: { kind: 'mcp-tools', source: server.name },
-            description: tool.description ?? tool.name,
-            parameters,
-            ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
-            replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
-            callers: ['model', 'tools'],
-            deferred: serverId !== 'automation' ? true : undefined,
-            async execute(args, _api, context) {
-              const result = await client.callTool(
-                { name: tool.name, arguments: args },
-                {
-                  signal: context.abortSignal,
-                  timeout: MCP_FORWARDING_TIMEOUT_MS
-                }
-              )
-              if (!('content' in result)) throw new Error('MCP returned no tool content')
-              const content = result.content.flatMap<TextContent | ImageContent>((part) => {
-                if (part.type === 'text') return [{ type: 'text' as const, text: part.text }]
-                if (part.type === 'image') return [{ type: 'image' as const, data: part.data, mimeType: part.mimeType }]
-                return [{ type: 'text' as const, text: JSON.stringify(part) }]
-              })
-              return {
-                output: content,
-                isError: result.isError === true,
-                ...(result.structuredContent
-                  ? {
-                      details: result.structuredContent as JsonValue,
-                      ...(tool.outputSchema && { structuredOutput: result.structuredContent as JsonValue })
-                    }
-                  : {})
-              }
-            }
+        const identity = `${serverId}\0${tool.name}`
+        const existing = seenServerTools.get(identity)
+        if (existing) {
+          logger.warn('Skipping duplicate MCP tool registration', {
+            serverId,
+            serverName: server.name,
+            existingServerName: existing.serverName,
+            toolName: tool.name
           })
-        )
+          continue
+        }
+        seenServerTools.set(identity, { serverName: server.name })
+        discovered.push({ server, client, serverId, tool })
       }
+    }
+    const rawNameCounts = new Map<string, number>()
+    for (const { serverId, tool } of discovered) {
+      const raw = buildPiMcpToolName(serverId, tool.name)
+      rawNameCounts.set(raw, (rawNameCounts.get(raw) ?? 0) + 1)
+    }
+    for (const { server, client, serverId, tool } of discovered) {
+      const cherryTool = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS
+      const raw = buildPiMcpToolName(serverId, tool.name)
+      const name = buildPiMcpToolName(serverId, tool.name, (rawNameCounts.get(raw) ?? 0) > 1)
+      const existing = metadata.get(name)
+      if (existing) {
+        logger.warn('Skipping colliding MCP tool registration', {
+          name,
+          serverId,
+          serverName: server.name,
+          toolName: tool.name,
+          existingServerId: existing.serverId,
+          existingServerName: existing.serverName,
+          existingToolName: existing.name
+        })
+        continue
+      }
+      metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
+      const parameters: Schema<Record<string, unknown>> = tool.inputSchema
+      tools.push(
+        defineTool({
+          name,
+          contextSource: { kind: 'mcp-tools', source: server.name },
+          description: tool.description ?? tool.name,
+          parameters,
+          ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
+          replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
+          // The message draws render_ui from its own call; a script's call would leave nothing on screen.
+          callers: cherryTool && tool.name === GEN_UI_TOOL_NAME ? ['model'] : ['model', 'tools'],
+          // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
+          deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
+          async execute(args, _api, context) {
+            const result = await client.callTool(
+              { name: tool.name, arguments: args },
+              {
+                signal: context.abortSignal,
+                timeout: MCP_FORWARDING_TIMEOUT_MS
+              }
+            )
+            if (!('content' in result)) throw new Error('MCP returned no tool content')
+            const content = result.content.flatMap<TextContent | ImageContent>((part) => {
+              if (part.type === 'text') return [{ type: 'text' as const, text: part.text }]
+              if (part.type === 'image') return [{ type: 'image' as const, data: part.data, mimeType: part.mimeType }]
+              return [{ type: 'text' as const, text: JSON.stringify(part) }]
+            })
+            return {
+              output: content,
+              isError: result.isError === true,
+              ...(result.structuredContent
+                ? {
+                    details: result.structuredContent as JsonValue,
+                    ...(tool.outputSchema && { structuredOutput: result.structuredContent as JsonValue })
+                  }
+                : {})
+            }
+          }
+        })
+      )
     }
     return { extension: defineExtension({ name: 'cherry.mcp', tools }), metadata, close }
   } catch (error) {

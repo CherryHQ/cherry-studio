@@ -113,8 +113,9 @@
         * [Free Internet Mode](pre-basic/websearch/free-search.md)
         * [Web Search Blacklist Configuration](pre-basic/websearch/blacklist.md)
         * [SearXNG Local Deployment and Configuration](pre-basic/websearch/searxng.md)
-      * [Document Processing](pre-basic/settings/doc-process.md)
+      * [Doc Parsing](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
+      * [Local Tools](pre-basic/settings/env-dependencies.md)
     * **Appearance & Productivity**
       * [Display Settings](pre-basic/settings/display.md)
         * [Custom CSS](pre-basic/personalization-settings/custom-css.md)
@@ -122,9 +123,9 @@
       * [Notifications](pre-basic/settings/notification.md)
       * [Usage Statistics](pre-basic/settings/usage.md)
       * [Shortcut Settings](pre-basic/settings/key-shortcut.md)
+      * [Device Connections](pre-basic/settings/device-connections.md)
     * **System**
       * [General Settings](pre-basic/settings/general.md)
-      * [Environment Dependencies](pre-basic/settings/env-dependencies.md)
   * [Data Settings](pre-basic/data-settings/README.md)
     * [WebDAV Backup](pre-basic/data-settings/webdav.md)
     * [S3 Compatible Storage Backup](pre-basic/data-settings/s3-compatible.md)
@@ -160,15 +161,14 @@
   * [MCP Troubleshooting](advanced-basic/extensions/mcp/troubleshooting.md)
   * [Trace and Developer Mode](advanced-basic/developer-tools/trace.md)
   * [Effective Questioning Methods](question-contact/ask.md)
-  * [Feedback & Suggestions](question-contact/suggestions.md)
+  * [Feedback](question-contact/suggestions.md)
 * **Developers & Contribution**
   * [Development and Diagnostics](advanced-basic/developer-tools/README.md)
   * [Contribute Code](contribution/code.md)
   * [Contribute to Documentation](contribution/docs.md)
 * **About**
+  * [Community vs Enterprise](contact-us/editions-comparison.md)
   * [Business Cooperation](contact-us/questions.md)
-  * [Privacy Policy](about/privacypolicy.md)
-  * [Open Source License](contact-us/questions/license.md)
 
 ## Mobile
 

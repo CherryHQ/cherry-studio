@@ -253,8 +253,13 @@ test.describe('Pi Durable turn authority in Electron', () => {
           return chat.message('HISTORY_REPLY_0_END').isVisible()
         })
         .toBe(true)
-      await page.mouse.wheel(0, 10_000)
-      await expect(chat.message('HISTORY_REPLY_25_END')).toBeVisible()
+      // A single wheel step does not guarantee reaching the bottom of the virtual list.
+      await expect
+        .poll(async () => {
+          await page.mouse.wheel(0, 10_000)
+          return chat.message('HISTORY_REPLY_25_END').isVisible()
+        })
+        .toBe(true)
 
       await page.evaluate(() => {
         if (!window.__CHERRY_DATA_API_DEVTOOLS__) throw new Error('DataApi request recorder is unavailable')
@@ -382,7 +387,13 @@ test.describe('Pi Durable turn authority in Electron', () => {
 
       afterTool.fail('Insufficient Balance')
       await expect(uiLocator(chat.composer, 'chat.composer.action.pause')).toBeHidden()
-      await expect(chat.message('FIRST_PARTIAL').getByRole('button', { name: /^Error occurred/ })).toBeVisible()
+      const failedReply = chat.message('FIRST_PARTIAL')
+      const processHistory = failedReply.getByTestId('completed-process-trigger')
+      const failureBadge = processHistory.getByTestId('tool-group-error-badge')
+      await expect(failureBadge).toBeVisible()
+      await expect(failureBadge).toHaveText('1 failed')
+      if ((await processHistory.getAttribute('aria-expanded')) === 'false') await processHistory.click()
+      await expect(failedReply.getByText(/Insufficient Balance/i)).toBeVisible()
       await expect(queuedPanel).toBeVisible()
       await expect(chat.message('QUEUED_QUESTION')).toHaveCount(0)
       await expect

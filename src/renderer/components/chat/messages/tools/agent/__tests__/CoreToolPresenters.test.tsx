@@ -1,0 +1,271 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+
+import { AgentToolsType } from '../../shared/agentToolTypes'
+import { AgentToolCallCard } from '../AgentToolCallCard'
+import { GlobTool } from '../GlobTool'
+import { GrepTool } from '../GrepTool'
+import { resolveCanonicalToolPresentation } from '../toolRendererRegistry'
+
+vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageListActions: () => ({}),
+  useOptionalMessageListTopicId: () => undefined
+}))
+
+vi.mock('@renderer/components/CodeViewer', () => ({
+  default: ({ value, language }: { value: string; language?: string }) => (
+    <pre data-testid="code-viewer" data-language={language}>
+      {value}
+    </pre>
+  )
+}))
+
+vi.mock('../AgentFileDiffView', () => ({
+  AgentFileDiffView: ({ filePath, hunks }: { filePath?: string; hunks?: unknown[] }) => (
+    <div data-testid="agent-file-diff" data-hunks={JSON.stringify(hunks)}>
+      {filePath}
+    </div>
+  )
+}))
+
+vi.mock('../TerminalChrome', () => ({
+  TerminalContainer: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="terminal-container">{children}</div>
+  ),
+  TerminalMetadataBadges: () => null
+}))
+
+vi.mock('../TerminalOutput', () => ({
+  TerminalOutput: ({ content }: { content: string }) => <pre data-testid="terminal-output">{content}</pre>
+}))
+
+vi.mock('../../shared/ClickableFilePath', () => ({
+  ClickableFilePath: ({ path, line, displayName }: { path: string; line?: number | null; displayName?: string }) => (
+    <a data-testid="clickable-file-path" data-path={path} data-line={line ?? ''} href="#file">
+      {displayName ?? path}
+    </a>
+  )
+}))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown> | string) => {
+      if (key === 'message.tools.activity.taskId' && typeof params === 'object') {
+        return `Task ${params.id}`
+      }
+      if (typeof params === 'string') return params
+      return key
+    }
+  }),
+  initReactI18next: { type: '3rdParty', init: vi.fn() }
+}))
+
+describe('Core tool presenters (AC3, AC8, AC9)', () => {
+  it('AC3: keeps heavy viewers unmounted while Read, Edit, and Bash rows are collapsed', async () => {
+    const user = userEvent.setup()
+
+    const { unmount } = render(
+      <AgentToolCallCard
+        toolCallId="read-lazy"
+        toolName={AgentToolsType.Read}
+        input={{ file_path: '/src/a.ts' }}
+        output={'1→const ok = true'}
+        status="done"
+      />
+    )
+    expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const ok = true')
+    unmount()
+
+    const { unmount: unmountEdit } = render(
+      <AgentToolCallCard
+        toolCallId="edit-lazy"
+        toolName={AgentToolsType.Edit}
+        input={{ file_path: '/src/b.ts', old_string: 'a', new_string: 'b' }}
+        status="done"
+      />
+    )
+    expect(screen.queryByTestId('agent-file-diff')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByTestId('agent-file-diff')).toHaveTextContent('/src/b.ts')
+    unmountEdit()
+
+    render(
+      <AgentToolCallCard
+        toolCallId="bash-lazy"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'echo hello' }}
+        output="hello"
+        status="done"
+      />
+    )
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button'))
+    const terminalOutputs = await screen.findAllByTestId('terminal-output')
+    expect(terminalOutputs.map((el) => el.textContent)).toContain('hello')
+  })
+
+  it('AC8: restores Read offset/limit line jump, Edit replace_all, and TaskOutput/TaskStop taskId', () => {
+    const { rerender } = render(
+      <AgentToolCallCard
+        toolCallId="read-range"
+        toolName={AgentToolsType.Read}
+        input={{ file_path: '/src/range.ts', offset: 15, limit: 20 }}
+        output="content"
+        status="done"
+      />
+    )
+    const readLink = screen.getByTestId('clickable-file-path')
+    expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
+    expect(readLink).toHaveAttribute('data-line', '15')
+    expect(screen.getByText('L15-34')).toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="edit-all"
+        toolName={AgentToolsType.Edit}
+        input={{ file_path: '/src/all.ts', old_string: 'x', new_string: 'y', replace_all: true }}
+        status="done"
+      />
+    )
+    expect(screen.getByText('replace_all')).toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="task-out"
+        toolName={AgentToolsType.TaskOutput}
+        input={{ taskId: 'task-99', block: false, timeout: 1000 }}
+        output="running"
+        status="done"
+      />
+    )
+    expect(screen.getByText('Task task-99')).toBeInTheDocument()
+  })
+
+  it('AC8: re-renders canonical task_control transitions without hook errors or manual remount keys', () => {
+    const outputCanonical = {
+      kind: 'task_control',
+      action: 'output',
+      taskId: 'bg-1',
+      status: 'completed'
+    } as CanonicalToolCall
+    const stopCanonical = {
+      kind: 'task_control',
+      action: 'stop',
+      taskId: 'bg-1',
+      status: 'completed'
+    } as CanonicalToolCall
+    const listCanonical = {
+      kind: 'task_control',
+      action: 'list',
+      rawName: 'TaskList',
+      status: 'completed'
+    } as CanonicalToolCall
+
+    expect(resolveCanonicalToolPresentation(outputCanonical).key).toBe('TaskOutput')
+    const { rerender } = render(
+      <AgentToolCallCard toolCallId="tc-1" toolName="TaskOutput" canonicalTool={outputCanonical} status="done" />
+    )
+    expect(screen.getByText('Task bg-1')).toBeInTheDocument()
+
+    rerender(<AgentToolCallCard toolCallId="tc-1" toolName="TaskStop" canonicalTool={stopCanonical} status="done" />)
+    expect(screen.getByText('Task bg-1')).toBeInTheDocument()
+
+    rerender(<AgentToolCallCard toolCallId="tc-1" toolName="TaskList" canonicalTool={listCanonical} status="done" />)
+    expect(screen.getByText('TaskList')).toBeInTheDocument()
+
+    const offsetEdit = resolveCanonicalToolPresentation({
+      kind: 'edit',
+      filePath: '/src/offset.ts',
+      oldString: 'old',
+      newString: 'new',
+      oldStartLine: 42,
+      newStartLine: 42
+    })
+    expect(offsetEdit.key).toBe(AgentToolsType.Edit)
+    const { rerender: rerenderBody } = render(<>{offsetEdit.renderBody?.()}</>)
+    expect(screen.getByTestId('agent-file-diff')).toHaveAttribute(
+      'data-hunks',
+      JSON.stringify([{ oldString: 'old', newString: 'new', oldStartLine: 42, newStartLine: 42 }])
+    )
+
+    const offsetMultiEdit = resolveCanonicalToolPresentation({
+      kind: 'multi_edit',
+      filePath: '/src/offset.ts',
+      edits: [{ oldString: 'a', newString: 'b', oldStartLine: 10, newStartLine: 12 }]
+    })
+    expect(offsetMultiEdit.key).toBe(AgentToolsType.MultiEdit)
+    rerenderBody(<>{offsetMultiEdit.renderBody?.()}</>)
+    expect(screen.getByTestId('agent-file-diff')).toHaveAttribute(
+      'data-hunks',
+      JSON.stringify([{ oldString: 'a', newString: 'b', oldStartLine: 10, newStartLine: 12 }])
+    )
+  })
+
+  it('AC9: GrepTool parses POSIX and Windows paths with line jumps, shows path in header, and caps >200 lines', () => {
+    const longOutput = [
+      String.raw`C:\src\win.ts:42:const winMatch = true`,
+      '/Users/dev/app.ts:17:export const posixMatch = 1',
+      ...Array.from({ length: 220 }, (_, i) => `/Users/dev/line-${i}.ts:${i + 1}:hit`)
+    ].join('\n')
+
+    const presentation = GrepTool({
+      input: { pattern: 'Match', path: '/Users/dev' },
+      output: longOutput
+    })
+
+    const { rerender } = render(
+      <div>
+        {presentation.header}
+        {presentation.headerLink}
+        {presentation.headerTrailing}
+      </div>
+    )
+    const headerLink = screen.getByTestId('clickable-file-path')
+    expect(headerLink).toHaveAttribute('data-path', '/Users/dev')
+    expect(screen.getByText('Match')).toBeInTheDocument()
+
+    rerender(<div>{presentation.renderBody?.()}</div>)
+    const body = screen.getByTestId('terminal-container')
+    const links = within(body).getAllByTestId('clickable-file-path')
+    expect(links).toHaveLength(200)
+    expect(links[0]).toHaveAttribute('data-path', String.raw`C:\src\win.ts`)
+    expect(links[0]).toHaveAttribute('data-line', '42')
+    expect(links[1]).toHaveAttribute('data-path', '/Users/dev/app.ts')
+    expect(links[1]).toHaveAttribute('data-line', '17')
+    expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
+  })
+
+  it('AC9: GlobTool supports Windows paths, shows search path in header, and caps >200 lines', () => {
+    const longGlob = [
+      String.raw`D:\repo\index.ts`,
+      '/repo/src/main.ts',
+      ...Array.from({ length: 210 }, (_, i) => `/repo/src/file-${i}.ts`)
+    ].join('\n')
+
+    const presentation = GlobTool({
+      input: { pattern: '**/*.ts', path: String.raw`D:\repo` },
+      output: longGlob
+    })
+
+    const { rerender } = render(
+      <div>
+        {presentation.header}
+        {presentation.headerLink}
+        {presentation.headerTrailing}
+      </div>
+    )
+    expect(screen.getByTestId('clickable-file-path')).toHaveAttribute('data-path', String.raw`D:\repo`)
+
+    rerender(<div>{presentation.renderBody?.()}</div>)
+    const links = within(screen.getByTestId('terminal-container')).getAllByTestId('clickable-file-path')
+    expect(links).toHaveLength(200)
+    expect(links[0]).toHaveAttribute('data-path', String.raw`D:\repo\index.ts`)
+    expect(links[1]).toHaveAttribute('data-path', '/repo/src/main.ts')
+    expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
+  })
+})
