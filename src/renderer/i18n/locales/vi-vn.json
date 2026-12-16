@@ -7382,7 +7382,7 @@
   "title.settings": "Cài đặt",
   "title.translate": "Dịch",
   "title.work": "Công việc",
-  "toast.error.account": "Mở cài đặt tài khoản",
+  "toast.error.account": "Mở $t(settings.profile.title)",
   "toast.error.billing": "Mở trang thanh toán",
   "toast.error.configure": "Mở cài đặt nhà cung cấp",
   "toast.error.mcp": "Xem máy chủ MCP",

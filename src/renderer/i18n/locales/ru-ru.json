@@ -7488,7 +7488,7 @@
   "title.settings": "Настройки",
   "title.translate": "Перевод",
   "title.work": "Работа",
-  "toast.error.account": "Открыть настройки аккаунта",
+  "toast.error.account": "Открыть «$t(settings.profile.title)»",
   "toast.error.billing": "Открыть оплату",
   "toast.error.configure": "Открыть настройки провайдера",
   "toast.error.mcp": "Открыть сервер MCP",
