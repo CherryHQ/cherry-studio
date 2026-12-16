@@ -113,7 +113,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       if (name === 'McpRuntimeService') {
         return {
           reconcilePluginServers: vi.fn().mockResolvedValue(undefined),
-          removePluginServers: vi.fn().mockResolvedValue(undefined)
+          removePluginServers: (_id: string, commit: () => Promise<unknown>) => commit()
         }
       }
       if (name === 'IpcApiService') return { broadcast: vi.fn() }

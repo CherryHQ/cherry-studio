@@ -12,6 +12,7 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -1016,18 +1017,23 @@ export class PluginManagerService extends BaseService {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
 
-    await application.get('McpRuntimeService').removePluginServers(pluginId)
-    await skillService.removePluginSkills(pluginId)
-
-    this.clearPersistedCacheEntries(pluginId)
-    application.get('PluginRegistryService').purgePluginStorage(pluginId, true)
-    this.purgePluginDir('feature.plugins.cache', pluginId)
-    this.purgePluginDir('feature.plugins.data', pluginId)
-    this.purgePluginDir('feature.plugins.packages', pluginId)
-
-    application.get('DbService').withWriteTx((tx) => {
-      pluginInstallationService.deleteByIdTx(tx, pluginId)
-    })
+    await application
+      .get('McpRuntimeService')
+      .removePluginServers(pluginId, () =>
+        skillService.removePluginSkills(pluginId, (skillIds) => this.commitUninstall(pluginId, skillIds))
+      )
+    try {
+      this.clearPersistedCacheEntries(pluginId)
+    } catch (error) {
+      logger.warn('Failed to clear uninstalled plugin cache', { pluginId, error })
+    }
+    for (const key of ['feature.plugins.cache', 'feature.plugins.data', 'feature.plugins.packages'] as const) {
+      try {
+        this.purgePluginDir(key, pluginId)
+      } catch {
+        // The directory helper logged the failure. The committed uninstall must still reach every window.
+      }
+    }
     this.verifiedUiPackages.delete(pluginId)
     this.metadataCache.delete(pluginId)
 
@@ -1040,6 +1046,19 @@ export class PluginManagerService extends BaseService {
       generation: 0
     })
     logger.info('Uninstalled plugin package', { pluginId })
+  }
+
+  private commitUninstall(pluginId: string, skillIds: readonly string[]): PluginMcpChanges {
+    const registry = application.get('PluginRegistryService')
+    const changes = application.get('DbService').withWriteTx((tx) => {
+      for (const id of skillIds) agentGlobalSkillService.deleteByIdTx(tx, id)
+      const mcp = applyPluginMcpProjectionTx(tx, pluginId, [], false)
+      pluginStorageService.purgeForPluginTx(tx, pluginId, { includeSecrets: true })
+      pluginInstallationService.deleteByIdTx(tx, pluginId)
+      return mcp
+    })
+    registry.invalidatePluginSettings(pluginId)
+    return changes
   }
 
   private buildProjectedIdsIndex(): Map<string, ProjectedPluginIdsEntry> {

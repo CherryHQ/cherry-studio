@@ -854,6 +854,10 @@ export class PluginRegistryService extends BaseService {
 
   purgePluginStorage(pluginId: string, includeSecrets: boolean): number {
     pluginStorageService.purgeForPlugin(pluginId, { includeSecrets })
+    return this.invalidatePluginSettings(pluginId)
+  }
+
+  invalidatePluginSettings(pluginId: string): number {
     const generation = this.getSettingsGeneration(pluginId) + 1
     this.settingsGenerations.set(pluginId, generation)
     return generation

@@ -673,15 +673,27 @@ export class SkillService {
     })
   }
 
-  /** Remove all skills projected by a plugin package. */
-  async removePluginSkills(pluginId: string): Promise<void> {
-    await this.mutationLock.runExclusive(async () => {
+  /** Keep mirror changes under the skill lock until the plugin owner commits all row deletions. */
+  async removePluginSkills<T>(pluginId: string, commit: (skillIds: readonly string[]) => T): Promise<T> {
+    return this.mutationLock.runExclusive(async () => {
       const skills = agentGlobalSkillService.listBySourcePluginId(pluginId)
-      for (const skill of skills) {
-        await this.uninstallLocked(skill)
-        agentGlobalSkillService.notifySkillMembershipChange(skill.id)
+      let result: T
+      try {
+        for (const skill of skills) await this.removeSkillMirrors(skill)
+        result = commit(skills.map((skill) => skill.id))
+      } catch (error) {
+        for (const skill of skills) await this.linkMirror(skill.folderName).catch(() => false)
+        throw error
       }
-      logger.info('Removed plugin skills', { pluginId, count: skills.length })
+      for (const skill of skills) {
+        agentGlobalSkillService.notifySkillMembershipChange(skill.id)
+        if (!isPackageBackedPluginSkill(skill)) {
+          await this.installer.uninstall(this.getSkillStoragePath(skill.folderName)).catch((error) => {
+            logger.warn('Failed to remove legacy plugin skill directory', { skillId: skill.id, error })
+          })
+        }
+      }
+      return result
     })
   }
 
@@ -1845,10 +1857,14 @@ export class SkillService {
     })
   }
 
-  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
+  private async removeSkillMirrors(skill: InstalledSkill): Promise<void> {
     if (!(await this.unlinkMirror(skill.folderName))) {
       throw new Error(`Failed to remove skill mirrors: ${skill.folderName}`)
     }
+  }
+
+  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
+    await this.removeSkillMirrors(skill)
     if (!isPackageBackedPluginSkill(skill)) {
       await this.installer.uninstall(this.getSkillStoragePath(skill.folderName))
     }

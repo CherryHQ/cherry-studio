@@ -608,7 +608,7 @@ describe('McpRuntimeService connection ownership', () => {
     expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}` as any)).toBeUndefined()
   })
 
-  it('rejects removeServer for plugin-managed servers unless allowPluginManaged is set', async () => {
+  it('rejects direct removal of plugin-managed servers', async () => {
     const service = new McpRuntimeService()
     const pluginServer: McpServer = {
       ...server,
@@ -621,9 +621,6 @@ describe('McpRuntimeService connection ownership', () => {
 
     await expect(service.removeServer(pluginServer.id)).rejects.toThrow(/managed by plugin "acme-tools"/)
     expect(deleteServerMock).not.toHaveBeenCalled()
-
-    await service.removeServer(pluginServer.id, { allowPluginManaged: true })
-    expect(deleteServerMock).toHaveBeenCalledWith(pluginServer.id)
   })
 
   it('removes the recorded legacy dxtPath directory even when display name differs from package name', async () => {

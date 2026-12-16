@@ -103,7 +103,6 @@ describe('PluginManagerService (SQLite integration)', () => {
   let manager: PluginManagerService
   let registry: PluginRegistryService
   let closeConnectionsSpy: ReturnType<typeof vi.fn>
-  let removeServerSpy: MockInstance<McpRuntimeService['removeServer']>
   let cleanupRemovedServerSpy: MockInstance<McpRuntimeService['cleanupRemovedServer']>
   let restartServerSpy: MockInstance<McpRuntimeService['restartServer']>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
@@ -133,7 +132,6 @@ describe('PluginManagerService (SQLite integration)', () => {
     runtime = new McpRuntimeService()
     vi.spyOn(runtime as any, 'closeConnectionsForServer').mockImplementation(closeConnectionsSpy)
     restartServerSpy = vi.spyOn(runtime, 'restartServer').mockResolvedValue(undefined)
-    removeServerSpy = vi.spyOn(runtime, 'removeServer')
     cleanupRemovedServerSpy = vi.spyOn(runtime, 'cleanupRemovedServer')
     listToolsSpy = vi.spyOn(runtime, 'listTools').mockResolvedValue([])
     await runtime._doInit()
@@ -213,18 +211,52 @@ describe('PluginManagerService (SQLite integration)', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
-  it('keeps the installation and projected resources available for retry when MCP removal fails', async () => {
-    const target = path.join(tempRoot, 'failed-removal')
-    createSamplePackage(target)
-    await manager.installPackageDirect({ kind: 'local_dir', target })
-    const servers = mcpServerService.listBySourcePluginId('acme-tools')
-    closeConnectionsSpy.mockRejectedValueOnce(new Error('MCP shutdown failed'))
-    await expect(manager.uninstall('acme-tools')).rejects.toThrow('MCP shutdown failed')
-    expect(mcpServerService.listBySourcePluginId('acme-tools')).toEqual(servers)
-    expect(agentGlobalSkillService.listBySourcePluginId('acme-tools').length).toBeGreaterThan(0)
-    await manager.uninstall('acme-tools')
-    expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
-  })
+  it.each(['second shutdown', 'skill mirror', 'installation delete'])(
+    'keeps server assignments for retry after a failed %s',
+    async (failure) => {
+      const target = path.join(tempRoot, 'failed-removal')
+      createSamplePackage(target)
+      await manager.installPackageDirect({ kind: 'local_dir', target })
+      const servers = mcpServerService.listBySourcePluginId('acme-tools')
+      expect(servers).toHaveLength(2)
+      const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      await dbh.db.insert(agentTable).values({
+        id: agentId,
+        type: 'claude-code',
+        name: 'Bound Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a0'
+      })
+      await dbh.db.insert(agentMcpServerTable).values(servers.map(({ id }) => ({ agentId, mcpServerId: id })))
+      const assignments = await dbh.db.select().from(agentMcpServerTable)
+      const catalog = new McpCatalogService()
+      catalogServiceOverride = catalog
+      listToolsSpy.mockResolvedValue([{ name: 'search', inputSchema: { type: 'object' } }])
+      for (const server of servers) await catalog.refreshTools(server.id)
+      pluginStorageService.setKv('acme-tools', 'state.key', 'saved')
+      if (failure === 'second shutdown')
+        closeConnectionsSpy.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('MCP shutdown failed'))
+      if (failure === 'skill mirror') vi.spyOn(skillService, 'unlinkMirror').mockResolvedValueOnce(false)
+      if (failure === 'installation delete')
+        vi.spyOn(pluginInstallationService, 'deleteByIdTx').mockImplementationOnce(() => {
+          throw new Error('write failed')
+        })
+      await expect(manager.uninstall('acme-tools')).rejects.toThrow()
+      expect(mcpServerService.listBySourcePluginId('acme-tools')).toEqual(servers)
+      expect(await dbh.db.select().from(agentMcpServerTable)).toEqual(assignments)
+      expect(pluginStorageService.getKv('acme-tools', 'state.key')?.value).toBe('saved')
+      expect(agentGlobalSkillService.listBySourcePluginId('acme-tools').length).toBeGreaterThan(0)
+      expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools', 'plugin.json'))).toBe(true)
+      expect(cleanupRemovedServerSpy).not.toHaveBeenCalled()
+      await vi.waitFor(() => {
+        for (const server of servers) expect(catalog.listTools(server.id)).toHaveLength(1)
+      })
+      await manager.uninstall('acme-tools')
+      expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+      expect(await dbh.db.select().from(agentMcpServerTable)).toEqual([])
+    }
+  )
 
   it('orders installation, removal and same-ID reinstall independently of runtime generation', async () => {
     const target = path.join(tempRoot, 'revision')
@@ -520,7 +552,6 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(0)
     expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
     expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
-    expect(removeServerSpy).toHaveBeenCalledTimes(2)
     expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
   })
 
@@ -1058,7 +1089,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(dxtCatalogEntry?.mcpServers[0]?.installedServerId).toBe(projectedMcp.id)
 
     await manager.uninstall('sample-dxt-tool')
-    expect(removeServerSpy).toHaveBeenCalledWith(projectedMcp.id, { allowPluginManaged: true })
+    expect(cleanupRemovedServerSpy).toHaveBeenCalledWith(expect.objectContaining({ id: projectedMcp.id }))
     expect(mcpServerService.listBySourcePluginId('sample-dxt-tool')).toHaveLength(0)
     expect(pluginComponentService.listByPlugin('sample-dxt-tool')).toEqual([])
   })
