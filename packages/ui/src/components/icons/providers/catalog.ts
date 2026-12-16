@@ -177,6 +177,7 @@ import { VolcengineIcon } from './volcengine'
 import { VoyageIcon } from './voyage'
 import { WenxinIcon } from './wenxin'
 import { WorkersAiIcon } from './workers-ai'
+import { WowrouterIcon } from './wowrouter/wowrouter'
 import { XiaoyiIcon } from './xiaoyi'
 import { XinghuoIcon } from './xinghuo'
 import { XirangIcon } from './xirang'
@@ -356,6 +357,7 @@ export const PROVIDER_ICON_CATALOG = {
   voyage: VoyageIcon,
   wenxin: WenxinIcon,
   'workers-ai': WorkersAiIcon,
+  wowrouter: WowrouterIcon,
   xiaoyi: XiaoyiIcon,
   xinghuo: XinghuoIcon,
   xirang: XirangIcon,

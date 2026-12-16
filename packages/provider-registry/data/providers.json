@@ -2998,7 +2998,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "WowRouter - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.wowrouter.org/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.wowrouter.org/v1",
+          "modelsApiUrls": {
+            "default": "https://api.wowrouter.org/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.wowrouter.org/v1"
+        }
+      },
+      "id": "wowrouter",
+      "metadata": {
+        "website": {
+          "apiKey": "https://wowrouter.org",
+          "docs": "https://wowrouter.org/docs",
+          "models": "https://wowrouter.org",
+          "official": "https://wowrouter.org"
+        }
+      },
+      "name": "WowRouter"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "4b0c226aaf5b5f0b"
 }

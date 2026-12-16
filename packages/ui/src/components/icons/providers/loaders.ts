@@ -177,6 +177,7 @@ export const PROVIDER_ICON_LOADERS = {
   voyage: () => import('./voyage').then(({ VoyageIcon }) => VoyageIcon),
   wenxin: () => import('./wenxin').then(({ WenxinIcon }) => WenxinIcon),
   'workers-ai': () => import('./workers-ai').then(({ WorkersAiIcon }) => WorkersAiIcon),
+  wowrouter: () => import('./wowrouter/wowrouter').then(({ WowrouterIcon }) => WowrouterIcon),
   xiaoyi: () => import('./xiaoyi').then(({ XiaoyiIcon }) => XiaoyiIcon),
   xinghuo: () => import('./xinghuo').then(({ XinghuoIcon }) => XinghuoIcon),
   xirang: () => import('./xirang').then(({ XirangIcon }) => XirangIcon),
