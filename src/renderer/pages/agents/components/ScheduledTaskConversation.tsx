@@ -36,15 +36,25 @@ export function TaskConversationStatus({ binding, unread }: { binding: TaskConve
       data-testid="scheduled-task-conversation-status"
       className={cn(ROW_STATUS_CLASS, run ? 'text-info' : 'text-foreground-tertiary')}>
       {text}
-      <span className="flex size-5 items-center justify-center">
-        {run ? (
+      {run && (
+        <span className="flex size-5 items-center justify-center">
           <LoaderCircle aria-hidden className="size-3 motion-safe:animate-spin" />
-        ) : unread ? (
-          <span role="img" aria-label={t('message.tools.status.done')} className="size-1.25 rounded-full bg-success" />
-        ) : (
-          <AlarmClock aria-hidden className="size-3" />
-        )}
-      </span>
+        </span>
+      )}
+      {/* An unread conversation keeps its dot beside a run in progress, and in place of the alarm clock. */}
+      {(unread || !run) && (
+        <span className="flex size-5 items-center justify-center">
+          {unread ? (
+            <span
+              role="img"
+              aria-label={t('message.tools.status.done')}
+              className="size-1.25 rounded-full bg-success"
+            />
+          ) : (
+            <AlarmClock aria-hidden className="size-3" />
+          )}
+        </span>
+      )}
     </span>
   )
 }

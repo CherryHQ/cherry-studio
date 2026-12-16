@@ -1,5 +1,5 @@
 import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -127,5 +127,18 @@ describe('scheduled task conversation', () => {
       expect(screen.getByTestId('scheduled-task-conversation-status')).toHaveTextContent(text)
       unmount()
     }
+  })
+
+  // Catches the spinner of a run in progress hiding that the conversation has an unread reply.
+  it('keeps the unread dot beside a run in progress', () => {
+    render(
+      <TaskConversationStatus
+        binding={{ task: task('daily', 'active', 'conv'), run: { taskId: 'daily', startedAt: minutesAgo(1) } }}
+        unread
+      />
+    )
+    const status = screen.getByTestId('scheduled-task-conversation-status')
+    expect(status).toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
+    expect(within(status).getByRole('img', { name: i18next.t('message.tools.status.done') })).toBeInTheDocument()
   })
 })
