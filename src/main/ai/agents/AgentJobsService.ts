@@ -36,7 +36,7 @@ import {
   agentTaskRunRetentionJobHandler,
   deleteRunSession
 } from './agentTaskRunRetentionJobHandler'
-import { convertHeartbeatSchedules } from './heartbeatConversion'
+import { convertHeartbeatSchedules, isRetiredHeartbeatPrompt } from './heartbeatConversion'
 
 const logger = loggerService.withContext('AgentJobsService')
 
@@ -181,6 +181,7 @@ export class AgentJobsService extends BaseService {
 
   createTask(agentId: string, form: AgentTaskForm): ScheduledTaskEntity {
     this.assertAgentIsActive(agentId)
+    this.assertPromptNotReserved(form.prompt)
     const channelIds = form.channelIds ?? []
     this.assertChannelsBelongToAgent(agentId, channelIds)
 
@@ -223,6 +224,7 @@ export class AgentJobsService extends BaseService {
   updateTask(agentId: string, taskId: string, patch: AgentTaskPatch): ScheduledTaskEntity | null {
     const existing = this.getActiveTask(agentId, taskId)
     if (!existing) return null
+    this.assertPromptNotReserved(patch.prompt)
     if (patch.channelIds !== undefined) {
       this.assertChannelsBelongToAgent(agentId, patch.channelIds)
     }
@@ -443,6 +445,14 @@ export class AgentJobsService extends BaseService {
   // not-found code (the message reaches the toast through INTERNAL either
   // way), so no AI-domain IpcError code is minted for them — unlike trigger
   // validation, where the form must branch on the code.
+  /**
+   * Startup conversion would take a task carrying the retired heartbeat's prompt for a heartbeat.
+   * Guarded here rather than in the form schema because MCP's autonomy tools call this service.
+   */
+  private assertPromptNotReserved(prompt: string | undefined): void {
+    if (isRetiredHeartbeatPrompt(prompt)) throw new Error('Prompt is reserved for the retired Agent heartbeat')
+  }
+
   private assertAgentIsActive(agentId: string): void {
     const agent = agentService.getAgent(agentId)
     if (agent?.type === 'local' && !agent.localRuntime?.enabled) {

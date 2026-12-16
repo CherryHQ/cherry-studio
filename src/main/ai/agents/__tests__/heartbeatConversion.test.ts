@@ -146,6 +146,8 @@ describe('convertHeartbeatSchedules', () => {
   // AC18: catches an empty or missing checklist turned into a task that now calls the model every interval.
   it.each([
     ['only comments and blank lines', '<!-- Add one task per line -->\n\n  \n'],
+    // A task carrying it would be converted again at every startup.
+    ['only the reserved prompt', '<!-- Add one task per line -->\n__heartbeat__\n'],
     ['no checklist file', undefined]
   ])('deletes a heartbeat with %s and leaves the file in place', async (_case, checklist) => {
     await seedAgent('agent-a', 'Agent A', checklist)

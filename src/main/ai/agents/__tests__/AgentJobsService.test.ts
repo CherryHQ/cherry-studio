@@ -496,6 +496,19 @@ describe('AgentJobsService', () => {
       expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(0)
     })
 
+    // Catches a task carrying the retired heartbeat's prompt, which the next startup would convert or delete.
+    it('refuses the retired heartbeat prompt, even padded, on create and update without writing', () => {
+      expect(() => service.createTask(AGENT_ID, { ...form, prompt: '  __heartbeat__  ' })).toThrow(
+        'reserved for the retired Agent heartbeat'
+      )
+      expect(jobScheduleService.listAll({ type: 'agent.task' })).toHaveLength(0)
+      const task = service.createTask(AGENT_ID, form)
+      expect(() => service.updateTask(AGENT_ID, task.id, { prompt: ' __heartbeat__ ' })).toThrow(
+        'reserved for the retired Agent heartbeat'
+      )
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ prompt: form.prompt })
+    })
+
     it('rejects a foreign channel before any write', () => {
       seedAgent(OTHER_AGENT_ID)
       seedChannel('foreign-channel', OTHER_AGENT_ID)

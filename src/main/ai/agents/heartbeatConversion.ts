@@ -33,13 +33,21 @@ const HEARTBEAT_PROMPT = '__heartbeat__'
 const CHECKLIST_FILENAME = 'heartbeat.md'
 const MAX_TASK_NAME_LENGTH = 200
 
+/**
+ * Whether a prompt is the retired heartbeat's. It stays reserved: startup conversion treats a
+ * schedule carrying it as a heartbeat, and a run never sends it to the model.
+ */
+export function isRetiredHeartbeatPrompt(prompt: unknown): boolean {
+  // Heartbeat repair also accepted the reserved prompt with stray whitespace.
+  return typeof prompt === 'string' && prompt.trim() === HEARTBEAT_PROMPT
+}
+
 type HeartbeatTemplate = { agentId: string; timeoutMinutes?: unknown }
 
 function heartbeatTemplate(value: unknown): HeartbeatTemplate | null {
   if (typeof value !== 'object' || value === null) return null
   const { agentId, prompt } = value as { agentId?: unknown; prompt?: unknown }
-  // Heartbeat repair also accepted the reserved prompt with stray whitespace.
-  if (typeof agentId !== 'string' || typeof prompt !== 'string' || prompt.trim() !== HEARTBEAT_PROMPT) return null
+  if (typeof agentId !== 'string' || !isRetiredHeartbeatPrompt(prompt)) return null
   return value as HeartbeatTemplate
 }
 
@@ -49,7 +57,8 @@ export function checklistPrompt(content: string): string | null {
     .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .replace(/\n\s*\n/g, '\n\n')
     .trim()
-  return text.length > 0 ? text : null
+  // A checklist of just the reserved prompt would convert into a heartbeat again.
+  return text.length > 0 && !isRetiredHeartbeatPrompt(text) ? text : null
 }
 
 async function readChecklist(agentId: string): Promise<string | null> {
