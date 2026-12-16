@@ -1,13 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
-import { buildToolResponseFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
+import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import PermissionRequestComposer, { type PermissionRequestComposerRequest } from '../PermissionRequestComposer'
@@ -23,6 +24,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
       const template =
         {
           'agent.toolPermission.error.sendFailed': 'Failed to send your decision. Please try again.',
+          'agent.toolPermission.knowledge.unresolved': 'Unresolved target: folder is invalid or unavailable',
+          'agent.toolPermission.knowledge.unresolvedNotFound': 'Unresolved target: folder does not exist',
+          'agent.toolPermission.knowledge.unresolvedWrongBase':
+            'Unresolved target: folder does not belong to this knowledge base',
           'agent.toolPermission.reasonLabel': 'Reason for rejection (optional)',
           'agent.toolPermission.reasonPlaceholder': 'Tell the Agent what to do instead',
           'agent.toolPermission.risk.title': 'What this does',
@@ -82,25 +87,41 @@ const part = {
   approval: { id: 'approval-1' }
 } as unknown as CherryMessagePart
 
-function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}): PermissionRequestComposerRequest {
-  const toolResponse: NormalToolResponse = {
-    id: 'call-1',
-    toolCallId: 'call-1',
-    status: 'pending',
-    arguments: { command: 'pnpm test' },
-    tool: {
-      id: 'call-1',
-      name: 'CustomTool',
-      type: 'builtin'
-    }
+function makeToolCall(
+  overrides: {
+    id?: string
+    name?: string
+    toolType?: 'builtin' | 'mcp' | 'provider'
+    input?: unknown
+    canonical?: ToolCallView['canonical']
+    mcp?: ToolCallView['identity']['mcp']
+  } = {}
+): ToolCallView {
+  const toolCallId = overrides.id ?? 'call-1'
+  const name = overrides.name ?? 'CustomTool'
+  return {
+    id: toolCallId,
+    identity: {
+      toolCallId,
+      wireName: name,
+      displayName: name,
+      toolType: overrides.mcp ? 'mcp' : (overrides.toolType ?? 'builtin'),
+      ...(overrides.mcp ? { mcp: overrides.mcp } : {})
+    },
+    ...(overrides.canonical ? { canonical: overrides.canonical } : {}),
+    input: overrides.input ?? { command: 'pnpm test' },
+    execution: { phase: 'awaiting-approval', approvalId: 'approval-1' },
+    turnEnded: false
   }
+}
 
+function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}): PermissionRequestComposerRequest {
   return {
     messageId: 'message-1',
     toolCallId: 'call-1',
     approvalId: 'approval-1',
     title: 'CustomTool',
-    toolResponse,
+    toolCall: makeToolCall(),
     match: {
       part,
       state: 'approval-requested',
@@ -171,11 +192,9 @@ describe('PermissionRequestComposer', () => {
   it('keeps clean raw tool previews with approvalOptions carried out-of-band', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const request = makeRequest({
+      toolCall: makeToolCall({ input: { command: 'pnpm build' } }),
       approvalOptions: [{ optionId: 'session', decision: 'acceptForSession', name: 'Allow for session' }]
     })
-    request.toolResponse.arguments = {
-      command: 'pnpm build'
-    }
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.getByText(/pnpm build/)).toBeVisible()
     expect(screen.queryByText(/localPermissionOptions/)).not.toBeInTheDocument()
@@ -184,22 +203,24 @@ describe('PermissionRequestComposer', () => {
   it('shows the canonical tool operation without protocol envelope and returns the original grant ID', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const request = makeRequest({
-      canonicalTool: {
-        kind: 'write',
-        title: 'Write report',
-        filePath: '/tmp/report.txt',
-        content: 'report body',
-        status: 'pending'
-      },
+      toolCall: makeToolCall({
+        input: {
+          file_path: '/tmp/report.txt',
+          content: 'report body'
+        },
+        canonical: {
+          kind: 'write',
+          title: 'Write report',
+          filePath: '/tmp/report.txt',
+          content: 'report body',
+          status: 'pending'
+        }
+      }),
       approvalOptions: [{ optionId: 'once', decision: 'accept', label: 'allow_once', name: 'Allow once' }]
     })
-    request.toolResponse.arguments = {
-      file_path: '/tmp/report.txt',
-      content: 'report body'
-    }
     render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
     expect(screen.getByText('/tmp/report.txt')).toBeVisible()
-    expect(screen.getByText('report body')).toBeVisible()
+    expect(await screen.findByText('report body')).toBeVisible()
     expect(screen.queryByText('localAcpTool')).not.toBeInTheDocument()
     expect(screen.queryByText('localPermissionOptions')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '允许一次' }))
@@ -243,10 +264,10 @@ describe('PermissionRequestComposer', () => {
 
     const nextRequest = makeRequest({
       approvalId: 'approval-2',
+      toolCall: request.toolCall,
       approvalOptions: request.approvalOptions,
       match: { ...makeRequest().match, approvalId: 'approval-2' }
     })
-    nextRequest.toolResponse.arguments = request.toolResponse.arguments
     rerender(<PermissionRequestComposer request={nextRequest} onRespond={onRespond} />)
 
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -263,13 +284,7 @@ describe('PermissionRequestComposer', () => {
     return makeRequest({
       title: 'Bash',
       commandPolicy,
-      toolResponse: {
-        id: 'bash-call-1',
-        toolCallId: 'bash-call-1',
-        status: 'pending',
-        arguments: { command },
-        tool: { id: 'Bash', name: 'Bash', type: 'builtin' }
-      }
+      toolCall: makeToolCall({ id: 'bash-call-1', name: 'Bash', input: { command } })
     })
   }
 
@@ -414,21 +429,18 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer
         request={makeRequest({
           title: 'lookup_docs',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'mcp-call-1',
-            toolCallId: 'mcp-call-1',
-            status: 'pending',
-            arguments: { query: 'composer' },
-            tool: {
-              id: 'docs-server__lookup_docs',
-              name: 'lookup_docs',
-              description: 'Search project documentation.',
-              type: 'mcp',
+            name: 'lookup_docs',
+            toolType: 'mcp',
+            input: { query: 'composer' },
+            mcp: {
               serverId: 'docs-server',
               serverName: 'Docs',
-              inputSchema: { type: 'object', properties: {}, required: [] }
+              toolName: 'lookup_docs',
+              description: 'Search project documentation.'
             }
-          }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -476,17 +488,17 @@ describe('PermissionRequestComposer', () => {
           }
         : { type: 'note', content: 'First note' })
     }
-    const toolResponse = buildToolResponseFromPart({
+    const toolCall = projectToolCall({
       type: `tool-${toolName}`,
       toolCallId: 'call-kb',
       state: 'approval-requested',
       input,
       approval: { id: 'approval-kb' }
     })
-    if (!toolResponse) throw new Error('Expected a pending tool response')
+    if (!toolCall) throw new Error('Expected a pending tool call')
 
     try {
-      render(<PermissionRequestComposer request={makeRequest({ toolResponse })} onRespond={vi.fn()} />)
+      render(<PermissionRequestComposer request={makeRequest({ toolCall })} onRespond={vi.fn()} />)
       const destinations = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
       await waitFor(() => {
         expect(
@@ -500,18 +512,128 @@ describe('PermissionRequestComposer', () => {
     }
   })
 
+  describe('knowledge write destinations', () => {
+    const baseId = 'knowledge-base'
+    const foreignFolder = {
+      baseId: 'other-base',
+      type: 'directory',
+      data: { source: '/fixture/Foreign Folder', relativePath: 'Foreign/Folder' }
+    }
+
+    function spyOnLookup() {
+      const get = vi.spyOn(dataApiService, 'get')
+      onTestFinished(() => {
+        get.mockRestore()
+      })
+      return get
+    }
+
+    async function checkDestinations(groupId: string, expected: string[], overrides: string[] = []) {
+      const note = { type: 'note', content: 'First note' }
+      const toolCall = projectToolCall({
+        type: 'tool-kb_manage',
+        toolCallId: 'call-kb',
+        state: 'approval-requested',
+        input: {
+          action: 'add',
+          baseId,
+          groupId,
+          ...(overrides.length ? { items: [note, ...overrides.map((id) => ({ ...note, groupId: id }))] } : note)
+        },
+        approval: { id: 'approval-kb' }
+      })
+      if (!toolCall) throw new Error('Expected a pending tool call')
+      const request = makeRequest({ toolCall })
+      const onRespond = vi.fn().mockResolvedValue(undefined)
+
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+      const destinations = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
+      await waitFor(() => {
+        expect(
+          within(destinations)
+            .getAllByRole('listitem')
+            .map((item) => item.textContent)
+        ).toEqual(expected)
+      })
+      return { request, onRespond }
+    }
+
+    it('explains a missing directory and still accepts approval', async () => {
+      const missingId = '019a4000-0000-7000-8000-000000000003'
+      spyOnLookup().mockRejectedValue(DataApiErrorFactory.notFound('KnowledgeItem', missingId))
+      const { request, onRespond } = await checkDestinations(missingId, ['Unresolved target: folder does not exist'])
+      const allow = screen.getByRole('button', { name: 'Allow' })
+      expect(allow).toBeEnabled()
+      fireEvent.click(allow)
+      await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
+      expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
+    })
+
+    it('explains a foreign directory without exposing its name or path', async () => {
+      const foreignId = '019a4000-0000-7000-8000-000000000004'
+      spyOnLookup().mockResolvedValue({ id: foreignId, ...foreignFolder })
+      await checkDestinations(foreignId, ['Unresolved target: folder does not belong to this knowledge base'])
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled()
+    })
+
+    it('keeps inherited and overridden destinations in order and distinguishes lookup failures', async () => {
+      const valid = '019a4000-0000-7000-8000-000000000005'
+      const missing = '019a4000-0000-7000-8000-000000000006'
+      const foreign = '019a4000-0000-7000-8000-000000000007'
+      const file = '019a4000-0000-7000-8000-000000000008'
+      const failed = '019a4000-0000-7000-8000-000000000009'
+      spyOnLookup().mockImplementation(async (path: string) => {
+        switch (path) {
+          case `/knowledge-items/${valid}`:
+            return { id: valid, baseId, type: 'directory', data: { source: '/fixture/Inherited' } }
+          case `/knowledge-items/${missing}`:
+            throw DataApiErrorFactory.notFound('KnowledgeItem', missing)
+          case `/knowledge-items/${foreign}`:
+            return { id: foreign, ...foreignFolder }
+          case `/knowledge-items/${file}`:
+            return { id: file, baseId, type: 'file', data: { source: '/fixture/file.txt' } }
+          case `/knowledge-items/${failed}`:
+            throw DataApiErrorFactory.notFound('Handler', failed)
+          default:
+            throw new Error(`Unexpected lookup: ${path}`)
+        }
+      })
+      await checkDestinations(
+        valid,
+        [
+          'Inherited',
+          'Unresolved target: folder does not exist',
+          'Unresolved target: folder does not belong to this knowledge base',
+          'Unresolved target: folder is invalid or unavailable',
+          'Unresolved target: folder is invalid or unavailable'
+        ],
+        [missing, foreign, file, failed]
+      )
+    })
+
+    it('keeps the name of a same-base directory being deleted', async () => {
+      const id = '019a4000-0000-7000-8000-000000000010'
+      spyOnLookup().mockResolvedValue({
+        id,
+        baseId,
+        type: 'directory',
+        status: 'deleting',
+        data: { source: '/fixture/Archive' }
+      })
+      await checkDestinations(id, ['Archive'])
+    })
+  })
+
   it('renders the ExitPlanMode plan in the approval preview', () => {
     render(
       <PermissionRequestComposer
         request={makeRequest({
           title: 'ExitPlanMode',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'exit-plan-call-1',
-            toolCallId: 'exit-plan-call-1',
-            status: 'pending',
-            arguments: { plan: '# Release plan\n\n1. Run the focused tests' },
-            tool: { id: 'ExitPlanMode', name: 'ExitPlanMode', type: 'builtin' }
-          }
+            name: 'ExitPlanMode',
+            input: { plan: '# Release plan\n\n1. Run the focused tests' }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -527,17 +649,11 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer
         request={makeRequest({
           title: 'Clean up the old build output',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'bash-call-1',
-            toolCallId: 'bash-call-1',
-            status: 'pending',
-            arguments: { command: 'rm -rf ./dist' },
-            tool: {
-              id: 'Bash',
-              name: 'Bash',
-              type: 'builtin'
-            }
-          }
+            name: 'Bash',
+            input: { command: 'rm -rf ./dist' }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -557,17 +673,11 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer
         request={makeRequest({
           title: 'Run the focused tests',
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'bash-call-1',
-            toolCallId: 'bash-call-1',
-            status: 'pending',
-            arguments: { command: 'pnpm test' },
-            tool: {
-              id: 'Bash',
-              name: 'Bash',
-              type: 'builtin'
-            }
-          }
+            name: 'Bash',
+            input: { command: 'pnpm test' }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -754,20 +864,17 @@ describe('PermissionRequestComposer', () => {
       return makeRequest({
         approvalId,
         title: name,
-        toolResponse: {
+        toolCall: makeToolCall({
           id: 'call-1',
-          toolCallId: 'call-1',
-          status: 'pending',
-          arguments: args,
-          tool: {
-            id: `${serverId}__${name}`,
-            name,
-            type: 'mcp',
+          name,
+          toolType: 'mcp',
+          input: args,
+          mcp: {
             serverId,
             serverName: serverId,
-            inputSchema: { type: 'object', properties: {}, required: [] }
+            toolName: name
           }
-        }
+        })
       })
     }
 
@@ -912,23 +1019,18 @@ describe('PermissionRequestComposer', () => {
     render(
       <PermissionRequestComposer
         request={makeRequest({
-          canonicalTool: {
-            kind: 'generic',
-            title: 'Write',
-            status: 'pending',
-            blocks: [{ type: 'markdown', text: 'Requesting approval to write **tool_kimi.txt**' }]
-          },
-          toolResponse: {
+          toolCall: makeToolCall({
             id: 'acp-write-1',
-            toolCallId: 'acp-write-1',
-            status: 'pending',
-            arguments: {},
-            tool: {
-              id: 'WriteFile',
-              name: 'WriteFile',
-              type: 'provider'
+            name: 'WriteFile',
+            toolType: 'provider',
+            input: {},
+            canonical: {
+              kind: 'generic',
+              title: 'Write',
+              status: 'pending',
+              blocks: [{ type: 'markdown', text: 'Requesting approval to write **tool_kimi.txt**' }]
             }
-          }
+          })
         })}
         onRespond={vi.fn()}
       />
@@ -986,27 +1088,29 @@ describe('PermissionRequestComposer', () => {
 
   it('previews host-delegated terminal commands without disclosing environment values', () => {
     const request = makeRequest({
-      canonicalTool: {
-        kind: 'generic',
+      toolCall: makeToolCall({
         name: 'terminal/create',
-        category: 'shell',
-        title: '/bin/bash -c git status',
-        status: 'pending',
-        args: {
+        input: {
           command: '/bin/bash',
           args: ['-c', 'git status'],
           cwd: '/workspace',
           env: ['GATEWAY_TOKEN']
+        },
+        canonical: {
+          kind: 'generic',
+          name: 'terminal/create',
+          category: 'shell',
+          title: '/bin/bash -c git status',
+          status: 'pending',
+          args: {
+            command: '/bin/bash',
+            args: ['-c', 'git status'],
+            cwd: '/workspace',
+            env: ['GATEWAY_TOKEN']
+          }
         }
-      }
+      })
     })
-    request.toolResponse.tool.name = 'terminal/create'
-    request.toolResponse.arguments = {
-      command: '/bin/bash',
-      args: ['-c', 'git status'],
-      cwd: '/workspace',
-      env: ['GATEWAY_TOKEN']
-    }
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
 
     const preview = screen.getByTestId('permission-preview')
@@ -1335,27 +1439,24 @@ describe('PermissionRequestComposer', () => {
   })
 
   it('renders full ACP terminal argv and cwd in ShellCommandPreview', () => {
-    const toolResponse: NormalToolResponse = {
-      id: 'call-1',
-      toolCallId: 'call-1',
-      status: 'pending',
-      tool: { id: 'call-1', name: 'Bash', type: 'provider' },
-      arguments: {
-        command: 'git',
-        args: ['commit', '-m', 'hello world'],
-        cwd: '/workspace/repo',
-        env: []
-      }
-    }
     const request = makeRequest({
-      toolResponse,
-      canonicalTool: {
-        kind: 'shell',
-        rawName: 'Terminal',
-        title: 'Terminal',
-        command: "git commit -m 'hello world'",
-        cwd: '/workspace/repo'
-      }
+      toolCall: makeToolCall({
+        name: 'Bash',
+        toolType: 'provider',
+        input: {
+          command: 'git',
+          args: ['commit', '-m', 'hello world'],
+          cwd: '/workspace/repo',
+          env: []
+        },
+        canonical: {
+          kind: 'shell',
+          rawName: 'Terminal',
+          title: 'Terminal',
+          command: "git commit -m 'hello world'",
+          cwd: '/workspace/repo'
+        }
+      })
     })
 
     render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)

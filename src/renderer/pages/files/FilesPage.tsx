@@ -16,6 +16,7 @@ import { dataApiService } from '@data/DataApiService'
 import { useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { FilePreview } from '@renderer/components/FilePreview'
+import { workspaceContentHeaderClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { ipcApi } from '@renderer/ipc'
 import { requestBatchedFileMutation } from '@renderer/services/fileBatchMutation'
@@ -963,7 +964,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           }}>
           <PageHeader
             title={activeFilterLabel}
-            className="relative mb-0 h-9 pb-1 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']"
+            className={workspaceContentHeaderClassName}
             action={
               <div className="flex shrink-0 items-center gap-2">
                 {!isImageGrid && selectedIds.size > 0 && (
@@ -976,10 +977,9 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                 )}
                 <Button
                   variant="outline"
-                  size="sm"
                   onClick={() => void handleUploadClick()}
-                  className="h-7 -translate-y-px gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground">
-                  <Upload className="size-3.5 translate-y-px" />
+                  className="rounded-lg text-muted-foreground hover:text-foreground focus-visible:text-foreground">
+                  <Upload className="size-3.5" />
                   <span>{t('files.upload')}</span>
                 </Button>
               </div>

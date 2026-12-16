@@ -62,12 +62,11 @@ async function readMarketplaceJson(response: Response): Promise<unknown> {
   }
 }
 
-function summarizeSkill(skill: CherrySkill) {
-  const cached = application.get('CacheService').getPersist('skill.marketplace.members')
-  const members = z
-    .array(z.object({ path: z.string(), name: z.string() }))
-    .nonempty()
-    .safeParse(cached?.[skill.id])
+const cachedMembersSchema = z.array(z.object({ path: z.string(), name: z.string() })).nonempty()
+
+function summarizeSkill(skill: CherrySkill, cachedMembers?: Record<string, unknown>) {
+  const cached = cachedMembers ?? application.get('CacheService').getPersist('skill.marketplace.members')
+  const members = cachedMembersSchema.safeParse(cached?.[skill.id])
   return summarizeMarketplaceSkill(skill, members.success ? members.data : undefined)
 }
 
@@ -79,7 +78,8 @@ export async function listMarketplaceSkills(input: { offset: number; limit: numb
   const page = await readMarketplace(url.href, async (response) =>
     CherrySkillPageSchema.parse(await readMarketplaceJson(response))
   )
-  return { items: page.items.map(summarizeSkill), pagination: page.pagination }
+  const cachedMembers = application.get('CacheService').getPersist('skill.marketplace.members')
+  return { items: page.items.map((skill) => summarizeSkill(skill, cachedMembers)), pagination: page.pagination }
 }
 
 export async function getMarketplaceSkill(id: string, readMembers = false): Promise<MarketplaceSkillDetail> {

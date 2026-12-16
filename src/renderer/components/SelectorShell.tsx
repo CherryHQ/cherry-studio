@@ -643,6 +643,7 @@ export function SelectorShell({
             onCloseAutoFocus={(event) => {
               if (presentationRef.current !== 'dialog') event.preventDefault()
             }}
+            onEscapeKeyDown={restContentProps.onEscapeKeyDown}
             onKeyDown={onKeyDown}
             data-selector-shell-content="true"
             data-testid={dataTestId}>

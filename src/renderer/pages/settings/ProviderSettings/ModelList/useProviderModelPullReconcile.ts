@@ -17,6 +17,8 @@ import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
 import { MODELS_BATCH_MAX_ITEMS } from '@shared/data/api/schemas/models'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { getRawModelId } from '@shared/utils/model'
+import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 import { chunkArray } from '../utils/chunkArray'
 import { getModelInUseAsDefaultUniqueModelId } from './errorMessage'
@@ -110,9 +112,12 @@ export function useProviderModelPullReconcile(providerId: string) {
     }
 
     return models.filter(
-      (model) => !remoteModelIds.has(model.id) && model.presetModelId != null && model.presetModelId !== ''
+      (model) =>
+        !remoteModelIds.has(model.id) &&
+        ((model.presetModelId != null && model.presetModelId !== '') ||
+          (provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))))
     )
-  }, [hasLoadedCompleteRemoteModels, models, remoteModelIds])
+  }, [hasLoadedCompleteRemoteModels, models, provider, remoteModelIds])
   const defaultModelIdList = useMemo(() => [...defaultModelIds], [defaultModelIds])
   const staleModelIds = useMemo(() => staleModels.map((model) => model.id), [staleModels])
 

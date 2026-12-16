@@ -22,6 +22,7 @@ import type { McpSkill } from '@shared/types/mcpSkills'
 
 export interface McpInteractionContext {
   windowId?: string
+  allowInteractiveAuthorization?: boolean
   topicId?: string
   sessionId?: string
   requestId?: string

@@ -202,13 +202,30 @@ describe('resolveProcessorConfig', () => {
   // A missing model is fixable in one click; a missing platform API never is.
   // The two must not share a message — the platform wording sent users hunting
   // for an OS problem when all they had to do was download the model.
-  it('distinguishes a missing local model from an unsupported platform', () => {
+  it('reports missing local document OCR guidance in the current app language', () => {
     isLocalModelReadyMock.mockReturnValue(false)
 
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+    expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
+      new Error(
+        '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
+      )
+    )
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
     expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
       new Error(
         'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
           'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+      )
+    )
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'pt-PT')
+    expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
+      new Error(
+        'O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, ' +
+          'clique em «Descarregar» e, em seguida, selecione «Reindexar». ' +
+          'As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
       )
     )
     expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')

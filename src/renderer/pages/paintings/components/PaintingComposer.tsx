@@ -361,7 +361,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider)
+  const maskSupported = supportsMaskedEditing(painting.model, provider, model)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && maskSupported
   const hasMask = !!painting.maskDataUrl
   const isSvgOutput =
     typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
@@ -377,7 +378,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   }, [firstImageId, hasMask, onConfigChange])
   useEffect(() => {
     if (!maskEditable) setMaskEditorOpen(false)
-  }, [maskEditable])
+    // A model still loading may override a mask-incompatible provider default.
+    if (hasMask && provider && model && !maskSupported) onConfigChange({ maskDataUrl: undefined })
+  }, [maskEditable, hasMask, provider, model, maskSupported, onConfigChange])
 
   // `unknown` while the model is still resolving from the async catalog; `accept`
   // once it resolves to an edit-capable model, `reject` otherwise. Drives the
@@ -567,7 +570,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
  */
 const PaintingComposer: FC<PaintingComposerProps> = (props) => {
   const { painting } = props
-  const { models } = useModels(painting.providerId ? { providerId: painting.providerId } : undefined)
+  const { models } = useModels()
   const model = useMemo(
     () =>
       painting.model
