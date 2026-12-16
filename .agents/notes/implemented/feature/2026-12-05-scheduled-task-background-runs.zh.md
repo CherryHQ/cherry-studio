@@ -33,7 +33,7 @@ Status: implemented
 | 新建会话 | 关闭 `reuseSession` | 空上下文 | 为这份报告新建的对话（§4） |
 
 - 存储和开关保持不变。绑定的对话由用户选择，或由第一次运行创建（§10）。绑定的对话丢失时，下一次运行创建并绑定一个新对话。
-- 频道订阅者收到的是接收方智能体的转述回复（§4），从不收到报告或运行的流式输出，因此频道消息要等转述轮回复后才发出。没有报告的运行不向频道发送任何内容。现有的 `[Task failed]` 通知不变。
+- 频道订阅者收到的是接收方智能体的转述回复（§4），从不收到报告或运行的流式输出，因此频道消息要等转述轮回复后才发出。没有报告的运行不经转述发送任何内容。有频道的任务，其运行仍可以自己调用 `notify`，直接把消息发到这些频道。现有的 `[Task failed]` 通知不变。
 - 运行从不等待用户确认。运行无人值守，每个工具调用都按无人值守规则决定（[runAgentTask.ts](../../../../src/main/ai/agents/runAgentTask.ts) 中的 `autoApproveHeadlessTools`）。
 - 运行的提示词说明这次运行是怎样开始的（[scheduledTriggerFraming.ts](../../../../src/main/ai/agents/scheduledTriggerFraming.ts)）。手动运行和补跑会被告知现在不是计划时间，因此定在 7:30 的提醒不会在别的时间写成“现在是 7:30”。
 
@@ -55,7 +55,7 @@ Status: implemented
 - 每个 runtime 在回合结束时强制这份 schema：Claude Code 通过 Agent SDK 的 `outputFormat`，Codex 在提示词回合上通过 `turn/start` 的 `outputSchema`（[protocol.ts](../../../../packages/agent-runtime-codex/src/protocol.ts)），Pi Durable 通过根会话上的 `cherry.task-result` yield hook，并要求一次更正。在 Claude Code 上，用尽 SDK 结构化输出重试次数的回合以没有有效结果的运行结束，而不是失败。ACP 没有输出 schema，因此 ACP 智能体在最终回复里以 JSON 返回同一个对象，这只能依赖提示词。
 - 完成了工作却没有给出有效结果的运行，把去掉首尾空白的最终回复保留为报告，因此格式不对的结果从不丢掉报告；这样的运行不记录概要。最终回复为空视为没有报告。
 - 报告为 null 的已完成运行以 `completed` 结束、不产生报告，也不投递任何内容。
-- 失败、取消、超时、跳过、合并和错过的运行不投递任何内容。它们带着原因出现在审计、管理页和现有的失败通知中，不进入对话上下文。
+- 失败、取消、超时、跳过、合并和错过的运行不投递任何内容。它们带着原因出现在审计和管理页中，不进入对话上下文。失败、取消和超时的运行还会发出现有的失败通知；跳过、合并和错过的运行不发通知。
 
 ### 4. 报告投递与转述轮
 
@@ -68,9 +68,9 @@ Status: implemented
 
 ### 5. 开始时间与重叠
 
-- 运行在触发时间开始，只受现有的 `agent:<agentId>` 并发上限限制。被该上限挡住的运行记为 `queued`。
+- 运行在触发时间开始，除非 job 系统把它挡住：现有的 `agent:<agentId>` 并发上限、同时运行 50 个 job 的全局上限，或者所有后台 job 被暂停（例如备份期间）。被挡住的运行记为 `queued`。
 - 使用已有会话的运行不与之前的报告串行。运行 fork 的是它开始时绑定对话的样子（§2）。如果上一份报告还在等对话空闲，这次 fork 就不包含它；绑定对话里的转述轮仍能看到两份报告。
-- 同一任务有运行正在进行时，该任务的新运行从不开始。这由审计的开始写入决定，这样的运行记为 `coalesced`，且不开始。
+- 同一任务有运行正在进行时，该任务的新运行不会开始。这由审计的开始写入决定，这样的运行记为 `coalesced`，且不开始。该写入失败时，运行照常开始，审计失败不会让一次触发丢失。
 - 忙碌的绑定对话从不推迟或跳过运行。运行在自己的会话中开始，只有投递等待对话空闲。复用会话的 `session-busy` 跳过和溢出时释放都已去掉。
 - `skipped` 只保留给拥有者被禁用这一不该运行的情况。
 
@@ -101,12 +101,12 @@ Status: implemented
 | `contextSource`、`contextReason` | `fork` 或 `fresh`，以及使用已有会话的运行为何从空上下文开始 |
 | `report` | `none`、`pending`、`relayed`、`relay-failed` 或 `undelivered` |
 | `reportSessionId`、`reportMessageId` | 承载报告的对话和投递消息，`ON DELETE SET NULL` |
-| `summary` | 写给用户的一句话概要（§3）；运行未完成或没有给出有效结果时为空 |
+| `summary` | 写给用户的一句话概要（§3）；运行未完成或没有给出有效结果时为空。从升级前回填的运行保留其 job 存下的回复摘录 |
 
 - 写入点：[AgentTaskRunService.ts](../../../../src/main/data/services/AgentTaskRunService.ts) 在入队、开始、结束和转述时按 `jobId` upsert。`onMissed` 在每次启动补跑检测时写一行 `missed`，带上 `missedCount`（实际错过的触发时间个数，上限 10,000）和 `lastFireAt`，且不执行任何运行。启动时，一次对账把 job 行和审计行联查，修复丢失了终态写入的行，并回填升级前的运行。
 - 保留期：审计行保留 180 天。对已完成的运行，`agentTaskJobHandler.onSettled` 调用 `AgentJobsService.releaseRunSession`，在话题的终态派发结束后，以受跟踪的后台工作永久删除其会话。报告不是 `undelivered` 的已完成运行，其会话都可以释放。投递位于接收方对话中，只以软引用记录发送方（[agentSessionMessage.ts](../../../../src/main/data/db/schemas/agentSessionMessage.ts) 的 `deliverySenderSessionId`），因此删除后照常转述。其他已结束运行的会话（包括失败、超时、中断、取消和未送达的报告）从 `coalesce(finishedAt, scheduledAt)` 起保留 7 天（`RETAINED_RUN_SESSION_MS`），以便排查失败。审计行保留并清空 `runSessionId`。保留期清理只删除由 `runSessionId` 关联、未进入回收站的 `background` 会话，因此从不删除绑定对话或报告对话，也从不删除仍被其他会话引用的工作区（§6）。与回收站清除一样，删除运行会话会释放不再被其他会话使用的工作区环境。崩溃后重放的运行会删除被它替换的运行会话。
 - 每日运行的 `agent.task-run-retention` 任务（[agentTaskRunRetentionJobHandler.ts](../../../../src/main/ai/agents/agentTaskRunRetentionJobHandler.ts)）在 03:30 执行，启动后会补跑一次，且只注册一次。它逐个删除因会话忙碌或崩溃而遗留的运行会话，以及超过 7 天的会话，每批 50 个，因此一个忙碌的会话不会挡住其余会话。之后，它按每批 500 行清除计划时间早于 180 天、且运行会话已不存在的审计行。
-- 删除任务时，先清除它的运行会话，中止并等待仍在其中运行的工作结束，再删除计划，审计行随之级联删除。删除对话框提供“同时删除 N 个相关会话”，默认不勾选，只在数量大于零时显示。相关会话是该任务所属智能体的存活对话，要么绑定到该任务，要么根据运行记录收到过它的报告。勾选时，它们随任务移入归档。不勾选时，报告对话保留；绑定的对话可能是用户原有的对话（§10），只解除绑定、不关闭，作为普通对话保留。旧版本中每次运行新建的对话无论是否勾选都会移入归档，否则计划的 `ON DELETE SET NULL` 会把它们一次性全部放进智能体的列表（[AgentSessionService.ts](../../../../src/main/data/services/AgentSessionService.ts) 中的 `listLegacyRunConversationIds`）。
+- 删除任务时，先清除它的运行会话，中止并等待仍在其中运行的工作结束，再删除计划，审计行随之级联删除。删除对话框提供“同时删除 N 个相关会话”，默认不勾选，只在数量大于零时显示。相关会话是该任务所属智能体的存活对话，要么绑定到该任务，要么根据运行记录收到过它的报告。勾选时，它们像任何对话归档一样随任务移入归档，所以仍在回复的对话会让删除失败，任务保留。不勾选时，报告对话保留；绑定的对话可能是用户原有的对话（§10），只解除绑定、不关闭，作为普通对话保留。旧版本中每次运行新建的对话无论是否勾选都会移入归档，否则计划的 `ON DELETE SET NULL` 会把它们一次性全部放进智能体的列表（[AgentSessionService.ts](../../../../src/main/data/services/AgentSessionService.ts) 中的 `listLegacyRunConversationIds`）。
 - 读模型读取审计表：桌面端任务日志、远程 Task API 的运行列表（`agentTaskQueries.ts`）和运行通知（`agentTaskNotification.ts`）。远程映射保持已发布的 schema：跳过或合并的运行映射为结果为 skipped 的已完成运行，中断的运行映射为失败，错过的触发因为从未运行而不列出。已完成的远程运行，其结果指向接收其报告的对话；没有报告机制之前的运行则指向其运行会话。已取消运行的 `finishedAt` 是请求停止的时间，与桌面端的显示一致，因为任务调度的恢复可能要到下次启动才结算该任务记录。
 
 ### 8. 智能体查询入口
@@ -118,10 +118,10 @@ Status: implemented
 
 ### 9. 心跳已下线
 
-- 心跳不再是一个概念。智能体的 `heartbeat_*` 设置、心跳页和创建步骤、`config` 工具的 `heartbeat` 字段、`ai.agent.heartbeat.*` 命令、`/agents/:agentId/heartbeat` 接口、计划同步与修复、保留 prompt 和名称、runtime 的 `heartbeat` 能力标记，以及心跳框定语都已删除。周期检查就是普通的定时任务。
+- 心跳不再是一个概念。智能体的 `heartbeat_*` 设置、心跳页和创建步骤、`config` 工具的 `heartbeat` 字段、`ai.agent.heartbeat.*` 命令、`/agents/:agentId/heartbeat` 接口、计划同步与修复、保留名称、runtime 的 `heartbeat` 能力标记，以及心跳框定语都已删除。保留 prompt 仍是保留字：任务命令拒绝它，仍带着它的 job 以 `retired-heartbeat` 跳过，不会发给模型。周期检查就是普通的定时任务。
 - `AgentJobsService.onInit` 在 JobManager 启动恢复之前等待 `convertHeartbeatSchedules()`（[heartbeatConversion.ts](../../../../src/main/ai/agents/heartbeatConversion.ts)）完成。它就地转换每个 prompt 去掉首尾空白后等于心跳保留 prompt 的 `agent.task` 计划，使其 id、job 历史、审计行和暂停状态得以保留。SQL 迁移做不到这一点，因为 `heartbeat.md` 位于智能体数据目录中。
-  - 清单有内容（`heartbeat.md` 去掉 HTML 注释和空行后不为空）的心跳，转换为以该清单为 prompt 的任务。它按应用语言命名为“<智能体名> 的心跳”（`agent.task.converted_heartbeat_name`），名称已被占用时改为唯一名称；保留原有间隔和超时，使用“使用已有会话”选项，在系统工作区中运行，不订阅频道。开启的心跳保持开启；暂停的心跳（包括熔断暂停或拥有者被归档）保持暂停并保留原因。
-  - 清单为空、缺失或无法读取，或其智能体行已不存在的心跳从未调用过模型，其计划直接删除。
+  - 清单有内容（`heartbeat.md` 去掉 HTML 注释和空行后不为空）的心跳，转换为以该清单为 prompt 的任务。它按应用语言命名为“<智能体名> 的心跳”（`agent.task.converted_heartbeat_name`），去掉计划名称保留的开头 `__`，名称已被占用时改为唯一名称；保留原有间隔和超时，使用“使用已有会话”选项，在系统工作区中运行，不订阅频道。开启的心跳保持开启；暂停的心跳（包括熔断暂停或拥有者被归档）保持暂停并保留原因。
+  - 清单为空、缺失、无法读取或只有保留 prompt，或其智能体行已不存在的心跳没有可转换的内容，其计划直接删除。
   - 带保留 prompt 的活动 job 会被取消。转换后的计划不再带保留 prompt，所以之后的启动不会再找到要转换的计划。
   - 从迁移 v1 数据的 v2.2.2 起，每次启动都会根据智能体的心跳设置同步这些计划，所以这些计划就是需要转换的全部，包括来自 v1 的心跳。
 - `heartbeat.md` 留在磁盘上，不再被读取。已存储的 `heartbeat_*` 键被忽略。
@@ -130,7 +130,7 @@ Status: implemented
 ### 10. 绑定用户选择的对话
 
 - 在“使用已有会话”选项下，任务表单列出该智能体仍存在的对话，标出已被其他任务使用的对话及该任务的名字，默认由第一次运行创建对话。这实现了 #21190 的[会话选择器](../../proposed/feature/2026-11-13-scheduled-task-session-picker.md)。
-- 任务命令接受 `reuseSessionId`。所选对话必须是该任务所属智能体仍存在、且没有被其他任务使用的对话；否则命令失败，若被其他任务占用则报出该任务的名字。绑定在一个写事务中把任务的 `taskId` 关联从当前对话移到所选对话，任务改用该对话的工作区。传 `null` 解除绑定，下一次运行会创建对话；更新时不带 `reuseSessionId` 则保持绑定不变。
+- 任务命令接受 `reuseSessionId`。所选对话必须是该任务所属智能体仍存在、且没有被其他任务使用的对话；否则命令失败，若被其他任务占用则报出该任务的名字。绑定在一个写事务中把任务的 `taskId` 关联从当前对话移到所选对话，任务改用该对话的工作区。传 `null` 解除绑定，下一次运行会创建对话；更新时不带 `reuseSessionId` 则保持绑定不变。关闭“使用已有会话”或更换任务的工作区也会解除绑定，该对话作为普通对话保留。
 - `cron` 工具也能绑定对话。`add` 默认绑定调用方所在的对话，除非 `reuse_session` 为 false；`update` 带 `reuse_session: true` 时绑定调用方所在的对话；两个动作都可以用 `session_id` 指定同一智能体的另一个对话。调用方所在的对话已在接收其他任务的结果时，工具结果会说明这个任务的结果去往哪里，智能体就不会承诺把结果发到当前对话。
 - 绑定丢失从不会让触发失败（§1）。任务照常报告，新对话出现在智能体的列表里。
 - 从对话列表或历史记录归档或永久删除单个绑定的对话时，会询问是否同时删除它的任务，默认不勾选。任务在对话之后删除，效果与在管理页删除相同；恢复对话时只恢复对话本身。批量删除、删除工作目录分组和删除智能体时不会询问。
@@ -138,17 +138,17 @@ Status: implemented
 
 ### 11. 管理页与绑定的对话
 
-- 定时任务页面是一个管理页。它的侧栏列出“添加任务”、带未读数的“最近运行”，以及按状态分组的任务，每个任务行末尾显示状态（依次为进行中的运行、未读、失败）。“最近运行”先列出即将到来的触发，再按天分组、从新到旧列出所有任务的运行，可筛选为“全部”、“已完成”（所有已完成的运行，不论是否发了消息）或“失败和错过”。任务视图显示它的操作、所属智能体、根据审计统计的最近 7 天运行结果，以及它的运行。运行列表只占一个 Tab 停靠点，方向键、Home 和 End 在行间移动。
-- 页面不嵌入对话。报告已送达的运行，在“工作”里打开其对话并定位到报告标记。保留了运行会话的运行打开运行过程弹窗，显示该会话的回复和工具调用，并说明只有未成功完成的运行记录保留运行过程，以及还有几天会被保留期清理。
+- 定时任务页面是一个管理页。它的侧栏列出“添加任务”、带未读数的“最近运行”，以及按状态分组的任务，每个任务行末尾显示状态（依次为进行中的运行、未读、失败）。“最近运行”先列出即将到来的触发，再按天分组、从新到旧列出所有任务的运行，可筛选为“全部”、“已完成”（所有已完成的运行，不论是否发了消息）或“失败和错过”。任务视图显示它的操作、所属智能体、根据审计统计的最近 7 天运行结果（一条错过记录只计其落在这 7 天内的触发），以及它的运行。运行列表只占一个 Tab 停靠点，方向键、Home 和 End 在行间移动。
+- 页面不嵌入对话。报告已送达的运行，在其对话未归档时，在“工作”里打开该对话并定位到报告标记。旧版本中在对话里执行的运行打开那个对话。保留了后台运行会话的运行打开运行过程弹窗，显示本次运行自己的回复和工具调用（不含 fork 复制进来的历史），并说明只有未成功完成的运行记录保留运行过程，以及还有几天会被保留期清理。
 - 已转述的报告在其任务结果通知未读时即为未读。读过或清除该通知，或打开接收该报告的对话，都会把它标为已读。除此之外不存储其他未读状态。
-- 绑定的对话显示其任务的状态。它在列表中的那一行以进行中的运行、“已暂停”、“已结束”或下一次运行时间结尾；该行自身的待审批、正在回复或出错状态优先显示，未读的行保留任务状态并显示未读点。对话顶栏可打开该任务。输入框上方提示排队或进行中的运行及其已运行的时长，任务暂停或错过时提供管理任务的入口。
+- 绑定的对话显示其任务的状态。它在列表中的那一行以进行中的运行、“已暂停”、“已结束”或下一次运行时间结尾；该行自身的待审批、正在回复或出错状态优先显示，未读的行保留任务状态并显示未读点。对话顶栏可打开该任务。输入框上方提示进行中的运行及其已运行的时长，排队中的运行显示为即将运行；任务暂停或错过时提供管理任务的入口。
 - 运行从不等待用户（§1），因此两处界面都没有 #27567 草图中的“待确认”状态。
 
 | 读取接口 | 返回内容 |
 |---|---|
 | `GET /agent-task-runs` | 跨任务或单个任务的审计行，从新到旧分页，每行带任务名、智能体、报告状态、接收报告的对话和消息，以及未读标记 |
 | `GET /agent-task-runs/attention` | 每个任务的未读报告数，以及排队或进行中的运行及其开始时间 |
-| `GET /agent-task-runs/:runId/process` | 运行记录所指运行会话中的回复和工具调用（从旧到新），以及保留期何时清理它。会话接口不提供后台会话 |
+| `GET /agent-task-runs/:runId/process` | 运行记录所指后台运行会话中的回复和工具调用（不含 fork 复制进来的历史，从旧到新），以及保留期何时清理它。会话接口不提供后台会话 |
 | `GET /agent-task-conversations` | 绑定了对话的任务 |
 | `GET /agent-tasks/:taskId` | 任务及其最近 7 天的运行结果 |
 | `GET /agent-tasks/:taskId/related-conversations` | 删除对话框可以随任务一起归档的会话数量 |
@@ -156,7 +156,7 @@ Status: implemented
 ### 12. 升级
 
 - 任务不需要迁移选项：开启 `reuseSession` 的任务使用已有会话，并把原有对话作为绑定对话；未开启的任务使用新建会话。心跳按 §9 转换。
-- 迁移 `0058_agent_task_run` 创建 `agent_task_run`，`0059_agent_session_workspace_index` 为 §6 的引用检查给会话工作区加索引。启动对账会用 GC 后尚存的 job 行回填审计行；更早的历史无法恢复。
+- 迁移 `0058_agent_task_run` 创建 `agent_task_run`，`0059_agent_session_workspace_index` 为 §6 的引用检查给会话工作区加索引。启动对账会用 GC 后尚存的 job 行回填审计行，并把每次运行存下的回复摘录作为概要；更早的历史无法恢复。
 - 旧版本中每次运行新建的对话保留其 `taskId`，仍可阅读，且仍不出现在普通列表中。
 - 携带旧 payload 的排队 job 按新规则运行。
 - 发布说明要写明的行为变化：
@@ -264,7 +264,7 @@ Status: implemented
 
 - AC1 — `taskRunSession.test.ts`（真实数据库）为新建会话、fork 和空上下文三种运行打开带 `taskId` 的 `background` 运行会话；`runAgentTask.test.ts` 的运行会话用例组和重写后的 `runAgentTask.visibility.test.ts` 确认没有运行过程写入对话；把运行建成 `conversation` 会让它们变红。
 - AC2 — `publication.test.ts` 把最近一条可 fork 的回复 fork 到归属任务的后台会话，与源会话共享工作区且不复制；`taskRunSession.test.ts` 保留绑定的工作区、环境和模型。Electron：对绑定了所选对话的任务执行“立即运行”，审计记录 `context_source = fork`。
-- AC3 — `taskRunSession.test.ts` 覆盖 `runtime-unsupported`、`no-forkable-reply` 和 `fork-failed`，每种都在绑定的工作区和环境中从空上下文开始，仍投递到绑定的对话；因取消而失败的 fork 不打开降级会话。未在 Electron 中用本地智能体验证。
+- AC3 — `taskRunSession.test.ts` 覆盖 `runtime-unsupported`、`no-forkable-reply` 和 `fork-failed`，每种都在绑定的工作区和环境中从空上下文开始，报告目标仍是绑定的对话；因取消而失败的 fork 不打开降级会话；`runAgentTask.test.ts` 的 `delivers the report of an existing-session run to the bound conversation` 投递到这个目标。未在 Electron 中用本地智能体验证。
 - AC4 — `AgentSessionMessageService.scheduledRun.test.ts`（真实数据库）写入信封和审计关联，并结算每种转述结果；`agentUserContent.test.ts` 和 `localContent.test.ts` 为内置和本地 runtime 框定报告；`MessageGroup.test.tsx` 在每种消息样式下都只渲染标记、不显示报告原文；同一个定时运行测试让报告及其 fork 副本不进入全局搜索，`GlobalSearchMessagePreviewPanel.test.tsx` 把报告预览为标记。Electron：三个任务投递了报告，转述回复直接说出内容；在“工作”里打开运行会闪烁定位到它的标记。跨重启的存活依赖现有的持久投递路径，未针对定时运行重新验证。
 - AC5 — `runAgentTask.test.ts` 对报告为 null、回复为空或失败的运行不投递任何内容、不创建对话；`agentTaskJobHandler.test.ts` 对被合并的运行不启动任何内容。
 - AC6 — `taskRunResult.test.ts`、`AgentTaskRunService.test.ts`（只有已完成运行才存概要）、`agentSessionWarmup.test.ts`、Codex 的 `session.test.ts` 和 `CodexSessionHost.test.ts`、`PiDurableRuntimeConnection.native.test.ts`（真实 Durable 环境），以及 Claude Code 用例 `finishes the turn when Claude runs out of structured-output retries`；17 处故障注入各自让一个测试变红。
@@ -277,13 +277,13 @@ Status: implemented
 - AC13 — `AgentTaskRunService.test.ts` 的保留期用例组（可释放性、过期、审计清除）、`AgentJobsService.test.ts` 的运行保留用例组（真实生命周期、JobManager 和数据库：立即释放、周期清理、51 个会话的清理和环境释放）、`runAgentTask.test.ts` 的 `discards the session a replayed run replaces`，以及 `AgentSessionMessageService.scheduledRun.test.ts` 中发送方删除后照常转述；`MessageGroup.test.tsx` 只凭信封渲染标记。
 - AC14 — `cherryCron.integration.test.ts`（真实数据库和 AgentJobsService）只返回拥有者的行及原因和暂停原因，并拒绝其他智能体；`cherryAutonomyTools.test.ts` 检查投影、过滤和游标；`readConversation.test.ts` 读取后台运行会话。
 - AC15 — `AgentTaskService.integration.test.ts`、`agentTaskQueries.test.ts` 和 `agentTaskJobHandler.test.ts` 从审计读取日志、远程运行和通知，把新状态映射到已发布的 schema，并让已完成的远程运行指向其报告对话；`AgentSessionDeliveryService.test.ts` 只把转述流式发送到任务的频道。
-- AC16 — `runAgentTask.upgrade.test.ts` 在 `0058_agent_task_run` 之前播种数据库，迁移并对账后，复用任务的对话保持绑定并出现在列表中，逐次运行对话及其消息保持不变且不出现在列表中，旧 payload 的 job 以会 fork 和投递的后台运行执行。
-- AC17 — `AgentJobsService.test.ts` 和 `AgentLifecycleService.workspace.test.ts` 删除审计行和运行会话（中止忙碌的会话），保留报告对话，解绑绑定对话并让它保持普通对话，归档旧版本的逐次运行对话，并且只在用户要求时归档相关会话；`TaskDeleteConfirmDialog.test.tsx` 显示数量并传递用户的选择。
+- AC16 — `runAgentTask.upgrade.test.ts` 在 `0058_agent_task_run` 之前播种数据库，迁移并对账后，复用任务的对话保持绑定并出现在列表中，逐次运行对话及其消息保持不变且不出现在列表中，旧 payload 的 job 以后台运行执行，请求 fork 绑定的对话并把报告交给投递（运行时 fork 和投递为 mock）。
+- AC17 — `AgentJobsService.test.ts` 和 `AgentLifecycleService.workspace.test.ts` 删除审计行和运行会话（中止忙碌的会话），保留报告对话，解绑绑定对话并让它保持普通对话，归档旧版本的逐次运行对话，并且只在用户要求时归档相关会话，其中有对话仍在回复时拒绝删除，归档另一任务的绑定对话时刷新那个任务；`ai.test.ts` 把这一拒绝传给渲染进程；`TaskDeleteConfirmDialog.test.tsx` 显示数量并传递用户的选择。
 - AC18 — `heartbeatConversion.test.ts` 和 `AgentLifecycleService.recovery.test.ts` 中的初始化顺序测试；12 处故障注入全部让测试变红。
-- AC19 — 心跳的代码、接口、命令、能力标记、表单字段、页面和创建卡片都已删除；`pnpm typecheck` 通过，`i18n:unused:check` 报告没有未使用的键，保留 prompt 像任何任务 prompt 一样被转换。
+- AC19 — 心跳的代码、接口、命令、能力标记、表单字段、页面和创建卡片都已删除；`pnpm typecheck` 通过，`i18n:unused:check` 报告没有未使用的键。保留 prompt 仍是保留字：`AgentJobsService.test.ts` 在创建和更新时拒绝它，`runAgentTask.test.ts` 跳过带着它的 job，且不打开会话。
 - AC20 — `runAgentTask.test.ts` 的 `completes a run whose report could not be accepted and records the report as undelivered`、`AgentSessionMessageService.scheduledRun.test.ts` 的对话已删除用例，以及保留期用例组中从未被接受的用例（会话被保留）。
-- AC21 — `AgentJobsService.test.ts` 在创建和更新时绑定所选对话并采用其工作区，拒绝其他任务或其他智能体的对话，传 `null` 时解除绑定；`cherryCron.integration.test.ts` 在 `add` 和 `update` 时绑定调用方所在的对话；指定的 `session_id` 走同样的服务检查，没有单独的工具测试。Electron：选择器列出了智能体的对话，并标出了被其他任务使用的那一个。
-- AC22 — `AgentTaskRunService.test.ts` 在每种筛选下从新到旧列出所有任务的运行；`ScheduledTasksPage.test.tsx` 和 `ScheduledTasksPage.endStates.test.tsx` 把报告打开到其消息、把保留的运行打开到运行过程弹窗；`AgentTaskService.integration.test.ts` 从旧到新读取运行过程并返回 `clearsAt`。Electron：“最近运行”、筛选、超时运行的运行过程弹窗，以及在“工作”里打开报告。
+- AC21 — `AgentJobsService.test.ts` 在创建和更新时绑定所选对话并采用其工作区，拒绝其他任务或其他智能体的对话，传 `null` 时解除绑定；`cherryCron.integration.test.ts` 在 `add` 和 `update` 时绑定调用方所在的对话，也绑定智能体用 `session_id` 指定的对话，但不绑定其他智能体的或被其他任务使用的对话。Electron：选择器列出了智能体的对话，并标出了被其他任务使用的那一个。
+- AC22 — `AgentTaskRunService.test.ts` 在每种筛选下从新到旧列出所有任务的运行，并统计最近 7 天的结果，一条错过记录只计窗口内的触发；`ScheduledTasksPage.test.tsx` 和 `ScheduledTasksPage.endStates.test.tsx` 把报告打开到其消息、把保留的运行打开到运行过程弹窗；`AgentTaskService.integration.test.ts` 从旧到新读取运行过程并返回 `clearsAt`，fork 的运行从继承的历史之后开始列出步骤，旧版本的运行改为打开其对话。Electron：“最近运行”、筛选、超时运行的运行过程弹窗，以及在“工作”里打开报告。
 - AC23 — `AgentTaskRunService.test.ts` 在接收对话被打开之前把已送达的报告标为未读，`NotificationService.test.ts` 随通知把它标为已读。Electron：打开对话后未读数从 4 降到 1。
 - AC24 — `ScheduledTaskConversation.test.tsx`（进行中、排队、暂停和错过的提示，顶栏，行尾）和 `SessionItem.test.tsx`（状态优先级和未读点）。Electron：行尾状态、顶栏按钮和提示，包括可以点击的“管理任务”按钮。
 - AC25 — `runAgentTask.test.ts` 以 `headless` 和 `autoApproveHeadlessTools` 启动每次运行，`ScheduledTasksPage.endStates.test.tsx` 的运行行和任务状态没有待审批状态。
