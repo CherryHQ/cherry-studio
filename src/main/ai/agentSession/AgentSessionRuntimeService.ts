@@ -130,6 +130,7 @@ import {
   findProviderExchangeAttempt,
   finishProviderExchangeAttempt
 } from '../observability'
+import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
@@ -149,6 +150,7 @@ import type {
   AgentSessionUsageCapture,
   FollowupEditOwner
 } from '../runtime/types'
+import { NativeContextUnavailableError } from '../runtime/types'
 import type { AgentMessageStreamSource, AgentPartChange, ExecutionPart, MessageStreamEvent } from '../streamManager'
 import {
   finalizeInterruptedParts,
@@ -489,9 +491,13 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'ClaudeCodeWarmQueryManager',
   'AutomationReplService',
   'LocalAgentMcpBridgeService',
+  'TerminalService',
+  'AgentWorkspaceStorageService',
   'RuntimeActivityService'
 ])
 export class AgentSessionRuntimeService extends BaseService {
+  private readonly workspaceChanges = new Set<string>()
+  private readonly workspaceUsage = new WeakMap<AgentRuntimeConnection, string>()
   private readonly forks = new AgentSessionForkOperations()
   private readonly interactiveLocalSessions = new Map<WindowId, string>()
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
@@ -501,7 +507,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly autoSettledBeforePresentation = new Set<string>()
 
   assertSessionWritable(sessionId: string): void {
-    if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
+    if (this.workspaceChanges.has(sessionId) || this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing)
+      throw new AgentSessionEditError('busy')
   }
 
   assertSessionEditable(sessionId: string, ownEdit = false): void {
@@ -535,6 +542,17 @@ export class AgentSessionRuntimeService extends BaseService {
     const parts = snapshot.user.data.parts ?? []
     await validateEditedInput(parts)
     return { messageId, version: snapshot.version, parts }
+  }
+
+  async changeWorkspace<T>(sessionId: string, commit: () => Promise<T>): Promise<T> {
+    this.assertSessionWritable(sessionId)
+    if (this.isSessionBusy(sessionId)) throw new AgentSessionEditError('busy')
+    this.workspaceChanges.add(sessionId)
+    try {
+      return await commit()
+    } finally {
+      this.workspaceChanges.delete(sessionId)
+    }
   }
 
   editSession<T>(
@@ -2137,7 +2155,7 @@ export class AgentSessionRuntimeService extends BaseService {
    * `beginTurn`.
    */
   isSessionBusy(sessionId: string): boolean {
-    if (this.forks.edits.has(sessionId)) return true
+    if (this.workspaceChanges.has(sessionId) || this.forks.edits.has(sessionId)) return true
     const entry = this.entries.get(sessionId)
     if (!entry) return false
     return entry.closing === true || !!entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)
@@ -2942,46 +2960,58 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
-      // The owner's entry may still be closing; passing it lets a successful retry finish that close.
-      retryClose: (connection, sessionId) =>
-        this.closeRuntimeConnection(
-          connection,
-          [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection) ?? sessionId,
-          true
-        )
+      retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
     }
-    const connection = await driver.connect(request).catch((error: unknown) => {
+    const session = agentSessionService.getById(entry.sessionId)
+    const workspace = session.workspace
+    const cwd = getSessionWorkingDirectory(session)
+    const storage = application.get('AgentWorkspaceStorageService')
+    const usageId = await storage.acquireUsage({
+      sessionId: entry.sessionId,
+      cwd,
+      owner: { kind: 'runtime', contextId: attemptId }
+    })
+    let released = false
+    request.onStartupReleased = () => {
+      released = true
+    }
+    const connection = await driver.connect(request).catch(async (error: unknown) => {
+      if (
+        released ||
+        error instanceof NativeContextUnavailableError ||
+        (driver.type === 'local' && isAgentSessionWorkspaceError(error))
+      ) {
+        storage.releaseUsage(usageId)
+      } else {
+        storage.markUsageUnconfirmed(usageId)
+      }
       if (error instanceof LocalAgentSessionRestoreError)
         this.publishLocalSessionInfo(entry, null, { restoreUnavailable: true })
       throw error
     })
     const attempt = this.connectionAttempts.get(entry)
     const interrupt = attempt?.id === attemptId && attempt.interrupt
+    if (this.workspaceUsage.has(connection)) storage.releaseUsage(usageId)
+    else this.workspaceUsage.set(connection, usageId)
     const owner = connection.contextId && this.entryForContext(entry.sessionId, connection.contextId)
     if (owner && owner !== entry && this.currentConnection(owner) === connection) {
       if (this.isCurrentEntry(entry)) throw new AgentSessionEditError('busy')
       return false
     }
-    let staleLocal = false
-    if (connection.localRuntime) {
-      try {
-        staleLocal = (await connection.reconcile(target)) !== 'current'
-      } catch (error) {
-        await this.closeRuntimeConnection(connection, entry, false, interrupt)
-        throw error
-      }
-    }
-    if (
-      staleLocal ||
-      !this.isCurrentGeneration(entry, attemptId) ||
-      entry.closing ||
-      !this.connectionTargetEquals(entry, target)
-    ) {
-      await this.closeRuntimeConnection(connection, entry, false, interrupt)
-      return false
-    }
-
+    const stale = () =>
+      !this.isCurrentGeneration(entry, attemptId) || entry.closing || !this.connectionTargetEquals(entry, target)
     try {
+      const staleLocal = connection.localRuntime && !stale() && (await connection.reconcile(target)) !== 'current'
+      const current = staleLocal || stale() ? undefined : agentSessionService.getById(entry.sessionId)
+      if (
+        !current ||
+        current.workspace.id !== workspace.id ||
+        current.workspace.path !== workspace.path ||
+        getSessionWorkingDirectory(current) !== cwd
+      ) {
+        await this.closeRuntimeConnection(connection, entry, false, interrupt)
+        return false
+      }
       if (localOverrides && !(await this.restoreLocalSessionOverrides(entry, connection, attemptId, localOverrides))) {
         await this.closeRuntimeConnection(connection, entry, false, interrupt)
         return false
@@ -5655,6 +5685,26 @@ export class AgentSessionRuntimeService extends BaseService {
     void this.closeRuntimeConnection(connection, entry)
   }
 
+  private retryConnectionClose(connection: AgentRuntimeConnection, sessionId: string) {
+    // A retained archive close needs its original entry to finish after the connection drains.
+    const entry = [...this.allEntries()].find((owner) => this.currentConnection(owner) === connection)
+    return this.closeRuntimeConnection(connection, entry ?? sessionId, true)
+  }
+
+  async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    for (const [sessionId, connections] of this.failedClosures) {
+      for (const connection of connections) {
+        if (this.workspaceUsage.get(connection) !== usageId && !connection.ownsRecoveryUsage?.(usageId)) continue
+        await this.retryConnectionClose(connection, sessionId)
+        return true
+      }
+    }
+    for (const driver of runtimeDriverRegistry.getAgentSessionDrivers()) {
+      if (await driver.retryWorkspaceCleanup?.(usageId)) return true
+    }
+    return false
+  }
+
   private async closeRuntimeConnection(
     connection: AgentRuntimeConnection | undefined,
     owner: AgentSessionRuntimeEntry | string,
@@ -5689,6 +5739,11 @@ export class AgentSessionRuntimeService extends BaseService {
           : close()
       await Promise.race([
         Promise.resolve(closing).then(() => {
+          const usageId = this.workspaceUsage.get(connection)
+          if (usageId) {
+            this.workspaceUsage.delete(connection)
+            application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
+          }
           const failed = this.failedClosures.get(sessionId)
           const completedLate = failed?.delete(connection)
           this.failedClosureResumeTokens.delete(connection)
@@ -5706,6 +5761,8 @@ export class AgentSessionRuntimeService extends BaseService {
         })
       ])
     } catch (error) {
+      const usageId = this.workspaceUsage.get(connection)
+      if (usageId) application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(usageId)
       const failed = this.failedClosures.get(sessionId) ?? new Set<AgentRuntimeConnection>()
       failed.add(connection)
       if (resumeToken) this.failedClosureResumeTokens.set(connection, resumeToken)

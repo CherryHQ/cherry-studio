@@ -27,6 +27,7 @@ import {
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
+import { ToolText } from '../shared/GenericTools'
 import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator, toolPhaseToStatus } from '../shared/GenericTools'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
@@ -35,6 +36,7 @@ import { useToolOutputReference } from '../useToolCallPreview'
 
 interface Props {
   view: ToolCallView
+  responseText?: string
 }
 
 const TOOL_RESPONSE_RENDER_DELAY_MS = 40
@@ -42,7 +44,7 @@ const TOOL_ARGS_RENDER_DELAY_MS = 120
 const TOOL_RESPONSE_HIGHLIGHT_DELAY_MS = 220
 const logger = loggerService.withContext('MessageTools')
 
-const MessageMcpTool: FC<Props> = ({ view }) => {
+const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const rawOutput = getToolCallRawOutput(view)
   const deferredOutput = useToolOutputReference(rawOutput, view.identity.toolCallId)
   const [expanded, setExpanded] = useState(false)
@@ -189,6 +191,7 @@ const MessageMcpTool: FC<Props> = ({ view }) => {
               deferredOutput={deferredOutput}
               args={isStreaming ? partialArguments : input}
               isStreaming={isStreaming}
+              responseText={responseText}
               response={isDone || isError ? rawOutput : undefined}
             />
           </ToolResponseContainer>
@@ -313,7 +316,8 @@ const ToolResponseContent: FC<{
   args: unknown
   isStreaming: boolean
   response?: unknown
-}> = ({ isExpanded, args, isStreaming, response, deferredOutput }) => {
+  responseText?: string
+}> = ({ isExpanded, args, isStreaming, responseText, response, deferredOutput }) => {
   const [shouldRender, setShouldRender] = useState(false)
 
   useEffect(() => {
@@ -333,9 +337,10 @@ const ToolResponseContent: FC<{
       <ExpandedToolResponseContent
         args={args}
         isStreaming={isStreaming}
-        response={deferredOutput ? undefined : response}
+        responseText={responseText}
+        response={responseText !== undefined || deferredOutput ? undefined : response}
       />
-      {deferredOutput && (
+      {responseText === undefined && deferredOutput && (
         <>
           <DeferredMcpMedia resultRef={deferredOutput.$deferredToolResult} />
           <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
@@ -370,7 +375,8 @@ const ExpandedToolResponseContent: FC<{
   args: unknown
   isStreaming: boolean
   response?: unknown
-}> = ({ args, isStreaming, response }) => {
+  responseText?: string
+}> = ({ args, isStreaming, responseText, response }) => {
   const { t } = useTranslation()
   const { highlightCode } = useCodeStyle()
   const [showArgs, setShowArgs] = useState(false)
@@ -469,7 +475,9 @@ const ExpandedToolResponseContent: FC<{
             {entries.map(([key, value]) => (
               <tr key={key}>
                 <ArgKey>{key}</ArgKey>
-                <ArgValue>{formatArgPreviewValue(value)}</ArgValue>
+                <ArgValue>
+                  <ToolText text={formatArgPreviewValue(value)} live={isStreaming} />
+                </ArgValue>
               </tr>
             ))}
             {isStreaming && (
@@ -494,6 +502,14 @@ const ExpandedToolResponseContent: FC<{
       {renderArgsTable()}
 
       {/* Response */}
+      {showResponse && responseText !== undefined && (
+        <ResponseSection>
+          <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
+          <div className="whitespace-pre-wrap wrap-break-word text-xs leading-normal text-foreground">
+            {responseText}
+          </div>
+        </ResponseSection>
+      )}
       {response !== undefined &&
         response !== null &&
         (renderedResponse || responseImages.length > 0 || responseLinks.length > 0) && (

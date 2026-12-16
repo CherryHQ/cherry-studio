@@ -31,6 +31,7 @@ import { JobManager } from '@main/core/job/JobManager'
 import type { JobScheduleRegistrationInput } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
+import { getLocalAgentModelSelection } from '@shared/ai/localAgent'
 import type { Trigger } from '@shared/data/api/schemas/jobs'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import type { AgentTaskForm } from '@shared/ipc/schemas/ai'
@@ -185,6 +186,10 @@ describe('AgentJobsService', () => {
             pauseRuntimeTurn: () => {},
             abortAndDrain: async () => {}
           }
+        case 'AgentWorkspaceStorageService':
+          return { restoreWorkspaces: async (_workspaces: unknown[], activate: () => unknown) => activate() }
+        case 'TerminalService':
+          return { prepareReopenConversation: async () => {}, reopenConversation: async () => {} }
         case 'AgentSessionRuntimeService':
           return runtime
         case 'AgentSessionDeliveryService':
@@ -326,6 +331,45 @@ describe('AgentJobsService', () => {
     // browser policy during persistence must fail this test.
     const stored = agentProviderService.getBinding(id)
     expect(stored).toMatchObject({ ...settings, presetId: 'kilo', enabled: true })
+  })
+
+  it('drops an incompatible Cherry gateway model when restoring with an executable override', async () => {
+    const id = 'agent-preset-restore-gateway-override'
+    dbh.db.insert(agentTable).values({ id, type: 'local', name: 'Preset Kilo', instructions: '', orderKey: id }).run()
+    application.get('DbService').withWriteTx((tx) =>
+      agentProviderService.setBindingTx(tx, id, {
+        presetId: 'kilo',
+        enabled: true,
+        args: [],
+        env: {},
+        sourceModelId: 'test-provider::test-model',
+        sourceModelViaGateway: true
+      })
+    )
+    // Sanity: the Cherry gateway model is stored before restore.
+    expect(agentProviderService.getBinding(id)).toMatchObject({
+      sourceModelId: 'test-provider::test-model',
+      sourceModelViaGateway: true
+    })
+    await lifecycle.archiveAgent(id, { archiveSessions: true })
+
+    const restored = await lifecycle.restoreAgent(id, { executableOverride: '/valid/kilo', args: [], env: {} })
+
+    // The override bypasses the preset-managed launch that binds Cherry
+    // gateway models, so the restored agent must fall back to the CLI's own
+    // model instead of retaining an unlaunchable gateway selection.
+    expect(restored.id).toBe(id)
+    expect(restored.localRuntime).toMatchObject({
+      presetId: 'kilo',
+      enabled: true,
+      executableOverride: '/valid/kilo'
+    })
+    expect(restored.localRuntime?.sourceModelId).toBeUndefined()
+    expect(restored.localRuntime?.sourceModelViaGateway).toBeUndefined()
+    const stored = agentProviderService.getBinding(id)
+    expect(stored?.sourceModelId).toBeUndefined()
+    expect(stored?.sourceModelViaGateway).toBeUndefined()
+    expect(getLocalAgentModelSelection(stored!)).toEqual({ kind: 'native-default' })
   })
 
   it('refreshes workspace visibility after task creation, workspace changes and deletion', async () => {

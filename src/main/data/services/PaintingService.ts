@@ -57,7 +57,12 @@ interface PaintingFileSnapshot {
  * `files` is intentionally NOT in this map: file membership is owned by
  * `painting_file_ref`, not the painting row. The update path handles it separately.
  */
-export const UPDATE_PAINTING_FIELD_MAP: Array<keyof UpdatePaintingDto> = ['providerId', 'modelId', 'prompt']
+export const UPDATE_PAINTING_FIELD_MAP: Array<keyof UpdatePaintingDto> = [
+  'providerId',
+  'modelId',
+  'prompt',
+  'requestedSize'
+]
 
 function rowToPainting(row: PaintingRow, files: PaintingFiles, fileDataFingerprint?: string): Painting {
   return {
@@ -65,6 +70,7 @@ function rowToPainting(row: PaintingRow, files: PaintingFiles, fileDataFingerpri
     providerId: row.providerId,
     modelId: row.modelId,
     prompt: row.prompt,
+    requestedSize: row.requestedSize ?? undefined,
     files,
     ...(fileDataFingerprint ? { fileDataFingerprint } : {}),
     orderKey: row.orderKey,

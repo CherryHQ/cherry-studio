@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePersistCache } from '@data/hooks/useCache'
 import { TabIdContext, TabsContext, type Tab, type TabsContextValue } from '@renderer/hooks/tab'
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -128,6 +129,13 @@ describe('local agent settings navigation', () => {
     render(<LocalAgentDirectory />)
     expect(screen.getByText('Qoder')).toBeVisible()
     expect(screen.getByText('Qoder CN')).toBeVisible()
+  })
+
+  it('shows WorkBuddy Code when an earlier default name was saved', () => {
+    publishAgent(localAgent('Codebuddy Code', { presetId: 'codebuddy-code' }))
+    render(<LocalAgentDirectory />)
+    expect(screen.getByText('WorkBuddy Code')).toBeVisible()
+    expect(screen.queryByText('Codebuddy Code')).toBeNull()
   })
 
   it('runs TRAE terminal login even when ACP advertises an enterprise PAT method', async () => {
@@ -965,19 +973,34 @@ describe('local agent settings navigation', () => {
     )
   })
 
-  it.each(['matching', 'other', 'none'])('closes settings and reuses an agent tab: %s', async (existing) => {
+  it.each([
+    ['matching', false],
+    ['other', false],
+    ['none', false],
+    ['matching', true],
+    ['none', true],
+    ['pinned-other', true],
+    ['detached', true]
+  ] as const)('opens the agent conversation with Work tab %s and pinned directory %s', async (existing, pinned) => {
+    const user = userEvent.setup()
     publishAgent(localAgent('Claude Code', { presetId: 'claude' }, 'local-claude'))
     MockDataApiUtils.setCustomResponse('/agent-sessions/latest', 'GET', { session: { id: 'target-session' } })
-    let tabs: Tab[] = [{ id: 'settings', type: 'route', title: 'Settings', url: '/settings/local-agents' }]
-    if (existing !== 'none')
+    const source: Tab = pinned
+      ? { id: 'directory', type: 'route', title: 'Agents', url: '/app/local-agents', isPinned: true }
+      : { id: 'settings', type: 'route', title: 'Settings', url: '/settings/local-agents' }
+    let tabs: Tab[] = [source]
+    const detached = existing === 'detached'
+    if (existing !== 'none' && !detached)
       tabs.push({
         id: 'agent-tab',
         type: 'route',
         title: 'Agent',
+        isPinned: existing === 'pinned-other',
         url: `/app/agents?sessionId=${existing === 'matching' ? 'target-session' : 'other-session'}`
       })
-    tabs.push({ id: 'unrelated', type: 'route', title: 'Other', url: '/app/chat' })
-    let activeTabId = 'settings'
+    if (!detached) tabs.push({ id: 'unrelated', type: 'route', title: 'Other', url: '/app/chat' })
+    const pins = tabs.filter((tab) => tab.isPinned)
+    let activeTabId = source.id
     const context: TabsContextValue = {
       tabs,
       activeTabId,
@@ -995,7 +1018,11 @@ describe('local agent settings navigation', () => {
       },
       addTab: vi.fn(),
       closeTab: vi.fn(),
-      openTab: vi.fn(),
+      openTab: (url, options) => {
+        activeTabId = 'new-work'
+        tabs.push({ id: activeTabId, type: 'route', title: options?.title ?? url, url })
+        return activeTabId
+      },
       pinTab: vi.fn(),
       unpinTab: vi.fn(),
       reorderTabs: vi.fn(),
@@ -1004,15 +1031,30 @@ describe('local agent settings navigation', () => {
     }
     render(
       <TabsContext value={context}>
-        <TabIdContext value="settings">
-          <LocalAgentDirectory />
+        <TabIdContext value={source.id}>
+          <WindowFrameContext value={{ mode: detached ? 'window' : 'embedded' }}>
+            <LocalAgentDirectory routePath={pinned ? '/app/local-agents' : undefined} />
+          </WindowFrameContext>
         </TabIdContext>
       </TabsContext>
     )
-    await userEvent.click(await screen.findByRole('button', { name: '对话' }))
-    await waitFor(() => expect(tabs.some((tab) => tab.url.startsWith('/settings'))).toBe(false))
-    expect(tabs).toHaveLength(2)
-    expect(tabs.find((tab) => tab.id === activeTabId)?.url).toBe('/app/agents?sessionId=target-session')
+    await user.click(await screen.findByRole('button', { name: '对话' }))
+    if (detached) {
+      await waitFor(() =>
+        expect(ipcApi.request).toHaveBeenCalledWith('navigation.open_route_in_main', {
+          path: '/app/agents?sessionId=target-session'
+        })
+      )
+      expect(tabs).toEqual([source])
+      expect(activeTabId).toBe(source.id)
+      return
+    }
+    await waitFor(() =>
+      expect(tabs.find((tab) => tab.id === activeTabId)?.url).toBe('/app/agents?sessionId=target-session')
+    )
+    expect(tabs.filter((tab) => tab.isPinned)).toEqual(pins)
+    expect(tabs.some((tab) => tab.url.startsWith('/settings'))).toBe(false)
+    expect(tabs).toHaveLength(2 + pins.length)
     expect(tabs.find((tab) => tab.id === 'unrelated')?.url).toBe('/app/chat')
   })
 
@@ -1286,6 +1328,18 @@ describe('local agent settings navigation', () => {
     rerender(<LocalAgentDirectory />)
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
   })
+
+  it.each(['/app/local-agents', '/settings/local-agents'] as const)(
+    'keeps the agent directory on %s when selecting Codex',
+    async (routePath) => {
+      render(<LocalAgentDirectory routePath={routePath} />)
+
+      await userEvent.click(screen.getByRole('button', { name: /^Codex ·/ }))
+
+      expect(navigation.navigate).toHaveBeenCalledWith({ to: routePath, search: { id: 'codex' }, replace: true })
+      expect(screen.getByRole('heading', { name: 'Codex' })).toBeVisible()
+    }
+  )
 
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {
     const user = userEvent.setup()

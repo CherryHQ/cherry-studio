@@ -26,6 +26,7 @@ Status: implemented
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/services/codeCli/__tests__/LocalAgentInstallService.test.ts -t "managed"`：8 项通过，覆盖托管全局 prefix（`managed_runtime`）、托管包管理器命令（`managed_executable`）以及 registry 解析的 npm 三种情形，均返回带托管路径 `detail`。纯二进制 registry 条目（例如生产环境 OpenCode）按设计在 npm/uv 检查之前走二进制路径。
-- Regression — `pnpm test:renderer src/renderer/pages/code/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"`（2 项通过）、`-t "restores an archived preset agent with edited launch settings via Enable"`（1 项通过）与 `-t "keeps uninstall reachable for a disabled preset agent"`（1 项通过）：已归档预设智能体的设置入口保持可用，对话框可打开，启用操作携带修改后的启动设置完成恢复，检测到 CLI 路径时提供卸载。
+- Regression — `pnpm test:main src/main/services/cliHost/__tests__/LocalAgentInstallService.test.ts -t "managed"`：8 项通过，覆盖托管全局 prefix（`managed_runtime`）、托管包管理器命令（`managed_executable`）以及 registry 解析的 npm 三种情形，均返回带托管路径 `detail`。纯二进制 registry 条目（例如生产环境 OpenCode）按设计在 npm/uv 检查之前走二进制路径。
+- Regression — `pnpm test:renderer src/renderer/pages/localAgents/components/__tests__/LocalAgentDirectory.test.tsx -t "archived agent"`（2 项通过）、`-t "restores an archived preset agent with edited launch settings via Enable"`（1 项通过）与 `-t "keeps uninstall reachable for a disabled preset agent"`（1 项通过）：已归档预设智能体的设置入口保持可用，对话框可打开，启用操作携带修改后的启动设置完成恢复，检测到 CLI 路径时提供卸载。
+- Regression — `pnpm vitest run --project main src/main/ai/agents/__tests__/AgentJobsService.test.ts -t "executable override"`：修复后 1 项通过；撤销 `AgentProviderService` 中的网关清理后同一测试失败（`expected 'test-provider::test-model' to be undefined`），证明其可区分该故障。恢复后的 Kilo 预设回退到 CLI 自身模型（`native-default`），不再保留无法启动的 Cherry 网关选择。
 - `pnpm i18n:check`、`pnpm typecheck:node`、`pnpm typecheck:web`，以及相关文件的 oxlint/ESLint/oxfmt：全部通过。

@@ -66,7 +66,6 @@ export interface PartLayout {
   tail?: Range<AddressedEntry>
   lastProcess?: string
   openTail?: string
-  trailingAnswer?: boolean
   lastBody?: string
   side?: Range<AddressedEntry>
   pending?: Range<string>
@@ -161,7 +160,6 @@ export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout 
     lastProcess: right.lastProcess ?? left.lastProcess,
     openTail: right.lastBody !== undefined ? right.openTail : left.openTail,
     lastBody: right.lastBody ?? left.lastBody,
-    trailingAnswer: right.trailingAnswer ?? left.trailingAnswer,
     side: concat(left.side, right.side),
     pending: concat(left.pending, right.pending),
     status: right.status ?? left.status,

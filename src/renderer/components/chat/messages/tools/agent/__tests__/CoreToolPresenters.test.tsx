@@ -24,7 +24,11 @@ vi.mock('@renderer/components/CodeViewer', () => ({
 }))
 
 vi.mock('../AgentFileDiffView', () => ({
-  AgentFileDiffView: ({ filePath }: { filePath?: string }) => <div data-testid="agent-file-diff">{filePath}</div>
+  AgentFileDiffView: ({ filePath, hunks }: { filePath?: string; hunks?: unknown[] }) => (
+    <div data-testid="agent-file-diff" data-hunks={JSON.stringify(hunks)}>
+      {filePath}
+    </div>
+  )
 }))
 
 vi.mock('../TerminalChrome', () => ({
@@ -173,6 +177,33 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
 
     rerender(<AgentToolCallCard toolCallId="tc-1" toolName="TaskList" canonicalTool={listCanonical} status="done" />)
     expect(screen.getByText('TaskList')).toBeInTheDocument()
+
+    const offsetEdit = resolveCanonicalToolPresentation({
+      kind: 'edit',
+      filePath: '/src/offset.ts',
+      oldString: 'old',
+      newString: 'new',
+      oldStartLine: 42,
+      newStartLine: 42
+    })
+    expect(offsetEdit.key).toBe(AgentToolsType.Edit)
+    const { rerender: rerenderBody } = render(<>{offsetEdit.renderBody?.()}</>)
+    expect(screen.getByTestId('agent-file-diff')).toHaveAttribute(
+      'data-hunks',
+      JSON.stringify([{ oldString: 'old', newString: 'new', oldStartLine: 42, newStartLine: 42 }])
+    )
+
+    const offsetMultiEdit = resolveCanonicalToolPresentation({
+      kind: 'multi_edit',
+      filePath: '/src/offset.ts',
+      edits: [{ oldString: 'a', newString: 'b', oldStartLine: 10, newStartLine: 12 }]
+    })
+    expect(offsetMultiEdit.key).toBe(AgentToolsType.MultiEdit)
+    rerenderBody(<>{offsetMultiEdit.renderBody?.()}</>)
+    expect(screen.getByTestId('agent-file-diff')).toHaveAttribute(
+      'data-hunks',
+      JSON.stringify([{ oldString: 'a', newString: 'b', oldStartLine: 10, newStartLine: 12 }])
+    )
   })
 
   it('AC9: GrepTool parses POSIX and Windows paths with line jumps, shows path in header, and caps >200 lines', () => {

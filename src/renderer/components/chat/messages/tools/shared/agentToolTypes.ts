@@ -98,6 +98,8 @@ export interface FileEditInput {
   file_path: string
   old_string: string
   new_string: string
+  old_start_line?: number
+  new_start_line?: number
   replace_all?: boolean
 }
 export type FileEditOutput = Record<string, unknown>
@@ -402,6 +404,8 @@ export type MultiEditToolInput = {
   edits: Array<{
     old_string: string
     new_string: string
+    old_start_line?: number
+    new_start_line?: number
     replace_all?: boolean
   }>
 }

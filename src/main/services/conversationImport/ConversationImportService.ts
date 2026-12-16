@@ -11,7 +11,6 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { HistorySource } from '@shared/data/types/conversationImport'
 import type {
@@ -48,7 +47,7 @@ interface Scan {
 
 @Injectable('ConversationImportService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager'])
+@DependsOn(['WindowManager', 'AgentWorkspaceStorageService'])
 export class ConversationImportService extends BaseService {
   private readonly scans = new Map<string, Scan>()
 
@@ -304,9 +303,9 @@ export class ConversationImportService extends BaseService {
           if (end > Date.now()) throw new Error('clock_skew')
           if (end === Date.now()) await delay(1, undefined, { signal: scan.abort.signal })
           scan.abort.signal.throwIfAborted()
-          const result = agentWorkspaceStorageService.runWithAdmittedWorkspace(
-            item.directory,
-            (tx, resolveWorkspaceIdTx) => {
+          const result = application
+            .get('AgentWorkspaceStorageService')
+            .runWithAdmittedWorkspace(item.directory, (tx, resolveWorkspaceIdTx) => {
               const agent = agentService.getImportTargetTx(tx, preview.targetAgentId)
               if (end >= Date.now()) throw new Error('clock_skew')
               const existing = agentSessionService.findImportedTx(tx, session.source, session.originalSessionId)
@@ -357,8 +356,7 @@ export class ConversationImportService extends BaseService {
                 }))
               )
               return { sessionId, agentId: agent.id, existing: false }
-            }
-          )
+            })
           if (result.existing) {
             outcomes.push({ ref, status: 'existing', sessionId: result.sessionId, agentId: result.agentId })
             continue
