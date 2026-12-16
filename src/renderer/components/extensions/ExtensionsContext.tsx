@@ -34,6 +34,11 @@ export interface ExtensionsCustomMcpOptions {
   json?: string
 }
 
+export interface ExtensionsAddSourceOptions {
+  returnFocusTo?: HTMLElement | null
+  fallbackFocusTo?: HTMLElement | null
+}
+
 export interface RecentExtensionItem {
   id: string
   entityId: string
@@ -62,7 +67,7 @@ export interface ExtensionsContextValue {
   openAddCustomMcp: (opts?: ExtensionsCustomMcpOptions) => void
   openCreateSkill: () => void
   openLocalScan: () => void
-  openAddSource: () => void
+  openAddSource: (opts?: ExtensionsAddSourceOptions) => void
   openSkillMarketplaceDialog: () => void
 }
 
@@ -89,6 +94,12 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
 
   const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
+
+  const addSourceFocusRef = useRef<{
+    primary: HTMLElement | null
+    fallback: HTMLElement | null
+    added: boolean
+  } | null>(null)
 
   const refreshPluginsCatalog = useCallback(async () => {
     const requestId = ++catalogRequestIdRef.current
@@ -234,8 +245,30 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     void navigate({ to: '/app/marketplace/scan' })
   }, [navigate])
 
-  const openAddSource = useCallback(() => {
+  const openAddSource = useCallback(({ returnFocusTo, fallbackFocusTo }: ExtensionsAddSourceOptions = {}) => {
+    const active = document.activeElement
+    addSourceFocusRef.current = {
+      primary:
+        returnFocusTo instanceof HTMLElement
+          ? returnFocusTo
+          : active instanceof HTMLElement && active !== document.body
+            ? active
+            : null,
+      fallback: fallbackFocusTo instanceof HTMLElement ? fallbackFocusTo : null,
+      added: false
+    }
     setAddSourceOpen(true)
+  }, [])
+
+  const returnAddSourceFocus = useCallback(() => {
+    const focus = addSourceFocusRef.current
+    addSourceFocusRef.current = null
+    if (!focus) return
+
+    // The empty-state action can disappear after the dialog has already closed.
+    const { primary, fallback, added } = focus
+    if (fallback?.isConnected && (added || !primary?.isConnected)) fallback.focus()
+    else if (primary?.isConnected) primary.focus()
   }, [])
 
   const openSkillMarketplaceDialog = useCallback(() => {
@@ -335,10 +368,11 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         open={addSourceOpen}
         onClose={() => setAddSourceOpen(false)}
         onAdded={() => {
+          if (addSourceFocusRef.current) addSourceFocusRef.current.added = true
           setAddSourceOpen(false)
           toast.success(t('extensions.sources.added_success'))
         }}
-        onReturnFocus={() => {}}
+        onReturnFocus={returnAddSourceFocus}
       />
     </ExtensionsContext>
   )
