@@ -6,7 +6,7 @@ import {
 
 import type { SerializedError } from '../types/error'
 import { classifyErrorCategory, extractHttpStatus, isErrorCategory, type ErrorCategory } from '../utils/errorCategory'
-import { getSafeProviderErrorMessage } from './providerError'
+import { getProviderClassificationMessage, getProviderErrorCodes, getSafeProviderErrorMessage } from './providerError'
 
 const reasons: Partial<Record<ErrorCategory, AiFailureReason>> = {
   auth: 'auth',
@@ -49,7 +49,7 @@ export function toExecutionFailure(
     : isErrorCategory(error.claudeCodeExitCategory)
       ? error.claudeCodeExitCategory
       : classifyErrorCategory({
-          text: raw,
+          text: [getProviderClassificationMessage(raw), getProviderErrorCodes(error)].filter(Boolean).join('\n'),
           status,
           finishReason: typeof error.finishReason === 'string' ? error.finishReason : undefined
         })

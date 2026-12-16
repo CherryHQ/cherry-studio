@@ -411,6 +411,62 @@ describe('response processing diagnostics', () => {
     const frame = `data: ${body}`
     const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
 
+    it.each([
+      ['metadata', `event: error\nid: 4\nretry: 2000\n${frame}\n\ndata: [DONE]`, sentence],
+      ['heartbeat', `${frame}\n\n: keep-alive\n\ndata: [DONE]`, sentence],
+      ['multiple data lines', frame.replace('"error":', '"error":\ndata: '), sentence],
+      [
+        'combined with split code',
+        '\uFEFF:heartbeat\revent: error\rdata: {"error":{"code":\r: keep-alive\rdata: "data_inspection_failed","message":"Request declined."}}\rdata: [DONE]\r:heartbeat',
+        'Request declined.'
+      ]
+    ])('preserves the provider reason and content diagnosis with %s', (_variant, message, reason) => {
+      const responseBody = JSON.stringify({ error: { message, code: 'bad_request', type: 'invalid_request_error' } })
+      const api = wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
+      const serialized = serializeNestedProviderError(api) as SerializedError
+      expect(serialized).toMatchObject({ providerErrorCategory: 'content', message: reason })
+      expect(getSafeProviderErrorMessage(api)).toBe(reason)
+      const work = { name: 'Error', message: `400: ${responseBody}`, stack: null }
+      for (const error of [serialized, work]) {
+        expect(toExecutionFailure(error)).toMatchObject({ message: reason, failure: { reasonCode: 'content_filter' } })
+      }
+    })
+
+    it.each([
+      'event: error\ndata: {"error":{"message":"Invalid parameter: timeout"}}\n: keep-alive\ndata: [DONE]',
+      'data: {\n: comment\ndata: "prompt":"private","message":"Invalid parameter: timeout"}',
+      `${frame}\n\n${frame}`,
+      `${frame}\ndata: [DONE]\nevent: error`,
+      `foo: bar\n${frame}`,
+      `data: [DONE]\n${frame}`
+    ])('rejects unrelated or invalid frames without exposing their contents for %j', (message) => {
+      expect(getSafeProviderErrorMessage({ message })).toBe('')
+      const responseBody = JSON.stringify({ error: { message, code: 'bad_request' } })
+      expect(
+        serializeNestedProviderError(wrapper({ message: 'Bad Request', statusCode: 400, responseBody }))
+      ).toMatchObject({
+        providerErrorCategory: 'bad_request',
+        message: 'Bad Request'
+      })
+    })
+
+    it('does not report a rejected Work validation frame as a network failure', () => {
+      const message = 'event: error\ndata: {\n:heartbeat\ndata: "error":{"message":"Invalid parameter: timeout"}}'
+      const work = {
+        name: 'Error',
+        message: `400: ${JSON.stringify({ error: { message, code: 'bad_request' } })}`,
+        stack: null
+      }
+      expect(toExecutionFailure(work)).toMatchObject({
+        message: 'Execution failed',
+        failure: { reasonCode: 'unknown' }
+      })
+    })
+
+    it('keeps ordinary provider text that resembles event metadata', () => {
+      expect(getSafeProviderErrorMessage({ message: 'event: invalid_type' })).toBe('event: invalid_type')
+    })
+
     it.each(['\r\n\r\ndata: [DONE]\r\n\r\n', '\r\ndata: [DONE]', '\n\ndata:[DONE]', '\r data: [DONE]  '])(
       'preserves the moderation reason through serialization and execution failure with %j',
       (suffix) => {

@@ -1533,11 +1533,37 @@ required service tier.`
       const frame = `data: ${body}`
       renderRejection(frame + suffix, source)
 
+      expectModerationGuidance(sentence)
+    })
+
+    function expectModerationGuidance(sentence: string) {
       expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
       expect(screen.getByText(sentence)).toBeVisible()
       expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
       expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    }
+
+    describe.each(['Chat', 'Work'] as const)('%s SSE errors', (source) => {
+      const reason = 'Request declined.'
+      const frame = `data: ${JSON.stringify({ error: { code: 'data_inspection_failed', message: reason } })}`
+      it.each([`event: error\n${frame}`, `${frame}\n\n: keep-alive`, frame.replace('"code":', '"code":\ndata: ')])(
+        'shows the moderation reason and input guidance for %j',
+        (event) => {
+          renderRejection(`${event}\n\ndata: [DONE]`, source)
+
+          expectModerationGuidance(reason)
+        }
+      )
+
+      it('keeps settings recovery when a validation frame mentions timeout', () => {
+        renderRejection(
+          'event: error\ndata: {\n:heartbeat\ndata: "error":{"message":"Invalid parameter: timeout"}}\n\ndata: [DONE]',
+          source
+        )
+        expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+        expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+      })
     })
 
     it('keeps settings recovery for a non-moderation frame ending in DONE', () => {
