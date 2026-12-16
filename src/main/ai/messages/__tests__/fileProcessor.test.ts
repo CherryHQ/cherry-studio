@@ -317,3 +317,152 @@ describe('materializeNativeFilePart — repeated history images', () => {
     expect(first[2]).toBeNull()
   })
 })
+
+describe('materializeNativeFilePart — image compression', () => {
+  async function makeTexturedPng(width: number, height: number, options?: { transparentCorner?: boolean }) {
+    const raw = Buffer.allocUnsafe(width * height * 4)
+    let seed = 0x12345678
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) | 0
+        const offset = (y * width + x) * 4
+        const noise = (seed >>> 24) & 0x3f
+        raw[offset] = ((x >> 2) * 5 + noise) & 0xff
+        raw[offset + 1] = ((y >> 2) * 3 + noise) & 0xff
+        raw[offset + 2] = (((x + y) >> 3) * 7 + noise) & 0xff
+        raw[offset + 3] = options?.transparentCorner && x < 16 && y < 16 ? 0 : 255
+      }
+    }
+    return sharp(raw, { raw: { width, height, channels: 4 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+  }
+
+  it('leaves large PNG untouched when imageCompression is omitted', async () => {
+    const png = await makeTexturedPng(2200, 1400)
+    const part = filePart({
+      url: `data:image/png;base64,${png.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'screenshot.png'
+    })
+    const out = await materializeNativeFilePart(part)
+    expect(out).toEqual(part)
+  })
+
+  it('resizes and re-encodes opaque Retina screenshot to JPEG under full mode without modifying disk file', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-compress-'))
+    const imgPath = path.join(tmpDir, 'retina.png')
+    try {
+      const png = await makeTexturedPng(2880, 1800)
+      await fs.writeFile(imgPath, png)
+      const part = filePart({
+        url: pathToFileURL(imgPath).href,
+        mediaType: 'image/png',
+        filename: 'retina.png'
+      })
+      const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
+      expect(out?.mediaType).toBe('image/jpeg')
+      expect(out?.url.startsWith('data:image/jpeg;base64,')).toBe(true)
+      const originalDataUrlLength = `data:image/png;base64,${png.toString('base64')}`.length
+      expect(out!.url.length).toBeLessThan(originalDataUrlLength)
+
+      const outBytes = Buffer.from(out!.url.split(',')[1], 'base64')
+      expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2000, height: 1250 })
+      expect(await fs.readFile(imgPath)).toEqual(png)
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('protects readable short edge on long vertical screenshots under full mode', async () => {
+    const png = await makeTexturedPng(1200, 6000)
+    const part = filePart({
+      url: `data:image/png;base64,${png.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'long-page.png'
+    })
+    const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
+    expect(out?.mediaType).toBe('image/jpeg')
+    const outBytes = Buffer.from(out!.url.split(',')[1], 'base64')
+    const meta = await sharp(outBytes).metadata()
+    expect(meta.width).toBeGreaterThanOrEqual(768)
+    expect(meta.height).toBeLessThanOrEqual(4096)
+    expect(out!.url.length).toBeLessThan(part.url.length)
+  })
+
+  it('preserves pixel geometry while converting heavy opaque PNG to JPEG under preserve-geometry mode', async () => {
+    const png = await makeTexturedPng(2200, 1400)
+    const part = filePart({
+      url: `data:image/png;base64,${png.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'desktop.png'
+    })
+    const out = await materializeNativeFilePart(part, { imageCompression: 'preserve-geometry' })
+    expect(out?.mediaType).toBe('image/jpeg')
+    expect(out!.url.length).toBeLessThan(part.url.length)
+    const outBytes = Buffer.from(out!.url.split(',')[1], 'base64')
+    expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2200, height: 1400 })
+  })
+
+  it('preserves animated GIF frames and mediaType under full mode', async () => {
+    const raw = Buffer.concat([Buffer.alloc(24 * 24 * 3, 40), Buffer.alloc(24 * 24 * 3, 200)])
+    const gif = await sharp(raw, { raw: { width: 24, height: 48, channels: 3, pageHeight: 24 } })
+      .gif({ delay: [100, 200], loop: 2 })
+      .toBuffer()
+    const part = filePart({ url: `data:image/gif;base64,${gif.toString('base64')}`, mediaType: 'image/gif' })
+    const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
+    expect(out).toEqual(part)
+  })
+
+  it('keeps small transparent PNG untouched under full mode', async () => {
+    const png = await makeTexturedPng(128, 128, { transparentCorner: true })
+    expect(png.length).toBeLessThan(128 * 1024)
+    const part = filePart({
+      url: `data:image/png;base64,${png.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'icon.png'
+    })
+    const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
+    expect(out).toEqual(part)
+  })
+
+  it('isolates cache entries by compression mode and preserves mediaType on cache hits', async () => {
+    const png = await makeTexturedPng(2200, 1400)
+    const part = filePart({
+      url: `data:image/png;base64,${png.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'cached.png'
+    })
+
+    const noneOut = await materializeNativeFilePart(part)
+    const fullFirst = await materializeNativeFilePart(part, { imageCompression: 'full' })
+    const preserveOut = await materializeNativeFilePart(part, { imageCompression: 'preserve-geometry' })
+    const decodesBeforeHit = sharpCalls.count
+    const fullHit = await materializeNativeFilePart({ ...part }, { imageCompression: 'full' })
+
+    expect(noneOut?.mediaType).toBe('image/png')
+    expect(fullFirst?.mediaType).toBe('image/jpeg')
+    expect(preserveOut?.mediaType).toBe('image/jpeg')
+    expect(fullFirst?.url).not.toBe(preserveOut?.url)
+    expect(sharpCalls.count).toBe(decodesBeforeHit)
+    expect(fullHit).toEqual(fullFirst)
+  })
+
+  it('falls back to validated image when sharp fails during compression', async () => {
+    const png = await makeTexturedPng(2204, 1400)
+    const part = filePart({
+      url: `data:image/png;base64,${png.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'fallback.png'
+    })
+    const jpegSpy = vi.spyOn(sharp.prototype, 'jpeg').mockImplementationOnce(() => {
+      throw new Error('jpeg encode failed')
+    })
+    try {
+      const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
+      expect(out).toEqual(part)
+    } finally {
+      jpegSpy.mockRestore()
+    }
+  })
+})

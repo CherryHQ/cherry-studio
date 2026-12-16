@@ -83,7 +83,16 @@ Decided per file part in `prepareChatMessages`
   padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
   LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
-  image edge is below their minimum.
+  image edge is below their minimum. For CherryIN requests,
+  `AiService.streamText` additionally enables pre-send image compression on
+  `prepareChatMessages` (`full` mode for standard chat, downscaling long edges
+  above 2000 px while protecting short edges >= 768 px up to 4096 px on tall
+  screenshots and re-encoding opaque images >= 64 KiB or alpha images >= 128 KiB
+  as JPEG q82 only when strictly smaller; `preserve-geometry` mode for
+  caller-owned/gateway contexts so coordinate-based screenshots keep exact pixel
+  dimensions). Animated GIF/WebP inputs and image generation/editing paths stay
+  untouched, and the 512-entry `imageValidations` LRU keys by compression mode
+  plus SHA-256 digest while caching rewritten `mediaType` alongside `url`.
 - Unknown extensions undergo a conservative content sniff (binary detection +
   encoding confidence). Binary bytes or ambiguous legacy encodings get a short
   unsupported note instead of being decoded into mojibake.

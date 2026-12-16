@@ -735,6 +735,50 @@ describe('AiService', () => {
     })
   })
 
+  describe('CherryIN imageCompression routing', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    async function runStreamAndCaptureCompression(providerId: string, contextOwner?: 'caller') {
+      const service = createService()
+      const messages: NonNullable<AiStreamRequest['messages']> = [
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }
+      ]
+      vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId, providerSettings: {}, modelId: 'gpt-4o' },
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({ providerId, apiModelId: 'gpt-4o', endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] }),
+        plugins: [],
+        options: {},
+        hookParts: [],
+        nativeFileSupport: { image: true, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const prepareSpy = vi.spyOn(routing, 'prepareChatMessages').mockResolvedValue(messages)
+      vi.spyOn(Agent.prototype, 'stream').mockReturnValue(new ReadableStream())
+
+      try {
+        await service.streamText({
+          conversation: { id: 'conversation-1', topicId: 'topic-1' },
+          trigger: 'submit-message',
+          messageId: 'placeholder',
+          messages,
+          contextOwner,
+          requestOptions: { signal: new AbortController().signal }
+        })
+
+        return prepareSpy.mock.calls[0]?.[1]?.imageCompression
+      } finally {
+        prepareSpy.mockRestore()
+      }
+    }
+
+    it('enables full image compression for CherryIN chat and preserve-geometry for caller-owned contexts', async () => {
+      expect(await runStreamAndCaptureCompression('cherryin')).toBe('full')
+      expect(await runStreamAndCaptureCompression('cherryin', 'caller')).toBe('preserve-geometry')
+      expect(await runStreamAndCaptureCompression('openai')).toBeUndefined()
+    })
+  })
+
   it('forwards the runtime message source without converting it into chunks', async () => {
     const service = createService()
     const source = {

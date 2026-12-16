@@ -498,3 +498,39 @@ describe('Astra audio route restrictions', () => {
     }
   )
 })
+
+describe('prepareChatMessages — imageCompression forwarding', () => {
+  it('forwards imageCompression to materializeNativeFilePart for both managed and legacy parts', async () => {
+    getByIdMock.mockResolvedValue({ ext: 'png' })
+    resolveMock.mockImplementation(async (part) => part)
+
+    const managed = fileWithEntry('e1', 'managed.png', 'image/png')
+    const legacy: CherryMessagePart = {
+      type: 'file',
+      url: 'data:image/png;base64,AAAA',
+      mediaType: 'image/png',
+      filename: 'legacy.png'
+    }
+    const messages = [userMessage([managed, legacy])] as UIMessage[]
+
+    await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: ALL,
+      isToolCapable: true,
+      imageCompression: 'full'
+    })
+
+    expect(resolveMock).toHaveBeenNthCalledWith(1, managed, { imageCompression: 'full' })
+    expect(resolveMock).toHaveBeenNthCalledWith(2, legacy, { imageCompression: 'full' })
+
+    resolveMock.mockClear()
+    await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+
+    expect(resolveMock).toHaveBeenNthCalledWith(1, managed, undefined)
+    expect(resolveMock).toHaveBeenNthCalledWith(2, legacy, undefined)
+  })
+})

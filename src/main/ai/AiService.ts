@@ -76,8 +76,9 @@ import {
   isNonChatModel,
   isRerankModel
 } from '@shared/utils/model'
-import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
+import { isExternalCliProvider, isOllamaProvider, matchesPreset } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -917,6 +918,11 @@ export class AiService extends BaseService {
               mediaCapabilities
             })) ?? undefined)
           : undefined,
+      imageCompression: matchesPreset(provider, SystemProviderIds.cherryin)
+        ? request.contextOwner === 'caller'
+          ? 'preserve-geometry'
+          : 'full'
+        : undefined,
       signal
     })
 
