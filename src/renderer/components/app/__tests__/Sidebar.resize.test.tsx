@@ -1,13 +1,17 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { fireEvent, render } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { appSidebarPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import Sidebar from '../Sidebar'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
+
+const openWorkspaceMock = vi.fn()
 
 vi.mock('@renderer/hooks/tab', () => ({ useTabs: () => ({ activeTab: null, updateTab: vi.fn() }) }))
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
@@ -16,6 +20,7 @@ vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
 vi.mock('../sidebarShortcuts', () => ({
   useSidebarNavigationSnapshot: () => ({ url: '/' }),
   useResolvedSidebarShortcuts: () => [],
+  useSidebarActivationGateway: () => ({ openWorkspace: openWorkspaceMock }),
   useSidebarShortcutActivation: () => vi.fn(),
   useSidebarShortcutRegistry: () => ({ resolve: vi.fn() })
 }))
@@ -26,6 +31,7 @@ vi.mock('../../layout/ShellTabBarActions', () => ({
 
 beforeEach(() => {
   MockCacheUtils.resetMocks()
+  openWorkspaceMock.mockReset()
 })
 
 afterEach(() => {
@@ -87,5 +93,58 @@ describe('app Sidebar continuous resize', () => {
     fireEvent.mouseMove(document, { clientX: 240 })
     expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('170px')
     expect(cacheService.getPersist('ui.sidebar.width')).toBe(170)
+  })
+})
+
+describe('app Sidebar plugin entries navigation', () => {
+  it.each([
+    { layoutName: 'full layout', width: 170 },
+    { layoutName: 'icon layout', width: 48 }
+  ])('opens registered plugin sidebar page on click and middle-click in $layoutName', ({ width }) => {
+    cacheService.setPersist('ui.sidebar.width', width)
+    const DummyIcon = () => null
+    const DummyPage = () => null
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.sidebar-nav',
+        i18n: {
+          resources: {
+            'en-US': { 'sidebar.page_title': 'Fixture Page' }
+          }
+        },
+        setup(ctx) {
+          ctx.slots.register(appSidebarPageSlot, {
+            id: 'inbox',
+            titleKey: 'sidebar.page_title',
+            icon: DummyIcon,
+            component: DummyPage
+          })
+        }
+      })
+    )
+
+    try {
+      const { unmount } = render(<Sidebar />)
+      const button = screen.getByTestId('plugin-sidebar-entry-fixture.sidebar-nav-inbox')
+
+      fireEvent.click(button)
+      expect(openWorkspaceMock).toHaveBeenCalledTimes(1)
+      const [descriptor, mode] = openWorkspaceMock.mock.calls[0]
+      expect(descriptor).toMatchObject({ url: '/app/plugins/fixture.sidebar-nav/inbox' })
+      expect(descriptor.matchesCurrent('/app/plugins/fixture.sidebar-nav/inbox?tab=1')).toBe(true)
+      expect(descriptor.matchesTab('/app/plugins/fixture.sidebar-nav/other')).toBe(false)
+      expect(descriptor.matchesTab('https://cherry.local/app/plugins/fixture.sidebar-nav/inbox')).toBe(false)
+      expect(mode).toBe('current')
+
+      openWorkspaceMock.mockClear()
+      fireEvent.mouseDown(button, { button: 1 })
+      fireEvent(button, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
+      expect(openWorkspaceMock).toHaveBeenCalledTimes(1)
+      expect(openWorkspaceMock.mock.calls[0][0]).toMatchObject({ url: '/app/plugins/fixture.sidebar-nav/inbox' })
+      expect(openWorkspaceMock.mock.calls[0][1]).toBe('new-tab')
+      unmount()
+    } finally {
+      registration.dispose()
+    }
   })
 })
