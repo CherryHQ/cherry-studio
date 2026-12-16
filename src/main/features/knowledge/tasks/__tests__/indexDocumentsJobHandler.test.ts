@@ -729,4 +729,41 @@ describe('index-documents job handler', () => {
     expect(reservedPaths.has('source.pdf')).toBe(true)
     expect(reservedPaths.has('source.md')).toBe(false)
   })
+
+  it('emits knowledge.index_ready for BM25-only indexing when usesEmbeddings is false', async () => {
+    const onIndexReady = vi.fn()
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never, onIndexReady)
+    const base = createBase()
+    knowledgeBaseGetByIdMock.mockReturnValue(base)
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    knowledgeItemUpdateStatusMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    loadKnowledgeItemDocumentsMock.mockResolvedValueOnce([{ text: 'lexical content', metadata: {} }])
+    rebuildMaterialMock.mockResolvedValueOnce({
+      base,
+      item: createNoteItem(NOTE_ITEM_ID),
+      material: { relativePath: 'doc.md', sha256: 'abc' },
+      usesEmbeddings: false
+    })
+
+    const output = await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+    await handler.onSettled?.({
+      jobId: 'index-bm25',
+      type: 'knowledge.index-documents',
+      scheduleId: null,
+      parentId: null,
+      status: 'completed',
+      input: { baseId: 'kb-1', itemId: NOTE_ITEM_ID },
+      output,
+      error: null,
+      attempt: 1,
+      metadata: {}
+    })
+
+    expect(onIndexReady).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseId: 'kb-1',
+        itemId: NOTE_ITEM_ID
+      })
+    )
+  })
 })

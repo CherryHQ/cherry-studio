@@ -16,6 +16,7 @@ import {
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { ConversationNavigationPane } from '@renderer/components/chat/shell/ConversationNavigationPane'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
+import { McpEventTriggersPanel } from '@renderer/components/McpEventTriggersPanel'
 import {
   formatTaskCardTime,
   TASK_RUN_STATUS_KEYS,
@@ -32,8 +33,10 @@ import { useConversationShellPaneState } from '@renderer/hooks/useConversationSh
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import AgentChat from './AgentChat'
+import { McpEventTriggerDetailView } from './components/McpEventTriggerDetailView'
 import { ScheduledTaskGroup } from './components/ScheduledTaskSidebar'
 import { useAgentConversationBootstrap } from './useAgentConversationBootstrap'
 
@@ -95,6 +98,7 @@ export default function ScheduledTasksPage() {
   useCommandHandler('app.sidebar.toggle', shell.toggleShellPane, { enabled: isActiveTab })
   // Keep the lazy form mounted after first use so Dialog can finish its exit animation.
   const [createOpen, setCreateOpen] = useState<boolean>()
+  const [selectedEventSub, setSelectedEventSub] = useState<McpEventSubscriptionSummary | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const creatingConversation = useRef(false)
   const { createTask } = useCreateTask()
@@ -102,8 +106,16 @@ export default function ScheduledTasksPage() {
     refresh: ['/agent-sessions', '/agent-workspaces']
   })
   const ids = useMemo(
-    () => [...new Set([...active.tasks, ...paused.tasks, ...completed.tasks].map((item) => item.agentId))].sort(),
-    [active.tasks, paused.tasks, completed.tasks]
+    () =>
+      [
+        ...new Set([
+          ...active.tasks.map((item) => item.agentId),
+          ...paused.tasks.map((item) => item.agentId),
+          ...completed.tasks.map((item) => item.agentId),
+          ...(selectedEventSub ? [selectedEventSub.agentId] : [])
+        ])
+      ].sort(),
+    [active.tasks, paused.tasks, completed.tasks, selectedEventSub]
   )
   const { data: owners } = useQuery('/agents', { query: { ids, limit: 3 * TASKS_PAGE_LIMIT }, enabled: ids.length > 0 })
   const names = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent.name])), [owners])
@@ -117,7 +129,14 @@ export default function ScheduledTasksPage() {
     enabled: createOpen === true
   })
   const selectTask = (id: string) => {
+    setSelectedEventSub(null)
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
+  }
+  const selectEventSubscription = (sub: McpEventSubscriptionSummary) => {
+    setSelectedEventSub(sub)
+    if (taskId || runId) {
+      void navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
+    }
   }
   const startNewTaskConversation = async (agentId: string) => {
     if (creatingConversation.current) return
@@ -170,14 +189,28 @@ export default function ScheduledTasksPage() {
             onDeleted={handleTaskDeleted}
           />
         ))}
+        <McpEventTriggersPanel
+          selectedSubscriptionId={!taskId ? selectedEventSub?.id : null}
+          agentNames={names}
+          onSelect={selectEventSubscription}
+          onDeleted={(subId) => {
+            if (selectedEventSub?.id === subId) setSelectedEventSub(null)
+          }}
+          onSubscriptionUpdated={(updated) => {
+            setSelectedEventSub((current) => (current?.id === updated.id ? updated : current))
+          }}
+        />
       </div>
     </ConversationNavigationPane>
   )
+  const activeEventDetail = !taskId ? selectedEventSub : null
   const toolbar = (
     <div className="flex min-h-(--navbar-height) flex-wrap items-center gap-2 px-3 py-1.5">
       <ConversationSidebarToggleButton sidebarOpen={shell.shellPaneOpen} onSidebarToggle={shell.toggleShellPane} />
       <span className="min-w-0 flex-1 truncate text-sm font-medium">
-        {selectedTask?.name ?? t('settings.scheduledTasks.title')}
+        {activeEventDetail
+          ? `${activeEventDetail.serverName} · ${activeEventDetail.eventName}`
+          : (selectedTask?.name ?? t('settings.scheduledTasks.title'))}
       </span>
       {(explicitRun || (!runId && selectedTask?.runSummary)) && (
         <Tooltip content={runHint} placement="bottom" asChild>
@@ -305,7 +338,24 @@ export default function ScheduledTasksPage() {
         showResourceListControls={false}
         onStartNewTaskConversation={(agentId) => void startNewTaskConversation(agentId)}
         conversationToolbar={toolbar}
-        centerSurface={!conversation.session ? { content: storedResult } : null}
+        centerSurface={
+          activeEventDetail
+            ? {
+                content: (
+                  <McpEventTriggerDetailView
+                    subscription={activeEventDetail}
+                    agentName={names.get(activeEventDetail.agentId)}
+                    onOpenSession={(sid) => void navigate({ to: '/app/agents', search: { sessionId: sid } })}
+                    onDeleted={(subId) => {
+                      if (selectedEventSub?.id === subId) setSelectedEventSub(null)
+                    }}
+                  />
+                )
+              }
+            : !conversation.session
+              ? { content: storedResult }
+              : null
+        }
       />
       {conversation.session && !!error && (
         <div role="alert" className="flex items-center gap-2 px-3 py-1 text-sm">

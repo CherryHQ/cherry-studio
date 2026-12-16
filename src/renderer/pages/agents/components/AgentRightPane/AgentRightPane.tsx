@@ -180,6 +180,7 @@ import { AgentWorkbenchShortcuts } from './AgentWorkbenchShortcuts'
 import { getTabGroup, type WorkbenchDockGroup } from './agentWorkbenchTabLayout'
 import { AgentWorkbenchToolbar } from './AgentWorkbenchToolbar'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
+import { SessionMcpActivityProvider, useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
 import { useAgentPreviewUrl } from './useAgentPreviewUrl'
 import { useAgentSessionDetails } from './useAgentSessionDetails'
 import {
@@ -2577,18 +2578,20 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
         pending: desktopControls.pending,
         stopApp: desktopControls.stopApp
       }}>
-      <AgentSessionDetailsProvider
-        sessionId={meta.sessionId}
-        available={present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized}>
-        <AgentRunTaskStopsProvider>
-          <ProfileDetailsExclusivity />
-          <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
-          {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-            <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
-          )}
-          {children}
-        </AgentRunTaskStopsProvider>
-      </AgentSessionDetailsProvider>
+      <SessionMcpActivityProvider sessionId={meta.sessionId} agentId={meta.agentId}>
+        <AgentSessionDetailsProvider
+          sessionId={meta.sessionId}
+          available={present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized}>
+          <AgentRunTaskStopsProvider>
+            <ProfileDetailsExclusivity />
+            <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
+            {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
+              <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+            )}
+            {children}
+          </AgentRunTaskStopsProvider>
+        </AgentSessionDetailsProvider>
+      </SessionMcpActivityProvider>
     </DesktopControlsContext>
   )
 }
@@ -2650,6 +2653,7 @@ function AgentDetailsContent() {
   const cost = useAgentSessionCost(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
   const desktopControls = use(DesktopControlsContext)
+  const mcpActivity = useOptionalSessionMcpActivity()
   const refreshMissingUsage = useEffectEvent(async (sessionId: string) => {
     if (percentage !== null || compaction.status === 'compacting') return
     try {
@@ -2668,6 +2672,16 @@ function AgentDetailsContent() {
         desktopControls={desktopControls?.rows}
         pendingDesktopControls={desktopControls?.pending}
         stopDesktopControl={desktopControls?.stopApp}
+        mcpConnectors={mcpActivity?.connectors}
+        mcpSummary={mcpActivity?.summaryText}
+        mcpHasActiveActivity={mcpActivity?.hasActiveActivity}
+        mcpBusyId={mcpActivity?.busyId}
+        onRespondMcpTask={(taskId) => void mcpActivity?.openRespondTask(taskId)}
+        onCancelMcpTask={(taskId) => void mcpActivity?.cancelTask(taskId)}
+        onDismissMcpTask={mcpActivity?.dismissSettledTask}
+        onPauseMcpWatch={(subscriptionId) => void mcpActivity?.pauseWatch(subscriptionId)}
+        onResumeMcpWatch={(subscriptionId) => void mcpActivity?.resumeWatch(subscriptionId)}
+        onDeleteMcpWatch={(subscriptionId) => void mcpActivity?.deleteWatch(subscriptionId)}
         contextUsage={
           usage?.used ? (
             <AgentContextUsageSummary

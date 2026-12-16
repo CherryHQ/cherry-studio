@@ -21,7 +21,7 @@ import { isSensitiveKey } from '@shared/utils/redaction'
 import type { OffsetPaginationResponse } from '../types'
 import type { OrderEndpoints } from './_endpointHelpers'
 import { AgentSessionWorkspaceSourceSchema } from './agentWorkspaces'
-import { type JobSnapshot, TriggerSchema } from './jobs'
+import { type JobSnapshot, TimeTriggerSchema } from './jobs'
 
 // ============================================================================
 // Field atoms (shared validators reused across entity and DTO schemas)
@@ -200,8 +200,8 @@ export const ScheduledTaskEntitySchema = z.strictObject({
   agentId: z.string(),
   name: z.string(),
   prompt: z.string(),
-  /** Discriminated union — see TriggerSchema for {cron|interval|once} shape. */
-  trigger: TriggerSchema,
+  /** Discriminated union — see TimeTriggerSchema for {cron|interval|once} shape. */
+  trigger: TimeTriggerSchema,
   timeoutMinutes: z.number(),
   workspace: AgentSessionWorkspaceSourceSchema,
   /**

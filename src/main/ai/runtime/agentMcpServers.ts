@@ -73,6 +73,7 @@ export function buildAgentMcpServers(
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
+    agentId: agent.id,
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,

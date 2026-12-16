@@ -3759,13 +3759,22 @@ export class AgentSessionMessageService {
     receiverSessionId: string
     content: string
     replyPolicy?: AgentSessionDeliveryReplyPolicy
+    wakeupKind?: 'mcp-task' | 'mcp-events'
+    autoApproveHeadlessTools?: boolean
+    readonlyEventTurn?: boolean
+    permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+    beforePersist?: (tx: DbOrTx) => void
+    onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
   }): AgentSessionMessageEntity {
     const content = input.content.trim()
     if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
 
-    const saved = application
-      .get('DbService')
-      .withWriteTx((tx) => this.acceptSessionDeliveryTx(tx, { ...input, content }))
+    const saved = application.get('DbService').withWriteTx((tx) => {
+      input.beforePersist?.(tx)
+      const msg = this.acceptSessionDeliveryTx(tx, { ...input, content })
+      input.onPersist?.(tx, msg)
+      return msg
+    })
 
     this.publishDeliveryMutation(
       [{ sessionId: saved.sessionId, messageId: saved.id, kind: 'membership' }],
@@ -3844,6 +3853,10 @@ export class AgentSessionMessageService {
       receiverSessionId: string
       content: string
       replyPolicy?: AgentSessionDeliveryReplyPolicy
+      wakeupKind?: 'mcp-task' | 'mcp-events'
+      autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
+      permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
     }
   ): AgentSessionMessageEntity {
     const [sender] = tx
@@ -3917,7 +3930,13 @@ export class AgentSessionMessageService {
       sourceMessageId: null,
       outcome: null,
       error: null,
-      statusAt
+      statusAt,
+      ...(input.wakeupKind ? { wakeupKind: input.wakeupKind } : {}),
+      ...(input.autoApproveHeadlessTools !== undefined
+        ? { autoApproveHeadlessTools: input.autoApproveHeadlessTools }
+        : {}),
+      ...(input.readonlyEventTurn !== undefined ? { readonlyEventTurn: input.readonlyEventTurn } : {}),
+      ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
     }
 
     const replyAnchor =

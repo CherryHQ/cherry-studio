@@ -85,7 +85,7 @@ export const jobTable = sqliteTable(
     metadata: text({ mode: 'json' }).$type<Record<string, unknown>>().notNull().default({}),
     timeoutMs: integer(),
     // Per-job override of the handler's startup recovery; null follows the handler.
-    recovery: text().$type<'abandon' | 'retry'>(),
+    recovery: text().$type<'abandon' | 'retry' | 'external'>(),
     ...createUpdateTimestamps
   },
   (t) => [
