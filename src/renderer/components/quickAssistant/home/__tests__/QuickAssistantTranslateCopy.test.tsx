@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ChangeEventHandler } from 'react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ChangeEventHandler, PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
@@ -59,29 +60,45 @@ const controls = { hide: vi.fn(), setPinned: vi.fn(), subscribeShown: () => vi.f
 const copy = { name: 'quickAssistant.footer.copy_last_message' }
 const writeText = vi.fn()
 
-function pressC(target: HTMLElement = document.body) {
-  fireEvent.keyDown(target, { key: 'c', code: 'KeyC' })
-  fireEvent.keyUp(target, { key: 'c', code: 'KeyC' })
+let user: ReturnType<typeof userEvent.setup>
+
+function WithOutsideButton({ children }: PropsWithChildren) {
+  return (
+    <>
+      <button type="button">outside</button>
+      {children}
+    </>
+  )
 }
 
-function openFeature(route: string) {
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'hello' } })
-  fireEvent.click(screen.getByRole('button', { name: 'quickAssistant.feature.' + route }))
+function outside() {
+  return screen.getByRole('button', { name: 'outside' })
 }
 
-function expectBlocked(target?: HTMLElement) {
-  pressC(target)
+async function openFeature(route: string) {
+  await user.type(screen.getByRole('textbox'), 'hello')
+  await user.click(screen.getByRole('button', { name: 'quickAssistant.feature.' + route }))
+}
+
+async function pressC(target: HTMLElement) {
+  target.focus()
+  expect(document.activeElement).toBe(target)
+  await user.keyboard('c')
+}
+
+async function expectBlocked(target = outside()) {
+  await pressC(target)
   expect.soft(writeText).not.toHaveBeenCalled()
   expect.soft(toast.success).not.toHaveBeenCalled()
   expect.soft(screen.queryByRole('button', copy)).toBeNull()
 }
 
-async function expectCopy(text: string) {
+async function expectCopy(text: string, target = outside()) {
   const button = await screen.findByRole('button', copy)
-  pressC(button)
+  await pressC(target)
   expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
   expect(toast.success).toHaveBeenCalledExactlyOnceWith('message.copy.success')
-  fireEvent.click(button)
+  await user.click(button)
   expect(writeText).toHaveBeenCalledTimes(2)
   expect(writeText).toHaveBeenLastCalledWith(text)
   expect(toast.success).toHaveBeenCalledTimes(2)
@@ -92,33 +109,73 @@ describe('Quick Assistant copy', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', resizeObserver)
     vi.clearAllMocks()
-    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }))
+    user = userEvent.setup()
+    writeText.mockResolvedValue(undefined)
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(writeText)
     state.language = 'en-us'
     state.pending = false
   })
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
   it('leaves the clipboard untouched after the configured translation model fails', async () => {
     vi.mocked(translateText).mockRejectedValueOnce(new Error('translate.error.not_configured'))
-    render(<QuickAssistantView windowControls={controls} />)
-    expectBlocked()
-    openFeature('translate')
+    render(<QuickAssistantView windowControls={controls} />, { wrapper: WithOutsideButton })
+    await expectBlocked()
+    await openFeature('translate')
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('translate.error.not_configured'))
     )
-    expectBlocked()
+    await expectBlocked()
   })
 
-  it('copies the finished translation by keyboard and footer in the floating window', async () => {
+  it('blocks both copy paths after a stream fails with visible text', async () => {
+    vi.mocked(translateText).mockImplementationOnce(async (_text, _lang, respond) => {
+      respond?.('Partial', false)
+      throw new Error('Stream interrupted')
+    })
+    render(<QuickAssistantView windowControls={controls} />, { wrapper: WithOutsideButton })
+    await openFeature('translate')
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    await screen.findByText('Partial')
+    await expectBlocked()
+  })
+
+  async function openFinishedTranslation() {
     vi.mocked(translateText).mockImplementationOnce(async (_text, _lang, respond) => {
       respond?.('Bonjour', true)
       return 'Bonjour'
     })
-    render(<QuickAssistantView windowControls={controls} />)
-    openFeature('translate')
+    render(<QuickAssistantView windowControls={controls} />, { wrapper: WithOutsideButton })
+    await openFeature('translate')
     await screen.findByText('Bonjour')
+  }
+
+  it('reports clipboard rejection without reporting success', async () => {
+    await openFinishedTranslation()
+    writeText.mockRejectedValueOnce(new Error('Clipboard denied'))
+    await user.click(await screen.findByRole('button', copy))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('Bonjour')
+    expect.soft(toast.success).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('message.copy.failed')
+  })
+
+  it('waits for the clipboard write before reporting success', async () => {
+    const write = Promise.withResolvers<void>()
+    await openFinishedTranslation()
+    writeText.mockReturnValueOnce(write.promise)
+    await screen.findByRole('button', copy)
+    await pressC(outside())
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('Bonjour')
+    expect(toast.success).not.toHaveBeenCalled()
+    write.resolve()
+    await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('message.copy.success'))
+  })
+
+  it('copies the finished translation by keyboard and footer in the floating window', async () => {
+    await openFinishedTranslation()
     await expectCopy('Bonjour')
   })
 
@@ -134,30 +191,30 @@ describe('Quick Assistant copy', () => {
         respond?.('你好', true)
         return '你好'
       })
-    const view = render(<QuickAssistantView />)
-    openFeature('translate')
+    const view = render(<QuickAssistantView />, { wrapper: WithOutsideButton })
+    await openFeature('translate')
     await waitFor(() => expect(translateText).toHaveBeenCalledOnce())
     const esc = screen.getByRole('button', { name: 'quickAssistant.footer.esc' })
-    expectBlocked(esc)
+    await expectBlocked(esc)
     request.resolve(' Hello ')
     await screen.findByText('Hello')
     await screen.findByRole('button', copy)
-    pressC()
+    await pressC(outside())
     expect.soft(writeText).not.toHaveBeenCalled()
     expect.soft(toast.success).not.toHaveBeenCalled()
-    await expectCopy(' Hello ')
+    await expectCopy(' Hello ', esc)
     vi.clearAllMocks()
     state.language = 'zh-cn'
     view.rerender(<QuickAssistantView />)
-    expectBlocked(esc)
-    await expectCopy('你好')
+    await expectBlocked(esc)
+    await expectCopy('你好', esc)
   })
 
   it.each(['chat', 'summary', 'explanation'])(
     'guards %s while loading and copies the completed reply',
     async (route) => {
-      const view = render(<QuickAssistantView windowControls={controls} />)
-      openFeature(route)
+      const view = render(<QuickAssistantView windowControls={controls} />, { wrapper: WithOutsideButton })
+      await openFeature(route)
       state.pending = true
       view.rerender(<QuickAssistantView windowControls={controls} />)
       act(() =>
@@ -169,7 +226,7 @@ describe('Quick Assistant copy', () => {
           message: { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'Answer' }] }
         })
       )
-      expectBlocked()
+      await expectBlocked()
       state.pending = false
       view.rerender(<QuickAssistantView windowControls={controls} />)
       await expectCopy('Answer')

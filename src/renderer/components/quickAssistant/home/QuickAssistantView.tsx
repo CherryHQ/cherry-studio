@@ -467,8 +467,14 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   const handleCopyTranslate = useCallback(() => {
     if (!translateResult.trim()) return
-    void navigator.clipboard.writeText(translateResult)
-    toast.success(t('message.copy.success'))
+    void (async () => {
+      try {
+        await navigator.clipboard.writeText(translateResult)
+        toast.success(t('message.copy.success'))
+      } catch {
+        toast.error(t('message.copy.failed'))
+      }
+    })()
   }, [t, translateResult])
 
   const handleReadAloud = useCallback(() => {

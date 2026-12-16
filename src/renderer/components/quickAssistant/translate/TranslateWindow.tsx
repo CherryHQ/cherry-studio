@@ -18,6 +18,8 @@ interface Props {
 
 const Translate: FC<Props> = ({ text, onCopyableResultChange }) => {
   const viewport = useRef<HTMLDivElement>(null)
+  const requestIdRef = useRef(0)
+  const [hasCompletedResult, setHasCompletedResult] = useState(false)
   const [result, setResult] = useState('')
   const [targetLanguage, setTargetLanguage] = usePreference('feature.translate.mini_window.target_lang')
   const { translateModel } = useDefaultModel()
@@ -41,19 +43,27 @@ const Translate: FC<Props> = ({ text, onCopyableResultChange }) => {
   })
 
   const translateCurrentText = useEffectEvent(() => {
+    const requestId = ++requestIdRef.current
+    setHasCompletedResult(false)
     resetSmoothStream('')
     if (!text.trim() || !translateModel) {
       cancel()
       return
     }
-    void runTranslate(text, targetLanguage)
+    void runTranslate(text, targetLanguage).then((translated) => {
+      if (requestId !== requestIdRef.current) return
+      if (translated !== undefined) setHasCompletedResult(true)
+    })
   })
 
   useEffect(() => {
     translateCurrentText()
+    return () => {
+      requestIdRef.current += 1
+    }
   }, [text, targetLanguage, translateModel?.id])
 
-  const copyableResult = !isTranslating && !pending && result.trim() ? result : ''
+  const copyableResult = hasCompletedResult && !isTranslating && !pending && result.trim() ? result : ''
 
   useEffect(() => {
     onCopyableResultChange?.(copyableResult)

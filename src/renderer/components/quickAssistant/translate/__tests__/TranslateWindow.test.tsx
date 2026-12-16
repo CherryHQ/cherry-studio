@@ -104,6 +104,47 @@ describe('TranslateWindow', () => {
     expect(report).toHaveBeenLastCalledWith('')
   })
 
+  it.each(['Partial!', 'Partial'])('never offers a failed stream fragment "%s" for copy', async (partial) => {
+    vi.useFakeTimers()
+    const report = vi.fn()
+    state.translateText.mockImplementationOnce(async (_text, _target, respond) => {
+      respond?.(partial, false)
+      throw new Error('Stream interrupted')
+    })
+    const view = render(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(view.getByText(partial)).toBeInTheDocument()
+    expect(report).toHaveBeenLastCalledWith('')
+    expect(report).not.toHaveBeenCalledWith(expect.stringMatching(/.+/))
+  })
+
+  it('clears a successful result when the next language stream fails', async () => {
+    vi.useFakeTimers()
+    const report = vi.fn()
+    state.translateText
+      .mockImplementationOnce(async (_text, _target, respond) => {
+        respond?.('Hello!', true)
+        return 'Hello!'
+      })
+      .mockImplementationOnce(async (_text, _target, respond) => {
+        respond?.('Partial', false)
+        throw new Error('Stream interrupted')
+      })
+    const view = render(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(report).toHaveBeenLastCalledWith('Hello!')
+    report.mockClear()
+    state.targetLanguage = 'zh-cn'
+    view.rerender(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    expect(report).toHaveBeenLastCalledWith('')
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(view.getByText('Partial')).toBeInTheDocument()
+    expect(report).toHaveBeenLastCalledWith('')
+    expect(report).not.toHaveBeenCalledWith(expect.stringMatching(/.+/))
+  })
+
   it('keeps whitespace and missing-model results unavailable', async () => {
     vi.useFakeTimers()
     const report = vi.fn()
