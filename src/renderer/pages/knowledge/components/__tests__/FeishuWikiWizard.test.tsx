@@ -1763,6 +1763,32 @@ describe('FeishuWikiWizard', () => {
     expect(await screen.findByRole('combobox', { name: 'Available Feishu Wikis' })).toBeVisible()
   })
 
+  it('blocks authorization while editing replacement credentials and restores the saved selection on Back', async () => {
+    const user = userEvent.setup()
+    MockUseDataApiUtils.mockQueryResult('/external-knowledge-connections', { data: [] })
+    render(<FeishuWikiWizard open baseId="base-1" onOpenChange={vi.fn()} />)
+    await selectSavedApplication(user)
+    expect(screen.getByRole('button', { name: 'Connect to Feishu' })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: i18n.t('credentials.feishu.manual') }))
+    await user.type(screen.getByLabelText('App ID'), 'cli_replacement')
+    await user.type(screen.getByLabelText('App Secret'), 'replacement-secret')
+    expect(screen.queryByRole('button', { name: 'Connect to Feishu' })).not.toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    expect(mockRequest).not.toHaveBeenCalledWith('knowledge.feishu.authorization.begin', expect.anything())
+    expect(mockSharedRequest).not.toHaveBeenCalledWith('credential.feishu.create_application', expect.anything())
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('combobox', { name: 'Application' })).toHaveTextContent('Channel application')
+    expect(screen.getByRole('button', { name: 'Connect to Feishu' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Connect to Feishu' }))
+    expect(mockRequest).toHaveBeenCalledWith('knowledge.feishu.authorization.begin', {
+      kind: 'saved-application',
+      applicationCredentialId: savedApplication.id,
+      includeSpaceDiscovery: true
+    })
+  })
+
   it('requests Wiki discovery by default and advances custom authorization to the Wiki list', async () => {
     const user = userEvent.setup()
     MockUseDataApiUtils.mockQueryResult('/external-knowledge-connections', { data: [] })

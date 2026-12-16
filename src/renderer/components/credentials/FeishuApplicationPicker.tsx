@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useReducer, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -8,16 +8,50 @@ import type { CredentialSummary } from '@shared/types/credential'
 
 import { FeishuRegistrationPanel } from './FeishuRegistrationPanel'
 
+type ApplicationDraft = {
+  domain: 'feishu' | 'lark'
+  appId: string
+  appSecret: string
+  encryptKey: string
+  verificationToken: string
+}
+
+type EditorState = { status: 'closed' } | { status: 'editing' | 'saving' | 'failed'; draft: ApplicationDraft }
+type EditorAction =
+  | { type: 'open'; domain: ApplicationDraft['domain'] }
+  | { type: 'change'; patch: Partial<ApplicationDraft> }
+  | { type: 'close' | 'save' | 'fail' }
+
+function editorReducer(state: EditorState, action: EditorAction): EditorState {
+  switch (action.type) {
+    case 'open':
+      return {
+        status: 'editing',
+        draft: { domain: action.domain, appId: '', appSecret: '', encryptKey: '', verificationToken: '' }
+      }
+    case 'close':
+      return { status: 'closed' }
+    case 'change':
+      return state.status === 'closed' ? state : { status: 'editing', draft: { ...state.draft, ...action.patch } }
+    case 'save':
+      return state.status === 'closed' ? state : { status: 'saving', draft: state.draft }
+    case 'fail':
+      return state.status === 'closed' ? state : { status: 'failed', draft: state.draft }
+  }
+}
+
 export function FeishuApplicationPicker({
   value,
   onChange,
   registrationDomain = 'feishu',
   purpose = 'channel',
-  onRegistered
+  onRegistered,
+  onEditingChange
 }: {
   registrationDomain?: 'feishu' | 'lark'
   purpose?: 'channel' | 'knowledge'
   onRegistered?: (app: CredentialSummary, registrationSessionId: string) => Promise<void> | void
+  onEditingChange?: (editing: boolean) => void
   value: string | null
   onChange: (id: string | null) => void
 }) {
@@ -33,11 +67,9 @@ export function FeishuApplicationPicker({
   const { data, error, isLoading, mutate } = useSWR('credential.feishu.applications', () =>
     ipcApi.request('credential.list', { connector: 'feishu', kind: 'application' })
   )
-  const [adding, setAdding] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const [domain, setDomain] = useState<'feishu' | 'lark'>(registrationDomain)
-  const [fields, setFields] = useState({ appId: '', appSecret: '', encryptKey: '', verificationToken: '' })
+  const [editor, dispatch] = useReducer(editorReducer, { status: 'closed' })
+  const adding = editor.status !== 'closed'
+  const saving = editor.status === 'saving'
   const applications =
     data?.filter(
       (entry): entry is Extract<CredentialSummary, { kind: 'application' }> =>
@@ -49,8 +81,9 @@ export function FeishuApplicationPicker({
   const selectedApplication = applications.find((app) => app.id === value)
 
   async function save() {
-    setSaving(true)
-    setFailed(false)
+    if (editor.status !== 'editing' && editor.status !== 'failed') return
+    const { domain, ...fields } = editor.draft
+    dispatch({ type: 'save' })
     try {
       const app = await ipcApi.request('credential.feishu.create_application', {
         label: fields.appId.trim(),
@@ -63,12 +96,10 @@ export function FeishuApplicationPicker({
       void mutate()
       if (!mounted.current) return
       onChange(app.id)
-      setAdding(false)
-      setFields({ appId: '', appSecret: '', encryptKey: '', verificationToken: '' })
+      dispatch({ type: 'close' })
+      onEditingChange?.(false)
     } catch {
-      if (mounted.current) setFailed(true)
-    } finally {
-      if (mounted.current) setSaving(false)
+      if (mounted.current) dispatch({ type: 'fail' })
     }
   }
 
@@ -140,20 +171,21 @@ export function FeishuApplicationPicker({
         variant="link"
         className="h-auto self-start px-0 text-sm text-muted-foreground"
         onClick={() => {
-          setAdding(!adding)
-          if (!adding) onChange(null)
-          setFields({ appId: '', appSecret: '', encryptKey: '', verificationToken: '' })
-          setFailed(false)
+          dispatch(adding ? { type: 'close' } : { type: 'open', domain: registrationDomain })
+          onEditingChange?.(!adding)
         }}
         disabled={saving}>
         {t(adding ? 'common.back' : 'credentials.feishu.manual')}
       </Button>
-      {adding && (
+      {editor.status !== 'closed' && (
         <div className="flex flex-col gap-3">
           {purpose === 'channel' ? (
             <>
               <Label htmlFor={`${id}-domain`}>{t('agent.channels.feishu.domain')}</Label>
-              <Select value={domain} onValueChange={(next) => setDomain(next as 'feishu' | 'lark')} disabled={saving}>
+              <Select
+                value={editor.draft.domain}
+                onValueChange={(next) => dispatch({ type: 'change', patch: { domain: next as 'feishu' | 'lark' } })}
+                disabled={saving}>
                 <SelectTrigger id={`${id}-domain`}>
                   <SelectValue />
                 </SelectTrigger>
@@ -182,14 +214,14 @@ export function FeishuApplicationPicker({
               <Input
                 id={`${id}-${key}`}
                 type={key === 'appId' ? 'text' : 'password'}
-                value={fields[key]}
+                value={editor.draft[key]}
                 disabled={saving}
-                onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
+                onChange={(event) => dispatch({ type: 'change', patch: { [key]: event.target.value } })}
                 autoComplete="off"
               />
             </div>
           ))}
-          {failed && (
+          {editor.status === 'failed' && (
             <p role="alert" className="text-sm text-destructive">
               {t('common.save_failed')}
             </p>
@@ -197,7 +229,7 @@ export function FeishuApplicationPicker({
           <Button
             type="button"
             onClick={() => void save()}
-            disabled={saving || !fields.appId.trim() || !fields.appSecret.trim()}>
+            disabled={saving || !editor.draft.appId.trim() || !editor.draft.appSecret.trim()}>
             {t('common.save')}
           </Button>
         </div>

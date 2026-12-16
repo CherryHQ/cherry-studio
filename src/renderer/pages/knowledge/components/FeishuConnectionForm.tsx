@@ -28,6 +28,7 @@ const FeishuConnectionForm = ({
 }: FeishuConnectionFormProps) => {
   const { t } = useTranslation()
   const [applicationId, setApplicationId] = useState<string | null>(null)
+  const [editingApplication, setEditingApplication] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [canConnectWithLink, setCanConnectWithLink] = useState(false)
@@ -127,6 +128,7 @@ const FeishuConnectionForm = ({
   }
 
   const connectSaved = (useLinkOnly = linkOnly) => {
+    if (editingApplication) return
     const id = applicationId ?? registeredApplicationId.current
     if (id)
       void connect(
@@ -156,6 +158,7 @@ const FeishuConnectionForm = ({
               <FeishuApplicationPicker
                 value={applicationId}
                 purpose="knowledge"
+                onEditingChange={setEditingApplication}
                 onChange={(id) => {
                   setApplicationId(id)
                   registeredApplicationId.current = null
@@ -176,7 +179,7 @@ const FeishuConnectionForm = ({
                 {error}
               </p>
             )}
-            {canConnectWithLink && (
+            {canConnectWithLink && !editingApplication && (
               <Button
                 type="button"
                 variant="outline"
@@ -193,7 +196,7 @@ const FeishuConnectionForm = ({
             <Button type="button" variant="outline" onClick={cancel}>
               {t('common.cancel')}
             </Button>
-            {applicationId && (
+            {applicationId && !editingApplication && (
               <Button type="submit" loading={busy} disabled={unavailable}>
                 {t('knowledge.external.wizard.connect')}
               </Button>
