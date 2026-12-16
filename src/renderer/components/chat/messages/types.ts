@@ -253,6 +253,7 @@ export interface MessageListItem {
   localTurnUsage?: LocalAgentTurnUsage
   stats?: MessageStats
   delivery?: AgentSessionDelivery
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   waitingForModel?: boolean
   turnOrigin?: AutonomousTurnOrigin
   mentions?: Array<{

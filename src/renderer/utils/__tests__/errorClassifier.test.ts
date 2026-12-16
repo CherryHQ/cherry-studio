@@ -62,6 +62,21 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it('identifies only a 400 with the complete auto tool choice configuration error', () => {
+    const message = "'AUTO' tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"
+    const key = 'error.diagnosis.auto_tool_choice_unsupported'
+    expect(classifyError(makeError({ statusCode: 400, message }), 'local')).toEqual({
+      category: 'bad_request',
+      i18nKey: key,
+      navTarget: '/settings/provider?id=local'
+    })
+    expect(classifyError(makeError({ statusCode: 403, message })).i18nKey).not.toBe(key)
+    expect(
+      classifyError(makeError({ statusCode: 400, message: 'auto tool choice requires --enable-auto-tool-choice' }))
+        .i18nKey
+    ).not.toBe(key)
+  })
+
   describe('unsupported thinking-off request (#22112)', () => {
     function rejection(code: string, statusCode = 422) {
       return serializeError(

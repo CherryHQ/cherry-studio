@@ -247,13 +247,15 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
   }
 
-  const refreshCatalog = useEffectEvent((kind: 'prompts' | 'resources') => {
+  const refreshCatalog = useEffectEvent((kind: 'prompts' | 'resources' | 'events') => {
     if (kind === 'prompts') {
       if (activeTab === 'prompts' || wasCapabilityLoaded('prompts')) void fetchPrompts()
       return
     }
-    if (activeTab === 'resources' || wasCapabilityLoaded('resources')) void fetchResources()
-    if (activeTab === 'skills') setSkillsRevision((value) => value + 1)
+    if (kind === 'resources') {
+      if (activeTab === 'resources' || wasCapabilityLoaded('resources')) void fetchResources()
+      if (activeTab === 'skills') setSkillsRevision((value) => value + 1)
+    }
   })
   useEffect(() => {
     if (!server.isActive) return

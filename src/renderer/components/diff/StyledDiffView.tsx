@@ -16,7 +16,7 @@ import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
 import { loggerService } from '@logger'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
-import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS } from '@renderer/utils/pierreCodeTheme'
+import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS, excerptGutterCSS } from '@renderer/utils/pierreCodeTheme'
 import { cn } from '@renderer/utils/style'
 
 import { PierreWorkerPoolProvider } from './PierreWorkerPoolProvider'
@@ -240,6 +240,22 @@ function buildFileDiffItems(source: StyledDiffSource): BuiltDiffItem[] {
   }
 }
 
+function excerptLineOptions(side: AnnotationSide, split: boolean, commentable: boolean) {
+  // Pierre uses the addition coordinate for unified context rows.
+  const unifiedRow =
+    side === 'deletions' ? '[data-line-type="change-deletion"]' : ':not([data-line-type="change-deletion"])'
+  const scope = split ? `[data-code][data-${side}]` : `[data-unified] [data-column-number]${unifiedRow}`
+  return {
+    css: split ? excerptGutterCSS(scope, commentable) : '',
+    onPostRender(node: HTMLElement) {
+      // Keep the cell and its excerpt coordinates for selection and line comments.
+      for (const number of node.shadowRoot?.querySelectorAll(`${scope} [data-line-number-content]`) ?? []) {
+        number.textContent = ''
+      }
+    }
+  }
+}
+
 function StyledDiffItem({
   item,
   hunkIndex,
@@ -271,14 +287,22 @@ function StyledDiffItem({
     [hunkIndex, onOpenCommentDraft]
   )
 
-  const options = useMemo<FileDiffOptions<undefined, undefined>>(
-    () => ({
+  const options = useMemo<FileDiffOptions<undefined, undefined>>(() => {
+    const excerpt =
+      !hideLineNumbers && hasDeletionFileLines !== hasAdditionFileLines
+        ? excerptLineOptions(
+            hasDeletionFileLines ? 'additions' : 'deletions',
+            baseOptions.diffStyle === 'split',
+            commentable
+          )
+        : undefined
+    return {
       ...baseOptions,
       disableLineNumbers: hideLineNumbers,
+      ...(excerpt && { unsafeCSS: (baseOptions.unsafeCSS ?? '') + excerpt.css, onPostRender: excerpt.onPostRender }),
       ...(commentable ? { enableGutterUtility: true, onGutterUtilityClick: handleGutterClick } : undefined)
-    }),
-    [baseOptions, hideLineNumbers, commentable, handleGutterClick]
-  )
+    }
+  }, [baseOptions, hideLineNumbers, hasDeletionFileLines, hasAdditionFileLines, commentable, handleGutterClick])
 
   const activeDraft = commentDraft?.hunkIndex === hunkIndex ? commentDraft : null
   const lineAnnotations = useMemo<DiffLineAnnotation<undefined>[]>(

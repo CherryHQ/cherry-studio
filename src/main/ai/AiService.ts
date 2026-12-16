@@ -116,6 +116,7 @@ import type { AiStreamSource } from './streamManager'
 import { type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
+import type { RequestContext } from './tools/adapters/aiSdk/context'
 import type {
   AiChatRequest,
   AiRequest,
@@ -968,6 +969,12 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        primaryToolChoice: { endpointType, model },
+        hasPersistedOutputs: () =>
+          Boolean(
+            request.retainedContext?.persistedOutputPaths.size ||
+            (options.context as RequestContext | undefined)?.persistedOutputPaths?.size
+          ),
         diagnosticContext: {
           chatId: request.conversation.topicId,
           messageId: request.messageId,
@@ -1198,6 +1205,8 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        primaryToolChoice: { endpointType, model },
+        hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),
         diagnosticContext: { assistantId: request.assistantId },
         fallbacks: buildFallbackModels({
           request,

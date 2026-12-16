@@ -54,7 +54,18 @@ type RefreshOption<TPath extends ApiPath, TMethod extends 'POST' | 'PUT' | 'DELE
  * Create mock data based on API path
  */
 function createMockDataForPath(path: string): any {
-  if (path === '/skills' || path === '/api-gateway/paired-devices' || path === '/agent-channels') return []
+  if (
+    path === '/skills' ||
+    path === '/api-gateway/paired-devices' ||
+    path === '/agent-channels' ||
+    path === '/mcp-tasks' ||
+    path === '/mcp-event-subscriptions'
+  ) {
+    return []
+  }
+  if (path === '/mcp-tasks/:id' || path.startsWith('/mcp-tasks/')) {
+    return null
+  }
   if (path === '/providers/:providerId/api-keys') {
     return { keys: [] }
   }

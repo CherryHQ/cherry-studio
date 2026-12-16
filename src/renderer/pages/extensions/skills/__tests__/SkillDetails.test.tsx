@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
   updateGlobalEnabled: vi.fn(),
   extensionsContext: {
     standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
-  } as { standaloneSkillWrapperIds: ReadonlySet<string> } | null
+  } as { standaloneSkillWrapperIds: ReadonlySet<string>; localStandaloneSkillWrapperIds?: ReadonlySet<string> } | null
 }))
 
 vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
@@ -371,6 +371,21 @@ describe('SkillDetails', () => {
       })
     )
     expect(mocks.flushBrowser).toHaveBeenCalledTimes(2)
+  })
+
+  it('distinguishes a local standalone skill from a local plugin with the same ID', () => {
+    const id = 'qa-skill-1215'
+    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id })
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set([id])
+    }
+    const { rerender } = render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent('local')
+
+    mocks.extensionsContext = { standaloneSkillWrapperIds: new Set(), localStandaloneSkillWrapperIds: new Set() }
+    rerender(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent('plugin')
   })
 
   it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {

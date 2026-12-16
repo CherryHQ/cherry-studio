@@ -830,7 +830,9 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
 
   const getMessageParts = useCallback(
     (messageId: string) =>
-      partsByMessageId?.[messageId] ?? streamingLayers?.historyPartsByMessageId[messageId] ?? EMPTY_MESSAGE_PARTS,
+      messagePartsAt(partsByMessageId, messageId) ??
+      messagePartsAt(streamingLayers?.historyPartsByMessageId, messageId) ??
+      EMPTY_MESSAGE_PARTS,
     [partsByMessageId, streamingLayers]
   )
   const scrollToTurn = useCallback((key: string) => messageListRef.current?.scrollToKey(key, 'start'), [])

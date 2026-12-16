@@ -115,6 +115,7 @@ export function toAgentSessionUIMessage(row: AgentSessionMessageEntity): CherryU
   if (row.stats) metadata.stats = row.stats
   if (row.data.localTurnUsage) metadata.localTurnUsage = row.data.localTurnUsage
   if (row.delivery) metadata.delivery = row.delivery
+  if (row.data.wakeupKind) metadata.wakeupKind = row.data.wakeupKind
 
   return {
     id: row.id,

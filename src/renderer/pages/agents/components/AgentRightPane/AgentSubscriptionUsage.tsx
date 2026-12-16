@@ -99,8 +99,8 @@ export function AgentSubscriptionUsage({
   const refreshLabel = t('common.refresh')
 
   return (
-    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-2">
-      <div className="mb-2 flex min-h-7 items-center gap-1">
+    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-2.5">
+      <div className="mb-2 flex min-h-7 items-center justify-between gap-2">
         <h3 id={titleId} className="text-xs font-medium text-popover-foreground">
           {t('agent.right_pane.info.subscription_quota')}
         </h3>
@@ -109,25 +109,23 @@ export function AgentSubscriptionUsage({
             size="icon-sm"
             variant="ghost"
             aria-label={refreshLabel}
-            className="text-muted-foreground"
+            className="text-muted-foreground transition-transform active:scale-[0.96]"
             disabled={refreshing}
             onClick={handleRefresh}>
-            <RefreshCw className="size-3.5" strokeWidth={1.5} />
+            <RefreshCw className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')} strokeWidth={1.5} />
           </Button>
         </Tooltip>
       </div>
       {usage.status === 'available' ? (
-        <div className="space-y-3.5">
+        <div className="space-y-2">
           {Array.from(
             Map.groupBy(usage.windows, (window) => window.groupLabel),
             ([group, windows]) => (
-              <div key={group ?? ''}>
-                {group && <h4 className="mb-1.5 text-xs font-medium wrap-break-word">{group}</h4>}
-                <ul
-                  className={cn(
-                    'grid gap-x-2.5 gap-y-2 text-xs',
-                    group ? 'grid-cols-[minmax(0,auto)_minmax(2rem,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto]'
-                  )}>
+              <div key={group ?? ''} className={cn(group && 'rounded-lg bg-muted/40 px-2.5 py-2')}>
+                {group && (
+                  <h4 className="mb-2 text-[11px] font-medium text-muted-foreground wrap-break-word">{group}</h4>
+                )}
+                <ul className="space-y-2.5">
                   {windows.map(({ id, label, usedRatio, resetsAt, durationMinutes }) => {
                     const remaining = Math.max(0, 1 - usedRatio)
                     const remainingLabel = t('settings.subscription.remaining', {
@@ -141,23 +139,42 @@ export function AgentSubscriptionUsage({
                             ? hours.format(durationMinutes / 60)
                             : minutes.format(durationMinutes)
                         : label
+                    const isCritical = remaining <= 0.1
+                    const isLow = !isCritical && remaining <= 0.25
                     return (
-                      <li key={id} className="col-span-full grid grid-cols-subgrid items-center gap-y-1">
-                        <span className={cn('wrap-break-word', group ? 'text-muted-foreground' : 'font-medium')}>
-                          {period}
-                        </span>
-                        <span className="col-end-[-1] row-start-1 text-end whitespace-nowrap text-muted-foreground tabular-nums">
-                          {remainingLabel}
-                        </span>
+                      <li key={id} className="space-y-1">
+                        <div className="flex items-baseline justify-between gap-2 text-xs">
+                          <span
+                            className={cn(
+                              'min-w-0 truncate',
+                              group ? 'text-muted-foreground' : 'font-medium text-popover-foreground'
+                            )}>
+                            {period}
+                          </span>
+                          <span
+                            className={cn(
+                              'shrink-0 font-medium whitespace-nowrap tabular-nums',
+                              isCritical ? 'text-error' : isLow ? 'text-warning' : 'text-popover-foreground'
+                            )}>
+                            {remainingLabel}
+                          </span>
+                        </div>
                         <Progress
                           aria-label={group ? group + ' · ' + period : label}
                           aria-valuetext={remainingLabel}
-                          className={group ? 'col-start-2 row-start-1 h-1' : 'col-span-full'}
+                          className={cn(
+                            'h-1.5 bg-foreground/10 [&::-webkit-progress-bar]:bg-foreground/10 [&::-webkit-progress-value]:transition-[width] [&::-webkit-progress-value]:duration-200 [&::-webkit-progress-value]:ease-out',
+                            isCritical
+                              ? '[&::-moz-progress-bar]:bg-error [&::-webkit-progress-value]:bg-error'
+                              : isLow
+                                ? '[&::-moz-progress-bar]:bg-warning [&::-webkit-progress-value]:bg-warning'
+                                : '[&::-moz-progress-bar]:bg-foreground/70 [&::-webkit-progress-value]:bg-foreground/70'
+                          )}
                           max={1}
                           value={remaining}
                         />
                         {resetsAt !== undefined && (
-                          <p className="col-span-full text-end text-muted-foreground tabular-nums">
+                          <p className="text-[11px] leading-tight text-foreground-tertiary tabular-nums">
                             {t('settings.subscription.next_recovery', { time: resetTime.format(resetsAt) })}
                           </p>
                         )}
@@ -169,11 +186,11 @@ export function AgentSubscriptionUsage({
             )
           )}
           {!!usage.balances?.length && (
-            <ul className="space-y-2">
+            <ul className="space-y-2 pt-0.5">
               {usage.balances.map(({ id, label, amount, currency }) => (
                 <li key={id} className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="min-w-0 font-medium wrap-break-word">{label}</span>
-                  <span className="shrink-0 tabular-nums">
+                  <span className="min-w-0 text-muted-foreground wrap-break-word">{label}</span>
+                  <span className="shrink-0 font-medium text-popover-foreground tabular-nums">
                     {new Intl.NumberFormat(i18n.resolvedLanguage, { style: 'currency', currency }).format(amount)}
                   </span>
                 </li>

@@ -63,7 +63,7 @@ const FILTER_OPTIONS: { value: McpServerFilter; labelKey?: string; label?: strin
 ]
 
 const McpServersList: FC = () => {
-  const { mcpServers, addMcpServer, reorderMcpServers, refetch } = useMcpServers()
+  const { mcpServers, addMcpServer, importMcpServers, reorderMcpServers, refetch } = useMcpServers()
   const { t } = useTranslation()
   const navigate = useNavigate()
   const extensionsCtx = useOptionalExtensionsContext()
@@ -215,15 +215,12 @@ const McpServersList: FC = () => {
 
   const handleAddServerSuccess = useCallback(
     async (dtos: CreateMcpServerDto[]): Promise<McpServer[]> => {
-      const created: McpServer[] = []
-      for (const dto of dtos) {
-        created.push(await addMcpServer(dto))
-      }
+      const created = await importMcpServers(dtos)
       setIsAddModalVisible(false)
       toast.success(t('settings.mcp.addSuccess'))
       return created
     },
-    [addMcpServer, t]
+    [importMcpServers, t]
   )
 
   const handleProtocolInstall = useCallback(async () => {

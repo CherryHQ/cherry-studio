@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -16,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   mcpServers: [] as Array<Record<string, unknown>>,
   ipcRequest: vi.fn(),
   addMcpServer: vi.fn(),
+  importMcpServers: vi.fn(),
+  patch: vi.fn(),
   installSkill: vi.fn(),
   launchSkill: vi.fn(),
   toastSuccess: vi.fn(),
@@ -57,6 +61,8 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate
 }))
 
+vi.mock('@data/DataApiService', () => ({ dataApiService: { patch: mocks.patch } }))
+
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest },
   useIpcOn: vi.fn()
@@ -66,12 +72,13 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useQuery: (path: string) =>
     path === '/skills' ? { data: mocks.skills, refetch: vi.fn() } : { data: [], refetch: vi.fn() },
   useDataChange: vi.fn(),
-  useInvalidateCache: () => vi.fn()
+  useInvalidateCache: () => vi.fn().mockResolvedValue(undefined)
 }))
 
 vi.mock('@renderer/hooks/useMcpServer', () => ({
   useMcpServers: () => ({
     mcpServers: mocks.mcpServers,
+    importMcpServers: mocks.importMcpServers,
     addMcpServer: mocks.addMcpServer
   })
 }))
@@ -113,7 +120,9 @@ vi.mock('@renderer/components/extensions/AddSubscriptionDialog', () => ({
 }))
 
 vi.mock('@renderer/components/LazyCodeEditor', () => ({
-  LazyCodeEditor: ({ value }: { value: string }) => <textarea data-testid="mock-code-editor" value={value} readOnly />
+  LazyCodeEditor: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+    <textarea data-testid="mock-code-editor" value={value} onChange={(event) => onChange(event.target.value)} />
+  )
 }))
 
 vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
@@ -129,8 +138,9 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
 
 import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcpDialog'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
-import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
+import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
 import { ExtensionsScanPage } from '../ExtensionsScanPage'
@@ -261,6 +271,25 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     })
   })
 
+  it('updates local skill origin when a catalog refresh reveals a full plugin', async () => {
+    const id = 'qa-skill-1215'
+    const skill = { source: 'plugin' as const, sourcePluginId: id, sourceUrl: '/tmp/qa-skill-1215' }
+    const entry = {
+      ...mocks.pluginsCatalog[0],
+      id,
+      manifestSource: 'SKILL.md',
+      skills: [{ id, name: 'Weather', relativeDir: '.' }]
+    }
+    mocks.pluginsCatalog = [entry]
+    const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+    const source = () => resolveEffectiveSkillSource(skill, result.current.localStandaloneSkillWrapperIds)
+    await waitFor(() => expect(source()).toBe('local'))
+
+    mocks.pluginsCatalog = [{ ...entry, manifestSource: 'plugin.json' }]
+    await result.current.refreshPluginsCatalog()
+    await waitFor(() => expect(source()).toBe('plugin'))
+  })
+
   it('excludes standalone single-skill wrapper plugins from the Plugins count and classifies them as skills in Recent Installs', async () => {
     mocks.pluginsCatalog = [
       ...mocks.pluginsCatalog,
@@ -296,6 +325,38 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toBeInTheDocument()
     expect(within(nav).getByRole('button', { name: /^Skills\s+3$/ })).toBeInTheDocument()
     expect(within(nav).getByRole('button', { name: 'Wrapped Writer' })).toBeInTheDocument()
+  })
+
+  it.each([false, true])('exports protocol Kling from settings with builtin present: %s', async (withBuiltin) => {
+    const user = userEvent.setup()
+    const protocol = {
+      id: 'protocol',
+      name: BuiltinMcpServerNames.kling,
+      type: 'streamableHttp',
+      baseUrl: 'https://example.test/kling',
+      isActive: true,
+      installSource: 'protocol'
+    }
+    mocks.mcpServers = [protocol]
+    if (withBuiltin) {
+      mocks.mcpServers.push({
+        ...protocol,
+        id: 'builtin',
+        installSource: 'builtin',
+        baseUrl: 'https://example.test/builtin'
+      })
+    }
+    render(<ExtensionsLayout />)
+    await user.click(screen.getByTestId('extensions-settings-trigger'))
+    const button = screen.getByRole('button', { name: 'Export as JSON' })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    expect(mocks.fileSave).toHaveBeenCalledOnce()
+    const payload = JSON.parse(new TextDecoder().decode(mocks.fileSave.mock.calls[0][1]))
+    expect(payload.mcpServers).toEqual({
+      '@cherry/kling': { name: protocol.name, type: protocol.type, url: protocol.baseUrl }
+    })
+    expect(safeValidateMcpConfig(payload).success).toBe(true)
   })
 
   it('exposes runtime dependencies, ~/.agents/skills toggle, and custom MCP JSON export in the gear popover', async () => {
@@ -440,6 +501,90 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  const previewServer = {
+    key: 'docs',
+    name: 'docs',
+    type: 'streamableHttp',
+    url: 'https://example.org/mcp',
+    sourceFile: 'mcp.json'
+  }
+  const previewSkill = { id: 'lint', name: 'Lint', relativeDir: 'skills/lint' }
+
+  it.each([
+    { action: 'Install', exit: 'Back', mcpOnly: true },
+    { action: 'Update', exit: 'Cancel', mcpOnly: true },
+    { action: 'Install', exit: 'Cancel', mcpOnly: false }
+  ])(
+    'blocks $action from Skills without skills (MCP only: $mcpOnly) and cancels on $exit',
+    async ({ action, exit, mcpOnly }) => {
+      const user = userEvent.setup()
+      render(
+        <ExtensionsProvider>
+          <ExtensionsAddMenu context="skills" />
+        </ExtensionsProvider>
+      )
+      await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+      await user.click(screen.getByTestId('extensions-add-package'))
+      await user.click(await screen.findByRole('tab', { name: 'Local Folder' }))
+      mocks.ipcRequest.mockResolvedValueOnce('/tmp/tools').mockResolvedValueOnce({
+        ...mocks.pluginsCatalog[0],
+        previewId: 'no-skills',
+        isUpgrade: action === 'Update',
+        mcpServers: mcpOnly ? [previewServer] : []
+      })
+      await user.click(screen.getByRole('button', { name: 'Browse' }))
+      await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview', {
+        kind: 'local_dir',
+        target: '/tmp/tools'
+      })
+      const confirm = await screen.findByRole('button', { name: action })
+      expect(confirm).toBeDisabled()
+      expect(screen.getByText(/does not contain any skills.*SKILL.md/i)).toBeVisible()
+      if (mcpOnly) {
+        expect(screen.getByText(/install it from Plugins/i)).toBeVisible()
+        expect(screen.getByText('MCP Servers (1)')).toBeVisible()
+      }
+      await user.click(confirm)
+      expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+      await user.click(screen.getByRole('button', { name: exit }))
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'no-skills' })
+    }
+  )
+
+  it.each([
+    { scope: 'skill', skills: [previewSkill], mcpServers: [] },
+    { scope: 'skill', skills: [previewSkill], mcpServers: [previewServer] },
+    { scope: 'all', skills: [], mcpServers: [previewServer] }
+  ] as const)('allows $scope installation of $skills and $mcpServers', async ({ scope, skills, mcpServers }) => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const item = { ...mocks.pluginsCatalog[0], skills, mcpServers }
+    mocks.ipcRequest.mockResolvedValueOnce({ ...item, previewId: 'tools' }).mockResolvedValueOnce(item)
+    render(
+      <InstallExtensionDialog
+        open
+        scope={scope}
+        initialTab="local_dir"
+        initialTarget="/tmp/tools"
+        onOpenChange={onOpenChange}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const confirm = await screen.findByRole('button', { name: 'Install' })
+    expect(screen.queryByText(/does not contain any skills/i)).not.toBeInTheDocument()
+    if (skills.length) expect(screen.getByText('Lint')).toBeVisible()
+    if (mcpServers.length) expect(screen.getByText('MCP Servers (1)')).toBeVisible()
+    await user.click(confirm)
+    expect(mocks.ipcRequest).toHaveBeenCalledWith(
+      'plugin.install.confirm',
+      scope === 'skill' ? { previewId: 'tools', requireSkills: true } : { previewId: 'tools' }
+    )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   it('hands off valid mcp.json files dropped in InstallExtensionDialog to AddCustomMcpDialog', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
@@ -534,6 +679,42 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(await screen.findByText('Unsupported file type. Choose a folder or .zip archive.')).toBeVisible()
     expect(onHandoffMcpJson).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('keeps duplicate JSON open and imports a corrected same-name configuration', async () => {
+    const user = userEvent.setup()
+    const server = { name: 'qa_json_probe', command: 'npx', args: ['-y', '@modelcontextprotocol/server-everything'] }
+    const config = JSON.stringify({ mcpServers: { qa_json_probe: { command: server.command, args: server.args } } })
+    const changed = { ...server, env: { MODE: 'other' } }
+    mocks.importMcpServers
+      .mockRejectedValueOnce(
+        DataApiErrorFactory.create(ErrorCode.CONFLICT, 'Conflict', { identifiers: [server.name] }).toJSON()
+      )
+      .mockResolvedValueOnce([{ ...changed, id: 'new-server' }])
+    mocks.patch.mockResolvedValue(undefined)
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    const editor = within(dialog).getByTestId('mock-code-editor')
+    fireEvent.change(editor, { target: { value: config } })
+    const add = within(dialog).getByRole('button', { name: 'Add' })
+    await user.click(add)
+    const message = 'MCP server already exists: qa_json_probe'
+    expect(await within(dialog).findByText(message)).toBeVisible()
+    expect(mocks.toastError).toHaveBeenCalledWith(message)
+    expect(editor).toHaveValue(config)
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.addMcpServer).not.toHaveBeenCalled()
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { qa_json_probe: changed } }) } })
+    await user.click(add)
+    expect(mocks.importMcpServers).toHaveBeenLastCalledWith([expect.objectContaining(changed)])
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(mocks.patch).toHaveBeenCalledWith('/mcp-servers/new-server', { body: { isActive: true } })
   })
 
   it('hands off .mcpb archives dropped in AddCustomMcpDialog to InstallExtensionDialog', async () => {

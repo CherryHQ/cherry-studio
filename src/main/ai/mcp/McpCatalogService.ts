@@ -10,6 +10,7 @@ import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
+import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
 import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 import { buildMcpToolWireId } from './mcpToolId'
 
@@ -257,6 +258,17 @@ export class McpCatalogService extends BaseService {
 
   public async listPrompts(serverId: string): Promise<McpPrompt[]> {
     return this.runtimeService().listPrompts(serverId)
+  }
+
+  public async listEvents(
+    serverId: string,
+    signal?: AbortSignal
+  ): Promise<Array<EventDescriptor & { desktopSupport: DesktopEventSupport }>> {
+    const events = await this.runtimeService().listEvents(serverId, signal)
+    return events.map((event) => ({
+      ...event,
+      desktopSupport: classifyDesktopEventSupport(event)
+    }))
   }
 
   public async refreshTools(serverId: string): Promise<void> {

@@ -742,7 +742,6 @@ async function buildToolPermissions(
           } satisfies PermissionResult
         }
       }
-
       const permissionMode = snapshot.getPermissionMode()
       if (permissionMode === 'plan' && CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
         return {

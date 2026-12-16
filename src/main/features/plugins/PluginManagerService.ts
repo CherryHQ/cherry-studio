@@ -431,7 +431,11 @@ export class PluginManagerService extends BaseService {
     await fs.promises.rm(entry.stagingDir, { recursive: true, force: true }).catch(() => {})
   }
 
-  async confirmInstall(previewId: string, senderId: WindowId | null): Promise<PluginCatalogItem> {
+  async confirmInstall(
+    previewId: string,
+    senderId: WindowId | null,
+    options?: { readonly minProjectedSkills?: number }
+  ): Promise<PluginCatalogItem> {
     const entry = this.pendingPreviews.get(previewId)
     if (!entry) {
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Install preview was not found or has expired')
@@ -449,8 +453,16 @@ export class PluginManagerService extends BaseService {
     this.pendingPreviews.delete(previewId)
 
     try {
+      const minProjectedSkills = options?.minProjectedSkills
+      if (minProjectedSkills !== undefined && entry.parsed.skills.length < minProjectedSkills) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Plugin "${entry.parsed.id}" expected at least ${minProjectedSkills} skill(s), but parsed ${entry.parsed.skills.length}`
+        )
+      }
       const { catalogItem } = await this.commitStagedPackage({
         parsed: entry.parsed,
+        minProjectedSkills,
         fetched: entry.fetched,
         digest: entry.digest,
         verifyStagedDigest: true,
@@ -821,7 +833,7 @@ export class PluginManagerService extends BaseService {
     }
     this.clearPersistedCacheEntries(pluginId)
     this.purgePluginDir('feature.plugins.cache', pluginId)
-    this.broadcastStorageCleared(pluginId, 'cache')
+    registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
@@ -843,18 +855,20 @@ export class PluginManagerService extends BaseService {
       }
 
       this.clearPersistedCacheEntries(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-      this.purgePluginDir('feature.plugins.cache', pluginId)
-      this.purgePluginDir('feature.plugins.data', pluginId)
+      const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
+      try {
+        this.purgePluginDir('feature.plugins.cache', pluginId)
+        this.purgePluginDir('feature.plugins.data', pluginId)
 
-      if (stdioServers.length > 0) {
-        await this.ensurePluginStdioWorkingDirs(
-          pluginId,
-          stdioServers.map((server) => server.cwd)
-        )
+        if (stdioServers.length > 0) {
+          await this.ensurePluginStdioWorkingDirs(
+            pluginId,
+            stdioServers.map((server) => server.cwd)
+          )
+        }
+      } finally {
+        registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
       }
-
-      this.broadcastStorageCleared(pluginId, 'data')
     })
   }
 
@@ -1295,9 +1309,5 @@ export class PluginManagerService extends BaseService {
 
   private broadcastStateChanged(summary: PluginDescriptorSummary): void {
     application.get('IpcApiService').broadcast('plugin.state_changed', summary)
-  }
-
-  private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
-    application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
   }
 }

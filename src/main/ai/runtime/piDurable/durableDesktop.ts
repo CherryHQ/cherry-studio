@@ -10,6 +10,7 @@ import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -120,7 +121,14 @@ export async function prepareDurableDesktop(
       undefined,
       input.modelId,
       root?.contextId
-    )
+    ),
+    {
+      interactionContext: {
+        sessionId: session.id,
+        agentId: agent.id,
+        topicId: buildAgentSessionTopicId(session.id)
+      }
+    }
   )
   const shellEnv = mergePiShellExecutionEnv(env)
   const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)

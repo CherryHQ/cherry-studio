@@ -5,6 +5,8 @@ import type { HTMLAttributes, ReactNode, Ref } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { exportService } from '@renderer/services/ExportService'
+import { PartOverrides } from '@renderer/utils/message/messagePartRows'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import type { MessageVirtualListHandle } from '../list/MessageVirtualList'
 import MessageList from '../MessageList'
@@ -16,6 +18,18 @@ import {
   type MessageListProviderValue,
   type MessageListRuntime
 } from '../types'
+
+const turnCommands = vi.hoisted(() => new Map<string, () => void>())
+
+vi.mock('@renderer/hooks/command', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@renderer/hooks/command')>()
+  return {
+    ...original,
+    useCommandHandler: (id: string, handler: () => void) => {
+      turnCommands.set(id, handler)
+    }
+  }
+})
 
 const scrollToBottom = vi.fn()
 const scrollToTop = vi.fn()
@@ -449,6 +463,35 @@ describe('MessageList', () => {
     chatLayoutModeMock.sidePaddingPx = 24
     chatLayoutModeMock.messageEndInsetPx = 0
     chatLayoutModeMock.setRailGutterPx.mockReset()
+  })
+
+  it.each([
+    { name: 'latest streamed text', liveText: 'visible reply', copied: 'visible reply' },
+    { name: 'explicitly cleared live text', liveText: '', copied: undefined },
+    { name: 'history with no live part override', liveText: undefined, copied: 'saved reply' }
+  ])('copies the selected turn using $name', async ({ liveText, copied }) => {
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    const textPart = (text: string): CherryMessagePart => ({ type: 'text', text })
+    const message = createMessage('reply', 'assistant')
+    const history = { [message.id]: [textPart('saved reply')] }
+    const overrides = new Map<string, CherryMessagePart[]>()
+    if (liveText !== undefined) overrides.set(message.id, liveText ? [textPart(liveText)] : [])
+    render(
+      <MessageListProvider
+        value={createValue([message], {
+          partsByMessageId: new PartOverrides({}, overrides),
+          streamingLayers: { historyPartsByMessageId: history, liveMessageIds: [message.id] }
+        })}>
+        <MessageList />
+      </MessageListProvider>
+    )
+    const surface = screen.getByTestId('virtual-list').closest<HTMLElement>('[tabindex="-1"]')!
+    act(() => surface.focus())
+    act(() => turnCommands.get('chat.message.focus_next')!())
+    await user.keyboard('{Enter}')
+
+    expect(writeText.mock.calls).toEqual(copied === undefined ? [] : [[copied]])
   })
 
   it('does not load the message outline module while outline is disabled', () => {

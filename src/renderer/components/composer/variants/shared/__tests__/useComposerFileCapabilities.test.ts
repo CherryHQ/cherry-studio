@@ -1,7 +1,9 @@
 import { renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import de from '@renderer/i18n/locales/de-de.json'
 import en from '@renderer/i18n/locales/en-us.json'
+import fr from '@renderer/i18n/locales/fr-fr.json'
 import { anyFileExt } from '@renderer/utils/file'
 import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -99,8 +101,12 @@ describe('Astra audio attachments', () => {
     expect(result.current.acceptsFile({ ext, size: 39_321_600 })).toBe(false)
   })
 
-  it('advertises the accepted raw byte maximum in English', () => {
-    expect(en['chat.input.unsupported_audio_file']).toContain(maxBytes.toLocaleString('en-US'))
+  it.each([
+    ['en-US', en],
+    ['de-DE', de],
+    ['fr-FR', fr]
+  ] as const)('advertises the exact raw byte maximum using %s grouping', (locale, messages) => {
+    expect(messages['chat.input.unsupported_audio_file']).toContain(maxBytes.toLocaleString(locale))
   })
 
   it('restricts chat audio regardless of extension case without restricting agent files', () => {
