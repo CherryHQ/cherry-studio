@@ -895,7 +895,7 @@ describe('projection and observation', () => {
       ])
 
       const baseline = (await collect(handle)).events[0] as ThreadSnapshot
-      expect(baseline.messages[0].parts).toEqual([
+      expect(baseline.messages[0].parts).toMatchObject([
         {
           type: 'dynamic-tool',
           toolCallId: 't1',
@@ -905,6 +905,16 @@ describe('projection and observation', () => {
           output: {
             rawOutput: 'ok',
             content: [{ type: 'diff', path: '/a', oldText: 'old', newText: 'new' }]
+          },
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: {
+                kind: 'edit',
+                filePath: '/a',
+                oldString: 'old',
+                newString: 'new'
+              }
+            }
           }
         }
       ])
@@ -940,6 +950,119 @@ describe('projection and observation', () => {
     } finally {
       appendSpy.mockRestore()
     }
+  })
+
+  it('re-emits tool-input-available when in-progress tool_call_update adds diff or locations with unchanged rawInput', async () => {
+    const { runtime } = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'edit-incremental',
+          title: 'Edit file',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'in_progress',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'edit-incremental',
+          status: 'in_progress',
+          locations: [{ path: '/repo/inc.ts', line: 5 }],
+          content: [{ type: 'diff', path: '/repo/inc.ts', oldText: 'before', newText: 'after' }]
+        })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages[0].parts).toMatchObject([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'edit-incremental',
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'edit',
+              filePath: '/repo/inc.ts',
+              oldString: 'before',
+              newString: 'after'
+            }
+          }
+        }
+      }
+    ])
+  })
+
+  it('refreshes callProviderMetadata when diff arrives on terminal completed or failed updates', async () => {
+    const { runtime } = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'term-diff-ok',
+          title: 'Edit ok',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'pending',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'term-diff-ok',
+          status: 'completed',
+          locations: [{ path: '/repo/term-ok.ts' }],
+          content: [{ type: 'diff', path: '/repo/term-ok.ts', oldText: 'a', newText: 'b' }],
+          rawOutput: 'ok'
+        })
+        await emit({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'term-diff-err',
+          title: 'Edit err',
+          name: 'edit_file',
+          kind: 'edit',
+          status: 'pending',
+          rawInput: {}
+        })
+        await emit({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'term-diff-err',
+          status: 'failed',
+          locations: [{ path: '/repo/term-err.ts' }],
+          content: [{ type: 'diff', path: '/repo/term-err.ts', oldText: 'x', newText: 'y' }],
+          rawOutput: 'failed'
+        })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages[0].parts).toMatchObject([
+      {
+        toolCallId: 'term-diff-ok',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'edit', filePath: '/repo/term-ok.ts', oldString: 'a', newString: 'b' } }
+        }
+      }
+    ])
+    expect(snapshot.messages[1].parts).toMatchObject([
+      {
+        toolCallId: 'term-diff-err',
+        state: 'output-error',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'edit', filePath: '/repo/term-err.ts', oldString: 'x', newString: 'y' } }
+        }
+      }
+    ])
   })
 
   it('negotiates logout against agentCapabilities.auth.logout', async () => {

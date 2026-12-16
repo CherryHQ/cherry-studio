@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { GitRefItem } from '../../server/rpcContract'
-import { groupGitRefs } from '../groupGitRefs'
+import { formatRefDisplayName, groupGitRefs, isActiveGitRef, toQualifiedLocalRef } from '../groupGitRefs'
 
 function ref(name: string, opts: Partial<Omit<GitRefItem, 'ref' | 'name'>> = {}): GitRefItem {
   return {
@@ -123,5 +123,68 @@ describe('groupGitRefs', () => {
       { key: 'remote:__root__:origin', label: 'origin/', count: 9 }
     ])
     expect(remoteSection.groups[1].items[0].displayName).toBe('root-0')
+  })
+
+  it('strips refs/heads and refs/remotes prefixes in formatRefDisplayName', () => {
+    expect(formatRefDisplayName('refs/heads/main')).toBe('main')
+    expect(formatRefDisplayName('refs/heads/feat/topic')).toBe('feat/topic')
+    expect(formatRefDisplayName('refs/remotes/origin/main')).toBe('origin/main')
+    expect(formatRefDisplayName('feat/direct')).toBe('feat/direct')
+  })
+
+  it('matches qualified activeRef values against qualified GitRefItem.ref entries', () => {
+    const current: GitRefItem = {
+      ref: 'refs/heads/main',
+      name: 'main',
+      kind: 'local',
+      isCurrent: true,
+      isDefault: true,
+      isWorktree: false
+    }
+    const release: GitRefItem = {
+      ref: 'refs/remotes/origin/release',
+      name: 'origin/release',
+      kind: 'remote',
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+    const other: GitRefItem = {
+      ref: 'refs/heads/feat/one',
+      name: 'feat/one',
+      kind: 'local',
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+
+    const grouped = groupGitRefs([current, release, other], 'refs/remotes/origin/release')
+    expect(grouped.pinned).toEqual([current, release])
+    expect(grouped.sections.map((s) => s.kind)).toEqual(['local'])
+  })
+
+  it('does not pin a colliding local branch whose short name equals a qualified remote activeRef', () => {
+    const collidingLocal: GitRefItem = {
+      ref: 'refs/heads/refs/remotes/origin/release',
+      name: 'refs/remotes/origin/release',
+      kind: 'local',
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+    const remote: GitRefItem = {
+      ref: 'refs/remotes/origin/release',
+      name: 'origin/release',
+      kind: 'remote',
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+
+    const grouped = groupGitRefs([collidingLocal, remote], 'refs/remotes/origin/release')
+    expect(grouped.pinned).toEqual([remote])
+    expect(isActiveGitRef(remote, 'refs/remotes/origin/release')).toBe(true)
+    expect(isActiveGitRef(collidingLocal, 'refs/remotes/origin/release')).toBe(false)
+    expect(toQualifiedLocalRef('refs/remotes/origin/release')).toBe('refs/heads/refs/remotes/origin/release')
   })
 })

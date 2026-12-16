@@ -132,7 +132,8 @@ export default defineConfig({
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -152,7 +153,8 @@ export default defineConfig({
             '@shared': resolve('src/shared'),
             '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -175,7 +177,8 @@ export default defineConfig({
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -234,10 +237,38 @@ export default defineConfig({
       },
       {
         extends: true,
+        resolve: {
+          alias: [
+            {
+              find: '@cherrystudio/plugin-sdk/server/agent',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/agent/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/server',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/ui/agent',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/agent/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/ui',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/index.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/index.ts')
+            },
+            { find: '@cherrystudio/ui', replacement: resolve(__dirname, 'packages/ui/src') }
+          ]
+        },
         test: {
           name: 'plugins',
           environment: 'node',
-          include: ['plugins/*/src/server/**/__tests__/**/*.test.ts', 'plugins/*/src/ui/**/__tests__/**/*.test.ts']
+          include: [
+            'plugins/*/src/server/**/__tests__/**/*.test.ts',
+            'plugins/*/src/ui/**/__tests__/**/*.test.{ts,tsx}'
+          ]
         }
       },
       ...[
@@ -250,6 +281,7 @@ export default defineConfig({
         ['agent-runtime-cursor', 'tests'],
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
+        ['cherry-avatar', 'src'],
         ['remote-protocol', 'tests'],
         ['remote-transport', 'tests'],
         ['gen-ui-protocol', 'tests'],

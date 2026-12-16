@@ -2,12 +2,13 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
 
-import { agentInlineResultPresentationRegistry } from '../tools/agent'
+import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
+import { readCachedCherryMeta } from '../tools/model/cherryMetaCache'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { getCanonicalToolName } from '../tools/toolResponse'
@@ -58,7 +59,7 @@ function isIgnorableEmptyContentPart(part: CherryMessagePart): boolean {
 function hasVisibleComposerToken(part: CherryMessagePart): boolean {
   if (part.type !== 'text') return false
   const text = part.text ?? ''
-  const composer = readCherryMeta(part)?.composer
+  const composer = readCachedCherryMeta(part)?.composer
   if (!composer) return false
 
   return getDisplayComposerTokens(composer).some((token) => {
@@ -123,12 +124,22 @@ function getPartToolName(part: CherryMessagePart): string {
 
 function isReportToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'custom' && canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS) {
+    return true
+  }
   const toolName = getPartToolName(part)
-  return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  return (
+    stripCherryBuiltinPrefixes(toolName) === REPORT_ARTIFACTS_TOOL_NAME ||
+    toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  )
 }
 
 function isAskUserQuestionPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && isAskUserQuestionToolName(getCanonicalToolName(part))
+  if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'ask_user_question') return true
+  return isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
 function isInlineResultToolPart(part: CherryMessagePart): boolean {
@@ -151,7 +162,7 @@ export function isProcessToolPart(part: CherryMessagePart): boolean {
 }
 
 export function isSubagentSessionMessagePart(part: CherryMessagePart): boolean {
-  return (part.type === 'text' || part.type === 'file') && Boolean(readCherryMeta(part)?.subagentMessage)
+  return (part.type === 'text' || part.type === 'file') && Boolean(readCachedCherryMeta(part)?.subagentMessage)
 }
 
 function isVisibleProcessPart(part: CherryMessagePart): boolean {
@@ -159,15 +170,18 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
     isSubagentSessionMessagePart(part) ||
-    (part.type === 'file' && readCherryMeta(part)?.reasoning === true) ||
-    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
+    (part.type === 'file' && readCachedCherryMeta(part)?.reasoning === true)
   )
 }
 
 export function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
   if (isSubagentSessionMessagePart(part)) return false
-  return part.type === 'data-agent-session-fork' || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  return (
+    part.type === 'data-agent-session-fork' ||
+    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data)) ||
+    (part.type !== 'text' && isSubstantiveAnswerPart(part))
+  )
 }
 
 /** Single source of truth for classifying how a message part participates in timeline layout. */
@@ -302,7 +316,7 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
     case 'data-conversation-reset':
       return true
     case 'text':
-      if (readCherryMeta(part)?.subagentMessage) return false
+      if (readCachedCherryMeta(part)?.subagentMessage) return false
       return !!part.text?.trim() || hasVisibleComposerToken(part)
     case 'data-code':
     case 'data-compact':
@@ -315,7 +329,7 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
 
 function isAssociatedResultPart(part: CherryMessagePart): boolean {
   if (part.type === 'file') {
-    const meta = readCherryMeta(part)
+    const meta = readCachedCherryMeta(part)
     if (meta?.reasoning === true || meta?.subagentMessage) return false
   }
   return ASSOCIATED_RESULT_PART_TYPES.has(part.type)

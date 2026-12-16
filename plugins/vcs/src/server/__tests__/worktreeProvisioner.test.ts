@@ -1,20 +1,32 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
 import { createGitContextProvider } from '../agentContext'
-import { createGit } from '../git'
+import { createGit, GitCommandError } from '../git'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
-import { createWorktreeProvisioner, parseStatus, type WorktreeState } from '../worktreeProvisioner'
+import {
+  createWorktreeProvisioner,
+  isFilesystemRootPath,
+  isSafeManagedRoot,
+  parseStatus,
+  type WorktreeState
+} from '../worktreeProvisioner'
 
-const env = {
+const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-wt-xdg-'))
+afterAll(() => {
+  rmSync(cleanXdgConfigHome, { recursive: true, force: true })
+})
+
+const env: Record<string, string | undefined> = {
   ...process.env,
+  XDG_CONFIG_HOME: cleanXdgConfigHome,
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
   GIT_AUTHOR_NAME: 't',
@@ -22,13 +34,19 @@ const env = {
   GIT_COMMITTER_NAME: 't',
   GIT_COMMITTER_EMAIL: 't@t'
 }
+for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) {
+  delete env[key]
+}
+const cleanShellEnv = Object.fromEntries(
+  Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)
+)
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim()
 const gitPath = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' })
   .split(/\r?\n/)[0]
   .trim()
 
 const git = createGit({
-  shellEnv: async () => env,
+  shellEnv: async () => cleanShellEnv,
   findExecutable: async (name) => (name === 'git' ? gitPath : null)
 })
 const call = (signal = new AbortController().signal): CallContext => ({
@@ -78,7 +96,7 @@ describe('worktree provisioner', () => {
 
     expect(path.relative(root, worktree).startsWith('..')).toBe(false)
     expect(existsSync(path.join(worktree, 'a.txt'))).toBe(true)
-    expect(state).toMatchObject({ repoRoot: repo, baseRef: 'main', branchCreatedByCherry: true })
+    expect(state).toMatchObject({ repoRoot: repo, baseRef: 'refs/heads/main', branchCreatedByCherry: true })
     expect(state.branch).toMatch(/^cherry\/worktree-/)
     expect(sh(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe(state.branch)
   })
@@ -90,6 +108,83 @@ describe('worktree provisioner', () => {
 
     await expect(provision({ branch: 'main' })).rejects.toThrow(/already checked out/)
     await expect(provision({ branch: 'bad..name' })).rejects.toThrow(/Invalid branch name/)
+    await expect(provision({ branch: '@{-1}' })).rejects.toThrow(/Invalid branch name/)
+    await expect(provision({ branch: '@' })).rejects.toThrow(/Invalid branch name/)
+    expect(sh(repo, 'branch', '--list', '@{-1}')).toBe('')
+  })
+
+  it('preserves a competing branch created concurrently before update-ref reserves it', async () => {
+    sh(repo, 'checkout', '-b', 'competitor-base')
+    await writeFile(path.join(repo, 'comp.txt'), 'competitor')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'competitor commit')
+    const competitorSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'checkout', 'main')
+
+    const racingGit: typeof git = {
+      ...git,
+      async run(args, opts) {
+        if (args[0] === 'update-ref' && args[1] === 'refs/heads/race-branch') {
+          sh(repo, 'branch', 'race-branch', competitorSha)
+        }
+        return git.run(args, opts)
+      }
+    }
+    const racingProvisioner = createWorktreeProvisioner({ git: racingGit, worktreesRoot: root, logger })
+
+    await expect(
+      racingProvisioner.provision(
+        { parentPath: repo, options: { branch: 'race-branch' }, onProgress: () => {} },
+        call()
+      )
+    ).rejects.toThrow()
+    expect(sh(repo, 'rev-parse', 'refs/heads/race-branch')).toBe(competitorSha)
+  })
+
+  it('aborts cleanly without resetting a competing branch update that happens after reservation', async () => {
+    sh(repo, 'checkout', '-b', 'competitor-base-2')
+    await writeFile(path.join(repo, 'comp2.txt'), 'competitor-2')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'competitor commit 2')
+    const competitorSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'checkout', 'main')
+
+    const racingGit: typeof git = {
+      ...git,
+      async run(args, opts) {
+        if (args[0] === 'worktree' && args[1] === 'add' && args[3] === 'race-after-reserve') {
+          sh(repo, 'update-ref', 'refs/heads/race-after-reserve', competitorSha)
+        }
+        return git.run(args, opts)
+      }
+    }
+    const racingProvisioner = createWorktreeProvisioner({ git: racingGit, worktreesRoot: root, logger })
+
+    await expect(
+      racingProvisioner.provision(
+        { parentPath: repo, options: { branch: 'race-after-reserve' }, onProgress: () => {} },
+        call()
+      )
+    ).rejects.toThrow(/changed concurrently/i)
+    expect(sh(repo, 'rev-parse', 'refs/heads/race-after-reserve')).toBe(competitorSha)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain('race-after-reserve')
+  })
+
+  it('allows creating a worktree from qualified baseRefs over 200 characters (e.g. a 191-char local branch)', async () => {
+    const longBranch = `feat/${'a'.repeat(186)}`
+    expect(longBranch).toHaveLength(191)
+    sh(repo, 'branch', longBranch)
+    const qualifiedBaseRef = `refs/heads/${longBranch}`
+    expect(qualifiedBaseRef).toHaveLength(202)
+
+    const p = provisioner()
+    const parsed = await p.optionsSchema['~standard'].validate({ baseRef: qualifiedBaseRef })
+    expect('issues' in parsed).toBe(false)
+    const created = (await p.provision(
+      { parentPath: repo, options: { baseRef: qualifiedBaseRef }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(created.state.baseRef).toBe(qualifiedBaseRef)
   })
 
   it('provisions a new cherry branch starting from a remote tracking ref', async () => {
@@ -271,11 +366,38 @@ describe('createWorktreeProvisioner with settings', () => {
     const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
 
     const legacyProvisioner = createWorktreeProvisioner({ git, worktreesRoot: legacyRoot, logger: silentLogger })
-    const created = (await legacyProvisioner.provision(
+    const createdLegacy = (await legacyProvisioner.provision(
       { parentPath: repo, options: { branch: 'feat/legacy-wt' }, onProgress: () => {} },
       call()
     )) as { path: string; state: WorktreeState }
-    expect(created.path.startsWith(legacyRoot)).toBe(true)
+    expect(createdLegacy.path.startsWith(legacyRoot)).toBe(true)
+
+    // Historical persisted states lacked `managedRoot`.
+    const withoutLegacyRoot = createWorktreeProvisioner({
+      git,
+      worktreesRoot: path.join(homeRoot, 'worktrees'),
+      logger: silentLogger
+    })
+    const historicalRaw = {
+      repoRoot: createdLegacy.state.repoRoot,
+      commonDir: createdLegacy.state.commonDir,
+      branch: createdLegacy.state.branch,
+      baseRef: createdLegacy.state.baseRef,
+      branchCreatedByCherry: createdLegacy.state.branchCreatedByCherry
+    }
+    const validated = await withoutLegacyRoot.stateSchema['~standard'].validate(historicalRaw)
+    if (validated.issues) {
+      throw new Error(`Expected historical state to validate: ${JSON.stringify(validated.issues)}`)
+    }
+    const historicalState: WorktreeState = validated.value
+
+    await expect(
+      withoutLegacyRoot.release(
+        { path: createdLegacy.path, state: historicalState, force: false, options: { deleteBranch: true } },
+        call()
+      )
+    ).rejects.toThrow(/Refusing to remove/)
+    expect(existsSync(createdLegacy.path)).toBe(true)
 
     const migratedProvisioner = createWorktreeProvisioner({
       git,
@@ -285,14 +407,14 @@ describe('createWorktreeProvisioner with settings', () => {
     })
 
     await migratedProvisioner.release(
-      { path: created.path, state: created.state, force: false, options: { deleteBranch: true } },
+      { path: createdLegacy.path, state: historicalState, force: false, options: { deleteBranch: true } },
       call()
     )
-    expect(existsSync(created.path)).toBe(false)
+    expect(existsSync(createdLegacy.path)).toBe(false)
 
     await expect(
       migratedProvisioner.release(
-        { path: path.join(tmp, 'outside-root'), state: created.state, force: false, options: {} },
+        { path: path.join(tmp, 'outside-root'), state: historicalState, force: false, options: {} },
         call()
       )
     ).rejects.toThrow(/Refusing to remove/)
@@ -345,5 +467,485 @@ describe('createWorktreeProvisioner with settings', () => {
       )
     ).rejects.toThrow(/Refusing to remove/)
     expect(existsSync(repo)).toBe(true)
+  })
+
+  it('leaves disconnected sibling worktrees and their staged indexes intact during release and rollback', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const w1 = (await p.provision({ parentPath: repo, options: { branch: 'wt-1' }, onProgress: () => {} }, call())) as {
+      path: string
+      state: WorktreeState
+    }
+    const w2 = (await p.provision({ parentPath: repo, options: { branch: 'wt-2' }, onProgress: () => {} }, call())) as {
+      path: string
+      state: WorktreeState
+    }
+    const w3 = (await p.provision({ parentPath: repo, options: { branch: 'wt-3' }, onProgress: () => {} }, call())) as {
+      path: string
+      state: WorktreeState
+    }
+
+    await writeFile(path.join(w2.path, 'staged.txt'), 'staged content')
+    sh(w2.path, 'add', 'staged.txt')
+
+    // Disconnect w2 temporarily so its worktree path disappears from disk.
+    const disconnectedW2 = `${w2.path}.offline`
+    await rename(w2.path, disconnectedW2)
+
+    await rm(w1.path, { recursive: true, force: true })
+    await p.release({ path: w1.path, state: w1.state, force: false, options: { deleteBranch: true } }, call())
+    await p.rollback({ path: w3.path, state: w3.state }, call())
+
+    await rename(disconnectedW2, w2.path)
+    const porcelain = sh(repo, 'worktree', 'list', '--porcelain')
+    expect(porcelain).toContain(w2.path)
+    expect(porcelain).not.toContain(w1.path)
+    expect(porcelain).not.toContain(w3.path)
+    expect(sh(w2.path, 'diff', '--cached', '--name-only')).toBe('staged.txt')
+  })
+
+  it('resolves qualified branch refs unambiguously when a tag shares the same short name', async () => {
+    const baseSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'checkout', '--detach', baseSha)
+    await writeFile(path.join(repo, 'tag-only.txt'), 'from-tag')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'tag commit')
+    const tagSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'tag', 'release', tagSha)
+
+    sh(repo, 'checkout', '-b', 'release', baseSha)
+    await writeFile(path.join(repo, 'branch-only.txt'), 'from-branch')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'branch commit')
+    const branchSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'checkout', 'main')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { baseRef: 'refs/heads/release' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(branchSha)
+    expect(existsSync(path.join(created.path, 'branch-only.txt'))).toBe(true)
+    expect(existsSync(path.join(created.path, 'tag-only.txt'))).toBe(false)
+
+    const cleanInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(cleanInspect.risks).toEqual([])
+    expect(cleanInspect.options[0]?.defaultChecked).toBe(true)
+
+    sh(created.path, 'reset', '--hard', tagSha)
+    const divergedInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(divergedInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX directory symlinks without Developer Mode.
+  it.skipIf(process.platform === 'win32')(
+    'releases worktrees via persisted canonical root even after a custom symlink root is retargeted and reset',
+    async () => {
+      const dirA = path.join(tmp, 'dir-a')
+      const dirB = path.join(tmp, 'dir-b')
+      const linkRoot = path.join(tmp, 'link-root')
+      await mkdir(dirA)
+      await mkdir(dirB)
+      await writeFile(path.join(dirB, 'sentinel.txt'), 'keep-b')
+      await symlink(dirA, linkRoot)
+
+      let configuredRoot = linkRoot
+      const p = createWorktreeProvisioner({
+        git,
+        worktreesRoot,
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+        getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeRootDir: configuredRoot })
+      })
+      const created = (await p.provision(
+        { parentPath: repo, options: { branch: 'feat/symlink-root' }, onProgress: () => {} },
+        call()
+      )) as { path: string; state: WorktreeState }
+
+      expect(created.path.startsWith(dirA)).toBe(true)
+      expect(created.state.managedRoot).toBe(dirA)
+
+      await unlink(linkRoot)
+      await symlink(dirB, linkRoot)
+      configuredRoot = ''
+
+      await expect(
+        p.release({ path: path.join(dirB, 'sentinel-dir'), state: created.state, force: true, options: {} }, call())
+      ).rejects.toThrow(/Refusing to remove/)
+
+      await p.release(
+        { path: created.path, state: created.state, force: false, options: { deleteBranch: true } },
+        call()
+      )
+      expect(existsSync(created.path)).toBe(false)
+      expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(dirA)
+      expect(existsSync(path.join(dirB, 'sentinel.txt'))).toBe(true)
+    }
+  )
+
+  it('reports initialized submodules as release risks and requires force to remove clean or dirty submodules', async () => {
+    const subRepo = path.join(tmp, 'sub-repo')
+    await mkdir(subRepo)
+    sh(subRepo, 'init', '-b', 'main')
+    await writeFile(path.join(subRepo, 'sub.txt'), 'sub')
+    sh(subRepo, 'add', '.')
+    sh(subRepo, 'commit', '-m', 'init sub')
+
+    sh(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', subRepo, 'mods/sub')
+    sh(repo, 'commit', '-m', 'add submodule')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/submodules' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    sh(created.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+
+    const cleanInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(cleanInspect.risks).toEqual([{ messageKey: 'worktree.risk.submodules', params: { count: 1 } }])
+    expect(cleanInspect.options[0]?.defaultChecked).toBe(false)
+
+    await expect(
+      p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
+    ).rejects.toThrow()
+    expect(existsSync(path.join(created.path, 'mods/sub/sub.txt'))).toBe(true)
+
+    await writeFile(path.join(created.path, 'mods/sub/dirty.txt'), 'dirty')
+    const dirtyInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(dirtyInspect.risks).toEqual([
+      { messageKey: 'worktree.risk.uncommitted', params: { count: 1 } },
+      { messageKey: 'worktree.risk.submodules', params: { count: 1 } }
+    ])
+
+    await expect(
+      p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
+    ).rejects.toThrow()
+    expect(existsSync(path.join(created.path, 'mods/sub/dirty.txt'))).toBe(true)
+
+    await p.release({ path: created.path, state: created.state, force: true, options: { deleteBranch: true } }, call())
+    expect(existsSync(created.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', created.state.branch)).toBe('')
+  })
+
+  it('deletes clean branches from diverging baseRefs on non-forced release and surfaces unmerged branch deletion errors', async () => {
+    sh(repo, 'checkout', '-b', 'other-base')
+    await writeFile(path.join(repo, 'other.txt'), 'other')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'diverge from main')
+    sh(repo, 'checkout', 'main')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    const cleanDiverged = (await p.provision(
+      { parentPath: repo, options: { baseRef: 'refs/heads/other-base' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(await p.inspectRelease({ path: cleanDiverged.path, state: cleanDiverged.state }, call())).toEqual({
+      risks: [],
+      options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
+    })
+    await p.release(
+      { path: cleanDiverged.path, state: cleanDiverged.state, force: false, options: { deleteBranch: true } },
+      call()
+    )
+    expect(existsSync(cleanDiverged.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', cleanDiverged.state.branch)).toBe('')
+
+    const withUnmergedCommit = (await p.provision(
+      { parentPath: repo, options: { baseRef: 'refs/heads/main', branch: 'feat/unmerged-work' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    await writeFile(path.join(withUnmergedCommit.path, 'work.txt'), 'unmerged')
+    sh(withUnmergedCommit.path, 'add', '.')
+    sh(withUnmergedCommit.path, 'commit', '-m', 'unmerged commit')
+
+    await expect(
+      p.release(
+        {
+          path: withUnmergedCommit.path,
+          state: withUnmergedCommit.state,
+          force: false,
+          options: { deleteBranch: true }
+        },
+        call()
+      )
+    ).rejects.toThrow(/failed to delete branch/i)
+    expect(existsSync(withUnmergedCommit.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', 'feat/unmerged-work')).toContain('feat/unmerged-work')
+  })
+
+  it('falls back cleanly to state.commonDir even if state.repoRoot was removed and worktreesRoot is a regular file', async () => {
+    const linkedParent = path.join(tmp, 'linked-parent')
+    sh(repo, 'worktree', 'add', '-b', 'parent-wt', linkedParent)
+
+    const p1 = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p1.provision(
+      { parentPath: linkedParent, options: { branch: 'feat/from-linked-parent' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    sh(repo, 'worktree', 'remove', '--force', linkedParent)
+
+    const fileAtDefaultRoot = path.join(tmp, 'file-blocking-default-root')
+    await writeFile(fileAtDefaultRoot, 'not-a-directory')
+    const p2 = createWorktreeProvisioner({
+      git,
+      worktreesRoot: fileAtDefaultRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    await p2.release(
+      { path: created.path, state: created.state, force: false, options: { deleteBranch: true } },
+      call()
+    )
+    expect(existsSync(created.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', created.state.branch)).toBe('')
+  })
+
+  it('rejects filesystem and Windows drive roots at provision time before writing anything', async () => {
+    expect(isFilesystemRootPath('/')).toBe(true)
+    expect(isFilesystemRootPath('D:\\')).toBe(true)
+    expect(await isSafeManagedRoot('D:\\')).toBe(false)
+    expect(await isSafeManagedRoot(path.parse(tmp).root)).toBe(false)
+
+    for (const rootCandidate of [path.parse(tmp).root, 'D:\\']) {
+      const p = createWorktreeProvisioner({
+        git,
+        worktreesRoot,
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+        getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeRootDir: rootCandidate })
+      })
+      await expect(p.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())).rejects.toThrow(
+        /filesystem root/
+      )
+    }
+    expect(existsSync(worktreesRoot)).toBe(false)
+  })
+
+  it('preserves locked offline worktree admin registrations and staged indexes during inspect and release', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/locked-offline' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    await writeFile(path.join(created.path, 'staged.txt'), 'precious-staged')
+    sh(created.path, 'add', 'staged.txt')
+    sh(repo, 'worktree', 'lock', '--reason', 'usb drive detached', created.path)
+
+    const offlinePath = `${created.path}.offline`
+    await rename(created.path, offlinePath)
+
+    const inspected = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(inspected.risks).toContainEqual({ messageKey: 'worktree.risk.locked' })
+    expect(inspected.options[0]?.defaultChecked).toBe(false)
+
+    await expect(
+      p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
+    ).rejects.toThrow(/locked/i)
+    await expect(
+      p.release({ path: created.path, state: created.state, force: true, options: { deleteBranch: true } }, call())
+    ).rejects.toThrow(/locked/i)
+
+    await rename(offlinePath, created.path)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain('locked')
+    expect(sh(created.path, 'diff', '--cached', '--name-only')).toBe('staged.txt')
+  })
+
+  it('requires reachability from a retained branch or upstream before defaulting to safe branch deletion on detached HEAD bases', async () => {
+    const mainSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'checkout', '--detach', mainSha)
+    await writeFile(path.join(repo, 'detached-only.txt'), 'detached')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'unique detached commit')
+    const detachedSha = sh(repo, 'rev-parse', 'HEAD')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())) as {
+      path: string
+      state: WorktreeState
+    }
+    sh(repo, 'checkout', 'main')
+
+    expect(created.state.baseRef).toBe(detachedSha)
+    const inspected = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(inspected.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(inspected.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    await expect(
+      p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
+    ).rejects.toThrow(/failed to delete branch/i)
+    expect(sh(repo, 'rev-parse', '--verify', `refs/heads/${created.state.branch}`)).toBe(detachedSha)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX directory symlinks without Developer Mode.
+  it.skipIf(process.platform === 'win32')(
+    'rejects preexisting live or dangling repository-bucket symlinks before creating the branch or checkout',
+    async () => {
+      const p = createWorktreeProvisioner({
+        git,
+        worktreesRoot,
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+      })
+      const probe = (await p.provision(
+        { parentPath: repo, options: { branch: 'feat/probe-bucket' }, onProgress: () => {} },
+        call()
+      )) as { path: string; state: WorktreeState }
+      const bucketDir = path.dirname(probe.path)
+      await p.release({ path: probe.path, state: probe.state, force: false, options: { deleteBranch: true } }, call())
+      await rm(bucketDir, { recursive: true, force: true })
+
+      const escapeTarget = path.join(tmp, 'outside-bucket')
+      await mkdir(escapeTarget)
+      await symlink(escapeTarget, bucketDir)
+
+      await expect(
+        p.provision({ parentPath: repo, options: { branch: 'feat/symlink-escape' }, onProgress: () => {} }, call())
+      ).rejects.toThrow(/symlinked worktree bucket/i)
+      expect(sh(repo, 'branch', '--list', 'feat/symlink-escape')).toBe('')
+      expect(await readdir(escapeTarget)).toEqual([])
+
+      // Also verify dangling symlink buckets are rejected before branch reservation.
+      await unlink(bucketDir)
+      await symlink(path.join(tmp, 'nonexistent-outside-bucket'), bucketDir)
+      await expect(
+        p.provision({ parentPath: repo, options: { branch: 'feat/dangling-escape' }, onProgress: () => {} }, call())
+      ).rejects.toThrow(/symlinked worktree bucket/i)
+      expect(sh(repo, 'branch', '--list', 'feat/dangling-escape')).toBe('')
+    }
+  )
+
+  it('detects deinitialized submodules, conservative ls-files failures, and newline submodule paths', async () => {
+    const subRepo = path.join(tmp, 'sub-repo-deinit')
+    await mkdir(subRepo)
+    sh(subRepo, 'init', '-b', 'main')
+    await writeFile(path.join(subRepo, 'sub.txt'), 'sub')
+    sh(subRepo, 'add', '.')
+    sh(subRepo, 'commit', '-m', 'init sub')
+
+    sh(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', subRepo, 'mods/sub')
+    sh(repo, 'commit', '-m', 'add submodule')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/deinit-submodules' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    sh(created.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+    sh(created.path, 'submodule', 'deinit', '-f', 'mods/sub')
+
+    const deinitInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(deinitInspect.risks).toContainEqual({ messageKey: 'worktree.risk.submodules', params: { count: 1 } })
+    expect(deinitInspect.options[0]?.defaultChecked).toBe(false)
+
+    await expect(
+      p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
+    ).rejects.toThrow()
+    await p.release({ path: created.path, state: created.state, force: true, options: { deleteBranch: true } }, call())
+
+    // Simulate ls-files failure (e.g., >10 MiB output / command failure): inspectRelease must report conservative risk.
+    const createdClean = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/ls-files-fail' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    const failingLsFilesGit: typeof git = {
+      ...git,
+      async forEachNulRecord(args, opts, onRecord) {
+        if (args[0] === 'ls-files') {
+          throw new GitCommandError('ls-files overflow', args, null, 'maxBuffer exceeded')
+        }
+        return git.forEachNulRecord!(args, opts, onRecord)
+      }
+    }
+    const failingProvisioner = createWorktreeProvisioner({
+      git: failingLsFilesGit,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const failedInspect = await failingProvisioner.inspectRelease(
+      { path: createdClean.path, state: createdClean.state },
+      call()
+    )
+    expect(failedInspect.risks).toContainEqual({ messageKey: 'worktree.risk.submodules_unknown' })
+    expect(failedInspect.options[0]?.defaultChecked).toBe(false)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- POSIX supports embedded newlines in submodule paths.
+  it.skipIf(process.platform === 'win32')(
+    'detects initialized submodules whose path contains an embedded newline',
+    async () => {
+      const subRepo = path.join(tmp, 'sub-repo-newline')
+      await mkdir(subRepo)
+      sh(subRepo, 'init', '-b', 'main')
+      await writeFile(path.join(subRepo, 'sub.txt'), 'sub')
+      sh(subRepo, 'add', '.')
+      sh(subRepo, 'commit', '-m', 'init sub')
+
+      const newlineSubPath = 'mods/sub\nline'
+      sh(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '--name', 'mods_nl', subRepo, newlineSubPath)
+      sh(repo, 'commit', '-m', 'add newline submodule')
+
+      const p = createWorktreeProvisioner({
+        git,
+        worktreesRoot,
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+      })
+      const created = (await p.provision(
+        { parentPath: repo, options: { branch: 'feat/newline-submodules' }, onProgress: () => {} },
+        call()
+      )) as { path: string; state: WorktreeState }
+
+      sh(created.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--', newlineSubPath)
+      const inspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+      expect(inspect.risks).toContainEqual({ messageKey: 'worktree.risk.submodules', params: { count: 1 } })
+    }
+  )
+
+  it('streams NUL-delimited Git records via forEachNulRecord across multiple chunks and supports abort', async () => {
+    const records: string[] = []
+    await git.forEachNulRecord!(['ls-files', '--stage', '-z'], { cwd: repo }, (record) => records.push(record))
+    expect(records.some((r) => r.endsWith('\ta.txt'))).toBe(true)
+
+    const aborted = new AbortController()
+    aborted.abort()
+    await expect(
+      git.forEachNulRecord!(['ls-files', '--stage', '-z'], { cwd: repo, signal: aborted.signal }, () => {})
+    ).rejects.toThrow()
   })
 })

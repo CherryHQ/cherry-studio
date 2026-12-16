@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
@@ -701,11 +702,140 @@ describe('permanent deletion confirmation', () => {
       expect(screen.getByText('Unpushed commits')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
       await waitFor(() =>
-        expect(ipcRequest).toHaveBeenCalledWith(
-          'agent.workspace.environment.release',
-          expect.objectContaining({ environmentId: 'env-1', keepFiles: false, force: true })
-        )
+        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+          environmentId: 'env-1',
+          keepFiles: false,
+          force: true,
+          options: { deleteBranch: true },
+          confirmedRisks: [{ messageKey: 'Unpushed commits' }]
+        })
       )
+    })
+
+    it('shows inspection failure with retry and records keepFiles on confirm when inspect_release fails', async () => {
+      const user = userEvent.setup()
+      const onConfirm = vi.fn()
+      toastError.mockClear()
+      ipcRequest.mockImplementation(async (route: string) => {
+        if (route === 'agent.workspace.environment.inspect_release') {
+          throw new Error('ipc failed')
+        }
+        if (route === 'agent.workspace.environment.release') {
+          throw Object.assign(new Error('in use'), { code: 'WORKSPACE_ENVIRONMENT_IN_USE' })
+        }
+        return undefined
+      })
+
+      renderDialog(onConfirm)
+
+      expect(await screen.findByText(/Could not inspect this isolated copy/)).toBeInTheDocument()
+      expect(screen.queryByText(/Other conversations still use/)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+
+      // Confirm while failed must still record keepFiles and quietly ignore IN_USE if another session holds it.
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+      await waitFor(() =>
+        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+          environmentId: 'env-1',
+          keepFiles: true,
+          force: false,
+          options: {}
+        })
+      )
+      expect(onConfirm).toHaveBeenCalled()
+      expect(toastError).not.toHaveBeenCalled()
+
+      // Clicking Retry re-invokes inspect_release and switches back to the normal UI once it succeeds.
+      cleanup()
+      ipcRequest.mockReset()
+      let attempts = 0
+      ipcRequest.mockImplementation(async (route: string) => {
+        if (route === 'agent.workspace.environment.inspect_release') {
+          attempts += 1
+          if (attempts === 1) throw new Error('temporary failure')
+          return {
+            available: true,
+            inUse: false,
+            pluginId: 'vcs',
+            risks: [],
+            options: []
+          }
+        }
+        return undefined
+      })
+      renderDialog(vi.fn())
+      await user.click(await screen.findByRole('button', { name: 'Retry' }))
+      expect(await screen.findByRole('checkbox', { name: 'Also remove the isolated copy' })).toBeChecked()
+    })
+
+    it('shows a dedicated notice when release rejects with new unconfirmed risks', async () => {
+      const user = userEvent.setup()
+      ipcRequest.mockImplementation(async (route: string) => {
+        if (route === 'agent.workspace.environment.inspect_release') {
+          return {
+            available: true,
+            inUse: false,
+            pluginId: 'vcs',
+            risks: [{ messageKey: 'Unpushed commits' }],
+            options: []
+          }
+        }
+        if (route === 'agent.workspace.environment.release') {
+          throw Object.assign(new Error('Releasing would lose work'), {
+            code: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS'
+          })
+        }
+        return undefined
+      })
+
+      renderDialog(vi.fn())
+      await user.click(await screen.findByRole('checkbox', { name: 'Also remove the isolated copy' }))
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith({
+          title:
+            'The conversation was deleted, but new unsaved changes were found in the isolated copy, so it was kept.'
+        })
+      )
+    })
+
+    it('updates mounted plugin risk and option labels when the plugin i18n bundle arrives late', async () => {
+      const user = userEvent.setup()
+      const ns = getPluginI18nNamespace('vcs')
+      try {
+        ipcRequest.mockImplementation(async (route: string) =>
+          route === 'agent.workspace.environment.inspect_release'
+            ? {
+                available: true,
+                inUse: false,
+                pluginId: 'vcs',
+                risks: [{ messageKey: 'vcs.risk.dirty' }],
+                options: [{ id: 'deleteBranch', labelKey: 'vcs.option.delete_branch', defaultChecked: true }]
+              }
+            : undefined
+        )
+        renderDialog(vi.fn())
+
+        await user.click(await screen.findByRole('checkbox', { name: 'Also remove the isolated copy' }))
+        expect(screen.getByText('vcs.risk.dirty')).toBeInTheDocument()
+        expect(screen.getByRole('checkbox', { name: 'vcs.option.delete_branch' })).toBeInTheDocument()
+
+        act(() => {
+          i18n.addResourceBundle(
+            'en-US',
+            ns,
+            { 'vcs.risk.dirty': 'Uncommitted changes remain', 'vcs.option.delete_branch': 'Delete worktree branch' },
+            true,
+            true
+          )
+        })
+
+        expect(await screen.findByText('Uncommitted changes remain')).toBeInTheDocument()
+        expect(screen.getByRole('checkbox', { name: 'Delete worktree branch' })).toBeInTheDocument()
+      } finally {
+        i18n.removeResourceBundle('en-US', ns)
+      }
     })
 
     it('leaves an environment that other conversations still use alone', async () => {

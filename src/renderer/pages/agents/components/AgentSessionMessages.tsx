@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo } from 'react'
 
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
-import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
+import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent/AskUserQuestionOptimisticContext'
 import type { MessageListState } from '@renderer/components/chat/messages/types'
 import type {
   MessageListActions,
@@ -50,6 +50,7 @@ type Props = {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
@@ -65,6 +66,8 @@ type Props = {
   onLocalRestoreChecked?: (unavailable: boolean) => void
 }
 
+const EMPTY_OPTIMISTIC_ASK_USER_INPUTS: Readonly<Record<string, unknown>> = Object.freeze({})
+
 const AgentSessionMessages = ({
   agentId,
   sessionId,
@@ -74,7 +77,7 @@ const AgentSessionMessages = ({
   activeAgent,
   partsByMessageId,
   streamingLayers,
-  optimisticAskUserQuestionInputsByToolCallId = {},
+  optimisticAskUserQuestionInputsByToolCallId = EMPTY_OPTIMISTIC_ASK_USER_INPUTS,
   isLoading,
   hasOlder = false,
   loadOlder,
@@ -83,6 +86,7 @@ const AgentSessionMessages = ({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   openBrowserUrl,
   openExternalUrl,
   openDiagnosticReport,
@@ -194,6 +198,7 @@ const AgentSessionMessages = ({
     isAgentToolFlowActive,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     openBrowserUrl,
     openExternalUrl,
     openDiagnosticReport,
@@ -218,7 +223,7 @@ const AgentSessionMessages = ({
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
       <ProjectionReaderProvider reader={partReader}>
         <MessageListProvider value={messageList} taskRows={partsByMessageId} taskTarget={target}>
-          <MessageList enableSearch />
+          <MessageList enableSearch showAiDisclaimer />
         </MessageListProvider>
       </ProjectionReaderProvider>
     </AskUserQuestionOptimisticInputProvider>

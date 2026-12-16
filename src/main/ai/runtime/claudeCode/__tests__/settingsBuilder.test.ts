@@ -69,7 +69,6 @@ const mocks = vi.hoisted(() => ({
   approvalRegister: vi.fn(),
   recordToolExecutionTiming: vi.fn(),
   getTurnTrustedNotifyChannels: vi.fn(),
-  rtkRewrite: vi.fn(),
   platform: { isLinux: false, isMac: false },
   isWin: false,
   sandboxAvailability: vi.fn()
@@ -169,6 +168,7 @@ vi.mock('@application', async () => {
       // so the many per-test `applicationGet` overrides don't each have to register it.
       get: (name: string) => {
         if (name === 'ClaudeCodeBinaryService') return { requireExecutable: () => '/sdk/claude' }
+        if (name === 'AgentWorkspaceStorageService') return { isRelocationBlocked: () => false }
         if (name === 'ClaudeCodeSessionStateService') return sessionStateService
         if (name === 'AgentSessionRuntimeService') {
           try {
@@ -234,10 +234,6 @@ vi.mock('@main/utils/binaryResolver', () => ({
 
 vi.mock('@main/utils/commandResolver', () => ({
   autoDiscoverGitBash: vi.fn(() => null)
-}))
-
-vi.mock('@main/utils/rtk', () => ({
-  rtkRewrite: mocks.rtkRewrite
 }))
 
 vi.mock('@main/utils/shellEnv', () => ({
@@ -353,7 +349,6 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.ensureAgentDataDirectory.mockImplementation(async (root: string, agentId: string) => path.join(root, agentId))
     mocks.buildPrompt.mockResolvedValue({ base: { kind: 'native' }, context: 'soul prompt' })
     mocks.getAppLanguage.mockReturnValue('en-US')
-    mocks.rtkRewrite.mockResolvedValue(null)
     mocks.isWin = false
     mocks.listSkills.mockResolvedValue([])
     mocks.listLocalSkillFolderNames.mockResolvedValue([])
@@ -2429,6 +2424,104 @@ describe('buildClaudeCodeSessionSettings', () => {
     await expect(pending).resolves.toEqual({ behavior: 'deny', message: 'User denied permission for this tool' })
   })
 
+  describe('acceptEdits file writes escalated by the SDK', () => {
+    let sessionCount = 0
+    const buildWithRealSnapshot = async (permissionMode: string) => {
+      const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+      mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: permissionMode } })
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: `session-accept-edits-write-${++sessionCount}`,
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+      const snapshot = await (mocks.createToolPolicySnapshot.mock.results.at(-1)!.value as ReturnType<
+        typeof AgentTools.createClaudeAgentToolPolicySnapshot
+      >)
+      const write = (input: Record<string, unknown>, agentID?: string) =>
+        settings.canUseTool!('Write', input, {
+          signal: new AbortController().signal,
+          toolUseID: 'accept-edits-write',
+          requestId: 'accept-edits-write-request',
+          agentID,
+          matchedAskRule: undefined
+        })
+      return { snapshot, write }
+    }
+
+    // Catches the acceptEdits tool-name auto-approval turning an SDK escalation into a silent write.
+    it.each([
+      ['outside the workspace', '/outside/.zshrc'],
+      ['to a sensitive workspace file', '/workspace/project/.git/config']
+    ])('waits for approval on a Write %s', async (_case, filePath) => {
+      const { write } = await buildWithRealSnapshot('acceptEdits')
+      const input = { file_path: filePath, content: 'x' }
+
+      const pending = write(input)
+      let settled = false
+      void pending.then(() => (settled = true))
+      await vi.waitFor(() =>
+        expect(mocks.approvalRegister).toHaveBeenLastCalledWith(expect.objectContaining({ originalInput: input }))
+      )
+
+      expect(settled).toBe(false)
+      mocks.approvalRegister.mock.lastCall![0].resolve({ approved: false })
+      await expect(pending).resolves.toEqual({ behavior: 'deny', message: 'User denied permission for this tool' })
+    })
+
+    // Catches a subagent's out-of-workspace write passing as unattended background work.
+    it('asks for approval on a subagent Write outside the workspace', async () => {
+      const { write } = await buildWithRealSnapshot('acceptEdits')
+      const input = { file_path: '/outside/.zshrc', content: 'x' }
+
+      void write(input, 'subagent-1')
+
+      await vi.waitFor(() =>
+        expect(mocks.approvalRegister).toHaveBeenLastCalledWith(
+          expect.objectContaining({ originalInput: input, presentation: 'message' })
+        )
+      )
+    })
+
+    // Catches a mode switch to acceptEdits settling a parked write outside the allowed roots.
+    it('settles a parked default-mode Write on a switch to acceptEdits only inside the workspace', async () => {
+      const { snapshot, write } = await buildWithRealSnapshot('default')
+      const inside = { file_path: '/workspace/project/out.txt', content: 'x' }
+      const outside = { file_path: '/outside/.zshrc', content: 'x' }
+
+      void write(inside)
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      void write(outside)
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(2))
+      const [insideRegistration, outsideRegistration] = mocks.approvalRegister.mock.calls.map(([entry]) => entry)
+      snapshot.setPermissionMode('acceptEdits')
+
+      await expect(insideRegistration.reevaluate!()).resolves.toEqual({
+        approved: true,
+        reevaluated: true,
+        updatedInput: inside
+      })
+      await expect(outsideRegistration.reevaluate!()).resolves.toBeUndefined()
+    })
+
+    // Catches a tool-policy update re-deciding an SDK-escalated acceptEdits write as auto-approved.
+    it('keeps an SDK-escalated acceptEdits Write pending when it is re-evaluated in acceptEdits', async () => {
+      const { write } = await buildWithRealSnapshot('acceptEdits')
+      const input = { file_path: '/workspace/project/.git/config', content: 'x' }
+
+      void write(input)
+      await vi.waitFor(() =>
+        expect(mocks.approvalRegister).toHaveBeenLastCalledWith(expect.objectContaining({ originalInput: input }))
+      )
+
+      await expect(mocks.approvalRegister.mock.lastCall![0].reevaluate!()).resolves.toBeUndefined()
+    })
+  })
+
   describe.each(['auto', 'bypassPermissions'])('SDK-forced delegation approval in %s', (permissionMode) => {
     it.each(
       DELEGATION_RUNTIME_NAMES.flatMap((toolName) =>
@@ -2577,7 +2670,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__cherry-tools__kb_read']))
   })
 
-  it('denies interactive no-responder tools at tool fire time for the current headless turn', async () => {
+  it('allows ordinary headless MCP and file calls while enforcing SDK and responder requirements', async () => {
     const getInteractionState = vi.fn(() => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
     mocks.applicationGet.mockImplementation((name: string) => {
       if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
@@ -2591,7 +2684,27 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     }
 
+    mocks.createToolPolicySnapshot.mockResolvedValueOnce({
+      resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
+      isDisabled: vi.fn(() => false),
+      getPermissionMode: vi.fn(() => 'default'),
+      update: vi.fn(),
+      setPermissionMode: vi.fn()
+    })
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const options = { signal: new AbortController().signal, toolUseID: 'headless-tool' }
+    await expect(settings.canUseTool?.('mcp__docs__lookup', {}, options as never)).resolves.toMatchObject({
+      behavior: 'allow'
+    })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/workspace/project/result.txt', content: 'ok' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'allow' })
+    await expect(
+      settings.canUseTool?.('Write', { file_path: '/outside/result.txt', content: 'no' }, options as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(
+      settings.canUseTool?.('mcp__docs__lookup', {}, { ...options, matchedAskRule: 'mcp__docs__lookup' } as never)
+    ).resolves.toMatchObject({ behavior: 'deny' })
     const toolsRequiringAResponder = [
       'AskUserQuestion',
       'EnterPlanMode',
@@ -3348,30 +3461,6 @@ describe('buildClaudeCodeSessionSettings', () => {
       hookSpecificOutput: { additionalContext: '<agent_identity>Persona B</agent_identity>' }
     })
     expect(await submit()).toEqual({})
-  })
-
-  it('keeps RTK as the only Bash text rewrite', async () => {
-    mocks.rtkRewrite.mockResolvedValue('rtk eslint .')
-    const session = {
-      id: 'session-1',
-      agentId: 'agent-1',
-      workspace: { type: 'user', path: '/workspace/project' }
-    }
-    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
-    const rtkRewriteHook = settings.hooks?.PreToolUse?.[0]?.hooks?.find((hook) => hook.name === 'rtkRewriteHook')
-
-    const output = await rtkRewriteHook?.(
-      { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'eslint .' } } as never,
-      'tool-use-1',
-      {} as never
-    )
-
-    expect(output).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        updatedInput: { command: 'rtk eslint .' }
-      }
-    })
   })
 
   it('does not inject an environment snapshot into the built-in Assistant prompt', async () => {

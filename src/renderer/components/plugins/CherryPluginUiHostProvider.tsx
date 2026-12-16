@@ -9,6 +9,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   bootstrapBuiltinUiPlugins,
   clearPluginUiPersistCache,
+  translatePluginNamespaceKey,
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
@@ -130,7 +131,8 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
   subscribeEvent: subscribePluginEvent,
   usePersistCache: usePluginPersistCacheBridge,
   useContextKey: usePluginContextKeyBridge,
-  useTranslation: usePluginTranslationBridge
+  useTranslation: usePluginTranslationBridge,
+  translate: translatePluginNamespaceKey
 }
 
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {

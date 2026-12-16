@@ -15,6 +15,7 @@ import {
 
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
 import { GitRefPickerPopover } from './GitRefPickerPopover'
+import { toQualifiedLocalRef } from './groupGitRefs'
 
 interface PendingDirtySwitch {
   readonly targetRef: string
@@ -80,7 +81,7 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
 
   const handleSelectBranch = async (item: GitRefItem) => {
     if (switching) return
-    if (item.kind === 'local' && item.ref === branch) return
+    if (item.kind === 'local' && item.name === branch) return
     setSwitching(true)
     try {
       const inspected = await rpc.branch.inspectSwitch({
@@ -134,11 +135,12 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
     <>
       <GitRefPickerPopover
         parentPath={workspacePath}
-        activeRef={branch}
+        activeRef={toQualifiedLocalRef(branch)}
         triggerText={branch}
         triggerTestId="git-branch-switcher-trigger"
         triggerClassName="h-7 max-w-56 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
         disabled={switching}
+        loadInitialBranch={false}
         onCurrentBranchChange={setBranch}
         onSelect={(item) => void handleSelectBranch(item)}
       />

@@ -1,16 +1,16 @@
-import { FileDiff, GitBranch } from 'lucide-react'
+import { GitBranch } from 'lucide-react'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
-  agentRightPanelSlot,
+  agentDiffSourceSlot,
   agentSessionDetailsSlot,
   agentWorkspaceInlineStatusSlot,
   agentWorkspaceProvisionerOptionsSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { GitBranchStatusPill } from './GitBranchStatusPill'
-import { GitChangesSection, VCS_CHANGES_PANEL_ID } from './GitChangesSection'
-import { GitDiffPanel } from './GitDiffPanel'
+import { GitChangesSection } from './GitChangesSection'
+import { vcsDiffSource } from './vcsDiffSource'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
 
 const localeLoaders = Object.fromEntries(
@@ -89,20 +89,6 @@ export const vcsUiPlugin = defineUiPlugin({
       id: 'git-changes',
       component: GitChangesSection
     })
-    ctx.slots.register(agentRightPanelSlot, {
-      id: VCS_CHANGES_PANEL_ID,
-      icon: FileDiff,
-      titleKey: 'panel.diff.title',
-      widthPreset: 'inspector',
-      resolve: (scope) => {
-        if (!scope.workspacePath) return null
-        return {
-          instanceKey: `vcs-changes:${scope.workspacePath}`,
-          readiness: 'ready',
-          canMaximize: true
-        }
-      },
-      component: GitDiffPanel
-    })
+    ctx.slots.register(agentDiffSourceSlot, vcsDiffSource)
   }
 })

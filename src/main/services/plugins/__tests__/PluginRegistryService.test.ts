@@ -834,5 +834,121 @@ describe('PluginRegistryService', () => {
       })
       expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeUndefined()
     })
+
+    // Catches two plugins registering identical local provider IDs colliding or disposing each other's registrations.
+    it('scopes provider registration and disposal to (pluginId, providerId)', async () => {
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'plugin.alpha',
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'Alpha Copy' })
+          }
+        })
+      )
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'plugin.beta',
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'Beta Copy' })
+          }
+        })
+      )
+
+      expect(service.getProviderEntries(fixtureDemoProviderToken)).toEqual([
+        { pluginId: 'plugin.alpha', provider: { id: 'copy', label: 'Alpha Copy' } },
+        { pluginId: 'plugin.beta', provider: { id: 'copy', label: 'Beta Copy' } }
+      ])
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.alpha')?.label).toBe('Alpha Copy')
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.beta')?.label).toBe('Beta Copy')
+
+      await service.disablePlugin('plugin.alpha')
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.alpha')).toBeUndefined()
+      expect(service.getProvider(fixtureDemoProviderToken, 'copy', 'plugin.beta')?.label).toBe('Beta Copy')
+      expect(service.getProviderEntries(fixtureDemoProviderToken)).toEqual([
+        { pluginId: 'plugin.beta', provider: { id: 'copy', label: 'Beta Copy' } }
+      ])
+
+      const duplicate = await service.registerPlugin(
+        defineServerPlugin({
+          id: 'plugin.dup',
+          setup(ctx) {
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'First' })
+            ctx.registerProvider(fixtureDemoProviderToken, { id: 'copy', label: 'Second' })
+          }
+        })
+      )
+      expect(duplicate.runtimeState).toBe('faulted')
+      expect(duplicate.lastError).toMatch(/already registered/)
+    })
+  })
+
+  it('aborts in-flight tracked operations on disable, keeps plugin handles usable during compensation, rejects new dispatches while draining, and fences handles once drained', async () => {
+    const pluginId = 'fixture.tracked.op'
+    let capturedCtx!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: pluginId,
+        setup(ctx) {
+          capturedCtx = ctx
+        }
+      })
+    )
+
+    let enteredOp!: () => void
+    const opStarted = new Promise<void>((resolve) => {
+      enteredOp = resolve
+    })
+    let releaseCompensation!: () => void
+    const compensationGate = new Promise<void>((resolve) => {
+      releaseCompensation = resolve
+    })
+
+    let abortedOnDisable = false
+    let cleanupShellEnvWorked = false
+
+    const inFlight = service.runPluginOperation(pluginId, async (ctx) => {
+      enteredOp()
+      await new Promise<void>((resolve) => {
+        ctx.signal.addEventListener(
+          'abort',
+          () => {
+            abortedOnDisable = true
+            resolve()
+          },
+          { once: true }
+        )
+      })
+      await compensationGate
+      // Compensation still uses ctx.system before generation fencing closes the session.
+      const env = await capturedCtx.system.shellEnv()
+      cleanupShellEnvWorked = typeof env === 'object'
+      return 'compensated'
+    })
+
+    await opStarted
+    const disablePromise = service.disablePlugin(pluginId)
+    await vi.waitFor(() => expect(abortedOnDisable).toBe(true))
+
+    // New operations while draining must fail immediately without dispatching.
+    await expect(service.runPluginOperation(pluginId, async () => 'late')).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
+
+    let disableFinishedEarly = false
+    void disablePromise.then(() => {
+      disableFinishedEarly = true
+    })
+    await Promise.resolve()
+    expect(disableFinishedEarly).toBe(false)
+
+    releaseCompensation()
+    expect(await inFlight).toBe('compensated')
+    await disablePromise
+    expect(cleanupShellEnvWorked).toBe(true)
+
+    // Once drained, stale system/storage handles are fenced.
+    await expect(capturedCtx.system.shellEnv()).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
   })
 })

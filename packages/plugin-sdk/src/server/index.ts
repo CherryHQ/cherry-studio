@@ -150,11 +150,11 @@ export class HookRegistry {
         const timeoutMs = options?.timeoutMs
         const controller = timeoutMs !== undefined ? new AbortController() : undefined
         let timer: ReturnType<typeof setTimeout> | undefined
+        let timedOut = false
         try {
           const invocation = Promise.resolve(
             entry.handler(input, makeContext(entry.pluginId, entry.generation, controller?.signal))
           )
-          let timedOut = false
           const item =
             timeoutMs !== undefined && controller
               ? await Promise.race([
@@ -162,19 +162,20 @@ export class HookRegistry {
                   new Promise<null>((resolve) => {
                     timer = setTimeout(() => {
                       timedOut = true
-                      controller.abort()
-                      options?.onTimeout?.(entry.pluginId)
+                      // Settle the race before aborting so sync abort rejections cannot win.
                       resolve(null)
+                      controller.abort()
                     }, timeoutMs)
                   })
                 ])
               : await invocation
           if (!timedOut && item !== null && item !== undefined) results.push(item as TItem)
         } catch (err) {
-          onError?.(entry.pluginId, err)
+          if (!timedOut) onError?.(entry.pluginId, err)
         } finally {
           if (timer !== undefined) clearTimeout(timer)
         }
+        if (timedOut) options?.onTimeout?.(entry.pluginId)
       })
     )
     return results

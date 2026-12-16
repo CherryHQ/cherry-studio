@@ -6,9 +6,7 @@ import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/pl
 import { AccordionContent, AccordionItem, AccordionTrigger, Button, Checkbox, Textarea } from '@cherrystudio/ui'
 
 import type { VcsChangedFileDto, VcsRpcContract, VcsStatusDto } from '../server/rpcContract'
-import { setSelectedDiff } from './events'
-
-export const VCS_CHANGES_PANEL_ID = 'vcs-changes'
+import { notifyVcsChangesUpdated, VCS_WORKING_SCOPE_ID } from './vcsDiffSource'
 
 const WORKING_SCOPE = { kind: 'working' } as const
 
@@ -35,12 +33,12 @@ function expandChangePaths(files: readonly VcsChangedFileDto[], blockedPaths?: R
 /**
  * Session details section listing the working-tree changes of the session's
  * workspace, with per-file selection feeding the commit box. Picking a file
- * opens the diff right panel, which the 280px card has no room to render.
+ * opens the host diff review panel, which the 280px card has no room to render.
  */
 export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
   const { notify } = useHostActions()
-  const { openRightPanel } = useAgentSessionActions()
+  const { openDiffReview } = useAgentSessionActions()
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const workspacePath = scope.workspacePath
 
@@ -134,6 +132,7 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
       if (committedSha !== null) {
         setMessage('')
         setExcluded(new Set())
+        notifyVcsChangesUpdated(workspacePath)
         await load()
       }
       setBusy(false)
@@ -169,8 +168,7 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
                   title={file.path}
                   className="min-w-0 flex-1 truncate rounded-sm text-left hover:underline focus-visible:bg-accent focus-visible:outline-none"
                   onClick={() => {
-                    setSelectedDiff({ workspacePath, path: file.path })
-                    openRightPanel(VCS_CHANGES_PANEL_ID)
+                    openDiffReview({ kind: 'scope', scopeId: VCS_WORKING_SCOPE_ID, filePath: file.path })
                   }}>
                   <span className="text-muted-foreground">{dir}</span>
                   {name}

@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 
 import type { Git } from './git'
-import { currentBranch, readRepo } from './repo'
+import { currentBranch, currentHeadRef, readRepo } from './repo'
 import type { GitRefItem } from './rpcContract'
 import { parseStatus } from './worktreeProvisioner'
 
@@ -44,7 +44,7 @@ export async function listGitRefs(
         [
           'for-each-ref',
           '--sort=-committerdate',
-          '--format=%(refname)%09%(refname:lstrip=2)%09%(HEAD)',
+          '--format=%(refname)%09%(refname:lstrip=2)%09%(HEAD)%09%(symref)',
           'refs/heads',
           'refs/remotes'
         ],
@@ -62,9 +62,9 @@ export async function listGitRefs(
   const rawItems: Array<{ refname: string; shortName: string; isCurrent: boolean; kind: 'local' | 'remote' }> = []
   for (const line of refsStdout.split('\n')) {
     if (!line.trim()) continue
-    const [refname, shortName, headMarker] = line.split('\t')
+    const [refname, shortName, headMarker, symref] = line.split('\t')
     if (!refname || !shortName) continue
-    if (refname.endsWith('/HEAD') || shortName.endsWith('/HEAD')) continue
+    if (symref?.trim()) continue
     rawItems.push({
       refname,
       shortName,
@@ -77,7 +77,7 @@ export async function listGitRefs(
   const defaultBranch = resolveDefaultBranch(originHeadRaw, localNames)
 
   const items: GitRefItem[] = rawItems.map((item) => ({
-    ref: item.shortName,
+    ref: item.refname,
     name: item.shortName,
     kind: item.kind,
     isCurrent: item.isCurrent,
@@ -108,18 +108,52 @@ export async function getWorkspaceCurrentBranch(
   return { branch: await currentBranch(git, repo.root, signal) }
 }
 
+function hasControlOrWhitespace(value: string): boolean {
+  return /\s/.test(value) || [...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
+}
+
 function assertSafeRefName(ref: string): void {
-  const hasControlOrWhitespace =
-    /\s/.test(ref) || [...ref].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
-  if (!ref || ref.startsWith('-') || hasControlOrWhitespace || ref.includes('..')) {
+  if (
+    !ref ||
+    ref.startsWith('-') ||
+    ref === '@' ||
+    ref.includes('@{') ||
+    hasControlOrWhitespace(ref) ||
+    ref.includes('..')
+  ) {
     throw new Error(`Invalid Git ref: ${ref}`)
   }
 }
 
+function assertSafeBranchOperand(branch: string): void {
+  if (
+    !branch ||
+    branch.startsWith('-') ||
+    branch.startsWith('/') ||
+    branch.endsWith('/') ||
+    branch === 'HEAD' ||
+    branch === '@' ||
+    branch.includes('@{') ||
+    hasControlOrWhitespace(branch) ||
+    branch.includes('..')
+  ) {
+    throw new Error(`Invalid Git ref: ${branch}`)
+  }
+}
+
+function stripLocalRefPrefix(ref: string): string {
+  return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref
+}
+
+function stripRemoteRefPrefix(ref: string): string {
+  return ref.startsWith('refs/remotes/') ? ref.slice('refs/remotes/'.length) : ref
+}
+
 export function resolveTargetBranchName(targetRef: string, targetKind: 'local' | 'remote'): string {
-  if (targetKind === 'local') return targetRef
-  const slash = targetRef.indexOf('/')
-  return slash >= 0 ? targetRef.slice(slash + 1) : targetRef
+  if (targetKind === 'local') return stripLocalRefPrefix(targetRef)
+  const short = stripRemoteRefPrefix(targetRef)
+  const slash = short.indexOf('/')
+  return slash >= 0 ? short.slice(slash + 1) : short
 }
 
 async function countDirtyPaths(git: Git, cwd: string, signal?: AbortSignal): Promise<number> {
@@ -157,7 +191,11 @@ export async function inspectBranchSwitch(
   signal?: AbortSignal
 ): Promise<InspectBranchSwitchResult> {
   assertSafeRefName(targetRef)
+  if (targetKind === 'remote') {
+    assertSafeRefName(stripRemoteRefPrefix(targetRef))
+  }
   const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
+  assertSafeBranchOperand(targetBranchName)
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
 
@@ -183,28 +221,38 @@ export async function switchBranch(
   signal?: AbortSignal
 ): Promise<SwitchBranchResult> {
   assertSafeRefName(targetRef)
+  const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
+  assertSafeBranchOperand(targetBranchName)
+  if (targetKind === 'remote') {
+    assertSafeRefName(stripRemoteRefPrefix(targetRef))
+  }
+
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
 
-  const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
   if (await isBranchCheckedOutElsewhere(git, repo.root, targetBranchName, signal)) {
     throw new Error(`Branch ${targetBranchName} is already checked out in another worktree`)
   }
 
   let checkoutArgs: string[]
   if (targetKind === 'local') {
-    const localExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${targetRef}`], {
+    const localBranch = stripLocalRefPrefix(targetRef)
+    assertSafeBranchOperand(localBranch)
+    const localExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${localBranch}`], {
       cwd: repo.root,
       signal
     })
-    if (!localExists) throw new Error(`Local branch not found: ${targetRef}`)
-    checkoutArgs = ['checkout', '--no-overwrite-ignore', targetRef]
+    if (!localExists) throw new Error(`Local branch not found: ${localBranch}`)
+    checkoutArgs = ['checkout', '--no-overwrite-ignore', localBranch]
   } else {
-    const remoteExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${targetRef}`], {
+    const remoteShort = stripRemoteRefPrefix(targetRef)
+    assertSafeRefName(remoteShort)
+    assertSafeBranchOperand(targetBranchName)
+    const remoteExists = await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${remoteShort}`], {
       cwd: repo.root,
       signal
     })
-    if (!remoteExists) throw new Error(`Remote branch not found: ${targetRef}`)
+    if (!remoteExists) throw new Error(`Remote branch not found: ${remoteShort}`)
     if (!(await git.succeeds(['check-ref-format', `refs/heads/${targetBranchName}`], { cwd: repo.root, signal }))) {
       throw new Error(`Invalid target branch name: ${targetBranchName}`)
     }
@@ -214,7 +262,7 @@ export async function switchBranch(
     })
     checkoutArgs = localExists
       ? ['checkout', '--no-overwrite-ignore', targetBranchName]
-      : ['checkout', '--no-overwrite-ignore', '--track', '-b', targetBranchName, targetRef]
+      : ['checkout', '--no-overwrite-ignore', '--track', '-b', targetBranchName, `refs/remotes/${remoteShort}`]
   }
 
   let createdStashOid: string | null = null
@@ -237,15 +285,48 @@ export async function switchBranch(
     }
   }
 
+  const beforeHeadRef = createdStashOid ? await currentHeadRef(git, repo.root, signal) : null
+  const beforeHeadOid = createdStashOid
+    ? (await git.run(['rev-parse', '--verify', 'HEAD'], { cwd: repo.root, signal }).catch(() => '')).trim()
+    : ''
+
   try {
     await git.run(checkoutArgs, { cwd: repo.root, signal })
   } catch (err) {
     if (createdStashOid) {
-      const currentStashOid = (
-        await git.run(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repo.root }).catch(() => '')
-      ).trim()
-      if (currentStashOid === createdStashOid) {
-        await git.run(['stash', 'pop'], { cwd: repo.root }).catch(() => {})
+      const [afterHeadRef, afterHeadOid, currentStashOid] = await Promise.all([
+        currentHeadRef(git, repo.root),
+        git.run(['rev-parse', '--verify', 'HEAD'], { cwd: repo.root }).then(
+          (out) => out.trim(),
+          () => ''
+        ),
+        git.run(['rev-parse', '--verify', '--quiet', 'refs/stash'], { cwd: repo.root }).then(
+          (out) => out.trim(),
+          () => ''
+        )
+      ])
+      // A failing post-checkout hook can leave HEAD on the target branch; never apply original work there.
+      const stayedOnOriginalCheckout =
+        Boolean(beforeHeadOid) && afterHeadOid === beforeHeadOid && afterHeadRef === beforeHeadRef
+      if (!stayedOnOriginalCheckout) {
+        throw new Error(
+          `Branch switch failed after changing HEAD; your stashed changes were preserved in Git stash (${createdStashOid}): ${errorMessage(err)}`,
+          { cause: err }
+        )
+      }
+      if (currentStashOid !== createdStashOid) {
+        throw new Error(
+          `Branch switch failed and stash ${createdStashOid} is no longer at refs/stash so it was not popped automatically: ${errorMessage(err)}`,
+          { cause: err }
+        )
+      }
+      try {
+        await git.run(['stash', 'pop', '--index'], { cwd: repo.root })
+      } catch (popErr) {
+        throw new Error(
+          `Branch switch failed and automatic stash restore could not complete; your stashed changes remain preserved in Git stash (${createdStashOid}): ${errorMessage(err)} (restore error: ${errorMessage(popErr)})`,
+          { cause: err }
+        )
       }
     }
     throw err
@@ -277,16 +358,20 @@ function resolveDefaultBranch(originHeadRaw: string, localNames: ReadonlySet<str
   return null
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 function parseWorktreeEntries(porcelain: string): Array<{ worktreePath: string; branch: string }> {
   const entries: Array<{ worktreePath: string; branch: string }> = []
   let currentPath: string | null = null
   for (const line of porcelain.split('\n')) {
     if (line.startsWith('worktree ')) {
-      currentPath = line.slice('worktree '.length).trim()
+      currentPath = line.slice('worktree '.length).replace(/\r$/, '')
     } else if (line.startsWith('branch refs/heads/') && currentPath) {
       entries.push({
         worktreePath: currentPath,
-        branch: line.slice('branch refs/heads/'.length).trim()
+        branch: line.slice('branch refs/heads/'.length).replace(/\r$/, '')
       })
     } else if (!line.trim()) {
       currentPath = null

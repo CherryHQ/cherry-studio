@@ -1,6 +1,6 @@
 import path from 'path'
 
-import { and, asc, desc, eq, isNull, notExists } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -53,17 +53,68 @@ function defaultEnvironmentName(envPath: string): string {
   return path.basename(envPath) || envPath
 }
 
-function canonicalPathKeys(rawPath: string): string[] {
+export interface SafePathVariants {
+  readonly resolved: string
+  readonly variants: readonly string[]
+  readonly canonical: boolean
+}
+
+/** Resolves path variants while isolating per-path permission errors such as EACCES. */
+export function resolvePathVariantsSafe(rawPath: string): SafePathVariants {
   const resolved = path.resolve(rawPath)
   try {
     const real = nearestExistingRealPathSync(resolved)
-    return real === resolved ? [resolved] : [resolved, real]
+    return {
+      resolved,
+      variants: real === resolved ? [resolved] : [resolved, real],
+      canonical: true
+    }
   } catch {
-    return [resolved]
+    return { resolved, variants: [resolved], canonical: false }
   }
 }
 
+export function isSegmentContained(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child)
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+}
+
+export function containsResolvedPath(container: SafePathVariants, candidate: SafePathVariants): boolean {
+  return container.variants.some((p) => candidate.variants.some((c) => isSegmentContained(p, c)))
+}
+
 export class AgentWorkspaceEnvironmentService {
+  private readonly releasingIds = new Set<string>()
+
+  acquireReleaseReservation(id: string): (() => void) | null {
+    if (this.releasingIds.has(id)) return null
+    this.releasingIds.add(id)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.releasingIds.delete(id)
+    }
+  }
+
+  isReleasing(id: string): boolean {
+    return this.releasingIds.has(id)
+  }
+
+  /** Verifies within an active write transaction that an environment exists, is active, and belongs to `workspaceId`. */
+  assertBindableTx(tx: DbOrTx, id: string, workspaceId: string, operation: string): AgentWorkspaceEnvironmentEntity {
+    const environment = this.getByIdTx(tx, id)
+    if (environment.releasedAt !== null) {
+      throw DataApiErrorFactory.invalidOperation(operation, 'workspace environment has already been released')
+    }
+    if (this.releasingIds.has(id)) {
+      throw DataApiErrorFactory.invalidOperation(operation, 'workspace environment is being released')
+    }
+    if (environment.workspaceId !== workspaceId) {
+      throw DataApiErrorFactory.invalidOperation(operation, 'workspace environment does not belong to target workspace')
+    }
+    return environment
+  }
   createTx(
     tx: DbOrTx,
     input: {
@@ -193,29 +244,61 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
-  /** True when an existing `agent_workspace` row claims `targetPath` (exact or canonical symlink match). */
-  isClaimedByWorkspace(targetPath: string): boolean {
-    const db = application.get('DbService').getDb()
-    return this.isClaimedByWorkspaceTx(db, targetPath)
+  /** Paths of all unreleased environments across workspaces. */
+  listActivePaths(): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ path: agentWorkspaceEnvironmentTable.path })
+      .from(agentWorkspaceEnvironmentTable)
+      .where(isNull(agentWorkspaceEnvironmentTable.releasedAt))
+      .all()
+      .map((row) => row.path)
   }
 
-  isClaimedByWorkspaceTx(tx: DbOrTx, targetPath: string): boolean {
-    const targetKeys = new Set(canonicalPathKeys(targetPath))
-    return tx
+  /** True when an existing `agent_workspace` row equals or sits inside `targetPath` (canonical, segment-aware). */
+  isClaimedByWorkspace(targetPath: string): boolean {
+    const target = resolvePathVariantsSafe(targetPath)
+    // Conservatively treat inaccessible environment paths as potentially claimed rather than deleting them.
+    if (!target.canonical) return true
+    const workspaces = application
+      .get('DbService')
+      .getDb()
       .select({ path: agentWorkspaceTable.path })
       .from(agentWorkspaceTable)
       .all()
-      .some((row) => canonicalPathKeys(row.path).some((key) => targetKeys.has(key)))
+    if (workspaces.length === 0) return false
+    return workspaces.some((row) => containsResolvedPath(target, resolvePathVariantsSafe(row.path)))
+  }
+
+  /** Maps each session ID in `sessionIds` to its bound `environmentId` when present. */
+  listEnvironmentIdsBySessions(sessionIds: readonly string[]): Map<string, string> {
+    if (sessionIds.length === 0) return new Map()
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionsTable.id, environmentId: sessionsTable.environmentId })
+      .from(sessionsTable)
+      .where(and(inArray(sessionsTable.id, [...sessionIds]), isNotNull(sessionsTable.environmentId)))
+      .all()
+    const result = new Map<string, string>()
+    for (const row of rows) {
+      if (row.environmentId !== null) result.set(row.id, row.environmentId)
+    }
+    return result
   }
 
   /** Unreleased environments with no bound session rows (neither active nor trashed) and no ordinary workspace claim. */
-  listUnreferenced(): AgentWorkspaceEnvironmentEntity[] {
+  listUnreferenced(environmentIds?: readonly string[]): AgentWorkspaceEnvironmentEntity[] {
+    const scopeIds = environmentIds ? [...new Set(environmentIds)] : undefined
+    if (scopeIds && scopeIds.length === 0) return []
     const db = application.get('DbService').getDb()
     const rows = db
       .select()
       .from(agentWorkspaceEnvironmentTable)
       .where(
         and(
+          ...(scopeIds ? [inArray(agentWorkspaceEnvironmentTable.id, scopeIds)] : []),
           isNull(agentWorkspaceEnvironmentTable.releasedAt),
           notExists(
             db
@@ -234,27 +317,33 @@ export class AgentWorkspaceEnvironmentService {
       .orderBy(asc(agentWorkspaceEnvironmentTable.createdAt), asc(agentWorkspaceEnvironmentTable.id))
       .all()
     if (rows.length === 0) return []
-    const claimedKeys = new Set(
-      db
-        .select({ path: agentWorkspaceTable.path })
-        .from(agentWorkspaceTable)
-        .all()
-        .flatMap((row) => canonicalPathKeys(row.path))
-    )
+    const workspaceVariants = db
+      .select({ path: agentWorkspaceTable.path })
+      .from(agentWorkspaceTable)
+      .all()
+      .map((row) => resolvePathVariantsSafe(row.path))
     return rows
-      .filter((row) => !canonicalPathKeys(row.path).some((key) => claimedKeys.has(key)))
+      .filter((row) => {
+        const envVariants = resolvePathVariantsSafe(row.path)
+        if (!envVariants.canonical) return false
+        return !workspaceVariants.some((ws) => containsResolvedPath(envVariants, ws))
+      })
       .map(rowToAgentWorkspaceEnvironment)
   }
 
-  listSessionUsage(environmentId: string): Array<{ id: string; trashed: boolean }> {
+  listSessionUsage(environmentId: string): Array<{ id: string; ownerSessionId: string | null; trashed: boolean }> {
     return application
       .get('DbService')
       .getDb()
-      .select({ id: sessionsTable.id, deletedAt: sessionsTable.deletedAt })
+      .select({
+        id: sessionsTable.id,
+        ownerSessionId: sessionsTable.ownerSessionId,
+        deletedAt: sessionsTable.deletedAt
+      })
       .from(sessionsTable)
       .where(eq(sessionsTable.environmentId, environmentId))
       .all()
-      .map((row) => ({ id: row.id, trashed: row.deletedAt !== null }))
+      .map((row) => ({ id: row.id, ownerSessionId: row.ownerSessionId, trashed: row.deletedAt !== null }))
   }
 
   markReleasedTx(tx: DbOrTx, id: string, releasedAt = Date.now()): boolean {

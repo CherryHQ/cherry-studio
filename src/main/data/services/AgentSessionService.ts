@@ -43,7 +43,7 @@ import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
@@ -90,6 +90,8 @@ const SQLITE_INARRAY_CHUNK = 500
 const conversationFilter = eq(sessionsTable.type, 'conversation')
 const ordinaryConversationFilter = isNull(sessionsTable.taskId)
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
+// agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
+type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
 export type SessionMetadataSearchMatch = {
   field: 'name' | 'description'
   snippet: string
@@ -487,16 +489,7 @@ export class AgentSessionService {
     }
 
     if (environmentId != null) {
-      const environment = agentWorkspaceEnvironmentService.getByIdTx(tx, environmentId)
-      if (environment.releasedAt !== null) {
-        throw DataApiErrorFactory.invalidOperation('create session', 'workspace environment has already been released')
-      }
-      if (environment.workspaceId !== workspaceId) {
-        throw DataApiErrorFactory.invalidOperation(
-          'create session',
-          'workspace environment does not belong to target workspace'
-        )
-      }
+      agentWorkspaceEnvironmentService.assertBindableTx(tx, environmentId, workspaceId, 'create session')
     }
 
     this.insertTx(tx, {
@@ -917,6 +910,7 @@ export class AgentSessionService {
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
+                isNull(sessionsTable.model),
                 isNull(sessionsTable.localModel),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
@@ -1273,8 +1267,8 @@ export class AgentSessionService {
     return true
   }
 
-  update(id: string, dto: UpdateAgentSessionDto): AgentSessionEntity {
-    const patch: UpdateAgentSessionDto = {}
+  update(id: string, dto: AgentSessionPatch): AgentSessionEntity {
+    const patch: AgentSessionPatch = {}
     if (dto.name !== undefined) {
       patch.name = dto.name
       // Name-only patches are user/manual renames. Auto-namers must opt out explicitly.
@@ -1306,7 +1300,7 @@ export class AgentSessionService {
   updateTx(
     tx: DbOrTx,
     id: string,
-    patch: UpdateAgentSessionDto
+    patch: AgentSessionPatch
   ): { row: SessionRow | undefined; clearedTaskScheduleIds: string[]; artifactOwnershipChanged: boolean } {
     const [current] = tx
       .select({
@@ -1407,11 +1401,14 @@ export class AgentSessionService {
     return { row, clearedTaskScheduleIds, artifactOwnershipChanged }
   }
 
+  assertWorkspaceChangeAllowed(id: string): void {
+    this.assertSessionHasNoMessagesTx(application.get('DbService').getDb(), id)
+  }
+
   /**
    * Replace a session's workspace. Only an empty session (no messages) may
    * change its workspace; once a conversation has started the binding is
-   * permanent. Lives on `PUT /agent-sessions/:id/workspace` rather than the
-   * generic PATCH because it creates/deletes the backing system workspace row.
+   * permanent. The lifecycle service coordinates runtime admission before this transaction.
    */
   setWorkspace(id: string, source: AgentSessionWorkspaceSource): AgentSessionEntity {
     withSqliteErrors(
@@ -1486,19 +1483,12 @@ export class AgentSessionService {
         'workspace environment requires a user workspace'
       )
     }
-    const environment = agentWorkspaceEnvironmentService.getByIdTx(tx, environmentId)
-    if (environment.releasedAt !== null) {
-      throw DataApiErrorFactory.invalidOperation(
-        'update session environment',
-        'workspace environment has already been released'
-      )
-    }
-    if (environment.workspaceId !== current.session.workspaceId) {
-      throw DataApiErrorFactory.invalidOperation(
-        'update session environment',
-        'workspace environment does not belong to session workspace'
-      )
-    }
+    const environment = agentWorkspaceEnvironmentService.assertBindableTx(
+      tx,
+      environmentId,
+      current.session.workspaceId,
+      'update session environment'
+    )
     if (current.session.environmentId === environment.id) return
     tx.update(sessionsTable).set({ environmentId: environment.id }).where(eq(sessionsTable.id, id)).run()
   }
@@ -2082,6 +2072,18 @@ export class AgentSessionService {
       .map((row) => row.id)
   }
 
+  listIdsTrashedWithAgent(agentId: string): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
+      .innerJoin(agentsTable, eq(sessionsTable.agentId, agentsTable.id))
+      .where(and(eq(sessionsTable.agentId, agentId), eq(sessionsTable.deletedAt, agentsTable.deletedAt)))
+      .all()
+      .map((row) => row.id)
+  }
+
   listActiveIdsByAgent(agentId: string, options: { sessionTypes?: readonly AgentSessionType[] } = {}): string[] {
     return application
       .get('DbService')
@@ -2257,10 +2259,25 @@ export class AgentSessionService {
         tx.update(sessionsTable).set({ groupId: dto.groupId }).where(eq(sessionsTable.id, id)).run()
       }
 
-      applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
-        pkColumn: sessionsTable.id,
-        scope: isNull(sessionsTable.deletedAt)
-      })
+      try {
+        applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
+          pkColumn: sessionsTable.id,
+          scope: isNull(sessionsTable.deletedAt)
+        })
+      } catch (error) {
+        if (error instanceof DataApiError) throw error
+        if (
+          error instanceof Error &&
+          error.name === 'Error' &&
+          !('code' in error) &&
+          /^(?:invalid (?:integer part of )?order key|trailing zero$|cannot (?:in|de)crement any more$|[^\n]+ >= [^\n]+$)/.test(
+            error.message
+          )
+        ) {
+          throw DataApiErrorFactory.dataInconsistent('Session', error.message)
+        }
+        throw error
+      }
     })
 
     notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))

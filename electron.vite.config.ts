@@ -31,6 +31,9 @@ const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(
 const { buildExternalApp, sourceFiles: externalAppSources } = createRequire(import.meta.url)(
   './native/external-app/build.cjs'
 )
+const { buildTerminalScope, sourceFiles: terminalScopeSources } = createRequire(import.meta.url)(
+  './native/terminal-scope/build.cjs'
+)
 
 const visualizerPlugin = (type: 'renderer' | 'main') => {
   return process.env[`VISUALIZER_${type.toUpperCase()}`] ? [visualizer({ open: true })] : []
@@ -160,6 +163,7 @@ export const mainResolveAlias = {
   '@cherrystudio/ai-core/built-in/plugins': resolve('packages/aiCore/src/core/plugins/built-in'),
   '@cherrystudio/ai-core': resolve('packages/aiCore/src'),
   '@cherrystudio/ai-sdk-provider': resolve('packages/ai-sdk-provider/src'),
+  '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts'),
   '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
   '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
   '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
@@ -195,6 +199,36 @@ export const mainResolveAlias = {
   '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
   '@test-helpers': resolve('tests/helpers')
+}
+
+// Emit opted-in module workers as renderer entries so both can import the same grammars and WASM.
+export const rendererWorkerEntriesPlugin = (): Plugin => {
+  const prefix = '\0cherry-worker-url:'
+  const vitePreload = '\0vite/preload-helper.js'
+  const sharedPreload = '\0cherry-preload-helper'
+
+  return {
+    name: 'cherry-renderer-worker-entries',
+    apply: 'build',
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      if (source === vitePreload && importer !== sharedPreload) return sharedPreload
+      if (!source.endsWith('.worker.ts?worker&url')) return
+      const worker = await this.resolve(source.slice(0, -'?worker&url'.length), importer)
+      return worker ? prefix + worker.id : null
+    },
+    load(id) {
+      // The same chunk can run in a page or a worker. Vite's helper needs document
+      // for preloading and window for reporting rejected imports, even with no deps.
+      if (id === sharedPreload) {
+        return `import { __vitePreload as preload } from ${JSON.stringify(vitePreload)}
+          export const __vitePreload = typeof document === 'undefined' ? load => load() : preload`
+      }
+      if (!id.startsWith(prefix)) return
+      const ref = this.emitFile({ type: 'chunk', id: id.slice(prefix.length) })
+      return `export default import.meta.ROLLUP_FILE_URL_${ref}`
+    }
+  }
 }
 
 const releaseMetadataPlugin = (): Plugin => {
@@ -248,15 +282,16 @@ const rendererOutDir =
     ? resolve(process.env.CHERRY_BUILD_OUT_DIR)
     : undefined
 
+// Build the windows that share document previews in the same module graph.
 const RENDERER_MAIN_INPUTS = {
   index: resolve(__dirname, 'src/renderer/windows/main/index.html'),
-  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html')
+  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html'),
+  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
+  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
+  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html')
 }
 const RENDERER_AUX_INPUTS = {
-  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
   selectionToolbar: resolve(__dirname, 'src/renderer/windows/selection/toolbar/index.html'),
-  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
-  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
   selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
   databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
   legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
@@ -301,6 +336,13 @@ const allConfigs: UserConfig = {
       selectionPanelPlugin(),
       externalAppPlugin(),
       chunkExportGuardPlugin(),
+      {
+        name: 'cherry-terminal-scope',
+        buildStart() {
+          for (const file of terminalScopeSources) this.addWatchFile(file)
+          if (process.env.CHERRY_RELEASE_JS_ONLY !== 'true') buildTerminalScope()
+        }
+      },
       miniAppThemeAssetPlugin(),
       commandParserAssetsPlugin(),
       remoteAgentAvatarsPlugin(),
@@ -340,6 +382,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         }
       },
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap
     },
     optimizeDeps: {
@@ -359,6 +402,7 @@ const allConfigs: UserConfig = {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
       externalizeDeps: false,
       isolatedEntries: true,
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       rolldownOptions: {
         experimental: {
@@ -388,6 +432,7 @@ const allConfigs: UserConfig = {
       __CHERRY_EXTERNAL_UI_ICONS__: JSON.stringify(process.env.CHERRY_EXTERNAL_UI_ICONS === 'true')
     },
     plugins: [
+      rendererWorkerEntriesPlugin(),
       releaseMetadataPlugin(),
       uiContractPlugin(),
       ...(rendererGroup === 'aux'
@@ -442,10 +487,12 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
         '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
         '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+        '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts'),
         '@cherrystudio/file-preview/core': resolve('packages/file-preview/src/core.ts'),
         '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
         '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
         '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+        '@cherrystudio/protocol/ui/diff': resolve('packages/protocol/src/ui/diff.ts'),
         '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
         '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
         '@cherrystudio/plugin-vcs/ui': resolve('plugins/vcs/src/ui/index.ts'),
@@ -471,6 +518,7 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       target: 'esnext', // for build
       rolldownOptions: {

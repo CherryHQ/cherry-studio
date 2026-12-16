@@ -517,6 +517,7 @@ export interface PluginUiHostBridge {
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
+  translate?(pluginId: string, key: string, vars?: Record<string, unknown>): string
 }
 
 const PluginUiHostContext = createContext<PluginUiHostBridge | null>(null)
@@ -548,6 +549,10 @@ function useRequiredHostBridge(): PluginUiHostBridge {
     throw new Error('Plugin UI hooks must run inside <PluginUiHostProvider>')
   }
   return bridge
+}
+
+export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
+  return use(PluginUiHostContext)
 }
 
 export function useCurrentPluginId(explicitPluginId?: string): string {

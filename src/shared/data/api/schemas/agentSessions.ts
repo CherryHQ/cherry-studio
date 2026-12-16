@@ -80,7 +80,6 @@ export const UpdateAgentSessionSchema = z.strictObject({
   name: SessionNameEntitySchema.optional(),
   isNameManuallyEdited: z.boolean().optional(),
   description: z.string().optional(),
-  agentId: z.string().min(1).optional(),
   groupId: GroupIdSchema.nullable().optional(),
   model: UniqueModelIdSchema.nullable().optional()
 })
@@ -94,13 +93,7 @@ export const MoveAgentSessionSchema = z.strictObject({
 })
 export type MoveAgentSessionDto = z.infer<typeof MoveAgentSessionSchema>
 
-/**
- * Body for `PUT /agent-sessions/:sessionId/workspace`. Replacing a session's
- * workspace creates/deletes the backing system workspace row and is only
- * allowed before any message exists, so it lives on a dedicated sub-resource
- * rather than the generic PATCH (see api-design-guidelines: complex
- * side-effects / resource creation → dedicated endpoint).
- */
+/** Workspace replacement is an IPC command limited to empty conversations. */
 export const SetAgentSessionWorkspaceSchema = AgentSessionWorkspaceSourceSchema
 export type SetAgentSessionWorkspaceDto = AgentSessionWorkspaceSource
 
@@ -206,23 +199,6 @@ export type AgentSessionSchemas = {
     POST: {
       params: { sessionId: string }
       body: MoveAgentSessionDto
-      response: AgentSessionEntity
-    }
-  }
-
-  '/agent-sessions/:sessionId/workspace': {
-    /**
-     * Replace the session's workspace. Only permitted while the session has no
-     * messages — once a conversation has started the binding is permanent
-     * (NOT_FOUND if the session is missing, INVALID_OPERATION if it already has
-     * messages).
-     *
-     * Side effects: switching away from a system workspace deletes that backing
-     * row; switching to `{ type: 'system' }` creates a fresh system workspace.
-     */
-    PUT: {
-      params: { sessionId: string }
-      body: SetAgentSessionWorkspaceDto
       response: AgentSessionEntity
     }
   }

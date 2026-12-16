@@ -328,8 +328,9 @@ const Sessions = ({
     [orderedSessionGroups]
   )
 
-  const defaultGroupVisibleCount =
-    !isRightPanel && displayMode === 'time'
+  const defaultGroupVisibleCount = isRightPanel
+    ? Number.POSITIVE_INFINITY
+    : displayMode === 'time'
       ? LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT
       : DEFAULT_SESSION_GROUP_VISIBLE_COUNT
   const baseDragReady = isFullyLoaded && !isLoadingAll && !isLoadingMore && !isValidating && !isLoading
@@ -866,7 +867,7 @@ const Sessions = ({
     async (group: CustomGroupMenuTarget) => {
       await ConfirmActionPopup.show({
         title: t('chat.list.custom_groups.delete_confirm_title'),
-        content: t('chat.list.custom_groups.delete_confirm_description', { name: group.name }),
+        content: t('agent.session.custom_groups.delete_confirm_description', { name: group.name }),
         okText: t('common.delete'),
         cancelText: t('common.cancel'),
         danger: true,
@@ -2055,8 +2056,8 @@ const Sessions = ({
       canDragItem={canDragSessionItem}
       canDropItem={canDropSessionItem}
       groupEmptyLabel={t('agent.session.empty.title')}
-      groupShowMoreLabel={t('agent.session.group.show_more')}
-      groupCollapseLabel={t('agent.session.group.collapse')}
+      groupShowMoreLabel={isRightPanel ? undefined : t('agent.session.group.show_more')}
+      groupCollapseLabel={isRightPanel ? undefined : t('agent.session.group.collapse')}
       onRenameItem={handleRenameSession}
       onGroupHeaderSelectItem={handleSelectSession}
       onReorder={handleSessionReorder}

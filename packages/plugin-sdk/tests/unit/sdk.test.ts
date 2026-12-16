@@ -1,4 +1,6 @@
 import { oc } from '@orpc/contract'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -31,9 +33,20 @@ import {
   getPluginI18nNamespace,
   normalizePluginLocale,
   type PluginI18nChangeEvent,
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
   type SlotContributionBase,
-  UiPluginRegistry
+  UiPluginRegistry,
+  useOptionalPluginUiHostBridge
 } from '../../src/ui'
+import {
+  type AgentDiffSourceContribution,
+  agentDiffSourceSlot,
+  type AgentSessionPluginBridgeValue,
+  AgentSessionPluginProvider,
+  type DiffFileSummary,
+  type DiffReviewTarget
+} from '../../src/ui/agent'
 
 function stringObjectSchema<K extends string>(key: K): StandardSchemaV1<unknown, Record<K, string>> {
   return {
@@ -109,6 +122,11 @@ describe('HookRegistry', () => {
     pluginId,
     generation
   })
+  const makeCtxWithSignal = (pluginId: string, generation: number, signal?: AbortSignal): CallContext => ({
+    signal: signal ?? new AbortController().signal,
+    pluginId,
+    generation
+  })
 
   it('supports observe, transform, collect, and policy semantics independently per token', async () => {
     const hooks = new HookRegistry()
@@ -150,6 +168,81 @@ describe('HookRegistry', () => {
     const decision = await hooks.runPolicy(onGate, { op: 'delete' }, makeCtx)
     expect(decision).toEqual({ action: 'deny', reason: 'blocked' })
     expect(secondPolicy).not.toHaveBeenCalled()
+  })
+
+  it('reports only onTimeout when a timed-out collector handler rejects on abort', async () => {
+    vi.useFakeTimers()
+    try {
+      const hooks = new HookRegistry()
+      const onProvide = defineCollectorHook<{ id: string }, string>('fixture.provide')
+      const onError = vi.fn()
+      const onTimeout = vi.fn()
+      let syncAbortSignal: AbortSignal | undefined
+      let asyncAbortSignal: AbortSignal | undefined
+
+      hooks.tap('fixture.fast', 1, onProvide, async () => 'context:fast')
+      hooks.tap('fixture.syncAbort', 1, onProvide, (_input, ctx) => {
+        syncAbortSignal = ctx.signal
+        return new Promise<string | null>((_resolve, reject) => {
+          ctx.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+        })
+      })
+      hooks.tap('fixture.asyncAbort', 1, onProvide, (_input, ctx) => {
+        asyncAbortSignal = ctx.signal
+        return new Promise<string | null>((_resolve, reject) => {
+          ctx.signal.addEventListener(
+            'abort',
+            () => {
+              queueMicrotask(() => reject(new DOMException('Aborted', 'AbortError')))
+            },
+            { once: true }
+          )
+        })
+      })
+      hooks.tap('fixture.failing', 1, onProvide, async () => {
+        throw new Error('plugin-boom')
+      })
+
+      const pending = hooks.runCollector(onProvide, { id: '1' }, makeCtxWithSignal, onError, {
+        timeoutMs: 100,
+        onTimeout
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      const collected = await pending
+
+      expect(collected).toEqual(['context:fast'])
+      expect(syncAbortSignal?.aborted).toBe(true)
+      expect(asyncAbortSignal?.aborted).toBe(true)
+      expect(onTimeout.mock.calls.map(([id]) => id).toSorted()).toEqual(['fixture.asyncAbort', 'fixture.syncAbort'])
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError).toHaveBeenCalledWith('fixture.failing', expect.objectContaining({ message: 'plugin-boom' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('propagates a throwing onTimeout callback cleanly without hanging runCollector', async () => {
+    vi.useFakeTimers()
+    try {
+      const hooks = new HookRegistry()
+      const onProvide = defineCollectorHook<{ id: string }, string>('fixture.provide')
+      const onError = vi.fn()
+
+      hooks.tap('fixture.slow', 1, onProvide, () => new Promise<string | null>(() => {}))
+
+      const pending = hooks.runCollector(onProvide, { id: '1' }, makeCtxWithSignal, onError, {
+        timeoutMs: 100,
+        onTimeout: () => {
+          throw new Error('timeout-callback-boom')
+        }
+      })
+      const assertion = expect(pending).rejects.toThrow('timeout-callback-boom')
+      await vi.advanceTimersByTimeAsync(100)
+      await assertion
+      expect(onError).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -430,5 +523,117 @@ describe('plugin setting key contract', () => {
         )
       ).toThrowError(PluginError)
     }
+  })
+})
+
+describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
+  const sampleFile: DiffFileSummary = {
+    path: 'src/index.ts',
+    previousPath: null,
+    kind: 'modified',
+    additions: 3,
+    deletions: 1,
+    binary: false
+  }
+
+  it('orders agentDiffSourceSlot entries deterministically and removes them when the plugin disables', async () => {
+    const registry = new UiPluginRegistry()
+    const makeSource = (id: string, order: number): AgentDiffSourceContribution => ({
+      id,
+      order,
+      listScopes: () => [{ id: `${id}:workspace`, kind: 'workspace', label: `${id} changes` }],
+      listFiles: async () => [sampleFile],
+      loadFileDiff: async () => ({
+        format: 'hunks',
+        path: sampleFile.path,
+        previousPath: null,
+        kind: 'modified',
+        binary: false,
+        hunks: [{ oldString: 'a', newString: 'b' }],
+        truncated: false
+      })
+    })
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.second',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, makeSource('second', 20))
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.first',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, makeSource('first', 10))
+        }
+      })
+    )
+
+    const entries = registry.getSlotEntries(agentDiffSourceSlot)
+    expect(entries.map((entry) => entry.contribution.id)).toEqual(['first', 'second'])
+
+    const files = await entries[0].contribution.listFiles(
+      { scope: { sessionId: 's1', workspaceId: 'w1', workspacePath: '/tmp/ws', isStreaming: false } },
+      'first:workspace'
+    )
+    expect(files).toEqual([sampleFile])
+
+    registry.disablePlugin('fixture.first')
+    expect(registry.getSlotEntries(agentDiffSourceSlot).map((entry) => entry.contribution.id)).toEqual(['second'])
+  })
+
+  it('provides a default no-op openDiffReview action and preserves custom overrides', () => {
+    const defaultTree = AgentSessionPluginProvider({
+      scope: null,
+      children: null
+    }) as ReactElement<{ value: AgentSessionPluginBridgeValue }>
+
+    expect(() => defaultTree.props.value.actions.openDiffReview({ kind: 'turn', turnId: 'turn-1' })).not.toThrow()
+
+    const customOpen = vi.fn<(target?: DiffReviewTarget) => void>()
+    const customTree = AgentSessionPluginProvider({
+      scope: { sessionId: 's1', workspaceId: null, workspacePath: '/tmp/ws', isStreaming: false },
+      actions: { openDiffReview: customOpen },
+      children: null
+    }) as ReactElement<{ value: AgentSessionPluginBridgeValue }>
+
+    customTree.props.value.actions.openDiffReview({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
+    expect(customOpen).toHaveBeenCalledWith({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
+  })
+
+  it('returns null from useOptionalPluginUiHostBridge outside PluginUiHostProvider and resolves bridge inside it', () => {
+    let outsideBridge: PluginUiHostBridge | null | undefined
+    let insideBridge: PluginUiHostBridge | null | undefined
+
+    function CaptureOutside() {
+      outsideBridge = useOptionalPluginUiHostBridge()
+      return null
+    }
+
+    function CaptureInside() {
+      insideBridge = useOptionalPluginUiHostBridge()
+      return null
+    }
+
+    const hostBridge: PluginUiHostBridge = {
+      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: () => ({ t: (key) => key }),
+      translate: (pluginId, key) => `${pluginId}:${key}`
+    }
+
+    renderToStaticMarkup(createElement(CaptureOutside))
+    renderToStaticMarkup(
+      createElement(PluginUiHostProvider, { bridge: hostBridge, children: createElement(CaptureInside) })
+    )
+
+    expect(outsideBridge).toBeNull()
+    expect(insideBridge).toBe(hostBridge)
+    expect(insideBridge?.translate?.('fixture.alpha', 'scope.label')).toBe('fixture.alpha:scope.label')
   })
 })

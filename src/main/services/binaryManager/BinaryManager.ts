@@ -268,7 +268,11 @@ type IsolatedEnvSnapshot = {
 
 // The Windows ARM64 Claude install uses mise's HTTP backend, which lists it as
 // `http:claude` while the recipe identity is `claude`.
-const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([['http:claude', 'claude']])
+const LEGACY_TOOL_IDENTITIES: ReadonlyMap<string, string> = new Map([
+  ['http:claude', 'claude'],
+  // The retired RTK preset used the short name that mise still lists for existing installs.
+  ['rtk', 'aqua:rtk-ai/rtk']
+])
 
 // Code-owned catalog of the fixed tools Cherry ships: every Dependencies preset
 // executable and every Code CLI executable mapped to its canonical mise recipe.
