@@ -49,9 +49,9 @@ Status: implemented
 
 ### 水平悬浮工具栏
 
-在对话区右上角固定高 34 px（`h-8.5`）的胶囊形悬浮工具栏，与工作区名称同行，外框内边距 `p-[3px]` 搭配 `size-6.5`（`26px`）圆形按钮保持同心圆角。工具栏使用半透明表面、细描边和轻阴影，悬停或键盘聚焦时增强对比度，并为顶栏预留空间避免遮挡消息与工作区选择器，左侧会话列表与主导航保持原样。
+悬浮工具栏高 34px，与工作区名称同行，距对话区顶部和右侧各 8px。外框使用 `rounded-xl`，26px 图标按钮使用 `rounded-lg`，圆角半径之差与 3px 内边距加 1px 边框一致。内外轮廓使用相同的超椭圆曲线。半透明背景配合淡边框区分工具栏和对话区，悬停和键盘聚焦时增强对比度。
 
-胶囊内从左到右依次为固定工具、分隔线、会话详情、底部面板和右侧面板按钮。默认无固定工具且不显示分隔线。固定图标向左延伸，三个固定入口位置不变。窗口变窄时，固定工具从最左侧起按保存顺序收进溢出菜单，宽度恢复后自动放回；工作区名称过长时截断，确保选择器与工具栏控件保持可达。
+工具栏内从左到右依次为固定工具、分隔线、会话详情、底部面板和右侧面板按钮。默认无固定工具且不显示分隔线。固定图标向左延伸，三个固定入口位置不变。窗口变窄时，固定工具从最左侧起按保存顺序收进溢出菜单，宽度恢复后自动放回；工作区名称过长时截断，确保选择器与工具栏控件保持可达。
 
 可在启动台磁贴右键菜单固定内置或插件工具，并在悬浮工具栏固定图标右键菜单取消固定（`<Tooltip asChild>` 外包 `<ContextMenuTrigger asChild>` 避免事件被吞）。点击固定图标打开或切换对应工具，再次点击当前聚焦窗格已激活的工具图标则收起该窗格；右侧或底部任意窗格激活的工具均高亮对应固定图标。拖动固定图标可独立排序而不影响启动台顺序，`AgentWorkbenchCustomizeDialog` 支持全键盘编辑（含上移、下移、显隐切换与恢复默认）。隐藏工具会自动取消固定但保留已打开资源和直达链接；恢复默认布局会重置自定义配置、标签分布与窗格尺寸，不关闭资源也不重放引导。
 
@@ -121,7 +121,7 @@ Status: implemented
 - AC7 — `AgentWorkbench.test.tsx`、`AgentRightPane.test.tsx`、`PluginHostIntegration.test.tsx`、`usePluginRightPanelCapabilities`、`pnpm test:protocol` 与 `pnpm test:plugin-sdk`：声明上游 `icon`/`titleKey`/`order` 的插件进入启动台并支持自定义固定（动态安装时显示一轮「新」角标且不默认铺满横向胶囊，不自动占用全局快捷键），通过 `<PluginScopeProvider>` 与 `<ErrorBoundary>` 隔离异常图标并支持 `titleKey` 命名空间翻译及 `resolved.title` 回退，遵循 `resolve` 可用性、隐藏与排序；未声明 `icon` 的贡献保持显式入口，停用当前插件干净清理标签而不自动切换工具。
 - AC8 — `AgentRightPane.test.tsx`、`AgentChatArtifactPane.test.tsx` 与 `AgentWorkbench.test.tsx`：切换至浏览器实例不同的会话不闪现旧页面，下次点击工作台进入启动台，显式文件与引用链接仍打开目标资源。
 - AC9 — `AgentWorkbench.test.tsx` 与 `verify-new-tab-page.mjs`：内置与插件工具支持固定、拖拽排序与右键取消固定，`440x800` 收窄时最左侧固定项按序收进溢出菜单并保障工作区选择与控制按钮可达，拉宽恢复，零固定时隐藏分隔线。
-- AC10 — 修订前 Electron（`verify-electron-all.mjs`）与 `AgentWorkbench.test.tsx`：34px（`h-8.5`、`p-[3px]`、`size-6.5`）悬浮胶囊在右侧展开时紧跟对话右缘、仅底部展开时锚定右上角，任一窗格最大化时隐藏并在还原后恢复分栏布局与记忆尺寸。
+- AC10 — 修订前 Electron（`verify-electron-all.mjs`）与 `AgentWorkbench.test.tsx`：34px（`h-8.5`、`p-[3px]`、`size-6.5`）悬浮工具栏在右侧展开时紧跟对话右缘、仅底部展开时锚定右上角，任一窗格最大化时隐藏并在还原后恢复分栏布局与记忆尺寸。
 - AC11 — 修订前 Electron（`verify-electron-all.mjs`）与 `agentWorkbenchTabLayout.test.ts`、`AgentWorkbench.test.tsx`：拖拽预览框与目标位置一致，右宽与底高跨移动和最大化周期独立保存，不可用目标禁用并说明原因，普通标签 `400` / 激活标签 `500` 字重。
 
 ### 已知限制

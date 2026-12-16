@@ -29,6 +29,7 @@ import {
 } from './AgentWorkbenchContext'
 import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
 
+const toolbarButtonClass = 'size-6.5 shrink-0 rounded-lg [corner-shape:superellipse(1.35)]'
 const TOPBAR_LEFT_RESERVED_WIDTH = 260
 const TOPBAR_FIXED_RIGHT_RESERVE = 124
 
@@ -58,7 +59,8 @@ function ToolbarPinButton({
             data-testid={`workbench-pin-${tool.id}`}
             data-active={tool.isActive ? 'true' : undefined}
             className={cn(
-              'relative size-6.5 shrink-0 rounded-full',
+              toolbarButtonClass,
+              'relative',
               tool.isActive
                 ? 'bg-accent text-foreground'
                 : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
@@ -188,8 +190,8 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
       aria-label={t('agent.workbench.toolbar_label')}
       data-testid="agent-workbench-toolbar"
       className={cn(
-        'flex h-8.5 shrink-0 items-center gap-0.5 rounded-full border border-border/75 bg-card/80 p-[3px] shadow-xs backdrop-blur-md transition-colors',
-        'hover:border-border-strong/60 hover:bg-card/95 focus-within:border-ring/50 focus-within:bg-card/95',
+        'mt-2 flex h-8.5 shrink-0 self-start items-center gap-0.5 rounded-xl [corner-shape:superellipse(1.35)] border border-border/60 bg-card/80 p-[3px] backdrop-blur-md transition-colors',
+        'hover:border-border-strong/60 hover:bg-card/95 has-[:focus-visible]:border-border-strong/60 has-[:focus-visible]:bg-card/95',
         '[-webkit-app-region:no-drag]'
       )}>
       {overflowPins.length > 0 && (
@@ -201,7 +203,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
                 variant="ghost"
                 aria-label={t('agent.workbench.more_pinned_tools')}
                 data-testid="workbench-pin-overflow"
-                className="size-6.5 shrink-0 rounded-full text-muted-foreground hover:bg-accent/70 hover:text-foreground">
+                className={cn(toolbarButtonClass, 'text-muted-foreground hover:bg-accent/70 hover:text-foreground')}>
                 <MoreHorizontal className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
@@ -253,7 +255,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         />
       )}
 
-      <AgentSessionDetailsToggle buttonClassName="size-6.5 shrink-0 rounded-full hover:bg-accent/70 hover:text-foreground">
+      <AgentSessionDetailsToggle buttonClassName={cn(toolbarButtonClass, 'hover:bg-accent/70 hover:text-foreground')}>
         {detailsContent}
       </AgentSessionDetailsToggle>
 
@@ -282,7 +284,8 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
               aria-disabled={bottom && bottomDisabled}
               data-testid={bottom ? 'agent-workbench-bottom-toggle' : 'agent-workbench-toggle'}
               className={cn(
-                'relative size-6.5 shrink-0 rounded-full aria-disabled:opacity-50',
+                toolbarButtonClass,
+                'relative aria-disabled:opacity-50',
                 open ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
                 warning && 'text-warning'
               )}
