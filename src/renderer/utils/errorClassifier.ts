@@ -1,5 +1,6 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
+import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import { classifyProviderErrorCodes, getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -23,6 +24,7 @@ export interface ClaudeCodeExitInfo {
   category: ErrorCategory
   reference: string
   exitCode?: number
+  exitStatusName?: string
   exitSignal?: string
 }
 
@@ -71,7 +73,9 @@ export function getClaudeCodeExitInfo(error?: SerializedError): ClaudeCodeExitIn
   return {
     category,
     reference,
-    ...(typeof errorBag?.processExitCode === 'number' ? { exitCode: errorBag.processExitCode } : {}),
+    ...(typeof errorBag?.processExitCode === 'number'
+      ? { exitCode: errorBag.processExitCode, exitStatusName: getExitStatusName(errorBag.processExitCode) }
+      : {}),
     ...(typeof errorBag?.processExitSignal === 'string' ? { exitSignal: errorBag.processExitSignal } : {})
   }
 }
