@@ -141,7 +141,7 @@ Status: implemented
 
 - 定时任务页面是一个管理页。它的侧栏列出“添加任务”、带未读数的“最近运行”，以及按状态分组的任务，每个任务行末尾显示状态（依次为进行中的运行、未读、失败）。“最近运行”先列出即将到来的触发，再按天分组、从新到旧列出所有任务的运行，可筛选为“全部”、“已完成”（所有已完成的运行，不论是否发了消息）或“失败和错过”。任务视图显示它的操作、所属智能体、根据审计统计的最近 7 天运行结果（一条错过记录只计其落在这 7 天内的触发），以及它的运行。运行列表只占一个 Tab 停靠点，方向键、Home 和 End 在行间移动。
 - 页面不嵌入对话。报告已送达的运行，在其对话未归档时，在“工作”里打开该对话并定位到报告标记。旧版本中在对话里执行的运行打开那个对话。保留了后台运行会话的运行打开运行过程弹窗，显示本次运行自己的回复和工具调用（不含 fork 复制进来的历史），并说明只有未成功完成的运行记录保留运行过程，以及还有几天会被保留期清理。
-- 已转述的报告在其任务结果通知未读时即为未读。读过或清除该通知，或打开接收该报告的对话，都会把它标为已读。除此之外不存储其他未读状态。
+- 已转述的报告在其任务结果通知未读时即为未读。读过或清除该通知，或打开接收该报告的对话，都会把它标为已读。除此之外不存储其他未读状态。通知中心的「系统」类别关闭时投递的报告不产生通知，永远不会未读；通知 30 天后过期，报告随之变为已读。
 - 绑定的对话显示其任务的状态。它在列表中的那一行以进行中的运行、“已暂停”、“已结束”或下一次运行时间结尾；该行自身的待审批、正在回复或出错状态优先显示，未读的行保留任务状态并显示未读点。对话顶栏可打开该任务。输入框上方提示进行中的运行及其已运行的时长，排队中的运行显示为即将运行；任务暂停或错过时提供管理任务的入口。
 - 运行从不等待用户（§1），因此两处界面都没有 #27567 草图中的“待确认”状态。
 
@@ -287,7 +287,7 @@ Status: implemented
 - AC20 — `runAgentTask.test.ts` 的 `completes a run whose report could not be accepted and records the report as undelivered`、`AgentSessionMessageService.scheduledRun.test.ts` 的对话已删除用例，以及保留期用例组中从未被接受的用例（会话被保留）。
 - AC21 — `AgentJobsService.test.ts` 在创建和更新时绑定所选对话（包括其他任务绑定的对话）并采用其工作区，拒绝后台会话或其他智能体的对话，传 `null` 时解除绑定；`cherryCron.integration.test.ts` 在 `add` 和 `update` 时绑定调用方所在的对话，也绑定智能体用 `session_id` 指定的对话，即使已有其他任务绑定它，但不绑定其他智能体的对话。Electron：选择器列出了智能体的对话。
 - AC22 — `AgentTaskRunService.test.ts` 在每种筛选下从新到旧列出所有任务的运行，并统计最近 7 天的结果，一条错过记录只计窗口内的触发；`ScheduledTasksPage.test.tsx` 和 `ScheduledTasksPage.endStates.test.tsx` 把报告打开到其消息、把保留的运行打开到运行过程弹窗；`AgentTaskService.integration.test.ts` 从旧到新读取运行过程并返回 `clearsAt`，fork 的运行从继承的历史之后开始列出步骤，旧版本的运行改为打开其对话。Electron：“最近运行”、筛选、超时运行的运行过程弹窗，以及在“工作”里打开报告。
-- AC23 — `AgentTaskRunService.test.ts` 在接收对话被打开之前把已送达的报告标为未读，`NotificationService.test.ts` 随通知把它标为已读。Electron：打开对话后未读数从 4 降到 1。
+- AC23 — `AgentTaskRunService.test.ts` 在接收对话被打开或通知过期之前把已送达的报告标为未读，`NotificationService.test.ts` 随通知把它标为已读，并在「系统」类别关闭时不记录通知。Electron：打开对话后未读数从 4 降到 1。
 - AC24 — `ScheduledTaskConversation.test.tsx`（进行中、排队、暂停和错过的提示，顶栏，行尾；多个任务时该行的优先顺序、顶栏的任务列表和每个进行中任务各一条提示）和 `SessionItem.test.tsx`（状态优先级和未读点）。Electron：行尾状态、顶栏按钮和提示，包括可以点击的“管理任务”按钮。
 - AC25 — `runAgentTask.test.ts` 以 `headless` 和 `autoApproveHeadlessTools` 启动每次运行，`ScheduledTasksPage.endStates.test.tsx` 的运行行和任务状态没有待审批状态。
 - AC26 — `BoundConversationDelete.test.tsx`、`DeleteConversationOwnerConfirmDialog.test.tsx`、`Sessions.test.tsx` 和 `HistoryRecordsView.agent.test.tsx` 只对绑定的对话询问、列出每个绑定的任务、默认不勾选，并在对话之后删除所有绑定的任务。Electron：绑定对话的归档和永久删除对话框都显示了这个选项。
