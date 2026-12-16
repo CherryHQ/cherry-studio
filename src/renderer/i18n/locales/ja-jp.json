@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "キャッシュ読み取り価格",
   "models.price.cache_write": "キャッシュ書き込み料金",
   "models.price.currency": "通貨",
+  "models.price.currency_save_blocked": "{{currency}} への変更は保存されませんでした。下の料金設定の誤りを修正し、通貨を選び直してください。",
   "models.price.field_for_tier": "{{field}}、ティア {{index}}",
   "models.price.image": "画像",
   "models.price.image_help": "実際に生成された画像の枚数で計算します。価格が不明な場合は空欄、無料の場合は 0 を入力してください。",

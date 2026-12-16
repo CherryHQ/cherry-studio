@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Prezzo di lettura della cache",
   "models.price.cache_write": "Prezzo di scrittura della cache",
   "models.price.currency": "Valuta",
+  "models.price.currency_save_blocked": "Il passaggio a {{currency}} non è stato salvato. Correggi gli errori nei prezzi qui sotto e seleziona di nuovo la valuta.",
   "models.price.field_for_tier": "{{field}}, fascia {{index}}",
   "models.price.image": "Immagine",
   "models.price.image_help": "Addebito per ogni immagine generata. Lascia vuoto se il prezzo è sconosciuto; usa 0 per le immagini gratuite.",

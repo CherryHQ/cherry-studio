@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "快取讀取價格",
   "models.price.cache_write": "快取寫入價格",
   "models.price.currency": "幣種",
+  "models.price.currency_save_blocked": "切換至 {{currency}} 的變更尚未儲存。請修正下方的定價錯誤，然後重新選擇幣別。",
   "models.price.field_for_tier": "{{field}}，級距 {{index}}",
   "models.price.image": "圖片",
   "models.price.image_help": "按實際生成的圖片張數計費。留空表示價格未知，0 表示免費。",

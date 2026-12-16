@@ -3807,6 +3807,7 @@
   "models.price.cache_read": "Preț Citire Cache",
   "models.price.cache_write": "Preț scriere cache",
   "models.price.currency": "Monedă",
+  "models.price.currency_save_blocked": "Schimbarea monedei în {{currency}} nu a fost salvată. Corectați erorile de tarifare de mai jos și selectați din nou moneda.",
   "models.price.field_for_tier": "{{field}}, nivel {{index}}",
   "models.price.image": "Imagine",
   "models.price.image_help": "Se taxează fiecare imagine generată. Lăsați necompletat dacă prețul este necunoscut; 0 înseamnă gratuit.",

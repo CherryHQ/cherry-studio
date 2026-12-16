@@ -3869,6 +3869,7 @@
   "models.price.cache_read": "Cena odczytu z pamięci podręcznej",
   "models.price.cache_write": "Cena zapisu do pamięci podręcznej",
   "models.price.currency": "Waluta",
+  "models.price.currency_save_blocked": "Nie zapisano zmiany waluty na {{currency}}. Popraw błędy w cenniku poniżej i ponownie wybierz walutę.",
   "models.price.field_for_tier": "{{field}}, próg {{index}}",
   "models.price.image": "Obraz",
   "models.price.image_help": "Opłata za każdy wygenerowany obraz. Pozostaw puste w przypadku nieznanej ceny; wpisz 0 dla bezpłatnych obrazów.",

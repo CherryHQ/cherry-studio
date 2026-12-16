@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Önbellek Okuma Fiyatı",
   "models.price.cache_write": "Önbellek Yazma Fiyatı",
   "models.price.currency": "Para Birimi",
+  "models.price.currency_save_blocked": "{{currency}} para birimine geçiş kaydedilmedi. Aşağıdaki fiyatlandırma hatalarını düzeltip para birimini yeniden seçin.",
   "models.price.field_for_tier": "{{field}}, kademe {{index}}",
   "models.price.image": "Görsel",
   "models.price.image_help": "Oluşturulan görsel başına ücretlendirilir. Fiyat bilinmiyorsa boş bırakın; 0 ücretsiz anlamına gelir.",

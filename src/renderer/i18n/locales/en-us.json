@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Cache Read Price",
   "models.price.cache_write": "Cache Write Price",
   "models.price.currency": "Currency",
+  "models.price.currency_save_blocked": "The change to {{currency}} wasn’t saved. Fix the pricing errors below and select the currency again.",
   "models.price.field_for_tier": "{{field}}, tier {{index}}",
   "models.price.image": "Image",
   "models.price.image_help": "Charged per generated image. Leave blank for an unknown price; use 0 for free images.",

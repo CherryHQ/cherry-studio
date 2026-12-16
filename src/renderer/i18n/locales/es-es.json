@@ -3803,6 +3803,7 @@
   "models.price.cache_read": "Precio de lectura de caché",
   "models.price.cache_write": "Precio De Escritura En Caché",
   "models.price.currency": "Moneda",
+  "models.price.currency_save_blocked": "No se guardó el cambio a {{currency}}. Corrige los errores de precios que aparecen abajo y vuelve a seleccionar la moneda.",
   "models.price.field_for_tier": "{{field}}, nivel {{index}}",
   "models.price.image": "Imagen",
   "models.price.image_help": "Se cobra por cada imagen generada. Déjalo vacío si el precio es desconocido; 0 indica que es gratis.",
