@@ -4,6 +4,25 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 
+const NAME_CLASS = 'mx-0.5 font-semibold'
+const listFormat = (language: string) => new Intl.ListFormat(language, { type: 'conjunction' })
+
+// Bolding the joined list also bolded its "and", so several tasks read as one name.
+function TaskNameList({ names }: { names: readonly string[] }) {
+  const { i18n } = useTranslation()
+  return listFormat(i18n.language)
+    .formatToParts(names)
+    .map((part, index) =>
+      part.type === 'element' ? (
+        <strong key={index} className={NAME_CLASS}>
+          {part.value}
+        </strong>
+      ) : (
+        part.value
+      )
+    )
+}
+
 /** Offers to delete the scheduled tasks bound to a conversation together with it. */
 export function BoundTaskDeleteOption({
   taskNames,
@@ -28,10 +47,8 @@ export function BoundTaskDeleteOption({
               ? 'scheduledTasks.conversation.delete.descriptionMultiple'
               : 'scheduledTasks.conversation.delete.description'
           }
-          values={{
-            name: several ? new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(taskNames) : taskNames[0]
-          }}
-          components={{ name: <strong className="mx-0.5 font-semibold" /> }}
+          values={{ name: several ? listFormat(i18n.language).format(taskNames) : taskNames[0] }}
+          components={{ name: several ? <TaskNameList names={taskNames} /> : <strong className={NAME_CLASS} /> }}
         />
       </p>
       <ControlRow

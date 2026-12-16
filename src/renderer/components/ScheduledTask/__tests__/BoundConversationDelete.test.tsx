@@ -74,6 +74,9 @@ describe('archiving a bound conversation', () => {
 
     const dialog = await screen.findByRole('dialog', { name: /^Archive\s+Inbox\s*\?$/ })
     expect(dialog).toHaveTextContent(/bound to scheduled tasks Daily digest and Inbox check/)
+    // Each name is bold on its own, so the joining "and" does not read as part of one task's name.
+    expect(screen.getByText('Daily digest').tagName).toBe('STRONG')
+    expect(screen.getByText('Inbox check').tagName).toBe('STRONG')
     await user.click(screen.getByRole('checkbox', { name: 'Also delete these scheduled tasks' }))
     expect(screen.getByText(/The tasks and their run history will be deleted/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Archive' }))
