@@ -25,7 +25,7 @@ import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentTaskService, taskPauseReason, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -945,6 +945,21 @@ describe('AgentJobsService', () => {
       const resumed = service.resumeTask(AGENT_ID, task.id)
       expect(resumed?.enabled).toBe(true)
       expect(scheduler.has(`schedule:${task.id}`)).toBe(true)
+    })
+
+    // Catches a task the breaker once paused reporting every later manual pause as the breaker's.
+    it('ends a circuit-breaker pause on resume so a later pause is the user’s', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      await service.pauseTask(AGENT_ID, task.id)
+      jobScheduleService.update(task.id, {
+        metadata: writeCircuitBreakerPaused(jobScheduleService.getById(task.id)!.metadata, true)
+      })
+      expect(taskPauseReason(jobScheduleService.getById(task.id)!)).toBe('circuit-breaker')
+
+      service.resumeTask(AGENT_ID, task.id)
+      await service.pauseTask(AGENT_ID, task.id)
+
+      expect(taskPauseReason(jobScheduleService.getById(task.id)!)).toBe('user')
     })
 
     it('broadcasts the projection on a real pause and resume', async () => {
