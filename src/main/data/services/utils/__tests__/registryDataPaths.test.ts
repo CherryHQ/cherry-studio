@@ -34,7 +34,9 @@ function activePaths() {
   return {
     models: resolve(overrideRoot, 'models.json'),
     providers: resolve(bundledRoot, 'providers.json'),
-    providerModels: resolve(overrideRoot, 'provider-models.json')
+    providerModels: resolve(overrideRoot, 'provider-models.json'),
+    // Rows of providers the snapshot predates still come from the bundled catalog.
+    bundledProviderModels: resolve(bundledRoot, 'provider-models.json')
   }
 }
 
