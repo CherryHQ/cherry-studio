@@ -17083,7 +17083,7 @@
     {
       "capabilities": ["embedding"],
       "id": "nemotron-3-5-embed-1b",
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "metadata": {},
       "name": "Nemotron 3.5 Embed 1B",
       "outputModalities": ["vector"],
@@ -17092,7 +17092,7 @@
     {
       "capabilities": ["embedding"],
       "id": "nemotron-3-5-embed-8b",
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "metadata": {},
       "name": "Nemotron 3.5 Embed 8B",
       "outputModalities": ["vector"],
@@ -26913,5 +26913,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "d603a56bcf8d65cf"
+  "version": "c9103e6270ffe265"
 }

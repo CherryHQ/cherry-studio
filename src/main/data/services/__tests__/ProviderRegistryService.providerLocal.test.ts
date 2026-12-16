@@ -9,7 +9,13 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
-import { getRawModelId, isEmbeddingModel, isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
+import {
+  getRawModelId,
+  isEmbeddingModel,
+  isGatewayRoutableModel,
+  isNonChatModel,
+  isVisionModel
+} from '@shared/utils/model'
 
 describe('ProviderRegistryService provider-owned model metadata', () => {
   const dbh = setupTestDatabase()
@@ -46,13 +52,13 @@ describe('ProviderRegistryService provider-owned model metadata', () => {
       .insert(userProviderTable)
       .values({ providerId, presetProviderId: providerId, name: 'NVIDIA', orderKey: 'a1' })
       .run()
+    const nemotronIds = ['nvidia/nemotron-3.5-embed-1b', 'nvidia/nemotron-3.5-embed-8b']
     const embeddingIds = [
       'nvidia/embed-qa-4',
       'nvidia/nv-embedqa-mistral-7b-v2',
       'snowflake/arctic-embed-l',
       'nvidia/llama-3.2-nv-embedqa-1b-v1',
-      'nvidia/nemotron-3.5-embed-1b',
-      'nvidia/nemotron-3.5-embed-8b',
+      ...nemotronIds,
       'nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1',
       'nvidia/nvclip'
     ]
@@ -72,6 +78,10 @@ describe('ProviderRegistryService provider-owned model metadata', () => {
       for (const model of embeddings) {
         expect(model.presetModelId).toBeTruthy()
         expect(model.outputModalities).toEqual(['vector'])
+        if (nemotronIds.includes(getRawModelId(model))) {
+          expect.soft(model.inputModalities).toEqual(['text', 'image'])
+          expect.soft(isVisionModel(model)).toBe(true)
+        }
       }
     }
     const rows = dbh.db.select().from(userModelTable).all()

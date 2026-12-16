@@ -45,14 +45,14 @@ export default defineCreator({
       id: 'nemotron-3-5-embed-1b',
       name: 'Nemotron 3.5 Embed 1B',
       capabilities: ['embedding'],
-      inputModalities: ['text'],
+      inputModalities: ['text', 'image'],
       outputModalities: ['vector']
     },
     {
       id: 'nemotron-3-5-embed-8b',
       name: 'Nemotron 3.5 Embed 8B',
       capabilities: ['embedding'],
-      inputModalities: ['text'],
+      inputModalities: ['text', 'image'],
       outputModalities: ['vector']
     },
     {
