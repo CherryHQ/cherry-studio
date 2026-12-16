@@ -11,6 +11,7 @@ import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@c
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -258,6 +259,82 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   )
 
+  it('restores private files and both legacy skill assignments when uninstall storage writes roll back', async () => {
+    const target = path.join(tempRoot, 'rollback-files')
+    createSamplePackage(target, { dropFirstSkill: true })
+    await manager.installPackageDirect({ kind: 'local_dir', target })
+    const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
+    writeFile(privateDir, 'nested/private.txt', 'private contents')
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Bound Agent', instructions: '', model: null, orderKey: 'a0' })
+    const names = ['legacy-one', 'legacy-two']
+    for (const folderName of names) {
+      writeFile(
+        path.join(tempRoot, 'skills', folderName),
+        'SKILL.md',
+        `---\nname: ${folderName}\ndescription: Legacy skill\n---\n# ${folderName}\n`
+      )
+      const [skill] = await dbh.db
+        .insert(agentGlobalSkillTable)
+        .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+        .returning()
+      await dbh.db.insert(agentSkillTable).values({ agentId, skillId: skill.id, isEnabled: true })
+    }
+    const assignments = await dbh.db.select().from(agentSkillTable)
+    vi.spyOn(pluginStorageService, 'purgeForPluginTx').mockImplementationOnce(() => {
+      throw new Error('storage write failed')
+    })
+    await expect(manager.uninstall('acme-tools')).rejects.toThrow('storage write failed')
+    await skillService.reconcileSkills()
+    expect.soft(fs.existsSync(path.join(privateDir, 'nested/private.txt'))).toBe(true)
+    expect(await dbh.db.select().from(agentSkillTable)).toEqual(assignments)
+    expect(fs.readFileSync(path.join(privateDir, 'nested/private.txt'), 'utf8')).toBe('private contents')
+    for (const name of names) {
+      expect(fs.readFileSync(path.join(tempRoot, 'skills', name, 'SKILL.md'), 'utf8')).toContain('# ' + name)
+      expect(agentGlobalSkillService.getByFolderName(name)?.sourcePluginId).toBe('acme-tools')
+    }
+    await manager.uninstall('acme-tools')
+    expect(fs.existsSync(privateDir)).toBe(false)
+    expect(await dbh.db.select().from(agentSkillTable)).toEqual([])
+  })
+
+  it('recovers interrupted removals on startup using the installation row even when skills reconcile first', async () => {
+    const target = path.join(tempRoot, 'source-interrupted')
+    createSamplePackage(target, { dropFirstSkill: true })
+    await manager.installPackageDirect({ kind: 'local_dir', target })
+    const folderName = 'old-tool'
+    const [skill] = await dbh.db
+      .insert(agentGlobalSkillTable)
+      .values({
+        name: folderName,
+        folderName,
+        source: 'plugin',
+        sourcePluginId: 'acme-tools',
+        contentHash: 'legacy'
+      })
+      .returning()
+    const root = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls')
+    const pending = path.join(root, 'acme-tools')
+    const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
+    fs.mkdirSync(pending, { recursive: true })
+    writeFile(privateDir, 'private.txt', 'restore me')
+    fs.renameSync(privateDir, path.join(pending, 'data'))
+    writeFile(pending, 'skill-' + skill.id + '/SKILL.md', '---\nname: old-tool\ndescription: legacy\n---\n# Tool\n')
+    writeFile(root, 'already-removed/data/private.txt', 'discard me')
+    await skillService.reconcileSkills()
+    await manager._doInit()
+    try {
+      expect(fs.readFileSync(path.join(privateDir, 'private.txt'), 'utf8')).toBe('restore me')
+      expect(fs.existsSync(path.join(tempRoot, 'skills', folderName, 'SKILL.md'))).toBe(true)
+      expect(agentGlobalSkillService.getByFolderName(folderName)?.id).toBe(skill.id)
+      expect(fs.readdirSync(root)).toEqual([])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
   it('keeps uninstall retryable when private plugin data cannot be removed', async () => {
     const target = path.join(tempRoot, 'source-private')
     createSamplePackage(target)
@@ -265,10 +342,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     await install()
     const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
     writeFile(privateDir, 'private.txt', 'old installation')
-    const remove = fs.rmSync
-    const blocked = vi.spyOn(fs, 'rmSync').mockImplementation((dir, options) => {
+    const rename = fs.renameSync
+    const blocked = vi.spyOn(fs, 'renameSync').mockImplementation((dir, destination) => {
       if (dir === privateDir) throw Object.assign(new Error('access denied'), { code: 'EPERM' })
-      remove(dir, options)
+      rename(dir, destination)
     })
     broadcastSpy.mockClear()
     try {
@@ -286,6 +363,33 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.existsSync(path.join(privateDir, 'private.txt'))).toBe(false)
   })
 
+  it('reports committed cleanup failures and prevents same-ID reuse until cleanup succeeds', async () => {
+    const target = path.join(tempRoot, 'source-pending')
+    createSamplePackage(target)
+    const install = () => manager.installPackageDirect({ kind: 'local_dir', target })
+    await install()
+    const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
+    writeFile(privateDir, 'private.txt', 'old')
+    const pending = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls', 'acme-tools')
+    const remove = fs.rmSync
+    const blocked = vi.spyOn(fs, 'rmSync').mockImplementation((dir, options) => {
+      if (dir === pending) throw Object.assign(new Error('cleanup denied'), { code: 'EPERM' })
+      remove(dir, options)
+    })
+    try {
+      await expect(manager.uninstall('acme-tools')).rejects.toThrow('cleanup denied')
+      expect(fs.existsSync(privateDir)).toBe(false)
+      expect(fs.existsSync(path.join(pending, 'data', 'private.txt'))).toBe(true)
+      await expect(install()).rejects.toThrow('cleanup denied')
+    } finally {
+      blocked.mockRestore()
+    }
+    await manager.uninstall('acme-tools')
+    expect(fs.existsSync(pending)).toBe(false)
+    await install()
+    expect(fs.existsSync(path.join(privateDir, 'private.txt'))).toBe(false)
+  })
+
   it('keeps legacy skill ownership across a failed uninstall and library reconciliation', async () => {
     const target = path.join(tempRoot, 'source-legacy')
     createSamplePackage(target, { dropFirstSkill: true })
@@ -296,10 +400,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     await dbh.db
       .insert(agentGlobalSkillTable)
       .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
-    const remove = fs.promises.rm
-    const blocked = vi.spyOn(fs.promises, 'rm').mockImplementation(async (file, options) => {
+    const rename = fs.renameSync
+    const blocked = vi.spyOn(fs, 'renameSync').mockImplementation((file, destination) => {
       if (file === dir) throw Object.assign(new Error('legacy access denied'), { code: 'EPERM' })
-      return remove(file, options)
+      rename(file, destination)
     })
     try {
       await expect(manager.uninstall('acme-tools')).rejects.toThrow(/legacy access denied/)

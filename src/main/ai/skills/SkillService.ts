@@ -674,15 +674,13 @@ export class SkillService {
   }
 
   /** Keep mirror changes under the skill lock until the plugin owner commits all row deletions. */
-  async removePluginSkills<T>(pluginId: string, commit: (skillIds: readonly string[]) => T): Promise<T> {
+  async removePluginSkills<T>(pluginId: string, commit: (skills: readonly InstalledSkill[]) => T): Promise<T> {
     return this.mutationLock.runExclusive(async () => {
       const skills = agentGlobalSkillService.listBySourcePluginId(pluginId)
       let result: T
       try {
         for (const skill of skills) await this.removeSkillMirrors(skill)
-        // A legacy folder without its ownership row would be imported as a local skill on startup.
-        for (const skill of skills) await this.removeStandaloneSkillDirectory(skill)
-        result = commit(skills.map((skill) => skill.id))
+        result = commit(skills)
       } catch (error) {
         for (const skill of skills) await this.linkMirror(skill.folderName).catch(() => false)
         throw error
@@ -1568,7 +1566,7 @@ export class SkillService {
     }
 
     for (const skill of dbSkills) {
-      if (skill.source === 'builtin' || isPackageBackedPluginSkill(skill)) continue
+      if (skill.source === 'builtin' || skill.sourcePluginId) continue
       // Prune ONLY when the whole folder is gone from disk. A present folder whose descriptor is
       // momentarily missing/unreadable (atomic save, EACCES) keeps its row — see presentFolders.
       if (presentFolders.has(normalizeFolderKey(skill.folderName))) continue
@@ -1858,15 +1856,11 @@ export class SkillService {
     }
   }
 
-  private async removeStandaloneSkillDirectory(skill: InstalledSkill): Promise<void> {
+  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
+    await this.removeSkillMirrors(skill)
     if (!isPackageBackedPluginSkill(skill)) {
       await this.installer.uninstall(this.getSkillStoragePath(skill.folderName))
     }
-  }
-
-  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
-    await this.removeSkillMirrors(skill)
-    await this.removeStandaloneSkillDirectory(skill)
     agentGlobalSkillService.deleteById(skill.id)
     logger.info('Skill uninstalled', { skillId: skill.id, folderName: skill.folderName })
   }

@@ -306,6 +306,7 @@ export class PluginManagerService extends BaseService {
   private readonly marketplaceInstalls = new Map<string, Promise<MarketplaceInstallResult>>()
 
   protected async onReady(): Promise<void> {
+    await this.recoverPendingUninstalls()
     const registry = application.get('PluginRegistryService')
     const builtins = getBuiltinServerPlugins()
     for (const mod of builtins) {
@@ -692,6 +693,7 @@ export class PluginManagerService extends BaseService {
         }
       }
 
+      this.recoverUninstall(pluginId)
       const packagesRoot = application.getPath('feature.plugins.packages')
       await fs.promises.mkdir(packagesRoot, { recursive: true })
 
@@ -1013,20 +1015,17 @@ export class PluginManagerService extends BaseService {
 
   private async uninstallLocked(pluginId: string): Promise<void> {
     const existing = pluginInstallationService.getById(pluginId)
+    const recovered = this.recoverUninstall(pluginId)
     if (!existing) {
+      if (recovered) return
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
 
     await application
       .get('McpRuntimeService')
       .removePluginServers(pluginId, () =>
-        skillService.removePluginSkills(pluginId, (skillIds) => this.commitUninstall(pluginId, skillIds))
+        skillService.removePluginSkills(pluginId, (skills) => this.commitUninstall(pluginId, skills))
       )
-    try {
-      this.purgePluginDir('feature.plugins.packages', pluginId)
-    } catch {
-      // Package files stay available for rollback until the transaction commits. Cleanup failures are logged.
-    }
     this.verifiedUiPackages.delete(pluginId)
     this.metadataCache.delete(pluginId)
 
@@ -1038,22 +1037,114 @@ export class PluginManagerService extends BaseService {
       runtimeState: 'disposed',
       generation: 0
     })
+    this.recoverUninstall(pluginId)
     logger.info('Uninstalled plugin package', { pluginId })
   }
 
-  private commitUninstall(pluginId: string, skillIds: readonly string[]): PluginMcpChanges {
+  private async recoverPendingUninstalls(): Promise<void> {
+    const root = this.uninstallRoot()
+    let ids: string[]
+    try {
+      if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return
+      ids = fs.readdirSync(root)
+    } catch (error) {
+      logger.warn('Failed to inspect pending plugin uninstalls', { error })
+      return
+    }
+    for (const id of ids) {
+      if (!PLUGIN_ID_PATTERN.test(id) || id.includes('..')) continue
+      try {
+        await this.getPluginLock(id).runExclusive(async () => {
+          if (this.recoverUninstall(id) && pluginInstallationService.getById(id)) {
+            await skillService.relinkPluginSkillMirrors(id)
+          }
+        })
+      } catch (error) {
+        logger.warn('Plugin uninstall recovery pending', { pluginId: id, error })
+      }
+    }
+  }
+
+  private uninstallRoot(): string {
+    return application.getPath('app.userdata.data', '.plugin-uninstalls')
+  }
+
+  private uninstallDir(pluginId: string): string {
+    if (!PLUGIN_ID_PATTERN.test(pluginId) || pluginId.includes('..')) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Invalid plugin ID')
+    }
+    const root = this.uninstallRoot()
+    const stat = fs.lstatSync(root, { throwIfNoEntry: false })
+    if (stat && !stat.isDirectory()) throw new Error('Invalid plugin uninstall root')
+    return path.join(root, pluginId)
+  }
+
+  private uninstallPaths(dir: string, pluginId: string, skills: readonly InstalledSkill[]) {
+    const paths = [
+      { live: application.getPath('feature.plugins.data', pluginId), staged: path.join(dir, 'data') },
+      { live: application.getPath('feature.plugins.packages', pluginId), staged: path.join(dir, 'package') }
+    ]
+    for (const skill of skills) {
+      if (skill.sourcePluginSkillPath) continue
+      paths.push({
+        live: skillService.getInstalledSkillDirectory(skill),
+        staged: path.join(dir, 'skill-' + encodeURIComponent(skill.id))
+      })
+    }
+    return paths
+  }
+
+  private restoreUninstall(dir: string, paths: readonly { live: string; staged: string }[]): void {
+    for (const { live, staged } of paths) {
+      if (!fs.lstatSync(staged, { throwIfNoEntry: false })) continue
+      if (fs.lstatSync(live, { throwIfNoEntry: false })) throw new Error(`Cannot overwrite existing directory: ${live}`)
+      fs.mkdirSync(path.dirname(live), { recursive: true })
+      fs.renameSync(staged, live)
+    }
+    fs.rmdirSync(dir)
+  }
+
+  // The installation row is the commit marker, including after a crash between renames.
+  private recoverUninstall(pluginId: string): boolean {
+    const dir = this.uninstallDir(pluginId)
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false })
+    if (!stat) return false
+    if (!stat.isDirectory()) throw new Error('Invalid plugin uninstall directory')
+    if (pluginInstallationService.getById(pluginId)) {
+      this.restoreUninstall(
+        dir,
+        this.uninstallPaths(dir, pluginId, agentGlobalSkillService.listBySourcePluginId(pluginId))
+      )
+    } else {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    return true
+  }
+
+  private commitUninstall(pluginId: string, skills: readonly InstalledSkill[]): PluginMcpChanges {
     const registry = application.get('PluginRegistryService')
-    // Keep the installation retryable until private storage has been cleared.
     this.clearPersistedCacheEntries(pluginId)
     this.purgePluginDir('feature.plugins.cache', pluginId)
-    this.purgePluginDir('feature.plugins.data', pluginId)
-    const changes = application.get('DbService').withWriteTx((tx) => {
-      for (const id of skillIds) agentGlobalSkillService.deleteByIdTx(tx, id)
-      const mcp = applyPluginMcpProjectionTx(tx, pluginId, [], false)
-      pluginStorageService.purgeForPluginTx(tx, pluginId, { includeSecrets: true })
-      pluginInstallationService.deleteByIdTx(tx, pluginId)
-      return mcp
-    })
+    const dir = this.uninstallDir(pluginId)
+    const paths = this.uninstallPaths(dir, pluginId, skills)
+    fs.mkdirSync(this.uninstallRoot(), { recursive: true, mode: 0o700 })
+    fs.mkdirSync(dir, { mode: 0o700 })
+    let changes: PluginMcpChanges
+    try {
+      for (const { live, staged } of paths) {
+        if (fs.lstatSync(live, { throwIfNoEntry: false })) fs.renameSync(live, staged)
+      }
+      changes = application.get('DbService').withWriteTx((tx) => {
+        for (const skill of skills) agentGlobalSkillService.deleteByIdTx(tx, skill.id)
+        const mcp = applyPluginMcpProjectionTx(tx, pluginId, [], false)
+        pluginStorageService.purgeForPluginTx(tx, pluginId, { includeSecrets: true })
+        pluginInstallationService.deleteByIdTx(tx, pluginId)
+        return mcp
+      })
+    } catch (error) {
+      this.restoreUninstall(dir, paths)
+      throw error
+    }
     registry.invalidatePluginSettings(pluginId)
     return changes
   }
@@ -1379,10 +1470,7 @@ export class PluginManagerService extends BaseService {
     cacheService.setPersist('plugin.persist_cache', all)
   }
 
-  private purgePluginDir(
-    pathKey: 'feature.plugins.cache' | 'feature.plugins.data' | 'feature.plugins.packages',
-    pluginId: string
-  ): void {
+  private purgePluginDir(pathKey: 'feature.plugins.cache' | 'feature.plugins.data', pluginId: string): void {
     if (!pluginId || pluginId.includes('..') || pluginId.includes('/') || pluginId.includes('\\')) return
     const root = path.resolve(application.getPath(pathKey))
     const targetDir = path.resolve(application.getPath(pathKey, pluginId))
