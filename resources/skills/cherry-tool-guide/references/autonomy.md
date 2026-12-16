@@ -41,7 +41,7 @@ guessing.
 `reuse_session` on `add` / `update` makes each run start from the context of one bound
 conversation instead of empty context. A run whose runtime cannot fork that conversation
 starts from empty context instead, so the prompt should not depend on earlier turns. It
-defaults to false on add; omission on update preserves the setting.
+defaults to true on add; omission on update preserves the setting.
 For delivery, omitting `channel_ids` on update preserves recipients; `[]` clears them.
 
 Names are unique across all Agents, including disabled jobs. If a name conflict is
