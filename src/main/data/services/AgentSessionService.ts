@@ -1907,7 +1907,8 @@ export class AgentSessionService {
     deleteImportedHistoryTx(tx, allPurgedIds)
     pinService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
     pluginStorageService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
-    out.purgedSystemWorkspacePaths?.push(...this.releaseSystemWorkspacesTx(tx, rows).purgedSystemWorkspacePaths)
+    const { purgedSystemWorkspacePaths } = this.releaseSystemWorkspacesTx(tx, rows)
+    out.purgedSystemWorkspacePaths?.push(...purgedSystemWorkspacePaths)
     return allPurgedIds
   }
 
