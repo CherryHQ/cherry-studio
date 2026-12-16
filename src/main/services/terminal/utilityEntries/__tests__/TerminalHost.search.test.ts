@@ -114,6 +114,64 @@ describe('TerminalHost search revision fencing', () => {
     processes.clear()
   })
 
+  it.each(['terminal', 'block'] as const)(
+    'selects the first %s hit on settle, reopen and query change',
+    async (kind) => {
+      const item = await createPtyHost()
+      disposables.push(item.dispose)
+      const { host, ref, proc } = item
+      const launch = proc.options.launch
+      if (launch.kind !== 'pty') throw new Error('Expected PTY launch')
+      const token = launch.env.CHERRY_TERMINAL_TOKEN
+      const cwd = Buffer.from('/tmp').toString('base64')
+      const cmd = Buffer.from('run').toString('base64')
+      proc.emitOutput(
+        Buffer.from(
+          `\x1b]633;Cherry;${token};1;P;0;${cwd}\x07$ run\r\n` +
+            `\x1b]633;Cherry;${token};2;B;${cmd}\x07` +
+            'FINDTOK other FINDTOK\r\nFINDTOK other FINDTOK\r\n' +
+            `\x1b]633;Cherry;${token};3;P;0;${cwd}\x07`
+        )
+      )
+      const view = () => host.view({ ...ref, rowStart: 0, offset: 0, revision: null }).search
+      view()
+      const list = host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 16 })
+      if (list.kind !== 'blocks') throw new Error('Expected blocks list')
+      const scope = kind === 'terminal' ? { kind } : { kind, blockId: list.blocks[0].id }
+      const search = async (queryRevision: number, needle: string, count: number) => {
+        host.setSearch({ ...ref, queryRevision, scope, needle })
+        const result = await vi.waitFor(() => {
+          const frame = view()
+          expect(frame).toMatchObject({ queryRevision, status: 'caught-up', count })
+          return frame!
+        })
+        expect(result.selected).toMatchObject({ index: 0 })
+        return result
+      }
+
+      let result = await search(1, 'FINDTOK', 4)
+      const navigate = (direction: 'next' | 'previous', index: number) => {
+        const { queryRevision, resultRevision } = result
+        const next = host.navigateSearch({ ...ref, queryRevision, resultRevision, direction })
+        expect(next).toMatchObject({ count: 4, selected: { index } })
+        result = next!
+      }
+      navigate('next', 1)
+      navigate('previous', 0)
+      navigate('previous', 3)
+      navigate('next', 0)
+      navigate('next', 1)
+      host.closeSearch({ ...ref, queryRevision: 2 })
+      result = await search(3, 'FINDTOK', 4)
+      navigate('next', 1)
+      await search(4, 'other', 2)
+      host.setSearch({ ...ref, queryRevision: 5, scope, needle: 'absent' })
+      await vi.waitFor(() => {
+        expect(view()).toMatchObject({ queryRevision: 5, status: 'caught-up', count: 0, selected: null })
+      })
+    }
+  )
+
   it('closes and clears a superseded terminal-wide search when closeSearch arrives with a higher queryRevision', async () => {
     const item = await createPtyHost()
     disposables.push(item.dispose)

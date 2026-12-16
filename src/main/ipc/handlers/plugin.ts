@@ -43,8 +43,10 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     application.get('PluginManagerService').previewInstall(input, ctx.senderId),
   'plugin.install.preview_archive': async ({ buffer, fileName }, ctx) =>
     application.get('PluginManagerService').previewInstallArchiveBuffer(buffer, fileName, ctx.senderId),
-  'plugin.install.confirm': async ({ previewId }, ctx) =>
-    application.get('PluginManagerService').confirmInstall(previewId, ctx.senderId),
+  'plugin.install.confirm': async ({ previewId, requireSkills }, ctx) =>
+    application
+      .get('PluginManagerService')
+      .confirmInstall(previewId, ctx.senderId, requireSkills ? { minProjectedSkills: 1 } : undefined),
   'plugin.install.cancel': async ({ previewId }, ctx) => {
     await application.get('PluginManagerService').cancelInstall(previewId, ctx.senderId)
   },

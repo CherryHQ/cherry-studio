@@ -85,7 +85,9 @@ it('filters curated skills by category and search while keeping categories avail
       id: 'dev',
       name: { en: 'Code helper', zh: null },
       domain: 'Developer Tools'
-    }
+    },
+    { ...base, id: 'web', name: { en: 'Website helper', zh: null }, domain: 'Web Development' },
+    { ...base, id: 'plan', name: { en: 'Roadmap helper', zh: null }, domain: 'Product & Planning' }
   ]
   const root = createRootRoute()
   const marketplace = createRoute({
@@ -123,6 +125,16 @@ it('filters curated skills by category and search while keeping categories avail
   expect(screen.getByRole('button', { name: /Document helper Read files/ })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Picks' }))
   expect(screen.queryByRole('button', { name: /Document helper Read files/ })).not.toBeInTheDocument()
+  await act(async () => {
+    await i18next.changeLanguage('zh-CN')
+  })
+  const localized = within(screen.getByRole('group', { name: '分类' }))
+  await user.click(localized.getByRole('button', { name: 'Web 开发' }))
+  expect(screen.getByRole('button', { name: /Website helper Read files/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Roadmap helper Read files/ })).not.toBeInTheDocument()
+  await user.click(localized.getByRole('button', { name: '产品与规划' }))
+  expect(screen.getByRole('button', { name: /Roadmap helper Read files/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Website helper Read files/ })).not.toBeInTheDocument()
   await waitFor(() => expect(router.state.location.search).toEqual({}))
 })
 afterEach(() => {

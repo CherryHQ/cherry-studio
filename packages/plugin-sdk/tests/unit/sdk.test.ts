@@ -1,5 +1,6 @@
 import { oc } from '@orpc/contract'
-import type { ReactElement } from 'react'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import { type CallContext, implement, ORPCError, invokePluginRpc } from '../../src/server'
@@ -14,7 +15,12 @@ import {
   PluginErrorCode,
   type StandardSchemaV1
 } from '../../src/shared'
-import { createPluginRpcClient } from '../../src/ui'
+import {
+  createPluginRpcClient,
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
+  useOptionalPluginUiHostBridge
+} from '../../src/ui'
 import {
   type AgentSessionPluginBridgeValue,
   AgentSessionPluginProvider,
@@ -207,5 +213,39 @@ describe('AgentSessionPluginProvider', () => {
 
     customTree.props.value.actions.openDiffReview({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
     expect(customOpen).toHaveBeenCalledWith({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
+  })
+
+  it('returns null from useOptionalPluginUiHostBridge outside PluginUiHostProvider and resolves bridge inside it', () => {
+    let outsideBridge: PluginUiHostBridge | null | undefined
+    let insideBridge: PluginUiHostBridge | null | undefined
+
+    function CaptureOutside() {
+      outsideBridge = useOptionalPluginUiHostBridge()
+      return null
+    }
+
+    function CaptureInside() {
+      insideBridge = useOptionalPluginUiHostBridge()
+      return null
+    }
+
+    const hostBridge: PluginUiHostBridge = {
+      useHostActions: () => {
+        throw new Error('Unexpected host action request')
+      },
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: () => ({ t: (key) => key })
+    }
+
+    renderToStaticMarkup(createElement(CaptureOutside))
+    renderToStaticMarkup(
+      createElement(PluginUiHostProvider, { bridge: hostBridge, children: createElement(CaptureInside) })
+    )
+
+    expect(outsideBridge).toBeNull()
+    expect(insideBridge).toBe(hostBridge)
   })
 })

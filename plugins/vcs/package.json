@@ -5,6 +5,10 @@
   "description": "Built-in version control plugin: isolated Git worktree workspaces and Git context for Agents",
   "type": "module",
   "exports": {
+    "./contract": {
+      "types": "./src/contract/index.ts",
+      "default": "./src/contract/index.ts"
+    },
     "./server": {
       "types": "./src/server/index.ts",
       "default": "./src/server/index.ts"

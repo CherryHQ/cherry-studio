@@ -14,7 +14,12 @@ import {
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
+import {
+  type AnyContractRouter,
+  createPluginRpcClient,
+  PluginScopeProvider,
+  useOptionalPluginUiHostBridge
+} from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentDiffSourceContext,
   AgentDiffSourceContribution,
@@ -41,7 +46,12 @@ import {
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { uiPluginRegistry, type UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  translatePluginNamespaceKey,
+  uiPluginRegistry,
+  type UiPluginRegistry,
+  usePluginsI18nVersion
+} from '@renderer/services/plugins/uiPluginRegistry'
 
 import { DiffFileTree } from './DiffFileTree'
 import { type DiffLineComment, StyledDiffView } from './StyledDiffView'
@@ -137,6 +147,30 @@ export default function DiffReviewPanel({
 }: DiffReviewPanelProps) {
   const { t } = useTranslation()
   const pluginSources = usePluginDiffSources(registry)
+  const pluginHostBridge = useOptionalPluginUiHostBridge()
+  const pluginIds = useMemo(() => pluginSources.map((entry) => entry.pluginId), [pluginSources])
+  const pluginI18nVersion = usePluginsI18nVersion(pluginIds)
+
+  const createSourceContext = useCallback(
+    (pluginId: string | undefined, signal?: AbortSignal): AgentDiffSourceContext => {
+      if (!pluginId) {
+        return { scope, signal }
+      }
+      const invokeRpc = pluginHostBridge?.invokeRpc
+      return {
+        scope,
+        signal,
+        ...(invokeRpc
+          ? {
+              createRpcClient: <TContract extends AnyContractRouter>() =>
+                createPluginRpcClient<TContract>(pluginId, invokeRpc)
+            }
+          : undefined),
+        t: (key, vars) => translatePluginNamespaceKey(pluginId, key, vars)
+      }
+    },
+    [pluginHostBridge, scope]
+  )
 
   const orderedSources = useMemo<DiffSourceEntry[]>(() => {
     const merged: DiffSourceEntry[] = [
@@ -168,9 +202,12 @@ export default function DiffReviewPanel({
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
   const [fullDiffForKey, setFullDiffForKey] = useState<string | null>(null)
+  const [unmatchedTargetScopeId, setUnmatchedTargetScopeId] = useState<string | null>(null)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const lastConsumedTargetSeqRef = useRef(-1)
+  const latestTargetSeqRef = useRef(-1)
+  latestTargetSeqRef.current = targetRequest?.seq ?? -1
   const toolCallScopeLabelRef = useRef('')
   toolCallScopeLabelRef.current = t('agent.diff.tool_call_scope_label')
 
@@ -239,18 +276,17 @@ export default function DiffReviewPanel({
   // Load scopes across built-in and plugin diff sources.
   useEffect(() => {
     if (!active) return
+    void pluginI18nVersion
     const seq = ++scopesSeqRef.current
     const controller = new AbortController()
-    const ctx: AgentDiffSourceContext = {
-      scope,
-      signal: controller.signal
-    }
 
     void (async () => {
       const results = await Promise.all(
         orderedSources.map(async (entry) => {
           try {
-            const descriptors = await entry.contribution.listScopes(ctx)
+            const descriptors = await entry.contribution.listScopes(
+              createSourceContext(entry.pluginId, controller.signal)
+            )
             return descriptors.map<LoadedScopeEntry>((descriptor) => ({
               key: makeScopeKey(entry.contribution.id, descriptor.id),
               pluginId: entry.pluginId,
@@ -276,20 +312,25 @@ export default function DiffReviewPanel({
         targetRequest && targetRequest.seq !== lastConsumedTargetSeqRef.current ? targetRequest : null
 
       if (unconsumedTarget) {
-        lastConsumedTargetSeqRef.current = unconsumedTarget.seq
         const target = unconsumedTarget.target
         if (target?.kind === 'turn') {
-          pendingFilePathRef.current = target.filePath ?? null
           const scopeId = `${TURN_SCOPE_PREFIX}${target.turnId}`
           const matched = flatScopes.find(
             (item) => item.source.id === builtInSource.id && item.descriptor.id === scopeId
           )
           if (matched) {
+            lastConsumedTargetSeqRef.current = unconsumedTarget.seq
+            pendingFilePathRef.current = target.filePath ?? null
+            setUnmatchedTargetScopeId(null)
             setSelectedScope(matched)
             return
           }
+          pendingFilePathRef.current = null
+          setUnmatchedTargetScopeId(null)
         } else if (target?.kind === 'tool-call') {
+          lastConsumedTargetSeqRef.current = unconsumedTarget.seq
           pendingFilePathRef.current = target.filePath ?? null
+          setUnmatchedTargetScopeId(null)
           const scopeId = `${TOOL_CALL_SCOPE_PREFIX}${target.toolCallId}`
           setSelectedScope({
             key: makeScopeKey(builtInSource.id, scopeId),
@@ -303,15 +344,23 @@ export default function DiffReviewPanel({
           })
           return
         } else if (target?.kind === 'scope') {
-          pendingFilePathRef.current = target.filePath ?? null
           const matched = flatScopes.find((item) => item.descriptor.id === target.scopeId)
           if (matched) {
+            lastConsumedTargetSeqRef.current = unconsumedTarget.seq
+            pendingFilePathRef.current = target.filePath ?? null
+            setUnmatchedTargetScopeId(null)
             setSelectedScope(matched)
             return
           }
-        } else {
           pendingFilePathRef.current = null
+          setUnmatchedTargetScopeId(target.scopeId)
+        } else {
+          lastConsumedTargetSeqRef.current = unconsumedTarget.seq
+          pendingFilePathRef.current = null
+          setUnmatchedTargetScopeId(null)
         }
+      } else {
+        setUnmatchedTargetScopeId(null)
       }
 
       const current = selectedScopeRef.current
@@ -337,7 +386,7 @@ export default function DiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, orderedSources, scope, refreshSeq, targetRequest, builtInSource])
+  }, [active, orderedSources, createSourceContext, pluginI18nVersion, refreshSeq, targetRequest, builtInSource])
 
   // Load files for the selected scope.
   useEffect(() => {
@@ -352,10 +401,7 @@ export default function DiffReviewPanel({
 
     const seq = ++filesSeqRef.current
     const controller = new AbortController()
-    const ctx: AgentDiffSourceContext = {
-      scope,
-      signal: controller.signal
-    }
+    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
 
     setFilesLoading(true)
     void (async () => {
@@ -384,7 +430,7 @@ export default function DiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, selectedScope, scope, refreshSeq])
+  }, [active, selectedScope, createSourceContext, refreshSeq])
 
   const selectedFile = useMemo(
     () => files.find((file) => file.path === selectedFilePath) ?? null,
@@ -406,10 +452,7 @@ export default function DiffReviewPanel({
 
     const seq = ++diffSeqRef.current
     const controller = new AbortController()
-    const ctx: AgentDiffSourceContext = {
-      scope,
-      signal: controller.signal
-    }
+    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
 
     setDiffLoading(true)
     setResolvedFullContents(null)
@@ -446,7 +489,7 @@ export default function DiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, selectedScope, selectedFile, scope, forceFull, refreshSeq])
+  }, [active, selectedScope, selectedFile, createSourceContext, forceFull, refreshSeq])
 
   const loadDiffFiles = useMemo<FileDiffContentsLoader | undefined>(() => {
     const loader = selectedScope?.source.loadFileContents
@@ -454,7 +497,11 @@ export default function DiffReviewPanel({
     const activeScope = selectedScope
     const activeFile = selectedFile
     return async () => {
-      const fullContents = await loader({ scope }, activeScope.descriptor.id, activeFile)
+      const fullContents = await loader(
+        createSourceContext(activeScope.pluginId),
+        activeScope.descriptor.id,
+        activeFile
+      )
       if (!fullContents) {
         return {
           oldFile: { name: activeFile.previousPath ?? activeFile.path, contents: '' },
@@ -466,12 +513,16 @@ export default function DiffReviewPanel({
         newFile: { name: activeFile.path, contents: fullContents.newContents }
       }
     }
-  }, [selectedScope, selectedFile, scope])
+  }, [selectedScope, selectedFile, createSourceContext])
 
   const handleSelectScopeKey = useCallback(
     (scopeKey: string) => {
       const targetScope = loadedScopes.find((item) => item.key === scopeKey)
       if (!targetScope) return
+      if (latestTargetSeqRef.current >= 0) {
+        lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
+      }
+      setUnmatchedTargetScopeId(null)
       pendingFilePathRef.current = null
       setFullDiffForKey(null)
       setSelectedScope(targetScope)
@@ -624,9 +675,11 @@ export default function DiffReviewPanel({
       {diffContent?.truncated && currentFileRequestKey ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
           <span>{t('agent.diff.truncated_notice')}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => setFullDiffForKey(currentFileRequestKey)}>
-            {t('agent.diff.load_full_diff')}
-          </Button>
+          {!forceFull ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => setFullDiffForKey(currentFileRequestKey)}>
+              {t('agent.diff.load_full_diff')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -812,6 +865,17 @@ export default function DiffReviewPanel({
           {paneActions}
         </div>
       </div>
+
+      {unmatchedTargetScopeId ? (
+        <div
+          data-testid="diff-scope-unavailable-notice"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
+          <span>{t('agent.diff.scope_unavailable')}</span>
+          <Button type="button" variant="outline" size="sm" onClick={handleRefresh}>
+            {t('agent.diff.refresh')}
+          </Button>
+        </div>
+      ) : null}
 
       {!scopesLoaded && loadedScopes.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center">

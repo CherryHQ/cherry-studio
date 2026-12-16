@@ -370,6 +370,66 @@ export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nI
   )
 }
 
+/** Translates a key within `[plugin:<id>, 'translation']` outside of React hook contexts. */
+export function translatePluginNamespaceKey(
+  pluginId: string,
+  key: string,
+  vars?: Record<string, unknown>,
+  i18nInstance: I18nInstance = i18n
+): string {
+  const pluginNs = getPluginI18nNamespace(pluginId)
+  if (typeof i18nInstance.t !== 'function') return key
+  return String(i18nInstance.t(key, { ...vars, ns: [pluginNs, 'translation'] }))
+}
+
+/** Re-renders consumers when any listed plugin's `plugin:<id>` bundle or the active language changes. */
+export function usePluginsI18nVersion(
+  pluginIds: readonly (string | undefined)[],
+  i18nInstance: I18nInstance = i18n
+): number {
+  const namespaceKey = useMemo(
+    () => [...new Set(pluginIds.filter((id): id is string => Boolean(id)))].sort().join('\0'),
+    [pluginIds]
+  )
+  const storeRef = i18nInstance.store as
+    | {
+        on?: (event: string, listener: (...args: unknown[]) => void) => void
+        off?: (event: string, listener: (...args: unknown[]) => void) => void
+      }
+    | undefined
+  const versionRef = useMemo(() => ({ current: 0 }), [])
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!namespaceKey) return () => {}
+      const targetNamespaces = new Set(namespaceKey.split('\0').map(getPluginI18nNamespace))
+      const bump = () => {
+        versionRef.current += 1
+        onStoreChange()
+      }
+      const handleResourceChange = (_lng: unknown, ns: unknown) => {
+        if (typeof ns !== 'string' || !targetNamespaces.has(ns)) return
+        bump()
+      }
+      storeRef?.on?.('added', handleResourceChange)
+      storeRef?.on?.('removed', handleResourceChange)
+      i18nInstance.on?.('languageChanged', bump)
+      return () => {
+        storeRef?.off?.('added', handleResourceChange)
+        storeRef?.off?.('removed', handleResourceChange)
+        i18nInstance.off?.('languageChanged', bump)
+      }
+    },
+    [i18nInstance, namespaceKey, storeRef, versionRef]
+  )
+
+  return useSyncExternalStore(
+    subscribe,
+    () => versionRef.current,
+    () => 0
+  )
+}
+
 /**
  * Translates within `[plugin:<id>, 'translation']` while explicitly passing `ns`
  * per call (required by `react-i18next@14` to fall back to `'translation'`) and

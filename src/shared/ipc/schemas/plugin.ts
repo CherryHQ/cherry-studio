@@ -196,7 +196,7 @@ export const pluginRequestSchemas = {
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({
-    input: z.object({ previewId: z.string().min(1).max(128) }).strict(),
+    input: z.object({ previewId: z.string().min(1).max(128), requireSkills: z.boolean().optional() }).strict(),
     output: pluginCatalogItemSchema
   }),
   'plugin.install.cancel': defineRoute({

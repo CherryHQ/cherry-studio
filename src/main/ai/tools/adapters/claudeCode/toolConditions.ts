@@ -86,6 +86,12 @@ export function resolveDisallowedTools(
     if ((toolName === 'PowerShell' || toolName.startsWith('mcp__')) && !registeredToolNames.has(toolName)) {
       blocked.add(toolName)
     }
+    // The SDK loader is internal and hidden from the tool catalog, so it is not covered by the
+    // `exposure: 'user'` opt-out above. Honor an explicit disable so the warmup can force
+    // upfront tools instead of deferring without a loader (#26728).
+    if (toolName === 'ToolSearch') {
+      blocked.add(toolName)
+    }
   }
 
   return [...blocked]

@@ -268,6 +268,10 @@ function useRequiredHostBridge(): PluginUiHostBridge {
   return bridge
 }
 
+export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
+  return use(PluginUiHostContext)
+}
+
 export function useCurrentPluginId(explicitPluginId?: string): string {
   const scoped = use(PluginIdScopeContext)
   if (scoped && explicitPluginId && scoped !== explicitPluginId) throw new Error('Plugin ID does not match scope')

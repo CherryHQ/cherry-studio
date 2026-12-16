@@ -39,7 +39,7 @@ import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
-import { formatFileSize, readTextFile } from '@renderer/utils/file'
+import { formatAttachmentFileSize, readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { type AbsoluteFilePath, FILE_TYPE, type FileUrlString } from '@shared/types/file'
@@ -434,7 +434,7 @@ function TokenPathTooltipContent({ path, sizeLabel }: { path: string; sizeLabel?
         {path}
       </span>
       {sizeLabel && (
-        <span className="shrink-0" data-token-size="">
+        <span className="shrink-0 whitespace-nowrap" data-token-size="">
           {sizeLabel}
         </span>
       )}
@@ -502,8 +502,11 @@ function FileTokenPreviewCard({
   readOnlyFilePreview?: ReadOnlyComposerFileTokenPreview
   secondaryAction?: ReactNode
 }) {
-  const { t } = useTranslation()
-  const sizeLabel = typeof file?.size === 'number' ? formatFileSize(file.size) : undefined
+  const { t, i18n } = useTranslation()
+  const sizeLabel =
+    typeof file?.size === 'number'
+      ? formatAttachmentFileSize(file.size, i18n?.resolvedLanguage ?? i18n?.language)
+      : undefined
   const hasActions = Boolean(secondaryAction)
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string>()
   const hasFailedPreview = Boolean(presentation.previewUrl && presentation.previewUrl === failedPreviewUrl)
@@ -849,6 +852,7 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     token,
     tooltipActions
   } = props
+  const { i18n } = useTranslation()
   const tokenFile = isComposerAttachment(token.payload) ? token.payload : undefined
   const previewFileType = readOnlyFilePreview?.mediaType?.startsWith('image/') ? FILE_TYPE.IMAGE : undefined
   const file = readOnlyFilePreview
@@ -972,8 +976,11 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       chipElement
     )
 
+  const sizeLabel =
+    typeof file?.size === 'number'
+      ? formatAttachmentFileSize(file.size, i18n?.resolvedLanguage ?? i18n?.language)
+      : undefined
   if (pathTooltipPath && shouldShowPathTooltip) {
-    const sizeLabel = typeof file?.size === 'number' ? formatFileSize(file.size) : undefined
     const tooltipContent = <TokenPathTooltipContent path={pathTooltipPath} sizeLabel={sizeLabel} />
 
     return (
@@ -989,7 +996,6 @@ export function FileComposerToken(props: FileComposerTokenProps) {
   }
 
   if (readOnly && !shouldShowPopover) {
-    const sizeLabel = typeof file?.size === 'number' ? formatFileSize(file.size) : undefined
     const detail = [presentation.typeLabel, sizeLabel].filter(Boolean).join(' · ')
 
     return (

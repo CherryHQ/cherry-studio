@@ -997,7 +997,7 @@ export function LocalAgentDetails({
       if (initial.enabled && !configuration.enabled && agent) {
         if (
           !(await popup.confirm({
-            title: t('local_agents.disable_archive.title', { name: savedName }),
+            title: t('local_agents.disable_archive.title', { name: displayName }),
             content: t('local_agents.disable_archive.description'),
             okText: t('local_agents.disable_archive.confirm')
           }))
@@ -1039,7 +1039,7 @@ export function LocalAgentDetails({
           showError(t('code.web_ui.stop_failed'))
           return false
         }
-        toast.success(t('common.archived', { name: savedName }))
+        toast.success(t('common.archived', { name: displayName }))
         return true
       }
       if (configuration.enabled || (!preset && !agent)) {

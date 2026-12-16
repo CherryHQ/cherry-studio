@@ -517,4 +517,36 @@ describe('ModelSelectorDetailCard', () => {
       expect(screen.getByTestId('model-selector-detail-reasoning')).toBeInTheDocument()
     }
   )
+
+  it.each([
+    { control: 'previous favorite', rowTop: 360, x: 764, y: 342 },
+    { control: 'multi-select', rowTop: 287, x: 710, y: 82 }
+  ])('keeps the $control clickable beside inset details at 960×600', ({ rowTop, x, y }) => {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 960 })
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 600 })
+    const anchor = document.createElement('div')
+    const body = anchor.appendChild(document.createElement('div'))
+    body.dataset.selectorShellBody = 'true'
+    const row = body.appendChild(document.createElement('div'))
+    anchor.getBoundingClientRect = () => new DOMRect(176, 60, 608, 524)
+    body.getBoundingClientRect = () => new DOMRect(176, 100, 608, 484)
+    row.getBoundingClientRect = () => new DOMRect(224, rowTop, 560, 36)
+
+    render(
+      <ModelSelectorDetailSidePanel anchorElement={anchor} targetElement={row} open>
+        <div>Model details</div>
+      </ModelSelectorDetailSidePanel>
+    )
+
+    const panel = screen.getByTestId('model-selector-detail-panel')
+    const wrapper = panel.parentElement!
+    const left = 176 + Number.parseFloat(wrapper.style.left)
+    const right = left + Number.parseFloat(wrapper.style.width)
+    const height = Number.parseFloat(panel.style.maxHeight)
+    const top = panel.style.top
+      ? 60 + Number.parseFloat(panel.style.top)
+      : 584 - Number.parseFloat(panel.style.bottom) - height
+    expect(x < left || x >= right || y < top || y >= top + height).toBe(true)
+    expect(top).toBeGreaterThanOrEqual(100)
+  })
 })

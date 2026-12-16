@@ -95,7 +95,8 @@ export function ResourceCard({
       r.raw,
       extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
     )
-  const effectiveSkillSource = r.type === 'skill' ? resolveEffectiveSkillSource(r.raw) : undefined
+  const effectiveSkillSource =
+    r.type === 'skill' ? resolveEffectiveSkillSource(r.raw, extensionsCtx?.localStandaloneSkillWrapperIds) : undefined
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)

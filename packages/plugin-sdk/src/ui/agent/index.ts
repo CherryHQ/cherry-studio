@@ -19,6 +19,8 @@ import type {
 } from '@cherrystudio/protocol/ui/right-panel'
 
 import {
+  type AnyContractRouter,
+  type ContractRouterClient,
   defineExtensionPoint,
   type DeclarativeOptionsSchema,
   defineSlot,
@@ -144,6 +146,8 @@ export const agentWorkspaceInlineStatusSlot =
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope
   readonly signal?: AbortSignal
+  readonly createRpcClient?: <TContract extends AnyContractRouter>() => ContractRouterClient<TContract>
+  readonly t?: (key: string, vars?: Record<string, unknown>) => string
 }
 
 export interface AgentDiffHeaderActionProps {
