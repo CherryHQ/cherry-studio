@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
@@ -57,6 +57,11 @@ import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
+const SUBTITLE_OVERFLOW_TOLERANCE_PX = 1
+
+function isSubtitleTruncated(element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>): boolean {
+  return element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX
+}
 
 interface PluginSchemaFieldRowProps {
   readonly pluginId: string
@@ -211,6 +216,8 @@ export function PluginSettingsDetail({
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
   const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
   const [showAllSkills, setShowAllSkills] = useState(false)
+  const subtitleRef = useRef<HTMLParagraphElement>(null)
+  const [subtitleOverflowing, setSubtitleOverflowing] = useState(false)
   const [subtitleExpanded, setSubtitleExpanded] = useState(false)
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
 
@@ -264,7 +271,6 @@ export function PluginSettingsDetail({
     setLoading(cachedMatch === null)
     setSettingsValues({})
     setShowAllSkills(false)
-    setSubtitleExpanded(false)
     void ipcApi
       .request('plugin.settings.get', { pluginId })
       .then((loaded) => {
@@ -423,6 +429,34 @@ export function PluginSettingsDetail({
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
 
+  useLayoutEffect(() => {
+    setSubtitleExpanded(false)
+  }, [pluginId, subtitleText])
+
+  useLayoutEffect(() => {
+    const element = subtitleRef.current
+    if (!subtitleText || !element) {
+      setSubtitleOverflowing(false)
+      return
+    }
+    // Only the clamped paragraph exposes the difference between visible and full height.
+    if (subtitleExpanded) return
+
+    let cancelled = false
+    const measure = () => {
+      if (!cancelled) setSubtitleOverflowing(isSubtitleTruncated(element))
+    }
+    measure()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined
+    observer?.observe(element)
+    void document.fonts?.ready?.then(measure)
+
+    return () => {
+      cancelled = true
+      observer?.disconnect()
+    }
+  }, [subtitleText, subtitleExpanded])
+
   const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
   if (isExternalPackage && catalogItem && display) {
     if (display.capabilities && display.capabilities.length > 0) {
@@ -494,15 +528,18 @@ export function PluginSettingsDetail({
               </div>
               {subtitleText && (
                 <div className="mt-1">
-                  <p className={cn('text-[13px] leading-5 text-muted-foreground', !subtitleExpanded && 'line-clamp-3')}>
+                  <p
+                    ref={subtitleRef}
+                    className={cn('text-[13px] leading-5 text-muted-foreground', !subtitleExpanded && 'line-clamp-3')}>
                     {subtitleText}
                   </p>
-                  {(subtitleText.length > 140 || subtitleText.includes('\n')) && (
+                  {(subtitleExpanded || subtitleOverflowing) && (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       className="mt-0.5 h-6 px-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
+                      aria-expanded={subtitleExpanded}
                       onClick={() => setSubtitleExpanded((prev) => !prev)}>
                       {subtitleExpanded ? t('common.collapse') : t('common.expand')}
                     </Button>
