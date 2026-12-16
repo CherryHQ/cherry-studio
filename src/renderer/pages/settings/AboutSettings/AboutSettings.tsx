@@ -393,11 +393,11 @@ function AboutLinkRow({
         variant="ghost"
         className="min-h-8 w-full cursor-pointer justify-between gap-3 px-0 text-start whitespace-normal hover:bg-transparent focus-visible:bg-transparent"
         onClick={() => void onAction()}>
-        <span className="flex min-w-0 items-center gap-2.5 text-[13.5px] leading-5">
-          <Icon aria-hidden="true" className="lucide-custom size-4 text-muted-foreground" />
-          {title}
+        <span className="flex min-w-0 flex-1 items-center gap-2.5 text-[13.5px] leading-5">
+          <Icon aria-hidden="true" className="lucide-custom size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 wrap-anywhere">{title}</span>
         </span>
-        <EndIcon aria-hidden="true" className="lucide-custom size-4 text-muted-foreground" />
+        <EndIcon aria-hidden="true" className="lucide-custom size-4 shrink-0 text-muted-foreground" />
       </Button>
       <SettingDivider className={settingsFlatDividerClassName} />
     </>

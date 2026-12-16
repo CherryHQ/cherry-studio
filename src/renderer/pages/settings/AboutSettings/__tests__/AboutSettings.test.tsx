@@ -8,6 +8,7 @@ import type * as StreamdownModule from 'streamdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
+import itIT from '@renderer/i18n/locales/it-it.json'
 import i18n from '@renderer/i18n/resolver'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 
@@ -75,7 +76,9 @@ vi.mock('react-i18next', async (importOriginal) => ({
         ? enUS[key as keyof typeof enUS]
         : key === 'settings.doctor.entry.title'
           ? 'System diagnostics'
-          : key
+          : key === 'settings.about.editions.title' && i18n.language === 'it-IT'
+            ? itIT[key]
+            : key
   })
 }))
 
@@ -258,6 +261,37 @@ describe('AboutSettings repository entry', () => {
     await user.click(screen.getByRole('button', { name: 'Open-source project' }))
 
     expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', REPOSITORY_URL)
+  })
+
+  it('keeps the Italian editions link wrappable between both icons in a narrow column (#28136)', async () => {
+    const previousLanguage = i18n.language
+    await i18n.changeLanguage('it-IT')
+    try {
+      const user = userEvent.setup()
+      const title = itIT['settings.about.editions.title']
+      render(
+        <div style={{ width: 102 }}>
+          <AboutSettings />
+        </div>
+      )
+      const button = await screen.findByRole('button', { name: title })
+
+      // #28136: an anonymous flex item let long words overflow into the external-link arrow.
+      const label = within(button).getByText(title)
+      expect(label).toHaveClass('min-w-0', 'wrap-anywhere')
+      expect(label.childElementCount).toBe(0)
+      const icons = button.querySelectorAll('svg')
+      expect(icons).toHaveLength(2)
+      for (const icon of icons) expect(icon).toHaveClass('shrink-0')
+
+      await user.click(button)
+      expect(mocks.request).toHaveBeenCalledWith(
+        'system.shell.open_external_website',
+        'https://cherryai.com/docs/en/contact-us/editions-comparison/'
+      )
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
   })
 
   it.each([
