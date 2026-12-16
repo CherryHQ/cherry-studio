@@ -127,6 +127,8 @@ export interface ModelSelectorPresentation {
   tags: readonly ModelSelectorTag[]
   /** Rendered ahead of the tags, e.g. what the user must do before the model works. */
   badge?: ReactNode
+  /** Rendered after the tags at the row's end, e.g. the plan that includes the model. */
+  endBadge?: ReactNode
   description?: ReactNode
   disabled?: boolean
   priority?: number

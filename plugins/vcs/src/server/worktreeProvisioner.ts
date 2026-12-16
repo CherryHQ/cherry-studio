@@ -1,0 +1,773 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import path from 'node:path'
+
+import * as z from 'zod'
+
+import type { ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
+import type {
+  AgentWorkspaceProvisioner,
+  WorkspaceEnvironmentReleaseOption,
+  WorkspaceEnvironmentReleaseRisk
+} from '@cherrystudio/plugin-sdk/server/agent'
+
+import { type Git, GitCommandError } from './git'
+import { currentHeadRef, readRepo } from './repo'
+import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
+
+const OptionsSchema = z.object({
+  branch: z.string().trim().max(512).optional(),
+  baseRef: z.string().trim().max(1024).optional()
+})
+
+const StateSchema = z.object({
+  repoRoot: z.string(),
+  commonDir: z.string(),
+  branch: z.string(),
+  baseRef: z.string(),
+  branchCreatedByCherry: z.boolean(),
+  managedRoot: z.string().optional()
+})
+
+export type WorktreeOptions = z.infer<typeof OptionsSchema>
+export type WorktreeState = z.infer<typeof StateSchema>
+
+const DELETE_BRANCH_OPTION = 'deleteBranch'
+
+/**
+ * Isolated Git worktree for one Agent Session: a new (or existing, not
+ * checked-out) branch under the configured worktree storage root, removed
+ * through `git worktree remove` once the host releases it.
+ */
+export function createWorktreeProvisioner(deps: {
+  readonly git: Git
+  readonly worktreesRoot: string
+  readonly legacyWorktreesRoot?: string
+  readonly logger: ServerPluginLogger
+  readonly getSettings?: () => Promise<VcsPluginSettings>
+}): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
+  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings } = deps
+  const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
+
+  return {
+    id: 'worktree',
+    labelKey: 'worktree.label',
+    optionsSchema: OptionsSchema,
+    stateSchema: StateSchema,
+
+    async isApplicable({ parentPath }, { signal }) {
+      const repo = await readRepo(git, parentPath, signal)
+      return repo !== null && (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: repo.root }))
+    },
+
+    async provision({ parentPath, options, onProgress }, { signal }) {
+      const repo = await readRepo(git, parentPath, signal)
+      if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
+      const cwd = repo.root
+      const settings = await loadSettings()
+      if (settings.worktreeRootDir && isFilesystemRootPath(settings.worktreeRootDir)) {
+        throw new Error(`Refusing to store worktrees at filesystem root: ${settings.worktreeRootDir}`)
+      }
+      const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
+      if (!(await isSafeManagedRoot(activeWorktreesRoot))) {
+        throw new Error(`Refusing to store worktrees at filesystem root: ${activeWorktreesRoot}`)
+      }
+      await mkdir(activeWorktreesRoot, { recursive: true })
+      const canonicalWorktreesRoot = await canonicalizePath(activeWorktreesRoot)
+      if (!(await isSafeManagedRoot(canonicalWorktreesRoot))) {
+        throw new Error(`Refusing to store worktrees at filesystem root: ${canonicalWorktreesRoot}`)
+      }
+
+      const baseRef =
+        options.baseRef ||
+        (await currentHeadRef(git, cwd, signal)) ||
+        (await git.run(['rev-parse', 'HEAD'], { cwd, signal })).trim()
+      const baseCommitOid = (
+        await git.run(['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], { cwd, signal }).catch(() => '')
+      ).trim()
+      if (!baseCommitOid) {
+        throw new Error(`Base ref does not name a commit: ${baseRef}`)
+      }
+      const { branch, created } = await chooseBranch(git, cwd, options.branch, settings.worktreeBranchPrefix, signal)
+
+      const bucketDir = path.join(canonicalWorktreesRoot, repoBucket(repo.root, repo.commonDir))
+      const worktreePath = path.join(bucketDir, `${slug(branch, 'branch', 40)}-${randomBytes(4).toString('hex')}`)
+      const assertSafeProvisionDestination = async () => {
+        if (await isSymlink(bucketDir)) {
+          throw new Error(`Refusing to use symlinked worktree bucket outside ${canonicalWorktreesRoot}: ${bucketDir}`)
+        }
+        if (
+          !(await isInside(canonicalWorktreesRoot, bucketDir)) ||
+          !(await isInside(canonicalWorktreesRoot, worktreePath))
+        ) {
+          throw new Error(`Refusing to create worktree outside ${canonicalWorktreesRoot}: ${worktreePath}`)
+        }
+      }
+
+      let branchOwnedByInvocation = false
+      try {
+        await assertSafeProvisionDestination()
+        await mkdir(bucketDir, { recursive: true })
+        await assertSafeProvisionDestination()
+        if (created) {
+          // Zero old-oid fails atomically if another process creates `branch` first.
+          await git.run(['update-ref', `refs/heads/${branch}`, baseCommitOid, '0'.repeat(baseCommitOid.length)], {
+            cwd,
+            signal,
+            timeoutMs: 30_000
+          })
+          branchOwnedByInvocation = true
+          onProgress({ stageKey: 'worktree.progress.creating' })
+          await git.run(['worktree', 'add', worktreePath, branch], {
+            cwd,
+            signal,
+            timeoutMs: 120_000
+          })
+          const [checkedOutOid, checkedOutRef] = await Promise.all([
+            git.run(['rev-parse', '--verify', 'HEAD'], { cwd: worktreePath, signal }).then((out) => out.trim()),
+            currentHeadRef(git, worktreePath, signal)
+          ])
+          if (checkedOutOid !== baseCommitOid || checkedOutRef !== `refs/heads/${branch}`) {
+            throw new Error(
+              `Branch "${branch}" changed concurrently during worktree creation (expected ${baseCommitOid}, got ${checkedOutOid})`
+            )
+          }
+        } else {
+          onProgress({ stageKey: 'worktree.progress.creating' })
+          await git.run(['worktree', 'add', worktreePath, branch], { cwd, signal, timeoutMs: 120_000 })
+        }
+      } catch (error) {
+        if ((await isInside(canonicalWorktreesRoot, worktreePath)) && !(await isSymlink(bucketDir))) {
+          await git.run(['worktree', 'remove', '--force', worktreePath], { cwd, timeoutMs: 30_000 }).catch(() => {})
+          await rm(worktreePath, { recursive: true, force: true }).catch(() => {})
+        }
+        await removeRegisteredWorktreeAdminDir(repo.commonDir, [worktreePath]).catch(() => {})
+        if (branchOwnedByInvocation) {
+          const checkedOut = parseCheckedOutBranches(
+            await git.run(['worktree', 'list', '--porcelain'], { cwd, timeoutMs: 30_000 }).catch(() => '')
+          )
+          if (!checkedOut.has(branch)) {
+            await git
+              .run(['update-ref', '-d', `refs/heads/${branch}`, baseCommitOid], { cwd, timeoutMs: 30_000 })
+              .catch(() => {})
+          }
+        }
+        throw error
+      }
+
+      const canonicalWorktreePath = await realpath(worktreePath).catch(() => worktreePath)
+      return {
+        path: canonicalWorktreePath,
+        name: `${path.basename(repo.root)} (${branch})`,
+        state: {
+          repoRoot: repo.root,
+          commonDir: repo.commonDir,
+          branch,
+          baseRef,
+          branchCreatedByCherry: created,
+          managedRoot: canonicalWorktreesRoot
+        }
+      }
+    },
+
+    async rollback({ path: worktreePath, state }) {
+      await assertInsideManagedRoot(worktreePath, state)
+      await runInRepo(state, ['worktree', 'remove', '--force', worktreePath]).catch(async (error: unknown) => {
+        logger.warn('git worktree remove failed during rollback; deleting the directory', {
+          worktreePath,
+          error
+        })
+        await rm(worktreePath, { recursive: true, force: true })
+        await removeRegisteredWorktreeAdminDir(state.commonDir, [worktreePath])
+      })
+      if (state.branchCreatedByCherry) {
+        await runInRepo(state, ['branch', '-D', state.branch]).catch((error: unknown) => {
+          logger.warn('Failed to delete the branch of a rolled-back worktree', { branch: state.branch, error })
+        })
+      }
+    },
+
+    async inspectRelease({ path: worktreePath, state }, { signal }) {
+      const risks: WorkspaceEnvironmentReleaseRisk[] = []
+      let branchIsSafe = false
+      const settings = await loadSettings()
+
+      let isLocked = false
+      let adminCheckFailed = false
+      try {
+        const registeredAdmins = await findRegisteredWorktreeAdminDirs(state.commonDir, [worktreePath])
+        isLocked = registeredAdmins.some((entry) => entry.isLocked)
+      } catch (error) {
+        if (signal.aborted) throw error
+        adminCheckFailed = true
+      }
+      if (isLocked) risks.push({ messageKey: 'worktree.risk.locked' })
+
+      const pathState = await inspectPathState(worktreePath)
+      if (pathState === 'inaccessible' || adminCheckFailed) {
+        risks.push({ messageKey: 'worktree.risk.inaccessible' })
+      } else if (pathState === 'directory') {
+        const runWorktreeGit = (args: readonly string[]) => git.run(args, { cwd: worktreePath, signal })
+        const runWorktreeGitSucceeds = (args: readonly string[]) => git.succeeds(args, { cwd: worktreePath, signal })
+        const [{ changed }, submodules, retainedBaseRef] = await Promise.all([
+          runWorktreeGit(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']).then(
+            parseStatus
+          ),
+          inspectSubmodules(git, worktreePath, signal),
+          resolveRetainedBranchOrRemoteRef(runWorktreeGit, runWorktreeGitSucceeds, state.baseRef, state.branch)
+        ])
+        if (changed > 0) risks.push({ messageKey: 'worktree.risk.uncommitted', params: { count: changed } })
+        if (submodules.count > 0) {
+          risks.push({ messageKey: 'worktree.risk.submodules', params: { count: submodules.count } })
+        } else if (submodules.inspectionFailed) {
+          risks.push({ messageKey: 'worktree.risk.submodules_unknown' })
+        }
+        const reachable = await isCommitReachableFromRetainedRef(
+          runWorktreeGit,
+          runWorktreeGitSucceeds,
+          'HEAD',
+          state.branch,
+          retainedBaseRef,
+          '@{upstream}'
+        )
+        const unpushed = reachable
+          ? 0
+          : Math.max(1, await countUnpushed(git, worktreePath, retainedBaseRef, state.branch, signal))
+        if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
+        branchIsSafe = risks.length === 0
+      }
+      const defaultChecked =
+        settings.worktreeDeleteBranchDefault === 'always'
+          ? true
+          : settings.worktreeDeleteBranchDefault === 'never'
+            ? false
+            : branchIsSafe
+      const options: WorkspaceEnvironmentReleaseOption[] = state.branchCreatedByCherry
+        ? [{ id: DELETE_BRANCH_OPTION, labelKey: 'worktree.release.delete_branch', defaultChecked }]
+        : []
+      return { risks, options }
+    },
+
+    async release({ path: worktreePath, state, force, options }) {
+      await assertInsideManagedRoot(worktreePath, state)
+      const pathState = await inspectPathState(worktreePath)
+      if (pathState === 'inaccessible') {
+        throw new Error(`Worktree path is inaccessible; refusing to prune registration: ${worktreePath}`)
+      }
+      if (pathState === 'directory') {
+        await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
+      } else {
+        await removeRegisteredWorktreeAdminDir(state.commonDir, [worktreePath])
+      }
+      if (await isDirectory(worktreePath)) {
+        throw new Error(`Worktree directory still exists after release: ${worktreePath}`)
+      }
+      if (options[DELETE_BRANCH_OPTION] && state.branchCreatedByCherry) {
+        const branchExists = await runInRepoSucceeds(state, [
+          'show-ref',
+          '--verify',
+          '--quiet',
+          `refs/heads/${state.branch}`
+        ])
+        if (branchExists) {
+          const runRepoGit = (args: readonly string[]) => runInRepo(state, args)
+          const runRepoGitSucceeds = (args: readonly string[]) => runInRepoSucceeds(state, args)
+          const retainedBaseRef = await resolveRetainedBranchOrRemoteRef(
+            runRepoGit,
+            runRepoGitSucceeds,
+            state.baseRef,
+            state.branch
+          )
+          const reachableFromRetained = await isCommitReachableFromRetainedRef(
+            runRepoGit,
+            runRepoGitSucceeds,
+            `refs/heads/${state.branch}`,
+            state.branch,
+            retainedBaseRef,
+            `${state.branch}@{upstream}`
+          )
+          try {
+            await runInRepo(state, ['branch', force || reachableFromRetained ? '-D' : '-d', state.branch])
+          } catch (error) {
+            logger.warn('Failed to delete the worktree branch', { branch: state.branch, error })
+            throw new Error(`Worktree removed, but failed to delete branch "${state.branch}": ${errorMessage(error)}`, {
+              cause: error
+            })
+          }
+        }
+      }
+    }
+  }
+
+  async function assertInsideManagedRoot(worktreePath: string, state?: WorktreeState): Promise<void> {
+    const settings = await loadSettings()
+    const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
+    const allowedRoots: string[] = []
+    if (!isFilesystemRootPath(settings.worktreeRootDir) && (await isSafeManagedRoot(activeWorktreesRoot))) {
+      allowedRoots.push(activeWorktreesRoot)
+    }
+    if (await isSafeManagedRoot(worktreesRoot)) allowedRoots.push(worktreesRoot)
+    if (legacyWorktreesRoot && (await isSafeManagedRoot(legacyWorktreesRoot))) allowedRoots.push(legacyWorktreesRoot)
+    if (state?.managedRoot && (await isSafeManagedRoot(state.managedRoot))) {
+      allowedRoots.push(state.managedRoot)
+    }
+    for (const root of allowedRoots) {
+      if (await isInside(root, worktreePath)) return
+    }
+    throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
+  }
+
+  /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone. */
+  async function runInRepo(state: WorktreeState, args: readonly string[]): Promise<string> {
+    if (await isDirectory(state.repoRoot)) return git.run(args, { cwd: state.repoRoot, timeoutMs: 120_000 })
+    if (await isDirectory(state.commonDir)) {
+      return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, timeoutMs: 120_000 })
+    }
+    throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+  }
+
+  async function runInRepoSucceeds(state: WorktreeState, args: readonly string[]): Promise<boolean> {
+    try {
+      await runInRepo(state, args)
+      return true
+    } catch (error) {
+      if (error instanceof GitCommandError && error.exitCode !== null) return false
+      throw error
+    }
+  }
+}
+
+async function chooseBranch(
+  git: Git,
+  cwd: string,
+  requested: string | undefined,
+  prefix: string,
+  signal: AbortSignal
+): Promise<{ branch: string; created: boolean }> {
+  const checkedOut = parseCheckedOutBranches(await git.run(['worktree', 'list', '--porcelain'], { cwd, signal }))
+  const exists = (branch: string) =>
+    git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, signal })
+
+  if (!requested) {
+    const candidatePrefix = prefix || 'cherry/'
+    const testCandidate = `${candidatePrefix}worktree-${randomBytes(3).toString('hex')}`
+    const effectivePrefix = (await git.succeeds(['check-ref-format', `refs/heads/${testCandidate}`], { cwd, signal }))
+      ? `${candidatePrefix}worktree-`
+      : 'cherry/worktree-'
+    let branch = `${effectivePrefix}${randomBytes(3).toString('hex')}`
+    while (checkedOut.has(branch) || (await exists(branch)))
+      branch = `${effectivePrefix}${randomBytes(3).toString('hex')}`
+    return { branch, created: true }
+  }
+  const hasControlOrWhitespace =
+    /\s/.test(requested) || [...requested].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
+  if (
+    hasControlOrWhitespace ||
+    requested.startsWith('-') ||
+    requested.startsWith('/') ||
+    requested.endsWith('/') ||
+    requested === 'HEAD' ||
+    requested === '@' ||
+    requested.includes('@{') ||
+    requested.includes('..') ||
+    !(await git.succeeds(['check-ref-format', `refs/heads/${requested}`], { cwd, signal }))
+  ) {
+    throw new Error(`Invalid branch name: ${requested}`)
+  }
+  if (checkedOut.has(requested)) throw new Error(`Branch ${requested} is already checked out in another worktree`)
+  return { branch: requested, created: !(await exists(requested)) }
+}
+
+async function resolveRetainedBranchOrRemoteRef(
+  runGit: (args: readonly string[]) => Promise<string>,
+  runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
+  baseRef: string,
+  excludeBranch: string
+): Promise<string | null> {
+  let fullRef = ''
+  try {
+    fullRef = (await runGit(['rev-parse', '--verify', '--quiet', '--symbolic-full-name', baseRef])).replace(
+      /\r?\n$/,
+      ''
+    )
+  } catch (error) {
+    if (error instanceof GitCommandError) return null
+    throw error
+  }
+  if (!fullRef || (!fullRef.startsWith('refs/heads/') && !fullRef.startsWith('refs/remotes/'))) return null
+  if (fullRef === `refs/heads/${excludeBranch}`) return null
+  return (await runGitSucceeds(['show-ref', '--verify', '--quiet', fullRef])) ? fullRef : null
+}
+
+async function isCommitReachableFromRetainedRef(
+  runGit: (args: readonly string[]) => Promise<string>,
+  runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
+  tipRef: string,
+  stateBranch: string,
+  retainedBaseRef: string | null,
+  upstreamRef: string
+): Promise<boolean> {
+  if (retainedBaseRef && (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, retainedBaseRef]))) {
+    return true
+  }
+  if (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, upstreamRef])) {
+    return true
+  }
+  try {
+    const stdout = await runGit([
+      'for-each-ref',
+      '--format=%(refname)%09%(symref)',
+      '--contains',
+      tipRef,
+      'refs/heads',
+      'refs/remotes'
+    ])
+    const selfRef = `refs/heads/${stateBranch}`
+    for (const line of stdout.split('\n')) {
+      if (!line.trim()) continue
+      const [refname, symref] = line.split('\t')
+      if (refname && !symref?.trim() && refname !== selfRef) {
+        return true
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof GitCommandError)) throw error
+  }
+  return false
+}
+
+async function countUnpushed(
+  git: Git,
+  cwd: string,
+  retainedBaseRef: string | null,
+  stateBranch: string,
+  signal: AbortSignal
+): Promise<number> {
+  const candidates: Array<readonly string[]> = [['rev-list', '--count', '@{upstream}..HEAD']]
+  if (retainedBaseRef !== null) {
+    candidates.push(['rev-list', '--count', `${retainedBaseRef}..HEAD`])
+  } else {
+    // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
+    candidates.push(['rev-list', '--count', 'HEAD', '--not', `--exclude=${stateBranch}`, '--branches', '--remotes'])
+  }
+  for (const args of candidates) {
+    try {
+      const count = Number.parseInt((await git.run(args, { cwd, signal })).trim(), 10)
+      if (Number.isFinite(count) && count > 0) return count
+    } catch (error) {
+      if (!(error instanceof GitCommandError)) throw error
+    }
+  }
+  // Neither upstream nor another retained branch contains HEAD: treat the branch as holding unpushed work.
+  return 1
+}
+
+async function inspectSubmodules(
+  git: Git,
+  worktreePath: string,
+  signal: AbortSignal
+): Promise<{ readonly count: number; readonly inspectionFailed: boolean }> {
+  const found = new Set<string>()
+  let inspectionFailed = false
+
+  const subPaths: string[] = []
+  const onStageRecord = (entry: string) => {
+    if (!entry.startsWith('160000 ')) return
+    const tabIndex = entry.indexOf('\t')
+    if (tabIndex < 0) return
+    const subPath = entry.slice(tabIndex + 1)
+    if (subPath) subPaths.push(subPath)
+  }
+
+  try {
+    if (git.forEachNulRecord) {
+      await git.forEachNulRecord(['ls-files', '--stage', '-z'], { cwd: worktreePath, signal }, onStageRecord)
+    } else {
+      const stdout = await git.run(['ls-files', '--stage', '-z'], { cwd: worktreePath, signal })
+      for (const entry of stdout.split('\0')) {
+        if (entry) onStageRecord(entry)
+      }
+    }
+  } catch (error) {
+    if (signal.aborted) throw error
+    inspectionFailed = true
+  }
+
+  if (subPaths.length > 0) {
+    await Promise.all(
+      subPaths.map(async (subPath) => {
+        const dotGitPath = path.join(worktreePath, subPath, '.git')
+        try {
+          const stats = await lstat(dotGitPath)
+          if (stats.isFile() || stats.isSymbolicLink()) {
+            const raw = await readFile(dotGitPath, 'utf8').catch(() => '')
+            if (raw.startsWith('gitdir:')) {
+              const target = raw
+                .slice('gitdir:'.length)
+                .replace(/^[ \t]+/, '')
+                .replace(/\r?\n$/, '')
+              if (target) {
+                const resolvedGitdir = path.isAbsolute(target)
+                  ? target
+                  : path.resolve(path.join(worktreePath, subPath), target)
+                found.add(await canonicalizePath(resolvedGitdir))
+                return
+              }
+            }
+          }
+          found.add(await canonicalizePath(dotGitPath))
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          if (code === 'ENOENT' || code === 'ENOTDIR') return
+          // Fail closed if `.git` cannot be inspected cleanly.
+          inspectionFailed = true
+        }
+      })
+    )
+  }
+
+  try {
+    const rawWorktreeGitDir = (await git.run(['rev-parse', '--git-dir'], { cwd: worktreePath, signal })).replace(
+      /\r?\n$/,
+      ''
+    )
+    if (rawWorktreeGitDir) {
+      const worktreeGitDir = path.resolve(worktreePath, rawWorktreeGitDir)
+      const modulesRoot = path.join(worktreeGitDir, 'modules')
+      const {
+        exists: modulesRootNonEmpty,
+        discoveredAdminDir,
+        failed: modulesWalkFailed
+      } = await collectSubmoduleAdminDirs(modulesRoot, found)
+      if (modulesWalkFailed) inspectionFailed = true
+      else if (modulesRootNonEmpty && !discoveredAdminDir) {
+        found.add(await canonicalizePath(modulesRoot))
+      }
+    }
+  } catch (error) {
+    if (signal.aborted) throw error
+    inspectionFailed = true
+  }
+
+  return { count: found.size, inspectionFailed }
+}
+
+async function collectSubmoduleAdminDirs(
+  modulesDir: string,
+  found: Set<string>
+): Promise<{ readonly exists: boolean; readonly discoveredAdminDir: boolean; readonly failed: boolean }> {
+  let entries
+  try {
+    entries = await readdir(modulesDir, { withFileTypes: true })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { exists: false, discoveredAdminDir: false, failed: false }
+    }
+    return { exists: true, discoveredAdminDir: false, failed: true }
+  }
+
+  let failed = false
+  let discoveredAdminDir = false
+  const hasEntries = entries.length > 0
+  const walkDir = async (dir: string): Promise<void> => {
+    let dirEntries
+    try {
+      dirEntries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      failed = true
+      return
+    }
+    const isGitAdminDir = dirEntries.some((entry) => entry.name === 'HEAD')
+    if (isGitAdminDir) {
+      discoveredAdminDir = true
+      found.add(await canonicalizePath(dir))
+      const nestedModules = dirEntries.find((entry) => entry.isDirectory() && entry.name === 'modules')
+      if (nestedModules) {
+        const nested = await collectSubmoduleAdminDirs(path.join(dir, 'modules'), found)
+        if (nested.discoveredAdminDir) discoveredAdminDir = true
+        if (nested.failed) failed = true
+      }
+      return
+    }
+    for (const entry of dirEntries) {
+      if (entry.isDirectory()) {
+        await walkDir(path.join(dir, entry.name))
+      }
+    }
+  }
+
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      await walkDir(path.join(modulesDir, entry.name))
+    }
+  }
+  return { exists: hasEntries, discoveredAdminDir, failed }
+}
+
+interface RegisteredWorktreeAdmin {
+  readonly adminDir: string
+  readonly isLocked: boolean
+}
+
+async function findRegisteredWorktreeAdminDirs(
+  commonDir: string,
+  candidatePaths: readonly string[]
+): Promise<RegisteredWorktreeAdmin[]> {
+  const worktreesAdminRoot = path.join(commonDir, 'worktrees')
+  let entries
+  try {
+    entries = await readdir(worktreesAdminRoot, { withFileTypes: true })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const targets = new Set<string>()
+  for (const candidate of candidatePaths) {
+    targets.add(path.resolve(candidate))
+    targets.add(await canonicalizePath(candidate))
+  }
+  const matches: RegisteredWorktreeAdmin[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const adminDir = path.join(worktreesAdminRoot, entry.name)
+    const rawGitdir = (await readFile(path.join(adminDir, 'gitdir'), 'utf8').catch(() => '')).replace(/\r?\n$/, '')
+    if (!rawGitdir) continue
+    const gitdirFile = path.isAbsolute(rawGitdir) ? rawGitdir : path.resolve(adminDir, rawGitdir)
+    const registeredWorktreePath = path.dirname(gitdirFile)
+    if (
+      targets.has(path.resolve(registeredWorktreePath)) ||
+      targets.has(await canonicalizePath(registeredWorktreePath))
+    ) {
+      const isLocked = await lstat(path.join(adminDir, 'locked')).then(
+        () => true,
+        (err: NodeJS.ErrnoException) => err.code !== 'ENOENT' && err.code !== 'ENOTDIR'
+      )
+      matches.push({ adminDir, isLocked })
+    }
+  }
+  return matches
+}
+
+/** Removes unlocked `.git/worktrees/<name>` entries targeting `candidatePaths`, preserving locked registrations and disconnected siblings. */
+async function removeRegisteredWorktreeAdminDir(commonDir: string, candidatePaths: readonly string[]): Promise<void> {
+  const matches = await findRegisteredWorktreeAdminDirs(commonDir, candidatePaths)
+  if (matches.some((entry) => entry.isLocked)) {
+    throw new Error(`Worktree is locked and cannot be removed: ${candidatePaths[0]}`)
+  }
+  for (const match of matches) {
+    await rm(match.adminDir, { recursive: true, force: true })
+  }
+}
+
+/** Number of changed or untracked paths in `git status --porcelain=v1 -z` output. */
+export function parseStatus(stdout: string): { changed: number } {
+  const entries = stdout.split('\0').filter(Boolean)
+  let changed = 0
+  for (let index = 0; index < entries.length; index++) {
+    changed++
+    // Renames and copies carry their original path as the next entry.
+    if (/^[RC]/.test(entries[index])) index++
+  }
+  return { changed }
+}
+
+function parseCheckedOutBranches(porcelain: string): Set<string> {
+  const branches = new Set<string>()
+  for (const line of porcelain.split('\n')) {
+    if (line.startsWith('branch refs/heads/')) {
+      branches.add(line.slice('branch refs/heads/'.length).replace(/\r$/, ''))
+    }
+  }
+  return branches
+}
+
+function slug(raw: string, fallback: string, maxLength: number): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, maxLength)
+    .replace(/[.-]+$/g, '')
+  return cleaned || fallback
+}
+
+/** `<repo-name>-<hash of the shared .git dir>`, so distinct clones never share a bucket. */
+function repoBucket(repoRoot: string, commonDir: string): string {
+  return `${slug(path.basename(repoRoot), 'repo', 32)}-${createHash('sha256').update(commonDir).digest('hex').slice(0, 8)}`
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+type PathState = 'directory' | 'missing' | 'not-directory' | 'inaccessible'
+
+async function inspectPathState(target: string): Promise<PathState> {
+  try {
+    const stats = await stat(target)
+    return stats.isDirectory() ? 'directory' : 'not-directory'
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing'
+    return 'inaccessible'
+  }
+}
+
+async function isSymlink(target: string): Promise<boolean> {
+  return lstat(target).then(
+    (stats) => stats.isSymbolicLink(),
+    () => false
+  )
+}
+
+async function isDirectory(target: string): Promise<boolean> {
+  return stat(target).then(
+    (stats) => stats.isDirectory(),
+    () => false
+  )
+}
+
+async function canonicalizePath(target: string): Promise<string> {
+  const trailing: string[] = []
+  let current = path.resolve(target)
+  while (true) {
+    try {
+      const resolved = await realpath(current)
+      return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.reverse())
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) {
+        return trailing.length === 0 ? current : path.join(current, ...trailing.reverse())
+      }
+      trailing.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
+export function isFilesystemRootPath(candidate: string): boolean {
+  const trimmed = candidate.trim()
+  if (!trimmed) return false
+  const resolved = path.resolve(trimmed)
+  if (path.parse(resolved).root === resolved) return true
+  if (/^[A-Za-z]:/.test(trimmed) || trimmed.startsWith('\\\\')) {
+    const winNorm = path.win32.normalize(trimmed)
+    return path.win32.parse(winNorm).root === winNorm
+  }
+  return false
+}
+
+export async function isSafeManagedRoot(candidate: string): Promise<boolean> {
+  const trimmed = candidate.trim()
+  if (!trimmed || isFilesystemRootPath(trimmed)) return false
+  const canonical = await canonicalizePath(path.resolve(trimmed))
+  return !isFilesystemRootPath(canonical)
+}
+
+async function isInside(root: string, target: string): Promise<boolean> {
+  const resolvedRoot = await canonicalizePath(root)
+  const resolvedTarget = await canonicalizePath(target)
+  const relative = path.relative(resolvedRoot, resolvedTarget)
+  return relative !== '' && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)
+}

@@ -743,7 +743,9 @@ describe('runAgentTask', () => {
     captured.listeners[0].onDone({ status: 'completed' })
     await promise
 
-    expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({ trustedNotifyChannels }))
+    expect(mockStartRun).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, autoApproveHeadlessTools: true, trustedNotifyChannels })
+    )
   })
 
   // agents-jobs-4: on a non-abort error, a subscribed channel must be notified exactly

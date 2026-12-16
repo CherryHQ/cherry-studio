@@ -13,6 +13,7 @@ import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
+import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import { normalizeFolderKey, resolvePluginSkillFolderName } from '@main/utils/skillNaming'
@@ -215,6 +216,50 @@ function rowToDescriptorSummary(row: PluginInstallationRow): PluginDescriptorSum
   }
 }
 
+function builtinSummaryToCatalogItem(summary: PluginDescriptorSummary): PluginCatalogItem {
+  return {
+    ...summary,
+    source: 'builtin',
+    sourceUrl: null,
+    display: {
+      displayName: titleCaseId(summary.id)
+    },
+    skills: [],
+    mcpServers: [],
+    diagnostics: []
+  }
+}
+
+interface ProjectedPluginIdsEntry {
+  readonly skillIdByComponentKey: Map<string, string>
+  readonly mcpIdByComponentKey: Map<string, string>
+  readonly skillIdByFolderKey: Map<string, string>
+  readonly serverIdByRef: Map<string, string>
+  hasProjectedSkills: boolean
+}
+
+const CATALOG_PARSE_CONCURRENCY = 6
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workerCount = Math.min(limit, items.length)
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex++
+        results[currentIndex] = await fn(items[currentIndex], currentIndex)
+      }
+    })
+  )
+  return results
+}
+
 function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageMetadata): PluginCatalogItem {
   const summary = rowToDescriptorSummary(row)
   const source: PluginCatalogItem['source'] = row.source === 'local' || row.source === 'archive' ? row.source : 'remote'
@@ -266,25 +311,25 @@ export class PluginManagerService extends BaseService {
   }
 
   async listCatalog(): Promise<PluginCatalogItem[]> {
-    const builtins: PluginCatalogItem[] = application
-      .get('PluginRegistryService')
-      .listPlugins()
-      .map((summary) => ({
-        ...summary,
-        source: 'builtin',
-        sourceUrl: null,
-        display: {
-          displayName: titleCaseId(summary.id)
-        },
-        skills: [],
-        mcpServers: [],
-        diagnostics: []
-      }))
+    const builtins = application.get('PluginRegistryService').listPlugins().map(builtinSummaryToCatalogItem)
     const rows = pluginInstallationService.listAll()
-    const installed = (await Promise.all(rows.map((row) => this.resolveCatalogItem(row)))).filter(
-      (item): item is PluginCatalogItem => item !== null
-    )
+    if (rows.length === 0) return builtins
+    const projectedIndex = this.buildProjectedIdsIndex()
+    const installed = (
+      await mapWithConcurrency(rows, CATALOG_PARSE_CONCURRENCY, (row) => this.resolveCatalogItem(row, projectedIndex))
+    ).filter((item): item is PluginCatalogItem => item !== null)
     return [...builtins, ...installed]
+  }
+
+  async getCatalogItem(pluginId: string): Promise<PluginCatalogItem | null> {
+    const registry = application.get('PluginRegistryService')
+    if (registry.hasPlugin(pluginId)) {
+      const summary = registry.listPlugins().find((item) => item.id === pluginId)
+      return summary ? builtinSummaryToCatalogItem(summary) : null
+    }
+    const row = pluginInstallationService.getById(pluginId)
+    if (!row) return null
+    return this.resolveCatalogItem(row)
   }
 
   async previewInstall(input: PluginInstallSourceRequest, senderId: WindowId | null): Promise<PluginInstallPreview> {
@@ -410,6 +455,7 @@ export class PluginManagerService extends BaseService {
         digest: entry.digest,
         verifyStagedDigest: true,
         isUpgrade: entry.isUpgrade,
+        allowUpgrade: entry.isUpgrade,
         senderId
       })
       return catalogItem
@@ -472,6 +518,9 @@ export class PluginManagerService extends BaseService {
       readonly pluginIdOverride?: string
       readonly displayNameOverride?: string
       readonly skillOverrides?: ReadonlyMap<string, PluginSkillProjectionOverride>
+      readonly allowUpgrade?: boolean
+      readonly initialEnabled?: boolean
+      readonly initialMcpEnabled?: boolean
     }
   ): Promise<PluginCatalogItem> {
     const stagingDir = path.join(application.getPath('feature.plugins.staging'), `direct-${randomUUID()}`)
@@ -481,7 +530,10 @@ export class PluginManagerService extends BaseService {
         fetched,
         pluginIdOverride: options?.pluginIdOverride,
         displayNameOverride: options?.displayNameOverride,
-        skillOverrides: options?.skillOverrides
+        skillOverrides: options?.skillOverrides,
+        allowUpgrade: options?.allowUpgrade,
+        initialEnabled: options?.initialEnabled,
+        initialMcpEnabled: options?.initialMcpEnabled
       })
       return catalogItem
     } catch (error) {
@@ -503,6 +555,9 @@ export class PluginManagerService extends BaseService {
     readonly skillOverrides?: ReadonlyMap<string, PluginSkillProjectionOverride>
     readonly parseMode?: 'auto' | 'skills-only'
     readonly minProjectedSkills?: number
+    readonly allowUpgrade?: boolean
+    readonly initialEnabled?: boolean
+    readonly initialMcpEnabled?: boolean
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const parsed = await parsePluginPackage(options.fetched.packageRoot, {
       fallbackName: options.fetched.fallbackName,
@@ -526,7 +581,10 @@ export class PluginManagerService extends BaseService {
       displayNameOverride: options.displayNameOverride,
       skillOverrides: options.skillOverrides,
       parseMode: options.parseMode,
-      minProjectedSkills: options.minProjectedSkills
+      minProjectedSkills: options.minProjectedSkills,
+      allowUpgrade: options.allowUpgrade,
+      initialEnabled: options.initialEnabled,
+      initialMcpEnabled: options.initialMcpEnabled
     })
   }
 
@@ -541,6 +599,9 @@ export class PluginManagerService extends BaseService {
     readonly minProjectedSkills?: number
     readonly verifyStagedDigest?: boolean
     readonly isUpgrade?: boolean
+    readonly allowUpgrade?: boolean
+    readonly initialEnabled?: boolean
+    readonly initialMcpEnabled?: boolean
     readonly senderId?: WindowId | null
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
@@ -574,11 +635,16 @@ export class PluginManagerService extends BaseService {
             `Plugin "${pluginId}" was installed after preview; please preview again to confirm upgrade`
           )
         }
-        if (params.verifyStagedDigest) {
-          await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched)
+        if (params.allowUpgrade !== true) {
+          throw new IpcError(
+            IpcErrorCode.VALIDATION_FAILED,
+            `Plugin "${pluginId}" is already installed; confirm upgrade via preview before replacing it`
+          )
         }
+        await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched)
       }
-      const enabled = previousRow ? previousRow.installState === 'installed-enabled' : true
+      const enabled = previousRow ? previousRow.installState === 'installed-enabled' : (params.initialEnabled ?? true)
+      const mcpEnabled = params.initialMcpEnabled === undefined ? enabled : enabled && params.initialMcpEnabled
       let swapped = false
       let hasBackup = false
       let preparedSkills: PreparedPluginSkillsProjection | null = null
@@ -665,7 +731,7 @@ export class PluginManagerService extends BaseService {
             installState: enabled ? 'installed-enabled' : 'installed-disabled'
           })
           pluginComponentService.syncKindTx(tx, pluginId, 'skill', preparedSkills!.componentEntries)
-          stagedMcp = applyPluginMcpProjectionTx(tx, pluginId, finalParsed.mcpServers, enabled, {
+          stagedMcp = applyPluginMcpProjectionTx(tx, pluginId, finalParsed.mcpServers, mcpEnabled, {
             preserveServerKeys: finalParsed.rejectedMcpServerKeys
           })
           return row
@@ -694,7 +760,7 @@ export class PluginManagerService extends BaseService {
       await preparedSkills.commit().catch((err) => {
         logger.warn('Failed to finalize plugin skill projection after install', { pluginId, error: err })
       })
-      await finalizePluginMcpProjection(pluginId, stagedMcp, enabled, params.senderId).catch((err) => {
+      await finalizePluginMcpProjection(pluginId, stagedMcp, mcpEnabled).catch((err) => {
         logger.warn('Failed to finalize plugin MCP projection after install', { pluginId, error: err })
       })
 
@@ -798,50 +864,174 @@ export class PluginManagerService extends BaseService {
     }
 
     await this.getPluginLock(pluginId).runExclusive(async () => {
-      const existing = pluginInstallationService.getById(pluginId)
-      if (!existing) {
-        throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
-      }
-
-      await removePluginSkillsProjection(pluginId)
-      await removePluginMcpProjection(pluginId)
-
-      this.clearPersistedCacheEntries(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: true })
-      this.purgePluginDir('feature.plugins.cache', pluginId)
-      this.purgePluginDir('feature.plugins.data', pluginId)
-      this.purgePluginDir('feature.plugins.packages', pluginId)
-
-      application.get('DbService').withWriteTx((tx) => {
-        pluginInstallationService.deleteByIdTx(tx, pluginId)
-      })
-      this.metadataCache.delete(pluginId)
-
-      this.broadcastStateChanged({
-        id: pluginId,
-        version: existing.version ?? '0.0.0',
-        builtin: false,
-        installState: 'uninstalled',
-        runtimeState: 'disposed',
-        generation: 1
-      })
-      logger.info('Uninstalled plugin package', { pluginId })
+      await this.uninstallLocked(pluginId)
     })
   }
 
-  private hydrateProjectedIds(pluginId: string, metadata: ResolvedPackageMetadata): ResolvedPackageMetadata {
-    const components = pluginComponentService.listByPlugin(pluginId)
-    const skillIdByComponentKey = new Map(
-      components.filter((c) => c.kind === 'skill').map((c) => [c.componentKey, c.targetId])
-    )
-    const mcpIdByComponentKey = new Map(
-      components.filter((c) => c.kind === 'mcp').map((c) => [c.componentKey, c.targetId])
-    )
-    const skillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
-    const skillIdByFolderKey = new Map(skillRows.map((row) => [normalizeFolderKey(row.folderName), row.id]))
-    const serverRows = mcpServerService.listBySourcePluginId(pluginId)
-    const serverIdByRef = new Map(serverRows.filter((row) => row.reference).map((row) => [row.reference!, row.id]))
+  /**
+   * Uninstalls a single skill cleanly: unplugin-backed skills delegate to `skillService.uninstall`,
+   * while package-backed skills may remove the wrapper package only after atomic sole-ownership verification.
+   */
+  async uninstallSkill(skillId: string): Promise<void> {
+    const initial = agentGlobalSkillService.getById(skillId)
+    if (!initial?.sourcePluginId) {
+      await skillService.uninstall(skillId)
+      return
+    }
+    const pluginId = initial.sourcePluginId
+    await this.getPluginLock(pluginId).runExclusive(async () => {
+      const current = agentGlobalSkillService.getById(skillId)
+      if (!current) {
+        throw new Error(`Skill not found: ${skillId}`)
+      }
+      if (!current.sourcePluginId) {
+        await skillService.uninstall(skillId)
+        return
+      }
+      if (
+        current.sourcePluginId !== pluginId ||
+        !(await this.canUninstallStandaloneWrapperSkillLocked(pluginId, current.id))
+      ) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Skill "${current.name}" is managed by plugin "${current.sourcePluginId}" and must be uninstalled from Plugins settings`
+        )
+      }
+      await this.uninstallLocked(pluginId)
+    })
+  }
 
+  private async canUninstallStandaloneWrapperSkillLocked(pluginId: string, skillId: string): Promise<boolean> {
+    if (application.get('PluginRegistryService').hasPlugin(pluginId)) return false
+    if (!pluginInstallationService.getById(pluginId)) return false
+
+    const projectedSkills = agentGlobalSkillService.listBySourcePluginId(pluginId)
+    if (projectedSkills.length !== 1 || projectedSkills[0]?.id !== skillId) return false
+
+    const skillComponents = pluginComponentService.listByPluginAndKind(pluginId, 'skill')
+    if (skillComponents.length > 1 || skillComponents.some((component) => component.targetId !== skillId)) {
+      return false
+    }
+
+    if (mcpServerService.listBySourcePluginId(pluginId).length > 0) return false
+    if (pluginComponentService.listByPluginAndKind(pluginId, 'mcp').length > 0) return false
+
+    const packageDir = application.getPath('feature.plugins.packages', pluginId)
+    const dataDir = application.getPath('feature.plugins.data', pluginId)
+    try {
+      const parsed = await this.parseInstalledPackage(pluginId, packageDir, dataDir)
+      return (
+        parsed.manifestSource === 'SKILL.md' &&
+        parsed.skills.length === 1 &&
+        parsed.mcpServers.length === 0 &&
+        (parsed.rejectedMcpServerKeys?.length ?? 0) === 0
+      )
+    } catch {
+      return false
+    }
+  }
+
+  private async uninstallLocked(pluginId: string): Promise<void> {
+    const existing = pluginInstallationService.getById(pluginId)
+    if (!existing) {
+      throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
+    }
+
+    await removePluginSkillsProjection(pluginId)
+    await removePluginMcpProjection(pluginId)
+
+    this.clearPersistedCacheEntries(pluginId)
+    pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: true })
+    this.purgePluginDir('feature.plugins.cache', pluginId)
+    this.purgePluginDir('feature.plugins.data', pluginId)
+    this.purgePluginDir('feature.plugins.packages', pluginId)
+
+    application.get('DbService').withWriteTx((tx) => {
+      pluginInstallationService.deleteByIdTx(tx, pluginId)
+    })
+    this.metadataCache.delete(pluginId)
+
+    this.broadcastStateChanged({
+      id: pluginId,
+      version: existing.version ?? '0.0.0',
+      builtin: false,
+      installState: 'uninstalled',
+      runtimeState: 'disposed',
+      generation: 1
+    })
+    logger.info('Uninstalled plugin package', { pluginId })
+  }
+
+  private buildProjectedIdsIndex(): Map<string, ProjectedPluginIdsEntry> {
+    const index = new Map<string, ProjectedPluginIdsEntry>()
+    const getOrCreate = (pluginId: string): ProjectedPluginIdsEntry => {
+      let entry = index.get(pluginId)
+      if (!entry) {
+        entry = {
+          skillIdByComponentKey: new Map(),
+          mcpIdByComponentKey: new Map(),
+          skillIdByFolderKey: new Map(),
+          serverIdByRef: new Map(),
+          hasProjectedSkills: false
+        }
+        index.set(pluginId, entry)
+      }
+      return entry
+    }
+
+    for (const component of pluginComponentService.listAll()) {
+      const entry = getOrCreate(component.pluginId)
+      if (component.kind === 'skill') {
+        entry.skillIdByComponentKey.set(component.componentKey, component.targetId)
+        entry.hasProjectedSkills = true
+      } else if (component.kind === 'mcp') {
+        entry.mcpIdByComponentKey.set(component.componentKey, component.targetId)
+      }
+    }
+
+    for (const skill of agentGlobalSkillService.listPluginSkillRefs()) {
+      const entry = getOrCreate(skill.sourcePluginId)
+      entry.skillIdByFolderKey.set(normalizeFolderKey(skill.folderName), skill.id)
+      entry.hasProjectedSkills = true
+    }
+
+    for (const server of mcpServerService.listPluginServerRefs()) {
+      if (!server.reference) continue
+      const entry = getOrCreate(server.sourcePluginId)
+      entry.serverIdByRef.set(server.reference, server.id)
+    }
+
+    return index
+  }
+
+  private hydrateProjectedIds(
+    pluginId: string,
+    metadata: ResolvedPackageMetadata,
+    projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
+  ): ResolvedPackageMetadata {
+    const indexed = projectedIndex?.get(pluginId)
+    let skillIdByComponentKey: ReadonlyMap<string, string>
+    let mcpIdByComponentKey: ReadonlyMap<string, string>
+    let skillIdByFolderKey: ReadonlyMap<string, string>
+    let serverIdByRef: ReadonlyMap<string, string>
+
+    if (projectedIndex) {
+      if (!indexed) return metadata
+      skillIdByComponentKey = indexed.skillIdByComponentKey
+      mcpIdByComponentKey = indexed.mcpIdByComponentKey
+      skillIdByFolderKey = indexed.skillIdByFolderKey
+      serverIdByRef = indexed.serverIdByRef
+    } else {
+      const components = pluginComponentService.listByPlugin(pluginId)
+      skillIdByComponentKey = new Map(
+        components.filter((c) => c.kind === 'skill').map((c) => [c.componentKey, c.targetId])
+      )
+      mcpIdByComponentKey = new Map(components.filter((c) => c.kind === 'mcp').map((c) => [c.componentKey, c.targetId]))
+      const skillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
+      skillIdByFolderKey = new Map(skillRows.map((row) => [normalizeFolderKey(row.folderName), row.id]))
+      const serverRows = mcpServerService.listBySourcePluginId(pluginId)
+      serverIdByRef = new Map(serverRows.filter((row) => row.reference).map((row) => [row.reference!, row.id]))
+    }
     return {
       ...metadata,
       skills: metadata.skills.map((skill) => {
@@ -860,11 +1050,13 @@ export class PluginManagerService extends BaseService {
   private async parseInstalledPackage(
     pluginId: string,
     packageDir: string,
-    dataDir: string
+    dataDir: string,
+    hasProjectedSkillsOverride?: boolean
   ): Promise<ParsedPluginPackage> {
     const hasProjectedSkills =
-      pluginComponentService.listByPluginAndKind(pluginId, 'skill').length > 0 ||
-      agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0
+      hasProjectedSkillsOverride ??
+      (pluginComponentService.listByPluginAndKind(pluginId, 'skill').length > 0 ||
+        agentGlobalSkillService.listBySourcePluginId(pluginId).length > 0)
 
     try {
       const parsed = await parsePluginPackage(packageDir, {
@@ -889,29 +1081,46 @@ export class PluginManagerService extends BaseService {
     })
   }
 
-  private async resolveCatalogItem(row: PluginInstallationRow): Promise<PluginCatalogItem | null> {
+  private async resolveCatalogItem(
+    row: PluginInstallationRow,
+    projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
+  ): Promise<PluginCatalogItem | null> {
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
-      return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata))
+      return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata, projectedIndex))
     }
 
+    const lock = this.getPluginLock(row.id)
+    const waitedForLock = lock.isLocked()
     // Serialize cold disk reads per plugin so in-flight swaps/rollbacks cannot poison metadataCache.
-    return this.getPluginLock(row.id).runExclusive(async () => {
+    return lock.runExclusive(async () => {
       const current = pluginInstallationService.getById(row.id)
       if (!current) return null
 
+      // Discard the pre-lock snapshot if a concurrent mutation may have updated projected DB rows.
+      const effectiveProjectedIndex =
+        waitedForLock || current.digest !== row.digest || current.updatedAt !== row.updatedAt
+          ? undefined
+          : projectedIndex
+
       const cachedAfterLock = this.metadataCache.get(current.id)
       if (cachedAfterLock && cachedAfterLock.digest === current.digest) {
-        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, cachedAfterLock.metadata))
+        return buildCatalogItem(
+          current,
+          this.hydrateProjectedIds(current.id, cachedAfterLock.metadata, effectiveProjectedIndex)
+        )
       }
 
       const packageDir = application.getPath('feature.plugins.packages', current.id)
       const dataDir = application.getPath('feature.plugins.data', current.id)
+      const hasProjectedSkillsOverride = effectiveProjectedIndex
+        ? (effectiveProjectedIndex.get(current.id)?.hasProjectedSkills ?? false)
+        : undefined
       try {
-        const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir)
+        const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir, hasProjectedSkillsOverride)
         const metadata = toCatalogMetadata(parsed)
         this.metadataCache.set(current.id, { digest: current.digest, metadata })
-        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata))
+        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata, effectiveProjectedIndex))
       } catch (error) {
         logger.warn('Failed to parse installed plugin package metadata from disk', {
           pluginId: current.id,

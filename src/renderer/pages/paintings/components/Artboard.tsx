@@ -31,6 +31,7 @@ import ImageViewer from '@renderer/components/ImageViewer'
 import { useModels } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 
+import { deriveChipLabel } from '../form/sizeLabel'
 import { usePaintingFileDisplayUrl } from '../hooks/usePaintingFileDisplayUrl'
 import { usePaintingSizeInfo } from '../hooks/usePaintingSizeInfo'
 import type { PaintingData } from '../model/types/paintingData'
@@ -274,7 +275,13 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const promptBarResizeObserverRef = useRef<ResizeObserver | null>(null)
   const displayedImageIndex = painting.files.length > 0 ? Math.min(currentImageIndex, painting.files.length - 1) : 0
   const currentFile = painting.files[displayedImageIndex]
-  const { sizeLabel } = usePaintingSizeInfo(painting)
+  const { sizeLabel: draftSizeLabel } = usePaintingSizeInfo(painting)
+  const { requestedSize } = painting
+  const sizeLabel = !currentFile
+    ? draftSizeLabel
+    : requestedSize
+      ? deriveChipLabel(requestedSize, requestedSize)
+      : undefined
   // TODO(#15353): swap for `cherrystudio://file/internal/${id}.${ext}` once the
   // custom-protocol handler is registered and paintings consume `FileEntry` directly.
   const currentImageUrl = usePaintingFileDisplayUrl(currentFile)

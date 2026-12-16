@@ -14,6 +14,10 @@
       "types": "./src/domain/entity.ts",
       "default": "./src/domain/entity.ts"
     },
+    "./ui/diff": {
+      "types": "./src/ui/diff.ts",
+      "default": "./src/ui/diff.ts"
+    },
     "./ui/right-panel": {
       "types": "./src/ui/rightPanel.ts",
       "default": "./src/ui/rightPanel.ts"

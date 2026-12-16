@@ -219,3 +219,38 @@ it('does not duplicate 64 KiB Read output inside canonicalTool metadata across d
   const projected = projectMessagePartForRenderer(decorated, 'agent-session:sess-1', 'msg-1', undefined, 'part-1')
   expect(JSON.stringify(projected).length).toBeLessThan(2048)
 })
+
+it('projects codemode/tool_exec to pi:codemode without cherry:meta shadowing while preserving tool_search and cherry_tools search', () => {
+  const codemodeCall = output('codemode', { content: [{ type: 'text', text: 'done' }] }, { code: 'return 1' })
+  expect(
+    (codemodeCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'custom',
+    customType: 'pi:codemode',
+    fallback: { blocks: [{ type: 'code', code: 'return 1', language: 'typescript' }] }
+  })
+
+  const toolExecCall = output('tool_exec', { content: [{ type: 'text', text: 'done' }] }, { code: 'return 2' })
+  expect(
+    (toolExecCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'custom',
+    customType: 'pi:codemode'
+  })
+
+  const toolSearchCall = output('tool_search', { content: [] }, { query: 'notes' })
+  expect(
+    (toolSearchCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'custom',
+    customType: 'cherry:meta'
+  })
+
+  const webSearchCall = output('mcp__cherry_tools__web_search', { content: [] }, { query: 'vitest' })
+  expect(
+    (webSearchCall.callProviderMetadata as { cherry?: { canonicalTool?: unknown } }).cherry?.canonicalTool
+  ).toMatchObject({
+    kind: 'web_search',
+    query: 'vitest'
+  })
+})

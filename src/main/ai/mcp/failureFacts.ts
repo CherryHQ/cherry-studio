@@ -1,4 +1,5 @@
 import {
+  InsufficientScopeError,
   ProtocolError,
   SdkError,
   SdkErrorCode,
@@ -96,7 +97,7 @@ export function classifyMcpFailure(error: unknown, external: boolean, cancelled 
     if (isCancellation(cause)) return { ...facts, kind: 'expected', reason: 'cancelled', outcome: 'cancelled' }
     if (cause instanceof McpConfigurationError)
       return { ...facts, source: 'environment', kind: 'expected', reason: 'configuration' }
-    if (UnauthorizedError.isInstance(cause))
+    if (UnauthorizedError.isInstance(cause) || InsufficientScopeError.isInstance(cause))
       return { ...facts, source: 'environment', kind: 'expected', reason: 'auth' }
     if (external && (SdkHttpError.isInstance(cause) || SseError.isInstance(cause) || ProtocolError.isInstance(cause))) {
       return { ...facts, source: 'tool', kind: 'expected', reason: 'remote_rejected' }

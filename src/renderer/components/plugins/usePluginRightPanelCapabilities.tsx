@@ -14,7 +14,12 @@ import {
 import { loggerService } from '@logger'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
+
+function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; readonly titleKey: string }) {
+  const { t } = usePluginNamespaceTranslation(pluginId)
+  return <>{t(titleKey)}</>
+}
 
 const logger = loggerService.withContext('PluginRightPanel')
 
@@ -55,7 +60,13 @@ function createPluginRightPanelCapability<TScope>(
       return {
         id: entry.contribution.id,
         instanceKey: resolved.instanceKey,
-        title: resolved.title,
+        title:
+          resolved.title ??
+          (entry.contribution.titleKey ? (
+            <PluginPanelTitle pluginId={entry.pluginId} titleKey={entry.contribution.titleKey} />
+          ) : (
+            entry.contribution.id
+          )),
         readiness: resolved.readiness,
         headerMode: resolved.headerMode,
         canMaximize: resolved.canMaximize

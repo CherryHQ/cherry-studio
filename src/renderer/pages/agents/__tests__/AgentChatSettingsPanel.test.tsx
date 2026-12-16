@@ -1,12 +1,16 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
+import { Activity, type ComponentProps, type PropsWithChildren, type ReactNode } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as TabHooks from '@renderer/hooks/tab'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import AgentChat from '../AgentChat'
 
@@ -31,7 +35,8 @@ const updateAgentMock = vi.hoisted(() => ({
   updateAgent: vi.fn()
 }))
 const updateSessionMock = vi.hoisted(() => ({
-  updateSession: vi.fn()
+  updateSession: vi.fn(),
+  reassignSessionAgent: vi.fn()
 }))
 const modelSwitchConfirmationCacheMock = vi.hoisted(() => ({
   value: false,
@@ -53,6 +58,9 @@ const conversationShellPropsMock = vi.hoisted(() => ({
 }))
 const toolApprovalRespondMock = vi.hoisted(() => vi.fn())
 const refreshCommandCatalogMock = vi.hoisted(() => vi.fn())
+const ipcRequestOverrideMock = vi.hoisted(() => ({
+  fn: undefined as ((route: string, input: unknown) => Promise<unknown>) | undefined
+}))
 const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, active: true }))
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
@@ -61,8 +69,13 @@ const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: (route: string, input: unknown) => {
+      if (ipcRequestOverrideMock.fn) return ipcRequestOverrideMock.fn(route, input)
       if (route === 'ai.tool.respond_approval') return toolApprovalRespondMock(input)
       if (route === 'ai.agent.session.commands') return refreshCommandCatalogMock(input)
+      if (route === 'agent.workspace.environment.list_provisioners') return Promise.resolve([])
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: '/workspace', environments: [] })
+      }
       return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
     },
     on: () => () => {}
@@ -202,16 +215,36 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-testid="agent-conversation-controls"
         data-agent-trigger-mode={props.agentTriggerMode}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
+        data-hide-workspace={String(Boolean(props.hideWorkspace))}
+        data-workspace-changing={String(Boolean(props.workspaceChanging))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
-        <button type="button" onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
-          change topbar workspace
-        </button>
+        {!props.hideWorkspace ? (
+          <button
+            type="button"
+            disabled={Boolean(props.workspaceChanging)}
+            onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+            change topbar workspace
+          </button>
+        ) : null}
         <button type="button" onClick={() => void props.onModelSelect?.({ id: 'provider::model-2', name: 'Model 2' })}>
           change topbar model
         </button>
       </div>
     )
-  }
+  },
+  WorkspaceControl: (props: any) => (
+    <div
+      data-testid="composer-workspace-control"
+      data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
+      data-workspace-changing={String(Boolean(props.workspaceChanging))}>
+      <button
+        type="button"
+        disabled={!props.onWorkspaceChange || Boolean(props.workspaceChanging)}
+        onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+        change composer workspace
+      </button>
+    </div>
+  )
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
@@ -266,7 +299,6 @@ vi.mock('../components/AgentRightPane', () => {
   return {
     AgentRightPane: {
       Scope: MockAgentRightPaneScope,
-      DetailsLayout: ({ children }: PropsWithChildren) => <>{children}</>,
       Shell: ({ children }: PropsWithChildren) => <>{children}</>,
       Viewport: () => <div data-testid="agent-right-pane-viewport" />,
       Shortcuts: () => <button type="button">Shortcuts</button>
@@ -292,8 +324,12 @@ vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
         data-testid="agent-composer"
         data-external-context-controls={String(Boolean(props.externalContextControls))}
         data-resolved-agent-id={props.resolvedAgent?.id}
-        data-resolved-model-id={props.resolvedModel?.id}
-      />
+        data-resolved-model-id={props.resolvedModel?.id}>
+        <button type="button" onClick={() => void props.sendMessage?.({ text: 'hello' })}>
+          send composer message
+        </button>
+        {props.aboveControls}
+      </div>
     )
   },
   AgentHomeComposer: () => <div data-testid="agent-home-composer" />,
@@ -370,7 +406,13 @@ vi.mock('@renderer/components/chat/citations/CitationsPanel', () => {
 })
 
 describe('AgentChat settings panel', () => {
-  const defaultSession = { id: 'session-1', agentId: 'agent-1', accessiblePaths: [] } as any
+  const defaultSession = {
+    id: 'session-1',
+    agentId: 'agent-1',
+    workspaceId: 'workspace-1',
+    workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+    accessiblePaths: []
+  } as any
   const createConversationBootstrap = (
     session: ComponentProps<typeof AgentChat>['conversationBootstrap']['session'] = defaultSession
   ): ComponentProps<typeof AgentChat>['conversationBootstrap'] => ({
@@ -390,6 +432,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
@@ -412,11 +455,14 @@ describe('AgentChat settings panel', () => {
     updateAgentMock.updateAgent.mockResolvedValue({ id: 'agent-1' })
     updateSessionMock.updateSession.mockReset()
     updateSessionMock.updateSession.mockResolvedValue({ id: 'session-1' } as any)
+    updateSessionMock.reassignSessionAgent.mockReset()
+    updateSessionMock.reassignSessionAgent.mockResolvedValue({ id: 'session-1' } as any)
     agentRightPanePropsMock.openAgentToolFlow.mockReset()
     agentRightPanePropsMock.openArtifactFile.mockReset()
     toolApprovalRespondMock.mockReset()
     toolApprovalRespondMock.mockResolvedValue({ ok: true })
     refreshCommandCatalogMock.mockReset().mockResolvedValue(undefined)
+    ipcRequestOverrideMock.fn = undefined
     currentTab.id = undefined
     currentTab.active = true
     agentSessionRefreshMock.mockReset()
@@ -528,7 +574,7 @@ describe('AgentChat settings panel', () => {
     expect(screen.queryByText('/tmp/session-1.md')).not.toBeInTheDocument()
   })
 
-  it('resolves session context above the composer and changes an empty session workspace from the top bar', () => {
+  it('resolves session context above the composer and changes an empty session workspace from the composer bar', () => {
     const onSessionWorkspaceChange = vi.fn()
     const session = {
       id: 'session-1',
@@ -542,7 +588,8 @@ describe('AgentChat settings panel', () => {
       onSessionWorkspaceChange
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'change topbar workspace' }))
+    expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-hide-workspace', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
 
     expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
   })
@@ -550,23 +597,26 @@ describe('AgentChat settings panel', () => {
   it('reassigns an unlinked existing session without replacing it', async () => {
     const user = userEvent.setup()
     let finishUpdate: (() => void) | undefined
-    updateSessionMock.updateSession.mockReturnValueOnce(
+    updateSessionMock.reassignSessionAgent.mockReturnValueOnce(
       new Promise<void>((resolve) => {
         finishUpdate = resolve
       })
     )
     activeAgentMock.value = undefined
-    const session = { id: 'session-unlinked', agentId: null, accessiblePaths: [] } as any
+    const session = {
+      id: 'session-unlinked',
+      agentId: null,
+      workspaceId: 'workspace-1',
+      workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+      accessiblePaths: []
+    } as any
 
     renderAgentChat({ conversationBootstrap: createConversationBootstrap(session) })
 
     const selectAgent = screen.getByRole('button', { name: 'select replacement agent' })
     await user.click(selectAgent)
 
-    expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
-      { id: 'session-unlinked', agentId: 'agent-2' },
-      { showSuccessToast: false }
-    )
+    expect(updateSessionMock.reassignSessionAgent).toHaveBeenCalledWith('session-unlinked', 'agent-2')
     expect(selectAgent).toBeDisabled()
 
     finishUpdate?.()
@@ -576,13 +626,19 @@ describe('AgentChat settings panel', () => {
   it('re-enables agent selection when reassigning an unlinked session fails', async () => {
     const user = userEvent.setup()
     let failUpdate: ((error: Error) => void) | undefined
-    updateSessionMock.updateSession.mockReturnValueOnce(
+    updateSessionMock.reassignSessionAgent.mockReturnValueOnce(
       new Promise<void>((_resolve, reject) => {
         failUpdate = reject
       })
     )
     activeAgentMock.value = undefined
-    const session = { id: 'session-unlinked', agentId: null, accessiblePaths: [] } as any
+    const session = {
+      id: 'session-unlinked',
+      agentId: null,
+      workspaceId: 'workspace-1',
+      workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+      accessiblePaths: []
+    } as any
 
     renderAgentChat({ conversationBootstrap: createConversationBootstrap(session) })
 
@@ -789,5 +845,238 @@ describe('AgentChat settings panel', () => {
       topicId: 'agent-session:session-1',
       anchorId: 'message-1'
     })
+  })
+})
+
+describe('AgentChat workspace environment', () => {
+  const baseSession = {
+    id: 'session-1',
+    agentId: 'agent-1',
+    name: 'Session 1',
+    model: null,
+    workspaceId: 'workspace-1',
+    workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' },
+    accessiblePaths: []
+  } as any
+
+  const makeBootstrap = (session = baseSession): ComponentProps<typeof AgentChat>['conversationBootstrap'] => ({
+    session,
+    sessionLoading: false,
+    sessionSource: 'query',
+    resources: {
+      agent: activeAgentMock.value,
+      agentLoading: false,
+      model: activeModelMock.value,
+      modelLoading: false
+    }
+  })
+
+  beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
+    MockUseCacheUtils.resetMocks()
+    partsByMessageIdMock.value = {}
+    topicStreamStatusMock.isPending = false
+    activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
+    activeAgentMock.isLoading = false
+    activeModelMock.value = { id: 'provider::model-1', name: 'Model 1' }
+    activeModelMock.isLoading = false
+    ipcRequestOverrideMock.fn = undefined
+    currentTab.id = undefined
+    currentTab.active = true
+  })
+
+  // Catches React <Activity> hide/reveal resetting pendingProvision for the same session before first send.
+  it('preserves pendingProvision and options across Activity hide/reveal before first send', async () => {
+    const user = userEvent.setup()
+    const createCalls: Array<{ route: string; input: unknown }> = []
+    const streamOpenCalls: unknown[] = []
+    ipcRequestOverrideMock.fn = async (route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return { workspacePath: '/workspace', environments: [] }
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createCalls.push({ route, input })
+        return { ...baseSession, environmentId: 'env-1' }
+      }
+      if (route === 'ai.stream.open') {
+        streamOpenCalls.push(input)
+        return { activeExecutions: [], reservedMessages: [] }
+      }
+      return route === 'ai.agent.attachment_selections.list' ? [] : undefined
+    }
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceProvisionerOptionsSlot, {
+            id: 'options',
+            provisionerId: 'worktree',
+            component: ({ value, onChange }) => (
+              <button type="button" onClick={() => onChange({ baseRef: 'origin/main' })}>
+                Base: {(value as { baseRef?: string } | null)?.baseRef ?? 'HEAD'}
+              </button>
+            )
+          })
+        }
+      })
+    )
+
+    try {
+      const renderTree = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={vi.fn()} />
+        </Activity>
+      )
+      const view = render(renderTree('visible'))
+
+      await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
+      await user.click(await screen.findByRole('button', { name: 'Base: HEAD' }))
+      expect(screen.getByRole('button', { name: 'Base: origin/main' })).toBeInTheDocument()
+
+      view.rerender(renderTree('hidden'))
+      view.rerender(renderTree('visible'))
+
+      expect(await screen.findByRole('button', { name: 'Base: origin/main' })).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'send composer message' }))
+
+      await waitFor(() => expect(streamOpenCalls).toHaveLength(1))
+      expect(createCalls).toHaveLength(1)
+      expect(createCalls[0].input).toMatchObject({
+        sessionId: 'session-1',
+        pluginId: 'vcs',
+        provisionerId: 'worktree',
+        options: { baseRef: 'origin/main' }
+      })
+      expect(streamOpenCalls[0]).toMatchObject({
+        trigger: 'submit-message',
+        topicId: 'agent-session:session-1'
+      })
+    } finally {
+      disposable.dispose()
+    }
+  })
+
+  // Catches stuck pendingProvision breaking sends after disabling the plugin that provided it.
+  it('clears pendingProvision when its plugin is disabled so sending uses the working copy', async () => {
+    const user = userEvent.setup()
+    let provisioners = [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
+    const createCalls: unknown[] = []
+    const streamOpenCalls: unknown[] = []
+    ipcRequestOverrideMock.fn = async (route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') return provisioners
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return { workspacePath: '/workspace', environments: [] }
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        createCalls.push(input)
+        return baseSession
+      }
+      if (route === 'ai.stream.open') {
+        streamOpenCalls.push(input)
+        return { activeExecutions: [], reservedMessages: [] }
+      }
+      return route === 'ai.agent.attachment_selections.list' ? [] : undefined
+    }
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup() {}
+      })
+    )
+
+    try {
+      render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={vi.fn()} />)
+
+      const checkbox = await screen.findByRole('checkbox', { name: 'New copy' })
+      await user.click(checkbox)
+      expect(checkbox).toBeChecked()
+
+      provisioners = []
+      act(() => {
+        uiPluginRegistry.disablePlugin('vcs')
+      })
+
+      await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'New copy' })).not.toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: 'send composer message' }))
+
+      await waitFor(() => expect(streamOpenCalls).toHaveLength(1))
+      expect(streamOpenCalls[0]).toMatchObject({
+        trigger: 'submit-message',
+        topicId: 'agent-session:session-1'
+      })
+      expect(createCalls).toEqual([])
+    } finally {
+      disposable.dispose()
+    }
+  })
+
+  // Catches topbar workspace selector staying enabled while workspace environment provisioning is in flight.
+  it('disables workspace switching while provisioning is in progress', async () => {
+    const user = userEvent.setup()
+    const onSessionWorkspaceChange = vi.fn()
+    let resolveCreate!: (value: unknown) => void
+    ipcRequestOverrideMock.fn = async (route) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return { workspacePath: '/workspace', environments: [] }
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        return new Promise((resolve) => {
+          resolveCreate = resolve
+        })
+      }
+      return undefined
+    }
+
+    render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={onSessionWorkspaceChange} />)
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
+    await user.click(screen.getByRole('button', { name: 'send composer message' }))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'true')
+    )
+    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'true')
+    expect(screen.getByRole('button', { name: 'change composer workspace' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
+    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveCreate({ ...baseSession, environmentId: 'env-1' })
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'false')
+    )
+    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'false')
+  })
+
+  // Catches status-only plugins failing to mount agentWorkspaceInlineStatusSlot when mode lists are empty.
+  it('mounts the environment bar when provisioners and environments are empty but a status slot is registered', async () => {
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'status-plugin',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceInlineStatusSlot, {
+            id: 'unborn-status',
+            component: ({ workspacePath }) => <span data-testid="unborn-branch-status">{workspacePath}:unborn</span>
+          })
+        }
+      })
+    )
+
+    try {
+      render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={vi.fn()} />)
+      expect(await screen.findByTestId('unborn-branch-status')).toHaveTextContent('/workspace:unborn')
+      expect(screen.queryByTestId('derived-workspace-mode-trigger')).not.toBeInTheDocument()
+    } finally {
+      disposable.dispose()
+    }
   })
 })

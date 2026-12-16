@@ -18,8 +18,11 @@ import {
 } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot,
   AgentSessionPluginProvider,
-  type AgentSessionScope
+  type AgentSessionScope,
+  useAgentSessionActions
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
@@ -27,6 +30,8 @@ import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
 import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
+import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
@@ -340,6 +345,56 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('streaming-flag')).toHaveTextContent('true')
   })
 
+  it('titles a plugin right panel from its translated titleKey when resolve omits a title', async () => {
+    const pluginId = 'fixture.titled'
+    const registry = new UiPluginRegistry()
+    const bridgeDisposable = attachPluginI18nBridge(registry, i18n)
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-1',
+      workspaceId: 'ws-1',
+      workspacePath: '/workspace',
+      isStreaming: false
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.i18n.registerLoaders({ 'en-us': async () => ({ 'panel.diff.title': 'Translated Changes' }) })
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture.titled.panel',
+            titleKey: 'panel.diff.title',
+            resolve: (s) => ({ instanceKey: `titled:${s.sessionId}`, readiness: 'ready' }),
+            component: () => <div>panel body</div>
+          })
+        }
+      })
+    )
+
+    function Harness() {
+      const capabilities = usePluginRightPanelCapabilities<AgentSessionScope>((s) => s, registry)
+      return (
+        <I18nextProvider i18n={i18n}>
+          <CherryPluginUiHostProvider>
+            <RightPanelProvider
+              capabilities={capabilities}
+              scope={scope}
+              defaultPanelId="fixture.titled.panel"
+              defaultOpen>
+              <RightPanelViewport />
+            </RightPanelProvider>
+          </CherryPluginUiHostProvider>
+        </I18nextProvider>
+      )
+    }
+
+    render(<Harness />)
+
+    expect(await screen.findByText('Translated Changes')).toBeInTheDocument()
+    registry.disablePlugin(pluginId)
+    bridgeDisposable.dispose()
+  })
+
   it('refreshes mounted plugin translations on lazy bundle arrival and falls back to host keys', async () => {
     const pluginId = 'fixture.lazy.i18n'
     const registry = new UiPluginRegistry()
@@ -577,5 +632,154 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('live-only-resolved')).toHaveTextContent('false')
     expect(screen.getByTestId('panel-clicks')).toHaveTextContent('1')
     warnSpy.mockRestore()
+  })
+
+  it('renders AgentSessionHeaderSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const openRightPanel = vi.fn()
+    const openFileInEditor = vi.fn()
+    const sendAgentPrompt = vi.fn(async () => {})
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-2',
+      workspaceId: 'ws-2',
+      workspacePath: '/workspace',
+      isStreaming: false
+    }
+
+    function ThrowingHeader(): ReactNode {
+      throw new Error('header crash')
+    }
+
+    function WorkingHeader({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      const actions = useAgentSessionActions()
+      return (
+        <div>
+          <span data-testid="header-scope-session">{s.sessionId}</span>
+          <button type="button" onClick={() => actions.openRightPanel('panel-a')}>
+            Open Panel
+          </button>
+          <button type="button" onClick={() => actions.openFileInEditor('src/app.ts', 42)}>
+            Open File
+          </button>
+          <button type="button" onClick={() => void actions.sendAgentPrompt('Fix CI', { sessionId: s.sessionId })}>
+            Send Prompt
+          </button>
+        </div>
+      )
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-header',
+        setup(ctx) {
+          ctx.slots.register(agentSessionHeaderSlot, {
+            id: 'crash-header',
+            component: ThrowingHeader
+          })
+        }
+      })
+    )
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-header',
+        setup(ctx) {
+          ctx.slots.register(agentSessionHeaderSlot, {
+            id: 'good-header',
+            component: WorkingHeader
+          })
+        }
+      })
+    )
+
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor, sendAgentPrompt }}>
+            <AgentSessionHeaderSlots registry={registry} />
+          </AgentSessionPluginProvider>
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('header-scope-session')).toHaveTextContent('sess-2')
+    fireEvent.click(screen.getByText('Open Panel'))
+    fireEvent.click(screen.getByText('Open File'))
+    fireEvent.click(screen.getByText('Send Prompt'))
+
+    expect(openRightPanel).toHaveBeenCalledWith('panel-a')
+    expect(openFileInEditor).toHaveBeenCalledWith('src/app.ts', 42)
+    expect(sendAgentPrompt).toHaveBeenCalledWith('Fix CI', { sessionId: 'sess-2' })
+    spy.mockRestore()
+  })
+
+  it('renders AgentSessionDetailsSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-3',
+      workspaceId: 'ws-3',
+      workspacePath: '/workspace',
+      isStreaming: false
+    }
+
+    function ThrowingSection(): ReactNode {
+      throw new Error('details crash')
+    }
+
+    function WorkingSection({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      return <span data-testid="details-scope-workspace">{s.workspacePath}</span>
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-details',
+        setup(ctx) {
+          ctx.slots.register(agentSessionDetailsSlot, {
+            id: 'crash-details',
+            component: ThrowingSection
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-details',
+        setup(ctx) {
+          ctx.slots.register(agentSessionDetailsSlot, {
+            id: 'good-details',
+            component: WorkingSection
+          })
+        }
+      })
+    )
+
+    const { unmount } = render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <AgentSessionPluginProvider scope={scope}>
+            <div data-testid="host-details-sibling">Host section</div>
+            <AgentSessionDetailsSlots registry={registry} />
+          </AgentSessionPluginProvider>
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('details-scope-workspace')).toHaveTextContent('/workspace')
+    expect(screen.getByTestId('host-details-sibling')).toBeInTheDocument()
+    expect(screen.queryByText('details crash')).not.toBeInTheDocument()
+
+    unmount()
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <AgentSessionDetailsSlots registry={registry} />
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
+    spy.mockRestore()
   })
 })

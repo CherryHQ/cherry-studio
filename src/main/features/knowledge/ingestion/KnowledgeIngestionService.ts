@@ -3,16 +3,18 @@ import { application } from '@application'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
-import type { FileProcessingTaskId } from '@main/features/fileProcessing'
+import type { FileProcessingTaskId, StartedFileProcessingTask } from '@main/features/fileProcessing'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   type CreateKnowledgeItemDto,
   DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
+  KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED,
   type KnowledgeAddConflictStrategy,
   type KnowledgeAddItemInput,
   type KnowledgeAddItemsResult,
@@ -39,7 +41,7 @@ import {
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
-import { assertReindexDirectorySafe } from '../tasks/utils/directoryRebuildSafety'
+import { assertReindexDirectorySafe, DirectoryRebuildBlockedError } from '../tasks/utils/directoryRebuildSafety'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -288,11 +290,19 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       const subtreeItems = knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
       this.assertSubtreesSettled(subtreeItems)
       const roots = new Set(rootItemIds)
+      let firstBlocked: DirectoryRebuildBlockedError | undefined
       for (const item of subtreeItems) {
-        if (item.type === 'directory' && roots.has(item.id)) {
+        if (item.type !== 'directory' || !roots.has(item.id)) continue
+        try {
           assertReindexDirectorySafe(item, knowledgeItemService.getSubtreeItems(baseId, [item.id]))
+        } catch (error) {
+          if (!(error instanceof DirectoryRebuildBlockedError)) throw error
+          // Let every protected root publish its reason before rejecting the whole batch.
+          firstBlocked ??= error
         }
       }
+      if (firstBlocked) throw firstBlocked
+
       // One job per root: a delete or replace cancels every job touching its subtree, so roots
       // sharing a job would all be interrupted with it.
       const cacheService = application.get('CacheService')
@@ -453,13 +463,27 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         await assertKnowledgeFileTargetAvailable(baseId, processedRelativePath)
       }
       const processedPath = getKnowledgeBaseFilePath(baseId, processedRelativePath)
-      const { task, done } = await fileProcessing.startTask({
-        feature: 'document_to_markdown',
-        file: { kind: 'path', path: sourcePath },
-        output: { kind: 'path', path: processedPath },
-        context: { dataId: item.id },
-        processorId
-      })
+      let started: StartedFileProcessingTask
+      try {
+        started = await fileProcessing.startTask({
+          feature: 'document_to_markdown',
+          file: { kind: 'path', path: sourcePath },
+          output: { kind: 'path', path: processedPath },
+          context: { dataId: item.id },
+          processorId
+        })
+      } catch (error) {
+        const isMissingLocalOcrModel =
+          error instanceof Error &&
+          'code' in error &&
+          error.code === FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        if (!isMissingLocalOcrModel) throw error
+        knowledgeItemService.updateStatus(itemId, 'failed', {
+          error: KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        })
+        return
+      }
+      const { task, done } = started
       this.fileProcessingWaits.add(baseId, itemId, task.id)
       done
         .then(() => {
