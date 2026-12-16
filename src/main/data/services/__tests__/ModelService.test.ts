@@ -215,6 +215,23 @@ describe('ModelService.update', () => {
     )
   }
 
+  it('preserves an explicit preset ID name when the editor saves a group change', async () => {
+    await seedExistingModel()
+    resolveModelMock.mockReturnValue({
+      presetModel: { id: 'gpt-4o', name: 'GPT-4o' },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    })
+    modelService.update('openai', 'gpt-4o', { name: 'gpt-4o' })
+    const [listed] = modelService.list({ providerId: 'openai' })
+    const resolved = modelService.getByKey('openai', 'gpt-4o')
+    modelService.update('openai', 'gpt-4o', { name: resolved.name, group: 'Work' })
+
+    expect.soft(listed.name).toBe('gpt-4o')
+    expect.soft(resolved.name).toBe('gpt-4o')
+    expect(dbh.db.select().from(userModelTable).get()).toMatchObject({ name: 'gpt-4o', group: 'Work' })
+  })
+
   it('only writes provided fields — partial update does not clear others', async () => {
     await seedExistingModel()
 
@@ -622,6 +639,22 @@ describe('ModelService.update', () => {
 
 describe('ModelService.create', () => {
   const dbh = setupTestDatabase()
+
+  it.each([
+    ['openai', 'gpt-4o'],
+    ['openrouter', 'openai/gpt-4o']
+  ])('keeps an explicit unqualified API name when creating a %s preset', (providerId, modelId) => {
+    dbh.db.insert(userProviderTable).values(providerRow(providerId, providerId)).run()
+    const registryData = {
+      presetModel: { id: 'gpt-4o', name: 'GPT-4o' },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+
+    modelService.create([{ dto: { providerId, modelId, name: 'gpt-4o' }, registryData }])
+    expect(dbh.db.select().from(userModelTable).get()).toMatchObject({ presetModelId: 'gpt-4o', name: 'gpt-4o' })
+  })
 
   it('merges and clears a user default without losing inferred custom controls', () => {
     dbh.db.insert(userProviderTable).values(providerRow('stepfun', 'StepFun')).run()

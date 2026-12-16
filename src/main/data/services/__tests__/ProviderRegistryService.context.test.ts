@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { PresetModelSlugNameRepairSeeder } from '@data/db/seeding/seeders/PresetModelSlugNameRepairSeeder'
+import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { modelService } from '@data/services/ModelService'
 import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
@@ -127,18 +129,24 @@ describe('ProviderRegistryService explicit provider context', () => {
       })
     })
 
-    it('reads a legacy preset ID as the catalog name and respects subsequent renames', () => {
+    it('repairs a legacy slug once and respects subsequent renames', () => {
       dbh.db
         .insert(userModelTable)
         .values({ id, providerId, modelId, presetModelId, name: presetModelId, orderKey: 'a0' })
         .run()
+      const runner = new SeedRunner(dbh.db)
+      runner.runAll([new PresetModelSlugNameRepairSeeder()])
       expect(modelService.list({ providerId })).toMatchObject([{ apiModelId: modelId, name: 'Qwen 3.8 Flash Next' }])
       expect(modelService.getByKey(providerId, modelId).name).toBe('Qwen 3.8 Flash Next')
       expect(modelService.getNamesByUniqueIdsTx(dbh.db, [id]).get(id)).toBe('Qwen 3.8 Flash Next')
-      expect(dbh.db.select().from(userModelTable).get()?.name).toBe(presetModelId)
+      expect(dbh.db.select().from(userModelTable).get()?.name).toBeNull()
 
       modelService.update(providerId, modelId, { name: 'My Custom Qwen' })
       expect(modelService.list({ providerId })).toMatchObject([{ apiModelId: modelId, name: 'My Custom Qwen' }])
+
+      modelService.update(providerId, modelId, { name: presetModelId })
+      runner.runAll([new PresetModelSlugNameRepairSeeder()])
+      expect(modelService.getByKey(providerId, modelId).name).toBe(presetModelId)
     })
   })
 

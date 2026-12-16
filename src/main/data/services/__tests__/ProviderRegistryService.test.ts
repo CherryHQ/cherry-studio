@@ -556,11 +556,15 @@ describe('ProviderRegistryService', () => {
       const apiModelId = 'Qwen3.8-Flash-Next'
       mockReadProviderModels.mockReturnValue({
         version: '1.0',
-        overrides: [{ providerId: 'openai', modelId: 'qwen3-8-flash-next', apiModelId }]
+        overrides: [
+          { providerId: 'openai', modelId: 'qwen3-8-flash-next', apiModelId },
+          { providerId: 'openai', modelId: 'model-foo', apiModelId: 'Vendor/Model-Foo' }
+        ]
       })
 
-      expect(providerRegistryService.resolveModels('openai', [apiModelId])).toMatchObject([
-        { apiModelId, presetModelId: 'qwen3-8-flash-next', name: 'Qwen3.8 Flash Next' }
+      expect(providerRegistryService.resolveModels('openai', [apiModelId, 'Vendor/Model-Foo'])).toMatchObject([
+        { apiModelId, presetModelId: 'qwen3-8-flash-next', name: 'Qwen3.8 Flash Next' },
+        { apiModelId: 'Vendor/Model-Foo', name: 'Vendor: Model Foo' }
       ])
     })
 

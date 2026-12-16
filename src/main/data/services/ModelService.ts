@@ -42,6 +42,7 @@ import {
   providerService
 } from '@data/services/ProviderService'
 import { insertManyWithOrderKey } from '@data/services/utils/orderKey'
+import { isLeakedInternalPresetSlugName } from '@data/services/utils/presetModelName'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CreateModelDto, ListModelsQuery, UpdateModelDto } from '@shared/data/api/schemas/models'
@@ -401,7 +402,10 @@ function presetDeltaToNewUserModel(
     providerId: dto.providerId,
     modelId: dto.modelId,
     presetModelId,
-    name: fields.has('name') && dto.name !== presetModelId ? (dto.name ?? null) : null,
+    name:
+      fields.has('name') && !isLeakedInternalPresetSlugName(dto.name, dto.modelId, presetModelId)
+        ? (dto.name ?? null)
+        : null,
     description: fields.has('description') ? (dto.description ?? null) : null,
     group: fields.has('group') ? (dto.group ?? null) : null,
     capabilities: fields.has('capabilities') ? (dto.capabilities ?? null) : null,
@@ -424,8 +428,7 @@ function presetDeltaToNewUserModel(
 
 function applyStoredPresetDeltas(baseline: Model, row: UserModelRow): Model {
   return applyUserOverlay(baseline, {
-    // Older syncs could persist the internal preset ID as a display name. Inherit the catalog name instead.
-    name: row.name === row.presetModelId ? null : row.name,
+    name: row.name,
     description: row.description,
     group: row.group,
     capabilities: row.capabilities,
