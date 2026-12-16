@@ -3070,7 +3070,7 @@ export class AgentSessionRuntimeService extends BaseService {
         this.handleRuntimeError(entry, error)
       }
       throw error
-    }
+    })
     const attempt = this.connectionAttempts.get(entry)
     const interrupt = attempt?.id === attemptId && attempt.interrupt
     if (this.workspaceUsage.has(connection)) storage.releaseUsage(usageId)
