@@ -246,6 +246,7 @@ export function bindDesktopUpdates(
     harness?.observeUpdate?.(update)
     if (
       !replayed &&
+      events &&
       ready &&
       !prompting() &&
       !compacting &&
@@ -479,6 +480,10 @@ export function bindDesktopUpdates(
     },
     releaseObserver() {
       events = undefined
+      if (syntheticNativeId !== undefined && native?.start.id === syntheticNativeId) {
+        native.done.resolve()
+        native = undefined
+      }
       clearSyntheticState()
       pendingPermissions = 0
       if (native) native.updates.length = 0

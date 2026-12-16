@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import * as z from 'zod'
 
 import type {
@@ -7,8 +8,6 @@ import type {
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
 import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
-
-import type { ToolDisclosureItem } from './ToolDisclosure'
 
 export interface AgentInput {
   description: string
@@ -99,6 +98,8 @@ export interface FileEditInput {
   file_path: string
   old_string: string
   new_string: string
+  old_start_line?: number
+  new_start_line?: number
   replace_all?: boolean
 }
 export type FileEditOutput = Record<string, unknown>
@@ -222,6 +223,7 @@ export interface TaskListOutput {
 }
 
 export interface TaskStopInput {
+  taskId?: string
   task_id?: string
   shell_id?: string
 }
@@ -359,9 +361,10 @@ export type AgentToolOutput = AgentOutput | TextOutput[]
 
 // Historical TaskOutput messages still need rendering after the SDK removed its input type.
 export type TaskOutputToolInput = {
-  task_id: string
-  block: boolean
-  timeout: number
+  taskId?: string
+  task_id?: string
+  block?: boolean
+  timeout?: number
 }
 export type TaskOutputToolOutput = Record<string, unknown> | unknown[] | string
 
@@ -401,6 +404,8 @@ export type MultiEditToolInput = {
   edits: Array<{
     old_string: string
     new_string: string
+    old_start_line?: number
+    new_start_line?: number
     replace_all?: boolean
   }>
 }
@@ -611,10 +616,6 @@ export type ToolOutput =
   | ExitWorktreeToolOutput
   | WorkflowToolOutput
 
-export interface ToolRenderer {
-  render: (props: { input: ToolInput; output?: ToolOutput }) => React.ReactElement
-}
-
 export interface ToolInputMap {
   [AgentToolsType.Skill]: SkillToolInput
   [AgentToolsType.Agent]: AgentToolInput
@@ -687,6 +688,17 @@ export interface ToolOutputMap {
   [AgentToolsType.Workflow]: WorkflowToolOutput
 }
 
+export interface ResolvedAgentToolPresentation {
+  key: string
+  header: ReactNode
+  headerLink?: ReactNode
+  headerTrailing?: ReactNode
+  renderBody?: () => ReactNode
+  actions?: ReactNode
+  headerClassName?: string
+  bodyClassName?: string
+}
+
 export type ToolRendererProps<T extends AgentToolsType = AgentToolsType> = {
   input?: ToolInputMap[T]
   output?: ToolOutputMap[T]
@@ -694,10 +706,10 @@ export type ToolRendererProps<T extends AgentToolsType = AgentToolsType> = {
   hasError?: boolean
 }
 
-export type ToolRendererFn<T extends AgentToolsType = AgentToolsType> = (
+export type AgentToolPresenterFn<T extends AgentToolsType = AgentToolsType> = (
   props: ToolRendererProps<T>
-) => ToolDisclosureItem
+) => ResolvedAgentToolPresentation
 
-export type ToolRenderersMap = Partial<{
-  [T in AgentToolsType]: ToolRendererFn<T>
+export type AgentToolPresentersMap = Partial<{
+  [T in AgentToolsType]: AgentToolPresenterFn<T>
 }>

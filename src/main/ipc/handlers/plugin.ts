@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { discoverLocalPlugins } from '@main/features/plugins'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
@@ -9,6 +10,7 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   }),
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),
+  'plugin.get': async ({ pluginId }) => application.get('PluginManagerService').getCatalogItem(pluginId),
   'plugin.set_enabled': async ({ pluginId, enabled }) =>
     application.get('PluginManagerService').setEnabled(pluginId, enabled),
   'plugin.clear_cache': async ({ pluginId }) => {
@@ -32,5 +34,6 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
   'plugin.settings.set': async ({ pluginId, key, value }) => {
     application.get('PluginRegistryService').setPluginSetting(pluginId, key, value)
-  }
+  },
+  'plugin.discover_local': async () => discoverLocalPlugins()
 }

@@ -60,6 +60,7 @@ export function RemoteRelaySettings({
     isSaving
   } = preferences
   const isOfficial = path === 'official'
+  const identityFailure = useSharedCacheValue('feature.remote_access.identity_failure')
   const runtime = useSharedCacheValue('feature.remote_access.relay_status')?.status
   const {
     status: account,
@@ -124,7 +125,8 @@ export function RemoteRelaySettings({
     </Select>
   )
 
-  const showStatus = (isOfficial || enabled) && status !== 'sign_in_required'
+  const showStatus =
+    !(identityFailure && status === 'unavailable') && (isOfficial || enabled) && status !== 'sign_in_required'
   const relayStatus = showStatus ? (
     <span aria-live="polite" className="text-sm text-muted-foreground">
       {isAccountLoading ? t('common.loading') : t(STATUS_MESSAGES[status])}
@@ -144,7 +146,7 @@ export function RemoteRelaySettings({
       ) : isReady && (isOfficial || isSavedAddress) ? (
         <Button size="lg" onClick={onScan}>
           {t('deviceConnections.setup.scan_action')}
-          <ArrowRight />
+          <ArrowRight className="size-4 rtl:rotate-180" />
         </Button>
       ) : path === 'relay' && (!isSavedAddress || !enabled) ? (
         <Button

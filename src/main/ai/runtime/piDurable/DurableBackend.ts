@@ -25,6 +25,7 @@ import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
 import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { Sequencer } from '@shared/utils/async'
@@ -60,6 +61,7 @@ const logger = loggerService.withContext('DurableBackend')
 /** One Harness and its host resources for a native store; connections only borrow root accesses. */
 export class DurableBackend {
   runtime!: PiDurableRuntime
+  private readonly recoveryUsage = new Set<string>()
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
   private readonly nativeRoots = new Map<ThreadId, string>()
@@ -106,7 +108,8 @@ export class DurableBackend {
   static async open(
     input: AgentRuntimeConnectInput,
     context: AgentSessionContextRow,
-    discovered?: DurableRecoveryWork
+    discovered: DurableRecoveryWork | undefined,
+    retainFailedOwner: (owner: DurableBackend) => void
   ) {
     const [{ BACKGROUND_CONTEXT }, { createRegistry }, { createPiDurableRuntime }] = await Promise.all([
       import('@earendil-works/chord/context'),
@@ -114,8 +117,20 @@ export class DurableBackend {
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
     const owner = new DurableBackend(createRegistry())
-    const root = await prepareDurableRoot(context.id)
+    // Store preparation precedes all workspace access by the runtime.
+    const root = await prepareDurableRoot(context.id).catch((error: unknown) => {
+      input.onStartupReleased?.()
+      throw error
+    })
     if ('status' in root) return root
+    const closeFailedOpen = async () => {
+      try {
+        await owner.shutdown()
+      } catch (error) {
+        if (owner.recoveryUsage.size) retainFailedOwner(owner)
+        throw error
+      }
+    }
     let storageOwned = true
     const durableStoreId = context.durableStoreId!
     try {
@@ -129,6 +144,18 @@ export class DurableBackend {
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
             ? input
             : await DurableBackend.restoredInput(binding, root.storage)
+        // connect() already protects its requested root. Recovery can also start other roots in this store.
+        if (discovered || binding.id !== context.id) {
+          const usageId = await application.get('AgentWorkspaceStorageService').acquireUsage(
+            {
+              sessionId: binding.sessionId,
+              cwd: getSessionWorkingDirectory(agentSessionService.getById(binding.sessionId)),
+              owner: { kind: 'runtime', contextId: binding.id }
+            },
+            { waitForReclaim: true }
+          )
+          owner.recoveryUsage.add(usageId)
+        }
         const prepared = await owner.prepare(request, binding, recovery.modelRefs.get(nativeId))
         rootContexts.set(nativeId, binding.id)
         pending.push(prepared)
@@ -238,15 +265,18 @@ export class DurableBackend {
             }
           })
       if (opened.status === 'rejected' && opened.error.code === 'not-found')
-        return owner.shutdown().then(() => unavailableNativeContext(context, opened.error.message))
+        return closeFailedOpen().then(() => unavailableNativeContext(context, opened.error.message))
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
       return { owner, pending, root: host, recovery }
     } catch (error) {
-      if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
-      if (owner.runtime) await owner.shutdown()
-      else await owner.closeHosts()
+      try {
+        if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
+      } finally {
+        await closeFailedOpen()
+      }
+      input.onStartupReleased?.()
       throw error
     }
   }
@@ -633,17 +663,23 @@ export class DurableBackend {
     }
   }
 
+  ownsRecoveryUsage(id: string): boolean {
+    return this.stopping && this.recoveryUsage.has(id)
+  }
+
   shutdown(): Promise<void> {
     return (this.shutdownPromise ??= this.hostOperations
       .queue(() => this.stop())
       .catch((error) => {
         this.shutdownPromise = undefined
+        for (const id of this.recoveryUsage) application.get('AgentWorkspaceStorageService').markUsageUnconfirmed(id)
         throw error
       }))
   }
   private async stop(): Promise<void> {
     this.stopping = true
     this.deferredReclaims.clear()
+    if (!this.runtime) return this.closeHosts()
     const result = await this.runtime.shutdown()
     if (result.status !== 'confirmed') {
       if (!this.nativeStopped) throw new Error(result.error.message)
@@ -667,6 +703,11 @@ export class DurableBackend {
       }
     }
     if (errors.length) throw errors[0]
+    // The shared scheduler retains desktops across individual connection releases.
+    for (const id of this.recoveryUsage) {
+      application.get('AgentWorkspaceStorageService').releaseUsage(id)
+      this.recoveryUsage.delete(id)
+    }
   }
 }
 

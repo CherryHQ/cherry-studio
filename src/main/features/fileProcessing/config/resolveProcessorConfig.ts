@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { t } from '@main/i18n'
 import type { FileProcessorFeature, FileProcessorId, PreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 import {
   FILE_PROCESSOR_LOCAL_MODEL,
@@ -65,10 +66,7 @@ function assertProcessorUsable(config: FileProcessorMerged, feature: FileProcess
   const requiredModel = FILE_PROCESSOR_LOCAL_MODEL[config.id]
   if (requiredModel && !application.get('LocalModelService').isDefaultModelReady(requiredModel)) {
     if (config.id === 'local-document') {
-      throw new Error(
-        'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
-          'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
-      )
+      throw new Error(t('file_processing.errors.local_ocr_model_not_downloaded'))
     }
     throw new Error(`File processor ${config.id} needs the local ${requiredModel} model to be downloaded first`)
   }

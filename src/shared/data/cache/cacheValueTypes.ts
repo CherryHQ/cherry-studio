@@ -46,6 +46,8 @@ export type McpRuntimeStatus = {
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
   authorizing?: boolean
+  /** Set when `error` requires explicit user OAuth sign-in. */
+  authRequired?: boolean
 }
 
 /**
