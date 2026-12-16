@@ -6,6 +6,12 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.14.0
+
+### Minor Changes
+
+- [#27214](https://github.com/CherryHQ/cherry-studio/pull/27214) [`1ea723c`](https://github.com/CherryHQ/cherry-studio/commit/1ea723c336c983f2ccc064f1841b4077272194d7) Thanks [@zhangjiadi225](https://github.com/zhangjiadi225)! - Advertise content-addressed Local Agent avatars and return exact user turn counts on the first page of remote session history.
+
 ## 0.13.0
 
 ### Minor Changes
