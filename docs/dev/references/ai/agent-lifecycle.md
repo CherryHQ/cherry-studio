@@ -347,7 +347,7 @@ owns the Agent-specific participants, using two stages:
    their original identity; close awaits their stream listeners before its final projection
    flush. Retained root failures, a timeout or failed final flush abort the backup attempt.
 
-The repository's Claude SDK 0.3.311 patch forwards the existing native idle event after background
+The repository's Claude SDK patch forwards the existing native idle event after background
 work. The adapter waits for this authority before releasing background occupancy; an empty visible
 task list alone cannot permit backup.
 
