@@ -5,6 +5,7 @@ import path from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import Database from 'better-sqlite3'
 import { eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,7 +20,10 @@ import { appStateTable } from '@data/db/schemas/appState'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { readStoredAgentSessionPath, replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { getImportedHistoryState } from '@data/services/importedSessionHistory'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
 
 import { ConversationImportService } from '../ConversationImportService'
@@ -33,11 +37,14 @@ describe('local history atomic import', () => {
   const dbh = setupTestDatabase()
   let root: string
   let service: ConversationImportService
+  let agentWorkspaceStorageService: AgentWorkspaceStorageService
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'cherry-history-db-'))
     await mkdir(path.join(root, 'source'))
     vi.mocked(application.getPath).mockImplementation((key, filename) => path.join(root, key, filename ?? ''))
     BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     service = new ConversationImportService()
     dbh.db
       .insert(agentTable)
@@ -52,6 +59,7 @@ describe('local history atomic import', () => {
     service.cancel('window')
     service.cancel('other-window')
     vi.restoreAllMocks()
+    MockApplicationUtils.resetServices()
     await rm(root, { recursive: true, force: true })
   })
   async function source(id = 'source', timestamps = ['2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'], cwd?: string) {
@@ -1058,5 +1066,56 @@ describe('local history atomic import', () => {
       )
     ).toEqual([expect.objectContaining({ status: 'failed', reason: 'source_changed' })])
     expect(counts()).toEqual(before)
+  })
+
+  // Catches conversation import creating an ordinary agent_workspace inside an active or releasing environment directory.
+  it('rejects importing conversations whose directory matches, nests under, or is releasing an active workspace environment', async () => {
+    const parentDir = path.join(root, 'parent-repo')
+    const envDir = path.join(root, 'worktree-env')
+    const nestedDir = path.join(envDir, 'packages', 'app')
+    await mkdir(parentDir, { recursive: true })
+    await mkdir(nestedDir, { recursive: true })
+    const canonicalEnvDir = await realpath(envDir)
+
+    const parentWorkspace = agentWorkspaceService.findOrCreateByPath(await realpath(parentDir))
+    const environment = dbh.db.transaction((tx) =>
+      agentWorkspaceEnvironmentService.createTx(tx, {
+        workspaceId: parentWorkspace.id,
+        path: canonicalEnvDir,
+        name: 'worktree',
+        pluginId: 'fixture.vcs',
+        provisionerId: 'worktree'
+      })
+    )
+
+    await source('exact-env', ['2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z'], envDir)
+    await source('nested-env', ['2026-01-01T00:00:00Z', '2026-01-01T00:00:02Z'], nestedDir)
+    const prepared = await preview()
+    const before = counts()
+    const outcomes = await service.commit(
+      'window',
+      prepared.previewId,
+      prepared.items.map((i) => i.ref)
+    )
+    expect(outcomes).toHaveLength(2)
+    expect(outcomes.every((o) => o.status === 'failed')).toBe(true)
+    expect(counts()).toEqual(before)
+
+    // Simulate an active release whose provider removal is paused after clearing/before clearing active state.
+    dbh.db.transaction((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, environment.id))
+    const releaseReservation = agentWorkspaceStorageService.reserveEnvironmentPath(canonicalEnvDir)
+    try {
+      const preparedDuringRelease = await preview()
+      const duringReleaseOutcomes = await service.commit(
+        'window',
+        preparedDuringRelease.previewId,
+        preparedDuringRelease.items.map((i) => i.ref)
+      )
+      expect(duringReleaseOutcomes).toHaveLength(2)
+      expect(duringReleaseOutcomes.every((o) => o.status === 'failed')).toBe(true)
+      expect(counts()).toEqual(before)
+    } finally {
+      releaseReservation()
+    }
   })
 })

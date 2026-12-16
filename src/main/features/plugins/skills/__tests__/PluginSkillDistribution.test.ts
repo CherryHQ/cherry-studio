@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { net } from 'electron'
 import JSZip from 'jszip'
@@ -15,6 +16,7 @@ import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
+import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { SkillInstaller } from '@main/ai/skills/SkillInstaller'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
@@ -219,6 +221,58 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(pluginInstallationService.getById(pluginId)).toBeNull()
       expect(agentGlobalSkillService.getById(installed.id)).toBeNull()
     })
+
+    it.each(['fresh', 'skill disabled', 'plugin disabled'])(
+      'reports effective availability through install_skill (%s)',
+      async (scenario) => {
+        await seedAgent()
+        const rawUrl = 'https://raw.githubusercontent.com/owner/repo/refs/heads/main/skills/demo/SKILL.md'
+        vi.mocked(skillRemoteSource.fetchRemoteSkill).mockImplementation(async () => {
+          const fetchedRoot = await createTempDir('remote-gh-')
+          const skillDir = path.join(fetchedRoot, 'demo')
+          await fs.promises.mkdir(skillDir, { recursive: true })
+          await fs.promises.writeFile(
+            path.join(skillDir, 'SKILL.md'),
+            '---\nname: Demo\ndescription: GitHub skill\nversion: 1.0.0\n---\n# Demo\n'
+          )
+          return { tempDir: fetchedRoot, skillDir, sourceUrl: rawUrl }
+        })
+
+        const client = await connectMcpTestClient(() => createSkillsServer(AGENT_ID))
+        const install = () =>
+          client.callTool({ name: 'install_skill', arguments: { install_source: `github:${rawUrl}` } })
+        try {
+          await client.callTool({ name: 'search_skills', arguments: { query: rawUrl } })
+          const first = await install()
+          expect(first.isError).toBeFalsy()
+          const [skill] = await skillService.list()
+          const pluginId = skill.sourcePluginId!
+          if (scenario === 'skill disabled') agentGlobalSkillService.updateGlobalEnabled(skill.id, false)
+          if (scenario === 'plugin disabled') await manager.setEnabled(pluginId, false)
+
+          const result = scenario === 'fresh' ? first : await install()
+          expect(result.isError).toBeFalsy()
+          const [row] = await dbh.db.select().from(agentGlobalSkillTable)
+          expect(row).toMatchObject({ id: skill.id, isEnabled: scenario !== 'skill disabled' })
+          expect(pluginInstallationService.getById(pluginId)?.installState).toBe(
+            scenario === 'plugin disabled' ? 'installed-disabled' : 'installed-enabled'
+          )
+          expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(scenario === 'fresh')
+          const catalog = await skillService.list({ agentId: AGENT_ID })
+          const [{ text }] = result.content as Array<{ text: string }>
+          if (scenario === 'fresh') {
+            expect(catalog).toMatchObject([{ id: skill.id, isEnabled: true }])
+            expect(text).toContain('and enabled for this agent')
+          } else {
+            expect(catalog).toEqual([])
+            expect(text).not.toContain('enabled for this agent')
+            expect(text).toContain('not active for this agent: currently disabled in Settings')
+          }
+        } finally {
+          await client.close()
+        }
+      }
+    )
 
     it('updates the same plugin and skill row when switching between blob and canonical raw GitHub URLs', async () => {
       const rawUrl = 'https://raw.githubusercontent.com/owner/repo/refs/heads/main/skills/demo/SKILL.md'
@@ -645,7 +699,10 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       })
 
       await expect(
-        manager.installPackageDirect({ kind: 'local_dir', target: v2Dir }, { pluginIdOverride: 'relocate-tools' })
+        manager.installPackageDirect(
+          { kind: 'local_dir', target: v2Dir },
+          { pluginIdOverride: 'relocate-tools', allowUpgrade: true }
+        )
       ).rejects.toThrow(/simulated tx failure after disk swap/)
 
       // backupDir must already be restored to pkgDir before relinkPluginSkillsMirrors runs,
@@ -840,6 +897,54 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       const secondZip = await installSubscriptionSkill(manager, zipDetail)
       expect(secondZip.installed).toEqual([])
       expect(secondZip.alreadyInstalled).toHaveLength(2)
+
+      const claudePluginDetail: MarketplaceSkillDetail = {
+        ...ghDetail,
+        id: 'claude-plugin-entry',
+        name: { en: 'code-review', zh: null },
+        isCollection: true,
+        membersKnown: true,
+        members: [{ path: '', name: 'code-review' }],
+        subscription: {
+          sourceId: 'claude-mkt',
+          kind: 'github',
+          url: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        }
+      }
+      const installDirectSpy = vi.spyOn(manager, 'installPackageDirect').mockResolvedValueOnce({
+        id: 'code-review-plugin',
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'remote',
+        display: { displayName: 'code-review' },
+        skills: [{ id: 'review', name: 'review', relativeDir: 'skills/review' }],
+        mcpServers: [],
+        diagnostics: []
+      })
+      const projectedSkill = {
+        id: 'projected-review-1',
+        name: 'review',
+        source: 'plugin' as const,
+        sourcePluginId: 'code-review-plugin',
+        sourcePluginSkillPath: 'skills/review',
+        sourceUrl: claudePluginDetail.subscription!.url
+      } as Awaited<ReturnType<typeof skillService.list>>[number]
+      vi.spyOn(skillService, 'list').mockResolvedValueOnce([projectedSkill])
+
+      const claudeResult = await installSubscriptionSkill(manager, claudePluginDetail)
+      expect(installDirectSpy).toHaveBeenCalledWith(
+        {
+          kind: 'url',
+          target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        },
+        { allowUpgrade: false, initialMcpEnabled: false }
+      )
+      expect(claudeResult.failed).toEqual([])
+      expect(claudeResult.installed).toEqual([projectedSkill])
+      expect(claudeResult.members).toEqual([{ path: 'skills/review', name: 'review' }])
     })
   })
 })

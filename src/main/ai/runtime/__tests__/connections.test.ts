@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -178,6 +178,59 @@ describe('local protocol processes', () => {
       expect(text()).toBe(expected)
     }
   )
+
+  it('joins OpenCode skill processes before releasing a failed ACP startup', async () => {
+    const launch = await import('../acp/acpLaunch')
+    const { acpPreset } = await import('../acp/acpPresets')
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      presetId: 'opencode',
+      executableOverride: undefined
+    })
+    const prepare = launch.prepareAcpChatLaunch
+    const chat = vi
+      .spyOn(launch, 'prepareAcpChatLaunch')
+      .mockImplementationOnce((options, ...args) =>
+        prepare({ ...options, executableOverride: process.execPath, args: ['-e', 'process.exit(1)'] }, ...args)
+      )
+    const exited = vi.fn()
+    const discovery = vi.spyOn(acpPreset('opencode')!, 'readSkills').mockImplementationOnce(async (spec, spawn) => {
+      const child = spawn({ ...spec, executable: process.execPath, args: ['-e', 'setTimeout(() => {}, 2000)'] })
+      void child.closed.then(exited)
+      return []
+    })
+    const onStartupReleased = vi.fn(() => exited.mock.calls.length)
+    try {
+      await expect(
+        connectAcp(
+          { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+          config,
+          cwd
+        )
+      ).rejects.toThrow()
+      expect(discovery).toHaveBeenCalledOnce()
+      expect(onStartupReleased).toHaveReturnedWith(1)
+    } finally {
+      chat.mockRestore()
+      discovery.mockRestore()
+    }
+  })
+
+  it('confirms startup cleanup when an ACP executable disappeared', async () => {
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      executableOverride: path.join(cwd, 'missing-cli')
+    })
+    const onStartupReleased = vi.fn()
+    await expect(
+      connectAcp(
+        { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+        config,
+        cwd
+      )
+    ).rejects.toThrow()
+    expect(onStartupReleased).toHaveBeenCalledOnce()
+  })
 
   it('uses the Antigravity launch flag when the Agent requests bypass and ACP does not advertise it', async () => {
     const { config, target } = localLaunch({
@@ -2076,6 +2129,19 @@ describe('local protocol processes', () => {
     toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
     await sending
     expect(JSON.parse(text())).toMatchObject({ output: expect.stringContaining(expected), exitStatus: { exitCode } })
+  })
+
+  it('runs an ACP terminal with a relative cwd inside the session workspace', async () => {
+    const sub = path.join(cwd, 'sub')
+    await mkdir(sub)
+    const { connection, events, text } = create('acp', 'terminal-relative-cwd')
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events)
+    expect(approval.request.input.cwd).toBe(sub)
+    toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
+    await sending
+    expect(JSON.parse(text())).toMatchObject({ output: await realpath(sub), exitStatus: { exitCode: 0 } })
   })
 
   it('performs declared file and terminal callbacks only after write/execution approval', async () => {

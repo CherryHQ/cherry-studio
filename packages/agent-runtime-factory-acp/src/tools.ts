@@ -9,6 +9,7 @@ import {
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -70,22 +71,25 @@ export function projectFactoryToolCall(tool: AcpToolCallState, output?: unknown)
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
-    case 'Edit':
+    case 'Edit': {
+      const oldString = asString(args.old_str ?? args.old_string)
+      const newString = asString(args.new_str ?? args.new_string)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.old_str ?? args.old_string) !== undefined && {
-          oldString: asString(args.old_str ?? args.old_string)
-        }),
-        ...(asString(args.new_str ?? args.new_string) !== undefined && {
-          newString: asString(args.new_str ?? args.new_string)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.change_all ?? args.replace_all) !== undefined && {
           replaceAll: asBoolean(args.change_all ?? args.replace_all)
         }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'MultiEdit': {
       const edits = Array.isArray(args.edits)
         ? args.edits.flatMap((entry) => {

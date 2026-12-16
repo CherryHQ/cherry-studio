@@ -35,7 +35,7 @@ import {
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { EDITABLE_PROMPT_SECTIONS } from '@shared/ai/agentPromptSections'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, parseUniqueModelId } from '@shared/data/types/model'
@@ -396,7 +396,7 @@ async function deriveConnectionConfigFromSnapshot(
   headless = false,
   useAgentDefaultModel = false
 ): Promise<ConnectionConfig> {
-  const cwd = session.workspace?.path
+  const cwd = getSessionWorkingDirectory(session)
   if (!cwd) throw new Error(`Agent session ${session.id} has no workspace path`)
   let contextWindow = materialized?.contextWindow ?? null
   let maxOutputTokens = materialized?.maxOutputTokens ?? null

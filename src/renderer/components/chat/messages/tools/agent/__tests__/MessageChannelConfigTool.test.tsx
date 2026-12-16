@@ -1,11 +1,11 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
+import { getToolCallRawOutput, type ToolCallView } from '../../model/toolCallView'
 
 vi.mock('../AgentExecutionTimeline', () => ({
-  AgentExecutionTimeline: ({ toolResponse }: { toolResponse: NormalToolResponse }) => (
-    <div data-testid="tool-details">{JSON.stringify(toolResponse.response)}</div>
+  AgentExecutionTimeline: ({ view }: { view: ToolCallView }) => (
+    <div data-testid="tool-details">{JSON.stringify(getToolCallRawOutput(view))}</div>
   )
 }))
 
@@ -15,18 +15,26 @@ vi.mock('@renderer/components/chat/messages/blocks/ImageBlock', () => ({
 
 const { MessageChannelConfigTool } = await import('../MessageChannelConfigTool')
 
-function response(output: unknown): NormalToolResponse {
+function createView(output: unknown): ToolCallView {
   return {
     id: 'config-call',
-    toolCallId: 'config-call',
-    tool: {
-      id: 'mcp__cherry-tools__config',
-      name: 'mcp__cherry-tools__config',
-      type: 'mcp'
+    identity: {
+      toolCallId: 'config-call',
+      wireName: 'mcp__cherry-tools__config',
+      displayName: 'config',
+      toolType: 'mcp',
+      mcp: {
+        serverId: 'cherry-tools',
+        serverName: 'cherry-tools',
+        toolName: 'config'
+      }
     },
-    arguments: { action: 'add_channel', type: 'wechat', name: 'WeChat', auth_mode: 'qr' },
-    response: output,
-    status: 'done'
+    input: { action: 'add_channel', type: 'wechat', name: 'WeChat', auth_mode: 'qr' },
+    execution: {
+      phase: 'done',
+      output: { storage: 'inline', raw: output, isError: false }
+    },
+    turnEnded: false
   }
 }
 
@@ -34,7 +42,7 @@ describe('MessageChannelConfigTool', () => {
   it('renders a channel authentication QR code outside the tool details', () => {
     render(
       <MessageChannelConfigTool
-        toolResponse={response({
+        view={createView({
           content: [
             { type: 'text', text: 'Scan this QR code' },
             { type: 'image', data: 'BASE64', mimeType: 'image/png' }
@@ -54,7 +62,7 @@ describe('MessageChannelConfigTool', () => {
     const uri = 'cherry-media://tool-result/topic/message/config/0'
     render(
       <MessageChannelConfigTool
-        toolResponse={response({
+        view={createView({
           content: [
             { type: 'text', text: 'Scan this QR code' },
             { type: 'resource_link', uri, name: 'image', mimeType: 'image/png' }
@@ -69,7 +77,7 @@ describe('MessageChannelConfigTool', () => {
   it('uses the standard config tool renderer when no QR code is returned', () => {
     render(
       <MessageChannelConfigTool
-        toolResponse={response({
+        view={createView({
           content: [{ type: 'text', text: 'Channel updated' }]
         })}
       />

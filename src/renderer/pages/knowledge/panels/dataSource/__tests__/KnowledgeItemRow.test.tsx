@@ -174,6 +174,7 @@ vi.mock('react-i18next', () => ({
         return `复制中 ${options?.percent}%`
       }
       const translations: Record<string, string> = {
+        'knowledge.reindex.directory_blocked': '此文件夹包含单独添加的文档。',
         'knowledge.data_source.status.ready': '就绪',
         'knowledge.data_source.status.error': '失败',
         'knowledge.error.directory_not_migrated': '该文件夹内容迁移失败，请删除后重新上传。',
@@ -817,8 +818,9 @@ describe('KnowledgeItemRow', () => {
     })
   })
 
-  it('shows a blocked rebuild after the directory row is remounted', () => {
-    const reason = 'Move the individually added documents to the knowledge base root.'
+  it('shows the current language for a rebuild blocked in English after remount', () => {
+    const cachedReason = 'This folder contains individually added documents.'
+    const reason = '此文件夹包含单独添加的文档。'
     const row = (
       <KnowledgeItemRow item={createDirectoryItem({ id: 'folder-1', status: 'completed' })} {...defaultHandlers} />
     )
@@ -827,10 +829,11 @@ describe('KnowledgeItemRow', () => {
     initial.unmount()
 
     mockUseSharedCacheValue.mockImplementation((key) =>
-      key === 'knowledge.item.reindex_blocked.folder-1' ? reason : undefined
+      key === 'knowledge.item.reindex_blocked.folder-1' ? cachedReason : undefined
     )
     const blocked = render(row)
-    expect(screen.getByText(reason)).toBeVisible()
+    expect(screen.getByText(reason)).toHaveAttribute('title', reason)
+    expect(screen.getByLabelText(reason)).toBeVisible()
     expect(screen.getByText('失败')).toBeVisible()
     expect(screen.queryByText('就绪')).not.toBeInTheDocument()
     blocked.unmount()

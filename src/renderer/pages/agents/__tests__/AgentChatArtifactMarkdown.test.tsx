@@ -57,10 +57,15 @@ function ArtifactMessage({ onCommit }: { onCommit?: (disabled: string | null) =>
         toolResponses={[
           {
             id: 'report-brief',
-            toolCallId: 'report-brief',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: { artifacts: [{ path: artifactPath }] }
+            identity: {
+              toolCallId: 'report-brief',
+              wireName: 'report_artifacts',
+              displayName: 'report_artifacts',
+              toolType: 'builtin'
+            },
+            input: { artifacts: [{ path: artifactPath }] },
+            execution: { phase: 'done', output: { storage: 'inline', raw: undefined, isError: false } },
+            turnEnded: false
           }
         ]}
       />
@@ -172,7 +177,7 @@ describe('agent chat Markdown artifact in an empty SYSTEM workspace', () => {
     await user.click(screen.getByRole('button', { name: 'Preview brief.md' }))
     await expectMarkdownPreview()
     expect(filesEntry()).toBeVisible()
-    await user.click(screen.getByRole('button', { name: `${enUs['agent.preview_pane.close']} brief.md` }))
+    await user.click(screen.getByRole('button', { name: `${enUs['common.close']} brief.md` }))
     await waitFor(() => expect(filesEntry()).not.toBeInTheDocument())
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
   })

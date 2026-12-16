@@ -36,11 +36,11 @@ vi.mock('@renderer/hooks/useTemporaryValue', () => ({
 import { SessionCreateTool } from '../SessionCreateTool'
 
 function Harness(props: Parameters<typeof SessionCreateTool>[0]) {
-  const item = SessionCreateTool(props)
+  const presentation = SessionCreateTool(props)
   return (
     <>
-      {item.label}
-      {item.children}
+      {presentation.header}
+      {presentation.renderBody?.()}
     </>
   )
 }

@@ -157,6 +157,11 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git remote get-url -n origin'],
       ['Bash', 'git remote update'],
       ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'export GIT_EXTERNAL_DIFF="sh -c touch"; git diff'],
+      ['Bash', 'declare -x GIT_PAGER="sh -c touch"; git log'],
+      ['Bash', 'PATH=/tmp/evil; ls'],
+      ['Bash', 'PATH+=":/tmp/evil"; ls'],
+      ['Bash', 'PATH=(/tmp/evil); ls'],
       ['Bash', 'git grep -Osh foo'],
       ['Bash', 'git grep -iOsh foo'],
       ['Bash', 'git grep --open-files-in-pager=sh foo'],
@@ -172,11 +177,26 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'fd -HX rm'],
       ['Bash', 'fd -xrm'],
       ['Bash', 'fd -Xrm'],
+      ['Bash', 'git grep --open-files-in-pager="$CMD" foo'],
+      ['Bash', 'git grep -O"$CMD" foo'],
+      ['Bash', 'git grep --op{,en}=sh foo'],
+      ['Bash', 'git diff "--output=$FILE"'],
+      ['Bash', 'git diff {--output=evil.txt,--stat}'],
+      ['Bash', 'rg "--pre=$CMD" foo .'],
+      ['Bash', 'rg --pr{e,e-glob}=sh foo .'],
+      ['Bash', 'fd "--exec=$CMD"'],
+      ['Bash', 'fd "-x$CMD"'],
+      ['Bash', 'find . {-delete,-print}'],
+      ['Bash', 'find . "$ACTION"'],
+      ['Bash', 'tree "--output=$FILE"'],
+      ['Bash', 'sed -n 1,$p README.md'],
       ['Bash', '> empty.txt'],
       ['Bash', "python -c \"open('x', 'w').write('y')\""],
       ['Bash', '"$DYNAMIC_CMD" status'],
       ['PowerShell', "Set-Content ./new-file.txt 'x'"],
-      ['PowerShell', 'Remove-Item ./old.txt']
+      ['PowerShell', 'Remove-Item ./old.txt'],
+      ['PowerShell', 'git grep "--open-files-in-pager=$cmd" foo'],
+      ['PowerShell', 'rg "--pre=$cmd" foo .']
     ] as const)('denies non-read-only %s in Plan Only: %s', async (toolName, command) => {
       const decision = await evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))
       expect(decision).toMatchObject({
@@ -238,8 +258,10 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'rtk ls -la'],
       ['Bash', 'sort input.txt | uniq'],
       ['Bash', "sed -n -e '1p' --expression=3p README.md"],
+      ['Bash', "sed -n '1,$p' ./README.md"],
       ['Bash', 'uniq input.txt'],
       ['Bash', 'date'],
+      ['Bash', 'LC_ALL=C git status'],
       ['PowerShell', "Select-String 'a=b' README.md"],
       ['PowerShell', 'Get-ChildItem -Path .'],
       ['PowerShell', 'Get-Content ./README.md | Select-String plan']
@@ -753,6 +775,19 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
 
   describe('support-diagnostic-draft', () => {
     const toolName = 'mcp__assistant__prepare_diagnostic_report'
+
+    it('keeps the diagnostic guard on a scheduled Support turn', async () => {
+      await expect(
+        evaluate(
+          makeCtx({
+            builtinRole: 'support',
+            toolName,
+            permissionMode: 'default',
+            interaction: { ...HEADLESS, autoApproveHeadlessTools: true }
+          })
+        )
+      ).resolves.toMatchObject({ effect: 'deny', ruleId: 'support-diagnostic-draft' })
+    })
 
     it('denies the UI-backed draft tool on headless Support turns in every mode', async () => {
       for (const permissionMode of ['default', 'bypassPermissions'] as const) {

@@ -1,6 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
-import { omit } from 'es-toolkit'
+import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -37,6 +37,7 @@ import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  matchesPreset,
   resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
@@ -264,6 +265,29 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
+  const isDeepSeek = runtimeProviderId === 'deepseek' || matchesPreset(provider, 'deepseek')
+  if (isDeepSeek) {
+    // Raw body passthrough and Responses effort forwarding would otherwise ship blank or whitespace-padded values.
+    const { providerParams } = customParameters
+    const { reasoning_effort: effort, thinking, deepseek } = providerParams
+    if (typeof effort === 'string') {
+      const trimmed = effort.trim()
+      if (!trimmed) delete providerParams.reasoning_effort
+      else providerParams.reasoning_effort = trimmed
+    }
+    if (runtimeProviderId === 'deepseek' && isPlainObject(thinking) && thinking.type === undefined) {
+      delete providerParams.thinking
+    }
+    // @ai-sdk/deepseek rejects blank namespace values that would override the base effort.
+    if (
+      runtimeProviderId === 'deepseek' &&
+      isPlainObject(deepseek) &&
+      typeof deepseek.reasoningEffort === 'string' &&
+      !deepseek.reasoningEffort.trim()
+    ) {
+      providerParams.deepseek = omit(deepseek, ['reasoningEffort'])
+    }
+  }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
