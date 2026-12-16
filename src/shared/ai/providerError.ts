@@ -371,11 +371,13 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
               payloadText(value.responseBody),
               payloadText(value.data),
               providerPayloadText(value.message),
-              providerErrorCodes(value.responseBody),
-              providerErrorCodes(value.data),
-              payloadText(frame),
-              providerErrorCodes(frame)
-            ].join('\n'),
+              payloadText(frame)
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            codes: [providerErrorCodes(value.responseBody), providerErrorCodes(value.data), providerErrorCodes(frame)]
+              .filter(Boolean)
+              .join('\n'),
             status: value.statusCode
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
