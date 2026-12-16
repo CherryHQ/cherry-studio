@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
-import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED } from '@shared/data/types/knowledge'
+import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
@@ -256,7 +256,7 @@ describe('KnowledgeItemRow', () => {
             key={name}
             item={{
               ...createDirectoryItem({ id: String(index) }),
-              data: { source: `/tmp/${name}`, relativePath: name }
+              data: { source: `/tmp/${name}`, relativePath: KnowledgeRelativePathSchema.parse(name) }
             }}
             {...defaultHandlers}
           />
