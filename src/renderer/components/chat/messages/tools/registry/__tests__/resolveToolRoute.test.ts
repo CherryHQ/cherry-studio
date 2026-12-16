@@ -213,3 +213,10 @@ describe('resolveToolRoute', () => {
     expect(canRenderToolCall(unknownBuiltin)).toBe(false)
   })
 })
+
+it('routes builtin todo_write without canonical metadata to the agent timeline', () => {
+  expect(resolveToolRoute(makeView({ wireName: 'todo_write', toolType: 'builtin' }))).toEqual({
+    kind: 'agent-tool',
+    placement: 'timeline'
+  })
+})

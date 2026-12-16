@@ -1,4 +1,4 @@
-import { ChevronDown, RotateCcw, X } from 'lucide-react'
+import { ChevronDown, Cpu, RotateCcw, X } from 'lucide-react'
 import {
   type ComponentPropsWithoutRef,
   type FocusEvent,
@@ -92,7 +92,7 @@ export const SelectedModelsTrigger = ({
     ? `${singleModel.name} | ${getProviderName(singleModel, providers)}`
     : fallbackLabel
   const singleModelDisplayLabel = singleModel ? (compactLabel ? singleModel.name : singleModelLabel) : fallbackLabel
-  const avatarSize = compactLabel ? 16 : 20
+  const avatarSize = 20
   const selectedModelsLabel = t('models.selection.selected_models')
   const hasSelectionPopover = models.length > 1
   const canShowSelectionPopover = hasSelectionPopover && !suppressSelectionPopover
@@ -284,7 +284,9 @@ export const SelectedModelsTrigger = ({
           variant="ghost"
           size="sm"
           className={cn('min-w-0', className, iconOnly && hasVisibleTriggerIcon && 'w-8 justify-center px-0')}
+          data-composer-model-picker={compactLabel || undefined}
           aria-label={ariaLabel ?? selectedModelsLabel}
+          title={compactLabel && models.length <= 1 ? singleModelLabel : undefined}
           {...buttonProps}
           onClick={handleTriggerClick}
           onFocus={handleTriggerFocus}
@@ -308,12 +310,21 @@ export const SelectedModelsTrigger = ({
           ) : (
             <>
               {singleModel ? <ModelAvatar model={singleModel} size={avatarSize} /> : null}
+              {!singleModel && compactLabel && (
+                <Cpu
+                  size={20}
+                  aria-hidden
+                  className="hidden shrink-0 group-data-[composer-model-icon-only]/composer:block"
+                />
+              )}
               <span
                 className={cn(
-                  compactLabel ? 'max-w-40 truncate' : 'max-w-52 truncate',
+                  compactLabel
+                    ? 'max-w-40 truncate group-data-[composer-model-icon-only]/composer:sr-only'
+                    : 'max-w-52 truncate',
                   iconOnly && singleModel && 'sr-only'
                 )}
-                title={singleModelLabel}>
+                title={compactLabel ? undefined : singleModelLabel}>
                 {singleModelDisplayLabel}
               </span>
             </>
@@ -321,7 +332,11 @@ export const SelectedModelsTrigger = ({
           <ChevronDown
             size={compactLabel ? 13 : 14}
             aria-hidden
-            className={cn('text-muted-foreground', iconOnly && hasVisibleTriggerIcon && 'hidden')}
+            className={cn(
+              'text-muted-foreground',
+              compactLabel && 'group-data-[composer-model-icon-only]/composer:hidden',
+              iconOnly && hasVisibleTriggerIcon && 'hidden'
+            )}
           />
         </Button>
       </PopoverAnchor>

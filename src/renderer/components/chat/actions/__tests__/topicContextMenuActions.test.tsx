@@ -38,7 +38,6 @@ function createTopicActionFixture(overrides: Partial<TopicActionContext> = {}): 
     assistantMoveTargets: [],
     exportMenuOptions,
     isArchiveBlocked: false,
-    isActiveInCurrentTab: false,
     isRenaming: false,
     onAutoRename: vi.fn(),
     onClearMessages: vi.fn(),
@@ -138,7 +137,6 @@ describe('topic context menu actions', () => {
       useTopicMenuActions({
         exportMenuOptions,
         isArchiveBlocked: false,
-        isActiveInCurrentTab: false,
         isRenaming: false,
         notesPath: '/notes',
         onAutoRename: vi.fn(),
