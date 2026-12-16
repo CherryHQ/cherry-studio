@@ -157,7 +157,6 @@ export default function DiffReviewPanel({
         return { scope, signal }
       }
       const invokeRpc = pluginHostBridge?.invokeRpc
-      const translate = pluginHostBridge?.translate ?? translatePluginNamespaceKey
       return {
         scope,
         signal,
@@ -167,7 +166,7 @@ export default function DiffReviewPanel({
                 createPluginRpcClient<TContract>(pluginId, invokeRpc)
             }
           : undefined),
-        t: (key, vars) => translate(pluginId, key, vars)
+        t: (key, vars) => translatePluginNamespaceKey(pluginId, key, vars)
       }
     },
     [pluginHostBridge, scope]

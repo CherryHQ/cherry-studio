@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import i18n from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -12,6 +13,7 @@ import {
   type AgentDiffSourceContribution,
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
+import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
 
 import DiffReviewPanel from '../DiffReviewPanel'
 import type { StyledDiffViewProps } from '../StyledDiffView'
@@ -380,7 +382,19 @@ describe('DiffReviewPanel', () => {
   })
 
   it('supplies plugin-scoped createRpcClient and t inside AgentDiffSourceContext and selects targeted plugin scope', async () => {
+    if (!i18n.isInitialized) {
+      await i18n.init({
+        lng: 'en-US',
+        fallbackLng: 'en-US',
+        load: 'currentOnly',
+        keySeparator: false,
+        initImmediate: false,
+        resources: { 'en-US': { translation: {} } }
+      })
+    }
+
     const registry = new UiPluginRegistry()
+    const i18nBridge = attachPluginI18nBridge(registry, i18n)
     const invokeRpc = vi.fn(async (_pluginId: string, path: readonly string[], input: unknown) => {
       const route = path.join('.')
       if (route === 'diff.files') {
@@ -403,15 +417,13 @@ describe('DiffReviewPanel', () => {
       }
       return []
     })
-    const translate = vi.fn((pluginId: string, key: string) => `${pluginId}:${key}`)
     const bridge: PluginUiHostBridge = {
       useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
       invokeRpc,
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useContextKey: () => {},
-      useTranslation: () => ({ t: (key) => key }),
-      translate
+      useTranslation: () => ({ t: (key) => key })
     }
 
     type DemoClient = {
@@ -444,60 +456,70 @@ describe('DiffReviewPanel', () => {
       }
     }
 
-    registry.registerPlugin(
-      defineUiPlugin({
-        id: 'plugin.scoped',
-        setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
-            id: 'plugin.scoped.source',
-            order: 200,
-            listScopes: (sourceCtx) => [
-              {
-                id: 'custom:working',
-                kind: 'workspace',
-                group: 'workspace',
-                label: sourceCtx.t?.('scope.label') ?? 'fallback'
+    try {
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'plugin.scoped',
+          i18n: {
+            resources: {
+              'en-us': {
+                'scope.label': 'Scoped Working Tree'
               }
-            ],
-            listFiles: async (sourceCtx, scopeId) => {
-              const client = sourceCtx.createRpcClient?.() as unknown as DemoClient
-              return client.diff.files({ scopeId }, { signal: sourceCtx.signal })
-            },
-            loadFileDiff: async (sourceCtx, _scopeId, file) => {
-              const client = sourceCtx.createRpcClient?.() as unknown as DemoClient
-              return client.diff.patch({ filePath: file.path }, { signal: sourceCtx.signal })
             }
-          })
-        }
-      })
-    )
+          },
+          setup(ctx) {
+            ctx.slots.register(agentDiffSourceSlot, {
+              id: 'plugin.scoped.source',
+              order: 200,
+              listScopes: (sourceCtx) => [
+                {
+                  id: 'custom:working',
+                  kind: 'workspace',
+                  group: 'workspace',
+                  label: sourceCtx.t?.('scope.label') ?? 'fallback'
+                }
+              ],
+              listFiles: async (sourceCtx, scopeId) => {
+                const client = sourceCtx.createRpcClient?.() as unknown as DemoClient
+                return client.diff.files({ scopeId }, { signal: sourceCtx.signal })
+              },
+              loadFileDiff: async (sourceCtx, _scopeId, file) => {
+                const client = sourceCtx.createRpcClient?.() as unknown as DemoClient
+                return client.diff.patch({ filePath: file.path }, { signal: sourceCtx.signal })
+              }
+            })
+          }
+        })
+      )
 
-    render(
-      <PluginUiHostProvider bridge={bridge}>
-        <DiffReviewPanel
-          active
-          scope={baseSessionScope}
-          builtInSource={makeTurnBuiltInSource()}
-          targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'custom:working', filePath: 'src/target.ts' } }}
-          registry={registry}
-        />
-      </PluginUiHostProvider>
-    )
+      render(
+        <PluginUiHostProvider bridge={bridge}>
+          <DiffReviewPanel
+            active
+            scope={baseSessionScope}
+            builtInSource={makeTurnBuiltInSource()}
+            targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'custom:working', filePath: 'src/target.ts' } }}
+            registry={registry}
+          />
+        </PluginUiHostProvider>
+      )
 
-    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('plugin.scoped:scope.label')
-    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('+src/target.ts')
-    expect(translate).toHaveBeenCalledWith('plugin.scoped', 'scope.label', undefined)
-    expect(invokeRpc).toHaveBeenCalledWith(
-      'plugin.scoped',
-      ['diff', 'files'],
-      { scopeId: 'custom:working' },
-      expect.any(AbortSignal)
-    )
-    expect(invokeRpc).toHaveBeenCalledWith(
-      'plugin.scoped',
-      ['diff', 'patch'],
-      { filePath: 'src/target.ts' },
-      expect.any(AbortSignal)
-    )
+      expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('Scoped Working Tree')
+      expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('+src/target.ts')
+      expect(invokeRpc).toHaveBeenCalledWith(
+        'plugin.scoped',
+        ['diff', 'files'],
+        { scopeId: 'custom:working' },
+        expect.any(AbortSignal)
+      )
+      expect(invokeRpc).toHaveBeenCalledWith(
+        'plugin.scoped',
+        ['diff', 'patch'],
+        { filePath: 'src/target.ts' },
+        expect.any(AbortSignal)
+      )
+    } finally {
+      i18nBridge.dispose()
+    }
   })
 })

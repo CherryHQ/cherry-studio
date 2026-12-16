@@ -623,8 +623,7 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useContextKey: () => {},
-      useTranslation: () => ({ t: (key) => key }),
-      translate: (pluginId, key) => `${pluginId}:${key}`
+      useTranslation: () => ({ t: (key) => key })
     }
 
     renderToStaticMarkup(createElement(CaptureOutside))
@@ -634,6 +633,5 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
 
     expect(outsideBridge).toBeNull()
     expect(insideBridge).toBe(hostBridge)
-    expect(insideBridge?.translate?.('fixture.alpha', 'scope.label')).toBe('fixture.alpha:scope.label')
   })
 })

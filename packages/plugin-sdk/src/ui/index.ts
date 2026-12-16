@@ -517,7 +517,6 @@ export interface PluginUiHostBridge {
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
-  translate?(pluginId: string, key: string, vars?: Record<string, unknown>): string
 }
 
 const PluginUiHostContext = createContext<PluginUiHostBridge | null>(null)
