@@ -136,42 +136,18 @@ function initialLanguageFields(language: unknown): Pick<AgentFormState, 'languag
   return { languageMode: 'inherit', languageCustom: '' }
 }
 
-export function applyAgentFormPatch(
-  current: AgentFormState,
-  patch: Partial<AgentFormState>,
-  baseline?: AgentFormState
-): AgentFormState {
+export function applyAgentFormPatch(current: AgentFormState, patch: Partial<AgentFormState>): AgentFormState {
   const next: AgentFormState = { ...current, ...patch }
 
   if (Object.prototype.hasOwnProperty.call(patch, 'permissionMode')) {
     next.permissionMode = normalizePermissionMode(patch.permissionMode)
   }
 
-  // Tier models are editable, so an explicit plan/small split survives a primary
-  // change. But agents created before tiers were editable (and all new agents
-  // via buildCreateAgentCommand) copy the primary into both tiers. When the
-  // primary changes, a tier that still equals the old primary is almost
-  // certainly such an auto-copied default the user never customized — clear it
-  // so it follows the new primary instead of pinning the old model. A tier the
-  // user customized away from the old primary (or already empty) is preserved.
-  //
-  // When the saved baseline is known, an untouched explicit override (baseline
-  // tier non-empty and different from the baseline primary) survives even when
-  // it coincides with an intermediate primary — e.g. A/B, switch primary A→B,
-  // then B→A must keep B instead of clearing it to ''. Already-edited tiers
-  // (current !== baseline) are respected as-is.
-  if (patch.model !== undefined && patch.model !== current.model) {
-    const oldPrimary = current.model
-    for (const key of ['planModel', 'smallModel'] as const) {
-      if (Object.prototype.hasOwnProperty.call(patch, key)) continue
-      if (current[key] !== oldPrimary) continue
-      if (baseline) {
-        if (current[key] !== baseline[key]) continue
-        if (baseline[key] !== '' && baseline[key] !== baseline.model) continue
-      }
-      next[key] = ''
-    }
-  }
+  // Tier models are explicit pins: empty follows the primary, non-empty stays
+  // even when it equals the old primary. ID comparison cannot tell an
+  // auto-copied default from an explicit same-model pin once autosave advances
+  // the baseline, so never auto-clear here. Credential-route incompatibility
+  // is enforced by callers with provider context (edit dialog, config tool).
 
   return next
 }

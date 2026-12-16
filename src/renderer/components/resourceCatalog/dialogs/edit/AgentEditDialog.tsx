@@ -300,7 +300,7 @@ function AgentEditDialogContent({
     (patch: Partial<AgentFormState>) => {
       const baseline = formBaselineRef.current
       const current = buildAgentFormState(baseline, form.getValues())
-      const next = applyAgentFormPatch(current, patch, baseline)
+      const next = applyAgentFormPatch(current, patch)
       // Clear tiers the Claude Code runtime cannot honor after a primary change.
       // Valid gateway-to-gateway and same-provider subscription combinations stay.
       if (patch.model !== undefined && patch.model !== current.model) {

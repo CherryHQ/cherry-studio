@@ -94,8 +94,8 @@ describe('applyAgentFormPatch', () => {
   })
 })
 
-// Tier models are editable per agent: changing the primary model preserves an explicit plan/small split,
-// but clears auto-copied defaults that still equal the old primary so they follow the new primary.
+// Tier models are explicit pins: empty follows the primary, non-empty stays on
+// primary changes so an explicit same-model pin survives autosave baselines.
 describe('applyAgentFormPatch model change', () => {
   const agent = createAgent({ planModel: 'anthropic::claude-opus-4', smallModel: 'anthropic::claude-haiku-4' })
 
@@ -108,7 +108,7 @@ describe('applyAgentFormPatch model change', () => {
     })
   })
 
-  it('clears auto-copied tiers that still equal the old primary so they follow the new primary', () => {
+  it('preserves tiers that equal the old primary so explicit same-model pins survive', () => {
     const copied = createAgent({
       model: 'anthropic::claude-sonnet-4-5',
       planModel: 'anthropic::claude-sonnet-4-5',
@@ -117,12 +117,25 @@ describe('applyAgentFormPatch model change', () => {
     const baseline = buildInitialAgentFormState(copied)
     const next = applyAgentFormPatch(baseline, { model: 'openai::gpt-5' })
 
-    expect(next).toMatchObject({ planModel: '', smallModel: '' })
-    expect(diffAgentUpdate(baseline, next)?.dto).toEqual({
-      model: 'openai::gpt-5',
-      planModel: null,
-      smallModel: null
+    expect(next).toMatchObject({
+      planModel: 'anthropic::claude-sonnet-4-5',
+      smallModel: 'anthropic::claude-sonnet-4-5'
     })
+    expect(diffAgentUpdate(baseline, next)?.dto).toEqual({
+      model: 'openai::gpt-5'
+    })
+  })
+
+  it('preserves an explicit same-model pin across an autosave baseline advance', () => {
+    // P with no override, explicitly pin Sonnet P, autosave persists it, then
+    // P->Q must keep the explicit P instead of clearing it as an auto-copy.
+    const baseline = buildInitialAgentFormState(createAgent({ model: 'provider::p' }))
+    const pinned = applyAgentFormPatch(baseline, { planModel: 'provider::p' })
+    const savedBaseline = { ...baseline, planModel: pinned.planModel }
+    const next = applyAgentFormPatch(savedBaseline, { model: 'provider::q' })
+
+    expect(next).toMatchObject({ model: 'provider::q', planModel: 'provider::p' })
+    expect(diffAgentUpdate(savedBaseline, next)?.dto).toEqual({ model: 'provider::q' })
   })
 
   it('keeps them when the model is unchanged or another field is patched', () => {
@@ -139,19 +152,18 @@ describe('applyAgentFormPatch model change', () => {
   })
 
   it('preserves an explicit tier when the primary detours through it and back', () => {
-    // A/B, switch A->B then B->A: the second switch must not treat the explicit
-    // B as an auto-copied default of the intermediate primary.
+    // A/B, switch A->B then B->A keeps B instead of clearing it.
     const explicit = createAgent({
       model: 'provider::a',
       planModel: 'provider::b',
       smallModel: 'provider::c'
     })
     const baseline = buildInitialAgentFormState(explicit)
-    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' }, baseline)
+    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' })
 
     expect(afterFirst).toMatchObject({ model: 'provider::b', planModel: 'provider::b' })
 
-    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::a' }, baseline)
+    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::a' })
 
     expect(afterSecond).toMatchObject({ model: 'provider::a', planModel: 'provider::b', smallModel: 'provider::c' })
     expect(diffAgentUpdate(baseline, afterSecond)).toBeNull()
@@ -160,8 +172,8 @@ describe('applyAgentFormPatch model change', () => {
   it('preserves an explicit tier when the primary moves on to a third model', () => {
     const explicit = createAgent({ model: 'provider::a', planModel: 'provider::b' })
     const baseline = buildInitialAgentFormState(explicit)
-    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' }, baseline)
-    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::c' }, baseline)
+    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' })
+    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::c' })
 
     expect(afterSecond).toMatchObject({ model: 'provider::c', planModel: 'provider::b' })
   })
