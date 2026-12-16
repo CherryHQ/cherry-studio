@@ -17,6 +17,11 @@ import {
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import {
+  getUserWorkspaceId,
+  type PendingEnvironmentProvision,
+  WORKSPACE_ENVIRONMENT_CANCELLED_CODE
+} from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { cn } from '@renderer/utils/style'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -25,19 +30,12 @@ import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
 
 const logger = loggerService.withContext('WorkspaceEnvironmentAction')
 
-export const WORKSPACE_ENVIRONMENT_CANCELLED_CODE = 'WORKSPACE_ENVIRONMENT_CANCELLED'
+export { getUserWorkspaceId, type PendingEnvironmentProvision, WORKSPACE_ENVIRONMENT_CANCELLED_CODE }
 
 export interface ProvisionerInfo {
   readonly pluginId: string
   readonly provisionerId: string
   readonly labelKey: string
-}
-
-export interface PendingEnvironmentProvision {
-  readonly pluginId: string
-  readonly provisionerId: string
-  readonly labelKey: string
-  readonly options: unknown
 }
 
 export interface WorkspaceEnvironmentBarData {
@@ -60,12 +58,6 @@ const EMPTY_FETCH_STATE: WorkspaceEnvironmentFetchState = {
   workspacePath: null,
   provisioners: [],
   environments: []
-}
-
-export function getUserWorkspaceId(
-  session: Pick<AgentSessionEntity, 'workspaceId'> & { readonly workspace?: AgentSessionEntity['workspace'] | null }
-): string | null {
-  return session.workspace?.type === 'user' && session.workspaceId ? session.workspaceId : null
 }
 
 export function useWorkspaceEnvironmentBarData(

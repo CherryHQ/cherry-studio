@@ -80,6 +80,14 @@ invalid or unsafe declaration identifies the tool and keyword.
 On `google-generate-content`, any tool `enum` or `const` the Google adapter would
 still reject moves into the description with a warning naming the tool, so one
 tool schema cannot abort the whole request.
+For native Gemini, resolvable local pointers into nested schema locations are promoted
+to root `$defs` entries accepted by the Google adapter. Original tool validators stay
+unchanged. A tool with an unresolved or external reference reached by the Google converter is omitted, and a localized
+notification names it while the request continues with the remaining tools. A forced
+choice of an omitted tool is reset to automatic selection. The same omission rule
+applies when promotion would lose a nested resource scope or shared references
+exceed the local expansion limits. These limits do not reproduce the adapter's
+full serialized-size accounting.
 For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
 constraints and reports the tool name and branch location before sending the
 request if a constraint cannot be safely normalized.

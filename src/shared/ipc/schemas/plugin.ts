@@ -60,6 +60,8 @@ export const pluginMcpServerSummarySchema = z.object({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   baseUrl: z.string().optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
   sourceFile: z.string(),
   installedServerId: z.string().optional()
 })
@@ -130,6 +132,8 @@ export const localPluginCandidateSchema = z.object({
 export type LocalPluginPlacement = z.infer<typeof localPluginPlacementSchema>
 export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
 
+const settingsGenerationSchema = z.int().nonnegative()
+
 export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
@@ -191,7 +195,7 @@ export const pluginRequestSchemas = {
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({
-    input: z.object({ previewId: z.string().min(1).max(128) }).strict(),
+    input: z.object({ previewId: z.string().min(1).max(128), requireSkills: z.boolean().optional() }).strict(),
     output: pluginCatalogItemSchema
   }),
   'plugin.install.cancel': defineRoute({
@@ -204,7 +208,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.settings.get': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
-    output: z.record(z.string(), z.unknown())
+    output: z.object({ generation: settingsGenerationSchema, values: z.record(z.string(), z.unknown()) })
   }),
   'plugin.settings.set': defineRoute({
     input: z
@@ -215,17 +219,17 @@ export const pluginRequestSchemas = {
           .min(1)
           .max(MAX_PLUGIN_SETTING_KEY_LENGTH)
           .refine((key) => isValidPluginSettingKey(key), { message: 'Plugin setting key is reserved' }),
-        value: z.unknown()
+        value: z.unknown(),
+        generation: settingsGenerationSchema
       })
       .strict(),
     output: z.void()
   })
 }
 
-export type PluginStorageClearedEvent = {
-  readonly pluginId: string
-  readonly scope: 'cache' | 'data'
-}
+export type PluginStorageClearedEvent =
+  | { readonly pluginId: string; readonly scope: 'data'; readonly generation: number }
+  | { readonly pluginId: string; readonly scope: 'cache' }
 
 export type PluginEventSchemas = {
   'plugin.event': PluginEventEnvelope

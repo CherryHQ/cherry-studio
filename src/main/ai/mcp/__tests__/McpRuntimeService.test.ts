@@ -14,6 +14,7 @@ import {
 } from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,6 +26,7 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
 import type * as ExternalMcpConnectionModule from '../connections/ExternalMcpConnection'
 import type { McpConnectionEvents } from '../connections/McpConnection'
+import { mcpPackageService } from '../McpPackageService'
 
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
@@ -328,6 +330,60 @@ describe('McpRuntimeService connection ownership', () => {
       })
 
       await expect(service[method](server.id)).rejects.toBe(error)
+    }
+  )
+
+  it('allows a resource caller to cancel while a shared health probe is pending', async () => {
+    const service = new McpRuntimeService()
+    const health = createDeferred<void>()
+    const connection = { health: () => health.promise, listResources: vi.fn().mockResolvedValue([]) }
+    ;(service as any).connections.set(service.getServerKey(server), connection)
+    const controller = new AbortController()
+    const result = service.listResources(server.id, 'use', controller.signal)
+    const active = service.listResources(server.id)
+    controller.abort(new Error('paused during probe'))
+    try {
+      await expect(result).rejects.toBe(controller.signal.reason)
+    } finally {
+      health.resolve()
+      await active
+    }
+    expect(connection.listResources).toHaveBeenCalledTimes(1)
+  }, 3000)
+
+  it.each(['listResources', 'listResourceTemplates'] as const)(
+    'preserves %s cancellation when the server is also disabled',
+    async (method) => {
+      const { McpCatalogService } = await import('../McpCatalogService')
+      const catalog = new McpCatalogService()
+      const service = new McpRuntimeService()
+      vi.spyOn(catalog as any, 'runtimeService').mockReturnValue(service)
+      const controller = new AbortController()
+      const started = createDeferred<AbortSignal | undefined>()
+      const pending = createDeferred<[]>()
+      vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+        [method]: (_mode: string, signal?: AbortSignal) => {
+          started.resolve(signal)
+          return pending.promise
+        }
+      })
+      mockMainLoggerService.debug.mockClear()
+      mockMainLoggerService.error.mockClear()
+      const result = catalog[method](server.id, controller.signal)
+      const signal = await started.promise
+      getByIdMock.mockReturnValue({ ...server, isActive: false })
+      controller.abort(new Error('Chat paused'))
+      const error = new SdkError(SdkErrorCode.RequestTimeout, String(controller.signal.reason))
+      pending.reject(error)
+      await expect(result).rejects.toBe(error)
+      expect(signal).toBe(controller.signal)
+      expect(mockMainLoggerService.debug).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          failure: expect.objectContaining({ outcome: 'cancelled' })
+        })
+      )
+      expect(mockMainLoggerService.error).not.toHaveBeenCalled()
     }
   )
 
@@ -1780,16 +1836,22 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
   // otherwise the old config's tools would stay visible to agents/chat forever.
   it('clears the shared tools cache and does not refresh when restart fails', async () => {
     const service = new McpRuntimeService()
+    const onCatalogChanged = vi.fn()
+    const sub = service.onCatalogChanged(onCatalogChanged)
     vi.spyOn(service as any, 'getOrCreateConnection').mockRejectedValue(new Error('bad config'))
 
     await expect(service.restartServer('server-1')).rejects.toThrow('bad config')
+    sub.dispose()
 
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(onCatalogChanged).not.toHaveBeenCalled()
   })
 
   it('hides old tools during a slow shutdown and does not reconnect after a stop that supersedes it', async () => {
     const service = new McpRuntimeService()
+    const onCatalogChanged = vi.fn()
+    const sub = service.onCatalogChanged(onCatalogChanged)
     const exited = createDeferred<void>()
     ;(service as any).connections.set(service.getServerKey(getByIdMock('server-1')), { close: () => exited.promise })
     const connect = vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({})
@@ -1801,9 +1863,102 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     const stopping = service.stopServer('server-1')
     exited.resolve()
     await Promise.all([restarting, stopping])
+    sub.dispose()
 
     expect(connect).not.toHaveBeenCalled()
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
+    expect(onCatalogChanged).not.toHaveBeenCalled()
     expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
+  })
+
+  it('notifies prompt and resource catalog observers after restartServer reconnects', async () => {
+    const service = new McpRuntimeService()
+    const onCatalogChanged = vi.fn()
+    const sub = service.onCatalogChanged(onCatalogChanged)
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({})
+
+    await service.restartServer('server-1', null)
+    sub.dispose()
+
+    expect(mcpCatalogMock.refreshTools).toHaveBeenCalledWith('server-1')
+    expect(onCatalogChanged).toHaveBeenCalledWith({ serverId: 'server-1', kind: 'prompts' })
+    expect(onCatalogChanged).toHaveBeenCalledWith({ serverId: 'server-1', kind: 'resources' })
+  })
+
+  it('advances lastCheckedAt monotonically across rapid status transitions', () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    try {
+      const service = new McpRuntimeService()
+      service.setServerStatus('server-1', 'connected')
+      const first = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as { lastCheckedAt: number }
+
+      service.setServerStatus('server-1', 'connecting')
+      service.setServerStatus('server-1', 'connected')
+      const second = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as { lastCheckedAt: number }
+
+      expect(second.lastCheckedAt).toBeGreaterThan(first.lastCheckedAt)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+})
+
+describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
+  beforeEach(() => {
+    BaseService.resetInstances()
+    getByIdMock.mockReset()
+  })
+
+  it('resolves package preview config for stdio rows with no stored type, matching launch dispatch', async () => {
+    const { application } = await import('@application')
+    const mcpRoot = application.getPath('feature.mcp')
+    const pkgDir = path.join(mcpRoot, 'demo-pkg')
+    getByIdMock.mockReturnValue({
+      id: 'pkg-1',
+      name: 'demo-pkg',
+      command: 'node',
+      args: ['index.js'],
+      env: { USER_ONLY: '1' },
+      dxtPath: pkgDir
+    } as unknown as McpServer)
+    const resolveSpy = vi.spyOn(mcpPackageService, 'getResolvedMcpConfig').mockReturnValue({
+      command: 'bun',
+      args: [path.join(pkgDir, 'win.js')],
+      env: { PLATFORM: 'win' }
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
+        command: 'bun',
+        args: [path.join(pkgDir, 'win.js')],
+        env: { USER_ONLY: '1', PLATFORM: 'win' }
+      })
+    } finally {
+      resolveSpy.mockRestore()
+    }
+  })
+
+  it('returns null for URL rows or out-of-root dxtPath values', async () => {
+    const { application } = await import('@application')
+    const mcpRoot = application.getPath('feature.mcp')
+    const service = new McpRuntimeService()
+
+    getByIdMock.mockReturnValue({
+      id: 'url-1',
+      name: 'remote',
+      baseUrl: 'https://example.com/mcp',
+      command: 'node',
+      dxtPath: path.join(mcpRoot, 'demo-pkg')
+    } as unknown as McpServer)
+    expect(service.getEffectivePackageLaunchConfig('url-1')).toBeNull()
+
+    getByIdMock.mockReturnValue({
+      id: 'escape-1',
+      name: 'escape',
+      command: 'node',
+      dxtPath: path.resolve(mcpRoot, '..', 'outside-pkg')
+    } as unknown as McpServer)
+    expect(service.getEffectivePackageLaunchConfig('escape-1')).toBeNull()
   })
 })

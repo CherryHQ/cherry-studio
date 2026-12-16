@@ -865,4 +865,31 @@ describe('runAgentTask', () => {
       vi.useRealTimers()
     }
   })
+
+  it('aborts session preparation and marks timeout when per-task timeout fires during openTaskRunSession', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
+      vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
+      vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+      mockOpenRunSession.mockImplementationOnce(
+        ({ signal }: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          })
+      )
+
+      const ctx = makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 1 } })
+      const promise = runAgentTask(ctx)
+      const assertion = expect(promise).rejects.toThrow('Task timed out after 1 minute(s)')
+
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      await assertion
+      expect(vi.mocked(ctx.patchMetadata)).toHaveBeenCalledWith({ taskFailureReason: 'timeout' })
+      expect(mockStartRun).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

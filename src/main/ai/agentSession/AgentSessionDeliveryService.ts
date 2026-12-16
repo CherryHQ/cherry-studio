@@ -1,4 +1,5 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
@@ -8,6 +9,7 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
@@ -48,6 +50,12 @@ export type AcceptSessionDeliveryInput = {
   receiverSessionId: string
   content: string
   replyPolicy?: 'none' | 'completion'
+  wakeupKind?: 'mcp-task' | 'mcp-events'
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
+  permissionModeOverride?: AgentPermissionMode
+  beforePersist?: (tx: DbOrTx) => void
+  onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
   /** Marks a scheduled task run's report; its relay turn streams to the task's channels. */
   scheduledRun?: AgentSessionScheduledRun
 }

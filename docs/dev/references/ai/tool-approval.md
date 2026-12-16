@@ -29,6 +29,10 @@ sources:
   - src/main/ai/runtime/piDurable/piApprovalFacts.ts
   - packages/agent-behavior/src/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
+  - src/main/ai/toolApproval/toolGuards.ts
+  - src/main/ai/toolApproval/dependencyGuard.ts
+  - src/main/ai/toolApproval/userDataSqliteGuard.ts
+  - src/main/ai/runtime/claudeCode/guardRules.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
   - src/main/ai/mcp/McpRuntimeService.ts
   - src/main/ai/mcp/mcpRequestOptions.ts
@@ -478,6 +482,17 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 | `disabledTools` | Tools are omitted from exposure, and runtime calls are rejected; this is not an approval decision (`src/main/ai/tools/adapters/claudeCode/agentTools.ts:77`, `src/main/ai/mcp/McpRuntimeService.ts:728`). |
 | Explicit `updatedInput` from another caller | The decision adapter accepts replacement input; argument fidelity above describes this dialog, not every possible approval sender (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`). |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |
+
+## Shared built-in tool guards
+
+Claude Code and Pi Durable share the implementations for dependency-install checks
+and protection against writes to user SQLite data. Each runtime supplies its own
+invocation context to these checks; the rules run in-process, not as user shell hooks.
+
+| Check | Shared implementation | Claude Code adapter | Pi Durable adapter |
+|---|---|---|---|
+| Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
+| User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
 
 ## Why this design
 

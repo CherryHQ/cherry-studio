@@ -196,98 +196,109 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     currentReuse.enabled &&
     currentReuse.revision === expectedReuseRevision
   const reuseBinding = reuseIsCurrent && scheduleId ? { scheduleId, reuseRevision: expectedReuseRevision } : null
-  const { session, context, boundSessionId } = await openTaskRunSession({
-    agent,
-    scheduleId,
-    name: taskName ?? 'Scheduled task',
-    workspace,
-    reuseBinding,
-    signal: ctx.signal
-  })
-  // Link the session before honoring a cancellation, so retention still finds it.
-  recordRunSession(ctx.jobId, session.id, context)
-  ctx.signal.throwIfAborted()
+  const { signal: runSignal, dispose, timedOut } = makeRunSignal(ctx.signal, timeoutMinutes)
+  const startTimeMs = Date.now()
   // Snapshot the task's configured recipients before starting the run. Adapter availability affects
   // delivery, not authority: a temporarily disconnected configured channel must not hide `notify`.
   const subscribedChannels = scheduleId
     ? agentChannelService.getSubscribedChannels(scheduleId).filter((channel) => channel.agentId === agentId)
     : []
-  const trustedNotifyChannels = subscribedChannels
-    .map((channel) => ({ id: channel.id, type: channel.type }))
-    .sort((left, right) => left.id.localeCompare(right.id))
-
-  const { signal: runSignal, dispose, timedOut } = makeRunSignal(ctx.signal, timeoutMinutes)
-  const startTimeMs = Date.now()
-
-  let resolveExecution!: (textParts: string[]) => void
-  let rejectExecution!: (err: unknown) => void
-  const executionDone = new Promise<string[]>((resolve, reject) => {
-    resolveExecution = resolve
-    rejectExecution = reject
-  })
-  const topicId = buildAgentSessionTopicId(session.id)
   let pausedStatus: 'cancelled' | 'interrupted' | undefined
-  let completionActive = true
-  const complete = (settle: () => void) => {
-    if (!completionActive) return
-    completionActive = false
-    // `startRuntimeTurn` carries ordinary listeners into a queued successor. Remove this fire's
-    // task listener synchronously, before the later runtime terminal listener can launch it.
-    application.get('AiStreamManager').removeListener(topicId, `agent-task:${scheduleId ?? ctx.jobId}`)
-    settle()
-  }
-  const sentinel: StreamListener = {
-    id: `agent-task:${scheduleId ?? ctx.jobId}`,
-    ownsTaskResult: true,
-    onChunk() {},
-    onDone(result) {
-      complete(() =>
-        resolveExecution(result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])) ?? [])
-      )
-    },
-    onPaused(result) {
-      if (runSignal.aborted) {
-        const reason = runSignal.reason
-        complete(() => rejectExecution(reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted'))))
-        return
-      }
-      pausedStatus =
-        result.reason === 'user-requested' || result.reason === 'remote-cancel' ? 'cancelled' : 'interrupted'
-      complete(() => rejectExecution(new Error('Task interrupted')))
-      if (pausedStatus === 'cancelled') {
-        void application
-          .get('JobManager')
-          .cancel(ctx.jobId, result.reason)
-          .catch((error) => {
-            logger.warn('Failed to settle stopped task as cancelled', { jobId: ctx.jobId, error })
-          })
-      }
-    },
-    onError(result) {
-      complete(() => rejectExecution(new Error(result.error.message ?? 'Execution failed')))
-    },
-    // Terminal dispatch calls this before every event. `complete()` is only reached by that
-    // terminal callback, then removes the listener synchronously before a queued successor starts.
-    isAlive: () => completionActive
-  }
-
-  // On JobManager cancel or per-task timeout, stop the upstream run: the execution's
-  // own controller never sees `runSignal`, so abort the live stream and settle
-  // `executionDone` here — otherwise the handler promise leaks until the JobManager's
-  // force-finalize timeout.
-  const onRunAbort = () => {
-    if (!completionActive) return
-    completionActive = false
-    application.get('AiStreamManager').removeListener(topicId, sentinel.id)
-    const reason = runSignal.reason
-    application
-      .get('AiStreamManager')
-      .abort(topicId, reason instanceof Error ? reason.message : String(reason ?? 'task-aborted'))
-    rejectExecution(reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted')))
-  }
-  let runError: Error | null = null
+  let removeRunAbort: (() => void) | undefined
+  let session!: AgentSessionEntity
+  let boundSessionId: string | null = null
   let replyParts: string[] = []
   try {
+    const opened = await openTaskRunSession({
+      agent,
+      scheduleId,
+      name: taskName ?? 'Scheduled task',
+      workspace,
+      reuseBinding,
+      signal: runSignal
+    })
+    session = opened.session
+    boundSessionId = opened.boundSessionId
+    const context = opened.context
+    // Link the session before honoring a cancellation, so retention still finds it.
+    recordRunSession(ctx.jobId, session.id, context)
+    runSignal.throwIfAborted()
+    const trustedNotifyChannels = subscribedChannels
+      .map((channel) => ({ id: channel.id, type: channel.type }))
+      .sort((left, right) => left.id.localeCompare(right.id))
+
+    let resolveExecution!: (textParts: string[]) => void
+    let rejectExecution!: (err: unknown) => void
+    const executionDone = new Promise<string[]>((resolve, reject) => {
+      resolveExecution = resolve
+      rejectExecution = reject
+    })
+    const topicId = buildAgentSessionTopicId(session.id)
+    let completionActive = true
+    const complete = (settle: () => void) => {
+      if (!completionActive) return
+      completionActive = false
+      // `startRuntimeTurn` carries ordinary listeners into a queued successor. Remove this fire's
+      // task listener synchronously, before the later runtime terminal listener can launch it.
+      application.get('AiStreamManager').removeListener(topicId, `agent-task:${scheduleId ?? ctx.jobId}`)
+      settle()
+    }
+    const sentinel: StreamListener = {
+      id: `agent-task:${scheduleId ?? ctx.jobId}`,
+      ownsTaskResult: true,
+      onChunk() {},
+      // Stream manager already snapshots and invokes every listener, including the
+      // channel sinks. Re-invoking them here delivered each cron result twice.
+      onDone(result) {
+        complete(() =>
+          resolveExecution(
+            result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])) ?? []
+          )
+        )
+      },
+      onPaused(result) {
+        if (runSignal.aborted) {
+          const reason = runSignal.reason
+          complete(() =>
+            rejectExecution(reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted')))
+          )
+          return
+        }
+        pausedStatus =
+          result.reason === 'user-requested' || result.reason === 'remote-cancel' ? 'cancelled' : 'interrupted'
+        complete(() => rejectExecution(new Error('Task interrupted')))
+        if (pausedStatus === 'cancelled') {
+          void application
+            .get('JobManager')
+            .cancel(ctx.jobId, result.reason)
+            .catch((error) => {
+              logger.warn('Failed to settle stopped task as cancelled', { jobId: ctx.jobId, error })
+            })
+        }
+      },
+      onError(result) {
+        complete(() => rejectExecution(new Error(result.error.message ?? 'Execution failed')))
+      },
+      // Terminal dispatch calls this before every event. `complete()` is only reached by that
+      // terminal callback, then removes the listener synchronously before a queued successor starts.
+      isAlive: () => completionActive
+    }
+
+    // On JobManager cancel or per-task timeout, stop the upstream run: the execution's
+    // own controller never sees `runSignal`, so abort the live stream and settle
+    // `executionDone` here — otherwise the handler promise leaks until the JobManager's
+    // force-finalize timeout.
+    const onRunAbort = () => {
+      if (!completionActive) return
+      completionActive = false
+      application.get('AiStreamManager').removeListener(topicId, sentinel.id)
+      const reason = runSignal.reason
+      application
+        .get('AiStreamManager')
+        .abort(topicId, reason instanceof Error ? reason.message : String(reason ?? 'task-aborted'))
+      rejectExecution(reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted')))
+    }
+
     // Write both keys even without a context: metadata merges, and a replay must not keep the last attempt's.
     await ctx.patchMetadata({
       sessionId: session.id,
@@ -316,11 +327,14 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     // dispatch lock, the topic may legitimately belong to a user's live turn; aborting there
     // would kill exactly the stream that `requireIdle` is meant to stand down from.
     if (runSignal.aborted) onRunAbort()
-    else runSignal.addEventListener('abort', onRunAbort, { once: true })
+    else {
+      runSignal.addEventListener('abort', onRunAbort, { once: true })
+      removeRunAbort = () => runSignal.removeEventListener('abort', onRunAbort)
+    }
 
     replyParts = await executionDone
   } catch (err) {
-    runError = err instanceof Error ? err : new Error(String(err))
+    const runError = err instanceof Error ? err : new Error(String(err))
     if (pausedStatus) await ctx.patchMetadata({ taskResultStatus: pausedStatus })
     else if (timedOut()) await ctx.patchMetadata({ taskFailureReason: 'timeout' })
     if (!runSignal.aborted && !pausedStatus && subscribedChannels.length > 0) {
@@ -332,7 +346,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     }
     throw runError
   } finally {
-    runSignal.removeEventListener('abort', onRunAbort)
+    removeRunAbort?.()
     dispose()
   }
 

@@ -74,7 +74,11 @@ import {
   WORKSPACE_ROOT_ID
 } from './artifactPanePath'
 import { ArtifactPaneRefreshButton } from './ArtifactPaneRefreshButton'
-import { ArtifactPaneSettingsMenu, useFilePaneSettings } from './ArtifactPaneSettingsMenu'
+import {
+  ArtifactPaneSettingsMenu,
+  ArtifactPaneSettingsMenuItems,
+  useFilePaneSettings
+} from './ArtifactPaneSettingsMenu'
 import {
   type ArtifactFileTreeErrorKind,
   type ArtifactFileTreeModel,
@@ -169,6 +173,7 @@ interface ArtifactPaneViewProps {
   paneTitle: ReactNode
   paneActions: ReactNode
   renderHeader?: (controls: ReactNode) => ReactNode
+  renderHeaderMenu?: (items: ReactNode) => ReactNode
   workspacePath?: string
   previewFileSelection?: ArtifactPaneFileSelection | null
   onPreviewClose: () => void
@@ -705,10 +710,14 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   const treeToggleOnRight = isWide && paneSettings.treePosition === 'right'
   const paneHeader = props.renderHeader ? (
     props.renderHeader(
-      <>
-        {treeToggle}
-        <ArtifactPaneSettingsMenu buttonClassName={TOOLBAR_BUTTON_CLASS} wordWrapUnavailable={wordWrapUnavailable} />
-      </>
+      props.renderHeaderMenu ? (
+        treeToggle
+      ) : (
+        <>
+          {treeToggle}
+          <ArtifactPaneSettingsMenu buttonClassName={TOOLBAR_BUTTON_CLASS} wordWrapUnavailable={wordWrapUnavailable} />
+        </>
+      )
     )
   ) : (
     <div
@@ -998,7 +1007,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
           searchClearLabel={t('common.clear')}
           getMenuItems={getFileTreeMenuItems}
           showFolderIcons={false}
-          stuckFolderBackground="var(--chat-message-well-solid)"
+          stuckFolderBackground="oklch(from var(--background) l c h / 1)"
           emptyState={
             <div className="px-2 py-3 text-xs text-muted-foreground">
               {treeErrorKeys
@@ -1034,6 +1043,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
         {paneHeader}
         <EmptyState
+          className="[&_h3]:font-medium [&_h3]:text-foreground"
           icon={Sparkles}
           title={t('agent.preview_pane.empty.title')}
           description={t('agent.preview_pane.empty.description')}
@@ -1062,7 +1072,12 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       )}
       <div data-artifact-file-tree-scroll-region className="min-h-0 flex-1 overflow-hidden">
         {treeErrorKeys && model.filteredTree.length === 0 ? (
-          <EmptyState icon={AlertCircle} title={t(treeErrorKeys.title)} description={t(treeErrorKeys.description)} />
+          <EmptyState
+            className="[&_h3]:font-medium [&_h3]:text-foreground"
+            icon={AlertCircle}
+            title={t(treeErrorKeys.title)}
+            description={t(treeErrorKeys.description)}
+          />
         ) : (
           fileTreeContent
         )}
@@ -1074,6 +1089,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       {isWide && !overlaySelection ? (
         <div className="flex h-full min-w-0 flex-1">
           <EmptyState
+            className="[&_h3]:font-medium [&_h3]:text-foreground"
             icon={Folder}
             title={t('agent.preview_pane.no_file_selected.title')}
             description={t('agent.preview_pane.no_file_selected.description')}
@@ -1087,6 +1103,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   return (
     <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
       {paneHeader}
+      {props.renderHeaderMenu?.(<ArtifactPaneSettingsMenuItems wordWrapUnavailable={wordWrapUnavailable} />)}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {isSplit ? (
           // Swapping panel order inside a live group loops the layout, so a position change remounts it.

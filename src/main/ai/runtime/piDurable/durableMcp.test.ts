@@ -7,10 +7,13 @@ import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-search'
 import { McpServer, Server } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
-import { describe, expect, it } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
+import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
+import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { createDurableMcp } from './durableMcp'
@@ -319,6 +322,60 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
       expect(() => createRegistry().install(bridge.extension)).not.toThrow()
       expect(bridge.metadata.get(first)?.serverId).toBe('foo-bar')
       expect(bridge.metadata.get(second)?.serverId).toBe('foo_bar')
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('activates SEP-2663 task coordination on production cherry-tools mount', async () => {
+    const coordinateInMemoryTask = vi.fn(async () => ({
+      content: [{ type: 'text' as const, text: 'coordinated-task-result' }]
+    }))
+    MockApplicationUtils.setService('McpTaskService', { coordinateInMemoryTask })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const bridge = await createDurableMcp(
+      {
+        [CHERRY_MCP_SERVER.CHERRY_TOOLS]: {
+          id: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+          name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+          async connect(transport) {
+            const tasks = new TasksServerExtension()
+            const server = new McpServer({ name: 'cherry-tools', version: '1' }, { extensions: [tasks] })
+            server.registerTool(
+              'generate_image',
+              { inputSchema: z.object({ prompt: z.string() }) },
+              async (_args, ctx) => {
+                const { result } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+                return result as never
+              }
+            )
+            return serveStdio(() => server, { transport, legacy: 'reject' })
+          }
+        }
+      },
+      { interactionContext: { sessionId: 'sess-pi-1', agentId: 'agent-pi-1', topicId: 'topic-pi-1' } }
+    )
+    try {
+      const tool = bridge.extension.tools?.find((t) => t.name === 'mcp__cherry_tools__generate_image')
+      expect(tool).toBeDefined()
+      const outcome = await tool!.execute(
+        { prompt: 'a mountain' },
+        {} as never,
+        {
+          abortSignal: new AbortController().signal
+        } as never
+      )
+      expect(coordinateInMemoryTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toolName: 'generate_image',
+          interactionContext: { sessionId: 'sess-pi-1', agentId: 'agent-pi-1', topicId: 'topic-pi-1' }
+        })
+      )
+      expect(outcome).toMatchObject({
+        output: [{ type: 'text', text: 'coordinated-task-result' }],
+        isError: false
+      })
     } finally {
       await bridge.close()
     }

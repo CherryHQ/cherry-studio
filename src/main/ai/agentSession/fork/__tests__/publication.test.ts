@@ -907,4 +907,26 @@ describe('Agent fork publication', () => {
     expect(await readdir(forkRoot)).toEqual([])
     expect(dbh.db.select().from(appStateTable).all()).toEqual([])
   })
+
+  it('aborts a task-run fork when the caller signal aborts before publication', async () => {
+    const entered = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    beforeForkResult = async (input) => {
+      entered.resolve()
+      await new Promise<void>((resolve) => input.signal.addEventListener('abort', () => resolve(), { once: true }))
+    }
+
+    const pending = new AgentSessionForkOperations().fork(
+      sessionId,
+      messageId,
+      { taskId: 'task-1', name: 'Digest' },
+      controller.signal
+    )
+    await entered.promise
+    controller.abort(new Error('task timed out'))
+
+    await expect(pending).rejects.toThrow('task timed out')
+    expect(dbh.db.select({ id: agentSessionTable.id }).from(agentSessionTable).all()).toEqual([{ id: sessionId }])
+    expect(await readForkResources()).toEqual([])
+  })
 })

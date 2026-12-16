@@ -1003,7 +1003,7 @@ describe('AgentSessionMessageService', () => {
       }
     }
 
-    it('keeps the task title across imported messages in source order despite inverted timestamps (#27831)', () => {
+    it.each(['Verify plan title order', '20261216'])('keeps "%s" despite inverted timestamps (#27831)', (subject) => {
       application.get('DbService').withWriteTx((tx) => {
         agentSessionMessageService.importMessagesTx(tx, SESSION_ID, [
           {
@@ -1016,7 +1016,7 @@ describe('AgentSessionMessageService', () => {
             provenance: { source: 'claude-code', sourceOrder: 0 }
           },
           {
-            ...assistant('claude-z-create', 200, createTask('Verify plan title order')),
+            ...assistant('claude-z-create', 200, createTask(subject)),
             provenance: { source: 'claude-code', sourceOrder: 1 }
           },
           {
@@ -1029,8 +1029,8 @@ describe('AgentSessionMessageService', () => {
       const deferred = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
       for (const { items } of [deferred, agentSessionMessageService.listSessionMessages(SESSION_ID)]) {
         expect(items.map((row) => row.id)).toEqual(['claude-a-complete', 'claude-z-create', 'claude-user'])
-        expect(items[1].data.parts?.at(-1)).toEqual(taskPlan('Verify plan title order', 'pending'))
-        expect(items[0].data.parts?.at(-1)).toEqual(taskPlan('Verify plan title order', 'completed'))
+        expect(items[1].data.parts?.at(-1)).toEqual(taskPlan(subject, 'pending'))
+        expect(items[0].data.parts?.at(-1)).toEqual(taskPlan(subject, 'completed'))
       }
       expect(deferred.items[0].partIds?.at(-1)).toBe('task-plan:claude-a-complete')
       expect(deferred.items[0].partPositions?.at(-1)).toBeNull()
@@ -1041,6 +1041,40 @@ describe('AgentSessionMessageService', () => {
         deferToolOutputs: true
       })
       expect(deferredSingle?.data.parts?.at(-1)).toEqual(taskPlan('24', 'completed'))
+    })
+
+    it.each(['Verify the plan', '20261216', '24'])('keeps "%s" after a backdated description update', (subject) => {
+      const update: CherryMessagePart = {
+        type: 'dynamic-tool',
+        toolCallId: 'progress',
+        toolName: 'TaskUpdate',
+        state: 'output-available',
+        input: { taskId: '24', description: 'Check both history readers', status: 'in_progress' },
+        output: { success: true }
+      }
+      const messages = [
+        assistant('create', 200, createTask(subject)),
+        assistant('progress', 100, update),
+        assistant('complete', 300, completeTask)
+      ]
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(
+          tx,
+          SESSION_ID,
+          messages.map((message, sourceOrder) => ({ ...message, provenance: { source: 'claude-code', sourceOrder } }))
+        )
+      })
+
+      for (const deferToolOutputs of [false, true]) {
+        const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs })
+        const completion = items.find((item) => item.id === 'complete')
+        expect(completion?.data.parts?.at(-1)).toMatchObject({
+          type: 'data-agent-plan',
+          data: {
+            entries: [{ id: '24', content: subject, activeForm: 'Check both history readers', status: 'completed' }]
+          }
+        })
+      }
     })
 
     it('replays an imported creation before a native completion with an earlier timestamp', () => {

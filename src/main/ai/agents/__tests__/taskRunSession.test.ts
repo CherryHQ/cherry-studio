@@ -131,11 +131,12 @@ describe('openTaskRunSession', () => {
     )
     mocks.forkSession.mockResolvedValue(forked.id)
 
-    const { session, context, boundSessionId } = await open(true)
+    const controller = new AbortController()
+    const { session, context, boundSessionId } = await open(true, controller.signal)
 
     expect(boundSessionId).toBe('bound')
     expect(mocks.forkPoint).toHaveBeenCalledWith('bound', 'pi-durable')
-    expect(mocks.forkSession).toHaveBeenCalledWith('bound', 'reply-7', { taskId, name: 'Digest' })
+    expect(mocks.forkSession).toHaveBeenCalledWith('bound', 'reply-7', { taskId, name: 'Digest' }, controller.signal)
     expect(context).toEqual({ source: 'fork' })
     expect(session.id).toBe(forked.id)
   })

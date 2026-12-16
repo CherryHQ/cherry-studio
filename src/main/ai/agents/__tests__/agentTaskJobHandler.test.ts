@@ -310,32 +310,14 @@ describe('AgentTaskJobHandler', () => {
 
       await agentTaskJobHandler.onSettled?.(makeSettled({ status: 'failed' }))
 
-      expect(jobService.listRecentTerminalByScheduleId).toHaveBeenCalledWith('s1', 200)
+      expect(jobService.listRecentTerminalByScheduleId).toHaveBeenCalledWith('s1', 3, {
+        excludeOutputReasonCode: AGENT_TASK_RUN_COALESCED_REASON
+      })
       expect(jobScheduleService.getById('s1')).toMatchObject({
         enabled: false,
         metadata: { circuitBreakerPaused: true }
       })
       expect(syncTimerSpy).toHaveBeenCalledWith('s1')
-    })
-
-    // Catches coalesced fires, which never ran, keeping a task that keeps failing from pausing.
-    it('pauses after 3 failures with coalesced fires between them', async () => {
-      const coalesced = (id: string) => ({
-        ...makeTerminal('completed', id),
-        output: { kind: 'skipped', result: 'Skipped', reasonCode: AGENT_TASK_RUN_COALESCED_REASON }
-      })
-      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([
-        makeTerminal('failed', 'a'),
-        coalesced('x'),
-        makeTerminal('failed', 'b'),
-        coalesced('y'),
-        coalesced('z'),
-        makeTerminal('failed', 'c')
-      ])
-
-      await agentTaskJobHandler.onSettled?.(makeSettled({ status: 'failed' }))
-
-      expect(jobScheduleService.getById('s1')).toMatchObject({ enabled: false })
     })
 
     it('does not pause when the latest is failed but a recent one is completed', async () => {

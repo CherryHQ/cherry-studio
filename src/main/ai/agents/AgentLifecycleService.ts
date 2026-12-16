@@ -6,6 +6,10 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
+import {
+  evictAgentWorkbenchTabGroups,
+  initAgentWorkbenchTabGroupsStore
+} from '@data/services/agentWorkbenchTabGroupsStore'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
@@ -74,6 +78,7 @@ export class AgentLifecycleService extends BaseService {
 
   protected override onInit(): void {
     this.isShuttingDown = false
+    this.registerDisposable(initAgentWorkbenchTabGroupsStore())
     this.registerDisposable(
       application
         .get('PluginRegistryService')
@@ -675,14 +680,12 @@ export class AgentLifecycleService extends BaseService {
       const agentSessionIds = agentSessionService.listIdsByAgent(agentId)
       await application.get('AgentDelegationService').cancelOwnedBy(agentSessionIds)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionIds)
-      const tokensBySession =
-        permanent && targetState === 'active' && deleteSessions
-          ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionIds)
-          : new Map<string, Set<string>>()
-      const envBySession =
-        permanent && deleteSessions
-          ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(agentSessionIds)
-          : new Map<string, string>()
+      const tokensBySession = permanent
+        ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionIds)
+        : new Map<string, Set<string>>()
+      const envBySession = permanent
+        ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(agentSessionIds)
+        : new Map<string, string>()
       const archiveHold =
         !permanent && deleteSessions && workspaces.length > 0
           ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
@@ -708,24 +711,28 @@ export class AgentLifecycleService extends BaseService {
         result.affectedSessionIds.forEach((sessionId) =>
           manager.pauseRuntimeTurn(buildAgentSessionTopicId(sessionId), 'target-agent-deleted')
         )
+        const purgedSessionIds = result.purgedSessionIds ?? (deleteSessions ? (result.deletedSessionIds ?? []) : [])
+        const retainedSessionIds = result.retainedSessionIds ?? (deleteSessions ? [] : result.affectedSessionIds)
         // Sessions that outlive the agent (trashed or permanently deleted) keep
         // their queue — kick it so pending deliveries re-evaluate against the gone agent.
         await this.finishDeletion(
           result.affectedSessionIds,
           result.deliveryResults,
-          deleteSessions ? [] : result.affectedSessionIds,
+          retainedSessionIds,
           !permanent && deleteSessions
         )
         await this.removePurgedSystemWorkspaces(
           workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
         )
-        if (permanent && targetState === 'active' && deleteSessions) {
-          await reclaimPurgedRuntimeSessions(
-            resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
-          )
+        if (permanent && purgedSessionIds.length > 0) {
+          await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedSessionIds, tokensBySession))
         }
         if (permanent && deleteSessions) {
-          const deletedEnvIds = collectEnvironmentIds(envBySession, result.deletedSessionIds ?? [])
+          const deletedSessionIds = result.deletedSessionIds ?? []
+          if (deletedSessionIds.length > 0) evictAgentWorkbenchTabGroups(deletedSessionIds)
+        }
+        if (permanent && purgedSessionIds.length > 0) {
+          const deletedEnvIds = collectEnvironmentIds(envBySession, purgedSessionIds)
           if (deletedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(deletedEnvIds)
         }
         return {

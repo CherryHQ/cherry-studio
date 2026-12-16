@@ -1039,6 +1039,23 @@ describe('local agent settings navigation', () => {
   })
 
   it.each([
+    ['Codebuddy Code', 'WorkBuddy Code'],
+    ['CodeBuddy Code', 'WorkBuddy Code'],
+    ['My coding assistant', 'My coding assistant']
+  ])('uses the displayed name when canceling disable for %s', async (savedName, expectedName) => {
+    navigation.search = { id: 'codebuddy-code' }
+    publishAgent(localAgent(savedName, { presetId: 'codebuddy-code' }))
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+    render(<LocalAgentDirectory />)
+
+    const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
+    await userEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(vi.mocked(popup.confirm).mock.calls.at(-1)?.[0].title).toBe(`停用 ${expectedName} 并归档其对话？`)
+    expect(toggle).toBeChecked()
+  })
+
+  it.each([
     ['opencode', 'ai.local_agents.web_stop', false],
     ['codebuddy-code', 'ai.codebuddy_web.stop', false],
     ['hermes', 'hermes_dashboard.stop', false],

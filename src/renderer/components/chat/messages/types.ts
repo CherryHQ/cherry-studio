@@ -253,6 +253,7 @@ export interface MessageListItem {
   localTurnUsage?: LocalAgentTurnUsage
   stats?: MessageStats
   delivery?: AgentSessionDelivery
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   /** A forked copy of a task run's report, which has no delivery. */
   scheduledRunReport?: AgentSessionScheduledRun
   waitingForModel?: boolean

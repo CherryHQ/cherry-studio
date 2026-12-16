@@ -61,9 +61,13 @@ export class TerminalSearch {
     if (this.closed || ['capacity', 'failed', 'unavailable'].includes(this.projection.status)) return this.projection
     try {
       if (this.scope.kind === 'terminal') {
-        const result = this.core.advanceSearch(this.id, viewport || this.mutation !== mutation || this.feedRequired)
+        let result = this.core.advanceSearch(this.id, viewport || this.mutation !== mutation || this.feedRequired)
         this.feedRequired = result.status === 'feed-required'
         this.mutation = mutation
+        if (result.status === 'complete' && result.count > 0 && !result.selected) {
+          // Ghostty numbers matches newest first, so previous starts at the top.
+          result = this.core.navigateSearch(this.id, 'previous')
+        }
         this.projection = {
           ...this.projection,
           status: result.status === 'complete' ? 'caught-up' : 'searching',
@@ -97,11 +101,12 @@ export class TerminalSearch {
           position += needle.length
         }
         this.blockMatches = matches
+        const selectedIndex = Math.min(this.projection.selected?.index ?? 0, matches.length - 1)
         this.projection = {
           ...this.projection,
           status: matches.length === 2000 ? 'limited' : 'caught-up',
           count: matches.length,
-          selected: null,
+          selected: matches[selectedIndex] ?? null,
           matches: matches.flatMap((value) => (value?.range ? [value.range] : [])),
           highlightsLimited: matches.length === 2000 || matches.some((match) => !match?.range),
           partial: read.partial.length > 0

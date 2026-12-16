@@ -56,7 +56,7 @@ export async function openTaskRunSession(params: {
   try {
     const sessionId = await application
       .get('AgentSessionRuntimeService')
-      .forkSession(bound.id, point.messageId, { taskId: reuseBinding.scheduleId, name })
+      .forkSession(bound.id, point.messageId, { taskId: reuseBinding.scheduleId, name }, signal)
     return { session: agentSessionService.getById(sessionId), context: { source: 'fork' }, boundSessionId: bound.id }
   } catch (error) {
     // A cancelled run stops here instead of opening another session to start over.

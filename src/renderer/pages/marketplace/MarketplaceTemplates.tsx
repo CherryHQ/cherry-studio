@@ -1,11 +1,13 @@
-import { FileText, Plus } from 'lucide-react'
+import { Check, Copy, FileText, Plus } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Dialog, EmojiIcon } from '@cherrystudio/ui'
 import { ResourceCreateWizard } from '@renderer/components/resourceCatalog/dialogs/create'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
+import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { toast } from '@renderer/services/toast'
 import type { MarketplaceTemplate } from '@renderer/types/marketplace'
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
 
@@ -23,6 +25,39 @@ import {
 } from './MarketplaceComponents'
 import { groupTranslations } from './marketplaceGroupTranslations'
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
+
+function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemplate; detail?: boolean }) {
+  const { t } = useTranslation()
+  const [copied, setCopied] = useTemporaryValue(false)
+  const copyText = item.description.trim() ? item.description : item.prompt
+  if (!copyText.trim()) return detail ? <span /> : null
+
+  const copyLabel = t('marketplace.copy_description')
+  const title = copied ? t('common.copied') : copyLabel
+  const icon = copied ? <Check className="lucide-custom size-4 text-success" /> : <Copy className="size-4" />
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(copyText)
+      setCopied(true)
+      toast.success(t('message.copy.success'))
+    } catch {
+      setCopied(false)
+      toast.error(t('common.copy_failed'))
+    }
+  }
+
+  return detail ? (
+    <Button variant="ghost" size="sm" onClick={handleCopy}>
+      {icon}
+      {title}
+    </Button>
+  ) : (
+    <MarketplaceCardAction title={title} aria-label={`${copyLabel}: ${item.name}`} onClick={handleCopy}>
+      {icon}
+    </MarketplaceCardAction>
+  )
+}
 
 const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
   item,
@@ -47,6 +82,7 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
     <MarketplaceCard
       name={item.name}
       description={description}
+      selectableDescription
       icon={
         <div className="size-10 shrink-0">
           <EmojiIcon emoji={item.avatar} fluid className="rounded-xl" />
@@ -54,12 +90,15 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
       }
       onOpen={(event) => onOpen(item, event)}
       action={
-        <MarketplaceCardAction
-          title={addLabel}
-          aria-label={addLabel + ': ' + item.name}
-          onClick={(event) => onAdd(item, event)}>
-          <Plus className="size-4" />
-        </MarketplaceCardAction>
+        <>
+          <CopyDescriptionButton item={item} />
+          <MarketplaceCardAction
+            title={addLabel}
+            aria-label={addLabel + ': ' + item.name}
+            onClick={(event) => onAdd(item, event)}>
+            <Plus className="size-4" />
+          </MarketplaceCardAction>
+        </>
       }>
       {item.groups.length ? (
         <div className="mt-1 flex min-w-0 items-center gap-2">
@@ -213,7 +252,7 @@ export function MarketplaceTemplates({
                   />
                 ) : null}
                 {selected.description ? (
-                  <p className="text-muted-foreground text-sm leading-6 break-words whitespace-pre-wrap">
+                  <p className="text-muted-foreground text-sm leading-6 break-words whitespace-pre-wrap cursor-text select-text">
                     {selected.description}
                   </p>
                 ) : null}
@@ -223,14 +262,14 @@ export function MarketplaceTemplates({
                       <FileText className="text-foreground-tertiary size-3.5" />
                       {t('marketplace.instructions')}
                     </h3>
-                    <p className="text-muted-foreground text-sm leading-6 break-words whitespace-pre-wrap">
+                    <p className="text-muted-foreground text-sm leading-6 break-words whitespace-pre-wrap cursor-text select-text">
                       {selected.prompt}
                     </p>
                   </section>
                 ) : null}
               </MarketplaceDetailBody>
               <MarketplaceDetailFooter>
-                <span />
+                <CopyDescriptionButton item={selected} detail />
                 <Button size="sm" onClick={() => add(selected)}>
                   <Plus className="size-4" />
                   {t('common.add')}

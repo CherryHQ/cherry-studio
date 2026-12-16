@@ -8,8 +8,7 @@ import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 import type {
   ReadToolInput as ReadToolInputType,
   ReadToolOutput as ReadToolOutputType,
-  ResolvedAgentToolPresentation,
-  TextOutput
+  ResolvedAgentToolPresentation
 } from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
@@ -52,17 +51,28 @@ const getReadImages = (output: unknown): Array<{ data: string; mimeType: string 
   })
 }
 
+const extractReadText = (item: unknown): string | null => {
+  if (!isRecord(item)) return null
+  if (item.type === 'text' && typeof item.text === 'string') {
+    return removeSystemReminderTags(item.text)
+  }
+  if (item.type === 'content' && isRecord(item.content)) {
+    const inner = item.content
+    if (inner.type === 'text' && typeof inner.text === 'string') {
+      return removeSystemReminderTags(inner.text)
+    }
+  }
+  return null
+}
+
 const normalizeOutputString = (output?: ReadToolOutputType): string | null => {
   if (!output) return null
 
-  const toText = (item: TextOutput) => removeSystemReminderTags(item.text)
   const content = typeof output === 'object' && 'content' in output ? output.content : output
 
   if (Array.isArray(content)) {
-    return content
-      .filter((item): item is TextOutput => item.type === 'text')
-      .map(toText)
-      .join('')
+    const parts = content.map(extractReadText).filter((part): part is string => part !== null)
+    return parts.length > 0 ? parts.join('') : null
   }
 
   if (typeof output === 'object' && 'file' in output) {

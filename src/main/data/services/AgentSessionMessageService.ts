@@ -3767,12 +3767,19 @@ export class AgentSessionMessageService {
     receiverSessionId: string
     content: string
     replyPolicy?: AgentSessionDeliveryReplyPolicy
+    wakeupKind?: 'mcp-task' | 'mcp-events'
+    autoApproveHeadlessTools?: boolean
+    readonlyEventTurn?: boolean
+    permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+    beforePersist?: (tx: DbOrTx) => void
+    onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
     scheduledRun?: AgentSessionScheduledRun
   }): AgentSessionMessageEntity {
     const content = input.content.trim()
     if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
 
     const saved = application.get('DbService').withWriteTx((tx) => {
+      input.beforePersist?.(tx)
       if (input.scheduledRun) {
         this.assertScheduledReportReceiverTx(
           tx,
@@ -3781,7 +3788,9 @@ export class AgentSessionMessageService {
           input.scheduledRun.taskId
         )
       }
-      return this.acceptSessionDeliveryTx(tx, { ...input, content })
+      const msg = this.acceptSessionDeliveryTx(tx, { ...input, content })
+      input.onPersist?.(tx, msg)
+      return msg
     })
 
     this.publishDeliveryMutation(
@@ -3887,6 +3896,10 @@ export class AgentSessionMessageService {
       receiverSessionId: string
       content: string
       replyPolicy?: AgentSessionDeliveryReplyPolicy
+      wakeupKind?: 'mcp-task' | 'mcp-events'
+      autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
+      permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
       scheduledRun?: AgentSessionScheduledRun
     }
   ): AgentSessionMessageEntity {
@@ -3962,7 +3975,13 @@ export class AgentSessionMessageService {
       sourceMessageId: null,
       outcome: null,
       error: null,
-      statusAt
+      statusAt,
+      ...(input.wakeupKind ? { wakeupKind: input.wakeupKind } : {}),
+      ...(input.autoApproveHeadlessTools !== undefined
+        ? { autoApproveHeadlessTools: input.autoApproveHeadlessTools }
+        : {}),
+      ...(input.readonlyEventTurn !== undefined ? { readonlyEventTurn: input.readonlyEventTurn } : {}),
+      ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
     }
 
     const replyAnchor =

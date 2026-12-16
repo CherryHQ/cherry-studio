@@ -18,12 +18,18 @@ const mocks = vi.hoisted(() => ({
   popupError: vi.fn(),
   invalidate: vi.fn(),
   navigate: vi.fn(),
-  on: vi.fn<(event: string, callback: (log: McpServerLogEntry & { serverId: string }) => void) => () => void>(() =>
-    vi.fn()
-  ),
+  on: vi.fn<
+    (
+      event: string,
+      callback: (
+        payload: (McpServerLogEntry & { serverId: string }) | { serverId: string; kind: 'prompts' | 'resources' }
+      ) => void
+    ) => () => void
+  >(() => vi.fn()),
   request: vi.fn(),
-  runtimeStatus: { state: 'disabled', lastError: undefined } as {
+  runtimeStatus: { state: 'disabled', lastCheckedAt: 0, lastError: undefined } as {
     state: 'disabled' | 'connecting' | 'connected' | 'error'
+    lastCheckedAt?: number
     lastError?: string
     authRequired?: boolean
   },
@@ -86,8 +92,24 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   SettingTitle: ({ children }: { children: ReactNode }) => <div>{children}</div>
 }))
 vi.mock('../McpDescription', () => ({ default: () => null }))
-vi.mock('../McpPrompt', () => ({ default: () => null }))
-vi.mock('../McpResource', () => ({ default: () => null }))
+vi.mock('../McpPrompt', () => ({
+  default: ({ prompts }: { prompts: Array<{ name: string }> }) => (
+    <div>
+      {prompts.map((prompt) => (
+        <span key={prompt.name}>{prompt.name}</span>
+      ))}
+    </div>
+  )
+}))
+vi.mock('../McpResource', () => ({
+  default: ({ resources }: { resources: Array<{ name: string }> }) => (
+    <div>
+      {resources.map((resource) => (
+        <span key={resource.name}>{resource.name}</span>
+      ))}
+    </div>
+  )
+}))
 vi.mock('../McpTool', () => ({ default: () => null }))
 
 vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
@@ -529,5 +551,130 @@ describe('McpSettings', () => {
     await waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith('mcp.server.authorize', { serverId: 'oauth-server' })
     )
+  })
+
+  it('refreshes open prompts tab and header version when a running plugin server restarts after upgrade', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'plugin-mcp-1',
+      name: 'Plugin MCP',
+      type: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+      installSource: 'plugin',
+      sourcePluginId: 'acme-plugin',
+      isActive: true
+    }
+    mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 100 }
+
+    let version = '1.0.0'
+    let promptList = [{ id: 'p-1', name: 'fixture_prompt_1_0_0', serverId: currentServer.id, serverName: 'Plugin MCP' }]
+    let resourceList = [
+      { uri: 'res://1', name: 'resource_1_0_0', serverId: currentServer.id, serverName: 'Plugin MCP' }
+    ]
+
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.get_version') return Promise.resolve(version)
+      if (channel === 'mcp.server.list_prompts') return Promise.resolve(promptList)
+      if (channel === 'mcp.server.list_resources') return Promise.resolve(resourceList)
+      if (channel === 'mcp.server.list_resource_templates') return Promise.resolve([])
+      return Promise.resolve(undefined)
+    })
+
+    const user = userEvent.setup()
+    const { rerender } = render(<McpSettings />)
+
+    expect(await screen.findByText('1.0.0')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.prompts' }))
+    expect(await screen.findByText('fixture_prompt_1_0_0')).toBeInTheDocument()
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.list_resources', expect.anything())
+
+    version = '1.1.0'
+    promptList = [{ id: 'p-2', name: 'fixture_prompt_1_1_0', serverId: currentServer.id, serverName: 'Plugin MCP' }]
+    resourceList = [{ uri: 'res://2', name: 'resource_1_1_0', serverId: currentServer.id, serverName: 'Plugin MCP' }]
+
+    mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 200 }
+    rerender(<McpSettings />)
+
+    const catalogListener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+    expect(catalogListener).toBeDefined()
+    act(() => {
+      catalogListener?.({ serverId: currentServer.id, kind: 'prompts' })
+      catalogListener?.({ serverId: currentServer.id, kind: 'resources' })
+    })
+
+    expect(await screen.findByText('1.1.0')).toBeInTheDocument()
+    expect(screen.queryByText('1.0.0')).not.toBeInTheDocument()
+    expect(await screen.findByText('fixture_prompt_1_1_0')).toBeInTheDocument()
+    expect(screen.queryByText('fixture_prompt_1_0_0')).not.toBeInTheDocument()
+    // Resources tab was never opened, so catalog invalidation should not eagerly fetch it.
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.list_resources', expect.anything())
+
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.resources' }))
+    expect(await screen.findByText('resource_1_1_0')).toBeInTheDocument()
+  })
+
+  it('refreshes previously loaded tabs on catalog change and ignores stale out-of-order prompt responses', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'plugin-mcp-2',
+      name: 'Plugin MCP 2',
+      type: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+      isActive: true
+    }
+    mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 100 }
+
+    const firstPrompts =
+      Promise.withResolvers<Array<{ id: string; name: string; serverId: string; serverName: string }>>()
+    const secondPrompts =
+      Promise.withResolvers<Array<{ id: string; name: string; serverId: string; serverName: string }>>()
+    let promptCalls = 0
+    let resourceList = [{ uri: 'res://1', name: 'resource_v1', serverId: currentServer.id, serverName: 'Plugin MCP 2' }]
+
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.get_version') return Promise.resolve('1.0.0')
+      if (channel === 'mcp.server.list_prompts') {
+        promptCalls += 1
+        return promptCalls === 1 ? firstPrompts.promise : secondPrompts.promise
+      }
+      if (channel === 'mcp.server.list_resources') return Promise.resolve(resourceList)
+      if (channel === 'mcp.server.list_resource_templates') return Promise.resolve([])
+      return Promise.resolve(undefined)
+    })
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.resources' }))
+    expect(await screen.findByText('resource_v1')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.prompts' }))
+    await waitFor(() => expect(promptCalls).toBe(1))
+
+    resourceList = [{ uri: 'res://2', name: 'resource_v2', serverId: currentServer.id, serverName: 'Plugin MCP 2' }]
+    const catalogListener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+    act(() => {
+      catalogListener?.({ serverId: currentServer.id, kind: 'prompts' })
+      catalogListener?.({ serverId: currentServer.id, kind: 'resources' })
+    })
+    await waitFor(() => expect(promptCalls).toBe(2))
+
+    await act(async () => {
+      secondPrompts.resolve([{ id: 'p-2', name: 'prompt_v2', serverId: currentServer.id, serverName: 'Plugin MCP 2' }])
+    })
+    expect(await screen.findByText('prompt_v2')).toBeInTheDocument()
+
+    await act(async () => {
+      firstPrompts.resolve([{ id: 'p-1', name: 'prompt_v1', serverId: currentServer.id, serverName: 'Plugin MCP 2' }])
+    })
+    expect(screen.getByText('prompt_v2')).toBeInTheDocument()
+    expect(screen.queryByText('prompt_v1')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
+    expect(await screen.findByText('resource_v2')).toBeInTheDocument()
+    expect(screen.queryByText('resource_v1')).not.toBeInTheDocument()
   })
 })
