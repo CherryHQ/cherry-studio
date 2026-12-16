@@ -337,10 +337,11 @@ function mergeObjectSchemas(target: Schema, source: Schema): Schema {
     return isRecord(left) && isRecord(right) ? intersectPair(left, right) : (right ?? left)
   })
   const mergedType = intersectTypes(target.type, part.type)
+  const partEnum = part.enum
   const mergedEnum =
-    Array.isArray(target.enum) && Array.isArray(part.enum)
-      ? target.enum.filter((item) => part.enum.some((other) => isEqual(item, other)))
-      : (part.enum ?? target.enum)
+    Array.isArray(target.enum) && Array.isArray(partEnum)
+      ? target.enum.filter((item) => partEnum.some((other) => isEqual(item, other)))
+      : (partEnum ?? target.enum)
   return {
     ...target,
     ...part,
