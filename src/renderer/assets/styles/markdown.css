@@ -666,7 +666,7 @@
 
 /* Chromium paints no outline for an inline link around a block image, so the image draws the halo. */
 .markdown a:focus-visible img:not(.markdown-link-favicon img) {
-  outline-style: solid;
+  outline-style: dashed;
   outline-width: 3px;
 }
 

@@ -111,7 +111,13 @@ describe('MarkdownFilePreview links', () => {
     expect(screen.queryByText('Open external link?')).not.toBeInTheDocument()
   })
 
-  it.each(['{Enter}', ' '])('previews a linked image with %s without navigating the artifact', async (key) => {
+  it.each([
+    { key: '{Enter}', dismissal: 'escape' },
+    { key: ' ', dismissal: 'escape' },
+    { key: '{Enter}', dismissal: 'close-enter' },
+    { key: ' ', dismissal: 'close-space' },
+    { key: '{Enter}', dismissal: 'close-pointer' }
+  ])('previews a linked image with $key and $dismissal without navigating the artifact', async ({ key, dismissal }) => {
     mocks.readText.mockResolvedValue('[![diagram](images/diagram.png)](./guide.md)')
     const openFile = vi.fn()
     const user = userEvent.setup()
@@ -123,7 +129,19 @@ describe('MarkdownFilePreview links', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(openFile).not.toHaveBeenCalled()
 
-    await user.keyboard('{Escape}')
+    if (dismissal === 'escape') {
+      await user.keyboard('{Escape}')
+    } else {
+      const close = screen.getByRole('button', { name: 'preview.close' })
+      if (dismissal === 'close-pointer') {
+        await user.click(close)
+      } else {
+        close.focus()
+        await user.keyboard(dismissal === 'close-enter' ? '{Enter}' : ' ')
+      }
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(openFile).not.toHaveBeenCalled()
     await waitFor(() => expect(image).toHaveFocus())
     const link = screen.getByRole('link')
     link.focus()

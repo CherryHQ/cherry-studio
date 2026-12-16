@@ -122,6 +122,7 @@ export function ImagePreviewDialog({
           className
         )}
         data-testid="image-preview-dialog"
+        onClick={(event) => event.stopPropagation()}
         onCloseAutoFocus={onCloseAutoFocus}
         onKeyDown={(event) => {
           if (!hasMultipleItems) {
