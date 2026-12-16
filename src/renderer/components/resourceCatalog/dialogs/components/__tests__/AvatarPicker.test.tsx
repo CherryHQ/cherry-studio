@@ -143,5 +143,10 @@ describe('AvatarPicker', () => {
     // Switch to Emoji tab -> popover keeps the exact same w-80 class
     await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
     expect(document.querySelector('[data-slot="popover-content"]')?.className).toContain('w-80')
+
+    // Both wrappers must shrink when the outer scrollbar takes space from the emoji list.
+    const panel = screen.getByRole('tabpanel', { name: 'library.config.dialogs.create.avatar_emoji_tab' })
+    expect(panel.closest('fieldset')).toHaveClass('min-w-0')
+    expect(panel).toHaveClass('w-full', 'min-w-0')
   })
 })
