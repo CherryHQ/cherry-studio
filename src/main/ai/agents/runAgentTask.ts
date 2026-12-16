@@ -27,6 +27,7 @@ import type { AgentSessionType } from '@data/db/schemas/agentSession'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import {
   HEARTBEAT_PROMPT_SENTINEL,
   normalizeTaskSessionReuseRevision,
@@ -40,6 +41,7 @@ import { agentDataDirectoryPath, assertAgentStorageDirectory } from '@main/ai/ag
 import { readHeartbeat } from '@main/ai/agents/heartbeat'
 import { pauseHeartbeatSchedule } from '@main/ai/agents/heartbeatSchedule'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
+import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { LocalAgentSessionRestoreError } from '@main/ai/runtime/LocalAgentSessionRestoreError'
 import { ChannelAdapterListener, startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
@@ -72,8 +74,10 @@ export type AgentTaskSkipReason =
 export type AgentTaskOutput =
   | {
       kind: 'executed'
-      /** First 200 chars of the assistant reply. */
+      /** Status text shown by older run logs: the summary, else the start of the report. */
       result: string
+      /** The run's summary for the user; null without a valid result. */
+      summary: string | null
     }
   | {
       kind: 'skipped'
@@ -282,9 +286,9 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   const { signal: runSignal, dispose, timedOut } = makeRunSignal(ctx.signal, timeoutMinutes)
   const startTimeMs = Date.now()
 
-  let resolveExecution!: (text: string) => void
+  let resolveExecution!: (textParts: string[]) => void
   let rejectExecution!: (err: unknown) => void
-  const executionDone = new Promise<string>((resolve, reject) => {
+  const executionDone = new Promise<string[]>((resolve, reject) => {
     resolveExecution = resolve
     rejectExecution = reject
   })
@@ -309,11 +313,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     // channel sinks. Re-invoking them here delivered each cron result twice.
     onDone(result) {
       complete(() =>
-        resolveExecution(
-          (
-            result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('') ?? ''
-          ).trim()
-        )
+        resolveExecution(result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])) ?? [])
       )
     },
     onPaused(result) {
@@ -365,11 +365,12 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     rejectExecution(reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted')))
   }
   let runError: Error | null = null
-  let resultText = ''
+  let replyParts: string[] = []
   try {
     let rebound = false
     while (true) {
       await ctx.patchMetadata({ sessionId: session.id })
+      recordRunSession(ctx.jobId, session.id)
       const started = await startAgentSessionRun({
         sessionId: session.id,
         userParts: [{ type: 'text', text: effectivePrompt }],
@@ -413,7 +414,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     if (runSignal.aborted) onRunAbort()
     else runSignal.addEventListener('abort', onRunAbort, { once: true })
 
-    resultText = await executionDone
+    replyParts = await executionDone
   } catch (err) {
     runError = err instanceof Error ? err : new Error(String(err))
     if (
@@ -440,7 +441,21 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     dispose()
   }
 
-  return { kind: 'executed', result: resultText.slice(0, 200) || 'Completed' }
+  const result = readTaskRunResult(replyParts)
+  return {
+    kind: 'executed',
+    result: (result.summary ?? result.report ?? '').slice(0, 200) || 'Completed',
+    summary: result.summary
+  }
+}
+
+/** Best effort: the settled outcome links the session again from job metadata. */
+function recordRunSession(jobId: string, sessionId: string): void {
+  try {
+    application.get('DbService').withWriteTx((tx) => agentTaskRunService.recordRunSessionTx(tx, jobId, sessionId))
+  } catch (error) {
+    logger.warn('Failed to link the task run to its session', { jobId, sessionId, error })
+  }
 }
 
 async function notifyTaskError(

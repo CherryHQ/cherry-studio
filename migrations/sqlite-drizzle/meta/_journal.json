@@ -413,6 +413,13 @@
       "when": 1797370544647,
       "tag": "0058_agent_task_run",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1797370594179,
+      "tag": "0059_agent_session_workspace_index",
+      "breakpoints": true
     }
   ],
   "version": "7"

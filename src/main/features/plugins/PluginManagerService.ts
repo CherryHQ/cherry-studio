@@ -154,7 +154,24 @@ function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefine
   return normalizeIdentityUrl(trimmed)
 }
 
-function toCatalogMetadata(parsed: ParsedPluginPackage): ResolvedPackageMetadata {
+function extractCatalogMcpEnv(
+  env: Record<string, string> | undefined,
+  injectedRoots?: { pluginRoot: string; pluginData?: string }
+): Record<string, string> | undefined {
+  if (!env) return undefined
+  const filtered: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (key === 'PLUGIN_ROOT' && value === injectedRoots?.pluginRoot) continue
+    if (key === 'PLUGIN_DATA' && injectedRoots?.pluginData && value === injectedRoots.pluginData) continue
+    filtered[key] = value
+  }
+  return Object.keys(filtered).length > 0 ? filtered : undefined
+}
+
+function toCatalogMetadata(
+  parsed: ParsedPluginPackage,
+  injectedRoots?: { pluginRoot: string; pluginData?: string }
+): ResolvedPackageMetadata {
   return {
     manifestSource: parsed.manifestSource,
     display: {
@@ -181,15 +198,21 @@ function toCatalogMetadata(parsed: ParsedPluginPackage): ResolvedPackageMetadata
       ...(skill.description ? { description: skill.description } : {}),
       relativeDir: skill.relativeDir
     })),
-    mcpServers: parsed.mcpServers.map((server) => ({
-      key: server.key,
-      name: server.name,
-      type: server.type,
-      ...(server.command ? { command: server.command } : {}),
-      ...(server.args ? { args: [...server.args] } : {}),
-      ...(server.baseUrl ? { baseUrl: server.baseUrl } : {}),
-      sourceFile: server.sourceFile
-    })),
+    mcpServers: parsed.mcpServers.map((server) => {
+      const env = extractCatalogMcpEnv(server.env, injectedRoots)
+      const headers = server.headers && Object.keys(server.headers).length > 0 ? { ...server.headers } : undefined
+      return {
+        key: server.key,
+        name: server.name,
+        type: server.type,
+        ...(server.command ? { command: server.command } : {}),
+        ...(server.args ? { args: [...server.args] } : {}),
+        ...(server.baseUrl ? { baseUrl: server.baseUrl } : {}),
+        ...(env ? { env } : {}),
+        ...(headers ? { headers } : {}),
+        sourceFile: server.sourceFile
+      }
+    }),
     diagnostics: parsed.diagnostics.map((d) => ({
       level: d.level,
       code: d.code,
@@ -464,7 +487,8 @@ export class PluginManagerService extends BaseService {
     this.assertAcceptingChanges()
     this.pendingPreviews.set(previewId, pending)
 
-    const meta = toCatalogMetadata(parsed)
+    const realPackageRoot = await fs.promises.realpath(fetched.packageRoot).catch(() => fetched.packageRoot)
+    const meta = toCatalogMetadata(parsed, { pluginRoot: realPackageRoot })
     return {
       previewId,
       pluginId: parsed.id,
@@ -843,7 +867,8 @@ export class PluginManagerService extends BaseService {
         await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
       }
 
-      const metadata = toCatalogMetadata(finalParsed)
+      const realPackageDir = await fs.promises.realpath(finalPackageDir).catch(() => finalPackageDir)
+      const metadata = toCatalogMetadata(finalParsed, { pluginRoot: realPackageDir, pluginData: finalDataDir })
       this.verifiedUiPackages.delete(pluginId)
       this.metadataCache.set(pluginId, { digest: savedRow.digest, metadata })
       const catalogItem = buildCatalogItem(savedRow, this.hydrateProjectedIds(pluginId, metadata))
@@ -1325,7 +1350,8 @@ export class PluginManagerService extends BaseService {
         : undefined
       try {
         const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir, hasProjectedSkillsOverride)
-        const metadata = toCatalogMetadata(parsed)
+        const realPackageDir = await fs.promises.realpath(packageDir).catch(() => packageDir)
+        const metadata = toCatalogMetadata(parsed, { pluginRoot: realPackageDir, pluginData: dataDir })
         this.metadataCache.set(current.id, { digest: current.digest, metadata })
         return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata, effectiveProjectedIndex))
       } catch (error) {

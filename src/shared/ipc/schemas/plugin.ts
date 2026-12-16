@@ -58,6 +58,8 @@ export const pluginMcpServerSummarySchema = z.object({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   baseUrl: z.string().optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
   sourceFile: z.string(),
   installedServerId: z.string().optional()
 })

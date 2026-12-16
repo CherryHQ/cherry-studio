@@ -53,7 +53,8 @@ describe('agent_task_run migration (0058)', () => {
         startedAt: 1100,
         finishedAt: 1200,
         report: 'none',
-        summary: null
+        // A run from before result schemas keeps its reply as the summary.
+        summary: 'done'
       }
     ])
 

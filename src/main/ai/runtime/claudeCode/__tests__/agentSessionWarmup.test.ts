@@ -29,11 +29,16 @@ const mocks = vi.hoisted(() => ({
   getAppLanguage: vi.fn(),
   getProxyEnvironment: vi.fn(),
   getClaudeCodeLoginShellEnvironment: vi.fn(),
-  getTurnTrustedNotifyChannels: vi.fn()
+  getTurnTrustedNotifyChannels: vi.fn(),
+  isRunSession: vi.fn()
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: mocks.getSessionById }
+}))
+
+vi.mock('@data/services/AgentTaskRunService', () => ({
+  agentTaskRunService: { isRunSession: mocks.isRunSession }
 }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -120,6 +125,7 @@ const {
   buildClaudeCodeWarmQueryRequestForAgentSession,
   deriveConnectionConfig
 } = await import('../agentSessionWarmup')
+const { TASK_RUN_RESULT_JSON_SCHEMA } = await import('@main/ai/agents/taskRunResult')
 
 function resolveTestEffectiveEndpoint(provider: Provider, model: Model, preferredEndpointType?: EndpointType) {
   const preferred =
@@ -242,6 +248,25 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     ).toBe(false)
     mocks.preferenceGet.mockReturnValue(false)
     expect((await buildClaudeCodeWarmQueryRequestForAgentSession('session-1'))?.options.promptSuggestions).toBe(false)
+  })
+
+  // AC6: a task run session ends with a schema-checked result; other sessions keep free text.
+  it('enforces the task run result schema on cold and warm queries of a run session only', async () => {
+    mocks.isRunSession.mockReturnValue(false)
+    expect((await buildClaudeCodeQueryRequestForAgentSession('session-1'))?.options.outputFormat).toBeUndefined()
+    const before = await deriveConnectionConfig('session-1')
+
+    mocks.isRunSession.mockReturnValue(true)
+    for (const request of [
+      await buildClaudeCodeQueryRequestForAgentSession('session-1'),
+      await buildClaudeCodeWarmQueryRequestForAgentSession('session-1')
+    ]) {
+      expect(request?.options.outputFormat).toEqual({ type: 'json_schema', schema: TASK_RUN_RESULT_JSON_SCHEMA })
+    }
+    const after = await deriveConnectionConfig('session-1')
+    if (!before.ok || !after.ok) throw new Error('expected connection configs')
+    expect(after.config.rebuildSignature).not.toBe(before.config.rebuildSignature)
+    expect(mocks.isRunSession).toHaveBeenCalledWith('session-1')
   })
 
   it('passes the connection rebuild signature into the warm query request', async () => {

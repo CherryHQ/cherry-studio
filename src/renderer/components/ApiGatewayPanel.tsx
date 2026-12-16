@@ -448,7 +448,7 @@ export default function ApiGatewayPanel() {
           {settingsDivider}
           <SettingRow className="flex-nowrap">
             <div className="min-w-0 flex-1">
-              <SettingRowTitle className={lanUnavailable ? 'text-foreground-tertiary' : undefined}>
+              <SettingRowTitle className={lanUnavailable ? 'text-muted-foreground' : undefined}>
                 {t('apiGateway.connections.lan')}
                 <HelpTooltip content={lanDescription} placement="right" />
               </SettingRowTitle>
