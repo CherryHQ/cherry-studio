@@ -260,6 +260,60 @@ describe('DiffReviewPanel', () => {
     })
   })
 
+  it('opens distinct patches for a literal backslash filename and a nested Git path', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    const rootPath = 'folder\\leaf.ts'
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.workspace',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, {
+            id: 'workspace.changes',
+            order: 10,
+            listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
+            listFiles: async () => [
+              {
+                path: 'folder/leaf.ts',
+                previousPath: null,
+                kind: 'modified',
+                additions: 1,
+                deletions: 1,
+                binary: false
+              },
+              { path: rootPath, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false }
+            ],
+            loadFileDiff: async (_ctx, _scopeId, file) => ({
+              ...file,
+              format: 'patch',
+              patch: file.path === rootPath ? '@@ -1 +1 @@\n-old\n+root' : '@@ -1 +1 @@\n-old\n+nested',
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        registry={registry}
+        targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'workspace', filePath: '/repo/folder\\leaf.ts' } }}
+      />
+    )
+
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('+root')
+    const tree = within(screen.getByRole('tree'))
+    const folder = tree.getByRole('button', { name: 'folder 1' })
+    await user.click(within(tree.getByRole('group')).getByRole('button', { name: /^leaf\.ts/ }))
+    expect(await screen.findByText(/\+nested/)).toBeInTheDocument()
+    await user.click(folder)
+    await user.click(tree.getByRole('button', { name: /^folder\\leaf\.ts/ }))
+    expect(await screen.findByText(/\+root/)).toBeInTheDocument()
+  })
+
   it('navigates directly to turn and tool-call targets via targetRequest', async () => {
     const registry = new UiPluginRegistry()
     const { rerender } = render(

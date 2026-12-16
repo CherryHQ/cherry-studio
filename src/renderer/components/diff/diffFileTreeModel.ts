@@ -1,4 +1,11 @@
 import type { DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
+import { isWin } from '@renderer/utils/platform'
+
+export interface BuildDiffFileTreeOptions {
+  compactSingleChildDirs?: boolean
+  /** Controls relative paths only. Absolute paths follow their own platform syntax. */
+  treatBackslashAsSeparator?: boolean
+}
 
 export interface DiffTreeDirNode {
   kind: 'dir'
@@ -26,8 +33,17 @@ interface MutableTrieDir {
   files: Array<{ name: string; file: DiffFileSummary }>
 }
 
-function normalizeSegments(rawPath: string): string[] {
-  const normalized = rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/+$/, '')
+export function shouldTreatBackslashAsSeparator(rawPath: string, treatBackslashAsSeparator = isWin): boolean {
+  if (rawPath.startsWith('/') && !rawPath.startsWith('//')) return false
+  if (/^[A-Za-z]:[/\\]/.test(rawPath) || /^(?:\\\\|\/\/)[^\\/]+[\\/]+[^\\/]+/.test(rawPath)) return true
+  return treatBackslashAsSeparator
+}
+
+function normalizeSegments(rawPath: string, treatBackslashAsSeparator: boolean): string[] {
+  const path = shouldTreatBackslashAsSeparator(rawPath, treatBackslashAsSeparator)
+    ? rawPath.replace(/\\/g, '/')
+    : rawPath
+  const normalized = path.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/+$/, '')
   if (!normalized) return [rawPath || 'unknown']
   return normalized.split('/').filter(Boolean)
 }
@@ -101,13 +117,12 @@ function finalizeDirChildren(trie: MutableTrieDir, prefix: string, compact: bool
 
 export function buildDiffFileTree(
   files: readonly DiffFileSummary[],
-  opts?: { compactSingleChildDirs?: boolean }
+  { compactSingleChildDirs: compact = true, treatBackslashAsSeparator = isWin }: BuildDiffFileTreeOptions = {}
 ): DiffTreeNode[] {
-  const compact = opts?.compactSingleChildDirs ?? true
   const root: MutableTrieDir = { dirs: new Map(), files: [] }
 
   for (const file of files) {
-    const segments = normalizeSegments(file.path)
+    const segments = normalizeSegments(file.path, treatBackslashAsSeparator)
     let cursor = root
     for (let i = 0; i < segments.length - 1; i++) {
       const seg = segments[i]
