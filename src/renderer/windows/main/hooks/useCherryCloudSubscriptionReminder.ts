@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
@@ -46,6 +47,13 @@ export function useCherryCloudSubscriptionReminder(): void {
         .then(async (adopted) => {
           if (!adopted) return
           const model = await dataApiService.get(`/models/${defaultModelId}`).catch(() => undefined)
+          // The user may have replaced every adopted default while the model name was loading.
+          if (
+            preferenceService.getCachedValue('chat.default_model_id') !== defaultModelId &&
+            preferenceService.getCachedValue('feature.translate.model_id') !== defaultModelId &&
+            preferenceService.getCachedValue('feature.quick_assistant.model_id') !== defaultModelId
+          )
+            return
           toast.info(
             t('settings.subscription.default_model_switched', {
               model: model?.name ?? parseUniqueModelId(defaultModelId).modelId
