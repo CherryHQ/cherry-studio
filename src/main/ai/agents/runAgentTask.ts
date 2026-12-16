@@ -346,6 +346,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
       report: result.report,
       scheduledRun: {
         taskId: scheduleId,
+        ...(taskName ? { taskName } : {}),
         runId: ctx.jobId,
         firedAt: new Date(jobSnapshot?.scheduledAt ?? startTimeMs).toISOString()
       }

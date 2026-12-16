@@ -430,7 +430,7 @@ const ScheduledRunReportMarker: FC<{
   const { navigateToRoute } = useMessageListActions()
   const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
   const label = t('agent.session_delivery.scheduled_run.label', {
-    task: delivery.senderSnapshot?.sessionName.trim() || scheduledRun.taskId,
+    task: scheduledRun.taskName ?? (delivery.senderSnapshot?.sessionName.trim() || scheduledRun.taskId),
     time: dayjs(scheduledRun.firedAt).format('MM/DD HH:mm')
   })
   return (

@@ -610,7 +610,7 @@ describe('runAgentTask', () => {
         receiverSessionId: 'bound-1',
         content: 'PR #12 needs your review.',
         replyPolicy: 'none',
-        scheduledRun: { taskId: 's1', runId: 'j1', firedAt }
+        scheduledRun: { taskId: 's1', taskName: 'daily-summary', runId: 'j1', firedAt }
       })
       expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
     })
@@ -627,7 +627,7 @@ describe('runAgentTask', () => {
         environmentId: 'env-1',
         content: 'PR #12 needs your review.',
         replyPolicy: 'none',
-        scheduledRun: { taskId: 's1', runId: 'j1', firedAt }
+        scheduledRun: { taskId: 's1', taskName: 'daily-summary', runId: 'j1', firedAt }
       })
       expect(mockAcceptDelivery).not.toHaveBeenCalled()
     })

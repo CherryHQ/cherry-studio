@@ -30,6 +30,8 @@ export type AgentSessionDeliveryOutcome = z.infer<typeof AgentSessionDeliveryOut
 /** The scheduled task run whose report a delivery carries. */
 export const AgentSessionScheduledRunSchema = z.strictObject({
   taskId: z.string().min(1),
+  /** The task's name when the run fired; the run session's own name can change during the run. */
+  taskName: z.string().min(1).optional(),
   runId: z.string().min(1),
   firedAt: z.iso.datetime()
 })

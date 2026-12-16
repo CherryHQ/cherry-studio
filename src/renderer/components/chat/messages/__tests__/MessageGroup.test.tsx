@@ -171,7 +171,7 @@ vi.mock('@renderer/utils/dom', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key
+    t: (key: string, params?: { task?: string }) => (params?.task ? `${key}:${params.task}` : key)
   })
 }))
 
@@ -1378,10 +1378,16 @@ describe('MessageGroup', () => {
         role: 'user',
         delivery: {
           version: 1,
-          scheduledRun: { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' },
+          scheduledRun: {
+            taskId: 'task-1',
+            taskName: 'Digest',
+            runId: 'run-1',
+            firedAt: '2026-12-14T08:00:00.000Z'
+          },
           sender: { agentId: 'agent-a', sessionId: 'run-session' },
           receiver: { agentId: 'agent-a', sessionId: 'bound' },
-          senderSnapshot: { agentName: 'Agent A', sessionName: 'Digest' },
+          // A runtime can retitle the run session during the run; the marker names the task.
+          senderSnapshot: { agentName: 'Agent A', sessionName: 'Checking open PRs' },
           receiverSnapshot: { agentName: 'Agent A', sessionName: 'Bound' },
           replyPolicy: 'none',
           turnRef: null,
@@ -1405,7 +1411,7 @@ describe('MessageGroup', () => {
 
       expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
       const marker = screen.getByTestId('scheduled-run-report-marker')
-      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label')
+      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label:Digest')
       expect(screen.queryByTestId('delivered-agent-message')).not.toBeInTheDocument()
       expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
       expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
