@@ -17,6 +17,96 @@ export function gatewayClientOrigin(host: string, port: number): string {
 }
 
 /**
+ * Whether a provider id is an opaque generated identifier (UUID v4 from the
+ * custom-provider creation flow) rather than a human-readable registry id.
+ * UUID ids are the ones that render as opaque gateway prefixes (`fae1d752-…:model`)
+ * and motivate the readable alias below.
+ */
+export function isUuidLikeProviderId(providerId: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(providerId.trim())
+}
+
+/**
+ * Slugify a provider display name into a gateway-safe segment: lowercase,
+ * non-alphanumerics to `-`, no leading/trailing dashes, max 64 chars. Never
+ * emits `:` or `@`, so the result always round-trips through the first-`:`
+ * split and never leaks a hostname-like `@host` suffix.
+ */
+export function slugifyGatewayProviderSegment(input: string): string {
+  const slug = input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+  return slug || 'provider'
+}
+
+/**
+ * Human-readable gateway provider segment for a provider record. Stable
+ * registry ids (non-UUID, e.g. `openai`, `anthropic`) are returned verbatim so
+ * built-in addresses never churn. Opaque UUID ids (manually added providers)
+ * resolve to the slugified provider name (falling back to preset id, then id),
+ * e.g. `Work Provider` → `work-provider`.
+ */
+export function getGatewayProviderSlug(provider: {
+  id: string
+  name?: string | null
+  presetProviderId?: string | null
+}): string {
+  if (!isUuidLikeProviderId(provider.id)) return provider.id
+  const base = provider.name?.trim() || provider.presetProviderId?.trim() || provider.id
+  return slugifyGatewayProviderSegment(base)
+}
+
+/**
+ * Deterministic `providerId → slug` map for a provider list. Sorted by id so
+ * renames and additions resolve collisions the same way in every process.
+ * All stable (non-UUID) raw ids are reserved first, so a custom provider named
+ * e.g. `OpenAI` becomes `openai-2` instead of stealing `openai`.
+ */
+export function buildGatewayProviderSlugMap(
+  providers: Array<{ id: string; name?: string | null; presetProviderId?: string | null }>
+): Map<string, string> {
+  const sorted = [...providers].sort((a, b) => a.id.localeCompare(b.id))
+  const used = new Set<string>()
+  for (const provider of sorted) {
+    if (!isUuidLikeProviderId(provider.id)) used.add(provider.id)
+  }
+  const map = new Map<string, string>()
+  for (const provider of sorted) {
+    if (!isUuidLikeProviderId(provider.id)) {
+      map.set(provider.id, provider.id)
+      continue
+    }
+    let slug = getGatewayProviderSlug(provider)
+    if (used.has(slug)) {
+      let counter = 2
+      while (used.has(`${slug}-${counter}`)) counter += 1
+      slug = `${slug}-${counter}`
+    }
+    used.add(slug)
+    map.set(provider.id, slug)
+  }
+  return map
+}
+
+/**
+ * Split a gateway model address on the first `:` into its provider segment and
+ * api model id. Returns `null` when the address has no usable separator.
+ * Both the legacy `providerId:apiModelId` and the readable `slug:apiModelId`
+ * share this shape; callers map the segment back to a real provider id.
+ */
+export function parseGatewayModelAddress(address: string): {
+  providerSegment: string
+  apiModelId: string
+} | null {
+  const sepIdx = address.indexOf(':')
+  if (sepIdx <= 0 || sepIdx >= address.length - 1) return null
+  return { providerSegment: address.slice(0, sepIdx), apiModelId: address.slice(sepIdx + 1) }
+}
+
+/**
  * Build the gateway-addressable model id the gateway routes expect: `providerId:apiModelId`
  * (single colon, `apiModelId` — NOT the `::`-separated internal `UniqueModelId`). The gateway
  * splits on the first `:` (see `apiGateway/proxyStream.ts`) and advertises the same shape from

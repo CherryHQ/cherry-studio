@@ -240,7 +240,7 @@ guard, described below.
 | `POST /v1beta/models/{provider:model}:generateContent` | Gemini | `gemini` → Gemini JSON |
 | `POST /v1beta/models/{provider:model}:streamGenerateContent?alt=sse` | Gemini | `gemini` → Gemini SSE |
 | `POST /v1beta/models/{provider:model}:countTokens` | Gemini | local converted-request estimate |
-| `GET /v1/models` | OpenAI list | `{ object:'list', data:[…] }`, ids are `providerId:modelId` (offset/limit) |
+| `GET /v1/models` | OpenAI list | `{ object:'list', data:[…] }`, ids are `provider:modelId` (offset/limit) |
 | `GET /v1/knowledge-bases` | Cherry REST | list (offset/limit) |
 | `POST /v1/knowledge-bases/search` | Cherry REST | semantic search across bases |
 | `GET /v1/knowledge-bases/:id` | Cherry REST | single base |
@@ -248,8 +248,14 @@ guard, described below.
 | `GET /v1/mcps/:id` | Cherry REST | one active server plus its warmed tool catalog |
 | `POST /v1/mcps/:id/mcp` | MCP Streamable HTTP | modern discovery/requests/subscriptions or legacy initialize/session requests |
 
-The model in every chat/messages/responses body is `"<providerId>:<modelId>"`
-(split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`.
+The model in every chat/messages/responses body is `"<provider>:<modelId>"`
+(split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`. The provider
+segment is the human-readable gateway slug: stable registry ids verbatim
+(`openai`, `anthropic`), and the slugified provider name for manually added
+(UUID) providers (e.g. `work-provider:claude-sonnet` instead of
+`12345678-…:claude-sonnet`). The legacy opaque `providerId:apiModelId` address
+remains routable as an alias, so existing clients keep working. Segments never
+contain `:` or `@`, and the machine hostname never appears in the id.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
 with the standard gateway routes. The Grok Build route requests reasoning effort

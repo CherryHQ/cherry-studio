@@ -5,7 +5,15 @@ import {
   normalizeAntigravityModelPath
 } from '@cherrystudio/agent-runtime-antigravity-acp/terminal'
 import { CHERRYAI_DEFAULT_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import { formatGatewayModelId, gatewayClientOrigin } from '@shared/utils/apiGateway'
+import {
+  buildGatewayProviderSlugMap,
+  formatGatewayModelId,
+  gatewayClientOrigin,
+  getGatewayProviderSlug,
+  isUuidLikeProviderId,
+  parseGatewayModelAddress,
+  slugifyGatewayProviderSegment
+} from '@shared/utils/apiGateway'
 
 /** The gateway proxy's parse side (proxyStream.ts): split on the FIRST ':'. */
 function parseByFirstColon(gatewayModelId: string): { providerId: string; modelId: string } {
@@ -64,5 +72,50 @@ describe('gatewayClientOrigin', () => {
   it('leaves an ordinary host untouched', () => {
     expect(gatewayClientOrigin('127.0.0.1', 23333)).toBe('http://127.0.0.1:23333')
     expect(gatewayClientOrigin('localhost', 8080)).toBe('http://localhost:8080')
+  })
+})
+
+describe('gateway provider slugs (#27432)', () => {
+  it('detects opaque UUID provider ids', () => {
+    expect(isUuidLikeProviderId('fae1d752-4c88-4120-9242-4968c74847b2')).toBe(true)
+    expect(isUuidLikeProviderId('openai')).toBe(false)
+    expect(isUuidLikeProviderId('cherryai-subscription')).toBe(false)
+  })
+
+  it('slugifies display names into gateway-safe segments without ":" or "@"', () => {
+    expect(slugifyGatewayProviderSegment('Work Provider')).toBe('work-provider')
+    expect(slugifyGatewayProviderSegment('mlx-serve')).toBe('mlx-serve')
+    const slug = slugifyGatewayProviderSegment('My Provider @home!')
+    expect(slug).not.toContain(':')
+    expect(slug).not.toContain('@')
+    expect(slug).toBe('my-provider-home')
+  })
+
+  it('keeps stable registry ids verbatim and slugifies UUID ids from the provider name', () => {
+    expect(getGatewayProviderSlug({ id: 'openai', name: 'OpenAI' })).toBe('openai')
+    expect(getGatewayProviderSlug({ id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work Provider' })).toBe(
+      'work-provider'
+    )
+  })
+
+  it('reserves stable ids first so a custom "OpenAI" becomes "openai-2"', () => {
+    const map = buildGatewayProviderSlugMap([
+      { id: 'openai', name: 'OpenAI' },
+      { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'OpenAI' }
+    ])
+    expect(map.get('openai')).toBe('openai')
+    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).toBe('openai-2')
+  })
+
+  it('parses a gateway address on the first colon', () => {
+    expect(parseGatewayModelAddress('work-provider:Qwen3-32B')).toEqual({
+      providerSegment: 'work-provider',
+      apiModelId: 'Qwen3-32B'
+    })
+    expect(parseGatewayModelAddress('vertexai:publishers/google:gemini-2.5-pro')).toEqual({
+      providerSegment: 'vertexai',
+      apiModelId: 'publishers/google:gemini-2.5-pro'
+    })
+    expect(parseGatewayModelAddress('no-separator')).toBeNull()
   })
 })

@@ -374,4 +374,63 @@ describe('api gateway model listing', () => {
       }
     })
   })
+
+  describe('human-readable gateway ids (#27432)', () => {
+    const uuidProviderId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    const uuidModel = {
+      id: `${uuidProviderId}::Qwen3-32B`,
+      providerId: uuidProviderId,
+      apiModelId: 'Qwen3-32B',
+      name: 'Qwen3 32B',
+      ownedBy: 'mlx-serve',
+      capabilities: []
+    }
+
+    beforeEach(() => {
+      mocks.listProviders.mockReturnValue([
+        { id: uuidProviderId, name: 'mlx-serve', isEnabled: true },
+        { id: 'openai', name: 'OpenAI', isEnabled: true }
+      ])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        return [
+          { id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o', ownedBy: 'OpenAI', capabilities: [] }
+        ]
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        if (providerId === uuidProviderId) return { id: uuidProviderId, name: 'mlx-serve', isEnabled: true }
+        if (providerId === 'openai') return { id: 'openai', name: 'OpenAI', isEnabled: true }
+        if (providerId === 'mlx-serve') return { id: uuidProviderId, name: 'mlx-serve', isEnabled: true }
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+    })
+
+    it('lists a UUID provider under its slugified name with the opaque id as legacyId', async () => {
+      const catalog = await getGatewayModelCatalog()
+      const entry = catalog.find(({ model }) => model.providerId === uuidProviderId)
+      expect(entry?.apiModel.id).toBe('mlx-serve:Qwen3-32B')
+      expect(entry?.legacyId).toBe(`${uuidProviderId}:Qwen3-32B`)
+      expect(entry?.apiModel.owned_by).toBe('mlx-serve')
+      expect((await getModels()).data.map((model) => model.id)).toContain('mlx-serve:Qwen3-32B')
+      expect((await getModels()).data.map((model) => model.id)).not.toContain(`${uuidProviderId}:Qwen3-32B`)
+    })
+
+    it('resolves both the readable slug and the legacy UUID address to the same model', async () => {
+      await expect(resolveGatewayModelAddress('mlx-serve:Qwen3-32B')).resolves.toMatchObject({
+        providerId: uuidProviderId,
+        uniqueModelId: uuidModel.id
+      })
+      await expect(resolveGatewayModelAddress(`${uuidProviderId}:Qwen3-32B`)).resolves.toMatchObject({
+        providerId: uuidProviderId,
+        uniqueModelId: uuidModel.id
+      })
+    })
+
+    it('never emits "@" (hostname) in a gateway id', async () => {
+      const response = await getModels()
+      for (const model of response.data) {
+        expect(model.id).not.toContain('@')
+      }
+    })
+  })
 })
