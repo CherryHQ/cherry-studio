@@ -3265,6 +3265,7 @@
   "marketplace.category.productivity": "Produktywność",
   "marketplace.category.web_development": "Tworzenie stron internetowych",
   "marketplace.configure": "Konfiguruj",
+  "marketplace.copy_description": "Kopiuj opis",
   "marketplace.curated": "Polecane",
   "marketplace.downloads": "Pobrania",
   "marketplace.included_skills": "Zawarte umiejętności ({{total}})",

@@ -3233,6 +3233,7 @@
   "marketplace.category.productivity": "Produtividade",
   "marketplace.category.web_development": "Desenvolvimento web",
   "marketplace.configure": "Configurar",
+  "marketplace.copy_description": "Copiar descrição",
   "marketplace.curated": "Seleção",
   "marketplace.downloads": "Transferências",
   "marketplace.included_skills": "Competências incluídas ({{total}})",

@@ -3233,6 +3233,7 @@
   "marketplace.category.productivity": "ประสิทธิภาพการทำงาน",
   "marketplace.category.web_development": "การพัฒนาเว็บ",
   "marketplace.configure": "กำหนดค่า",
+  "marketplace.copy_description": "คัดลอกคำอธิบาย",
   "marketplace.curated": "คัดสรร",
   "marketplace.downloads": "ดาวน์โหลด",
   "marketplace.included_skills": "ทักษะที่รวมอยู่ ({{total}})",

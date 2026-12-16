@@ -3233,6 +3233,7 @@
   "marketplace.category.productivity": "Παραγωγικότητα",
   "marketplace.category.web_development": "Ανάπτυξη ιστοσελίδων",
   "marketplace.configure": "Ρύθμιση",
+  "marketplace.copy_description": "Αντιγραφή περιγραφής",
   "marketplace.curated": "Επιλογές",
   "marketplace.downloads": "Λήψεις",
   "marketplace.included_skills": "Περιλαμβανόμενες δεξιότητες ({{total}})",
