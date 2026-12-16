@@ -318,6 +318,20 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
   payload: composerFollowupPayloadSchema
 })
 
+const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('inherit') }),
+  z.strictObject({ kind: z.literal('workspace-root') }),
+  z.strictObject({ kind: z.literal('existing'), environmentId: z.uuid() }),
+  z.strictObject({
+    kind: z.literal('provision'),
+    pluginId: z.string().trim().min(1),
+    provisionerId: z.string().trim().min(1),
+    options: z.json()
+  })
+])
+
+export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
+
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
     input: z.strictObject({ originSessionId: z.string().min(1), requestId: z.string().min(1) }),
@@ -803,9 +817,15 @@ export const aiRequestSchemas = {
   'ai.agent.session.fork': defineRoute({
     input: z.strictObject({
       sourceSessionId: z.uuid(),
-      messageId: z.uuid()
+      messageId: z.uuid(),
+      operationId: z.uuid().optional(),
+      targetEnvironment: AgentSessionForkTargetEnvironmentSchema.optional()
     }),
     output: z.strictObject({ sessionId: z.uuid() })
+  }),
+  'ai.agent.session.fork.cancel': defineRoute({
+    input: z.strictObject({ operationId: z.uuid() }),
+    output: z.boolean()
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),

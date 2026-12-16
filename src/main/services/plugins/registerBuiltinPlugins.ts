@@ -1,6 +1,16 @@
 import { githubServerPlugin } from '@cherrystudio/plugin-github/server'
+import { assertValidPluginId, PLUGIN_ID_PATTERN } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { vcsServerPlugin } from '@cherrystudio/plugin-vcs/server'
+import { createPluginManifestSchema } from '@shared/utils/pluginManifest'
+
+const pluginManifestSchema = createPluginManifestSchema(PLUGIN_ID_PATTERN)
+
+export function parseServerPluginManifest(source: unknown) {
+  const manifest = pluginManifestSchema.parse(source)
+  assertValidPluginId(manifest.id)
+  return manifest
+}
 
 /**
  * Single allowlisted bootstrap entry for first-party built-in server plugins.

@@ -3,20 +3,15 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
+import { defineUiPlugin, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
 import {
-  defineUiPlugin,
-  type PluginUiHostBridge,
-  PluginUiHostProvider,
-  UiPluginRegistry
-} from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourceSlot,
+  agentDiffSourcePoint,
   type AgentDiffSourceContribution,
   type AgentSessionScope,
   type DiffScopeDescriptor
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
-import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
+import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import DiffReviewPanel from '../DiffReviewPanel'
 import type { StyledDiffViewProps } from '../StyledDiffView'
@@ -122,7 +117,7 @@ function registerWorkspaceSource(listScopes: AgentDiffSourceContribution['listSc
     defineUiPlugin({
       id: 'plugin.workspace',
       setup(ctx) {
-        ctx.slots.register(agentDiffSourceSlot, {
+        ctx.contribute(agentDiffSourcePoint, {
           ...makeTurnBuiltInSource(),
           id: 'workspace.changes',
           order: 10,
@@ -331,7 +326,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.broken',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'broken.source',
             order: -5,
             listScopes: () => {
@@ -356,7 +351,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.workspace',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'workspace.changes',
             order: 10,
             listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
@@ -499,7 +494,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.patch-expand',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'workspace.patch',
             order: 5,
             listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
@@ -579,7 +574,9 @@ describe('DiffReviewPanel', () => {
       return []
     })
     const bridge: PluginUiHostBridge = {
-      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      useHostActions: () => {
+        throw new Error('Unexpected host action request')
+      },
       invokeRpc,
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
@@ -629,7 +626,7 @@ describe('DiffReviewPanel', () => {
             }
           },
           setup(ctx) {
-            ctx.slots.register(agentDiffSourceSlot, {
+            ctx.contribute(agentDiffSourcePoint, {
               id: 'plugin.scoped.source',
               order: 200,
               listScopes: (sourceCtx) => [
@@ -702,7 +699,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.retry',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'plugin.retry.source',
             order: 10,
             listScopes: async () => {
@@ -760,7 +757,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.manual',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'plugin.manual.source',
             order: 10,
             listScopes: async () =>

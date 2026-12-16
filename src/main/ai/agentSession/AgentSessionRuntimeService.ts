@@ -11,14 +11,13 @@ import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
-import type { AgentSessionTaskRunForkTarget } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
+import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -503,6 +502,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'LocalAgentMcpBridgeService',
   'TerminalService',
   'AgentWorkspaceStorageService',
+  'PluginRegistryService',
   'RuntimeActivityService'
 ])
 export class AgentSessionRuntimeService extends BaseService {
@@ -587,18 +587,17 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   /** Fork a reply into a new conversation, or, for a task run, into the run's background session. */
-  forkSession(
-    sourceSessionId: string,
-    messageId: string,
-    taskRun?: AgentSessionTaskRunForkTarget,
-    signal?: AbortSignal
-  ): Promise<string> {
+  forkSession(sourceSessionId: string, messageId: string, ...args: SessionForkArgs): Promise<string> {
     if (this.failedClosures.has(sourceSessionId)) throw new AgentSessionEditError('close_failed')
     this.assertSessionWritable(sourceSessionId)
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
-    const forking = this.forks.fork(sourceSessionId, messageId, taskRun, signal)
+    const forking = this.forks.fork(sourceSessionId, messageId, ...args)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
+  }
+
+  cancelSessionFork(operationId: string): boolean {
+    return this.forks.cancelOperation(operationId)
   }
 
   cancelSessionForks(sourceSessionId: string): Promise<void> {
@@ -709,6 +708,13 @@ export class AgentSessionRuntimeService extends BaseService {
     // any agent session runs) instead of relying on an import-time side effect.
     registerRuntimeDrivers()
     this.blockedRecovery = await relocateSystemWorkspaces()
+    this.registerDisposable(
+      application.get('PluginRegistryService').onDidActivate((pluginId) => {
+        void this.forks
+          .recoverForPlugin(pluginId)
+          .catch((error) => logger.warn('Fork recovery after plugin activation failed', { pluginId, error }))
+      })
+    )
     await this.forks.recover()
 
     // Pi execution dies with Main; terminalize its product placeholders while retaining native history.

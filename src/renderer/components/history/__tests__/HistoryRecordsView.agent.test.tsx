@@ -48,13 +48,24 @@ vi.mock('@renderer/services/recycleBinFeedback', async (importOriginal) => ({
   ...recycleBinFeedbackMocks
 }))
 
-vi.mock('@cherrystudio/ui', async (importOriginal) => {
+await vi.hoisted(async () => {
   const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
-  return {
-    ...(await importOriginal<typeof CherryStudioUI>()),
-    ...MockCherrystudioUI
-  }
+  const { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } = await import('@cherrystudio/ui')
+  const actual = await vi.importActual<typeof CherryStudioUI>('@cherrystudio/ui')
+  vi.doMock('@cherrystudio/ui', () => ({
+    ...actual,
+    ...MockCherrystudioUI,
+    ContextMenu,
+    ContextMenuTrigger,
+    ContextMenuContent,
+    ContextMenuItem
+  }))
 })
+
+function openRowMenu(title: HTMLElement) {
+  fireEvent.contextMenu(title)
+  return title.closest('[data-testid="context-menu"]')
+}
 
 vi.mock('@renderer/data/CacheService', async () => {
   const { MockCacheService } = await import('@test-mocks/renderer/CacheService')
@@ -1054,7 +1065,7 @@ describe('HistoryRecordsView agent mode', () => {
       pinIdBySessionId: new Map([['session-alpha', 'pin-session-alpha']])
     })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Unpin task' }))
@@ -1073,7 +1084,7 @@ describe('HistoryRecordsView agent mode', () => {
     )
     const { onClose, onRecordSelect } = setupAgentHistory()
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await act(async () => {
       fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Edit task name' }))
@@ -1114,7 +1125,7 @@ describe('HistoryRecordsView agent mode', () => {
   it('pins a session from the history row context menu without selecting the row', async () => {
     const { onClose, onRecordSelect } = setupAgentHistory()
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await act(async () => {
       fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Pin task' }))
@@ -1195,7 +1206,7 @@ describe('HistoryRecordsView agent mode', () => {
     const user = userEvent.setup()
     const { onActiveRecordChange } = setupAgentHistory({ activeRecordId: 'session-alpha' })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1219,7 +1230,7 @@ describe('HistoryRecordsView agent mode', () => {
       sessions: [createSession()]
     })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1239,7 +1250,7 @@ describe('HistoryRecordsView agent mode', () => {
     hookMocks.deleteSession.mockResolvedValueOnce(false)
     const { onActiveRecordChange } = setupAgentHistory({ activeRecordId: 'session-alpha' })
 
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1256,7 +1267,7 @@ describe('HistoryRecordsView agent mode', () => {
   })
 
   function permanentDeleteButton(name: string) {
-    const menu = screen.getByText(name).closest('[data-testid="context-menu"]')
+    const menu = openRowMenu(screen.getByText(name))
     const content = menu?.querySelector('[data-testid="context-menu-content"]')
     return within(content as HTMLElement).getByRole('button', { name: /Delete Permanently/ })
   }
@@ -1371,7 +1382,7 @@ describe('HistoryRecordsView agent mode', () => {
       const title = screen.getByText(visibleName, exactText)
       const row = title.closest('[role="row"]') as HTMLElement
       expect(within(row).getByRole('checkbox')).toHaveAttribute('aria-label', `Select ${visibleName}`)
-      const menu = title.closest('[data-testid="context-menu"]')
+      const menu = openRowMenu(title)
       const deleteButton = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement).getByRole(
         'button',
         { name: /Delete Permanently/ }
@@ -1636,7 +1647,7 @@ describe('HistoryRecordsView agent mode', () => {
   it('hides permanent delete for a pinned session and rejects a pin that lands before confirm', async () => {
     const user = userEvent.setup()
     setupAgentHistory({ pinIdBySessionId: new Map([['session-alpha', 'pin-session-alpha']]) })
-    const menu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+    const menu = openRowMenu(screen.getByText('Alpha session'))
     const content = menu?.querySelector('[data-testid="context-menu-content"]')
     expect(within(content as HTMLElement).queryByRole('button', { name: /Delete Permanently/ })).not.toBeInTheDocument()
     cleanup()

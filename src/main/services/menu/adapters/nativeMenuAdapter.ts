@@ -1,6 +1,6 @@
 import type { KeyboardEvent, MenuItem, MenuItemConstructorOptions } from 'electron'
 
-import type { ResolvedMenuItem } from '@shared/types/command'
+import type { NativePopupMenuItem } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
 
 export interface NativeMenuCommandExecutionContext {
@@ -9,7 +9,7 @@ export interface NativeMenuCommandExecutionContext {
   event: KeyboardEvent
 }
 
-export type NativeCommandMenuItem = Extract<ResolvedMenuItem<CommandId>, { type: 'command' }>
+export type NativeCommandMenuItem = Extract<NativePopupMenuItem<CommandId>, { type: 'command' }>
 
 export type NativeMenuItem =
   | NativeCommandMenuItem
@@ -17,6 +17,7 @@ export type NativeMenuItem =
   | {
       type: 'submenu'
       label: string
+      disabledReason?: string
       enabled?: boolean
       iconKey?: string
       children: NativeMenuItem[]
@@ -32,6 +33,7 @@ export type NativeMenuItem =
       type: 'custom'
       label: string
       enabled?: boolean
+      disabledReason?: string
       checked?: boolean
       accelerator?: string
       click: () => void
@@ -73,6 +75,7 @@ export const toElectronMenuTemplate = (
     if (item.type === 'custom') {
       return {
         label: item.label,
+        toolTip: item.disabledReason,
         type: item.checked === undefined ? 'normal' : 'checkbox',
         checked: item.checked,
         accelerator: item.accelerator,
@@ -86,6 +89,7 @@ export const toElectronMenuTemplate = (
       return {
         label: item.label,
         ...enabledOption(item.enabled),
+        toolTip: item.disabledReason,
         submenu: toElectronMenuTemplate(item.children, options)
       }
     }
@@ -93,6 +97,7 @@ export const toElectronMenuTemplate = (
     return {
       label: item.label,
       enabled: item.enabled,
+      toolTip: item.disabledReason,
       type: item.checked === undefined ? 'normal' : 'checkbox',
       checked: item.checked,
       accelerator: item.accelerator,

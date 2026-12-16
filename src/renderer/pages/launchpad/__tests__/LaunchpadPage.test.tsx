@@ -65,20 +65,20 @@ vi.mock('@renderer/components/app/sidebarShortcuts', () => ({
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems
+    contributions
   }: {
     children: ReactNode
-    extraItems?: Array<{ type: string; id: string; label: string; enabled?: boolean; onSelect?: () => void }>
+    contributions?: Array<{ type: string; id: string; label: string; enabled?: boolean; run?: () => void }>
   }) => (
     <div>
       {children}
-      {extraItems?.map((item) =>
-        item.type === 'item' ? (
+      {contributions?.map((item) =>
+        item.type === 'command' ? (
           <button
             data-testid={`menu-${item.id}`}
             disabled={item.enabled === false}
             key={item.id}
-            onClick={item.onSelect}
+            onClick={item.run}
             type="button">
             {item.label}
           </button>
