@@ -80,6 +80,8 @@ function shownValues(element: GenUiInput['elements'][number]): string[] {
   switch (element.type) {
     case 'Text':
       return [element.props.text]
+    case 'Badge':
+      return [element.props.label]
     case 'Metric':
       return [element.props.label, element.props.value, element.props.delta ?? ''].filter(Boolean)
     case 'Progress':
