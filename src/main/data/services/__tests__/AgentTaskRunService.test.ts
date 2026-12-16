@@ -159,10 +159,18 @@ describe('AgentTaskRunService', () => {
     const settled = seedJob('job-settled-late', taskId, { status: 'running', startedAt: 1500 })
     const gone = seedJob('job-gone', taskId, { status: 'running', startedAt: 1500 })
     seedJob('job-still-running', taskId, { status: 'running', startedAt: 1500 })
+    // Stopped just before quitting: job recovery cancels it later without settling the run.
+    const stopped = seedJob('job-stop-requested', taskId, {
+      status: 'running',
+      startedAt: 1500,
+      cancelRequested: true,
+      cancelRequestedAt: 1800
+    })
     dbh.db.transaction((tx) => {
       agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(settled)!, 1500)
       agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(gone)!, 1500)
       agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(jobService.getById('job-still-running')!)!, 1500)
+      agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(stopped)!, 1500)
     })
     dbh.db
       .update(jobTable)
@@ -173,8 +181,9 @@ describe('AgentTaskRunService', () => {
 
     const changed = dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
 
-    expect(changed).toBe(3)
+    expect(changed).toBe(4)
     const byJob = new Map(records(taskId).map((record) => [record.jobId, record]))
+    expect(byJob.get('job-stop-requested')).toMatchObject({ status: 'cancelled', finishedAt: 1800 })
     expect(byJob.get('job-untracked')).toMatchObject({ status: 'completed', finishedAt: 2000, createdAt: 900 })
     expect(byJob.get('job-settled-late')).toMatchObject({ status: 'failed', reason: 'boom' })
     expect(byJob.get('job-gone')).toMatchObject({ status: 'interrupted', reasonCode: 'job-lost' })

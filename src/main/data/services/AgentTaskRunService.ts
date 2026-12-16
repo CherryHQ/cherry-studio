@@ -210,8 +210,8 @@ export class AgentTaskRunService {
 
   /**
    * Repair records against surviving `agent.task` job rows: create a record a
-   * lost write never created, settle an active record whose job settled, and
-   * settle as interrupted an active record whose job row is gone.
+   * lost write never created, settle an active record whose job settled or
+   * has a requested stop, and settle as interrupted an active record whose job row is gone.
    *
    * @returns how many records were created or changed.
    */
@@ -235,7 +235,10 @@ export class AgentTaskRunService {
       const job = jobService.rowToSnapshot(candidate.job)
       const facts = agentTaskRunFactsFromJob(job)
       if (!facts) continue
-      const outcome = agentTaskRunOutcomeFromJob(job)
+      // Job recovery later cancels a requested stop without settling the run, so settle it here.
+      const stopRequested =
+        job.cancelRequested && (job.status === 'pending' || job.status === 'delayed' || job.status === 'running')
+      const outcome = agentTaskRunOutcomeFromJob(stopRequested ? { ...job, status: 'cancelled' } : job)
       if (candidate.status !== null && isActiveAgentTaskRunStatus(outcome.status)) continue
       this.recordOutcomeTx(tx, facts, outcome)
       changed++
