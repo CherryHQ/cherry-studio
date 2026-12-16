@@ -987,8 +987,8 @@
     }
   ],
   "providers": {
-    "version": "62fc3b9b203e6d18",
-    "count": 69,
+    "version": "39533394f64c69ab",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1249,6 +1249,10 @@
       {
         "id": "comfyui",
         "name": "ComfyUI"
+      },
+      {
+        "id": "deapi",
+        "name": "deAPI"
       },
       {
         "id": "mimo",
