@@ -70,7 +70,9 @@ export function SkillDetails({ skillId }: { skillId: string }) {
       extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
     )
   )
-  const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill) : undefined
+  const effectiveSkillSource = skill
+    ? resolveEffectiveSkillSource(skill, extensionsCtx?.localStandaloneSkillWrapperIds)
+    : undefined
 
   const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })
 
