@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { agentHandlers } from '@data/api/handlers/agents'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
@@ -99,9 +100,7 @@ describe('AgentTaskService active-Agent read contract', () => {
           agentId: 'owner',
           workspaceId: 'ws',
           name: 'c',
-          orderKey: 'a0',
-          taskId: bound,
-          isTaskReuseTarget: true
+          orderKey: 'a0'
         },
         {
           id: 'old',
@@ -109,10 +108,15 @@ describe('AgentTaskService active-Agent read contract', () => {
           agentId: 'owner',
           workspaceId: 'ws',
           name: 'o',
-          orderKey: 'a1',
-          taskId: reuseOff,
-          isTaskReuseTarget: true
+          orderKey: 'a1'
         }
+      ])
+      .run()
+    dbh.db
+      .insert(agentTaskConversationTable)
+      .values([
+        { taskId: bound, sessionId: 'conv', isBound: true, createdAt: 1, updatedAt: 1 },
+        { taskId: reuseOff, sessionId: 'old', isBound: true, createdAt: 1, updatedAt: 1 }
       ])
       .run()
 
@@ -851,9 +855,8 @@ describe('AgentTaskService active-Agent read contract', () => {
 
       jobScheduleService.update(boundTaskId, { metadata: writeTaskSessionReuse({}, { enabled: true, revision: 0 }) })
       dbh.db
-        .update(agentSessionTable)
-        .set({ taskId: boundTaskId, isTaskReuseTarget: true })
-        .where(eq(agentSessionTable.id, session.id))
+        .insert(agentTaskConversationTable)
+        .values({ taskId: boundTaskId, sessionId: session.id, isBound: true, createdAt: 1, updatedAt: 1 })
         .run()
 
       expect(agentTaskService.listBoundTasks()).toEqual([

@@ -8,6 +8,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
@@ -57,12 +58,13 @@ describe('AgentSessionMessageService scheduled run reports', () => {
         id: 'bound',
         agentId: 'agent-a',
         name: 'Bound',
-        taskId: 'task-1',
-        isTaskReuseTarget: true,
         workspaceId: 'ws-bound',
         orderKey: 's1'
       }
     ])
+    await dbh.db
+      .insert(agentTaskConversationTable)
+      .values({ taskId: 'task-1', sessionId: 'bound', isBound: true, createdAt: 1, updatedAt: 1 })
     await dbh.db.insert(agentTaskRunTable).values({
       id: 'run-1',
       taskId: 'task-1',
@@ -75,6 +77,15 @@ describe('AgentSessionMessageService scheduled run reports', () => {
   })
 
   const auditRow = () => dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.id, 'run-1')).get()
+  const links = () =>
+    dbh.db
+      .select({
+        taskId: agentTaskConversationTable.taskId,
+        sessionId: agentTaskConversationTable.sessionId,
+        isBound: agentTaskConversationTable.isBound
+      })
+      .from(agentTaskConversationTable)
+      .all()
 
   function acceptReport() {
     return agentSessionMessageService.acceptSessionDelivery({
@@ -139,15 +150,33 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     expect(notifyDataApiDataChange).not.toHaveBeenCalled()
   })
 
-  // Catches a report reaching a conversation that moved to another Agent or task while the run was running.
+  // Catches a report reaching a conversation that moved to another Agent or was unbound while the run was running.
   it.each([
-    ['moved to another Agent', { agentId: 'agent-b' }],
-    ['bound to another task', { taskId: 'task-2' }],
-    ['no longer bound', { isTaskReuseTarget: false }]
-  ] as const)('rejects a report for a conversation %s', async (_case, values) => {
-    await dbh.db
-      .insert(agentTable)
-      .values({ id: 'agent-b', type: 'claude-code', name: 'B', instructions: 't', orderKey: 'b' })
+    [
+      'moved to another Agent',
+      async () => {
+        await dbh.db
+          .insert(agentTable)
+          .values({ id: 'agent-b', type: 'claude-code', name: 'B', instructions: 't', orderKey: 'b' })
+        await dbh.db.update(agentSessionTable).set({ agentId: 'agent-b' }).where(eq(agentSessionTable.id, 'bound'))
+      }
+    ],
+    [
+      'no longer bound',
+      async () => {
+        await dbh.db.update(agentTaskConversationTable).set({ isBound: false })
+      }
+    ]
+  ] as const)('rejects a report for a conversation %s', async (_case, change) => {
+    await change()
+
+    expect(acceptReport).toThrow('no longer bound')
+    expect(agentSessionMessageService.listSessionMessages('bound').items).toEqual([])
+    expect(auditRow()).toMatchObject({ report: 'none', reportSessionId: null })
+  })
+
+  // Catches a second task's binding taking the conversation away from the first.
+  it('accepts a report for a conversation another task also binds', async () => {
     await dbh.db.insert(jobScheduleTable).values({
       id: 'task-2',
       type: 'agent.task',
@@ -156,11 +185,13 @@ describe('AgentSessionMessageService scheduled run reports', () => {
       jobInputTemplate: {},
       catchUpPolicy: { kind: 'skip-missed' }
     })
-    await dbh.db.update(agentSessionTable).set(values).where(eq(agentSessionTable.id, 'bound'))
+    await dbh.db
+      .insert(agentTaskConversationTable)
+      .values({ taskId: 'task-2', sessionId: 'bound', isBound: true, createdAt: 1, updatedAt: 1 })
 
-    expect(acceptReport).toThrow('no longer bound')
-    expect(agentSessionMessageService.listSessionMessages('bound').items).toEqual([])
-    expect(auditRow()).toMatchObject({ report: 'none', reportSessionId: null })
+    const report = acceptReport()
+
+    expect(auditRow()).toMatchObject({ report: 'pending', reportSessionId: 'bound', reportMessageId: report.id })
   })
 
   // AC7: one ordinary conversation of the Agent, in the run's workspace, whose first message is the report.
@@ -194,6 +225,7 @@ describe('AgentSessionMessageService scheduled run reports', () => {
       reportSessionId: created.session.id,
       reportMessageId: created.message.id
     })
+    expect(links()).toContainEqual({ taskId: 'task-1', sessionId: created.session.id, isBound: false })
 
     vi.mocked(notifyDataApiDataChange).mockClear()
     const replayed = agentSessionMessageService.createSessionWithDelivery(input)
@@ -201,6 +233,24 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     expect(replayed.message.id).toBe(created.message.id)
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(3)
     expect(notifyDataApiDataChange).not.toHaveBeenCalled()
+  })
+
+  // Catches the conversation link's foreign key failing a report whose task was deleted while it ran.
+  it('delivers a new-session report whose task was deleted without linking it', () => {
+    dbh.db.delete(jobScheduleTable).where(eq(jobScheduleTable.id, 'task-1')).run()
+
+    const created = agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: 'agent-a',
+      senderSessionId: 'run-session',
+      sessionName: 'Digest',
+      workspace: { type: 'shared', workspaceId: 'ws-run' },
+      parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })],
+      replyPolicy: 'none',
+      scheduledRun
+    })
+
+    expect(created.message.delivery).toMatchObject({ scheduledRun })
+    expect(links()).toEqual([])
   })
 
   function relay(status: 'success' | 'error') {

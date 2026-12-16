@@ -7,19 +7,19 @@
  */
 
 import { getToolName, isToolUIPart } from 'ai'
-import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderBindingTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import {
   type AgentTaskRunRecord,
   agentTaskRunService,
@@ -246,8 +246,8 @@ export class AgentTaskService {
     return true
   }
 
+  /** Delete the schedule; its audit records and conversation links cascade. */
   deleteScheduleTx(tx: DbOrTx, taskId: string): boolean {
-    agentSessionService.clearTaskScheduleTx(tx, taskId)
     return jobScheduleService.deleteTx(tx, taskId)
   }
 
@@ -420,31 +420,21 @@ export class AgentTaskService {
 
   /**
    * Live conversations of the task's Agent that the task bound or sent a report to: what "also delete
-   * related conversations" removes. Reports are found through run records, so older ones are not.
+   * related conversations" removes.
    */
   listRelatedConversationIds(taskId: string): string[] {
     const task = this.getTaskById(taskId)
     if (!task) return []
-    const reportSessionIds = application
-      .get('DbService')
-      .getDb()
-      .select({ id: agentTaskRunTable.reportSessionId })
-      .from(agentTaskRunTable)
-      .where(eq(agentTaskRunTable.taskId, taskId))
-    return application
-      .get('DbService')
-      .getDb()
+    const db = application.get('DbService').getDb()
+    return db
       .select({ id: agentSessionTable.id })
       .from(agentSessionTable)
       .where(
         and(
+          inArray(agentSessionTable.id, agentTaskConversationService.linkedSessionIdsQuery(db, taskId)),
           eq(agentSessionTable.agentId, task.agentId),
           eq(agentSessionTable.type, 'conversation'),
-          isNull(agentSessionTable.deletedAt),
-          or(
-            and(eq(agentSessionTable.taskId, taskId), eq(agentSessionTable.isTaskReuseTarget, true)),
-            inArray(agentSessionTable.id, reportSessionIds)
-          )
+          isNull(agentSessionTable.deletedAt)
         )
       )
       .all()
@@ -679,7 +669,7 @@ export class AgentTaskService {
   ): CursorPaginationResponse<AgentSessionEntity> {
     const task = this.getTaskById(taskId)
     if (!task || (query.agentId !== undefined && query.agentId !== task.agentId)) return { items: [] }
-    return agentSessionService.listByCursor({ ...query, scope: 'all-conversations', agentId: task.agentId, taskId })
+    return agentSessionService.listByCursor({ ...query, agentId: task.agentId, taskId })
   }
 
   listTaskRuns(taskId: string, options: { limit: number; offset?: number }): { runs: TaskRunRecord[]; total: number } {
@@ -710,7 +700,7 @@ export class AgentTaskService {
       ids.length === 0
         ? []
         : agentSessionService
-            .listByCursor({ scope: 'all-conversations', agentId: task.agentId, ids, limit: 100 })
+            .listByCursor({ agentId: task.agentId, ids, limit: 100 })
             .items.map((session) => session.id)
     )
     return runs.flatMap((run): TaskRunRecord[] => {

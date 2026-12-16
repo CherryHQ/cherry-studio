@@ -215,7 +215,7 @@ describe('cron tool persisted task contract', () => {
   })
 
   // #21190: a task the Agent creates from a conversation reports back to that conversation, by default.
-  it('binds the calling conversation on add, unless another task already uses it', async () => {
+  it('binds the calling conversation on add, also when another task binds it', async () => {
     const texts = new Map<string, string>()
     const add = async (sessionId: string, name: string, reuse?: boolean) => {
       const result = await (
@@ -232,17 +232,19 @@ describe('cron tool persisted task contract', () => {
     })
 
     expect(await add(conversation.id, 'first')).toMatchObject({ reuseSession: true, reuseSessionId: conversation.id })
-    expect(await add(conversation.id, 'second', true)).toMatchObject({ reuseSession: true, reuseSessionId: null })
-    // The Agent must not promise results here for a task that reports to a new conversation.
+    expect(await add(conversation.id, 'second', true)).toMatchObject({
+      reuseSession: true,
+      reuseSessionId: conversation.id
+    })
     expect(texts.get('first')).not.toContain('Note:')
-    expect(texts.get('second')).toContain('already receives the results of task "first"')
+    expect(texts.get('second')).not.toContain('Note:')
     expect(agentTaskService.listTasks(AGENT_ID).tasks.find((task) => task.name === 'first')?.reuseSessionId).toBe(
       conversation.id
     )
   })
 
   // The Agent offers "send the results here"; turning reuse on must bind this conversation, not just flip the flag.
-  it('binds the calling conversation when update asks for results, unless another task uses it', async () => {
+  it('binds the calling conversation when update asks for results, also when another task binds it', async () => {
     const conversation = (name: string) =>
       agentSessionService.create({ agentId: AGENT_ID, name, workspace: { type: 'system' } })
     const update = async (sessionId: string, id: string) => {
@@ -270,13 +272,12 @@ describe('cron tool persisted task contract', () => {
     expect(bound.text).not.toContain('Note:')
     expect((await update(second.id, task.id)).task?.reuseSessionId).toBe(second.id)
 
-    const refused = await update(busy.id, task.id)
-    expect(refused.task?.reuseSessionId).toBe(second.id)
-    expect(refused.text).toContain('already receives the results of task "vitamins"')
-    expect(refused.text).toContain('keep arriving in the conversation it is already bound to')
+    const shared = await update(busy.id, task.id)
+    expect(shared.task?.reuseSessionId).toBe(busy.id)
+    expect(shared.text).not.toContain('Note:')
   })
 
-  it("binds a conversation the Agent names, but never another Agent's or one another task uses", async () => {
+  it("binds a conversation the Agent names, also one another task binds, but never another Agent's", async () => {
     const conversation = (name: string, agentId = AGENT_ID) =>
       agentSessionService.create({ agentId, name, workspace: { type: 'system' } })
     const tools = await createTools()
@@ -302,8 +303,9 @@ describe('cron tool persisted task contract', () => {
     expect(foreign.isError).toBe(true)
     expect(resultText(foreign)).toContain('Conversation not found')
     const other = createTask({ name: 'other', channelIds: [] })
-    const taken = await call({ action: 'update', id: other.id, session_id: moved.id })
-    expect(resultText(taken)).toContain('already used by the scheduled task "digest"')
+    const shared = await call({ action: 'update', id: other.id, session_id: moved.id })
+    expect(shared.isError, resultText(shared)).not.toBe(true)
+    expect(agentTaskService.getTask(AGENT_ID, other.id)?.reuseSessionId).toBe(moved.id)
     expect((await call({ action: 'update', id: task.id, session_id: target.id, reuse_session: false })).isError).toBe(
       true
     )

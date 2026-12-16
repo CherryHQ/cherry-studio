@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
@@ -534,7 +535,7 @@ describe('AgentTaskRunService', () => {
         { id: 'orphan-fresh', type: 'background' as const, taskId, createdAt: cutoff + 5_000, deletedAt: null },
         { id: 'orphan-trashed', type: 'background' as const, taskId, createdAt: cutoff - 10_000, deletedAt: now },
         { id: 'linked-bg', type: 'background' as const, taskId, createdAt: cutoff - 10_000, deletedAt: null },
-        { id: 'conv-unlinked', type: 'conversation' as const, taskId, createdAt: cutoff - 10_000, deletedAt: null },
+        { id: 'conv-linked', type: 'conversation' as const, taskId: null, createdAt: cutoff - 10_000, deletedAt: null },
         { id: 'no-task-bg', type: 'background' as const, taskId: null, createdAt: cutoff - 10_000, deletedAt: null }
       ]
       for (const spec of specs) {
@@ -545,6 +546,10 @@ describe('AgentTaskRunService', () => {
           .where(eq(agentSessionTable.id, spec.id))
           .run()
       }
+      dbh.db
+        .insert(agentTaskConversationTable)
+        .values({ taskId, sessionId: 'conv-linked', isBound: true, createdAt: now, updatedAt: now })
+        .run()
       seedRun('run-linked', taskId, { runSessionId: 'linked-bg' })
 
       expect(agentTaskRunService.listOrphanedRunSessions(cutoff, { limit: 10 })).toEqual(['orphan-a', 'orphan-b'])

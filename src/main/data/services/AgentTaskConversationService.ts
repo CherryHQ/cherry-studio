@@ -1,0 +1,126 @@
+/**
+ * Links between scheduled Agent tasks and conversations (`agent_task_conversation`).
+ *
+ * A task links every conversation it bound or delivered a report into and keeps
+ * the link after unbinding, so task-filtered discovery and "delete related
+ * conversations" stay complete. Binding is a flag on the link: a task binds at
+ * most one conversation, and a conversation can be bound by several tasks.
+ * Callers validate the task and the conversation; this owner keeps the links.
+ */
+
+import { and, eq, inArray } from 'drizzle-orm'
+import { chunk } from 'es-toolkit'
+
+import { application } from '@application'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
+import { jobScheduleTable } from '@data/db/schemas/job'
+import type { DbOrTx } from '@data/db/types'
+
+const SQLITE_INARRAY_CHUNK = 500
+
+export class AgentTaskConversationService {
+  /** Make the conversation the task's bound conversation; callers unbind any current one first. */
+  bindTx(tx: DbOrTx, taskId: string, sessionId: string): void {
+    const now = Date.now()
+    tx.insert(agentTaskConversationTable)
+      .values({ taskId, sessionId, isBound: true, createdAt: now, updatedAt: now })
+      .onConflictDoUpdate({
+        target: [agentTaskConversationTable.taskId, agentTaskConversationTable.sessionId],
+        set: { isBound: true, updatedAt: now }
+      })
+      .run()
+  }
+
+  /** Link a conversation the task delivered a report into, keeping any binding it has. */
+  linkTx(tx: DbOrTx, taskId: string, sessionId: string): void {
+    // A report accepted after its task was deleted has no task left to link; the FK would fail the delivery.
+    if (!tx.select({ id: jobScheduleTable.id }).from(jobScheduleTable).where(eq(jobScheduleTable.id, taskId)).get()) {
+      return
+    }
+    const now = Date.now()
+    tx.insert(agentTaskConversationTable)
+      .values({ taskId, sessionId, isBound: false, createdAt: now, updatedAt: now })
+      .onConflictDoNothing()
+      .run()
+  }
+
+  /** Unbind the task's bound conversation, which stays linked. */
+  unbindTaskTx(tx: DbOrTx, taskId: string): boolean {
+    return (
+      tx
+        .update(agentTaskConversationTable)
+        .set({ isBound: false, updatedAt: Date.now() })
+        .where(and(eq(agentTaskConversationTable.taskId, taskId), eq(agentTaskConversationTable.isBound, true)))
+        .run().changes > 0
+    )
+  }
+
+  /** Unbind the conversations from every task that binds them; returns those tasks. */
+  unbindSessionsTx(tx: DbOrTx, sessionIds: readonly string[]): string[] {
+    const taskIds: string[] = []
+    for (const ids of chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK)) {
+      const rows = tx
+        .update(agentTaskConversationTable)
+        .set({ isBound: false, updatedAt: Date.now() })
+        .where(and(inArray(agentTaskConversationTable.sessionId, ids), eq(agentTaskConversationTable.isBound, true)))
+        .returning({ taskId: agentTaskConversationTable.taskId })
+        .all()
+      taskIds.push(...rows.map((row) => row.taskId))
+    }
+    return [...new Set(taskIds)]
+  }
+
+  isBoundTx(tx: DbOrTx, taskId: string, sessionId: string): boolean {
+    return Boolean(
+      tx
+        .select({ taskId: agentTaskConversationTable.taskId })
+        .from(agentTaskConversationTable)
+        .where(
+          and(
+            eq(agentTaskConversationTable.taskId, taskId),
+            eq(agentTaskConversationTable.sessionId, sessionId),
+            eq(agentTaskConversationTable.isBound, true)
+          )
+        )
+        .get()
+    )
+  }
+
+  /** Whether any task binds the conversation, so its runs fork it and report into it. */
+  isBoundByAnyTask(sessionId: string): boolean {
+    return Boolean(
+      application
+        .get('DbService')
+        .getDb()
+        .select({ taskId: agentTaskConversationTable.taskId })
+        .from(agentTaskConversationTable)
+        .where(and(eq(agentTaskConversationTable.sessionId, sessionId), eq(agentTaskConversationTable.isBound, true)))
+        .get()
+    )
+  }
+
+  /** Every task linked to the conversations, bound or not. */
+  listTaskIdsForSessionsTx(tx: DbOrTx, sessionIds: readonly string[]): string[] {
+    const taskIds = new Set<string>()
+    for (const ids of chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK)) {
+      for (const row of tx
+        .select({ taskId: agentTaskConversationTable.taskId })
+        .from(agentTaskConversationTable)
+        .where(inArray(agentTaskConversationTable.sessionId, ids))
+        .all()) {
+        taskIds.add(row.taskId)
+      }
+    }
+    return [...taskIds]
+  }
+
+  /** The conversations linked to the task, as a subquery for session reads. */
+  linkedSessionIdsQuery(tx: Pick<DbOrTx, 'select'>, taskId: string) {
+    return tx
+      .select({ sessionId: agentTaskConversationTable.sessionId })
+      .from(agentTaskConversationTable)
+      .where(eq(agentTaskConversationTable.taskId, taskId))
+  }
+}
+
+export const agentTaskConversationService = new AgentTaskConversationService()
