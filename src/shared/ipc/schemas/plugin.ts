@@ -183,11 +183,20 @@ export const pluginRequestSchemas = {
     output: z.void()
   }),
   'plugin.install.preview': defineRoute({
-    input: pluginInstallSourceInputSchema,
+    input: z.union([
+      pluginInstallSourceInputSchema,
+      z.object({ previewId: z.uuid().optional(), source: pluginInstallSourceInputSchema }).strict()
+    ]),
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.preview_archive': defineRoute({
-    input: z.object({ buffer: z.instanceof(ArrayBuffer), fileName: z.string().min(1).max(255) }).strict(),
+    input: z
+      .object({
+        previewId: z.string().min(1).max(128).optional(),
+        buffer: z.instanceof(ArrayBuffer),
+        fileName: z.string().min(1).max(255)
+      })
+      .strict(),
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({

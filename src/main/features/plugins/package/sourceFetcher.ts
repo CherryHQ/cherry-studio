@@ -594,6 +594,7 @@ async function fetchRemoteUrl(
       await sanitizeStagedPackageTree(resolvedTarget)
       packageRoot = resolvedTarget
     } catch (downloadError) {
+      if (signal?.aborted) throw downloadError
       logger.warn('Direct repository archive download failed; falling back to shallow git clone', {
         url: github.canonicalUrl,
         error: downloadError instanceof Error ? downloadError.message : String(downloadError)
@@ -743,16 +744,20 @@ export async function fetchPluginArchiveBuffer(
   buffer: ArrayBuffer | NodeJS.ArrayBufferView,
   fileName: string,
   stagingDir: string,
-  limits?: PluginFetchLimits
+  limits?: PluginFetchLimits,
+  signal?: AbortSignal
 ): Promise<FetchedPluginSource> {
+  signal?.throwIfAborted()
   const fileData = validateArchiveUploadPayload(buffer, fileName, ['zip', 'dxt', 'mcpb'])
   await fs.promises.mkdir(stagingDir, { recursive: true })
   const safeName = path.basename(fileName)
   const tempArchivePath = path.join(stagingDir, safeName)
-  await fs.promises.writeFile(tempArchivePath, fileData)
   try {
+    await fs.promises.writeFile(tempArchivePath, fileData, { signal })
+    signal?.throwIfAborted()
     const unpackDir = path.join(stagingDir, 'unpacked')
     await extractPluginZip(tempArchivePath, unpackDir)
+    signal?.throwIfAborted()
     const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
     await sanitizeStagedPackageTree(packageRoot)
     await assertPluginDirectoryWithinLimits(packageRoot, limits)

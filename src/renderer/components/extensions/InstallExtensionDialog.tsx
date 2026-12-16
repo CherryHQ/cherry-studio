@@ -46,6 +46,10 @@ export interface InstallExtensionDialogProps {
   readonly onOpenSkillRegistries?: () => void
 }
 
+function releasePreview(previewId: string) {
+  void ipcApi.request('plugin.install.cancel', { previewId }).catch(() => {})
+}
+
 export function InstallExtensionDialog({
   open,
   onOpenChange,
@@ -71,17 +75,39 @@ export function InstallExtensionDialog({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
   const previewRef = useRef<PluginInstallPreview | null>(null)
-  previewRef.current = preview
+  const requestGenerationRef = useRef(0)
+  const inFlightPreviewIdRef = useRef<string | null>(null)
+  const mountedRef = useRef(true)
+  const openRef = useRef(open)
+  openRef.current = open
 
   const parsedSkillUrl = useMemo(
     () => (sourceTab === 'url' && target.trim() ? parseSkillSourceUrl(target.trim()) : null),
     [sourceTab, target]
   )
 
-  const cancelActivePreview = useCallback(async (activePreview: PluginInstallPreview | null) => {
-    if (!activePreview) return
-    await ipcApi.request('plugin.install.cancel', { previewId: activePreview.previewId }).catch(() => {})
+  const isCurrent = useCallback(
+    (generation: number) => generation === requestGenerationRef.current && mountedRef.current && openRef.current,
+    []
+  )
+
+  const cancelPendingOrActivePreview = useCallback(() => {
+    requestGenerationRef.current++
+    const pendingId = inFlightPreviewIdRef.current
+    const active = previewRef.current
+    inFlightPreviewIdRef.current = null
+    previewRef.current = null
+    if (pendingId) releasePreview(pendingId)
+    if (active) releasePreview(active.previewId)
   }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      cancelPendingOrActivePreview()
+    }
+  }, [cancelPendingOrActivePreview])
 
   const resetState = useCallback(() => {
     setTarget('')
@@ -97,7 +123,7 @@ export function InstallExtensionDialog({
       const parsedJson = parseJSON(content)
       const validated = parsedJson ? safeValidateMcpConfig(parsedJson) : { error: new Error('invalid') }
       if (!validated.error && onHandoffMcpJson) {
-        void cancelActivePreview(previewRef.current)
+        cancelPendingOrActivePreview()
         resetState()
         onOpenChange(false)
         onHandoffMcpJson(content)
@@ -105,83 +131,104 @@ export function InstallExtensionDialog({
       }
       return false
     },
-    [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState]
+    [cancelPendingOrActivePreview, onHandoffMcpJson, onOpenChange, resetState]
+  )
+
+  const inspect = useCallback(
+    async (
+      load: (current: () => boolean, begin: () => string) => Promise<PluginInstallPreview | void>,
+      fallback = t('settings.plugins.installPreviewFailed')
+    ) => {
+      const generation = ++requestGenerationRef.current
+      const current = () => isCurrent(generation)
+      const begin = () => {
+        const previewId = crypto.randomUUID()
+        inFlightPreviewIdRef.current = previewId
+        return previewId
+      }
+      setLoading(true)
+      setErrorMessage(null)
+      try {
+        const result = await load(current, begin)
+        if (!result) return
+        if (!current()) {
+          releasePreview(result.previewId)
+          return
+        }
+        previewRef.current = result
+        setPreview(result)
+      } catch (error) {
+        if (current()) setErrorMessage(error instanceof Error ? error.message : fallback)
+      } finally {
+        if (current()) {
+          inFlightPreviewIdRef.current = null
+          setLoading(false)
+        }
+      }
+    },
+    [isCurrent, t]
+  )
+
+  const inspectJson = useCallback(
+    (read: () => Promise<string>) =>
+      inspect(async (current) => {
+        const content = await read()
+        if (!current() || tryHandoffJsonContent(content)) return
+        setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+      }, t('settings.mcp.addServer.importFrom.invalid')),
+    [inspect, t, tryHandoffJsonContent]
   )
 
   const previewArchiveFile = useCallback(
     async (file: File) => {
       const lowerName = file.name.toLowerCase()
       if (lowerName.endsWith('.json') && !isSkillScope) {
-        try {
-          const text = await file.text()
-          if (tryHandoffJsonContent(text)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
-        } catch (error) {
-          setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
-        }
-        return
+        return inspectJson(() => file.text())
       }
 
       const archivePattern = isSkillScope ? /\.zip$/i : /\.(zip|dxt|mcpb)$/i
-      if (!archivePattern.test(lowerName)) {
-        const nativePath = window.api?.file?.getPathForFile?.(file)
-        if (nativePath) {
-          try {
-            const meta = await ipcApi.request(
-              'file.get_metadata',
-              createFilePathHandle(AbsoluteFilePathSchema.parse(nativePath))
-            )
+      return inspect(async (current, begin) => {
+        if (!archivePattern.test(lowerName)) {
+          const nativePath = window.api?.file?.getPathForFile?.(file)
+          if (nativePath) {
+            const meta = await ipcApi
+              .request('file.get_metadata', createFilePathHandle(AbsoluteFilePathSchema.parse(nativePath)))
+              .catch(() => null)
+            if (!current()) return
             if (meta?.kind === 'directory') {
               setSourceTab('local_dir')
               setTarget(nativePath)
               setSelectedArchive(null)
-              setErrorMessage(null)
-              setLoading(true)
-              try {
-                const result = await ipcApi.request('plugin.install.preview', {
-                  kind: 'local_dir',
-                  target: nativePath
-                })
-                setPreview(result)
-              } catch (error) {
-                setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
-              } finally {
-                setLoading(false)
-              }
-              return
+              return ipcApi.request('plugin.install.preview', {
+                previewId: begin(),
+                source: { kind: 'local_dir', target: nativePath }
+              })
             }
-          } catch {
-            // Fall through to unsupported format message
           }
+          setErrorMessage(
+            isSkillScope ? t('extensions.install.skill.unsupported_file') : t('extensions.install.unsupported_file')
+          )
+          return
         }
-        setErrorMessage(
-          isSkillScope ? t('extensions.install.skill.unsupported_file') : t('extensions.install.unsupported_file')
-        )
-        return
-      }
 
-      setSourceTab('zip')
-      setSelectedArchive(file)
-      setTarget(file.name)
-      setErrorMessage(null)
-      setLoading(true)
-      try {
+        setSourceTab('zip')
+        setSelectedArchive(file)
+        setTarget(file.name)
         const buffer = await file.arrayBuffer()
-        const result = await ipcApi.request('plugin.install.preview_archive', {
+        if (!current()) return
+        return ipcApi.request('plugin.install.preview_archive', {
+          previewId: begin(),
           buffer,
           fileName: file.name
         })
-        setPreview(result)
-      } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
-      } finally {
-        setLoading(false)
-      }
+      })
     },
-    [isSkillScope, t, tryHandoffJsonContent]
+    [inspect, inspectJson, isSkillScope, t]
   )
 
   const initOnOpen = useEffectEvent((file: File | null, tab: InstallExtensionSourceTab, initial: string) => {
+    cancelPendingOrActivePreview()
+    setLoading(false)
     setSourceTab(file ? 'zip' : tab)
     setTarget(initial)
     setErrorMessage(null)
@@ -193,14 +240,18 @@ export function InstallExtensionDialog({
   })
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      cancelPendingOrActivePreview()
+      resetState()
+      return
+    }
     initOnOpen(initialFile, initialTab, initialTarget)
-  }, [open, initialTab, initialTarget, initialFile])
+  }, [open, initialTab, initialTarget, initialFile, cancelPendingOrActivePreview, resetState])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
-      if (installing || loading) return
-      void cancelActivePreview(preview)
+      if (installing) return
+      cancelPendingOrActivePreview()
       resetState()
     }
     onOpenChange(nextOpen)
@@ -215,9 +266,10 @@ export function InstallExtensionDialog({
   }
 
   const handlePickFolder = async () => {
+    const generation = requestGenerationRef.current
     try {
       const selected = await ipcApi.request('file.select_folder', {})
-      if (selected) {
+      if (isCurrent(generation) && selected) {
         setTarget(selected)
         setErrorMessage(null)
       }
@@ -227,6 +279,7 @@ export function InstallExtensionDialog({
   }
 
   const handlePickFile = async () => {
+    const generation = requestGenerationRef.current
     try {
       const selected = await window.api.file.select({
         filters: [
@@ -237,15 +290,9 @@ export function InstallExtensionDialog({
         ]
       })
       const filePath = selected?.[0]?.path
-      if (!filePath) return
+      if (!isCurrent(generation) || !filePath) return
       if (filePath.toLowerCase().endsWith('.json') && !isSkillScope) {
-        try {
-          const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath) })
-          if (tryHandoffJsonContent(content)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
-        } catch (error) {
-          setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
-        }
+        await inspectJson(() => ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath) }))
         return
       }
       setSelectedArchive(null)
@@ -269,17 +316,7 @@ export function InstallExtensionDialog({
         setErrorMessage(t('extensions.install.skill.unsupported_file'))
         return
       }
-      setLoading(true)
-      setErrorMessage(null)
-      try {
-        const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(trimmed) })
-        if (tryHandoffJsonContent(content)) return
-        setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
-      } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
-      } finally {
-        setLoading(false)
-      }
+      await inspectJson(() => ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(trimmed) }))
       return
     }
 
@@ -304,26 +341,18 @@ export function InstallExtensionDialog({
       return
     }
 
-    setLoading(true)
-    setErrorMessage(null)
-    try {
-      const result = await ipcApi.request('plugin.install.preview', {
-        kind: sourceTab,
-        target: trimmed
+    await inspect((_, begin) =>
+      ipcApi.request('plugin.install.preview', {
+        previewId: begin(),
+        source: { kind: sourceTab, target: trimmed }
       })
-      setPreview(result)
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
-    } finally {
-      setLoading(false)
-    }
+    )
   }
 
   const handleBackToSource = () => {
-    const active = preview
+    cancelPendingOrActivePreview()
     setPreview(null)
     setErrorMessage(null)
-    void cancelActivePreview(active)
   }
 
   const handleConfirm = async () => {
@@ -332,6 +361,7 @@ export function InstallExtensionDialog({
     setErrorMessage(null)
     try {
       const installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
+      previewRef.current = null
       await Promise.allSettled([
         invalidateCache('/mcp-servers'),
         installed.skills.length > 0 ? invalidateSkills() : Promise.resolve()
@@ -354,7 +384,7 @@ export function InstallExtensionDialog({
       <DialogContent
         size="lg"
         closeLabel={t('common.close')}
-        closeOnOverlayClick={!installing && !loading}
+        closeOnOverlayClick={!installing}
         data-testid="install-extension-dialog">
         {preview ? (
           <PluginInstallReviewHeader preview={preview} />
@@ -373,15 +403,15 @@ export function InstallExtensionDialog({
           <div className="flex flex-col gap-4">
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
               <TabsList className="w-full border-b border-border-subtle">
-                <TabsTrigger value="url" className="gap-1.5">
+                <TabsTrigger disabled={loading || installing} value="url" className="gap-1.5">
                   <Globe className="size-3.5" />
                   <span>{t('settings.plugins.sourceUrl')}</span>
                 </TabsTrigger>
-                <TabsTrigger value="local_dir" className="gap-1.5">
+                <TabsTrigger disabled={loading || installing} value="local_dir" className="gap-1.5">
                   <FolderOpen className="size-3.5" />
                   <span>{t('settings.plugins.sourceLocalFolder')}</span>
                 </TabsTrigger>
-                <TabsTrigger value="zip" className="gap-1.5">
+                <TabsTrigger disabled={loading || installing} value="zip" className="gap-1.5">
                   <Package className="size-3.5" />
                   <span>{isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file')}</span>
                 </TabsTrigger>
@@ -412,6 +442,7 @@ export function InstallExtensionDialog({
                   </p>
                   {onOpenSkillRegistries && (
                     <Button
+                      disabled={installing}
                       type="button"
                       variant="ghost"
                       size="sm"
@@ -458,6 +489,7 @@ export function InstallExtensionDialog({
 
               <TabsContent value="zip" className="mt-3 flex flex-col gap-3">
                 <Dropzone
+                  disabled={loading || installing}
                   accept={
                     isSkillScope
                       ? { 'application/zip': ['.zip'] }
@@ -539,7 +571,7 @@ export function InstallExtensionDialog({
                 variant="outline"
                 size="sm"
                 className="h-8"
-                disabled={loading || installing}
+                disabled={installing}
                 onClick={() => handleOpenChange(false)}>
                 {t('common.cancel')}
               </Button>

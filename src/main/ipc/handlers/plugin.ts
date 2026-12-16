@@ -19,10 +19,14 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.clear_data': async ({ pluginId, includeSecrets }) => {
     await application.get('PluginManagerService').clearData(pluginId, { includeSecrets })
   },
-  'plugin.install.preview': async (input, ctx) =>
-    application.get('PluginManagerService').previewInstall(input, ctx.senderId),
-  'plugin.install.preview_archive': async ({ buffer, fileName }, ctx) =>
-    application.get('PluginManagerService').previewInstallArchiveBuffer(buffer, fileName, ctx.senderId),
+  'plugin.install.preview': async (input, ctx) => {
+    const manager = application.get('PluginManagerService')
+    return 'source' in input
+      ? manager.previewInstall(input.source, ctx.senderId, input.previewId)
+      : manager.previewInstall(input, ctx.senderId)
+  },
+  'plugin.install.preview_archive': async ({ buffer, fileName, previewId }, ctx) =>
+    application.get('PluginManagerService').previewInstallArchiveBuffer(buffer, fileName, ctx.senderId, previewId),
   'plugin.install.confirm': async ({ previewId }, ctx) =>
     application.get('PluginManagerService').confirmInstall(previewId, ctx.senderId),
   'plugin.install.cancel': async ({ previewId }, ctx) => {
