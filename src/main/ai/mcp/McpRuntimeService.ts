@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import path from 'node:path'
 
 import {
   InsufficientScopeError,
@@ -376,13 +375,7 @@ export class McpRuntimeService extends BaseService {
       return null
     }
     if (!server.dxtPath || mcpTransportKind(server) !== 'stdio') return null
-    const mcpDir = path.resolve(application.getPath('feature.mcp'))
-    const resolvedDxtPath = path.resolve(server.dxtPath)
-    const relative = path.relative(mcpDir, resolvedDxtPath)
-    if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-      return null
-    }
-    const resolved = mcpPackageService.getResolvedMcpConfig(resolvedDxtPath)
+    const resolved = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
     if (!resolved) return null
     return {
       command: resolved.command,

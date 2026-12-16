@@ -1758,4 +1758,72 @@ describe('PluginManagerService (SQLite integration)', () => {
       realpathSpy.mockRestore()
     }
   })
+
+  it('surfaces package MCP env (excluding injected roots) and remote headers in install previews', async () => {
+    const platformKey = process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux'
+    const zip = new JSZip()
+    zip.file(
+      'manifest.json',
+      JSON.stringify({
+        manifest_version: '0.3',
+        name: 'preview-env-mcpb',
+        version: '1.0.0',
+        server: {
+          type: 'node',
+          entry_point: 'server.js',
+          mcp_config: {
+            command: 'node',
+            args: ['server.js'],
+            env: { BASE_FLAG: 'base-val' },
+            platform_overrides: {
+              [platformKey]: {
+                command: 'node',
+                args: ['platform.js'],
+                env: { PLATFORM_OVERRIDE: 'active-val' }
+              }
+            }
+          }
+        }
+      })
+    )
+    zip.file('server.js', 'console.log("ok")')
+    zip.file('platform.js', 'console.log("platform")')
+    const archiveBuffer = Uint8Array.from(await zip.generateAsync({ type: 'nodebuffer' })).buffer
+
+    const archivePreview = await manager.previewInstallArchiveBuffer(archiveBuffer, 'preview-env.mcpb', 'win-1')
+    expect(archivePreview.mcpServers).toEqual([
+      expect.objectContaining({
+        command: 'node',
+        args: ['platform.js'],
+        env: { BASE_FLAG: 'base-val', PLATFORM_OVERRIDE: 'active-val' }
+      })
+    ])
+    expect(archivePreview.mcpServers[0]?.env).not.toHaveProperty('PLUGIN_ROOT')
+    expect(archivePreview.mcpServers[0]?.env).not.toHaveProperty('PLUGIN_DATA')
+
+    const remoteDir = path.join(tempRoot, 'preview-headers-plugin')
+    writeFile(remoteDir, 'plugin.json', JSON.stringify({ name: 'preview-headers', version: '1.0.0' }))
+    writeFile(
+      remoteDir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: 'streamable-http',
+            url: 'https://docs.acme.example/mcp',
+            headers: { Authorization: 'Bearer preview-token' }
+          }
+        }
+      })
+    )
+
+    const localPreview = await manager.previewInstall({ kind: 'local_dir', target: remoteDir }, 'win-1')
+    expect(localPreview.mcpServers).toEqual([
+      expect.objectContaining({
+        key: 'docs',
+        baseUrl: 'https://docs.acme.example/mcp',
+        headers: { Authorization: 'Bearer preview-token' }
+      })
+    ])
+  })
 })

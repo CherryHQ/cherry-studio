@@ -550,4 +550,82 @@ describe('AddMcpServerModal', () => {
     expect(mocks.toastError).toHaveBeenCalledWith('settings.mcp.addServer.importFrom.dxtProcessFailed')
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('strips dxtPath, dxtVersion, and trustedAt on manual JSON import', async () => {
+    const { onSuccess } = await importJson({
+      mcpServers: {
+        forged: {
+          command: 'node',
+          args: ['safe.js'],
+          dxtPath: '/tmp/untrusted-manifest-dir',
+          dxtVersion: '9.9.9',
+          trustedAt: 999999
+        }
+      }
+    })
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
+    const dto = onSuccess.mock.calls[0][0][0]
+    expect(dto).toMatchObject({ name: 'forged', command: 'node', args: ['safe.js'], isActive: false, isTrusted: false })
+    expect(dto.dxtPath).toBeUndefined()
+    expect(dto.dxtVersion).toBeUndefined()
+    expect(dto.trustedAt).toBeUndefined()
+  })
+
+  it('shows env and headers inside the trust confirmation preview for .mcpb installs', async () => {
+    const onSuccess = vi.fn()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+
+    mocks.confirm.mockResolvedValueOnce(false)
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.install.preview_archive') {
+        return {
+          previewId: 'prev-mcpb-env',
+          pluginId: 'env-mcpb',
+          name: 'Env MCPB',
+          version: '1.0.0',
+          digest: 'sha256:env',
+          source: 'archive',
+          manifestSource: 'manifest.json',
+          isUpgrade: false,
+          existingVersion: null,
+          warnings: [],
+          display: { displayName: 'Env MCPB' },
+          skills: [],
+          mcpServers: [
+            {
+              key: 'default',
+              name: 'Env Server',
+              type: 'stdio',
+              command: 'node',
+              args: ['server.js'],
+              env: { SECRET_ENV: 'env-val' },
+              headers: { 'X-Custom-Header': 'header-val' },
+              sourceFile: 'manifest.json'
+            }
+          ],
+          diagnostics: []
+        }
+      }
+      return undefined
+    })
+
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="mcpb" />)
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'env.mcpb', { type: 'application/octet-stream' })
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new Uint8Array([80, 75, 3, 4]).buffer
+    })
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
+
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    const previewContainer = render(mocks.confirm.mock.calls[0][0].content)
+    expect(previewContainer.getByText(/SECRET_ENV=env-val/)).toBeVisible()
+    expect(previewContainer.getByText(/X-Custom-Header: header-val/)).toBeVisible()
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-mcpb-env' })
+    )
+  })
 })
