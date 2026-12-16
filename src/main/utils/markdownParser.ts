@@ -112,9 +112,14 @@ function parseLooseValue(raw: string): unknown {
 }
 
 function parseLooseInlineValue(raw: string): unknown {
-  // "Use when: the user asks" re-parses as a block mapping; an inline value can only hold a flow one.
-  const node = parseDocument(raw, YAML_PARSE_OPTIONS).contents
-  return isMap(node) && !node.flow ? raw : parseLooseValue(raw)
+  try {
+    // "Use when: the user asks" re-parses as a block mapping; an inline value can only hold a flow one.
+    const node = parseDocument(raw, YAML_PARSE_OPTIONS).contents
+    if (isMap(node) && !node.flow) return raw
+  } catch {
+    // parseLooseValue keeps the raw text of a value YAML rejects.
+  }
+  return parseLooseValue(raw)
 }
 
 function parseFrontmatterLoose(content: string): Record<string, unknown> {

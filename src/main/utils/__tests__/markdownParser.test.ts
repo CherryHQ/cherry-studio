@@ -152,6 +152,25 @@ Body`)
     }
   )
 
+  it('keeps the other fields when a recovered value has an escape YAML rejects', async () => {
+    vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: review
+description: Review changes
+example: "\\U00110000"
+---
+
+Body`)
+
+    const skill = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/review', 'skills')
+
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Recovered frontmatter using loose parser',
+      expect.anything()
+    )
+    expect(skill.name).toBe('review')
+    expect(skill.description).toBe('Review changes')
+  })
+
   it.each([
     { frontmatter: 'disable-model-invocation: true\n', expected: true },
     { frontmatter: 'disable-model-invocation: True\n', expected: true },
