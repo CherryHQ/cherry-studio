@@ -28,6 +28,7 @@ import { normalizeTaskSessionReuseRevision, readTaskSessionReuse } from '@data/s
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
+import { isRetiredHeartbeatPrompt } from '@main/ai/agents/heartbeatConversion'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
 import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { openTaskRunSession } from '@main/ai/agents/taskRunSession'
@@ -52,7 +53,7 @@ export type AgentTaskInput = {
 }
 
 /** Why a fire did not run, recorded in the run audit. */
-export type AgentTaskSkipReason = 'owner-disabled' | typeof AGENT_TASK_RUN_COALESCED_REASON
+export type AgentTaskSkipReason = 'owner-disabled' | 'retired-heartbeat' | typeof AGENT_TASK_RUN_COALESCED_REASON
 
 export type AgentTaskOutput =
   | {
@@ -107,6 +108,10 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
 
   if (agent.type === 'local' && !agent.localRuntime?.enabled) {
     return { kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'owner-disabled' }
+  }
+  // A heartbeat whose conversion failed keeps its marker prompt, which is no instruction.
+  if (isRetiredHeartbeatPrompt(prompt)) {
+    return { kind: 'skipped', result: 'Skipped (retired heartbeat)', reasonCode: 'retired-heartbeat' }
   }
 
   const workspace = ctx.input.workspace ?? { type: AGENT_WORKSPACE_TYPE.SYSTEM }

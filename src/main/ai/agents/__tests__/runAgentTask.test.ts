@@ -244,6 +244,21 @@ describe('runAgentTask', () => {
     await expect(runAgentTask(makeCtx())).rejects.toThrow('Agent not found: a1')
   })
 
+  // Catches a heartbeat whose conversion failed sending its marker prompt to the model as the instruction.
+  it('skips a run carrying the retired heartbeat prompt without opening a session', async () => {
+    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule())
+    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+
+    await expect(runAgentTask(makeCtx({ input: { prompt: ' __heartbeat__\n' } }))).resolves.toEqual({
+      kind: 'skipped',
+      result: 'Skipped (retired heartbeat)',
+      reasonCode: 'retired-heartbeat'
+    })
+    expect(mockOpenRunSession).not.toHaveBeenCalled()
+    expect(mockStartRun).not.toHaveBeenCalled()
+  })
+
   describe('run session', () => {
     const REUSE_ON = { reuse: { enabled: true, revision: 0 } }
     const TASK_INPUT = { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0, workspace: { type: 'system' } } as const
