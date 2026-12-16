@@ -284,8 +284,11 @@ is unavailable. Activation queues a retry after any running recovery pass
 finishes recording deferred rollbacks. Before rollback, the host validates
 persisted state with the current provider schema and checks the directory
 identity and database claims. A replacement at the same path is left intact.
-Published environments follow
-the normal [release lifecycle](./agent-lifecycle.md).
+If a directory with a recorded identity has disappeared, the host still calls
+`rollback` with `directoryMissing: true`. The provisioner cleans up other
+resources recorded in its state, such as a branch it created, and must leave
+the path untouched even if it reappears. Published environments follow the
+normal [release lifecycle](./agent-lifecycle.md).
 
 Native files are published before the child database transaction. A failed or
 interrupted operation can therefore leave files without a child row. Recovery

@@ -486,6 +486,36 @@ describe('Agent fork publication', () => {
       expect(await readForkResources()).toEqual([])
     })
 
+    it('retries checkpointed provider cleanup after rollback removed only the directory', async () => {
+      await register()
+      const resource = path.join(directory, 'provider-resource')
+      vi.mocked(provider.provision).mockImplementationOnce(async ({ source }) => {
+        const journal = await source!.prepareDirectory(childPath, { source: '' })
+        await writeFile(resource, 'pending')
+        await journal.checkpoint({ source: resource })
+        throw new Error('checkout failed')
+      })
+      vi.mocked(provider.rollback)
+        .mockImplementationOnce(async ({ path }) => {
+          await rm(path, { recursive: true })
+          throw new Error('interrupted rollback')
+        })
+        .mockImplementationOnce(async ({ state }) => rm(state.source))
+
+      await expect(new AgentSessionForkOperations().fork(sessionId, messageId, target)).rejects.toThrow(
+        'checkout failed'
+      )
+      expect((await readForkResources())[0].provisionedEnvironment?.state).toEqual({ source: resource })
+      await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      await new AgentSessionForkOperations().recover()
+      expect(provider.rollback).toHaveBeenLastCalledWith(
+        { path: childPath, state: { source: resource }, directoryMissing: true },
+        expect.anything()
+      )
+      await expect(readFile(resource)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readForkResources()).toEqual([])
+    })
+
     it.each(['replaced', 'missing identity', 'invalid state', 'migrated state'] as const)(
       'recovers only a verified environment with current provider state (%s)',
       async (scenario) => {

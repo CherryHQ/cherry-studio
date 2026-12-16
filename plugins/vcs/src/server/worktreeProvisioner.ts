@@ -158,7 +158,7 @@ export function createWorktreeProvisioner(deps: {
           await git.run(['worktree', 'remove', '--force', worktreePath], { cwd, timeoutMs: 30_000 }).catch(() => {})
           await rm(worktreePath, { recursive: true, force: true }).catch(() => {})
         }
-        await removeRegisteredWorktreeAdminDir(repo.commonDir, [worktreePath]).catch(() => {})
+        await removeRegisteredWorktreeAdminDir(repo.commonDir, worktreePath).catch(() => {})
         if (state.branchCreatedByCherry) {
           const checkedOut = parseCheckedOutBranches(
             await git.run(['worktree', 'list', '--porcelain'], { cwd, timeoutMs: 30_000 }).catch(() => '')
@@ -180,16 +180,20 @@ export function createWorktreeProvisioner(deps: {
       }
     },
 
-    async rollback({ path: worktreePath, state }) {
+    async rollback({ path: worktreePath, state, directoryMissing }) {
       await assertInsideManagedRoot(worktreePath, state)
-      await runInRepo(state, ['worktree', 'remove', '--force', worktreePath]).catch(async (error: unknown) => {
-        logger.warn('git worktree remove failed during rollback; deleting the directory', {
-          worktreePath,
-          error
+      if (directoryMissing) {
+        await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath, state.branch)
+      } else {
+        await runInRepo(state, ['worktree', 'remove', '--force', worktreePath]).catch(async (error: unknown) => {
+          logger.warn('git worktree remove failed during rollback; deleting the directory', {
+            worktreePath,
+            error
+          })
+          await rm(worktreePath, { recursive: true, force: true })
+          await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath)
         })
-        await rm(worktreePath, { recursive: true, force: true })
-        await removeRegisteredWorktreeAdminDir(state.commonDir, [worktreePath])
-      })
+      }
       // A deferred rollback cannot assume the branch still points at the commit we created.
       if (state.branchCreatedByCherry && state.createdBranchOid) {
         const checkedOut = parseCheckedOutBranches(await runInRepo(state, ['worktree', 'list', '--porcelain']))
@@ -276,7 +280,7 @@ export function createWorktreeProvisioner(deps: {
       if (pathState === 'directory') {
         await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
       } else {
-        await removeRegisteredWorktreeAdminDir(state.commonDir, [worktreePath])
+        await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath)
       }
       if (await isDirectory(worktreePath)) {
         throw new Error(`Worktree directory still exists after release: ${worktreePath}`)
@@ -667,13 +671,23 @@ async function findRegisteredWorktreeAdminDirs(
   return matches
 }
 
-/** Removes unlocked `.git/worktrees/<name>` entries targeting `candidatePaths`, preserving locked registrations and disconnected siblings. */
-async function removeRegisteredWorktreeAdminDir(commonDir: string, candidatePaths: readonly string[]): Promise<void> {
-  const matches = await findRegisteredWorktreeAdminDirs(commonDir, candidatePaths)
+/** Removes unlocked `.git/worktrees/<name>` entries targeting `worktreePath`, preserving locked registrations and disconnected siblings. */
+async function removeRegisteredWorktreeAdminDir(
+  commonDir: string,
+  worktreePath: string,
+  expectedBranch?: string
+): Promise<void> {
+  const matches = await findRegisteredWorktreeAdminDirs(commonDir, [worktreePath])
   if (matches.some((entry) => entry.isLocked)) {
-    throw new Error(`Worktree is locked and cannot be removed: ${candidatePaths[0]}`)
+    throw new Error(`Worktree is locked and cannot be removed: ${worktreePath}`)
   }
   for (const match of matches) {
+    if (expectedBranch !== undefined) {
+      const head = await readFile(path.join(match.adminDir, 'HEAD'), 'utf8')
+      if (head.trim() !== `ref: refs/heads/${expectedBranch}` || (await inspectPathState(worktreePath)) !== 'missing') {
+        throw new Error(`Worktree registration changed during rollback: ${worktreePath}`)
+      }
+    }
     await rm(match.adminDir, { recursive: true, force: true })
   }
 }

@@ -65,7 +65,15 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     readonly entityWrites?: readonly PluginEntityWriteIntent[]
   }>
   /** Idempotent: recovery may retry after a crash between rollback and journal removal. */
-  rollback(input: { readonly path: string; readonly state: TState }, ctx: CallContext): Promise<void>
+  rollback(
+    input: {
+      readonly path: string
+      readonly state: TState
+      /** Only clean up other checkpointed resources. Never remove a replacement at this path. */
+      readonly directoryMissing?: boolean
+    },
+    ctx: CallContext
+  ): Promise<void>
   inspectRelease(
     input: { readonly path: string; readonly state: TState },
     ctx: CallContext

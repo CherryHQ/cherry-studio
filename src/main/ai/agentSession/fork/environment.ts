@@ -108,7 +108,8 @@ export async function rollbackForkEnvironment(
   const state = await operation.validateState(environment.state)
   assertUnclaimed(environment.path)
   const identity = forkDirectoryIdentity(environment.path)
-  if (!identity) return
-  if (identity !== environment.identity) throw new AgentSessionForkError('workspace_changed')
-  await operation.rollback(environment.path, state)
+  // A missing directory does not release other resources acquired after prepareDirectory.
+  if (!identity && !environment.identity) return
+  if (identity && identity !== environment.identity) throw new AgentSessionForkError('workspace_changed')
+  await operation.rollback({ path: environment.path, state, ...(!identity && { directoryMissing: true }) })
 }

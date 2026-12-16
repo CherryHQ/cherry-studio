@@ -69,7 +69,7 @@ export interface ForkProvisioning {
     prepareDirectory: ProvisionSource['prepareDirectory']
   }): ReturnType<AgentWorkspaceProvisioner['provision']>
   validateState(state: unknown): Promise<unknown>
-  rollback(path: string, state: unknown): Promise<void>
+  rollback(input: Parameters<AgentWorkspaceProvisioner['rollback']>[0]): Promise<void>
 }
 
 interface ResolvedProvisioner {
@@ -138,8 +138,7 @@ export class WorkspaceEnvironmentService {
             if (!parsed.ok) throw new AgentSessionForkError('operation_failed', parsed.message)
             return parsed.value
           },
-          rollback: (path, state) =>
-            provider.rollback({ path, state }, { ...ctx, signal: new AbortController().signal })
+          rollback: (input) => provider.rollback(input, { ...ctx, signal: new AbortController().signal })
         })
       },
       signal

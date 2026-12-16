@@ -316,6 +316,25 @@ describe('worktree provisioner', () => {
     expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
   })
 
+  it('finishes rollback after the worktree directory disappeared', async () => {
+    const { path: worktree, state } = await provision()
+    await rm(worktree, { recursive: true })
+    const retry = { path: worktree, state, directoryMissing: true }
+    await provisioner().rollback(retry, call())
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(worktree)
+    expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+  })
+
+  it('preserves a replacement registered after the host observed a missing worktree', async () => {
+    const { path: worktree, state } = await provision()
+    sh(repo, 'worktree', 'remove', worktree)
+    sh(repo, 'worktree', 'add', worktree, state.branch)
+    const retry = { path: worktree, state, directoryMissing: true }
+    await expect(provisioner().rollback(retry, call())).rejects.toThrow()
+    expect(sh(worktree, 'branch', '--show-current')).toBe(state.branch)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(worktree)
+  })
+
   it('gives the Agent its branch and warns it off the main checkout inside a worktree', async () => {
     const context = createGitContextProvider(git)
     const { path: worktree, state } = await provision()
