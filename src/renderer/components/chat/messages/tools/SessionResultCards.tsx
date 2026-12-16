@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { AGENT_DELEGATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import { stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
@@ -35,7 +36,7 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions()
 
-  if ([AGENT_DELEGATE_TOOL_NAME, `mcp__cherry-tools__${AGENT_DELEGATE_TOOL_NAME}`].includes(view.identity.wireName)) {
+  if (stripCherryBuiltinPrefixes(view.identity.wireName) === AGENT_DELEGATE_TOOL_NAME) {
     return <AgentDelegationCard output={getToolCallRawOutput(view)} />
   }
 

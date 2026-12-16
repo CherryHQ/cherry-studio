@@ -11,6 +11,7 @@ import {
   nonEmptyString,
   normalizeAcpTodoItems,
   projectAcpSameFileDiffFallback,
+  projectAcpToolCall,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -65,12 +66,12 @@ const GROK_TOOL_NAMES = new Set<string>([
 
 function resolveGrokToolName(tool: AcpToolCallState): GrokToolName | undefined {
   const xaiTool = isPlainRecord(tool._meta?.['x.ai/tool']) ? tool._meta['x.ai/tool'] : undefined
-  const metaName = nonEmptyString(xaiTool?.name)
+  const metaName = nonEmptyString(xaiTool?.name)?.toLowerCase()
   if (metaName && GROK_TOOL_NAMES.has(metaName)) return metaName as GrokToolName
   if (xaiTool?.kind === 'task' || (isPlainRecord(tool.rawInput) && tool.rawInput.variant === 'Task')) {
     return 'spawn_subagent'
   }
-  const fallback = resolveAcpToolName(tool)
+  const fallback = resolveAcpToolName(tool)?.toLowerCase()
   return fallback && GROK_TOOL_NAMES.has(fallback) ? (fallback as GrokToolName) : undefined
 }
 
@@ -120,9 +121,14 @@ export function projectGrokToolCall(tool: AcpToolCallState, output?: unknown): C
     case 'replace': {
       const oldString = asString(args.old_string ?? args.old_text ?? args.oldString)
       const newString = asString(args.new_string ?? args.new_text ?? args.newString)
+      const replaceAll = asBoolean(args.replace_all ?? args.replaceAll)
       if (oldString === undefined && newString === undefined) {
         const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
         if (acpFallback) return acpFallback
+        const acpProjected = projectAcpToolCall(tool, resolvedOutput)
+        if (acpProjected.kind === 'generic' && acpProjected.blocks?.some((b) => b.type === 'diff')) {
+          return acpProjected
+        }
       }
       return {
         kind: 'edit',
@@ -130,9 +136,7 @@ export function projectGrokToolCall(tool: AcpToolCallState, output?: unknown): C
         ...(filePath && { filePath }),
         ...(oldString !== undefined && { oldString }),
         ...(newString !== undefined && { newString }),
-        ...(asBoolean(args.replace_all ?? args.replaceAll) !== undefined && {
-          replaceAll: asBoolean(args.replace_all ?? args.replaceAll)
-        }),
+        ...(replaceAll !== undefined && { replaceAll }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }

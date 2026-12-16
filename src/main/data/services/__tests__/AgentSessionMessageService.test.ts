@@ -1043,6 +1043,42 @@ describe('AgentSessionMessageService', () => {
       expect(deferredSingle?.data.parts?.at(-1)).toEqual(taskPlan('24', 'completed'))
     })
 
+    it('keeps the imported subject when a backdated update only changes description and status', () => {
+      const update: CherryMessagePart = {
+        type: 'dynamic-tool',
+        toolCallId: 'progress',
+        toolName: 'TaskUpdate',
+        state: 'output-available',
+        input: { taskId: '24', description: 'Check both history readers', status: 'in_progress' },
+        output: { success: true }
+      }
+      const messages = [
+        assistant('create', 200, createTask('Verify the plan')),
+        assistant('progress', 100, update),
+        assistant('complete', 300, completeTask)
+      ]
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(
+          tx,
+          SESSION_ID,
+          messages.map((message, sourceOrder) => ({ ...message, provenance: { source: 'claude-code', sourceOrder } }))
+        )
+      })
+
+      for (const deferToolOutputs of [false, true]) {
+        const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs })
+        const completion = items.find((item) => item.id === 'complete')
+        expect(completion?.data.parts?.at(-1)).toMatchObject({
+          type: 'data-agent-plan',
+          data: {
+            entries: [
+              { id: '24', content: 'Verify the plan', activeForm: 'Check both history readers', status: 'completed' }
+            ]
+          }
+        })
+      }
+    })
+
     it('replays an imported creation before a native completion with an earlier timestamp', () => {
       application.get('DbService').withWriteTx((tx) => {
         agentSessionMessageService.importMessagesTx(tx, SESSION_ID, [

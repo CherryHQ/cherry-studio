@@ -12,6 +12,7 @@ import type {
   StartedFileProcessingTask
 } from '@main/features/fileProcessing'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
@@ -1115,6 +1116,31 @@ describe('KnowledgeService', () => {
     ])
     expect(enqueueTxMock.mock.calls.map((call) => call[1])).toEqual(['knowledge.delete-subtree'])
     expect(knowledgeItemSetSubtreeStatusTxMock).toHaveBeenCalledWith(expect.anything(), 'kb-1', ['note-1'], 'deleting')
+  })
+
+  it('stores a language-independent missing OCR failure and propagates other scheduling errors', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'local-document' }))
+    knowledgeItemGetByIdMock.mockReturnValue(
+      createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    )
+    const schedule = () => ingestionOf(service).scheduleItem('kb-1', 'file-1')
+    const error = Object.assign(new Error('Missing OCR model'), {
+      code: FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+    })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(error)
+    await schedule()
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('file-1', 'failed', {
+      error: 'local_ocr_model_not_downloaded'
+    })
+
+    const other = new Error(error.message)
+    fileProcessingStartTaskMock.mockRejectedValueOnce(other)
+    await expect(schedule()).rejects.toBe(other)
+
+    const unknown = Object.assign(new Error(error.message), { code: 'unknown' })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(unknown)
+    await expect(schedule()).rejects.toBe(unknown)
   })
 
   it("checks a copied document's file-processing result once its task settles, without polling", async () => {

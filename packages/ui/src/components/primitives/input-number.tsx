@@ -12,9 +12,8 @@ import { Input } from './input'
  * blur/Enter the field normalizes what was typed — clamped into `[min, max]` by default,
  * truncated when `step` is an integer — and hands the result to `onBlur`.
  * **Settling is not configurable**; a field cannot be left showing `"1."`.
- * An incomplete numeric prefix that is still not a number on commit restores
- * the value from the start of the edit; only an actually empty field settles
- * to `null`.
+ * An incomplete or out-of-range numeric literal (overflow or underflow) restores
+ * the value from the start of the edit. Only an empty field settles to `null`.
  *
  * What `onBlur` hands over is a fact — "this is the value the field settled
  * on" — and the meaning is the caller's: persist it, ignore it, diff it against
@@ -128,13 +127,14 @@ const decimalsOf = (value: number) => {
   return exponent ? Math.max(0, fraction - Number(exponent)) : fraction
 }
 
-// `String` switches to exponential below 1e-6, which would hand back `1e-7` to
-// someone who typed `0.0000001`. Magnitudes at the other end stay exponential —
-// `toFixed` returns those unchanged, and no field is asking for them.
+// Prefer decimals for small values, but keep the exponent when toFixed's 100-digit limit
+// would round the value before the next edit.
 const format = (value: number | null) => {
   if (value === null) return ''
   const text = String(value)
-  return text.includes('e') ? value.toFixed(Math.min(100, decimalsOf(value))) : text
+  if (!text.includes('e')) return text
+  const decimals = decimalsOf(value)
+  return decimals > 100 ? text : value.toFixed(decimals)
 }
 const allowsDecimal = (step?: number) => step === undefined || !Number.isInteger(step)
 
@@ -153,9 +153,8 @@ function isTypable(raw: string): boolean {
 const isEmptyRange = (min?: number, max?: number) => min !== undefined && max !== undefined && min > max
 
 /** Normalizes on commit only: an integer `step` truncates, then optionally clamps into range. */
-function parse(raw: string, min?: number, max?: number, step?: number, clamp = true): number | null {
-  const parsed = Number(raw)
-  if (raw === '' || !Number.isFinite(parsed) || isEmptyRange(min, max)) {
+function normalize(parsed: number | null, min?: number, max?: number, step?: number, clamp = true): number | null {
+  if (parsed === null || isEmptyRange(min, max)) {
     return null
   }
   const normalized = allowsDecimal(step) ? parsed : Math.trunc(parsed)
@@ -168,7 +167,10 @@ function parse(raw: string, min?: number, max?: number, step?: number, clamp = t
 /** Reads what the field shows right now — the draft while editing, `value` otherwise. */
 function toNumber(raw: string): number | null {
   const parsed = Number(raw)
-  return raw === '' || !Number.isFinite(parsed) ? null : parsed
+  if (raw === '' || !Number.isFinite(parsed)) return null
+  // A nonzero significand rounded to zero is underflow. Digits in the exponent alone don't count.
+  if (parsed === 0 && /[1-9]/.test(raw.split(/[eE]/, 1)[0])) return null
+  return parsed
 }
 
 const isPromise = (value: unknown): value is Promise<unknown> =>
@@ -231,6 +233,7 @@ function InputNumber({
   // directly, so there is no second copy of it to keep in sync.
   const [draft, setDraft] = React.useState<string | null>(null)
   const text = draft ?? format(value)
+  const current = toNumber(text)
   // What the current edit started from. `value` has already moved for callers that
   // write on every `onValueChange`, so Escape cannot restore from the prop.
   const preEdit = React.useRef<number | null>(null)
@@ -248,20 +251,18 @@ function InputNumber({
     // not change, so returning here is what drops the rejected input.
     if (!isTypable(next)) return
     setDraft(next)
-    const parsed = Number(next)
+    const parsed = toNumber(next)
     // A viable prefix like `"-"` or `"1e"` is not yet a value, and reporting it
     // as `null` would make callers that map null to a default write that default
     // mid-gesture. Only an emptied field is `null`.
-    if (next === '') {
-      onValueChange?.(null)
-    } else if (Number.isFinite(parsed)) {
+    if (next === '' || parsed !== null) {
       onValueChange?.(parsed)
     }
   }
 
   const handleBlur = () => {
-    const isIncomplete = text !== '' && !Number.isFinite(Number(text))
-    const settled = discarding.current || isIncomplete ? preEdit.current : parse(text, min, max, step, clampOnBlur)
+    const invalid = text !== '' && current === null
+    const settled = discarding.current || invalid ? preEdit.current : normalize(current, min, max, step, clampOnBlur)
     discarding.current = false
     const commit = onBlur?.(settled)
     if (!isPromise(commit)) {
@@ -269,11 +270,11 @@ function InputNumber({
       return
     }
     // Hold the settled value until the caller's `value` can catch up.
-    const current = ++generation.current
+    const commitGeneration = ++generation.current
     setDraft(format(settled))
     setBusy(true)
     const release = () => {
-      if (generation.current !== current) return
+      if (generation.current !== commitGeneration) return
       setBusy(false)
       setDraft(null)
     }
@@ -300,7 +301,6 @@ function InputNumber({
       const delta = (step ?? 1) * (event.key === 'ArrowUp' ? 1 : -1)
       // An empty field has no base to step from, so the first press lands on the
       // bound it is heading for — otherwise `min` itself is unreachable by arrow.
-      const current = toNumber(text)
       const bound = event.key === 'ArrowUp' ? min : max
       const next = current === null ? (bound ?? stepFrom(0, delta, min, max)) : stepFrom(current, delta, min, max)
       // With no bound that way, stepping from an assumed zero can leave the range
@@ -324,7 +324,7 @@ function InputNumber({
       data-busy={busy || undefined}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={toNumber(text) ?? undefined}
+      aria-valuenow={current ?? undefined}
       value={text}
       className={cn(sizeClasses[size], 'data-[busy=true]:cursor-progress data-[busy=true]:opacity-40', className)}
       onFocus={(event) => {
@@ -332,7 +332,7 @@ function InputNumber({
         setBusy(false)
         // Seeded from what is on screen, not from `value`: a commit still in flight
         // is showing its settled value while `value` is one round trip behind.
-        preEdit.current = toNumber(text)
+        preEdit.current = current
         setDraft(text)
         onFocus?.(event)
       }}

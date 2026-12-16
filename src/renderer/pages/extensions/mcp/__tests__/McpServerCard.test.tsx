@@ -11,8 +11,9 @@ import McpServerCard from '../McpServerCard'
 const mocks = vi.hoisted(() => ({
   invalidate: vi.fn(),
   request: vi.fn(),
-  runtimeStatus: { state: 'disabled', lastError: undefined } as {
+  runtimeStatus: { state: 'disabled', lastCheckedAt: 0, lastError: undefined } as {
     state: 'disabled' | 'connecting' | 'connected' | 'error'
+    lastCheckedAt?: number
     lastError?: string
     authRequired?: boolean
   }
@@ -49,6 +50,19 @@ describe('McpServerCard', () => {
 
     expect(await screen.findByText('1.2.3')).toBeInTheDocument()
     expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', { serverId: 'oauth-server', connect: false })
+  })
+
+  it('refreshes the displayed version when runtimeStatus.lastCheckedAt advances after a restart', async () => {
+    mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 100, lastError: undefined }
+    mocks.request.mockReset().mockResolvedValueOnce('1.0.0').mockResolvedValueOnce('1.1.0')
+    const server: McpServer = { id: 'plugin-server', name: 'Plugin', type: 'stdio', isActive: true }
+
+    const { rerender } = render(<McpServerCard server={server} onEdit={vi.fn()} />)
+    expect(await screen.findByText('1.0.0')).toBeInTheDocument()
+
+    mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 200, lastError: undefined }
+    rerender(<McpServerCard server={server} onEdit={vi.fn()} />)
+    expect(await screen.findByText('1.1.0')).toBeInTheDocument()
   })
 
   it('renders an explicit Sign in button when authRequired is set without triggering row navigation', async () => {
