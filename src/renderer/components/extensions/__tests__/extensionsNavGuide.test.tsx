@@ -15,7 +15,7 @@ import { OnboardingGuideHost } from '@renderer/components/onboarding'
 import { ipcApi } from '@renderer/ipc'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
-import { extensionsNavGuide } from '../extensionsNavGuide'
+import { extensionsNavGuide, hasPersistedExtensionsForNavGuide } from '../extensionsNavGuide'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -85,6 +85,10 @@ describe('extensionsNavGuide', () => {
   })
 
   it.each([
+    ...[BuiltinMcpServerNames.kling, BuiltinMcpServerNames.klingCn, 'custom-http'].map((name) => ({
+      name: `${name} (protocol HTTP MCP)`,
+      state: { mcpServers: [{ id: 'mcp-1', name, type: 'streamableHttp', installSource: 'protocol' }] }
+    })),
     {
       name: 'non-builtin MCP server',
       state: {
@@ -119,7 +123,10 @@ describe('extensionsNavGuide', () => {
       </MandatoryGateProvider>
     )
 
-    expect(await screen.findByText('MCP, Skills & Plugins moved here')).toBeVisible()
+    await waitFor(() => {
+      expect(MockUseCacheUtils.getPersistCacheValue('ui.extensions.nav_guide_seen')).toBe(false)
+      expect(screen.getByText('MCP, Skills & Plugins moved here')).toBeVisible()
+    })
     expect(
       screen.getByText('Manage MCP, Skills, and Plugins from Extensions. Drag to reorder or right-click to unpin.')
     ).toBeVisible()
@@ -135,11 +142,39 @@ describe('extensionsNavGuide', () => {
     })
   })
 
+  it.each(['manual', 'ai_assisted', 'plugin'] as const)(
+    'counts %s MCP installations even with a preset name',
+    (installSource) => {
+      const mcpServers = [{ name: BuiltinMcpServerNames.kling, installSource }]
+      expect(hasPersistedExtensionsForNavGuide({ mcpServers, skills: [], plugins: [], skillSources: [] })).toBe(true)
+    }
+  )
+
+  it.each([undefined, 'unknown'] as const)('falls back to the MCP name when installSource is %s', (installSource) => {
+    const isEligible = (name: string) =>
+      hasPersistedExtensionsForNavGuide({
+        mcpServers: [{ name, installSource }],
+        skills: [],
+        plugins: [],
+        skillSources: []
+      })
+
+    expect(isEligible(BuiltinMcpServerNames.browser)).toBe(false)
+    expect(isEligible('custom-mcp')).toBe(true)
+  })
+
   it('stays hidden for a fresh install with only builtin state and marks seen', async () => {
     createSidebarTarget()
     setupPersistedState({
       mcpServers: [
         { id: 'builtin-1', name: 'Preset MCP', installSource: 'builtin' },
+        { id: 'builtin-kling', name: BuiltinMcpServerNames.kling, type: 'streamableHttp', installSource: 'builtin' },
+        {
+          id: 'builtin-kling-cn',
+          name: BuiltinMcpServerNames.klingCn,
+          type: 'streamableHttp',
+          installSource: 'builtin'
+        },
         { id: 'builtin-browser', name: BuiltinMcpServerNames.browser, type: 'inMemory', installSource: 'builtin' }
       ],
       skills: [{ id: 'skill-creator', name: 'skill-creator', source: 'builtin' }],
