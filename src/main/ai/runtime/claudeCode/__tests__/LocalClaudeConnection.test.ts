@@ -57,7 +57,11 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4.5', headless = false) {
+async function startLocalClaude(
+  nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
+  headless = false,
+  modelBinding?: { settingsEnv?: Record<string, string>; autoCompactWindow?: number; dispose?: () => void }
+) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
   const cwd = `/tmp/local-claude-test-${workspaceId}`
@@ -71,7 +75,8 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
     cwd,
     args: ['--verbose'],
-    env: {}
+    env: {},
+    ...(modelBinding ? { modelBinding: { dispose: () => {}, ...modelBinding } as any } : {})
   })
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
@@ -672,5 +677,22 @@ describe('LocalClaudeConnection', () => {
       controls: [{ type: 'input-boundary', inputIds: ['steer-1'] }]
     })
     await vi.waitFor(() => expect(events).toContainEqual({ type: 'steer-boundary', inputIds: ['steer-1'] }))
+  })
+
+  it('forwards modelBinding settingsEnv and autoCompactWindow into SDK options.settings', async () => {
+    const settingsEnv = {
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:23333',
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '262144',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '128000'
+    }
+    const { createdConfig } = await startLocalClaude(undefined, false, {
+      settingsEnv,
+      autoCompactWindow: 131_461
+    })
+
+    expect(createdConfig.settings).toEqual({
+      env: settingsEnv,
+      autoCompactWindow: 131_461
+    })
   })
 })

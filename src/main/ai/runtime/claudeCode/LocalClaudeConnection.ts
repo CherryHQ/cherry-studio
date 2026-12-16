@@ -310,7 +310,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         return { behavior: 'allow' as const, updatedInput: input }
       }
     }
-    if (launch.modelBinding?.settingsEnv) options.settings = { env: launch.modelBinding.settingsEnv }
+    if (launch.modelBinding?.settingsEnv) {
+      options.settings = {
+        env: launch.modelBinding.settingsEnv,
+        ...(launch.modelBinding.autoCompactWindow === undefined
+          ? {}
+          : { autoCompactWindow: launch.modelBinding.autoCompactWindow })
+      }
+    }
     const traceEnv = await this.prepareTraceEnv()
     options.env = { ...options.env, ...traceEnv, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
     const context = this.prepareContext(options.env, this.resumeToken, branchHead)

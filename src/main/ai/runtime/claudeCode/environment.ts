@@ -110,6 +110,38 @@ export function resolveRequestedOutputTokens(
   return Math.min(declared, MAX_REQUESTED_OUTPUT_TOKENS, inputRoom)
 }
 
+/**
+ * The auto-compact window and the env that declares a model's window to the CLI. Variables already
+ * in `env` win.
+ */
+export function resolveContextWindowSettings(
+  contextWindow: number | undefined,
+  maxOutputTokens: number | undefined,
+  env: Record<string, string | undefined>
+): { autoCompactWindow?: number; env: Record<string, string> } {
+  const requestedOutputTokens = resolveRequestedOutputTokens(
+    contextWindow,
+    maxOutputTokens,
+    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS
+  )
+  const autoCompactWindow = resolveAutoCompactWindow(contextWindow, requestedOutputTokens)
+  if (autoCompactWindow === undefined) return { env: {} }
+  return {
+    autoCompactWindow,
+    env: {
+      // Only pin the request when we also budget for it; otherwise the CLI's own default applies.
+      ...(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS === undefined && {
+        CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(requestedOutputTokens)
+      }),
+      // Undocumented, and the only way to declare a third-party model's window — without it every
+      // non-`claude-*` model is treated as 200K. The budget belongs in `autoCompactWindow`.
+      ...(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS === undefined && {
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(contextWindow)
+      })
+    }
+  }
+}
+
 export function resolveClaudeExecutablePath(): string {
   return application.get('ClaudeCodeBinaryService').requireExecutable()
 }
