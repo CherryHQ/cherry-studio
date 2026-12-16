@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -407,6 +407,53 @@ describe('GenUiRenderer', () => {
       expect(placeholder.title).toBe('Trail')
       expect(placeholder.textContent).toBe('Trail')
       expect(document.querySelector('[data-slot="scroll-area"]')).toBeNull()
+    })
+
+    it.each([true, false])(
+      'reveals the full failed thumbnail description on Tab (interactive=%s)',
+      async (interactive) => {
+        const user = userEvent.setup()
+        const alt = `Garden path past the lake, trail reference ${'abc123'.repeat(30)} near the north gate.`
+        const props = { src: 'https://example.com/trail.png', alt, size: 'thumbnail', aspect: 'square' }
+        renderUi({ elements: [{ id: 'trail', type: 'Image', props }] }, { interactive })
+        fireEvent.error(screen.getByRole('img', { name: alt }))
+
+        const placeholder = screen.getByRole('img', { name: alt })
+        expect(placeholder.tabIndex).toBe(0)
+        expect(placeholder.getAttribute('aria-label')).toBe(alt)
+        expect(placeholder.title).toBe(alt)
+        expect(placeholder.classList.contains('focus-visible:border-ring')).toBe(true)
+        expect(document.querySelector('[data-slot="scroll-area"]')).toBeNull()
+
+        await user.tab()
+        expect(document.activeElement).toBe(placeholder)
+        const tooltip = await screen.findByRole('tooltip')
+        expect(tooltip.textContent).toBe(alt)
+        expect(placeholder.getAttribute('aria-describedby')).toBe(tooltip.id)
+        expect(placeholder.hasAttribute('title')).toBe(false)
+        const content = document.querySelector('[data-slot="tooltip-content"]')
+        expect(content?.classList.contains('wrap-anywhere')).toBe(true)
+        expect(content?.classList.contains('line-clamp-2')).toBe(false)
+
+        await user.keyboard('{Escape}')
+        await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+        expect(document.activeElement).toBe(placeholder)
+        expect(placeholder.title).toBe(alt)
+        await user.tab()
+        expect(document.activeElement).not.toBe(placeholder)
+      }
+    )
+
+    it.each(['', '   '])('skips a failed thumbnail with blank alt %j when tabbing', async (alt) => {
+      const user = userEvent.setup()
+      const props = { src: 'ftp://example.com/trail.png', alt, size: 'thumbnail' }
+      renderUi({ elements: [{ id: 'trail', type: 'Image', props }] })
+
+      const placeholder = screen.getByRole('img')
+      expect(placeholder.tabIndex).toBe(-1)
+      await user.tab()
+      expect(document.activeElement).not.toBe(placeholder)
+      expect(screen.queryByRole('tooltip')).toBeNull()
     })
 
     it('shows the alt text for a file path when the host has no files', () => {

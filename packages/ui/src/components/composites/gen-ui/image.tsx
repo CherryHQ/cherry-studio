@@ -4,6 +4,7 @@ import { type ComponentType, useState } from 'react'
 import { genUiImageSource, type GenUiProps } from '@cherrystudio/gen-ui-protocol'
 import { ScrollArea } from '@cherrystudio/ui/components/primitives/scroll-area'
 import { Skeleton } from '@cherrystudio/ui/components/primitives/skeleton'
+import { Tooltip } from '@cherrystudio/ui/components/primitives/tooltip'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { useGenUi } from './context'
@@ -66,24 +67,7 @@ export function GenUiImage({ src, alt, aspect, size, pending }: GenUiProps<'Imag
     )
   }
   if (!url || url === failedUrl) {
-    const isThumbnail = size === 'thumbnail'
-    return (
-      <span
-        role="img"
-        aria-label={alt}
-        title={isThumbnail ? alt : undefined}
-        className={cn(
-          'flex flex-col items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-background-subtle text-xs text-muted-foreground',
-          isThumbnail ? 'overflow-hidden p-1' : 'p-2',
-          STAND_IN[size][aspect],
-          'max-h-64'
-        )}>
-        <ImageOff className="size-4 shrink-0" aria-hidden />
-        <span className={cn('max-w-full text-center wrap-anywhere', isThumbnail ? 'line-clamp-2' : 'line-clamp-3')}>
-          {alt}
-        </span>
-      </span>
-    )
+    return <FailedThumbnail key={src} alt={alt} aspect={aspect} />
   }
   return (
     <ImageComponent
@@ -95,5 +79,32 @@ export function GenUiImage({ src, alt, aspect, size, pending }: GenUiProps<'Imag
       )}
       onError={() => setFailedUrl(url)}
     />
+  )
+}
+
+function FailedThumbnail({ alt, aspect }: Pick<GenUiProps<'Image'>, 'alt' | 'aspect'>) {
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+  const hasAlt = alt.trim().length > 0
+  const placeholder = (
+    <span
+      role="img"
+      aria-label={alt}
+      title={tooltipOpen ? undefined : alt}
+      tabIndex={hasAlt ? 0 : undefined}
+      className={cn(
+        'flex max-h-64 flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg border border-border-subtle bg-background-subtle p-1 text-xs text-muted-foreground focus-visible:border-ring',
+        STAND_IN.thumbnail[aspect]
+      )}>
+      <ImageOff className="size-4 shrink-0" aria-hidden />
+      <span className="line-clamp-2 max-w-full text-center wrap-anywhere">{alt}</span>
+    </span>
+  )
+
+  if (!hasAlt) return placeholder
+
+  return (
+    <Tooltip content={alt} asChild onOpenChange={setTooltipOpen} classNames={{ content: 'wrap-anywhere' }}>
+      {placeholder}
+    </Tooltip>
   )
 }
