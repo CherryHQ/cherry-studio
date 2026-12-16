@@ -1,6 +1,22 @@
-import type { FileDiffMetadata } from '@pierre/diffs'
-
 export type DiffFileStatusLetter = 'A' | 'M' | 'D' | 'R'
+
+export interface ParsedDiffHunkRange {
+  readonly oldStart: number
+  readonly oldCount: number
+  readonly newStart: number
+  readonly newCount: number
+}
+
+export interface ParsedUnifiedFileDiff {
+  readonly path: string
+  readonly prevPath?: string
+  readonly status: DiffFileStatusLetter
+  readonly additions: number
+  readonly deletions: number
+  readonly patch: string
+  readonly hunks: readonly ParsedDiffHunkRange[]
+  readonly isWhitespaceOnly: boolean
+}
 
 export interface DiffFileEntry {
   readonly path: string
@@ -136,63 +152,328 @@ export function isTestFilePath(filePath: string): boolean {
   return TEST_PATH_RE.test(filePath)
 }
 
-export function mapFileDiffStatus(type: FileDiffMetadata['type']): DiffFileStatusLetter {
-  if (type === 'new') return 'A'
-  if (type === 'deleted') return 'D'
-  if (type === 'rename-pure' || type === 'rename-changed') return 'R'
-  return 'M'
-}
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+const TEXT_ENCODER = new TextEncoder()
+const TEXT_DECODER = new TextDecoder()
 
-export function getFileDiffStats(fileDiff: FileDiffMetadata): {
-  readonly additions: number
-  readonly deletions: number
-} {
-  let additions = 0
-  let deletions = 0
-  for (const hunk of fileDiff.hunks) {
-    additions += hunk.additionLines
-    deletions += hunk.deletionLines
+function stripDiffSidePrefix(filePath: string, side: 'a/' | 'b/' | 'either' | 'none'): string {
+  if (side === 'none') return filePath
+  if (side === 'a/' || side === 'either') {
+    if (filePath.startsWith('a/')) return filePath.slice(2)
   }
-  return { additions, deletions }
+  if (side === 'b/' || side === 'either') {
+    if (filePath.startsWith('b/')) return filePath.slice(2)
+  }
+  return filePath
 }
 
-/**
- * Returns true if every changed block in the parsed diff modifies whitespace only.
- */
-export function isWhitespaceOnlyFileDiff(fileDiff: FileDiffMetadata): boolean {
-  if (fileDiff.type === 'new' || fileDiff.type === 'deleted') return false
-  if (fileDiff.hunks.length === 0) return false
-  let sawChange = false
-  for (const hunk of fileDiff.hunks) {
-    for (const seg of hunk.hunkContent) {
-      if (seg.type !== 'change') continue
-      sawChange = true
-      const deleted = fileDiff.deletionLines
-        .slice(seg.deletionLineIndex, seg.deletionLineIndex + seg.deletions)
-        .join('\n')
-        .replace(/\s+/g, '')
-      const added = fileDiff.additionLines
-        .slice(seg.additionLineIndex, seg.additionLineIndex + seg.additions)
-        .join('\n')
-        .replace(/\s+/g, '')
-      if (deleted !== added) return false
+function unescapeGitQuotedPath(quoted: string): string {
+  // Remove surrounding quotes and decode C-style escapes + octal UTF-8 byte sequences.
+  const inner = quoted.slice(1, -1)
+  const bytes: number[] = []
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (ch !== '\\') {
+      bytes.push(...TEXT_ENCODER.encode(ch))
+      continue
+    }
+    const next = inner[i + 1]
+    if (next === undefined) break
+    if (next >= '0' && next <= '7') {
+      const octal = inner.slice(i + 1, i + 4)
+      if (/^[0-7]{3}$/.test(octal)) {
+        bytes.push(Number.parseInt(octal, 8))
+        i += 3
+        continue
+      }
+    }
+    i += 1
+    switch (next) {
+      case 'a':
+        bytes.push(7)
+        break
+      case 'b':
+        bytes.push(8)
+        break
+      case 't':
+        bytes.push(9)
+        break
+      case 'n':
+        bytes.push(10)
+        break
+      case 'v':
+        bytes.push(11)
+        break
+      case 'f':
+        bytes.push(12)
+        break
+      case 'r':
+        bytes.push(13)
+        break
+      default:
+        bytes.push(...TEXT_ENCODER.encode(next))
+        break
     }
   }
-  return sawChange
+  return TEXT_DECODER.decode(new Uint8Array(bytes))
+}
+
+function readGitPathToken(raw: string, side: 'a/' | 'b/' | 'either' | 'none'): string {
+  const trimmed = raw.trimEnd()
+  if (trimmed.startsWith('"')) {
+    let end = 1
+    while (end < trimmed.length) {
+      if (trimmed[end] === '\\') {
+        end += 2
+        continue
+      }
+      if (trimmed[end] === '"') break
+      end += 1
+    }
+    const unquoted = unescapeGitQuotedPath(trimmed.slice(0, end + 1))
+    return stripDiffSidePrefix(unquoted, side)
+  }
+  const tabIdx = trimmed.indexOf('\t')
+  const plain = tabIdx >= 0 ? trimmed.slice(0, tabIdx) : trimmed
+  return stripDiffSidePrefix(plain, side)
+}
+
+function parseDiffGitHeader(line: string): { readonly aPath: string; readonly bPath: string } | null {
+  if (!line.startsWith('diff --git ')) return null
+  const rest = line.slice('diff --git '.length)
+  if (rest.startsWith('"')) {
+    let firstEnd = 1
+    while (firstEnd < rest.length) {
+      if (rest[firstEnd] === '\\') firstEnd += 2
+      else if (rest[firstEnd] === '"') break
+      else firstEnd += 1
+    }
+    if (firstEnd >= rest.length) return null
+    const aPath = readGitPathToken(rest.slice(0, firstEnd + 1), 'a/')
+    const bPath = readGitPathToken(rest.slice(firstEnd + 1).trimStart(), 'b/')
+    return { aPath, bPath }
+  }
+  const splitIdx = rest.indexOf(' b/')
+  if (splitIdx > 0) {
+    return {
+      aPath: stripDiffSidePrefix(rest.slice(0, splitIdx), 'a/'),
+      bPath: stripDiffSidePrefix(rest.slice(splitIdx + 1), 'b/')
+    }
+  }
+  const spaceIdx = rest.indexOf(' ')
+  if (spaceIdx <= 0) return null
+  return {
+    aPath: stripDiffSidePrefix(rest.slice(0, spaceIdx), 'a/'),
+    bPath: stripDiffSidePrefix(rest.slice(spaceIdx + 1), 'b/')
+  }
+}
+
+function splitUnifiedDiffSections(lines: readonly string[]): string[][] {
+  if (lines.some((line) => line.startsWith('diff --git '))) {
+    const sections: string[][] = []
+    let current: string[] | null = null
+    for (const line of lines) {
+      if (line.startsWith('diff --git ')) {
+        if (current) sections.push(current)
+        current = [line]
+      } else if (current) {
+        current.push(line)
+      }
+    }
+    if (current) sections.push(current)
+    return sections
+  }
+
+  // Fallback for unified diffs without `diff --git` headers: track hunk line counts before splitting on `--- `.
+  const sections: string[][] = []
+  let current: string[] = []
+  let remOld = 0
+  let remNew = 0
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (remOld === 0 && remNew === 0 && line.startsWith('--- ') && (lines[i + 1] ?? '').startsWith('+++ ')) {
+      if (current.some((l) => l.startsWith('@@ '))) {
+        sections.push(current)
+        current = []
+      }
+    }
+    current.push(line)
+    if (remOld === 0 && remNew === 0) {
+      const m = HUNK_HEADER_RE.exec(line)
+      if (m) {
+        remOld = m[2] !== undefined ? Number.parseInt(m[2], 10) : 1
+        remNew = m[4] !== undefined ? Number.parseInt(m[4], 10) : 1
+      }
+    } else if (line.startsWith('+')) {
+      if (remNew > 0) remNew -= 1
+    } else if (line.startsWith('-')) {
+      if (remOld > 0) remOld -= 1
+    } else if (line.startsWith('\\')) {
+      // No-newline marker does not consume hunk line counts.
+    } else {
+      if (remOld > 0) remOld -= 1
+      if (remNew > 0) remNew -= 1
+    }
+  }
+  if (current.some((l) => l.startsWith('@@ ') || l.startsWith('+++ '))) {
+    sections.push(current)
+  }
+  return sections
+}
+
+function parseSectionFileDiff(sectionLines: readonly string[]): ParsedUnifiedFileDiff | null {
+  let headerPaths: { readonly aPath: string; readonly bPath: string } | null = null
+  let newFileMode = false
+  let deletedFileMode = false
+  let renameFrom: string | undefined
+  let renameTo: string | undefined
+  let minusPath: string | null | undefined
+  let plusPath: string | null | undefined
+
+  const hunks: ParsedDiffHunkRange[] = []
+  let additions = 0
+  let deletions = 0
+  let sawChange = false
+  let whitespaceOnly = true
+  let pendingDeleted: string[] = []
+  let pendingAdded: string[] = []
+  let remOld = 0
+  let remNew = 0
+
+  const flushChangeBlock = () => {
+    if (pendingDeleted.length === 0 && pendingAdded.length === 0) return
+    sawChange = true
+    if (whitespaceOnly) {
+      const normDel = pendingDeleted.join('\n').replace(/\s+/g, '')
+      const normAdd = pendingAdded.join('\n').replace(/\s+/g, '')
+      if (normDel !== normAdd) whitespaceOnly = false
+    }
+    pendingDeleted = []
+    pendingAdded = []
+  }
+
+  for (const line of sectionLines) {
+    if (remOld > 0 || remNew > 0) {
+      if (line.startsWith('-')) {
+        deletions += 1
+        pendingDeleted.push(line.slice(1))
+        if (remOld > 0) remOld -= 1
+        continue
+      }
+      if (line.startsWith('+')) {
+        additions += 1
+        pendingAdded.push(line.slice(1))
+        if (remNew > 0) remNew -= 1
+        continue
+      }
+      if (line.startsWith('\\')) {
+        continue
+      }
+      if (line.startsWith(' ') || line === '') {
+        flushChangeBlock()
+        if (remOld > 0) remOld -= 1
+        if (remNew > 0) remNew -= 1
+        continue
+      }
+      flushChangeBlock()
+      remOld = 0
+      remNew = 0
+    }
+
+    const hunkMatch = HUNK_HEADER_RE.exec(line)
+    if (hunkMatch) {
+      flushChangeBlock()
+      const oldStart = Number.parseInt(hunkMatch[1], 10)
+      const oldCount = hunkMatch[2] !== undefined ? Number.parseInt(hunkMatch[2], 10) : 1
+      const newStart = Number.parseInt(hunkMatch[3], 10)
+      const newCount = hunkMatch[4] !== undefined ? Number.parseInt(hunkMatch[4], 10) : 1
+      hunks.push({ oldStart, oldCount, newStart, newCount })
+      remOld = oldCount
+      remNew = newCount
+      continue
+    }
+
+    if (line.startsWith('diff --git ')) {
+      headerPaths = parseDiffGitHeader(line)
+    } else if (line.startsWith('new file mode ')) {
+      newFileMode = true
+    } else if (line.startsWith('deleted file mode ')) {
+      deletedFileMode = true
+    } else if (line.startsWith('rename from ')) {
+      renameFrom = readGitPathToken(line.slice('rename from '.length), 'none')
+    } else if (line.startsWith('rename to ')) {
+      renameTo = readGitPathToken(line.slice('rename to '.length), 'none')
+    } else if (line.startsWith('copy from ')) {
+      renameFrom = readGitPathToken(line.slice('copy from '.length), 'none')
+    } else if (line.startsWith('copy to ')) {
+      renameTo = readGitPathToken(line.slice('copy to '.length), 'none')
+    } else if (line.startsWith('--- ')) {
+      const raw = line.slice(4).trim()
+      minusPath = raw === '/dev/null' ? null : readGitPathToken(raw, 'a/')
+    } else if (line.startsWith('+++ ')) {
+      const raw = line.slice(4).trim()
+      plusPath = raw === '/dev/null' ? null : readGitPathToken(raw, 'b/')
+    }
+  }
+  flushChangeBlock()
+
+  let status: DiffFileStatusLetter = 'M'
+  if (newFileMode || minusPath === null) status = 'A'
+  else if (deletedFileMode || plusPath === null) status = 'D'
+  else if (
+    (renameFrom && renameTo) ||
+    (headerPaths && headerPaths.aPath && headerPaths.bPath && headerPaths.aPath !== headerPaths.bPath)
+  ) {
+    status = 'R'
+  }
+
+  const filePath =
+    status === 'D'
+      ? (minusPath ?? headerPaths?.aPath ?? renameFrom ?? plusPath ?? headerPaths?.bPath ?? '')
+      : (renameTo ?? plusPath ?? headerPaths?.bPath ?? minusPath ?? renameFrom ?? headerPaths?.aPath ?? '')
+  if (!filePath) return null
+
+  const prevPath = status === 'R' ? (renameFrom ?? minusPath ?? headerPaths?.aPath) : undefined
+
+  return {
+    path: filePath,
+    ...(prevPath && prevPath !== filePath ? { prevPath } : undefined),
+    status,
+    additions,
+    deletions,
+    patch: sectionLines.join('\n'),
+    hunks,
+    isWhitespaceOnly: status !== 'A' && status !== 'D' && hunks.length > 0 && sawChange && whitespaceOnly
+  }
 }
 
 /**
- * Checks whether a new-side line number falls inside any hunk of the diff.
+ * Splits a multi-file unified patch into per-file patches, stats, and hunk ranges.
+ */
+export function parseUnifiedDiffFiles(rawDiff: string): readonly ParsedUnifiedFileDiff[] {
+  const normalized = rawDiff.replace(/\r\n/g, '\n')
+  if (!normalized.trim()) return []
+  const sections = splitUnifiedDiffSections(normalized.split('\n'))
+  const files: ParsedUnifiedFileDiff[] = []
+  for (const section of sections) {
+    const parsed = parseSectionFileDiff(section)
+    if (parsed) files.push(parsed)
+  }
+  return files
+}
+
+/**
+ * Checks whether a line number falls inside any hunk of the diff on the requested side.
  */
 export function isLineInFileDiff(
-  fileDiff: FileDiffMetadata,
+  fileDiff: Pick<ParsedUnifiedFileDiff, 'hunks'>,
   line: number,
   side: 'additions' | 'deletions' = 'additions'
 ): boolean {
   if (!Number.isInteger(line) || line <= 0) return false
   for (const hunk of fileDiff.hunks) {
-    const start = side === 'deletions' ? hunk.deletionStart : hunk.additionStart
-    const count = side === 'deletions' ? hunk.deletionCount : hunk.additionCount
+    const start = side === 'deletions' ? hunk.oldStart : hunk.newStart
+    const count = side === 'deletions' ? hunk.oldCount : hunk.newCount
     if (line >= start && line < start + Math.max(1, count)) {
       return true
     }

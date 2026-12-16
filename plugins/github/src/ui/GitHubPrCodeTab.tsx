@@ -1,12 +1,4 @@
 import {
-  type DiffLineAnnotation,
-  type FileDiffMetadata,
-  type FileDiffOptions,
-  parsePatchFiles,
-  registerCustomTheme
-} from '@pierre/diffs'
-import { FileDiff } from '@pierre/diffs/react'
-import {
   Check,
   ChevronDown,
   ChevronRight,
@@ -27,7 +19,12 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import {
+  type DiffLineAnnotation,
+  type DiffLineRange,
+  PluginDiffView,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -43,7 +40,6 @@ import {
   Textarea,
   Tooltip
 } from '@cherrystudio/ui'
-import { CHERRY_CODE_THEME, cherryCodeTheme } from '@cherrystudio/ui/code-highlight'
 
 import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
 import {
@@ -53,11 +49,10 @@ import {
   type DiffFileStatusLetter,
   type DiffTreeNode,
   formatCompactDiffPath,
-  getFileDiffStats,
   isLineInFileDiff,
   isTestFilePath,
-  isWhitespaceOnlyFileDiff,
-  mapFileDiffStatus
+  type ParsedUnifiedFileDiff,
+  parseUnifiedDiffFiles
 } from './diffFileTreeModel'
 import { EditButton, InlineMarkdownEditor } from './GitHubPrInlineEditors'
 import { GitHubPrReactionBar } from './GitHubPrReactions'
@@ -65,45 +60,6 @@ import { MERGED_TEXT_CLASS } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { type PendingReviewComment, reviewDraftStore, useReviewDraft } from './prReviewDraftStore'
 import { type DraftAnchor, selectionToDraftAnchor } from './prReviewLogic'
-
-registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), 'zed')
-
-const DIFF_VIEW_UNSAFE_CSS = `
-[data-diff-type="split"][data-overflow="wrap"] {
-  --diffs-code-grid: var(--diffs-grid-number-column-width) minmax(0, 1fr);
-}
-[data-diffs] {
-  font-size: 12px !important;
-  --diffs-bg: var(--background);
-}
-:is([data-separator="line-info"], [data-separator="line-info-basic"]) {
-  height: 24px !important;
-  margin-block: 0 !important;
-  --diffs-bg-separator: color-mix(in srgb, var(--foreground) 4%, var(--background));
-}
-:is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-separator-content] {
-  color: var(--muted-foreground) !important;
-  font-family: var(--font-sans) !important;
-  font-size: 11px !important;
-}
-[data-utility-button] {
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-  fill: currentColor;
-  width: 16px;
-  height: 16px;
-  margin-block: calc((1lh - 16px) / 2);
-  margin-right: -8px;
-  border-radius: 4px;
-}
-[data-utility-button]:hover {
-  filter: brightness(1.08);
-}
-[data-utility-button] [data-icon] {
-  width: 12px;
-  height: 12px;
-}
-`
 
 const STATUS_LETTER_CLS: Record<DiffFileStatusLetter, string> = {
   A: 'text-success',
@@ -117,23 +73,6 @@ const STATUS_DOT_CLS: Record<DiffFileStatusLetter, string> = {
   M: 'bg-info',
   D: 'bg-error',
   R: 'bg-violet-600 dark:bg-violet-400'
-}
-
-function useDocumentDarkMode(): boolean {
-  const [isDark, setIsDark] = useState(() =>
-    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
-  )
-
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
-    const root = document.documentElement
-    const update = () => setIsDark(root.classList.contains('dark'))
-    const observer = new MutationObserver(update)
-    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
-    return () => observer.disconnect()
-  }, [])
-
-  return isDark
 }
 
 function readViewedPaths(storageKey: string): Record<string, boolean> {
@@ -150,15 +89,6 @@ function readViewedPaths(storageKey: string): Record<string, boolean> {
   } catch {
     return {}
   }
-}
-
-interface ParsedFileItem {
-  readonly path: string
-  readonly prevPath?: string
-  readonly status: DiffFileStatusLetter
-  readonly additions: number
-  readonly deletions: number
-  readonly fileDiff: FileDiffMetadata
 }
 
 type CodeTabAnnotation =
@@ -219,7 +149,6 @@ export function GitHubPrCodeTab({
   readonly onCopyText: (text: string) => void
 }) {
   const { t } = usePluginTranslation()
-  const isDark = useDocumentDarkMode()
   const draft = useReviewDraft(prKey)
 
   // Toolbar controls state matching T3 Code
@@ -254,31 +183,12 @@ export function GitHubPrCodeTab({
 
   const fileCardRefs = useRef(new Map<string, HTMLDivElement>())
 
-  const parsedFiles = useMemo<readonly ParsedFileItem[]>(() => {
+  const parsedFiles = useMemo<readonly ParsedUnifiedFileDiff[]>(() => {
     const raw = diffData?.diff ?? ''
     if (!raw.trim()) return []
-    try {
-      const patches = parsePatchFiles(raw, `${detail.nameWithOwner}#${detail.number}:${selectedCommitOid ?? 'all'}`)
-      const result: ParsedFileItem[] = []
-      for (const patch of patches) {
-        for (const fileDiff of patch.files) {
-          if (hideWhitespace && isWhitespaceOnlyFileDiff(fileDiff)) continue
-          const stats = getFileDiffStats(fileDiff)
-          result.push({
-            path: fileDiff.name,
-            prevPath: fileDiff.prevName,
-            status: mapFileDiffStatus(fileDiff.type),
-            additions: stats.additions,
-            deletions: stats.deletions,
-            fileDiff
-          })
-        }
-      }
-      return result
-    } catch {
-      return []
-    }
-  }, [detail.nameWithOwner, detail.number, diffData?.diff, hideWhitespace, selectedCommitOid])
+    const files = parseUnifiedDiffFiles(raw)
+    return hideWhitespace ? files.filter((file) => !file.isWhitespaceOnly) : files
+  }, [diffData?.diff, hideWhitespace])
 
   const testFileCount = useMemo(() => parsedFiles.filter((f) => isTestFilePath(f.path)).length, [parsedFiles])
 
@@ -394,7 +304,7 @@ export function GitHubPrCodeTab({
 
   // Place existing threads, pending draft comments, and any active line composer on matching diff lines.
   const { annotationsByFile, orphanThreads } = useMemo(() => {
-    const fileMap = new Map<string, ParsedFileItem>()
+    const fileMap = new Map<string, ParsedUnifiedFileDiff>()
     for (const f of visibleFiles) fileMap.set(f.path, f)
 
     const byFile = new Map<string, TypedAnnotation[]>()
@@ -408,7 +318,7 @@ export function GitHubPrCodeTab({
     for (const thread of detail.reviewThreads) {
       const targetFile = fileMap.get(thread.path)
       const side = thread.side === 'LEFT' ? 'deletions' : 'additions'
-      if (!targetFile || !thread.line || !isLineInFileDiff(targetFile.fileDiff, thread.line, side)) {
+      if (!targetFile || !thread.line || !isLineInFileDiff(targetFile, thread.line, side)) {
         orphans.push(thread)
         continue
       }
@@ -441,37 +351,16 @@ export function GitHubPrCodeTab({
     return { annotationsByFile: byFile, orphanThreads: orphans }
   }, [activeDraft, detail.reviewThreads, draft.comments, visibleFiles])
 
-  const baseDiffOptions = useMemo<FileDiffOptions<CodeTabAnnotation, undefined>>(
-    () => ({
-      theme: CHERRY_CODE_THEME,
-      themeType: isDark ? 'dark' : 'light',
-      preferredHighlighter: 'highlights',
-      diffStyle,
-      diffIndicators: 'bars',
-      lineDiffType: 'word-alt',
-      overflow: wrapLines ? 'wrap' : 'scroll',
-      hunkSeparators: 'line-info',
-      disableFileHeader: true,
-      enableLineSelection: true,
-      enableGutterUtility: true,
-      unsafeCSS: DIFF_VIEW_UNSAFE_CSS
-    }),
-    [diffStyle, isDark, wrapLines]
-  )
-
-  const optionsByFile = useMemo(() => {
-    const map = new Map<string, FileDiffOptions<CodeTabAnnotation, undefined>>()
+  const gutterHandlersByFile = useMemo(() => {
+    const map = new Map<string, (range: DiffLineRange) => void>()
     for (const file of visibleFiles) {
-      map.set(file.path, {
-        ...baseDiffOptions,
-        onGutterUtilityClick: (range) => {
-          setDraftBody('')
-          setActiveDraft({ path: file.path, anchor: selectionToDraftAnchor(range) })
-        }
+      map.set(file.path, (range) => {
+        setDraftBody('')
+        setActiveDraft({ path: file.path, anchor: selectionToDraftAnchor(range) })
       })
     }
     return map
-  }, [baseDiffOptions, visibleFiles])
+  }, [visibleFiles])
 
   const renderThreadBox = (thread: PullRequestReviewThread) => (
     <div key={thread.id} className="my-1.5 rounded-lg border border-border bg-card p-3 text-xs shadow-xs">
@@ -967,11 +856,24 @@ export function GitHubPrCodeTab({
                       </div>
 
                       {!collapsed && (
-                        <FileDiff<CodeTabAnnotation>
-                          fileDiff={file.fileDiff}
-                          options={optionsByFile.get(file.path) ?? baseDiffOptions}
+                        <PluginDiffView<CodeTabAnnotation>
+                          source={{
+                            kind: 'patch',
+                            filePath: file.path,
+                            previousPath: file.prevPath,
+                            patch: file.patch
+                          }}
+                          diffStyle={diffStyle}
+                          overflow={wrapLines ? 'wrap' : 'scroll'}
+                          diffIndicators="bars"
+                          lineDiffType="word-alt"
+                          hunkSeparators="line-info"
+                          disableFileHeader
+                          enableLineSelection
+                          fontSize={12}
                           lineAnnotations={lineAnnotations}
                           renderAnnotation={(annotation) => renderCodeAnnotation(annotation.metadata)}
+                          onGutterAction={gutterHandlersByFile.get(file.path)}
                         />
                       )}
                     </div>
