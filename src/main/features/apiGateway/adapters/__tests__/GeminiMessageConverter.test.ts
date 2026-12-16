@@ -100,6 +100,26 @@ describe('GeminiMessageConverter.toUIMessages', () => {
     expect(msgs).toHaveLength(1)
   })
 
+  it('pairs an id-less functionCall with a response whose client-generated id matches no call', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [{ functionCall: { name: 'read_file', args: { path: 'a' } } }] },
+          {
+            role: 'user',
+            parts: [{ functionResponse: { id: 'read_file-1', name: 'read_file', response: { content: 'A' } } }]
+          }
+        ]
+      })
+    )
+    expect(msgs[0].parts[0]).toMatchObject({
+      type: 'dynamic-tool',
+      toolName: 'read_file',
+      state: 'output-available',
+      output: JSON.stringify({ content: 'A' })
+    })
+  })
+
   it('relocates multimodal functionResponse parts into user file parts and keeps placeholders in the output', () => {
     const msgs = converter.toUIMessages(
       request({

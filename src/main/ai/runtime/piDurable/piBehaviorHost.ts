@@ -17,7 +17,7 @@ import { getRawModelId } from '@shared/utils/model'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
-import { PI_TRANSPORT } from './PiMessageMetadata'
+import { PI_TRANSPORT, projectPiCanonicalToolCall } from './PiMessageMetadata'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
@@ -219,6 +219,7 @@ export function createPiInteractionPorts(
               cherry: {
                 transport: PI_TRANSPORT,
                 toolName: name,
+                canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
                 ...(parentToolCallId ? { parentToolCallId } : {}),
                 ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
               }

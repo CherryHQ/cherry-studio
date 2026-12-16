@@ -78,12 +78,12 @@ describe('ACP message identity', () => {
           'text',
           'dynamic-tool',
           'text',
-          'data-external-content',
-          'data-external-content',
+          'file',
+          'file',
           'text',
           'text',
           'text',
-          'data-external-content'
+          'text'
         ])
         const textParts = parts.flatMap((part) => (part.type === 'text' || part.type === 'reasoning' ? [part] : []))
         expect(textParts.map((part) => [part.text, part.providerMetadata?.acp?.messageId, part.state])).toEqual([
@@ -94,16 +94,22 @@ describe('ACP message identity', () => {
           ['After tool', 'third', 'done'],
           ['Legacy response', undefined, 'done'],
           ['Tagged again', 'third', 'done'],
-          ['Final without ID', undefined, 'done']
+          ['Final without ID', undefined, 'done'],
+          ['[Result](file:///example.txt)', undefined, 'done']
         ])
-        expect(parts.filter((part) => part.type === 'data-external-content').map((part) => part.data)).toEqual([
-          { content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }, reasoning: false, messageId: 'third' },
+        expect(parts.filter((part) => part.type === 'file')).toEqual([
           {
-            content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' },
-            reasoning: true,
-            messageId: 'thought-image'
+            type: 'file',
+            mediaType: 'image/png',
+            url: 'data:image/png;base64,aW1hZ2U=',
+            providerMetadata: { acp: { messageId: 'third' } }
           },
-          { content: { type: 'resource_link', uri: 'file:///example.txt', name: 'Result' }, reasoning: false }
+          {
+            type: 'file',
+            mediaType: 'image/png',
+            url: 'data:image/png;base64,aW1hZ2U=',
+            providerMetadata: { cherry: { reasoning: true }, acp: { messageId: 'thought-image' } }
+          }
         ])
         const id = randomUUID()
         agentSessionMessageService.saveMessage({

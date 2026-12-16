@@ -51,6 +51,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 import type { InstalledSkill } from '@shared/data/types/agent'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import AgentChat from './AgentChat'
 import AgentSidePanel from './AgentSidePanel'
@@ -407,9 +408,8 @@ const AgentPage = () => {
     visibleConversationId: visibleSession?.id
   })
   const visibleAgent = conversationBootstrap.resources.agent
-  // An agent avatar is an emoji glyph or an image URL; the tab renders each through its own slot.
-  const agentAvatar = visibleAgent?.avatarSrc || visibleAgent?.configuration?.avatar || undefined
-  const agentAvatarIsEmoji = !!agentAvatar && isEmoji(agentAvatar)
+  const agentAvatar = visibleAgent?.configuration?.avatar || undefined
+  const agentGlyph = agentAvatar && (isEmoji(agentAvatar) || isCherryIpAvatar(agentAvatar)) ? agentAvatar : undefined
   // Label this tab with its agent emoji + session name so multiple Work tabs are distinguishable.
   const preserveTabVisuals = !!targetSessionId && visibleSession?.id !== targetSessionId
 
@@ -505,6 +505,18 @@ const AgentPage = () => {
       return result.session
     },
     [closeConversationTabs, invalidateCache, resolveCreateWorkspaceSource, reuseOrCreateSession, visibleSession]
+  )
+
+  const activateEnvironmentSession = useCallback(
+    (session: AgentSessionEntity) => {
+      void invalidateCache(['/agent-sessions', `/agent-sessions/${session.id}`]).catch((err) => {
+        logger.warn('Failed to refresh sessions after updating workspace environment', err as Error)
+      })
+      if (session.id === visibleSession?.id) {
+        setActiveSession(session)
+      }
+    },
+    [invalidateCache, setActiveSession, visibleSession?.id]
   )
 
   const createAndActivateEmptySession = useCallback(
@@ -1120,7 +1132,7 @@ const AgentPage = () => {
     () =>
       activeResourceKind
         ? {
-            className: 'relative',
+            className: 'relative bg-transparent',
             hideLeftPane: true,
             content: (
               <ConversationResourceView
@@ -1135,7 +1147,7 @@ const AgentPage = () => {
   )
   const historyRecordsCenter = historyRecordsActive
     ? {
-        className: 'relative',
+        className: 'relative bg-transparent',
         hideLeftPane: true,
         content: (
           <HistoryRecordsView
@@ -1157,8 +1169,8 @@ const AgentPage = () => {
     <>
       <AgentTabRuntime
         title={visibleSession?.name?.trim() || visibleAgent?.name?.trim() || getDefaultRouteTitle('/app/agents')}
-        emoji={agentAvatarIsEmoji ? agentAvatar : undefined}
-        icon={agentAvatarIsEmoji ? undefined : agentAvatar}
+        emoji={agentGlyph}
+        icon={visibleAgent?.avatarSrc || (agentGlyph ? undefined : agentAvatar)}
         preserveVisuals={preserveTabVisuals}
         activeSessionId={activeSession?.id}
         activeSessionSource={activeSessionSource}
@@ -1184,6 +1196,7 @@ const AgentPage = () => {
             onCreateEmptySession={createAndActivateEmptySession}
             onMissingAgentSelectionAgentChange={handleMissingAgentSelectionAgentChange}
             onSessionWorkspaceChange={replaceSessionWorkspace}
+            onEnvironmentSessionUpdated={activateEnvironmentSession}
             onVisibleAgentChange={setLastUsedAgentId}
             onVisibleWorkspaceChange={setLastUsedWorkspaceId}
             locateMessageId={locateMessageId}

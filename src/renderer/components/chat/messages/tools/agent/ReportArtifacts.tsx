@@ -4,26 +4,34 @@ import { ChevronDown } from 'lucide-react'
 import { type MouseEvent, useCallback, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 import { Button } from '@cherrystudio/ui'
 import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
-import { extractExternalToolRawInputPaths, readExternalTool } from '@shared/ai/externalTool'
+import {
+  CHERRY_CUSTOM_TOOL_TYPE,
+  CHERRY_MCP_SERVER,
+  isFileMutationToolName,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { projectToolCall } from '../model/projectToolCall'
+import type { ToolCallView } from '../model/toolCallView'
 
 const FILE_MANAGER_TARGET = { id: 'file_manager', kind: 'file_manager' } satisfies ExternalOpenTarget
 
-export type ReportArtifactsToolResponse = McpToolResponse | NormalToolResponse
+export type ReportArtifactsToolResponse = ToolCallView
 
 interface ReportArtifactView {
   path: string
@@ -35,18 +43,23 @@ interface ReportArtifactsViewModel {
   summary?: string
 }
 
-export function isReportArtifactsToolResponse(toolResponse: ReportArtifactsToolResponse): boolean {
+export function isReportArtifactsToolResponse(view: ToolCallView): boolean {
+  if (view.canonical?.kind === 'custom' && view.canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS) {
+    return true
+  }
+  const { wireName, mcp } = view.identity
   if (
-    toolResponse.tool.type === 'mcp' &&
-    (!('serverName' in toolResponse.tool) || toolResponse.tool.serverName !== 'cherry-tools')
-  )
+    mcp &&
+    normalizeCherryMcpServerId(mcp.serverId) !== CHERRY_MCP_SERVER.CHERRY_TOOLS &&
+    normalizeCherryMcpServerId(mcp.serverName) !== CHERRY_MCP_SERVER.CHERRY_TOOLS
+  ) {
     return false
-  const toolName = toolResponse.tool.name
-  return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  }
+  return (
+    stripCherryBuiltinPrefixes(wireName) === REPORT_ARTIFACTS_TOOL_NAME ||
+    wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  )
 }
-
-const LOCAL_ACP_WRITE_KINDS = new Set(['edit', 'create', 'write'])
-const LOCAL_CLAUDE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -86,23 +99,13 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
     const input = (part as { input?: unknown }).input
     const output = (part as { output?: unknown }).output
 
-    const externalTool = readExternalTool(toolName, input)
-    if (externalTool) {
-      if (externalTool.status !== 'failed') {
-        for (const path of externalTool.diffPaths ?? []) addPath(path)
-        for (const item of externalTool.content ?? []) {
-          if (isRecord(item) && item.type === 'diff') addPath(item.path)
-        }
-        const kind = externalTool.kind?.trim().toLowerCase()
-        if (kind && LOCAL_ACP_WRITE_KINDS.has(kind)) {
-          for (const location of externalTool.locations ?? []) addPath(location.path)
-          for (const rawPath of extractExternalToolRawInputPaths(externalTool.rawInput)) addPath(rawPath)
-        }
-      }
+    const canonical = projectToolCall(part, '__report_artifacts__')?.canonical
+    if (canonical) {
+      for (const written of extractCanonicalWrittenPaths(canonical)) addPath(written)
       continue
     }
 
-    if (LOCAL_CLAUDE_WRITE_TOOLS.has(toolName) && isLocalClaudeToolPart(part) && isRecord(input)) {
+    if (isFileMutationToolName(toolName) && isLocalClaudeToolPart(part) && isRecord(input)) {
       if (isRecord(output) && output.isError === true) continue
       addPath(toolName === 'NotebookEdit' ? input.notebook_path : input.file_path)
       continue
@@ -128,16 +131,14 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
   return paths
 }
 
-export function getReportArtifactsViewModel(
-  toolResponses: readonly ReportArtifactsToolResponse[]
-): ReportArtifactsViewModel | null {
+export function getReportArtifactsViewModel(toolCalls: readonly ToolCallView[]): ReportArtifactsViewModel | null {
   const artifactByPath = new Map<string, ReportArtifactView>()
   let summary: string | undefined
 
-  for (const toolResponse of toolResponses) {
-    if (!isReportArtifactsToolResponse(toolResponse) || toolResponse.status !== 'done') continue
+  for (const view of toolCalls) {
+    if (!isReportArtifactsToolResponse(view) || view.execution.phase !== 'done') continue
 
-    const parsed = reportArtifactsInputSchema.safeParse(toolResponse.arguments)
+    const parsed = reportArtifactsInputSchema.safeParse(view.input)
     if (!parsed.success) continue
 
     if (parsed.data.summary) summary = parsed.data.summary
@@ -315,15 +316,16 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     targets
   ])
 
+  // The card shows focus for the preview button, whose own halo the card's overflow clip would cut.
   const card = (
-    <div className="group/artifact flex w-full min-w-0 items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle transition-colors hover:bg-accent">
+    <div className="group/artifact flex w-full min-w-0 items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle transition-colors hover:bg-accent has-[>button:first-child:focus-visible]:outline-3">
       <button
         type="button"
         aria-disabled={!openArtifactFile}
         onClick={openArtifactFile ? handlePreview : undefined}
         title={displayPath}
         aria-label={`${t('common.preview')} ${fileName}`}
-        className="group/preview flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left aria-disabled:cursor-default">
+        className="group/preview flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left outline-none aria-disabled:cursor-default">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background">
           <FileIcon path={displayPath} className="text-[20px]" />
         </span>
@@ -393,13 +395,17 @@ export function MessageReportArtifacts({
   toolResponses,
   changedPaths = []
 }: {
-  toolResponses: readonly ReportArtifactsToolResponse[]
+  toolResponses: readonly ToolCallView[]
   changedPaths?: readonly string[]
 }) {
   const { t } = useTranslation()
+  const actions = useOptionalMessageListActions()
   const outputs = useMemo(() => getReportArtifactsViewModel(toolResponses), [toolResponses])
   const reportedPaths = new Set(outputs?.artifacts.map((file) => file.path))
-  const changedFiles = changedPaths.filter((path) => !reportedPaths.has(path)).map((path) => ({ path }))
+  // When host diff review is active, AgentTurnDiffBar owns the per-turn file-change summary.
+  const changedFiles = actions?.openDiffReview
+    ? []
+    : changedPaths.filter((path) => !reportedPaths.has(path)).map((path) => ({ path }))
   return (
     <>
       {outputs && <MessageFileCards files={outputs.artifacts} label={t('chat.profile_pane.tabs.outputs')} />}

@@ -1,12 +1,14 @@
 import { net } from 'electron'
 import { valid as semverValid } from 'semver'
 
+import { CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
+
 const PACKAGE_NAME = '@anthropic-ai/claude-code-win32-arm64'
 
-export function claudeNpmRegistries(registry = 'https://registry.npmjs.org'): string[] {
+export function claudeNpmRegistries(registry = OFFICIAL_NPM_REGISTRY): string[] {
   const base = registry.replace(/\/+$/, '')
-  if (base === 'https://registry.npmmirror.com') return [base, 'https://registry.npmjs.org']
-  if (base === 'https://registry.npmjs.org') return [base, 'https://registry.npmmirror.com']
+  if (base === CHINA_NPM_REGISTRY) return [base, OFFICIAL_NPM_REGISTRY]
+  if (base === OFFICIAL_NPM_REGISTRY) return [base, CHINA_NPM_REGISTRY]
   return [base]
 }
 

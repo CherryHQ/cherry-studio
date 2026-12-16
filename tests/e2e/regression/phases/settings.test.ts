@@ -50,10 +50,8 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await expect(navigation.getByRole('button', { name: '模型服务', exact: true })).toBeVisible()
 
     // Soft checks preserve every requirement while allowing later steps to collect independent evidence.
-    for (const group of ['效率', '偏好', '工具', '系统']) {
-      await expect
-        .soft(navigation.getByText(group, { exact: true }).and(navigation.locator('div')))
-        .toBeVisible({ timeout: 3_000 })
+    for (const group of [/^效率$/, /^偏好$/, /^(工具|扩展)$/, /^(系统|其他)$/]) {
+      await expect.soft(navigation.getByText(group).and(navigation.locator('div'))).toBeVisible({ timeout: 3_000 })
     }
     for (const section of ['模型服务', '数据', '快捷键', '关于我们']) {
       await expect(navigation.getByRole('button', { name: section, exact: true })).toBeVisible()
@@ -103,7 +101,11 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
       { name: documentParsing, marker: content.getByRole('combobox', { name: documentParsing, exact: true }) },
       { name: 'OCR', marker: content.getByRole('combobox', { name: 'OCR', exact: true }) }
     ]
-    await expect(builtinTools.getByRole('button')).toHaveText(toolSections.map(({ name }) => name))
+    // Older releases list dependencies under System, outside the Tools submenu.
+    if (await navigation.getByText('其他', { exact: true }).isVisible()) {
+      toolSections.push({ name: '本地工具', marker: content.getByRole('button', { name: '添加工具', exact: true }) })
+    }
+    await expect(builtinTools.getByRole('button')).toHaveCount(toolSections.length)
     for (const section of toolSections) {
       await expect(navigation.getByRole('button', { name: section.name, exact: true })).toHaveCount(0)
       await builtinTools.getByRole('button', { name: section.name, exact: true }).click()
@@ -136,7 +138,9 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
 
     const sections = [
       { name: '模型服务', marker: content.getByPlaceholder('搜索模型平台...', { exact: true }) },
-      { name: '数据', marker: content.getByText('数据', { exact: true }).first() },
+      // Panel-only marker: the submenu shares the same localized title, so a
+      // text match could pass while the panel itself is empty.
+      { name: '数据', marker: content.locator('#setting-data-data-backup-restore') },
       { name: '快捷键', marker: content.getByRole('heading', { name: '快捷键', exact: true }) },
       { name: '关于我们', marker: content.getByText('全能 AI 工作站', { exact: true }) },
       { name: '外观', marker: content.locator('#setting-appearance-theme-mode') }

@@ -1,11 +1,14 @@
 import type * as FsPromises from 'node:fs/promises'
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as MainFileUtils from '@main/utils/file'
 import type { FileProcessorMerged } from '@shared/data/presets/fileProcessing'
 import { FileInfoSchema } from '@shared/types/file'
+
+import { LocalOcrModelNotDownloadedError } from '../../../errors'
 
 const {
   tempRoot,
@@ -144,6 +147,7 @@ async function prepareBackground(file = pdfFile, signal?: AbortSignal) {
 describe('localDocumentToMarkdownHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     isLocalModelReadyMock.mockReturnValue(true)
     formatFromExtensionMock.mockReturnValue('pdf')
     readFileMock.mockResolvedValue(PDF_BYTES)
@@ -174,10 +178,29 @@ describe('localDocumentToMarkdownHandler', () => {
       await expect(prepareBackground(createFile(null))).rejects.toThrow('got no extension')
     })
 
-    it('rejects when the local OCR model has not been downloaded', async () => {
+    it('rejects with missing OCR model guidance in the current app language before reading the PDF', async () => {
       isLocalModelReadyMock.mockReturnValue(false)
 
-      await expect(prepareBackground()).rejects.toThrow('Local OCR model is not downloaded')
+      const failure = prepareBackground()
+      await expect(failure).rejects.toBeInstanceOf(LocalOcrModelNotDownloadedError)
+      await expect(failure).rejects.toMatchObject({ code: 'local_ocr_model_not_downloaded' })
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+      await expect(prepareBackground()).rejects.toThrow(
+        expect.objectContaining({
+          message:
+            '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
+        })
+      )
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+      await expect(prepareBackground()).rejects.toThrow(
+        expect.objectContaining({
+          message:
+            'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+            'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+        })
+      )
       expect(readFileMock).not.toHaveBeenCalled()
     })
 
@@ -403,6 +426,75 @@ describe('localDocumentToMarkdownHandler', () => {
 
       expect(removeDirMock).toHaveBeenCalledTimes(1)
       expect(removeMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('fails with an actionable OCR error when a 15-page scan yields no text instead of empty markdown (#24551)', async () => {
+      getTextMock.mockResolvedValue({
+        total: 15,
+        pages: Array.from({ length: 15 }, (_, index) => ({ num: index + 1, text: '' }))
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockImplementation(async ({ partial }: { partial: number[] }) => ({
+        pages: [{ data: new Uint8Array([partial[0]]) }]
+      }))
+      recognizeMock.mockResolvedValue({ text: '   \n', lines: [] })
+
+      const result = prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })
+      await expect(result).rejects.toThrow(
+        /Local OCR produced no readable text for 15 pages \(rendered 15\/15, recognized 0\/15\)/
+      )
+      await expect(result).rejects.toThrow('If the pages contain readable text,')
+
+      expect(getScreenshotMock).toHaveBeenCalledTimes(15)
+      expect(recognizeMock).toHaveBeenCalledTimes(15)
+      expect(removeDirMock).toHaveBeenCalledTimes(1)
+      // Every per-page image is still cleaned up even though none produced text.
+      expect(removeMock).toHaveBeenCalledTimes(15)
+    })
+
+    it('uses singular OCR guidance when a one-page scan yields no text', async () => {
+      getTextMock.mockResolvedValue({ total: 1, pages: [{ num: 1, text: '' }] })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [{ data: new Uint8Array([1]) }] })
+      recognizeMock.mockResolvedValue({ text: '  \n', lines: [] })
+
+      const result = prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })
+      await expect(result).rejects.toThrow(
+        'Local OCR produced no readable text for 1 page (rendered 1/1, recognized 0/1).'
+      )
+      await expect(result).rejects.toThrow(
+        'If the page contains readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex.'
+      )
+    })
+
+    it('fails with a render error when no PDF page can be rasterized', async () => {
+      getTextMock.mockResolvedValue({
+        total: 3,
+        pages: [
+          { num: 1, text: '' },
+          { num: 2, text: '' },
+          { num: 3, text: '' }
+        ]
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [] })
+
+      await expect(prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })).rejects.toThrow(
+        /Local OCR could not render any of 3 PDF pages/
+      )
+
+      expect(recognizeMock).not.toHaveBeenCalled()
+      expect(removeDirMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('uses a singular render error when a one-page PDF cannot be rasterized', async () => {
+      getTextMock.mockResolvedValue({ total: 1, pages: [{ num: 1, text: '' }] })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [] })
+
+      await expect(prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })).rejects.toThrow(
+        'Local OCR could not render any of 1 PDF page, so there was nothing to recognize.'
+      )
     })
   })
 })

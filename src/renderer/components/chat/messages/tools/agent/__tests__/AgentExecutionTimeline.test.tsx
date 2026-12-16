@@ -7,12 +7,11 @@ import { expect, it, vi } from 'vitest'
 
 import { MessagePartsScopeProvider, PartsProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { replyParts } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { SubagentStatusContext, SubagentStatusProvider } from '../../../blocks/SubagentStatusContext'
-import { buildToolResponseFromPart } from '../../toolResponse'
+import { SubagentStatusContext, SubagentStatusProvider, useSubagentLink } from '../../../blocks/SubagentStatusContext'
+import { projectToolCall } from '../../model/projectToolCall'
 import { AgentExecutionTimeline } from '../AgentExecutionTimeline'
 
 // Catches running tool cards hiding preliminary output until the command exits.
@@ -25,26 +24,27 @@ it('shows successive Bash output while the tool is still running', async () => {
     preliminary: true,
     input: { command: 'long-running-command' },
     output: [{ type: 'text', text: 'TOOL-FIRST' }],
-    callProviderMetadata: { cherry: { transport: 'pi-agent' } }
+    callProviderMetadata: {
+      cherry: {
+        transport: 'pi-agent',
+        canonicalTool: { kind: 'shell', rawName: 'bash', command: 'long-running-command' }
+      }
+    }
   }
   const user = userEvent.setup()
-  const { rerender } = render(
-    <AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />
-  )
+  const { rerender } = render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
   await user.click(screen.getByRole('button', { name: /long-running-command/ }))
-  expect(screen.getByText('TOOL-FIRST')).toBeVisible()
+  expect(await screen.findByText('TOOL-FIRST')).toBeVisible()
   expect(screen.queryByText('TOOL-LAST')).not.toBeInTheDocument()
   rerender(
     <AgentExecutionTimeline
-      toolResponse={
-        buildToolResponseFromPart({
-          ...part,
-          output: [{ type: 'text', text: 'TOOL-FIRST\nTOOL-LAST' }]
-        }) as NormalToolResponse
-      }
+      view={projectToolCall({
+        ...part,
+        output: [{ type: 'text', text: 'TOOL-FIRST\nTOOL-LAST' }]
+      })!}
     />
   )
-  expect(screen.getByText(/TOOL-FIRST\s+TOOL-LAST/)).toBeVisible()
+  expect(await screen.findByText(/TOOL-FIRST\s+TOOL-LAST/)).toBeVisible()
 })
 
 // A steer can move a background task's terminal event into a later message.
@@ -73,7 +73,7 @@ it.each([
     <SubagentStatusProvider messageIds={['original', 'continuation']} rows={{ original: [launched], continuation }}>
       <PartsProvider value={{ original: [launched] }}>
         <MessagePartsScopeProvider messageId="original" parts={[launched]}>
-          <AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />
+          <AgentExecutionTimeline view={projectToolCall(part)!} />
         </MessagePartsScopeProvider>
       </PartsProvider>
     </SubagentStatusProvider>
@@ -149,36 +149,205 @@ it('applies an addressed continuation event to the list summary without rereadin
   }
 })
 
-it('renders a persisted ACP AskUserQuestion part with AskUserQuestionCard instead of generic AcpTool', async () => {
+it('renders a canonical ACP AskUserQuestion part with AskUserQuestionCard', async () => {
   const part: CherryMessagePart = {
     type: 'dynamic-tool',
     toolCallId: 'acp-ask-card',
-    toolName: 'ACP: AskUserQuestion',
+    toolName: 'AskUserQuestion',
     state: 'output-available',
     input: {
-      localAcpTool: {
-        title: 'AskUserQuestion',
-        name: 'AskUserQuestion',
-        status: 'completed',
-        rawInput: {
+      questions: [
+        {
+          question: 'Which environment?',
+          header: 'Environment',
+          multiSelect: false,
+          options: [{ label: 'Staging' }, { label: 'Production' }]
+        }
+      ]
+    },
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: {
+          kind: 'ask_user_question',
+          rawName: 'AskUserQuestion',
           questions: [
             {
               question: 'Which environment?',
               header: 'Environment',
+              multiSelect: false,
               options: [{ label: 'Staging' }, { label: 'Production' }]
             }
-          ]
+          ],
+          answers: { 'Which environment?': 'Production' }
         }
       }
     },
     output: { answers: { 'Which environment?': 'Production' } }
   }
   const user = userEvent.setup()
-  render(<AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />)
+  render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
 
   expect(screen.getByText(`1 ${i18next.t('agent.askUserQuestion.answered')}`)).toBeVisible()
   await user.click(screen.getByRole('button', { name: new RegExp(i18next.t('agent.askUserQuestion.title')) }))
   expect(screen.getByText('Which environment?')).toBeVisible()
   expect(screen.getByText('Production')).toBeVisible()
   expect(screen.queryByText(i18next.t('message.tools.sections.input'))).not.toBeInTheDocument()
+})
+
+it('resolves subagent link targets across messages via SubagentLinkContext', () => {
+  const spawnPart: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'spawn-cross',
+    toolName: 'Agent',
+    state: 'output-available',
+    input: { description: 'Cross-message worker' },
+    output: { status: 'async_launched' },
+    callProviderMetadata: {
+      cherry: {
+        transport: 'claude-agent-sdk',
+        canonicalTool: {
+          kind: 'subagent',
+          rawName: 'Agent',
+          description: 'Cross-message worker'
+        }
+      }
+    }
+  }
+  const startedEvent: CherryMessagePart = {
+    type: 'data-agent-task-event',
+    data: { event: 'started', toolUseId: 'spawn-cross', taskId: 'session-worker-2', title: 'Fallback Title' }
+  }
+
+  function LinkProbe() {
+    const link = useSubagentLink('session-worker-2')
+    return <span data-testid="resolved-link">{link ? `${link.toolCallId}:${link.title ?? ''}` : 'none'}</span>
+  }
+
+  render(
+    <SubagentStatusProvider
+      messageIds={['msg-spawn', 'msg-event']}
+      rows={{ 'msg-spawn': [spawnPart], 'msg-event': [startedEvent] }}>
+      <LinkProbe />
+    </SubagentStatusProvider>
+  )
+
+  expect(screen.getByTestId('resolved-link')).toHaveTextContent('spawn-cross:Cross-message worker')
+})
+
+it('merges subagent_control wait and stop states into SubagentStatusContext', () => {
+  const spawnWaitPart: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'spawn-1',
+    toolName: 'Agent',
+    state: 'output-available',
+    input: { prompt: 'Run tests' },
+    output: { sessionId: 'worker-1' },
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: {
+          kind: 'subagent',
+          rawName: 'Agent',
+          title: 'Run tests',
+          sessionId: 'worker-1'
+        }
+      }
+    }
+  }
+  const spawnStopPart: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'spawn-2',
+    toolName: 'Agent',
+    state: 'output-available',
+    input: { prompt: 'Lint files' },
+    output: { sessionId: 'worker-2' },
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: {
+          kind: 'subagent',
+          rawName: 'Agent',
+          title: 'Lint files',
+          sessionId: 'worker-2'
+        }
+      }
+    }
+  }
+  const waitPart: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'wait-1',
+    toolName: 'wait',
+    state: 'output-available',
+    input: { ids: ['worker-1'] },
+    output: { 'worker-1': { status: 'running', message: 'Still testing' } },
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'wait',
+          action: 'wait',
+          targetIds: ['worker-1'],
+          output: { 'worker-1': { status: 'running', message: 'Still testing' } }
+        }
+      }
+    }
+  }
+  const stopPart: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'stop-1',
+    toolName: 'stop_subagent',
+    state: 'output-available',
+    input: { targetId: 'worker-2' },
+    output: 'Stopped cleanly',
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'stop_subagent',
+          action: 'stop',
+          targetIds: ['worker-2'],
+          output: 'Stopped cleanly'
+        }
+      }
+    }
+  }
+
+  function Probe() {
+    const lookup = use(SubagentStatusContext)
+    return (
+      <div>
+        <span data-testid="status-1">{lookup('spawn-1', 'done')}</span>
+        <span data-testid="status-2">{lookup('spawn-2', 'done')}</span>
+      </div>
+    )
+  }
+
+  render(
+    <SubagentStatusProvider messageIds={['m1']} rows={{ m1: [spawnWaitPart, spawnStopPart, waitPart, stopPart] }}>
+      <Probe />
+    </SubagentStatusProvider>
+  )
+
+  expect(screen.getByTestId('status-1')).toHaveTextContent('invoking')
+  expect(screen.getByTestId('status-2')).toHaveTextContent('cancelled')
+})
+
+it('does not hijack third-party MCP to_markdown tools into Cherry ToMarkdownTool', async () => {
+  const part: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'third-party-md-1',
+    toolName: 'mcp__other__to_markdown',
+    state: 'output-available',
+    input: { url: 'https://example.com' },
+    output: 'Converted markdown text',
+    callProviderMetadata: {
+      cherry: {
+        transport: 'pi-agent',
+        tool: { type: 'mcp', name: 'to_markdown', serverId: 'other', serverName: 'other' }
+      }
+    }
+  }
+  const user = userEvent.setup()
+  render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
+
+  await user.click(screen.getByRole('button', { name: /to_markdown/ }))
+  expect(await screen.findByText('Converted markdown text')).toBeVisible()
 })

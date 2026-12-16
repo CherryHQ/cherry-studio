@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 import { createOpenAI } from '@ai-sdk/openai'
@@ -158,3 +159,39 @@ describe('GPT Image 2.6 OpenAI requests', () => {
     })
   })
 })
+
+it.each(['public-esm', 'public-cjs', 'internal-esm', 'internal-cjs'])(
+  'preserves successful image edits through %s',
+  async (entry) => {
+    const require = createRequire(import.meta.url)
+    const sdk = entry.endsWith('cjs')
+      ? require(entry.startsWith('internal') ? '@ai-sdk/openai/internal' : '@ai-sdk/openai')
+      : entry.startsWith('internal')
+        ? await import('@ai-sdk/openai/internal')
+        : await import('@ai-sdk/openai')
+    const settings = {
+      apiKey: 'test-key',
+      baseURL: 'https://images.test/v1',
+      fetch: async () => Response.json({ data: [{ b64_json: 'QUJD' }] })
+    }
+    const model = entry.startsWith('internal')
+      ? new sdk.OpenAIImageModel('gpt-image-1', {
+          provider: 'openai.image',
+          url: ({ path }: { path: string }) => settings.baseURL + path,
+          headers: () => ({}),
+          fetch: settings.fetch
+        })
+      : sdk.createOpenAI(settings).imageModel('gpt-image-1')
+    const result = await model.doGenerate({
+      prompt: 'edit',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: [{ type: 'file', mediaType: 'image/png', data: 'QUJD' }],
+      mask: undefined,
+      providerOptions: {}
+    })
+    expect(result.images).toEqual(['QUJD'])
+  }
+)

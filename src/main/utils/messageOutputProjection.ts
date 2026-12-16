@@ -6,6 +6,7 @@
 import type { UIMessageChunk } from 'ai'
 import { isToolUIPart } from 'ai'
 
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import {
   CITATION_SNIPPET_MAX_CHARS,
   KB_READ_TOOL_NAME,
@@ -28,7 +29,11 @@ import {
   toolResultValue
 } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { withCherryCallMeta } from '@shared/data/types/uiParts'
 import { hasMcpAppResult } from '@shared/types/mcpApp'
+import { isPlainRecord } from '@shared/utils/type'
+
+import { getFailedTaskPlanCanonicalTool } from './taskPlanProjection'
 
 /** Serialized UTF-8 size at or below which a result travels inline. */
 export const DEFER_TOOL_OUTPUT_BYTES = 32 * 1024
@@ -300,28 +305,78 @@ export function projectAgentNonTextPart<P extends PartPlacement>(
   return { patch: { ...operation, partId, part: projectResult(part, ref), [rendererToolResult]: true }, ref }
 }
 
+function stripCanonicalOutputFromRecord<T extends Record<string, unknown>>(value: T): T {
+  if (!('output' in value)) return value
+  const copy = { ...value }
+  delete copy.output
+  return copy
+}
+
+function stripCanonicalOutputFromMeta<T>(meta: T): T {
+  if (!isPlainRecord(meta) || !isPlainRecord(meta.cherry) || !isPlainRecord(meta.cherry.canonicalTool)) return meta
+  const canonical = meta.cherry.canonicalTool
+  const hasTopOutput = 'output' in canonical
+  const fallback = canonical.kind === 'custom' && isPlainRecord(canonical.fallback) ? canonical.fallback : undefined
+  const hasFallbackOutput = Boolean(fallback && 'output' in fallback)
+  if (!hasTopOutput && !hasFallbackOutput) return meta
+  const strippedCanonical = stripCanonicalOutputFromRecord(canonical)
+  const nextCanonical =
+    fallback && hasFallbackOutput
+      ? { ...strippedCanonical, fallback: stripCanonicalOutputFromRecord(fallback) }
+      : strippedCanonical
+  return {
+    ...meta,
+    cherry: {
+      ...meta.cherry,
+      canonicalTool: nextCanonical
+    }
+  }
+}
+
 function projectResult<T extends Extract<CherryMessagePart, { state: 'output-error' | 'output-available' }>>(
   part: T,
   ref: DeferredToolResultRef,
   serialized?: string
 ): T {
+  const callMeta = stripCanonicalOutputFromMeta(part.callProviderMetadata)
+  const resultMeta = stripCanonicalOutputFromMeta(part.resultProviderMetadata)
+  const metaChanged = callMeta !== part.callProviderMetadata || resultMeta !== part.resultProviderMetadata
+  const metaPatch = metaChanged
+    ? {
+        ...(callMeta !== part.callProviderMetadata && { callProviderMetadata: callMeta }),
+        ...(resultMeta !== part.resultProviderMetadata && { resultProviderMetadata: resultMeta })
+      }
+    : undefined
+
   if (part.state === 'output-available') {
     const output = projectToolOutputForRenderer(part.output, ref, serialized)
-    if (
-      part.resultProviderMetadata &&
+    const archiveMeta =
+      resultMeta &&
       ref.topicId.startsWith('agent-session:') &&
-      exceedsToolOutputTransportLimit({ output, resultProviderMetadata: part.resultProviderMetadata })
-    ) {
-      return {
-        ...part,
-        resultProviderMetadata: undefined,
-        output: {
+      exceedsToolOutputTransportLimit({ output, resultProviderMetadata: resultMeta })
+    const nextOutput = archiveMeta
+      ? {
           ...(isDeferredToolOutput(output) ? output : withCitationSkeleton({ $deferredToolResult: ref }, output)),
           archivedProviderMetadata: true
         }
+      : output
+    if (nextOutput === part.output && !metaPatch) return part
+    const becomesDeferred = isDeferredToolOutput(nextOutput) && !isDeferredToolOutput(part.output)
+    let nextPart = {
+      ...part,
+      ...metaPatch,
+      ...(archiveMeta && { resultProviderMetadata: undefined }),
+      ...(nextOutput !== part.output && { output: nextOutput })
+    }
+    if (becomesDeferred) {
+      const failedCanonical = getFailedTaskPlanCanonicalTool(part)
+      if (failedCanonical && failedCanonical.status !== 'failed') {
+        nextPart = withCherryCallMeta(nextPart, {
+          canonicalTool: { ...stripCanonicalToolOutput(failedCanonical), status: 'failed' }
+        })
       }
     }
-    return output === part.output ? part : { ...part, output }
+    return nextPart
   }
   const body = toolResultValue(part)
   if (
@@ -330,7 +385,7 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
       ? exceedsToolOutputTransportLimit(body)
       : Buffer.byteLength(serialized) > DEFER_TOOL_OUTPUT_BYTES)
   )
-    return part
+    return metaPatch ? { ...part, ...metaPatch } : part
   if (
     isDeferredToolOutput(body) &&
     body.$deferredToolResult.messageId === ref.messageId &&
@@ -338,11 +393,12 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     body.$deferredToolResult.partId === ref.partId &&
     body.$deferredToolResult.toolCallId === ref.toolCallId
   )
-    return part
+    return metaPatch ? { ...part, ...metaPatch } : part
   const summary =
     part.errorText.length > 512 ? part.errorText.slice(0, 511).replace(/[\uD800-\uDBFF]$/, '') + '…' : part.errorText
   return {
     ...part,
+    ...metaPatch,
     errorText: summary,
     resultProviderMetadata: { cherry: { deferredToolOutput: { $deferredToolResult: { ...ref } } } }
   }
