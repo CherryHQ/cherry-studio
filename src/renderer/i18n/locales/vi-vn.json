@@ -1300,6 +1300,8 @@
   "chat.settings.show_line_numbers": "Hiển thị số dòng trong mã",
   "chat.settings.thought_auto_collapse.label": "Thu gọn Nội dung Suy nghĩ",
   "chat.settings.thought_auto_collapse.tip": "Mặc định thu gọn nội dung suy luận ngay từ đầu",
+  "chat.tools.schema_dropped_description": "Đã bỏ qua cho yêu cầu này: {{tools}}. Schema của chúng dùng tham chiếu mà mô hình này không phân giải được.",
+  "chat.tools.schema_dropped_title": "Một số công cụ đã bị bỏ qua",
   "chat.topics.auto_rename": "Tự động đổi tên",
   "chat.topics.auto_rename_failed": "Không thể tự động tạo tên cuộc trò chuyện",
   "chat.topics.clear.title": "Tin nhắn rõ ràng",

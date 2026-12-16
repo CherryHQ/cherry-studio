@@ -1025,4 +1025,7 @@ export type AiEventSchemas = {
   // failed (e.g. the naming model returned an auth error). Delivered to the main window only
   // — the job has no origin window — which surfaces it as a toast so the failure isn't silent.
   'ai.topic.naming_failed': { message: string }
+  // Tool-schema degradation (broadcastToType Main): a tool whose reachable `$ref` the native
+  // Gemini adapter cannot resolve was dropped from the request instead of failing the whole turn.
+  'ai.tool_schema.dropped': { toolNames: string[] }
 }

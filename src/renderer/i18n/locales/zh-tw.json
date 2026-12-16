@@ -1300,6 +1300,8 @@
   "chat.settings.show_line_numbers": "程式碼顯示行號",
   "chat.settings.thought_auto_collapse.label": "思考內容自動折疊",
   "chat.settings.thought_auto_collapse.tip": "從推理開始就預設摺疊推理正文",
+  "chat.tools.schema_dropped_description": "本次請求已略過：{{tools}}。它們的 schema 使用了該模型無法解析的參照。",
+  "chat.tools.schema_dropped_title": "部分工具已被略過",
   "chat.topics.auto_rename": "自動重新命名對話",
   "chat.topics.auto_rename_failed": "自動產生對話名稱失敗",
   "chat.topics.clear.title": "清空訊息",

@@ -1300,6 +1300,8 @@
   "chat.settings.show_line_numbers": "Afficher les numéros de ligne",
   "chat.settings.thought_auto_collapse.label": "Pliage automatique du contenu de la pensée",
   "chat.settings.thought_auto_collapse.tip": "Replier le contenu du raisonnement par défaut dès le début",
+  "chat.tools.schema_dropped_description": "Ignoré pour cette requête : {{tools}}. Leur schéma utilise une référence que ce modèle ne peut pas résoudre.",
+  "chat.tools.schema_dropped_title": "Certains outils ont été ignorés",
   "chat.topics.auto_rename": "Générer un nom de sujet",
   "chat.topics.auto_rename_failed": "Échec de la génération automatique du nom de la conversation",
   "chat.topics.clear.title": "Effacer le message",

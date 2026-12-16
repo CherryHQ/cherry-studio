@@ -1300,6 +1300,8 @@
   "chat.settings.show_line_numbers": "コードに行番号を表示",
   "chat.settings.thought_auto_collapse.label": "思考内容を自動的に折りたたむ",
   "chat.settings.thought_auto_collapse.tip": "推論の開始時から既定で推論内容を折りたたみます",
+  "chat.tools.schema_dropped_description": "このリクエストでは次をスキップしました: {{tools}}。これらのスキーマは、このモデルが解決できない参照を使用しています。",
+  "chat.tools.schema_dropped_title": "一部のツールをスキップしました",
   "chat.topics.auto_rename": "自動リネーム",
   "chat.topics.auto_rename_failed": "会話名の自動生成に失敗しました",
   "chat.topics.clear.title": "メッセージをクリア",

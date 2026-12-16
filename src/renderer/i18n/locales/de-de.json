@@ -1300,6 +1300,8 @@
   "chat.settings.show_line_numbers": "Code mit Zeilennummern anzeigen",
   "chat.settings.thought_auto_collapse.label": "Denkinhalt automatisch einklappen",
   "chat.settings.thought_auto_collapse.tip": "Denkinhalt von Beginn an standardmäßig eingeklappt anzeigen",
+  "chat.tools.schema_dropped_description": "Für diese Anfrage übersprungen: {{tools}}. Ihre Schemas verwenden eine Referenz, die dieses Modell nicht auflösen kann.",
+  "chat.tools.schema_dropped_title": "Einige Tools wurden übersprungen",
   "chat.topics.auto_rename": "Themenname generieren",
   "chat.topics.auto_rename_failed": "Fehler beim automatischen Generieren des Gesprächsnamens",
   "chat.topics.clear.title": "Nachrichten leeren",
