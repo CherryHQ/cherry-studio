@@ -838,10 +838,15 @@ async function openSessionListOptions() {
   return screen.findByRole('menu', { name: /^Group by/ })
 }
 
+function getSessionArchiveAction(row: HTMLElement) {
+  fireEvent.contextMenu(row)
+  const contextMenu = row.closest('[data-testid="context-menu"]')
+  const menuContent = contextMenu?.querySelector('[data-testid="context-menu-content"]')
+  return within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Archive' })
+}
+
 function deleteSessionRow(row: HTMLElement) {
-  act(() => {
-    fireEvent.click(within(row).getByLabelText('Archive'))
-  })
+  fireEvent.click(getSessionArchiveAction(row))
 }
 
 function readSessionListItems() {
@@ -2402,7 +2407,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('allows archiving pinned sessions from the inline actions', async () => {
+  it('archives pinned sessions from the context menu only', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2419,7 +2424,8 @@ describe('Sessions', () => {
     const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
     expect(unpinButton).toBeInTheDocument()
     expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    await user.click(within(pinnedRow as HTMLElement).getByRole('button', { name: 'Archive' }))
+    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
@@ -2431,11 +2437,8 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const sessionRow = screen.getByText('Alpha session').closest('[role="option"]')
-    const deleteButton = within(sessionRow as HTMLElement).getByLabelText('Archive')
-
-    act(() => {
-      fireEvent.click(deleteButton)
-    })
+    expect(within(sessionRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    deleteSessionRow(sessionRow as HTMLElement)
 
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
