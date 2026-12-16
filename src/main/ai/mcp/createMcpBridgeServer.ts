@@ -132,7 +132,13 @@ export function createMcpBridgeServer(
     })
     catalogSubscription ??= application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
       if (serverId !== serverConfig.id) return
-      const notification = kind === 'prompts' ? server.sendPromptListChanged() : server.sendResourceListChanged()
+      const notification =
+        kind === 'prompts'
+          ? server.sendPromptListChanged()
+          : kind === 'resources'
+            ? server.sendResourceListChanged()
+            : undefined
+      if (!notification) return
       void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
     })
     toolsCacheSubscription ??= application.get('McpCatalogService').onToolsCacheUpdated(({ serverId }) => {

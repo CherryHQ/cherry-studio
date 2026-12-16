@@ -11,19 +11,8 @@ import {
   McpServerInstructionsSchema
 } from '@shared/types/mcp'
 import { McpAppMessageReferenceSchema } from '@shared/types/mcpApp'
-import {
-  McpEventCatalogItemSchema,
-  type McpEventSubscriptionSummary,
-  McpEventSubscriptionStatusSchema,
-  McpEventSubscriptionSummarySchema
-} from '@shared/types/mcpEvents'
+import { McpEventCatalogItemSchema } from '@shared/types/mcpEvents'
 import { McpSkillEntrySchema } from '@shared/types/mcpSkills'
-import {
-  McpTaskDetailSchema,
-  McpTaskStatusSchema,
-  type McpTaskSummary,
-  McpTaskSummarySchema
-} from '@shared/types/mcpTasks'
 
 import { defineRoute } from '../define'
 
@@ -160,20 +149,7 @@ export const mcpRequestSchemas = {
     output: z.boolean()
   }),
   'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() }),
-  // Background MCP task control & input_required verification.
-  'mcp.task.list': defineRoute({
-    input: z.object({
-      sessionId: z.string().optional(),
-      topicId: z.string().optional(),
-      status: McpTaskStatusSchema.optional(),
-      includeTerminal: z.boolean().optional()
-    }),
-    output: McpTaskSummarySchema.array()
-  }),
-  'mcp.task.get': defineRoute({
-    input: z.object({ taskId: z.string().min(1) }),
-    output: McpTaskDetailSchema.nullable()
-  }),
+  // Background MCP task control & input_required verification (persisted reads live on DataApi `/mcp-tasks`).
   'mcp.task.cancel': defineRoute({
     input: z.object({ taskId: z.string().min(1) }),
     output: z.boolean()
@@ -196,18 +172,10 @@ export const mcpRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  // MCP Events discovery and durable subscriptions.
+  // MCP Events discovery and runner control (persisted subscriptions live on DataApi `/mcp-event-subscriptions`).
   'mcp.events.list_catalog': defineRoute({
     input: z.object({ serverId: z.string().optional() }),
     output: McpEventCatalogItemSchema.array()
-  }),
-  'mcp.events.list_subscriptions': defineRoute({
-    input: z.object({
-      agentId: z.string().optional(),
-      sessionId: z.string().optional(),
-      status: McpEventSubscriptionStatusSchema.optional()
-    }),
-    output: McpEventSubscriptionSummarySchema.array()
   }),
   'mcp.events.pause_subscription': defineRoute({
     input: z.object({ subscriptionId: z.string().min(1) }),
@@ -251,6 +219,4 @@ export type McpEventSchemas = {
     questionDigest?: string
   }
   'mcp.interaction.ended': { requestId: string }
-  'mcp.task.updated': McpTaskSummary
-  'mcp.events.subscription_updated': McpEventSubscriptionSummary
 }

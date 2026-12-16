@@ -77,23 +77,18 @@ export const TimeTriggerSchema = z.discriminatedUnion('kind', [
 ])
 export type TimeTrigger = z.infer<typeof TimeTriggerSchema>
 
-export const McpEventTriggerSchema = z.strictObject({
-  kind: z.literal('mcp_event'),
-  serverId: z.string().min(1),
-  eventName: z.string().min(1),
-  arguments: z.record(z.string(), z.unknown()).optional(),
-  deliveryMode: z.enum(['push', 'poll']),
-  lifecycle: z.enum(['once', 'ttl', 'manual', 'persistent']),
-  expiresAt: z.number().int().nonnegative().nullable().optional(),
-  debounceMs: z.number().int().min(0).default(3000)
+export const ExternalTriggerSchema = z.strictObject({
+  kind: z.literal('external'),
+  driver: z.string().min(1),
+  config: z.record(z.string(), z.unknown()).default({})
 })
-export type McpEventTrigger = z.infer<typeof McpEventTriggerSchema>
+export type ExternalTrigger = z.infer<typeof ExternalTriggerSchema>
 
 export const TriggerSchema = z.discriminatedUnion('kind', [
   CronTriggerSchema,
   IntervalTriggerSchema,
   OnceTriggerSchema,
-  McpEventTriggerSchema
+  ExternalTriggerSchema
 ])
 export type Trigger = z.infer<typeof TriggerSchema>
 
@@ -114,16 +109,8 @@ export const triggersEqual = (a: Trigger, b: Trigger): boolean => {
   if (a.kind === 'once' && b.kind === 'once') {
     return a.at === b.at
   }
-  if (a.kind === 'mcp_event' && b.kind === 'mcp_event') {
-    return (
-      a.serverId === b.serverId &&
-      a.eventName === b.eventName &&
-      JSON.stringify(a.arguments ?? null) === JSON.stringify(b.arguments ?? null) &&
-      a.deliveryMode === b.deliveryMode &&
-      a.lifecycle === b.lifecycle &&
-      (a.expiresAt ?? null) === (b.expiresAt ?? null) &&
-      a.debounceMs === b.debounceMs
-    )
+  if (a.kind === 'external' && b.kind === 'external') {
+    return a.driver === b.driver && JSON.stringify(a.config) === JSON.stringify(b.config)
   }
   return false
 }

@@ -1,19 +1,29 @@
-import { InMemoryTransport } from '@modelcontextprotocol/client'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
+import { agentTable } from '@main/data/db/schemas/agent'
+import { agentSessionTable } from '@main/data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@main/data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@main/data/db/schemas/agentWorkspace'
 import { jobTable } from '@main/data/db/schemas/job'
 
 import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
 import type { McpConnectionEvents } from '../../connections/McpConnection'
-import { type DetailedTask, InMemoryTaskStore, TasksServerExtension } from '../../extensions/tasks'
+import {
+  type DetailedTask,
+  InMemoryTaskStore,
+  TasksClientExtension,
+  TasksServerExtension
+} from '../../extensions/tasks'
 import { getCherryBuiltinTaskStore } from '../../servers/cherryBuiltinTools'
 import { McpTaskService } from '../McpTaskService'
 import { extractMcpTaskJobMetadata } from '../taskFormatting'
@@ -64,7 +74,6 @@ function createHarness(
     replyPolicy?: string
     wakeupKind?: string
   }> = []
-  const broadcasts: Array<{ event: string; payload: unknown }> = []
   const requestInteraction = vi.fn()
   const getTaskSpy = vi.fn((_serverId: string, taskId: string) => connection.getTask(taskId))
   const cancelTaskSpy = vi.fn((_serverId: string, taskId: string) => connection.cancelTask(taskId))
@@ -114,19 +123,19 @@ function createHarness(
 
   MockApplicationUtils.setService('AgentSessionDeliveryService', {
     accept: vi.fn((input) => {
-      deliveries.push(input)
-      return { id: `msg-${deliveries.length}` }
+      return dbh.db.transaction((tx) => {
+        input.beforePersist?.(tx)
+        const accepted = { id: `msg-${deliveries.length + 1}` }
+        input.onPersist?.(tx, accepted)
+        deliveries.push(input)
+        return accepted
+      })
     })
   })
 
   MockApplicationUtils.setService('AgentSessionRuntimeService', {
-    getMcpInteractionHost: () => undefined
-  })
-
-  MockApplicationUtils.setService('IpcApiService', {
-    broadcast: vi.fn((event: string, payload: unknown) => {
-      broadcasts.push({ event, payload })
-    })
+    getMcpInteractionHost: () => undefined,
+    getExecutionHead: () => undefined
   })
 
   const service = new McpTaskService()
@@ -150,11 +159,12 @@ function createHarness(
   return {
     service,
     deliveries,
-    broadcasts,
     requestInteraction,
     getTaskSpy,
     cancelTaskSpy,
     updateTaskSpy,
+    validateAndClampTaskToolResult,
+    fireTaskUpdated: (task: DetailedTask) => taskUpdatedEmitter.fire({ serverId: 'srv-1', task }),
     setServerKey: (next: string) => {
       serverKey = next
     },
@@ -955,5 +965,537 @@ describe('McpTaskService', () => {
       },
       { timeout: 2_000 }
     )
+  })
+
+  it('commits and rolls back MCP task wakeup deliveries atomically with real AgentSessionDeliveryService', async () => {
+    const h = createHarness(() => undefined)
+    await h.start()
+
+    const now = Date.now()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-real',
+        type: 'claude-code',
+        name: 'Real Agent',
+        instructions: 'Test instructions',
+        model: null,
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-real', type: 'user', name: 'Real WS', path: '/tmp', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'sess-real-wake',
+        agentId: 'agent-real',
+        workspaceId: 'ws-real',
+        name: 'Real Session',
+        orderKey: 's0',
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+
+    const realDelivery = new AgentSessionDeliveryService()
+    MockApplicationUtils.setService('AgentSessionDeliveryService', realDelivery)
+    MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+
+    dbh.db
+      .insert(jobTable)
+      .values([
+        {
+          id: 'task-real-commit',
+          type: 'mcp.task',
+          status: 'completed',
+          queue: 'mcp.task',
+          idempotencyKey: 'mcp-task:srv-1:key-1:real-commit',
+          scheduledAt: now,
+          recovery: 'external',
+          input: {
+            serverId: 'srv-1',
+            serverName: 'Test MCP',
+            serverKey: 'key-1',
+            remoteTaskId: 'real-commit',
+            toolName: 'slow_job',
+            agentId: 'agent-real',
+            sessionId: 'sess-real-wake',
+            topicId: null,
+            ttlMs: 30_000
+          },
+          metadata: {
+            taskStatus: 'completed',
+            statusMessage: 'Commit ok',
+            pollIntervalMs: 1_000,
+            expiresAt: null,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: true,
+            cancelRequestedAt: null,
+            pendingWakeStatus: 'completed',
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: 'task-real-rollback',
+          type: 'mcp.task',
+          status: 'completed',
+          queue: 'mcp.task',
+          idempotencyKey: 'mcp-task:srv-1:key-1:real-rollback',
+          scheduledAt: now + 1,
+          recovery: 'external',
+          input: {
+            serverId: 'srv-1',
+            serverName: 'Test MCP',
+            serverKey: 'key-1',
+            remoteTaskId: 'real-rollback',
+            toolName: 'slow_job',
+            agentId: 'agent-real',
+            sessionId: 'sess-real-wake',
+            topicId: null,
+            ttlMs: 30_000
+          },
+          metadata: {
+            taskStatus: 'completed',
+            statusMessage: 'Should roll back',
+            pollIntervalMs: 1_000,
+            expiresAt: null,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: true,
+            cancelRequestedAt: null,
+            pendingWakeStatus: 'completed',
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
+          createdAt: now + 1,
+          updatedAt: now + 1
+        }
+      ])
+      .run()
+
+    dbh.sqlite.exec(`
+      CREATE TRIGGER fail_task_real_rollback_update
+      BEFORE UPDATE ON job
+      WHEN NEW.id = 'task-real-rollback'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated-tx-failure');
+      END;
+    `)
+
+    h.service.flushPendingWakeups()
+    const hold = realDelivery.pause('stop-background-kick')
+    onTestFinished(() => hold.dispose())
+
+    const persistedMessages = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(and(eq(agentSessionMessageTable.sessionId, 'sess-real-wake'), eq(agentSessionMessageTable.role, 'user')))
+      .all()
+    expect(persistedMessages).toHaveLength(1)
+
+    const committedJob = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-real-commit')).get()!
+    expect(extractMcpTaskJobMetadata(committedJob).pendingWakeStatus).toBeNull()
+    expect(extractMcpTaskJobMetadata(committedJob).lastWokeStatus).toBe('completed')
+
+    const rolledBackJob = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-real-rollback')).get()!
+    expect(extractMcpTaskJobMetadata(rolledBackJob).pendingWakeStatus).toBe('completed')
+    expect(extractMcpTaskJobMetadata(rolledBackJob).lastWokeStatus).toBeNull()
+  })
+
+  it('finds older pendingWakeStatus rows behind >200 newer completed tasks via SQL filter', async () => {
+    const h = createHarness(() => undefined)
+    await h.start()
+
+    const baseTime = Date.now()
+    const bulkRows = [
+      {
+        id: 'task-old-pending-wake',
+        type: 'mcp.task' as const,
+        status: 'completed' as const,
+        queue: 'mcp.task',
+        idempotencyKey: 'mcp-task:srv-1:key-1:old-pending-wake',
+        scheduledAt: baseTime,
+        recovery: 'external' as const,
+        input: {
+          serverId: 'srv-1',
+          serverName: 'Test MCP',
+          serverKey: 'key-1',
+          remoteTaskId: 'old-pending-wake',
+          toolName: 'slow_job',
+          agentId: 'agent-1',
+          sessionId: 'sess-old-wake',
+          topicId: null,
+          ttlMs: 30_000
+        },
+        metadata: {
+          taskStatus: 'completed',
+          statusMessage: 'Old pending wake',
+          pollIntervalMs: 1_000,
+          expiresAt: null,
+          pendingInputRequests: null,
+          questionDigest: null,
+          errorText: null,
+          detached: true,
+          cancelRequestedAt: null,
+          pendingWakeStatus: 'completed',
+          wakeSentAt: null,
+          lastWokeStatus: null
+        },
+        createdAt: baseTime - 500_000,
+        updatedAt: baseTime - 500_000
+      },
+      ...Array.from({ length: 210 }, (_, idx) => ({
+        id: `task-newer-done-${idx}`,
+        type: 'mcp.task' as const,
+        status: 'completed' as const,
+        queue: 'mcp.task',
+        idempotencyKey: `mcp-task:srv-1:key-1:newer-done-${idx}`,
+        scheduledAt: baseTime + idx,
+        recovery: 'external' as const,
+        input: {
+          serverId: 'srv-1',
+          serverName: 'Test MCP',
+          serverKey: 'key-1',
+          remoteTaskId: `newer-done-${idx}`,
+          toolName: 'slow_job',
+          agentId: 'agent-1',
+          sessionId: 'sess-newer',
+          topicId: null,
+          ttlMs: 30_000
+        },
+        metadata: {
+          taskStatus: 'completed',
+          statusMessage: 'Already woke',
+          pollIntervalMs: 1_000,
+          expiresAt: null,
+          pendingInputRequests: null,
+          questionDigest: null,
+          errorText: null,
+          detached: true,
+          cancelRequestedAt: null,
+          pendingWakeStatus: null,
+          wakeSentAt: baseTime,
+          lastWokeStatus: 'completed'
+        },
+        createdAt: baseTime + idx,
+        updatedAt: baseTime + idx
+      }))
+    ]
+    dbh.db.insert(jobTable).values(bulkRows).run()
+
+    h.service.flushPendingWakeups()
+
+    expect(h.deliveries).toHaveLength(1)
+    expect(h.deliveries[0].receiverSessionId).toBe('sess-old-wake')
+    const updated = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-old-pending-wake')).get()!
+    expect(extractMcpTaskJobMetadata(updated).pendingWakeStatus).toBeNull()
+    expect(extractMcpTaskJobMetadata(updated).lastWokeStatus).toBe('completed')
+  })
+
+  it('persists only unfulfilled input requests and preserves them when re-received', async () => {
+    let createdTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('overlap_input_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 5_000, ttlMs: 60_000 })
+        createdTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    const outcome = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'overlap_input_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: {
+        agentId: 'agent-1',
+        sessionId: 'sess-overlap',
+        topicId: 't-overlap',
+        roots: [{ uri: 'file:///tmp', name: 'tmp' }],
+        requestRoots: async () => true
+      }
+    })
+    const { mcpTask } = JSON.parse((outcome.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const reqA = {
+      method: 'roots/list' as const,
+      params: {}
+    }
+    const reqB = {
+      method: 'elicitation/create' as const,
+      params: { mode: 'form', message: 'Prompt B', requestedSchema: { type: 'object', properties: {} } }
+    }
+    const reqKeyA = 'roots:req-a'
+    const reqKeyB = 'elicit:form:req-b'
+
+    // Round 1: fulfill reqA first so reqKeyA is recorded in monitor.fulfilledInputKeys.
+    h.updateTaskSpy.mockResolvedValueOnce(undefined)
+    h.fireTaskUpdated({
+      taskId: createdTaskId,
+      status: 'input_required',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 5_000,
+      statusMessage: 'Waiting for A',
+      inputRequests: { [reqKeyA]: reqA }
+    })
+    await vi.waitFor(() => expect(h.updateTaskSpy).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+
+    // Round 2: overlapping snapshot sends { reqA, reqB }; reqA is already fulfilled while reqB stays unfulfilled.
+    h.fireTaskUpdated({
+      taskId: createdTaskId,
+      status: 'input_required',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 5_000,
+      statusMessage: 'Waiting for A & B',
+      inputRequests: { [reqKeyA]: reqA, [reqKeyB]: reqB }
+    })
+
+    await vi.waitFor(
+      () => {
+        const detail = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()
+        const meta = detail ? extractMcpTaskJobMetadata(detail) : undefined
+        const pendingKeys = Object.keys(meta?.pendingInputRequests ?? {})
+        expect(pendingKeys).toEqual([reqKeyB])
+      },
+      { timeout: 2_000 }
+    )
+
+    const rowBeforeRepeat = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const digestWithBOnly = extractMcpTaskJobMetadata(rowBeforeRepeat).questionDigest
+
+    // Repeat identical notification containing already-fulfilled reqA + unfulfilled reqB:
+    // reqA must not be re-submitted or re-persisted.
+    const updatesAfterFirst = h.updateTaskSpy.mock.calls.length
+    h.fireTaskUpdated({
+      taskId: createdTaskId,
+      status: 'input_required',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 5_000,
+      statusMessage: 'Waiting for B',
+      inputRequests: { [reqKeyA]: reqA, [reqKeyB]: reqB }
+    })
+
+    await vi.waitFor(
+      () => {
+        const rowAfterRepeat = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+        const meta = extractMcpTaskJobMetadata(rowAfterRepeat)
+        expect(meta.questionDigest).toBe(digestWithBOnly)
+        expect(Object.keys(meta.pendingInputRequests ?? {})).toEqual([reqKeyB])
+      },
+      { timeout: 2_000 }
+    )
+    expect(h.updateTaskSpy.mock.calls.length).toBe(updatesAfterFirst)
+  })
+
+  it('retains detached cherry-tools tasks after InMemoryTransport client close and validates without external server', async () => {
+    const h = createHarness(() => undefined)
+    await h.start()
+
+    const builtinStore = getCherryBuiltinTaskStore()
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const clientExt = new TasksClientExtension()
+    const serverExt = new TasksServerExtension(builtinStore)
+    const serverHandle = serveStdio(
+      () => new McpServer({ name: 'cherry-tools', version: '1.0.0' }, { extensions: [serverExt] }),
+      { transport: serverTransport, legacy: 'reject' }
+    )
+    const client = new Client(
+      { name: 'pi-in-memory', version: '1.0.0' },
+      { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    await client.connect(clientTransport)
+    onTestFinished(async () => {
+      await client.close().catch(() => undefined)
+      await serverHandle.close().catch(() => undefined)
+    })
+
+    const { result: createdTask, handle: directHandle } = builtinStore.create({
+      pollIntervalMs: 1_000,
+      ttlMs: 60_000,
+      statusMessage: 'Builtin running'
+    })
+    setTimeout(() => {
+      directHandle.complete({ content: [{ type: 'text', text: 'builtin finished cleanly' }] })
+    }, 120)
+
+    // Run coordinateInMemoryTask in background with a tiny fastPathMs, then close in-memory transport & client.
+    const outcome = await h.service.coordinateInMemoryTask({
+      identity: { id: 'cherry-tools', name: 'Cherry Tools', serverKey: 'internal:cherry-tools:1' },
+      client: clientExt,
+      toolName: 'builtin_slow',
+      initialTask: createdTask,
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-inmem', topicId: 't-inmem' }
+    })
+    const { mcpTask } = JSON.parse((outcome.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    // Simulate Pi Durable closing its in-memory transport immediately after turn yield.
+    await client.close()
+    await serverHandle.close()
+    h.service.releaseInMemoryClient(clientExt)
+
+    await vi.waitFor(
+      () => {
+        const row = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()
+        expect(row?.status).toBe('completed')
+      },
+      { timeout: 3_000 }
+    )
+    expect(h.validateAndClampTaskToolResult).not.toHaveBeenCalled()
+    expect(h.deliveries).toHaveLength(1)
+    expect(h.deliveries[0].receiverSessionId).toBe('sess-inmem')
+  })
+
+  it('detaches slow initial remoteGetTask cleanly at fastPathMs without waiting for RPC completion', async () => {
+    let releaseGetTask!: () => void
+    let createdTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('slow_status_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+        createdTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    h.getTaskSpy.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseGetTask = () =>
+            resolve({
+              taskId: createdTaskId,
+              status: 'working',
+              createdAt: new Date().toISOString(),
+              lastUpdatedAt: new Date().toISOString(),
+              ttlMs: 30_000,
+              pollIntervalMs: 1_000,
+              statusMessage: 'Still running'
+            })
+        })
+    )
+
+    const startedAt = Date.now()
+    const outcome = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'slow_status_job',
+      args: {},
+      fastPathMs: 40,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-slow-get', topicId: 't-slow-get' }
+    })
+    const elapsedMs = Date.now() - startedAt
+
+    expect(elapsedMs).toBeLessThan(1_000)
+    const parsed = JSON.parse((outcome.content[0] as { text: string }).text) as {
+      mcpTask: { taskId: string; detached: boolean }
+    }
+    expect(parsed.mcpTask.detached).toBe(true)
+    releaseGetTask?.()
+  })
+
+  it('pauses push updates and drains in-flight MCP task work during backup/restore quiescence', async () => {
+    let releaseSlowGet!: () => void
+    const h = createHarness(() => undefined)
+    await h.start()
+
+    const now = Date.now()
+    dbh.db
+      .insert(jobTable)
+      .values({
+        id: 'task-pause-drain',
+        type: 'mcp.task',
+        status: 'pending',
+        queue: 'mcp.task',
+        idempotencyKey: 'mcp-task:srv-1:key-1:rem-pause-drain',
+        scheduledAt: now,
+        recovery: 'external',
+        input: {
+          serverId: 'srv-1',
+          serverName: 'Test MCP',
+          serverKey: 'key-1',
+          remoteTaskId: 'rem-pause-drain',
+          toolName: 'pause_test_job',
+          agentId: 'agent-1',
+          sessionId: 'sess-pause',
+          topicId: 't-pause',
+          ttlMs: 60_000
+        },
+        metadata: {
+          taskStatus: 'working',
+          statusMessage: 'Running',
+          pollIntervalMs: 5_000,
+          expiresAt: now + 60_000,
+          pendingInputRequests: null,
+          questionDigest: null,
+          errorText: null,
+          detached: true,
+          cancelRequestedAt: null,
+          pendingWakeStatus: null,
+          wakeSentAt: null,
+          lastWokeStatus: null
+        },
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+
+    let inFlightGetStarted = false
+    h.getTaskSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          inFlightGetStarted = true
+          releaseSlowGet = () =>
+            resolve({
+              taskId: 'rem-pause-drain',
+              status: 'working',
+              createdAt: new Date().toISOString(),
+              lastUpdatedAt: new Date().toISOString(),
+              ttlMs: 60_000,
+              pollIntervalMs: 5_000,
+              statusMessage: 'In flight'
+            })
+        })
+    )
+
+    h.service.recoverPersistedTasks()
+    await vi.waitFor(() => expect(inFlightGetStarted).toBe(true), { timeout: 2_000 })
+
+    const hold = h.service.pause('restore-test')
+    const shortDrain = await h.service.drainInFlight({ timeoutMs: 25 })
+    expect(shortDrain.settled).toBe(false)
+
+    // Push notification while paused must not mutate the database.
+    h.fireTaskUpdated({
+      taskId: 'rem-pause-drain',
+      status: 'completed',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 5_000,
+      statusMessage: 'Completed during pause',
+      result: { content: [{ type: 'text', text: 'done' }] }
+    })
+    const duringPause = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-pause-drain')).get()
+    expect(duringPause?.status).toBe('pending')
+
+    releaseSlowGet()
+    const drained = await h.service.drainInFlight({ timeoutMs: 1_000 })
+    expect(drained.settled).toBe(true)
+    hold.dispose()
   })
 })

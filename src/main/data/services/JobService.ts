@@ -568,6 +568,30 @@ export class JobService {
   }
 
   /**
+   * Return jobs of `type` that have a non-null top-level `metadata[metadataKey]`
+   * marker, ordered oldest-updated first so retry sweeps process backlogs fairly.
+   */
+  listByMetadataKeyPresent(
+    type: string,
+    metadataKey: string,
+    opts?: { limit?: number; offset?: number }
+  ): JobSnapshot[] {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(metadataKey)) {
+      throw new Error(`Invalid job metadata key: ${metadataKey}`)
+    }
+    const jsonPath = `$.${metadataKey}`
+    const rows = this.getDb()
+      .select()
+      .from(jobTable)
+      .where(and(eq(jobTable.type, type), sql`json_extract(${jobTable.metadata}, ${jsonPath}) IS NOT NULL`))
+      .orderBy(asc(jobTable.updatedAt), asc(jobTable.id))
+      .limit(sql.placeholder('limit'))
+      .offset(opts?.offset ?? 0)
+      .all({ limit: opts?.limit ?? -1 })
+    return rows.map((r) => this.rowToSnapshot(r))
+  }
+
+  /**
    * Distinct (queue, type) pairs across all non-terminal jobs (pending /
    * delayed / running). JobManager.onAllReady uses this after startup recovery
    * to ensure a DispatchQueue exists for each queue that owns recoverable

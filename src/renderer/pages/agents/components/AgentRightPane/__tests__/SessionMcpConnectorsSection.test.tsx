@@ -1,8 +1,11 @@
 import '@testing-library/jest-dom/vitest'
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
@@ -108,12 +111,13 @@ function Harness() {
 describe('SessionMcpConnectorsSection', () => {
   afterEach(() => {
     cleanup()
+    MockUseDataApiUtils.resetMocks()
     vi.restoreAllMocks()
   })
 
   it('groups mounted MCP connectors with live tasks, direct choice-card elicitation, and event watches', async () => {
     const user = userEvent.setup()
-    const listeners = new Map<string, Set<(data: unknown) => void>>()
+    const defaultQueryImpl = mockUseQuery.getMockImplementation()
     const detail: McpTaskDetail = {
       ...makeSummary({ status: 'input_required', questionDigest: 'choice-digest' }),
       pendingInputRequests: {
@@ -142,75 +146,105 @@ describe('SessionMcpConnectorsSection', () => {
       result: null,
       errorText: null
     }
+    let currentTasks: McpTaskSummary[] = [makeSummary()]
+    const currentWatches: McpEventSubscriptionSummary[] = [makeWatch()]
 
-    const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
-      if (route === 'mcp.task.list') return [makeSummary()]
-      if (route === 'mcp.events.list_subscriptions') return [makeWatch()]
-      if (route === 'mcp.task.get') return detail
-      if (route === 'mcp.task.respond_input') return true
-      if (route === 'mcp.task.cancel') return true
-      if (route === 'mcp.events.pause_subscription') return true
-      return null
-    })
-    vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
-      const handlers = listeners.get(event) ?? new Set()
-      handlers.add(callback)
-      listeners.set(event, handlers)
-      return () => handlers.delete(callback)
-    })
-
-    render(
-      <SessionMcpActivityProvider sessionId="sess-1" agentId="agent-1">
-        <Harness />
-      </SessionMcpActivityProvider>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText('everything-e2e')).toBeVisible()
-      expect(screen.getByText('github-mcp')).toBeVisible()
-      expect(screen.getByText('simulate-research-query')).toBeVisible()
-      expect(screen.getByText('custom-event')).toBeVisible()
-      expect(screen.getByTestId('indicator')).toHaveTextContent('active')
-    })
-
-    await user.click(screen.getByRole('button', { name: /Pause|暂停/i }))
-    expect(requestSpy).toHaveBeenCalledWith('mcp.events.pause_subscription', { subscriptionId: 'sub-1' })
-
-    await act(async () => {
-      listeners.get('mcp.task.updated')?.forEach((fn) =>
-        fn(
-          makeSummary({
-            status: 'input_required',
-            questionDigest: 'choice-digest',
-            statusMessage: 'Waiting confirmation'
-          })
-        )
-      )
-    })
-
-    expect(screen.getByTestId('indicator')).toHaveTextContent('warning')
-    await user.click(screen.getByRole('button', { name: /Respond|去处理/i }))
-
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).not.toHaveTextContent('choice-digest')
-    const confirmBtn = screen.getByRole('button', { name: /Confirm|确定|确认/i })
-    expect(confirmBtn).toBeDisabled()
-
-    await user.click(screen.getByRole('radio', { name: /Python programming language/i }))
-    expect(confirmBtn).toBeEnabled()
-    await user.click(confirmBtn)
-
-    expect(requestSpy).toHaveBeenCalledWith('mcp.task.respond_input', {
-      taskId: 'task-1',
-      decision: 'accept',
-      value: { interpretation: 'programming' },
-      responses: {
-        clarification: {
-          decision: 'accept',
-          value: { interpretation: 'programming' }
+    try {
+      mockUseQuery.mockImplementation((path: any) => {
+        const [, bump] = useState(0)
+        if (path === '/mcp-tasks') {
+          return {
+            data: currentTasks,
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn(async () => {
+              bump((n) => n + 1)
+              return currentTasks
+            }),
+            mutate: vi.fn()
+          }
         }
-      },
-      questionDigest: 'choice-digest'
-    })
+        if (path === '/mcp-event-subscriptions') {
+          return {
+            data: currentWatches,
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn(async () => {
+              bump((n) => n + 1)
+              return currentWatches
+            }),
+            mutate: vi.fn()
+          }
+        }
+        return defaultQueryImpl ? defaultQueryImpl(path) : ({ data: undefined, isLoading: false } as any)
+      })
+
+      vi.spyOn(dataApiService, 'get').mockImplementation(async (path: string) =>
+        path === '/mcp-tasks/task-1' ? (detail as any) : null
+      )
+      const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
+        if (route === 'mcp.task.respond_input') return true
+        if (route === 'mcp.task.cancel') return true
+        if (route === 'mcp.events.pause_subscription') return true
+        return null
+      })
+
+      render(
+        <SessionMcpActivityProvider sessionId="sess-1" agentId="agent-1">
+          <Harness />
+        </SessionMcpActivityProvider>
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText('everything-e2e')).toBeVisible()
+        expect(screen.getByText('github-mcp')).toBeVisible()
+        expect(screen.getByText('simulate-research-query')).toBeVisible()
+        expect(screen.getByText('custom-event')).toBeVisible()
+        expect(screen.getByTestId('indicator')).toHaveTextContent('active')
+      })
+
+      await user.click(screen.getByRole('button', { name: /Pause|暂停/i }))
+      expect(requestSpy).toHaveBeenCalledWith('mcp.events.pause_subscription', { subscriptionId: 'sub-1' })
+
+      currentTasks = [
+        makeSummary({
+          status: 'input_required',
+          questionDigest: 'choice-digest',
+          statusMessage: 'Waiting confirmation'
+        })
+      ]
+      await act(async () => {
+        MockUseDataApiUtils.emitDataChange([{ endpoint: '/mcp-tasks', kind: 'membership', entityIds: ['task-1'] }])
+      })
+
+      expect(screen.getByTestId('indicator')).toHaveTextContent('warning')
+      await user.click(screen.getByRole('button', { name: /Respond|去处理/i }))
+
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).not.toHaveTextContent('choice-digest')
+      const confirmBtn = screen.getByRole('button', { name: /Confirm|确定|确认/i })
+      expect(confirmBtn).toBeDisabled()
+
+      await user.click(screen.getByRole('radio', { name: /Python programming language/i }))
+      expect(confirmBtn).toBeEnabled()
+      await user.click(confirmBtn)
+
+      expect(requestSpy).toHaveBeenCalledWith('mcp.task.respond_input', {
+        taskId: 'task-1',
+        decision: 'accept',
+        value: { interpretation: 'programming' },
+        responses: {
+          clarification: {
+            decision: 'accept',
+            value: { interpretation: 'programming' }
+          }
+        },
+        questionDigest: 'choice-digest'
+      })
+    } finally {
+      if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
+    }
   })
 })

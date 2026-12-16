@@ -25,8 +25,19 @@ export async function createDurableMcp(
 ) {
   const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
   const clients: Client[] = []
+  const tasksExts: TasksClientExtension[] = []
   const metadata = new Map<string, { type: 'mcp'; name: string; serverId: string; serverName: string }>()
-  const close = () => Promise.all(clients.map((client) => client.close())).then(() => undefined)
+  const close = () => {
+    try {
+      const taskService = application.get('McpTaskService')
+      for (const ext of tasksExts) {
+        taskService.releaseInMemoryClient(ext)
+      }
+    } catch {
+      // McpTaskService may not be initialized in isolated unit tests.
+    }
+    return Promise.all(clients.map((client) => client.close())).then(() => undefined)
+  }
   const tools: ToolRegistration[] = []
   try {
     type DiscoveredTool = {
@@ -41,6 +52,7 @@ export async function createDurableMcp(
     for (const server of Object.values(servers)) {
       const serverId = server.id ?? server.name
       const tasksExt = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS ? new TasksClientExtension() : undefined
+      if (tasksExt) tasksExts.push(tasksExt)
       const client = new Client(
         { name: 'cherry-pi-durable', version: '1' },
         {

@@ -1462,22 +1462,11 @@ export class JobManager extends BaseService {
    * "config committed, no timer".
    */
   private assertValidTrigger(trigger: Trigger): void {
-    if (trigger.kind === 'mcp_event') {
-      if (!trigger.serverId.trim() || !trigger.eventName.trim()) {
-        throw this.makeError(
-          JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID,
-          'Invalid trigger: serverId and eventName required',
-          {
-            kind: trigger.kind
-          }
-        )
-      }
-      if (trigger.lifecycle === 'ttl' && (typeof trigger.expiresAt !== 'number' || trigger.expiresAt <= 0)) {
-        throw this.makeError(
-          JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID,
-          'Invalid trigger: expiresAt must be > 0 for ttl lifecycle',
-          { kind: trigger.kind }
-        )
+    if (trigger.kind === 'external') {
+      if (!trigger.driver.trim()) {
+        throw this.makeError(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID, 'Invalid trigger: driver required', {
+          kind: trigger.kind
+        })
       }
       return
     }
@@ -1541,7 +1530,7 @@ export class JobManager extends BaseService {
    */
   async triggerJobScheduleNowById(id: string): Promise<boolean> {
     const schedule = jobScheduleService.getById(id)
-    if (!schedule || schedule.trigger.kind === 'mcp_event' || isSpentOnce(schedule)) return false
+    if (!schedule || schedule.trigger.kind === 'external' || isSpentOnce(schedule)) return false
     // While paused, force the fallback: croner's .trigger() bypasses its own
     // pause AND the armed callback's gate suppresses the enqueue — the cron
     // path would return true having persisted nothing, silently dropping an
@@ -2256,7 +2245,7 @@ export class JobManager extends BaseService {
    * re-armed — see the guard below.
    */
   private armSchedule(schedule: JobScheduleSnapshot): void {
-    if (!schedule.enabled || schedule.trigger.kind === 'mcp_event') return
+    if (!schedule.enabled || schedule.trigger.kind === 'external') return
     // Dispose any prior registration BEFORE the spent-once guard below: an
     // update that turns an armed one-shot spent (e.g. rescheduling it onto a
     // moment already covered by a manual fire) must cancel the pending timer,

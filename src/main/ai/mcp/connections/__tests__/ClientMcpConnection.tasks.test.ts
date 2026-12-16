@@ -522,4 +522,202 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     expect(firstClose).toHaveBeenCalledTimes(1)
     expect(secondClose).not.toHaveBeenCalled()
   })
+
+  it('binds gateway requestState to opaque caller/tool/expiry/single-use tokens and keeps polling delayed ack snapshots', async () => {
+    const { connection } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool('gateway_auth_wizard', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
+        void (async () => {
+          try {
+            const answers = await handle.requestInput({
+              confirm: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: 'Confirm action?',
+                  requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
+                }
+              }
+            })
+            handle.complete({ content: [{ type: 'text', text: `ok:${JSON.stringify(answers)}` }] })
+          } catch {
+            // Closed on teardown.
+          }
+        })()
+        return result as never
+      })
+
+      server.registerTool('other_tool', { inputSchema: z.object({}) }, async () => ({
+        content: [{ type: 'text', text: 'other' }]
+      }))
+    })
+
+    const round1 = (await connection.forwardRequest(
+      'tools/call',
+      { name: 'gateway_auth_wizard', arguments: {} },
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } },
+        callerKey: 'caller-alpha'
+      }
+    )) as { resultType: 'input_required'; requestState: string }
+    expect(round1.resultType).toBe('input_required')
+
+    const validContinueArgs = {
+      name: 'gateway_auth_wizard',
+      arguments: {},
+      requestState: round1.requestState,
+      inputResponses: { confirm: { action: 'accept', content: { ok: true } } }
+    }
+
+    // Tampered token, mismatched callerKey, and mismatched toolName must fail without consuming the valid token.
+    await expect(
+      connection.forwardRequest(
+        'tools/call',
+        { ...validContinueArgs, requestState: `${round1.requestState}tampered` },
+        {
+          signal: AbortSignal.timeout(5_000),
+          timeoutMs: 5_000,
+          capabilities: { elicitation: { form: {} } },
+          callerKey: 'caller-alpha'
+        }
+      )
+    ).rejects.toThrow(/Invalid or expired MCP task continuation state/)
+
+    await expect(
+      connection.forwardRequest('tools/call', validContinueArgs, {
+        signal: AbortSignal.timeout(5_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } },
+        callerKey: 'caller-beta'
+      })
+    ).rejects.toThrow(/Invalid or expired MCP task continuation state/)
+
+    await expect(
+      connection.forwardRequest(
+        'tools/call',
+        { ...validContinueArgs, name: 'other_tool' },
+        {
+          signal: AbortSignal.timeout(5_000),
+          timeoutMs: 5_000,
+          capabilities: { elicitation: { form: {} } },
+          callerKey: 'caller-alpha'
+        }
+      )
+    ).rejects.toThrow(/Invalid or expired MCP task continuation state/)
+
+    // Valid continuation consumes the token once and returns completion.
+    const completed = await connection.forwardRequest('tools/call', validContinueArgs, {
+      signal: AbortSignal.timeout(10_000),
+      timeoutMs: 5_000,
+      capabilities: { elicitation: { form: {} } },
+      callerKey: 'caller-alpha'
+    })
+    expect(completed).toMatchObject({ content: [{ type: 'text', text: expect.stringContaining('"ok":true') }] })
+
+    // Replaying a consumed single-use token must fail.
+    await expect(
+      connection.forwardRequest('tools/call', validContinueArgs, {
+        signal: AbortSignal.timeout(5_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } },
+        callerKey: 'caller-alpha'
+      })
+    ).rejects.toThrow(/Invalid or expired MCP task continuation state/)
+
+    // Expired continuation token must also be rejected.
+    const pausedToExpire = (await connection.forwardRequest(
+      'tools/call',
+      { name: 'gateway_auth_wizard', arguments: {} },
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } },
+        callerKey: 'caller-alpha'
+      }
+    )) as { resultType: 'input_required'; requestState: string }
+
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 60 * 1_000)
+    try {
+      await expect(
+        connection.forwardRequest(
+          'tools/call',
+          {
+            name: 'gateway_auth_wizard',
+            arguments: {},
+            requestState: pausedToExpire.requestState,
+            inputResponses: { confirm: { action: 'accept', content: { ok: true } } }
+          },
+          {
+            signal: AbortSignal.timeout(5_000),
+            timeoutMs: 5_000,
+            capabilities: { elicitation: { form: {} } },
+            callerKey: 'caller-alpha'
+          }
+        )
+      ).rejects.toThrow(/Invalid or expired MCP task continuation state/)
+    } finally {
+      nowSpy.mockRestore()
+    }
+
+    // #4: Delayed upstream ack returning already-fulfilled input_required keys keeps polling without re-prompting.
+    let ackPollCount = 0
+    const origGetTask = connection.getTask.bind(connection)
+    const getSpy = vi.spyOn(connection, 'getTask').mockImplementation(async (taskId, opts) => {
+      const base = await origGetTask(taskId, opts)
+      ackPollCount++
+      if (ackPollCount <= 2) {
+        return {
+          ...base,
+          status: 'input_required',
+          inputRequests: {
+            confirm: {
+              method: 'elicitation/create',
+              params: {
+                mode: 'form',
+                message: 'Confirm action?',
+                requestedSchema: { type: 'object', properties: {} }
+              }
+            }
+          }
+        } as never
+      }
+      return {
+        ...base,
+        status: 'completed',
+        result: { content: [{ type: 'text', text: 'delayed-ack-complete' }] }
+      } as never
+    })
+    const updateSpy = vi.spyOn(connection, 'updateTask').mockResolvedValue(undefined)
+
+    const delayedFirst = (await connection.forwardRequest(
+      'tools/call',
+      { name: 'gateway_auth_wizard', arguments: {} },
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } }
+      }
+    )) as { resultType: 'input_required'; requestState: string }
+    expect(delayedFirst.resultType).toBe('input_required')
+
+    const delayedFinish = await connection.forwardRequest(
+      'tools/call',
+      {
+        name: 'gateway_auth_wizard',
+        arguments: {},
+        requestState: delayedFirst.requestState,
+        inputResponses: { confirm: { action: 'accept', content: {} } }
+      },
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } }
+      }
+    )
+    expect(delayedFinish).toMatchObject({ content: [{ type: 'text', text: 'delayed-ack-complete' }] })
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    expect(getSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+  })
 })

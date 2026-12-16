@@ -257,6 +257,7 @@ export interface BeginAgentSessionTurnInput {
   userMessage?: AgentSessionMessageEntity
   headless?: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -294,6 +295,7 @@ export interface AgentSessionRuntimeSnapshot {
 
 export interface AgentSessionInteractionState {
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   currentTurn: 'none' | 'interactive' | 'headless'
   userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -330,6 +332,7 @@ type AgentSessionRun = {
   origin?: AutonomousTurnOrigin
   headless?: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
@@ -347,6 +350,7 @@ type QueuedAgentSessionInput = {
   /** The follow-up must open a responder-less/headless turn. */
   headless?: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -1147,6 +1151,7 @@ export class AgentSessionRuntimeService extends BaseService {
       fastMode: input.fastMode === true,
       headless: input.headless === true,
       ...(input.headless === true && input.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
+      ...(input.headless === true && input.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       permissionModeOverride: input.permissionModeOverride,
       trustedNotifyChannels: input.trustedNotifyChannels
     })
@@ -1810,6 +1815,7 @@ export class AgentSessionRuntimeService extends BaseService {
     opts: {
       headless?: boolean
       autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
       permissionModeOverride?: AgentPermissionMode
       trustedNotifyChannels?: readonly NotifyChannel[]
       messageSnapshot?: MessageSnapshot
@@ -1866,6 +1872,7 @@ export class AgentSessionRuntimeService extends BaseService {
       steer: !opts.followUp,
       ...(headless ? { headless } : {}),
       ...(headless && opts.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
+      ...(headless && opts.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       ...(opts.permissionModeOverride ? { permissionModeOverride: opts.permissionModeOverride } : {}),
       ...(trustedNotifyChannels !== undefined ? { trustedNotifyChannels } : {}),
       ...(messageSnapshot ? { messageSnapshot } : {})
@@ -4996,6 +5003,7 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(pending.headless === true && pending.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
         : {}),
+      ...(pending.headless === true && pending.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       permissionModeOverride: pending.permissionModeOverride,
       trustedNotifyChannels: pending.trustedNotifyChannels
     })
@@ -5139,7 +5147,8 @@ export class AgentSessionRuntimeService extends BaseService {
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
-          : {})
+          : {}),
+        ...(replyTurn.headless === true && replyTurn.readonlyEventTurn === true ? { readonlyEventTurn: true } : {})
       }
     }
     const unattended: AgentSessionInteractionState = {
@@ -5147,7 +5156,8 @@ export class AgentSessionRuntimeService extends BaseService {
       userResponse: 'unavailable',
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
-        : {})
+        : {}),
+      ...(currentTurn === 'headless' && turn?.readonlyEventTurn === true ? { readonlyEventTurn: true } : {})
     }
     const backgroundResponder = getAgentSessionRuntimeOccupancy(entry.runtimeState)?.background?.responder
     if (backgroundResponder) {

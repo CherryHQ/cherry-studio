@@ -69,6 +69,10 @@ const {
   mockAgentJobs,
   mockArtifactBackfill,
   mockArtifactBackfillHold,
+  mockMcpTaskService,
+  mockMcpTaskHold,
+  mockMcpEvents,
+  mockMcpEventsHold,
   mockHeartbeatHold,
   mockJobHold,
   mockAiStreamManager,
@@ -93,6 +97,8 @@ const {
   const mockJobHold = { dispose: vi.fn() }
   const mockHeartbeatHold = { dispose: vi.fn() }
   const mockArtifactBackfillHold = { dispose: vi.fn() }
+  const mockMcpTaskHold = { dispose: vi.fn() }
+  const mockMcpEventsHold = { dispose: vi.fn() }
   const mockAiStreamHold = { dispose: vi.fn() }
   const mockAgentExecutionHold = { dispose: vi.fn() }
   const mockZipExtract = vi.fn()
@@ -135,6 +141,16 @@ const {
       drainInFlight: vi.fn(async () => ({ settled: true }))
     },
     mockArtifactBackfillHold,
+    mockMcpTaskService: {
+      pause: vi.fn(() => mockMcpTaskHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockMcpTaskHold,
+    mockMcpEvents: {
+      pause: vi.fn(() => mockMcpEventsHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockMcpEventsHold,
     mockAiStreamManager: {
       pause: vi.fn(() => mockAiStreamHold),
       drainInFlight: vi.fn(async (): Promise<{ stragglerIds: string[] }> => ({ stragglerIds: [] })),
@@ -296,6 +312,8 @@ vi.mock('@application', () => ({
       }
       if (name === 'AgentJobsService') return mockAgentJobs
       if (name === 'ArtifactBackfillService') return mockArtifactBackfill
+      if (name === 'McpTaskService') return mockMcpTaskService
+      if (name === 'McpEventSubscriptionService') return mockMcpEvents
       if (name === 'JobManager') {
         return mockJobManager
       }
@@ -924,6 +942,43 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
   })
 
+  it('leaves restore unstaged if MCP task or event background writers fail to quiesce', async () => {
+    arrangeDirectRestore()
+    mockMcpTaskService.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledOnce()
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledOnce()
+
+    arrangeDirectRestore()
+    mockMcpEvents.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledTimes(2)
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses backup capture if MCP task or event background writers fail to quiesce', async () => {
+    mockMcpTaskService.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect(backupManager.backup({} as Electron.IpcMainInvokeEvent, 'backup.zip', '/backups')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledOnce()
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledOnce()
+  })
+
   it('opens staged files with write access before fsync on Windows', async () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
@@ -957,6 +1012,8 @@ describe('BackupManager direct v2 data compatibility', () => {
     await (backupManager as any).restoreDirect('/extract')
 
     expect(mockArtifactBackfillHold.dispose).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).not.toHaveBeenCalled()
+    expect(mockMcpEventsHold.dispose).not.toHaveBeenCalled()
 
     expect(mockWriteRestoreJournal).toHaveBeenCalledWith(
       expect.objectContaining({

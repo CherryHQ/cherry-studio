@@ -226,23 +226,38 @@ it('selects an MCP event trigger from the sidebar and renders its detail view', 
     createdAt: now,
     updatedAt: now
   }
-  vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
-    if (route === 'mcp.events.list_subscriptions') return [sub]
-    return null
-  })
-  vi.spyOn(ipcApi, 'on').mockImplementation(() => () => {})
+  const defaultQueryImpl = mockUseQuery.getMockImplementation()
+  try {
+    mockUseQuery.mockImplementation((path: any, opts?: any) => {
+      if (path === '/mcp-event-subscriptions') {
+        return {
+          data: [sub],
+          isLoading: false,
+          isRefreshing: false,
+          error: undefined,
+          refetch: vi.fn().mockResolvedValue([sub]),
+          mutate: vi.fn()
+        }
+      }
+      return defaultQueryImpl ? defaultQueryImpl(path, opts) : ({ data: undefined, isLoading: false } as any)
+    })
+    vi.spyOn(ipcApi, 'request').mockResolvedValue(null)
+    vi.spyOn(ipcApi, 'on').mockImplementation(() => () => {})
 
-  render(
-    <TabIdContext value="task-tab">
-      <ScheduledTasksPage />
-    </TabIdContext>
-  )
+    render(
+      <TabIdContext value="task-tab">
+        <ScheduledTasksPage />
+      </TabIdContext>
+    )
 
-  const rowBtn = await screen.findByRole('button', { name: /Cherry Studio Events · workspace\.file_changed/ })
-  act(() => rowBtn.click())
+    const rowBtn = await screen.findByRole('button', { name: /Cherry Studio Events · workspace\.file_changed/ })
+    act(() => rowBtn.click())
 
-  const detail = await screen.findByTestId('mcp-event-trigger-detail-sub-ui-1')
-  expect(detail).toBeInTheDocument()
-  expect(detail).toHaveTextContent('Summarize workspace changes and notify me.')
-  expect(detail).toHaveTextContent('3 / 15')
+    const detail = await screen.findByTestId('mcp-event-trigger-detail-sub-ui-1')
+    expect(detail).toBeInTheDocument()
+    expect(detail).toHaveTextContent('Summarize workspace changes and notify me.')
+    expect(detail).toHaveTextContent('3 / 15')
+  } finally {
+    if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
+  }
 })

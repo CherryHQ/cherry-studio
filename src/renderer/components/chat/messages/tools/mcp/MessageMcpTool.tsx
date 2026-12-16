@@ -4,6 +4,8 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
+import { dataApiService } from '@data/DataApiService'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
@@ -65,39 +67,24 @@ function detachedTaskLabelKey(status: McpTaskStatus): string {
 
 const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) => {
   const { t } = useTranslation()
-  const [status, setStatus] = useState<McpTaskStatus>(initial.status)
-  const [statusMessage, setStatusMessage] = useState<string | null>(initial.statusMessage)
-  const [errorText, setErrorText] = useState<string | null>(null)
+  const { data: detail, refetch } = useQuery('/mcp-tasks/:id', {
+    params: { id: initial.taskId }
+  })
+  useDataChange('/mcp-tasks/:id', () => void refetch(), {
+    routeParams: { id: initial.taskId }
+  })
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    let mounted = true
-    void ipcApi
-      .request('mcp.task.get', { taskId: initial.taskId })
-      .then((detail) => {
-        if (!mounted || !detail) return
-        setStatus(detail.status)
-        setStatusMessage(detail.statusMessage)
-        setErrorText(detail.errorText)
-      })
-      .catch((error) => logger.warn('Failed to fetch detached MCP task state', error as Error))
-    return () => {
-      mounted = false
-    }
-  }, [initial.taskId])
-
-  useIpcOn('mcp.task.updated', (updated) => {
-    if (updated.id !== initial.taskId) return
-    setStatus(updated.status)
-    setStatusMessage(updated.statusMessage)
-  })
+  const status = detail?.status ?? initial.status
+  const statusMessage = detail ? detail.statusMessage : initial.statusMessage
+  const errorText = detail?.errorText ?? null
 
   const openRespond = async () => {
     setBusy(true)
     try {
-      const detail = await ipcApi.request('mcp.task.get', { taskId: initial.taskId })
-      if (detail && detail.status === 'input_required') setReviewDetail(detail)
+      const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`)
+      if (fresh && fresh.status === 'input_required') setReviewDetail(fresh)
     } catch (error) {
       logger.warn('Failed to inspect detached MCP task', error as Error)
     } finally {
@@ -109,6 +96,7 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
     setBusy(true)
     try {
       await ipcApi.request('mcp.task.cancel', { taskId: initial.taskId })
+      void refetch()
     } catch (error) {
       logger.warn('Failed to cancel detached MCP task', error as Error)
     } finally {

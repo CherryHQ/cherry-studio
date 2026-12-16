@@ -1,13 +1,15 @@
 import { AlertCircle, CheckCircle2, Loader2, Radio, X, XCircle } from 'lucide-react'
-import { createContext, type ReactNode, use, useEffect, useMemo, useState } from 'react'
+import { createContext, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { dataApiService } from '@data/DataApiService'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
-import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
@@ -103,74 +105,90 @@ export function SessionMcpActivityProvider({
   const { t } = useTranslation()
   const { agent } = useAgent(agentId ?? null)
   const { mcpServers } = useMcpServers(undefined, { enabled: Boolean(agentId) })
-  const [tasks, setTasks] = useState<McpTaskSummary[]>([])
+  const queryEnabled = Boolean(sessionId && agentId)
+  const { data: activeTaskRows, refetch: refetchTasks } = useQuery('/mcp-tasks', {
+    query: sessionId ? { sessionId, includeTerminal: false } : undefined,
+    enabled: queryEnabled
+  })
+  useDataChange('/mcp-tasks', () => {
+    if (queryEnabled) void refetchTasks()
+  })
+
+  const { data: watchRows, refetch: refetchWatches } = useQuery('/mcp-event-subscriptions', {
+    query: sessionId ? { sessionId } : undefined,
+    enabled: queryEnabled
+  })
+  useDataChange('/mcp-event-subscriptions', () => {
+    if (queryEnabled) void refetchWatches()
+  })
+
+  const tasks = useMemo(
+    () => (Array.isArray(activeTaskRows) ? activeTaskRows.filter((task) => isActiveTaskStatus(task.status)) : []),
+    [activeTaskRows]
+  )
+  const watches = useMemo(
+    () => (Array.isArray(watchRows) ? watchRows.filter((sub) => sub.status !== 'completed') : []),
+    [watchRows]
+  )
   const [settledTasks, setSettledTasks] = useState<McpTaskSummary[]>([])
-  const [watches, setWatches] = useState<McpEventSubscriptionSummary[]>([])
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const prevActiveTasksRef = useRef<McpTaskSummary[]>([])
 
   useEffect(() => {
-    let active = true
+    prevActiveTasksRef.current = []
     setSettledTasks([])
-    if (!sessionId || !agentId) {
-      setTasks([])
-      setWatches([])
-      return
-    }
-
-    void Promise.resolve(ipcApi.request('mcp.task.list', { sessionId, includeTerminal: false }))
-      .then((list) => {
-        if (active && Array.isArray(list)) {
-          setTasks(list.filter((task) => isActiveTaskStatus(task.status)))
-        }
-      })
-      .catch((error) => logger.warn('Failed to load session MCP tasks', error as Error))
-
-    void Promise.resolve(ipcApi.request('mcp.events.list_subscriptions', { sessionId }))
-      .then((list) => {
-        if (active && Array.isArray(list)) {
-          setWatches(list.filter((sub) => sub.status !== 'completed'))
-        }
-      })
-      .catch((error) => logger.warn('Failed to load session MCP event watches', error as Error))
-
-    return () => {
-      active = false
-    }
   }, [agentId, sessionId])
 
-  useIpcOn('mcp.task.updated', (task) => {
-    if (!sessionId || task.sessionId !== sessionId) return
-    if (isActiveTaskStatus(task.status)) {
-      setSettledTasks((prev) => prev.filter((item) => item.id !== task.id))
-      setTasks((prev) => [task, ...prev.filter((item) => item.id !== task.id)])
-      return
+  useEffect(() => {
+    const prevTasks = prevActiveTasksRef.current
+    const activeIds = new Set(tasks.map((item) => item.id))
+    prevActiveTasksRef.current = tasks
+    if (tasks.length > 0) {
+      setSettledTasks((prev) => prev.filter((item) => !activeIds.has(item.id)))
     }
+    const vanished = prevTasks.filter((item) => !activeIds.has(item.id))
+    if (vanished.length === 0 || !queryEnabled) return
 
-    setTasks((prev) => {
-      const existed = prev.some((item) => item.id === task.id)
-      const nextActive = prev.filter((item) => item.id !== task.id)
-      if (existed) {
-        setSettledTasks((settled) =>
-          [task, ...settled.filter((item) => item.id !== task.id)].slice(0, MAX_RETAINED_SETTLED_TASKS)
-        )
-      }
-      return nextActive
+    let cancelled = false
+    void Promise.all(
+      vanished.map((item) =>
+        dataApiService
+          .get(`/mcp-tasks/${item.id}`)
+          .then((detail) => detail ?? null)
+          .catch(() => null)
+      )
+    ).then((details) => {
+      if (cancelled) return
+      const resolved = details.filter(
+        (detail): detail is McpTaskDetail => detail !== null && !isActiveTaskStatus(detail.status)
+      )
+      if (resolved.length === 0) return
+      setSettledTasks((prev) => {
+        const merged: McpTaskSummary[] = [...resolved]
+        for (const existing of prev) {
+          if (!merged.some((item) => item.id === existing.id)) {
+            merged.push(existing)
+          }
+        }
+        return merged.slice(0, MAX_RETAINED_SETTLED_TASKS)
+      })
     })
-  })
+    return () => {
+      cancelled = true
+    }
+  }, [queryEnabled, tasks])
 
-  useIpcOn('mcp.events.subscription_updated', (updated) => {
-    if (!sessionId || updated.sessionId !== sessionId) return
-    setWatches((prev) => {
-      const rest = prev.filter((item) => item.id !== updated.id)
-      return updated.status === 'completed' ? rest : [updated, ...rest]
-    })
-  })
-
-  const runAction = async (id: string, work: () => Promise<unknown>, logContext: string) => {
+  const runAction = async (
+    id: string,
+    work: () => Promise<unknown>,
+    logContext: string,
+    refresh?: () => Promise<unknown>
+  ) => {
     setBusyId(id)
     try {
       await work()
+      if (refresh) void refresh()
     } catch (error) {
       logger.warn(logContext, error as Error)
     } finally {
@@ -181,7 +199,7 @@ export function SessionMcpActivityProvider({
   const openRespondTask = async (taskId: string) => {
     setBusyId(taskId)
     try {
-      const detail = await ipcApi.request('mcp.task.get', { taskId })
+      const detail = await dataApiService.get(`/mcp-tasks/${taskId}`)
       if (detail && detail.status === 'input_required') setReviewDetail(detail)
     } catch (error) {
       logger.warn('Failed to inspect MCP task details', error as Error)
@@ -275,25 +293,33 @@ export function SessionMcpActivityProvider({
         busyId,
         openRespondTask,
         cancelTask: (taskId) =>
-          runAction(taskId, () => ipcApi.request('mcp.task.cancel', { taskId }), 'Failed to cancel MCP task'),
+          runAction(
+            taskId,
+            () => ipcApi.request('mcp.task.cancel', { taskId }),
+            'Failed to cancel MCP task',
+            refetchTasks
+          ),
         dismissSettledTask: (taskId) => setSettledTasks((prev) => prev.filter((item) => item.id !== taskId)),
         pauseWatch: (subscriptionId) =>
           runAction(
             subscriptionId,
             () => ipcApi.request('mcp.events.pause_subscription', { subscriptionId }),
-            'Failed to pause session event watch'
+            'Failed to pause session event watch',
+            refetchWatches
           ),
         resumeWatch: (subscriptionId) =>
           runAction(
             subscriptionId,
             () => ipcApi.request('mcp.events.resume_subscription', { subscriptionId }),
-            'Failed to resume session event watch'
+            'Failed to resume session event watch',
+            refetchWatches
           ),
         deleteWatch: (subscriptionId) =>
           runAction(
             subscriptionId,
             () => ipcApi.request('mcp.events.delete_subscription', { subscriptionId }),
-            'Failed to delete session event watch'
+            'Failed to delete session event watch',
+            refetchWatches
           )
       }}>
       {children}

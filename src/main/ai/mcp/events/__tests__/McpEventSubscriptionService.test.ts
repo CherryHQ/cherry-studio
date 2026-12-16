@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -22,10 +22,13 @@ vi.mock('@main/ai/streamManager', () => ({
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService, Emitter } from '@main/core/lifecycle'
@@ -58,7 +61,8 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
   bus.registerEvent({
     name: 'push.item',
     delivery: ['push', 'poll'],
-    heartbeatMs: 250
+    heartbeatMs: 250,
+    defaultPollIntervalMs: 1_000
   })
   bus.registerEvent({
     name: 'poll.only',
@@ -102,17 +106,21 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
   }> = []
   let serverKey = 'key-ext-1'
 
+  const pollEventsSpy = vi.fn(
+    (_serverId: string, params: Parameters<ClientMcpConnection['pollEvents']>[0], signal?: AbortSignal) =>
+      connection.pollEvents(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+  )
+  const openEventStreamSpy = vi.fn(
+    (_serverId: string, params: Parameters<ClientMcpConnection['openEventStream']>[0], signal?: AbortSignal) =>
+      connection.openEventStream(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+  )
+
   MockApplicationUtils.setService('McpRuntimeService', {
     onEventStreamNotification: notifEmitter.event,
     getTaskServerIdentity: (id: string) =>
       id === 'srv-ext' ? { id: 'srv-ext', name: 'External Events MCP', serverKey } : null,
-    pollEvents: (_serverId: string, params: Parameters<ClientMcpConnection['pollEvents']>[0], signal?: AbortSignal) =>
-      connection.pollEvents(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 }),
-    openEventStream: (
-      _serverId: string,
-      params: Parameters<ClientMcpConnection['openEventStream']>[0],
-      signal?: AbortSignal
-    ) => connection.openEventStream(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+    pollEvents: pollEventsSpy,
+    openEventStream: openEventStreamSpy
   })
 
   MockApplicationUtils.setService('McpCatalogService', {
@@ -126,19 +134,21 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
   })
 
   MockApplicationUtils.setService('AgentSessionDeliveryService', {
-    accept: vi.fn((input) => {
-      deliveries.push(input)
-      return { id: `msg-${deliveries.length}` }
-    })
+    accept: vi.fn((input) =>
+      dbh.db.transaction((tx) => {
+        input.beforePersist?.(tx)
+        const accepted = { id: `msg-${deliveries.length + 1}` }
+        input.onPersist?.(tx, accepted)
+        deliveries.push(input)
+        return accepted
+      })
+    )
   })
 
   const interactiveTurnEmitter = new Emitter<{ sessionId: string }>()
   MockApplicationUtils.setService('AgentSessionRuntimeService', {
-    onInteractiveTurnStarted: interactiveTurnEmitter.event
-  })
-
-  MockApplicationUtils.setService('IpcApiService', {
-    broadcast: vi.fn()
+    onInteractiveTurnStarted: interactiveTurnEmitter.event,
+    getExecutionHead: () => undefined
   })
 
   const service = new McpEventSubscriptionService()
@@ -165,6 +175,8 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
     bus,
     deliveries,
     interactiveTurnEmitter,
+    pollEventsSpy,
+    openEventStreamSpy,
     setServerKey: (next: string) => {
       serverKey = next
     },
@@ -175,6 +187,18 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
 describe('McpEventSubscriptionService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    startRunMock.mockImplementation(async (rawOpts) => {
+      const opts = rawOpts as
+        | { beforePersist?: (tx: unknown) => void; onPersist?: (tx: unknown, m: unknown) => void }
+        | undefined
+      if (opts?.beforePersist || opts?.onPersist) {
+        dbh.db.transaction((tx) => {
+          opts.beforePersist?.(tx)
+          opts.onPersist?.(tx, { assistantMessageId: 'a-default', userMessageId: 'u-default' })
+        })
+      }
+      return { mode: 'started' }
+    })
     BaseService.resetInstances()
     const now = Date.now()
     dbh.db
@@ -396,7 +420,8 @@ describe('McpEventSubscriptionService', () => {
     expect(startRunMock).toHaveBeenCalledWith(
       expect.objectContaining({
         headless: true,
-        autoApproveHeadlessTools: false
+        autoApproveHeadlessTools: false,
+        readonlyEventTurn: true
       })
     )
   })
@@ -442,13 +467,16 @@ describe('McpEventSubscriptionService', () => {
         type: 'mcp.event',
         name: 'session:test.late_provider:seeded',
         trigger: {
-          kind: 'mcp_event',
-          serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
-          eventName: 'test.late_provider',
-          deliveryMode: 'push',
-          lifecycle: 'manual',
-          expiresAt: null,
-          debounceMs: 200
+          kind: 'external',
+          driver: 'mcp_event',
+          config: {
+            serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+            eventName: 'test.late_provider',
+            deliveryMode: 'push',
+            lifecycle: 'manual',
+            expiresAt: null,
+            debounceMs: 200
+          }
         },
         jobInputTemplate: {
           scope: 'session',
@@ -465,7 +493,6 @@ describe('McpEventSubscriptionService', () => {
           status: 'active',
           lastError: null,
           consecutiveAutoFires: 0,
-          stickySessionId: null,
           serverKey: 'cherry-events:v1',
           cursor: null,
           recentEventIds: [],
@@ -751,7 +778,6 @@ describe('McpEventSubscriptionService', () => {
     expect(afterBusyMeta.pendingBatch?.events.map((e) => e.eventId)).toEqual(['ev-busy-1'])
 
     // Recovering active subscriptions on a fresh service instance flushes durable pendingBatch across restart (#9).
-    startRunMock.mockResolvedValueOnce({ mode: 'started' })
     await h.service._doStop()
     BaseService.resetInstances()
     const restartedService = new McpEventSubscriptionService()
@@ -769,20 +795,19 @@ describe('McpEventSubscriptionService', () => {
       (afterFlushedSchedule?.metadata as
         | {
             consecutiveAutoFires?: number
-            stickySessionId?: string | null
             pendingBatch?: unknown
           }
         | undefined) ?? {}
     expect(afterFlushedMeta.consecutiveAutoFires).toBe(1)
     expect(afterFlushedMeta.pendingBatch).toBeNull()
 
-    // Human turn on sticky session resets consecutiveAutoFires (#21).
-    if (afterFlushedMeta.stickySessionId) {
-      h.interactiveTurnEmitter.fire({ sessionId: afterFlushedMeta.stickySessionId })
-      const resetMeta = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()
-        ?.metadata as { consecutiveAutoFires?: number } | undefined
-      expect(resetMeta?.consecutiveAutoFires).toBe(0)
-    }
+    // Human turn on FK-bound sticky session resets consecutiveAutoFires (#21).
+    const stickySession = agentSessionService.getByTaskScheduleId(standing.id)
+    expect(stickySession?.id).toBeTruthy()
+    h.interactiveTurnEmitter.fire({ sessionId: stickySession!.id })
+    const resetMeta = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()
+      ?.metadata as { consecutiveAutoFires?: number } | undefined
+    expect(resetMeta?.consecutiveAutoFires).toBe(0)
 
     // 14 prior fires -> 15th fire trips circuit_open IMMEDIATELY (#21).
     const preTripRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()
@@ -844,12 +869,17 @@ describe('McpEventSubscriptionService', () => {
       .where(eq(jobScheduleTable.id, concurrentSub.id))
       .run()
     startRunMock.mockImplementationOnce(async (rawOpts) => {
-      const opts = rawOpts as { wakeupKind?: string; onPersist?: (tx: unknown, m: unknown) => void }
+      const opts = rawOpts as {
+        wakeupKind?: string
+        beforePersist?: (tx: unknown) => void
+        onPersist?: (tx: unknown, m: unknown) => void
+      }
       expect(opts.wakeupKind).toBe('mcp-events')
       restartedService.ingestOccurrences(concurrentSub.id, [
         { eventId: 'ev-B', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 2 } }
       ])
       dbh.db.transaction((tx) => {
+        opts.beforePersist?.(tx)
         opts.onPersist?.(tx, { assistantMessageId: 'a1', userMessageId: 'u1' })
       })
       return { mode: 'started' }
@@ -885,5 +915,362 @@ describe('McpEventSubscriptionService', () => {
     ).toBeGreaterThanOrEqual(1)
     expect(restartedService.deleteSubscription(standing.id)).toBe(true)
     expect(dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).all()).toHaveLength(0)
+  })
+
+  it('commits and rolls back session-watch deliveries atomically with real AgentSessionDeliveryService', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const realDelivery = new AgentSessionDeliveryService()
+    MockApplicationUtils.setService('AgentSessionDeliveryService', realDelivery)
+    MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 5_000,
+      instruction: 'Deliver atomically'
+    })
+
+    // First batch commits message and clears pendingBatch atomically.
+    h.service.ingestOccurrences(sub.id, [
+      { eventId: 'real-ev-1', name: 'push.item', timestamp: new Date().toISOString(), data: { seq: 1 } }
+    ])
+    await h.service.flushBatch(sub.id)
+    const hold = realDelivery.pause('stop-background-kick')
+    onTestFinished(() => hold.dispose())
+
+    expect(
+      dbh.db
+        .select()
+        .from(agentSessionMessageTable)
+        .where(and(eq(agentSessionMessageTable.sessionId, 'sess-1'), eq(agentSessionMessageTable.role, 'user')))
+        .all()
+    ).toHaveLength(1)
+    const afterCommit = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    expect((afterCommit.metadata as { pendingBatch?: unknown }).pendingBatch).toBeNull()
+
+    // Second batch aborts inside DB tx after message insert: both message and job_schedule update roll back.
+    h.service.ingestOccurrences(sub.id, [
+      { eventId: 'real-ev-2', name: 'push.item', timestamp: new Date().toISOString(), data: { seq: 2 } }
+    ])
+    dbh.sqlite.exec(`
+      CREATE TRIGGER fail_event_schedule_rollback
+      BEFORE UPDATE ON job_schedule
+      WHEN NEW.id = '${sub.id}'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated-event-tx-failure');
+      END;
+    `)
+    await h.service.flushBatch(sub.id)
+
+    expect(
+      dbh.db
+        .select()
+        .from(agentSessionMessageTable)
+        .where(and(eq(agentSessionMessageTable.sessionId, 'sess-1'), eq(agentSessionMessageTable.role, 'user')))
+        .all()
+    ).toHaveLength(1)
+    const afterRollback = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    const rolledBackBatch = (afterRollback.metadata as { pendingBatch?: { events: Array<{ eventId: string }> } | null })
+      .pendingBatch
+    expect(rolledBackBatch?.events.map((e) => e.eventId)).toEqual(['real-ev-2'])
+
+    dbh.sqlite.exec('DROP TRIGGER fail_event_schedule_rollback;')
+  })
+
+  it('serializes overlapping standing flushBatch calls so each batch is delivered at most once', async () => {
+    const publisher = internalEventRegistry.registerEvent({
+      name: 'test.internal_signal',
+      delivery: ['push'],
+      heartbeatMs: 30_000
+    })
+    onTestFinished(() => publisher.dispose())
+
+    const h = setupHarness()
+    await h.start()
+
+    const sub = await h.service.createSubscription({
+      scope: 'agent',
+      agentId: 'agent-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'persistent',
+      debounceMs: 5_000,
+      instruction: 'Serialize overlapping flushes'
+    })
+
+    h.service.ingestOccurrences(sub.id, [
+      { eventId: 'overlap-ev-1', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { seq: 1 } }
+    ])
+
+    let releaseFirstRun!: () => void
+    let runsStarted = 0
+    startRunMock.mockImplementationOnce(async (rawOpts) => {
+      runsStarted++
+      await new Promise<void>((resolve) => {
+        releaseFirstRun = resolve
+      })
+      const opts = rawOpts as { beforePersist?: (tx: unknown) => void; onPersist?: (tx: unknown, m: unknown) => void }
+      dbh.db.transaction((tx) => {
+        opts.beforePersist?.(tx)
+        opts.onPersist?.(tx, { assistantMessageId: 'a-ol', userMessageId: 'u-ol' })
+      })
+      return { mode: 'started' }
+    })
+
+    const flush1 = h.service.flushBatch(sub.id)
+    await vi.waitFor(() => expect(runsStarted).toBe(1), { timeout: 2_000 })
+
+    // Second concurrent flush starts while first is suspended; mutex blocks double-delivery.
+    const flush2 = h.service.flushBatch(sub.id)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(runsStarted).toBe(1)
+
+    // Ingest new event mid-flight and let both flushes finish.
+    h.service.ingestOccurrences(sub.id, [
+      { eventId: 'overlap-ev-2', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { seq: 2 } }
+    ])
+    releaseFirstRun()
+    await Promise.all([flush1, flush2])
+
+    // Flush 1 delivered overlap-ev-1; flush 2 observed pendingBatch === overlap-ev-2 and delivered it once.
+    expect(startRunMock).toHaveBeenCalledTimes(2)
+    const afterAll = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    expect((afterAll.metadata as { pendingBatch?: unknown }).pendingBatch).toBeNull()
+  })
+
+  it('clears cursor, recentEventIds, and pendingBatch when serverKey changes on resume', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 10_000,
+      instruction: 'Reset stale replay state on server replacement'
+    })
+
+    h.service.ingestOccurrences(
+      sub.id,
+      [
+        {
+          eventId: 'stale-ev-1',
+          name: 'push.item',
+          timestamp: new Date().toISOString(),
+          data: { seq: 1 }
+        }
+      ],
+      { cursor: 'cursor-old-1' }
+    )
+    const beforePause = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    const beforePauseMeta = beforePause.metadata as {
+      serverKey?: string | null
+      cursor?: string | null
+      recentEventIds?: string[]
+      pendingBatch?: { events: unknown[] } | null
+    }
+    expect(beforePauseMeta.serverKey).toBe('key-ext-1')
+    expect(beforePauseMeta.cursor).toBe('cursor-old-1')
+    expect(beforePauseMeta.recentEventIds).toEqual(['stale-ev-1'])
+    expect(beforePauseMeta.pendingBatch?.events).toHaveLength(1)
+
+    h.service.pauseSubscription(sub.id, 'Maintenance')
+    // Seed a leftover pendingBatch on the paused row to prove resume on serverKey change clears all 3 fields.
+    const pausedRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    dbh.db
+      .update(jobScheduleTable)
+      .set({
+        metadata: {
+          ...pausedRow.metadata,
+          pendingBatch: { events: [{ eventId: 'stale-ev-1', data: { seq: 1 } }], truncated: false }
+        }
+      })
+      .where(eq(jobScheduleTable.id, sub.id))
+      .run()
+
+    h.setServerKey('key-ext-2')
+    h.service.resumeSubscription(sub.id)
+
+    const afterResume = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    const afterMeta = afterResume.metadata as {
+      serverKey?: string | null
+      cursor?: string | null
+      recentEventIds?: string[]
+      pendingBatch?: unknown
+    }
+    expect(afterMeta.serverKey).toBe('key-ext-2')
+    expect(afterMeta.cursor).toBeNull()
+    expect(afterMeta.recentEventIds).toEqual([])
+    expect(afterMeta.pendingBatch).toBeNull()
+  })
+
+  it('falls back dual-mode push/poll subscriptions to poll on permanent push error and delivers polled events', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    h.openEventStreamSpy.mockImplementationOnce(async () => {
+      h.bus.emit('push.item', { seq: 99 }, { eventId: 'polled-fallback-ev' })
+      throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'events/stream disabled')
+    })
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 30,
+      instruction: 'Fallback to polling'
+    })
+    expect(sub.deliveryMode).toBe('push')
+
+    await vi.waitFor(
+      () => {
+        const updated = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+        const trigger = updated?.trigger as { kind?: string; driver?: string; config?: { deliveryMode?: string } }
+        const meta = updated?.metadata as { cursor?: string | null } | undefined
+        expect(trigger.config?.deliveryMode).toBe('poll')
+        expect(meta?.cursor).toBeTruthy()
+      },
+      { timeout: 3_000 }
+    )
+
+    h.bus.emit('push.item', { seq: 100 }, { eventId: 'polled-fallback-ev-2' })
+    await vi.waitFor(() => expect(h.deliveries.length).toBeGreaterThanOrEqual(1), { timeout: 3_000 })
+    expect(h.deliveries[0].content).toContain('polled-fallback-ev')
+  })
+
+  it('binds reuseSession subscriptions via agentSession FK and rebinds cleanly when deleted', async () => {
+    const publisher = internalEventRegistry.registerEvent({
+      name: 'test.internal_signal',
+      delivery: ['push'],
+      heartbeatMs: 30_000
+    })
+    onTestFinished(() => publisher.dispose())
+
+    const h = setupHarness()
+    await h.start()
+
+    const standing = await h.service.createSubscription({
+      scope: 'agent',
+      agentId: 'agent-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'persistent',
+      debounceMs: 30,
+      instruction: 'Sticky FK test',
+      reuseSession: true
+    })
+
+    h.service.ingestOccurrences(standing.id, [
+      { eventId: 'fk-ev-1', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 1 } }
+    ])
+    await h.service.flushBatch(standing.id)
+
+    const rawRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()!
+    expect(Object.hasOwn(rawRow.metadata ?? {}, 'stickySessionId')).toBe(false)
+
+    const firstSticky = agentSessionService.getByTaskScheduleId(standing.id)
+    expect(firstSticky?.id).toBeTruthy()
+
+    // Second fire reuses the exact same session ID.
+    h.service.ingestOccurrences(standing.id, [
+      { eventId: 'fk-ev-2', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 2 } }
+    ])
+    await h.service.flushBatch(standing.id)
+    expect(startRunMock).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: firstSticky!.id }))
+
+    // Deleting the sticky session causes the next fire to create and bind a fresh session.
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, firstSticky!.id))
+      .run()
+
+    h.service.ingestOccurrences(standing.id, [
+      { eventId: 'fk-ev-3', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 3 } }
+    ])
+    await h.service.flushBatch(standing.id)
+
+    const reboundSticky = agentSessionService.getByTaskScheduleId(standing.id)
+    expect(reboundSticky?.id).toBeTruthy()
+    expect(reboundSticky?.id).not.toBe(firstSticky!.id)
+  })
+
+  it('pauses event ingestion/flushes and drains in-flight work during backup/restore quiescence', async () => {
+    const publisher = internalEventRegistry.registerEvent({
+      name: 'test.internal_signal',
+      delivery: ['push'],
+      heartbeatMs: 30_000
+    })
+    onTestFinished(() => publisher.dispose())
+
+    const h = setupHarness()
+    await h.start()
+
+    const standing = await h.service.createSubscription({
+      scope: 'agent',
+      agentId: 'agent-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'persistent',
+      debounceMs: 5_000,
+      instruction: 'Pause & drain test'
+    })
+
+    h.service.ingestOccurrences(standing.id, [
+      { eventId: 'pause-ev-1', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 1 } }
+    ])
+
+    let runStarted = false
+    let releaseRun!: () => void
+    startRunMock.mockImplementationOnce(async (rawOpts) => {
+      runStarted = true
+      await new Promise<void>((resolve) => {
+        releaseRun = resolve
+      })
+      const opts = rawOpts as { beforePersist?: (tx: unknown) => void; onPersist?: (tx: unknown, m: unknown) => void }
+      dbh.db.transaction((tx) => {
+        opts.beforePersist?.(tx)
+        opts.onPersist?.(tx, { assistantMessageId: 'a-p', userMessageId: 'u-p' })
+      })
+      return { mode: 'started' }
+    })
+
+    const inFlightFlush = h.service.flushBatch(standing.id)
+    await vi.waitFor(() => expect(runStarted).toBe(true), { timeout: 2_000 })
+
+    const hold = h.service.pause('restore-test')
+    const shortDrain = await h.service.drainInFlight({ timeoutMs: 25 })
+    expect(shortDrain.settled).toBe(false)
+
+    // Subsequent ingestions while paused must not mutate the database.
+    h.service.ingestOccurrences(standing.id, [
+      {
+        eventId: 'ignored-while-paused',
+        name: 'test.internal_signal',
+        timestamp: new Date().toISOString(),
+        data: { n: 2 }
+      }
+    ])
+
+    releaseRun()
+    const fullDrain = await h.service.drainInFlight({ timeoutMs: 1_000 })
+    expect(fullDrain.settled).toBe(true)
+    await inFlightFlush
+
+    const afterPaused = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()!
+    expect((afterPaused.metadata as { pendingBatch?: unknown }).pendingBatch).toBeNull()
+    hold.dispose()
   })
 })

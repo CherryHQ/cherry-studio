@@ -613,7 +613,7 @@ export class AgentTaskService {
     if (!tmpl) {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task template')
     }
-    if (snapshot.trigger.kind === 'mcp_event') {
+    if (snapshot.trigger.kind === 'external') {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task trigger')
     }
     const channelRows = agentChannelService.getSubscribedChannels(snapshot.id)

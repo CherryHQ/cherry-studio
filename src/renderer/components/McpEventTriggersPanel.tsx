@@ -1,8 +1,9 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button } from '@cherrystudio/ui'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
@@ -39,21 +40,47 @@ export function McpEventTriggersPanel({
   onSubscriptionUpdated
 }: McpEventTriggersPanelProps = {}) {
   const { t } = useTranslation()
-  const [subscriptions, setSubscriptions] = useState<McpEventSubscriptionSummary[]>([])
+  const { data: rawSubscriptions, refetch: refetchSubscriptions } = useQuery('/mcp-event-subscriptions', {
+    query: {}
+  })
+  useDataChange('/mcp-event-subscriptions', () => void refetchSubscriptions())
+
+  const subscriptions = useMemo(
+    () => (Array.isArray(rawSubscriptions) ? rawSubscriptions.filter((item) => item.status !== 'completed') : []),
+    [rawSubscriptions]
+  )
   const [catalog, setCatalog] = useState<McpEventCatalogItem[]>([])
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const prevSubscriptionsRef = useRef<Map<string, McpEventSubscriptionSummary>>(new Map())
+
+  useEffect(() => {
+    const prevMap = prevSubscriptionsRef.current
+    const nextMap = new Map<string, McpEventSubscriptionSummary>()
+    for (const sub of subscriptions) {
+      nextMap.set(sub.id, sub)
+      const prev = prevMap.get(sub.id)
+      if (
+        prev &&
+        (prev.updatedAt !== sub.updatedAt ||
+          prev.status !== sub.status ||
+          prev.deliveryMode !== sub.deliveryMode ||
+          prev.consecutiveAutoFires !== sub.consecutiveAutoFires ||
+          prev.lastError !== sub.lastError)
+      ) {
+        onSubscriptionUpdated?.(sub)
+      }
+    }
+    for (const prevId of prevMap.keys()) {
+      if (!nextMap.has(prevId)) {
+        onDeleted?.(prevId)
+      }
+    }
+    prevSubscriptionsRef.current = nextMap
+  }, [onDeleted, onSubscriptionUpdated, subscriptions])
 
   useEffect(() => {
     let mounted = true
-    void ipcApi
-      .request('mcp.events.list_subscriptions', {})
-      .then((list) => {
-        if (mounted && Array.isArray(list)) {
-          setSubscriptions(list.filter((item) => item.status !== 'completed'))
-        }
-      })
-      .catch((error) => logger.warn('Failed to load MCP event triggers', error as Error))
     void ipcApi
       .request('mcp.events.list_catalog', {})
       .then((items) => {
@@ -66,15 +93,6 @@ export function McpEventTriggersPanel({
       mounted = false
     }
   }, [])
-
-  useIpcOn('mcp.events.subscription_updated', (updated) => {
-    setSubscriptions((prev) => {
-      const rest = prev.filter((item) => item.id !== updated.id)
-      return updated.status === 'completed' ? rest : [updated, ...rest]
-    })
-    if (updated.status === 'completed') onDeleted?.(updated.id)
-    else onSubscriptionUpdated?.(updated)
-  })
 
   useIpcOn('mcp.catalog.changed', (event) => {
     if (event.kind !== 'events') return
@@ -94,6 +112,7 @@ export function McpEventTriggersPanel({
     setBusy(true)
     try {
       await work()
+      void refetchSubscriptions()
     } catch (error) {
       logger.warn('Failed to update MCP event subscription', error as Error)
     } finally {
@@ -194,7 +213,7 @@ export function McpEventTriggersPanel({
                         subscriptionId: sub.id
                       })
                       if (deleted) {
-                        setSubscriptions((prev) => prev.filter((item) => item.id !== sub.id))
+                        prevSubscriptionsRef.current.delete(sub.id)
                         onDeleted?.(sub.id)
                       }
                     })

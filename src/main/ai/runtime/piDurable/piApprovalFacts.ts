@@ -10,6 +10,10 @@ import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolP
 import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
+import {
+  isAllowedInReadonlyEventTurn,
+  READONLY_EVENT_TURN_BLOCK_REASON
+} from '@main/ai/toolApproval/readonlyEventPolicy'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
@@ -144,14 +148,18 @@ export async function readPiApprovalFacts(
           sandboxed: ctx.sandboxed
         })
       : undefined
+  const readonlyEventTurn = interaction.readonlyEventTurn === true
+  const readonlyEventBlock =
+    readonlyEventTurn && !isAllowedInReadonlyEventTurn(name, category) ? READONLY_EVENT_TURN_BLOCK_REASON : undefined
   const mandatoryBlock =
-    call.fromSubagent && isGenUiToolName(name)
+    readonlyEventBlock ??
+    (call.fromSubagent && isGenUiToolName(name)
       ? GEN_UI_SUBAGENT_DENIAL
       : commandPolicy?.effect === 'deny'
         ? commandPolicy.reason
         : guard?.effect === 'deny'
           ? guard.reason
-          : undefined
+          : undefined)
   const policyAsk = commandPolicy?.effect === 'ask'
   return {
     category,
@@ -181,7 +189,7 @@ export async function readPiApprovalFacts(
     ...(globalInstall ? { globalInstallPermissionMode: ctx.getPermissionMode() ?? 'default' } : {}),
     permissionMode: mode,
     destructive: policyAsk,
-    ...(name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
+    ...(!readonlyEventTurn && name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
       ? { sandboxed: true }
       : {}),
     ...(mandatoryBlock ? { mandatoryBlock } : {}),

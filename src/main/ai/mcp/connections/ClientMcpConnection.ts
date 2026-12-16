@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
@@ -87,31 +88,16 @@ const INTERACTION_TIMEOUT_MS = 10 * 60 * 1000
 const HEALTH_CHECK_TIMEOUT_MS = 5_000
 const GATEWAY_TASK_STATE_PREFIX = 'cherry-task:'
 
-interface GatewayTaskState {
+interface GatewayContinuationRecord {
+  method: McpForwardMethod
+  toolName: string
   taskId: string
   pollIntervalMs: number
   deadline?: number
-}
-
-function encodeGatewayTaskState(state: GatewayTaskState): string {
-  return `${GATEWAY_TASK_STATE_PREFIX}${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`
-}
-
-function decodeGatewayTaskState(raw: string): GatewayTaskState | null {
-  if (!raw.startsWith(GATEWAY_TASK_STATE_PREFIX)) return null
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(raw.slice(GATEWAY_TASK_STATE_PREFIX.length), 'base64url').toString('utf8')
-    ) as Partial<GatewayTaskState>
-    if (typeof parsed.taskId !== 'string' || typeof parsed.pollIntervalMs !== 'number') return null
-    return {
-      taskId: parsed.taskId,
-      pollIntervalMs: parsed.pollIntervalMs,
-      ...(typeof parsed.deadline === 'number' && Number.isFinite(parsed.deadline) ? { deadline: parsed.deadline } : {})
-    }
-  } catch {
-    return null
-  }
+  fulfilledKeys: Map<string, string>
+  pendingSignatures: Map<string, string>
+  callerKey?: string
+  expiresAt: number
 }
 const HEALTH_PING_RESULT_SCHEMA = ResultSchema.extend({
   _meta: RequestMetaSchema.optional()
@@ -150,6 +136,7 @@ export class ClientMcpConnection implements McpConnection {
   private healthCatalogMethod: HealthCatalogMethod | undefined
   private readonly resourceObservations: ResourceObservations
   private readonly subscriptionAbort = new AbortController()
+  private readonly gatewayContinuations = new Map<string, GatewayContinuationRecord>()
   private activeTaskListenSub: { close: () => Promise<void> } | undefined
   private lastSubscribedTaskIdsKey = ''
   private taskListenGeneration = 0
@@ -717,12 +704,14 @@ export class ClientMcpConnection implements McpConnection {
     initialTask: CreateTaskResult,
     options: McpCallToolOptions,
     toolDefinition: Tool | undefined,
-    bridgeInputRequired: boolean
+    bridgeInputRequired: boolean,
+    initialFulfilledKeys?: ReadonlyMap<string, string>,
+    gatewayBinding?: { method: McpForwardMethod; callerKey?: string }
   ): Promise<CallToolResult | InputRequiredResult> {
     let currentPollIntervalMs = initialTask.pollIntervalMs
     let deadline = initialTask.ttlMs !== null ? Date.now() + initialTask.ttlMs : undefined
     let firstPoll = initialTask.status !== 'input_required'
-    const fulfilledKeys = new Map<string, string>()
+    const fulfilledKeys = new Map<string, string>(initialFulfilledKeys)
 
     try {
       while (true) {
@@ -749,17 +738,6 @@ export class ClientMcpConnection implements McpConnection {
         }
 
         if (detailed.status === 'input_required') {
-          if (bridgeInputRequired) {
-            return {
-              resultType: 'input_required',
-              requestState: encodeGatewayTaskState({
-                taskId: initialTask.taskId,
-                pollIntervalMs: normalizePollIntervalMs(currentPollIntervalMs),
-                ...(deadline !== undefined ? { deadline } : {})
-              }),
-              inputRequests: detailed.inputRequests as InputRequiredResult['inputRequests']
-            }
-          }
           const unfulfilled: Record<string, unknown> = {}
           const unfulfilledSignatures = new Map<string, string>()
           for (const [key, rawRequest] of Object.entries(detailed.inputRequests)) {
@@ -768,16 +746,36 @@ export class ClientMcpConnection implements McpConnection {
             unfulfilled[key] = rawRequest
             unfulfilledSignatures.set(key, signature)
           }
-          if (Object.keys(unfulfilled).length > 0) {
-            const responses = await this.fulfillTaskInputRequests(unfulfilled, options)
-            await this.updateTask(initialTask.taskId, responses, {
-              signal: options.signal,
-              timeoutMs: options.timeoutMs,
-              interactionContext: options.interactionContext
+          if (Object.keys(unfulfilled).length === 0) {
+            await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
+            continue
+          }
+          if (bridgeInputRequired) {
+            const token = this.mintGatewayContinuation({
+              method: gatewayBinding?.method ?? 'tools/call',
+              toolName,
+              taskId: initialTask.taskId,
+              pollIntervalMs: normalizePollIntervalMs(currentPollIntervalMs),
+              ...(deadline !== undefined ? { deadline } : {}),
+              fulfilledKeys: new Map(fulfilledKeys),
+              pendingSignatures: unfulfilledSignatures,
+              ...(gatewayBinding?.callerKey !== undefined ? { callerKey: gatewayBinding.callerKey } : {}),
+              expiresAt: deadline ?? Date.now() + INTERACTION_TIMEOUT_MS
             })
-            for (const [key, signature] of unfulfilledSignatures) {
-              fulfilledKeys.set(key, signature)
+            return {
+              resultType: 'input_required',
+              requestState: token,
+              inputRequests: unfulfilled as InputRequiredResult['inputRequests']
             }
+          }
+          const responses = await this.fulfillTaskInputRequests(unfulfilled, options)
+          await this.updateTask(initialTask.taskId, responses, {
+            signal: options.signal,
+            timeoutMs: options.timeoutMs,
+            interactionContext: options.interactionContext
+          })
+          for (const [key, signature] of unfulfilledSignatures) {
+            fulfilledKeys.set(key, signature)
           }
           await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
           continue
@@ -879,27 +877,52 @@ export class ClientMcpConnection implements McpConnection {
         options.toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
       const shouldResolveTasks = this.supportsTasks && !clientSupportsTasks(options.capabilities)
       if (shouldResolveTasks) {
-        const resumeState = typeof params.requestState === 'string' ? decodeGatewayTaskState(params.requestState) : null
-        if (resumeState && params.inputResponses && typeof params.inputResponses === 'object') {
-          await this.updateTask(resumeState.taskId, params.inputResponses as Record<string, unknown>, {
+        if (typeof params.requestState === 'string' && params.requestState.startsWith(GATEWAY_TASK_STATE_PREFIX)) {
+          const hasValidResponses =
+            Boolean(params.inputResponses) &&
+            typeof params.inputResponses === 'object' &&
+            !Array.isArray(params.inputResponses)
+          const record = hasValidResponses
+            ? this.consumeGatewayContinuation(
+                params.requestState,
+                (candidate) =>
+                  candidate.method === method &&
+                  candidate.toolName === name &&
+                  candidate.callerKey === options.callerKey
+              )
+            : undefined
+          const now = Date.now()
+          if (!record || !hasValidResponses) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid or expired MCP task continuation state')
+          }
+          const responses = params.inputResponses as Record<string, unknown>
+          await this.updateTask(record.taskId, responses, {
             signal,
             timeoutMs: options.timeoutMs
           })
+          const nextFulfilledKeys = new Map(record.fulfilledKeys)
+          for (const [key, signature] of record.pendingSignatures) {
+            if (key in responses) {
+              nextFulfilledKeys.set(key, signature)
+            }
+          }
           const nowIso = new Date().toISOString()
           return this.runTaskToResult(
             name,
             {
               resultType: 'task',
-              taskId: resumeState.taskId,
+              taskId: record.taskId,
               status: 'working',
-              pollIntervalMs: resumeState.pollIntervalMs,
-              ttlMs: resumeState.deadline !== undefined ? Math.max(1, resumeState.deadline - Date.now()) : null,
+              pollIntervalMs: record.pollIntervalMs,
+              ttlMs: record.deadline !== undefined ? Math.max(1, record.deadline - now) : null,
               createdAt: nowIso,
               lastUpdatedAt: nowIso
             },
             { ...options, signal },
             definition,
-            true
+            true,
+            nextFulfilledKeys,
+            { method, callerKey: options.callerKey }
           )
         }
         const forwardedWithTasks = {
@@ -924,7 +947,10 @@ export class ClientMcpConnection implements McpConnection {
         )
         if (outcome.kind === 'input_required') return outcome.result
         if (outcome.kind === 'task') {
-          return this.runTaskToResult(name, outcome.task, { ...options, signal }, definition, true)
+          return this.runTaskToResult(name, outcome.task, { ...options, signal }, definition, true, undefined, {
+            method,
+            callerKey: options.callerKey
+          })
         }
         await this.validateToolResultOutput(name, outcome.result, signal, definition)
         return outcome.result
@@ -1048,8 +1074,37 @@ export class ClientMcpConnection implements McpConnection {
     return this.resourceObservations.observe(uri, onState)
   }
 
+  private pruneExpiredContinuations(now = Date.now()): void {
+    for (const [token, record] of this.gatewayContinuations) {
+      if (now > record.expiresAt) {
+        this.gatewayContinuations.delete(token)
+      }
+    }
+  }
+
+  private mintGatewayContinuation(record: GatewayContinuationRecord): string {
+    this.pruneExpiredContinuations()
+    const token = `${GATEWAY_TASK_STATE_PREFIX}${randomBytes(24).toString('base64url')}`
+    this.gatewayContinuations.set(token, record)
+    return token
+  }
+
+  private consumeGatewayContinuation(
+    token: string,
+    validate: (record: GatewayContinuationRecord) => boolean
+  ): GatewayContinuationRecord | undefined {
+    this.pruneExpiredContinuations()
+    const record = this.gatewayContinuations.get(token)
+    if (!record || !validate(record)) {
+      return undefined
+    }
+    this.gatewayContinuations.delete(token)
+    return record
+  }
+
   private async closeOnce(): Promise<void> {
     this.subscriptionAbort.abort()
+    this.gatewayContinuations.clear()
     this.eventsExtension.closeAll()
     await this.activeTaskListenSub?.close().catch(() => undefined)
     this.activeTaskListenSub = undefined

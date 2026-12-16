@@ -44,6 +44,7 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   statusAt: z.iso.datetime(),
   wakeupKind: z.enum(['mcp-task', 'mcp-events']).optional(),
   autoApproveHeadlessTools: z.boolean().optional(),
+  readonlyEventTurn: z.boolean().optional(),
   permissionModeOverride: z.enum(AGENT_PERMISSION_MODES).optional()
 })
 export type AgentSessionDeliveryEnvelope = z.infer<typeof AgentSessionDeliveryEnvelopeSchema>

@@ -21,11 +21,11 @@ Cherry Studio 的 Agent 已经具备基于时间的调度能力（`SchedulerServ
 ### 双模式 Agent-Native 订阅
 
 1. **会话级临时守望（`once` | `ttl` | 主动 `unwatch`）**：Agent 通过 `cherry-tools` 暴露的 `mcp_events_list`、`mcp_events_watch` 与 `mcp_events_unwatch` 按需发现事件 Schema，避免把全部事件定义塞入初始系统提示词。事件到达后通过 `AgentSessionDeliveryService` 唤醒原 `AgentSession` 并保留完整工作上下文；`once` 订阅在触发一次后自动退订。
-2. **Agent 级常驻触发（`persistent`）**：对接现有 `AgentJobsService` 与 `runAgentTask`（默认每次触发独立新会话，支持可选 `reuseSession` 粘性会话及 Workspace Memory 持久化），并与 Cron/Heartbeat 统一呈现在“定时任务 / 自动化”界面，提供全局与单条 Kill Switch。
+2. **Agent 级常驻触发（`persistent`）**：基于 `job_schedule`（`type = 'mcp.event'`、`trigger.kind = 'external'`、`trigger.driver = 'mcp_event'`）管理并通过 `startAgentSessionRun` 派发执行（默认每次触发独立新会话，支持通过 `AgentSessionService` 受约束的 `taskId`/`isTaskReuseTarget` 关联实现可选 `reuseSession` 粘性会话及 Workspace Memory 持久化），与 Cron/Heartbeat 统一呈现在“定时任务 / 自动化”界面并提供全局与单条 Kill Switch；只读投影（`/mcp-event-subscriptions`、`/mcp-tasks`）及变更失效信号由 DataApi 提供。
 
 ### 持久化与投递引擎
 
-`McpEventSubscriptionService`（`Phase.WhenReady`）将订阅定义与 SEP-3415 协议检查点状态（`serverKey`、`cursor`、`recentEventIds` 与防崩溃 `pendingBatch`）直接持久化至现有 `job_schedule` 表（`type = 'mcp.event'`、`trigger.kind = 'mcp_event'`、`recovery = 'external'`，高频游标与待发批次采用静默更新 `metadata` 且不新增任何 SQLite 表），并将每次实际触发执行记入 `job` 表（`type = 'mcp.event'`）：
+`McpEventSubscriptionService`（`Phase.WhenReady`）将订阅定义与 SEP-3415 协议检查点状态（`serverKey`、`cursor`、`recentEventIds` 与防崩溃 `pendingBatch`）直接持久化至现有 `job_schedule` 表（`type = 'mcp.event'`、`trigger.kind = 'external'`、`trigger.driver = 'mcp_event'`，高频游标与待发批次通过 `JobScheduleService.setMetadataTx(..., { silent: true })` 写入且不新增任何 SQLite 表），接入备份/恢复的 pause/drain 静默协议，并将每次实际触发执行记入 `job` 表（`type = 'mcp.event'`、`recovery = 'external'`）：
 
 - 启动与唤醒时自动连接存在活跃订阅的 MCP Server；当服务被禁用、移除或修改配置（`serverKey` 变更导致旧 `cursor` 失效）时，立即关闭流并暂停对应订阅。
 - 优先采用 `push`（`events/stream`）并配合 `heartbeatMs` 超时看门狗与指数退避重连；不支持或断流降级时切换 `poll`（`events/poll`），遵守 `nextPollMs`（强制 ≥1,000 ms 下限）并在 `hasMore: true` 时立即排空积压批次。
@@ -58,7 +58,7 @@ Cherry Studio 的 Agent 已经具备基于时间的调度能力（`SchedulerServ
 - AC2 — `McpEventSubscriptionService` 将订阅定义与 SEP-3415 协议检查点（`serverKey`、`cursor`、`recentEventIds` 与防崩溃 `pendingBatch`）统一存入 `job_schedule`（`type = 'mcp.event'`）并将触发记录写入 `job`，支持重启恢复流订阅、遵守 `nextPollMs`（1,000 ms 下限）与 `hasMore` 排空，并在服务禁用、删除或 `serverKey` 变更时安全停流。（验证：unit）
 - AC3 — 事件折叠与断层处理将高频突发事件合并为 `<mcp-events-batch>`、抑制重复 `eventId`，并向唤醒回合显式透出 `truncated: true`。（验证：unit）
 - AC4 — `cherry-tools` 的 `mcp_events_list`、`mcp_events_watch` 与 `mcp_events_unwatch` 在创建守望时强制人工审批、拒绝无人模式动态建订、通过 `AgentSessionDeliveryService` 唤醒原 `AgentSession`，并在 `once` 触发或 `ttl` 到期后自动退订。（验证：unit）
-- AC5 — 常驻 `persistent` 事件触发通过 `runAgentTask` 执行（默认独立会话，支持可选 `reuseSession`），并与“定时任务 / 自动化”界面中的暂停及 Kill Switch 控制整合。（验证：unit | renderer）
+- AC5 — 常驻 `persistent` 事件触发通过 `startAgentSessionRun` 派发执行（默认独立会话，支持通过受约束会话关联实现可选 `reuseSession`，并强制只读审批边界），并与“定时任务 / 自动化”界面中的暂停及 Kill Switch 控制整合。（验证：unit | renderer）
 - AC6 — 事件触发回合通过 `scheduledTriggerFraming.ts` 隔离 `<untrusted-mcp-event-payload>`，默认执行只读与 `notify` 策略，并在连续 `15` 次无人工介入触发后触发熔断器。（验证：unit）
 - AC7 — 内部 `workspace.file_changed`、`terminal.exited` / `terminal.output_matched`、`knowledge.index_ready` 与 `channel.connected` 事件通过共享 SEP-3415 Server 扩展发布。（验证：unit）
 - AC8 — Renderer 自动化与 MCP Server 目录界面展示事件描述符、订阅健康状态（`active` / `paused` / `circuit_open` / `error`）及各语言 `i18next` 本地化文案。（验证：renderer | Electron）

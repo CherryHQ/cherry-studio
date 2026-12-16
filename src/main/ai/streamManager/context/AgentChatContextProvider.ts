@@ -77,6 +77,7 @@ export type ValidatedAgentDispatch = {
   fastMode?: boolean
   headless: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -99,6 +100,7 @@ export type PersistedAgentDispatch = {
 
 export interface AgentSessionTurnAuthority {
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -176,6 +178,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       isHeadless &&
       (authority.autoApproveHeadlessTools === true ||
         (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
+    const readonlyEventTurn =
+      isHeadless && (authority.readonlyEventTurn === true || deliveryMessage?.delivery?.readonlyEventTurn === true)
     const useAgentDefaultModel = isHeadless && !deliveryMessage
     const candidate =
       agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)
@@ -252,6 +256,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       fastMode: req.fastMode,
       headless: isHeadless,
       ...(autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+      ...(readonlyEventTurn ? { readonlyEventTurn: true } : {}),
       ...(permissionModeOverride ? { permissionModeOverride } : {}),
       ...(authority.trustedNotifyChannels !== undefined
         ? { trustedNotifyChannels: authority.trustedNotifyChannels }
@@ -384,6 +389,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         userMessage,
         headless: validated.headless,
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+        ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
         ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
         trustedNotifyChannels: validated.trustedNotifyChannels,
         traceId,
@@ -532,6 +538,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
         headless: validated.headless,
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+        ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
         ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
         trustedNotifyChannels: validated.trustedNotifyChannels,
         messageSnapshot: validated.messageSnapshot,

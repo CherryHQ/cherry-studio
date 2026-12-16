@@ -1375,7 +1375,7 @@
       "cron",
       "interval",
       "once",
-      "mcp_event"
+      "external"
     ],
     "codeCli": {
       "route": "/app/local-agents",

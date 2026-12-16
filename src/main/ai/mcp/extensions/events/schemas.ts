@@ -210,8 +210,8 @@ export function extractSubscriptionId(meta?: Record<string, unknown>): string | 
 }
 
 export type DesktopEventSupport =
-  | { supported: true; preferredMode: 'push' | 'poll' }
-  | { supported: false; preferredMode: null; unsupportedReason: string }
+  | { supported: true; preferredMode: 'push' | 'poll'; supportedModes: Array<'push' | 'poll'> }
+  | { supported: false; preferredMode: null; supportedModes: []; unsupportedReason: string }
 
 /** Enforce SEP-3415 `x-mcp-*` header rules: RFC 9110 token name, `x-mcp-` prefix, safe primitive value. */
 export function validateEventHeader(name: string, value: unknown): EventHeaderValue {
@@ -283,17 +283,24 @@ export function normalizeEventPollMs(pollMs?: number): number {
 export function classifyDesktopEventSupport(descriptor: Pick<EventDescriptor, 'delivery'>): DesktopEventSupport {
   const delivery = descriptor.delivery
   if (!delivery || delivery.length === 0) {
-    return { supported: true, preferredMode: 'push' }
+    return { supported: true, preferredMode: 'push', supportedModes: ['push'] }
   }
-  if (delivery.includes('push')) {
-    return { supported: true, preferredMode: 'push' }
+  const hasPush = delivery.includes('push')
+  const hasPoll = delivery.includes('poll')
+  if (hasPush) {
+    return {
+      supported: true,
+      preferredMode: 'push',
+      supportedModes: hasPoll ? ['push', 'poll'] : ['push']
+    }
   }
-  if (delivery.includes('poll')) {
-    return { supported: true, preferredMode: 'poll' }
+  if (hasPoll) {
+    return { supported: true, preferredMode: 'poll', supportedModes: ['poll'] }
   }
   return {
     supported: false,
     preferredMode: null,
+    supportedModes: [],
     unsupportedReason: 'Desktop client does not support webhook-only MCP events; server must advertise push or poll.'
   }
 }

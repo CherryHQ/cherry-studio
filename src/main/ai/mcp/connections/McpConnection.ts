@@ -83,6 +83,8 @@ export interface McpForwardOptions extends McpCallToolOptions {
   capabilities: ClientCapabilities
   /** Known definition of the forwarded tool; saves a tools/list round trip per call. */
   toolDefinition?: Tool
+  /** Gateway caller fingerprint binding opaque task continuation state to its originating client. */
+  callerKey?: string
 }
 
 /**

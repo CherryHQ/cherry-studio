@@ -126,5 +126,22 @@ describe('cherry-tools mcp_events_*', () => {
 
     const foreign = await client.callTool({ name: 'mcp_events_unwatch', arguments: { subscription_id: 'other' } })
     expect(foreign.isError).toBe(true)
+
+    // readonlyEventTurn blocks mutating mcp_events_unwatch while keeping mcp_events_list allowed.
+    mocks.getInteractionState.mockReturnValue({
+      currentTurn: 'headless',
+      userResponse: 'unavailable',
+      readonlyEventTurn: true
+    })
+    const unwatchCountBefore = mocks.deleteSubscription.mock.calls.length
+    const readonlyUnwatch = await client.callTool({
+      name: 'mcp_events_unwatch',
+      arguments: { subscription_id: 'sub-99' }
+    })
+    expect(readonlyUnwatch.isError).toBe(true)
+    expect(mocks.deleteSubscription).toHaveBeenCalledTimes(unwatchCountBefore)
+
+    const readonlyListed = await client.callTool({ name: 'mcp_events_list', arguments: {} })
+    expect(readonlyListed.isError).not.toBe(true)
   })
 })

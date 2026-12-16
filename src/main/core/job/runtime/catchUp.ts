@@ -86,7 +86,7 @@ function isScheduleOverdue(schedule: JobScheduleSnapshot, lastRunMs: number | nu
     const anchorMs = lastRunMs ?? Date.parse(schedule.createdAt)
     return anchorMs + trigger.ms <= nowMs
   }
-  if (trigger.kind === 'mcp_event') {
+  if (trigger.kind === 'external') {
     return false
   }
   // once: armed in SchedulerService via setTimeout. If it hasn't fired by now,

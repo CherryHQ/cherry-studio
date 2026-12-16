@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   getById: vi.fn(),
+  getInteractionState: vi.fn(),
   listTasks: vi.fn(),
   getTask: vi.fn(),
   cancelTask: vi.fn()
@@ -17,6 +18,9 @@ vi.mock('@application', () => ({
           getTask: mocks.getTask,
           cancelTask: mocks.cancelTask
         }
+      }
+      if (name === 'AgentSessionRuntimeService') {
+        return { getInteractionState: mocks.getInteractionState }
       }
       if (name === 'PreferenceService') return { get: () => false }
       throw new Error(`Unexpected application.get(${name})`)
@@ -46,6 +50,7 @@ describe('cherry-tools mcp_task_* session scoping', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.getById.mockReturnValue({ id: 'sess-1', agentId: 'agent-1' })
+    mocks.getInteractionState.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
   })
 
   async function connectServer() {
@@ -101,5 +106,19 @@ describe('cherry-tools mcp_task_* session scoping', () => {
 
     const cancelDenied = await client.callTool({ name: 'mcp_task_cancel', arguments: { task_id: 'foreign-task' } })
     expect(cancelDenied.isError).toBe(true)
+
+    // readonlyEventTurn blocks mutating mcp_task_cancel while still allowing read-only list/status.
+    mocks.getInteractionState.mockReturnValue({
+      currentTurn: 'headless',
+      userResponse: 'unavailable',
+      readonlyEventTurn: true
+    })
+    const cancelCountBefore = mocks.cancelTask.mock.calls.length
+    const readonlyCancel = await client.callTool({ name: 'mcp_task_cancel', arguments: { task_id: 't-1' } })
+    expect(readonlyCancel.isError).toBe(true)
+    expect(mocks.cancelTask).toHaveBeenCalledTimes(cancelCountBefore)
+
+    const readonlyList = await client.callTool({ name: 'mcp_task_list', arguments: { status: 'active' } })
+    expect(readonlyList.isError).not.toBe(true)
   })
 })

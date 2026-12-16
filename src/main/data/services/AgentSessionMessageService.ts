@@ -3761,6 +3761,7 @@ export class AgentSessionMessageService {
     replyPolicy?: AgentSessionDeliveryReplyPolicy
     wakeupKind?: 'mcp-task' | 'mcp-events'
     autoApproveHeadlessTools?: boolean
+    readonlyEventTurn?: boolean
     permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
     beforePersist?: (tx: DbOrTx) => void
     onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
@@ -3854,6 +3855,7 @@ export class AgentSessionMessageService {
       replyPolicy?: AgentSessionDeliveryReplyPolicy
       wakeupKind?: 'mcp-task' | 'mcp-events'
       autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
     }
   ): AgentSessionMessageEntity {
@@ -3933,6 +3935,7 @@ export class AgentSessionMessageService {
       ...(input.autoApproveHeadlessTools !== undefined
         ? { autoApproveHeadlessTools: input.autoApproveHeadlessTools }
         : {}),
+      ...(input.readonlyEventTurn !== undefined ? { readonlyEventTurn: input.readonlyEventTurn } : {}),
       ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
     }
 

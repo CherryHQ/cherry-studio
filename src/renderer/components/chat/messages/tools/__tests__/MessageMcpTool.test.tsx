@@ -1,7 +1,10 @@
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -429,87 +432,112 @@ describe('MessageMcpTool', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('renders live detached MCP task status bar, updates via IPC, and cancels on click', async () => {
+  it('renders live detached MCP task status bar, updates via DataApi, and cancels on click', async () => {
     const user = userEvent.setup()
     const listeners = new Map<string, Set<(data: unknown) => void>>()
-    const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
-      if (route === 'mcp.task.get') {
-        return {
-          id: 'task-42',
-          serverId: 'srv-docs',
-          serverName: 'Docs MCP',
-          remoteTaskId: 'rem-42',
-          toolName: 'ocr_pdf',
-          agentId: null,
-          sessionId: 'sess-1',
-          topicId: null,
-          status: 'working',
-          statusMessage: 'Page 2 of 10',
-          pollIntervalMs: 1000,
-          ttlMs: 30000,
-          expiresAt: null,
-          detached: true,
-          questionDigest: null,
-          pendingInputRequests: null,
-          result: null,
-          errorText: null,
-          createdAt: 1,
-          updatedAt: 1
-        }
-      }
-      if (route === 'mcp.task.cancel') return true
-      return null
-    })
-    vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
-      const handlers = listeners.get(event) ?? new Set()
-      handlers.add(callback)
-      listeners.set(event, handlers)
-      return () => handlers.delete(callback)
-    })
-
-    render(
-      <MessageMcpTool
-        view={createMcpToolView({
-          serverName: 'Docs MCP',
-          toolName: 'ocr_pdf',
-          rawOutput: {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  mcpTask: {
-                    taskId: 'task-42',
-                    serverName: 'Docs MCP',
-                    toolName: 'ocr_pdf',
-                    status: 'working',
-                    statusMessage: 'Working in background',
-                    detached: true
-                  }
-                })
-              }
-            ]
+    const defaultQueryImpl = mockUseQuery.getMockImplementation()
+    let currentDetail: any = {
+      id: 'task-42',
+      serverId: 'srv-docs',
+      serverName: 'Docs MCP',
+      remoteTaskId: 'rem-42',
+      toolName: 'ocr_pdf',
+      agentId: null,
+      sessionId: 'sess-1',
+      topicId: null,
+      status: 'working',
+      statusMessage: 'Page 2 of 10',
+      pollIntervalMs: 1000,
+      ttlMs: 30000,
+      expiresAt: null,
+      detached: true,
+      questionDigest: null,
+      pendingInputRequests: null,
+      result: null,
+      errorText: null,
+      createdAt: 1,
+      updatedAt: 1
+    }
+    try {
+      mockUseQuery.mockImplementation((path: any) => {
+        const [, bump] = useState(0)
+        if (path === '/mcp-tasks/:id') {
+          return {
+            data: currentDetail,
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn(async () => {
+              bump((n) => n + 1)
+              return currentDetail
+            }),
+            mutate: vi.fn()
           }
-        })}
-      />
-    )
-
-    const statusBar = await screen.findByTestId('detached-mcp-task-task-42')
-    expect(statusBar).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByText('Page 2 of 10')).toBeInTheDocument())
-
-    await user.click(within(statusBar).getByRole('button', { name: 'settings.mcp.tasks.cancel' }))
-    expect(requestSpy).toHaveBeenCalledWith('mcp.task.cancel', { taskId: 'task-42' })
-
-    await act(async () => {
-      listeners.get('mcp.task.updated')?.forEach((fn) =>
-        fn({
-          id: 'task-42',
-          status: 'completed',
-          statusMessage: 'Done 10/10'
-        })
+        }
+        return defaultQueryImpl ? defaultQueryImpl(path) : ({ data: undefined, isLoading: false } as any)
+      })
+      vi.spyOn(dataApiService, 'get').mockImplementation(async (path: string) =>
+        path === '/mcp-tasks/task-42' ? currentDetail : null
       )
-    })
-    expect(screen.getByText('Done 10/10')).toBeInTheDocument()
+      const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
+        if (route === 'mcp.task.cancel') return true
+        return null
+      })
+      vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+        const handlers = listeners.get(event) ?? new Set()
+        handlers.add(callback)
+        listeners.set(event, handlers)
+        return () => handlers.delete(callback)
+      })
+
+      render(
+        <MessageMcpTool
+          view={createMcpToolView({
+            serverName: 'Docs MCP',
+            toolName: 'ocr_pdf',
+            rawOutput: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    mcpTask: {
+                      taskId: 'task-42',
+                      serverName: 'Docs MCP',
+                      toolName: 'ocr_pdf',
+                      status: 'working',
+                      statusMessage: 'Working in background',
+                      detached: true
+                    }
+                  })
+                }
+              ]
+            }
+          })}
+        />
+      )
+
+      const statusBar = await screen.findByTestId('detached-mcp-task-task-42')
+      expect(statusBar).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByText('Page 2 of 10')).toBeInTheDocument())
+
+      await user.click(within(statusBar).getByRole('button', { name: 'settings.mcp.tasks.cancel' }))
+      expect(requestSpy).toHaveBeenCalledWith('mcp.task.cancel', { taskId: 'task-42' })
+
+      currentDetail = {
+        ...currentDetail,
+        status: 'completed',
+        statusMessage: 'Done 10/10'
+      }
+      await act(async () => {
+        MockUseDataApiUtils.emitDataChange([
+          { endpoint: '/mcp-tasks/:id', routeParams: { id: 'task-42' }, entityIds: ['task-42'] }
+        ])
+      })
+      expect(screen.getByText('Done 10/10')).toBeInTheDocument()
+    } finally {
+      if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
+      MockUseDataApiUtils.resetMocks()
+    }
   })
 
   it('filters mcp.tool.call_progress status updates by topicId when scoped', async () => {

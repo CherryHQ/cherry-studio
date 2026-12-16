@@ -49,6 +49,7 @@ import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import {
@@ -499,10 +500,26 @@ async function watchMcpEvent(
   return { content: [{ type: 'text', text: JSON.stringify({ subscription }) }] }
 }
 
+function readonlyEventTurnError(ctx: AutonomyToolsContext, toolName: string): CallToolResult | null {
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
+  if (interaction.readonlyEventTurn !== true) return null
+  return {
+    isError: true,
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify({ ok: false, error: `${READONLY_EVENT_TURN_BLOCK_REASON} (${toolName})` })
+      }
+    ]
+  }
+}
+
 function unwatchMcpEvent(
   ctx: AutonomyToolsContext,
   args: z.output<typeof McpEventsUnwatchInputSchema>
 ): CallToolResult {
+  const blocked = readonlyEventTurnError(ctx, MCP_EVENTS_UNWATCH_TOOL_NAME)
+  if (blocked) return blocked
   const removed = application
     .get('McpEventSubscriptionService')
     .deleteSubscription(args.subscription_id, { agentId: ctx.agentId, sessionId: ctx.sessionId })
@@ -548,6 +565,8 @@ async function cancelSessionMcpTask(
   ctx: AutonomyToolsContext,
   args: z.output<typeof McpTaskCancelInputSchema>
 ): Promise<CallToolResult> {
+  const blocked = readonlyEventTurnError(ctx, MCP_TASK_CANCEL_TOOL_NAME)
+  if (blocked) return blocked
   const cancelled = await application.get('McpTaskService').cancelTask(args.task_id, { sessionId: ctx.sessionId })
   if (!cancelled) {
     return {

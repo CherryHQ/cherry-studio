@@ -1428,7 +1428,7 @@ export class McpRuntimeService extends BaseService {
     serverId: string,
     method: McpForwardMethod,
     params: Record<string, unknown>,
-    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress'>
+    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'>
   ): Promise<McpForwardResult> {
     const server = this.getServerById(serverId)
     if (

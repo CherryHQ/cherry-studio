@@ -45,6 +45,7 @@ export type AcceptSessionDeliveryInput = {
   replyPolicy?: 'none' | 'completion'
   wakeupKind?: 'mcp-task' | 'mcp-events'
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   beforePersist?: (tx: DbOrTx) => void
   onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
