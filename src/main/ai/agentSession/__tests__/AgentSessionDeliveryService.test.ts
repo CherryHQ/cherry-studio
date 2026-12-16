@@ -998,7 +998,9 @@ describe('AgentSessionDeliveryService', () => {
     releaseRuntime()
 
     await expect(purge).resolves.toEqual({ purgedIds: ['expired-session'], hasMore: false, deferredWorkspacePaths: [] })
-    expect(mocks.purgeExpiredByIdsTx).toHaveBeenCalledWith({}, ['expired-session'], 500)
+    expect(mocks.purgeExpiredByIdsTx).toHaveBeenCalledWith({}, ['expired-session'], 500, {
+      purgedSystemWorkspacePaths: expect.any(Array)
+    })
     expect(delivery.isWriteQuiesced).toBe(false)
   })
 
@@ -1154,7 +1156,9 @@ describe('AgentSessionDeliveryService', () => {
       deferredWorkspacePaths: []
     })
     expect(mocks.abortAndDrain).toHaveBeenCalledOnce()
-    expect(mocks.purgeExpiredByIdsTx).toHaveBeenCalledWith({}, ['expired-session'], 500)
+    expect(mocks.purgeExpiredByIdsTx).toHaveBeenCalledWith({}, ['expired-session'], 500, {
+      purgedSystemWorkspacePaths: expect.any(Array)
+    })
   })
 
   it('closes duplicate placeholder runtimes through the delivery owner', async () => {
