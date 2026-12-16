@@ -548,6 +548,31 @@ describe('McpRuntimeService connection ownership', () => {
     if (operation === 'remove') expect(deleteServerMock).toHaveBeenCalledWith(server.id)
   })
 
+  it.each([true, false])(
+    'waits for the same server removal to settle before reporting deletion (commit=%s)',
+    async (commit) => {
+      const service = new McpRuntimeService()
+      const closing = createDeferred<void>()
+      ;(service as any).connections.set(service.getServerKey(server), { close: () => closing.promise })
+      if (!commit) {
+        deleteServerMock.mockImplementationOnce(() => {
+          throw new Error('delete failed')
+        })
+        listServersMock.mockReturnValueOnce({ items: [server] })
+      }
+
+      const removal = service.removeServer(server.id)
+      const result = service.wasRemoved(server.id)
+      expect(await service.wasRemoved('another-server')).toBe(false)
+      expect(await Promise.race([result, Promise.resolve('pending')])).toBe('pending')
+      closing.resolve()
+      if (commit) await removal
+      else await expect(removal).rejects.toThrow('delete failed')
+      expect(await result).toBe(commit)
+      expect(await service.wasRemoved(server.id)).toBe(commit)
+    }
+  )
+
   it('removes a server without waiting for its pending health probe or reconnecting afterward', async () => {
     const service = new McpRuntimeService()
     const health = createDeferred<void>()

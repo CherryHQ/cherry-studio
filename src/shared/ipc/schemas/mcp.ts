@@ -67,6 +67,7 @@ export const mcpRequestSchemas = {
   }),
   // Server lifecycle + per-server queries.
   'mcp.server.remove': defineRoute({ input: serverId, output: z.void() }),
+  'mcp.server.was_removed': defineRoute({ input: serverIdNonEmpty, output: z.boolean() }),
   'mcp.server.restart': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.stop': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.authorize': defineRoute({ input: serverId, output: z.void() }),

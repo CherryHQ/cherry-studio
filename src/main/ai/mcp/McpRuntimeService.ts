@@ -1735,6 +1735,13 @@ export class McpRuntimeService extends BaseService {
     return removal
   }
 
+  public async wasRemoved(serverId: string): Promise<boolean> {
+    // Removal marks the server before closing connections and rolls the mark back if deletion fails.
+    const pending = this.pendingRemovals.get(serverId)
+    if (pending) await pending.catch(() => undefined)
+    return this.removedServerIds.has(serverId)
+  }
+
   private serverRowMayExist(serverId: string): boolean {
     try {
       return mcpServerService.list({ id: serverId }).items.length > 0

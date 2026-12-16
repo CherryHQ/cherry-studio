@@ -99,7 +99,6 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
   const [skillsRevision, setSkillsRevision] = useState(0)
-  const removalSucceededRef = useRef<Promise<boolean> | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
   const versionRequestSeqRef = useRef(0)
@@ -372,12 +371,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       })
       if (!confirmed) return
 
-      const removal = removeMcpServer()
-      removalSucceededRef.current = removal.then(
-        () => true,
-        () => false
-      )
-      await removal
+      await removeMcpServer()
       toast.success(t('settings.mcp.deleteSuccess'))
       void navigate({ to: '/app/marketplace/mcp' })
     } catch (error: any) {
@@ -435,8 +429,14 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           markCapabilityLoaded('prompts')
           markCapabilityLoaded('resources')
         } catch (error: any) {
-          // Closing the connection can reject startup before the removal IPC settles.
-          if (removalSucceededRef.current && (await removalSucceededRef.current)) return
+          // Another window may have closed this connection while removing the server.
+          const removed = await ipcApi
+            .request('mcp.server.was_removed', { serverId: serverForUpdate.id })
+            .catch((cause) => {
+              logger.warn('Failed to check MCP server removal', { cause })
+              return false
+            })
+          if (removed) return
           void popup.error({
             title: t('settings.mcp.startError'),
             content: formatMcpError(error as { message: string }),
