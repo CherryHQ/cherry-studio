@@ -625,3 +625,60 @@ describe('useProviderEndpointActions', () => {
     expect(toast.error).toHaveBeenCalledWith('Unsupported API version')
   })
 })
+
+describe('commitAnthropicApiHost', () => {
+  const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const savedHost = 'https://anthropic.example.com'
+  const dialect = { streamOptions: false }
+
+  function setup(baseUrl: string) {
+    const provider: Provider = {
+      id: 'custom',
+      name: 'Custom',
+      authType: 'api-key',
+      apiKeys: [],
+      isEnabled: true,
+      reportsActualCost: false,
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { baseUrl, dialect } },
+      settings: {}
+    }
+    return renderHook(() => useDraftEndpointActions(provider, '')).result
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it.each([
+    ['ftp://invalid', savedHost],
+    ['  ftp://invalid  ', savedHost],
+    ['not-a-url', savedHost],
+    ['javascript:alert(1)', savedHost],
+    ['ftp://invalid', '']
+  ])('rejects "%s" and restores "%s" without saving', async (draft, previous) => {
+    const result = setup(previous)
+    act(() => result.current.setAnthropicApiHost(draft))
+    await act(async () => {
+      expect(await result.current.commitAnthropicApiHost()).toBe(false)
+    })
+    expect(patchProviderMock).not.toHaveBeenCalled()
+    expect(result.current.anthropicApiHost).toBe(previous)
+    expect(toast.error).toHaveBeenCalledWith('settings.provider.api_host_no_valid')
+  })
+
+  it.each([' https://new.example.com ', 'http://localhost:8080', 'https://proxy.example.com/#', '', '   '])(
+    'saves "%s" preserving dialect or removes the cleared endpoint',
+    async (draft) => {
+      const result = setup(savedHost)
+      await act(async () => {
+        expect(await result.current.commitAnthropicApiHost(draft)).toBe(true)
+      })
+      const baseUrl = draft.trim()
+      expect(patchProviderMock).toHaveBeenCalledWith({
+        endpointConfigs: baseUrl ? { [endpoint]: { baseUrl, dialect } } : {}
+      })
+      expect(result.current.anthropicApiHost).toBe(baseUrl)
+    }
+  )
+})
