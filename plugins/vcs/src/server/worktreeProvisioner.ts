@@ -198,15 +198,14 @@ export function createWorktreeProvisioner(deps: {
       if (state.branchCreatedByCherry && state.createdBranchOid) {
         const checkedOut = parseCheckedOutBranches(await runInRepo(state, ['worktree', 'list', '--porcelain']))
         if (checkedOut.has(state.branch)) return
-        await runInRepo(state, [
-          'update-ref',
-          '--no-deref',
-          '-d',
-          `refs/heads/${state.branch}`,
-          state.createdBranchOid
-        ]).catch((error: unknown) => {
-          logger.warn('Retained a branch after its conditional deletion failed', { branch: state.branch, error })
-        })
+        const ref = `refs/heads/${state.branch}`
+        try {
+          await runInRepo(state, ['update-ref', '--no-deref', '-d', ref, state.createdBranchOid])
+        } catch (error) {
+          // Only a missing or advanced branch completes rollback. A lock failure must keep the journal retryable.
+          const refs = await runInRepo(state, ['for-each-ref', '--format=%(refname) %(objectname)', ref])
+          if (refs.split(/\r?\n/).includes(`${ref} ${state.createdBranchOid}`)) throw error
+        }
       }
     },
 

@@ -325,6 +325,21 @@ describe('worktree provisioner', () => {
     expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
   })
 
+  it('retries rollback after a transient branch lock even after unregistering the missing checkout', async () => {
+    const { path: worktree, state } = await provision({ branch: 'locked-rollback' })
+    await rm(worktree, { recursive: true })
+    const retry = { path: worktree, state, directoryMissing: true }
+    const lock = path.join(state.commonDir, 'refs', 'heads', state.branch + '.lock')
+    await writeFile(lock, '')
+    await expect(provisioner().rollback(retry, call())).rejects.toThrow()
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(worktree)
+    expect(sh(repo, 'rev-parse', 'refs/heads/locked-rollback')).toBe(state.createdBranchOid)
+    await unlink(lock)
+    await provisioner().rollback(retry, call())
+    expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+    await provisioner().rollback(retry, call())
+  })
+
   it('preserves a replacement registered after the host observed a missing worktree', async () => {
     const { path: worktree, state } = await provision()
     sh(repo, 'worktree', 'remove', worktree)
