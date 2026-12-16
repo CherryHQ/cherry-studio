@@ -816,17 +816,17 @@ importers:
         specifier: ^1.7.5
         version: 1.11.0
       '@modelcontextprotocol/client':
-        specifier: 2.4.0
-        version: 2.4.0
+        specifier: 2.5.0
+        version: 2.5.0
       '@modelcontextprotocol/core':
-        specifier: 2.4.0
-        version: 2.4.0
+        specifier: 2.5.0
+        version: 2.5.0
       '@modelcontextprotocol/ext-apps':
         specifier: 2.0.4
-        version: 2.0.4(@modelcontextprotocol/client@2.4.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)
+        version: 2.0.4(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/core@2.5.0)(@modelcontextprotocol/server@2.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)
       '@modelcontextprotocol/server':
-        specifier: 2.4.0
-        version: 2.4.0
+        specifier: 2.5.0
+        version: 2.5.0
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
@@ -1877,7 +1877,7 @@ importers:
     dependencies:
       '@agentclientprotocol/sdk':
         specifier: 2.12.1
-        version: 2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
+        version: 2.12.1(@modelcontextprotocol/server@2.5.0)(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -2369,7 +2369,7 @@ importers:
     dependencies:
       '@agentclientprotocol/sdk':
         specifier: 2.12.1
-        version: 2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
+        version: 2.12.1(@modelcontextprotocol/server@2.5.0)(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -5605,12 +5605,12 @@ packages:
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
 
-  '@modelcontextprotocol/client@2.4.0':
-    resolution: {integrity: sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==}
+  '@modelcontextprotocol/client@2.5.0':
+    resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
     engines: {node: '>=20'}
 
-  '@modelcontextprotocol/core@2.4.0':
-    resolution: {integrity: sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==}
+  '@modelcontextprotocol/core@2.5.0':
+    resolution: {integrity: sha512-rnEcZtyZm/TLb0jmeeHpq4vRGFqUWjwx/6Jrlp3Bd41xAIDD6V27h8E+551bI6NjRIBybN74dUA5rWdKlKeD4A==}
     engines: {node: '>=20'}
 
   '@modelcontextprotocol/ext-apps@2.0.4':
@@ -5641,8 +5641,8 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@modelcontextprotocol/server@2.4.0':
-    resolution: {integrity: sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==}
+  '@modelcontextprotocol/server@2.5.0':
+    resolution: {integrity: sha512-+dFfxiExDbgLF9rvHgEHbgXUwtl2aGjHNcnPZpnlakm8CSqGj6a47tOJhHAvyk2dwiwZurvtszEtmfrfn3iI5g==}
     engines: {node: '>=20'}
 
   '@mozilla/readability@0.6.0':
@@ -17501,11 +17501,11 @@ snapshots:
     dependencies:
       zod: 4.6.6
 
-  '@agentclientprotocol/sdk@2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)':
+  '@agentclientprotocol/sdk@2.12.1(@modelcontextprotocol/server@2.5.0)(zod@4.6.6)':
     dependencies:
       zod: 4.6.6
     optionalDependencies:
-      '@modelcontextprotocol/server': 2.4.0
+      '@modelcontextprotocol/server': 2.5.0
 
   '@ai-sdk/amazon-bedrock@4.0.96(patch_hash=7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee)(zod@4.6.6)':
     dependencies:
@@ -20628,9 +20628,10 @@ snapshots:
 
   '@mixmark-io/domino@2.2.0': {}
 
-  '@modelcontextprotocol/client@2.4.0':
+  '@modelcontextprotocol/client@2.5.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.4.0
+      '@modelcontextprotocol/core': 2.5.0
+      '@opentelemetry/api': 1.9.1
       cross-spawn: 7.0.6
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
@@ -20638,18 +20639,18 @@ snapshots:
       pkce-challenge: 5.0.1
       zod: 4.6.6
 
-  '@modelcontextprotocol/core@2.4.0':
+  '@modelcontextprotocol/core@2.5.0':
     dependencies:
       zod: 4.6.6
 
-  '@modelcontextprotocol/ext-apps@2.0.4(@modelcontextprotocol/client@2.4.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)':
+  '@modelcontextprotocol/ext-apps@2.0.4(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/core@2.5.0)(@modelcontextprotocol/server@2.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)':
     dependencies:
-      '@modelcontextprotocol/client': 2.4.0
-      '@modelcontextprotocol/core': 2.4.0
+      '@modelcontextprotocol/client': 2.5.0
+      '@modelcontextprotocol/core': 2.5.0
       '@standard-schema/spec': 1.1.0
       zod: 4.6.6
     optionalDependencies:
-      '@modelcontextprotocol/server': 2.4.0
+      '@modelcontextprotocol/server': 2.5.0
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
@@ -20725,9 +20726,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@modelcontextprotocol/server@2.4.0':
+  '@modelcontextprotocol/server@2.5.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.4.0
+      '@modelcontextprotocol/core': 2.5.0
+      '@opentelemetry/api': 1.9.1
       zod: 4.6.6
 
   '@mozilla/readability@0.6.0': {}

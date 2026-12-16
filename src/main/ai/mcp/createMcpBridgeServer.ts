@@ -258,15 +258,26 @@ export function createMcpBridgeServer(
 
     try {
       logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
-      const result = await application.get('McpRuntimeService').callTool({
-        serverId: serverConfig.id,
-        name: request.params.name,
-        args: request.params.arguments,
-        audience,
-        onProgress,
-        signal,
-        interactionContext
-      })
+      const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
+      const result = taskService
+        ? await taskService.callToolWithTaskSupport({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience,
+            onProgress,
+            signal,
+            interactionContext
+          })
+        : await application.get('McpRuntimeService').callTool({
+            serverId: serverConfig.id,
+            name: request.params.name,
+            args: request.params.arguments,
+            audience,
+            onProgress,
+            signal,
+            interactionContext
+          })
       return mcpLegacyResult(result)
     } catch (error) {
       if (isMcpCancellation(error, signal)) {

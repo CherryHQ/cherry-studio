@@ -1,0 +1,1002 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { and, desc, eq, type SQL } from 'drizzle-orm'
+
+import { application } from '@application'
+import { agentChannelService } from '@data/services/AgentChannelService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { mcpServerService } from '@data/services/McpServerService'
+import { loggerService } from '@logger'
+import { frameMcpEventsBatch } from '@main/ai/agents/scheduledTriggerFraming'
+import {
+  classifyDesktopEventSupport,
+  type EventOccurrence,
+  isPermanentEventRpcError,
+  type McpEventStreamNotification,
+  normalizeEventPollMs,
+  validateEventArgumentsAgainstSchema
+} from '@main/ai/mcp/extensions/events'
+import {
+  CHERRY_INTERNAL_EVENTS_SERVER_ID,
+  CHERRY_INTERNAL_EVENTS_SERVER_KEY,
+  CHERRY_INTERNAL_EVENTS_SERVER_NAME,
+  cherryInternalEventBus
+} from '@main/ai/mcp/servers/cherryInternalEvents'
+import { startAgentSessionRun } from '@main/ai/streamManager'
+import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { mcpEventSubscriptionTable, type McpEventSubscriptionRow } from '@main/data/db/schemas/mcpEventSubscription'
+import type {
+  McpEventCatalogItem,
+  McpEventDeliveryMode,
+  McpEventPermissionProfile,
+  McpEventSubscriptionLifecycle,
+  McpEventSubscriptionScope,
+  McpEventSubscriptionStatus,
+  McpEventSubscriptionSummary
+} from '@shared/types/mcpEvents'
+
+const logger = loggerService.withContext('McpEventSubscriptionService')
+
+export const MCP_EVENTS_CIRCUIT_BREAKER_LIMIT = 15
+export const DEFAULT_EVENT_DEBOUNCE_MS = 3_000
+const MAX_EVENT_DEBOUNCE_MS = 10_000
+const RECENT_EVENT_ID_WINDOW = 200
+const STREAM_RECONNECT_MAX_BACKOFF_MS = 30_000
+
+interface BufferedBatch {
+  events: EventOccurrence[]
+  truncated: boolean
+  timer?: ReturnType<typeof setTimeout>
+}
+
+interface RunnerState {
+  controller: AbortController
+  streamId?: string
+  closeStream?: () => void
+  heartbeatMs?: number
+  lastHeartbeatAt: number
+  lastHeartbeatReset?: () => void
+  internalUnsub?: () => void
+}
+
+export interface CreateMcpEventSubscriptionInput {
+  scope: McpEventSubscriptionScope
+  agentId: string
+  sessionId?: string | null
+  serverId: string
+  eventName: string
+  arguments?: Record<string, unknown>
+  lifecycle: McpEventSubscriptionLifecycle
+  ttlMs?: number
+  debounceMs?: number
+  instruction: string
+  reuseSession?: boolean
+  permissionProfile?: McpEventPermissionProfile
+}
+
+function rowToSummary(row: McpEventSubscriptionRow): McpEventSubscriptionSummary {
+  return {
+    id: row.id,
+    scope: row.scope as McpEventSubscriptionScope,
+    agentId: row.agentId,
+    sessionId: row.sessionId ?? null,
+    serverId: row.serverId,
+    serverName: row.serverName,
+    eventName: row.eventName,
+    deliveryMode: row.deliveryMode as McpEventDeliveryMode,
+    lifecycle: row.lifecycle as McpEventSubscriptionLifecycle,
+    expiresAt: row.expiresAt ?? null,
+    debounceMs: row.debounceMs,
+    instruction: row.instruction,
+    reuseSession: row.reuseSession,
+    permissionProfile: row.permissionProfile as McpEventPermissionProfile,
+    consecutiveAutoFires: row.consecutiveAutoFires,
+    status: row.status as McpEventSubscriptionStatus,
+    lastError: row.lastError ?? null,
+    lastFiredAt: row.lastFiredAt ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  }
+}
+
+/**
+ * Persistent coordinator for SEP-3415 MCP Events subscriptions:
+ * auto-connects push streams with heartbeat watchdogs and polling fallback (>= 1,000 ms floor),
+ * deduplicates and debounces event bursts into tainted batches, enforces consecutive-turn
+ * circuit breaking (limit 15), and tears down cleanly on server disable or `serverKey` change.
+ */
+@Injectable('McpEventSubscriptionService')
+@ServicePhase(Phase.WhenReady)
+@DependsOn(['DbService', 'McpRuntimeService', 'AgentSessionDeliveryService', 'IpcApiService'])
+export class McpEventSubscriptionService extends BaseService {
+  private readonly runners = new Map<string, RunnerState>()
+  private readonly streamIndex = new Map<string, string>()
+  private readonly batches = new Map<string, BufferedBatch>()
+  private stopping = false
+
+  protected override onInit(): void {
+    this.stopping = false
+    const runtime = application.get('McpRuntimeService')
+    this.registerDisposable(
+      runtime.onEventStreamNotification(({ serverId, notification }) => {
+        this.handleStreamNotification(serverId, notification)
+      })
+    )
+    this.registerDisposable(
+      mcpServerService.onChanged((serverId) => {
+        this.handleServerConfigChanged(serverId)
+      })
+    )
+    const disposeInternalListChanged = cherryInternalEventBus.onListChanged(() => {
+      if (this.stopping) return
+      try {
+        this.recoverActiveSubscriptions()
+      } catch {
+        // Ignore list_changed notifications before DbService is available in isolated tests.
+      }
+    })
+    this.registerDisposable({ dispose: disposeInternalListChanged })
+  }
+
+  protected override async onAllReady(): Promise<void> {
+    if (this.stopping) return
+    this.recoverActiveSubscriptions()
+  }
+
+  protected override async onStop(): Promise<void> {
+    this.stopping = true
+    for (const id of [...this.runners.keys()]) this.stopRunner(id)
+    for (const batch of this.batches.values()) {
+      if (batch.timer) clearTimeout(batch.timer)
+    }
+    this.batches.clear()
+  }
+
+  public async listCatalog(serverId?: string, signal?: AbortSignal): Promise<McpEventCatalogItem[]> {
+    const items: McpEventCatalogItem[] = []
+    if (!serverId || serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
+      for (const descriptor of cherryInternalEventBus.listEvents()) {
+        const support = classifyDesktopEventSupport(descriptor)
+        items.push({
+          serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+          serverName: CHERRY_INTERNAL_EVENTS_SERVER_NAME,
+          name: descriptor.name,
+          title: descriptor.title,
+          description: descriptor.description,
+          inputSchema: descriptor.inputSchema,
+          payloadSchema: descriptor.payloadSchema,
+          delivery: descriptor.delivery,
+          supported: support.supported,
+          preferredMode: support.preferredMode,
+          ...(support.supported ? {} : { unsupportedReason: support.unsupportedReason })
+        })
+      }
+      if (serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) return items
+    }
+
+    const catalog = application.get('McpCatalogService')
+    let servers: ReturnType<typeof mcpServerService.list>['items']
+    if (serverId) {
+      try {
+        servers = [mcpServerService.getById(serverId)]
+      } catch {
+        return []
+      }
+    } else {
+      servers = mcpServerService.list({ isActive: true }).items
+    }
+    for (const server of servers) {
+      if (!server.isActive) continue
+      try {
+        const events = await catalog.listEvents(server.id, signal)
+        for (const descriptor of events) {
+          items.push({
+            serverId: server.id,
+            serverName: server.name,
+            name: descriptor.name,
+            title: descriptor.title,
+            description: descriptor.description,
+            inputSchema: descriptor.inputSchema,
+            payloadSchema: descriptor.payloadSchema,
+            delivery: descriptor.delivery,
+            supported: descriptor.desktopSupport.supported,
+            preferredMode: descriptor.desktopSupport.preferredMode,
+            ...(descriptor.desktopSupport.supported
+              ? {}
+              : { unsupportedReason: descriptor.desktopSupport.unsupportedReason })
+          })
+        }
+      } catch (error) {
+        logger.debug('Skipping event discovery on unavailable MCP server', { serverId: server.id, error })
+      }
+    }
+    return items
+  }
+
+  public async createSubscription(input: CreateMcpEventSubscriptionInput): Promise<McpEventSubscriptionSummary> {
+    const identity = this.resolveServerIdentity(input.serverId)
+    if (!identity || !identity.isActive) {
+      throw new Error(`MCP server unavailable or disabled: ${input.serverId}`)
+    }
+
+    const catalog = await this.listCatalog(input.serverId)
+    const descriptor = catalog.find((item) => item.name === input.eventName)
+    if (!descriptor) {
+      throw new Error(`Event "${input.eventName}" is not published by server "${identity.name}"`)
+    }
+    if (!descriptor.supported || !descriptor.preferredMode) {
+      throw new Error(descriptor.unsupportedReason ?? `Event "${input.eventName}" is unsupported on desktop`)
+    }
+    if (identity.id === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
+      cherryInternalEventBus.validateArguments(input.eventName, input.arguments)
+    }
+    validateEventArgumentsAgainstSchema(input.eventName, descriptor.inputSchema, input.arguments)
+
+    const createdAt = Date.now()
+    const expiresAt =
+      input.lifecycle === 'ttl' && input.ttlMs && input.ttlMs > 0 ? createdAt + Math.trunc(input.ttlMs) : null
+    const debounceMs = Math.min(
+      MAX_EVENT_DEBOUNCE_MS,
+      Math.max(200, Math.trunc(input.debounceMs ?? DEFAULT_EVENT_DEBOUNCE_MS))
+    )
+
+    const row = application.get('DbService').withWriteTx((tx) =>
+      tx
+        .insert(mcpEventSubscriptionTable)
+        .values({
+          scope: input.scope,
+          agentId: input.agentId,
+          sessionId: input.scope === 'session' ? (input.sessionId ?? null) : null,
+          serverId: identity.id,
+          serverName: identity.name,
+          serverKey: identity.serverKey,
+          eventName: input.eventName,
+          argumentsJson: input.arguments ?? null,
+          deliveryMode: descriptor.preferredMode!,
+          lifecycle: input.lifecycle,
+          expiresAt,
+          debounceMs,
+          instruction: input.instruction.trim(),
+          reuseSession: input.reuseSession ?? false,
+          permissionProfile: input.permissionProfile ?? 'readonly_notify',
+          recentEventIdsJson: [],
+          consecutiveAutoFires: 0,
+          status: 'active',
+          createdAt,
+          updatedAt: createdAt
+        })
+        .returning()
+        .get()
+    )
+
+    this.emitUpdated(row)
+    this.startRunner(row)
+    return rowToSummary(row)
+  }
+
+  public listSubscriptions(filter?: {
+    agentId?: string
+    sessionId?: string
+    status?: McpEventSubscriptionStatus
+  }): McpEventSubscriptionSummary[] {
+    const conditions: SQL[] = []
+    if (filter?.agentId !== undefined) conditions.push(eq(mcpEventSubscriptionTable.agentId, filter.agentId))
+    if (filter?.sessionId !== undefined) conditions.push(eq(mcpEventSubscriptionTable.sessionId, filter.sessionId))
+    if (filter?.status !== undefined) conditions.push(eq(mcpEventSubscriptionTable.status, filter.status))
+
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(conditions.length ? and(...conditions) : undefined)
+      .orderBy(desc(mcpEventSubscriptionTable.updatedAt))
+      .all()
+
+    return rows.map(rowToSummary)
+  }
+
+  public pauseSubscription(subscriptionId: string, reason?: string): boolean {
+    const updated = application.get('DbService').withWriteTx((tx) => {
+      const current = tx
+        .select()
+        .from(mcpEventSubscriptionTable)
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .get()
+      if (!current || current.status === 'completed') return null
+      return tx
+        .update(mcpEventSubscriptionTable)
+        .set({
+          status: 'paused',
+          ...(reason !== undefined ? { lastError: reason } : {})
+        })
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .returning()
+        .get()
+    })
+    if (!updated) return false
+    this.stopRunner(subscriptionId)
+    this.clearPendingBatch(subscriptionId)
+    this.emitUpdated(updated)
+    return true
+  }
+
+  public resumeSubscription(subscriptionId: string): boolean {
+    const current = this.findRow(subscriptionId)
+    if (!current || current.status === 'completed') return false
+    const identity = this.resolveServerIdentity(current.serverId)
+    if (!identity || !identity.isActive) return false
+
+    const resetCursor = identity.serverKey !== current.serverKey
+    const updated = application.get('DbService').withWriteTx((tx) =>
+      tx
+        .update(mcpEventSubscriptionTable)
+        .set({
+          status: 'active',
+          serverName: identity.name,
+          serverKey: identity.serverKey,
+          ...(resetCursor ? { cursor: null } : {}),
+          consecutiveAutoFires: 0,
+          lastError: null
+        })
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .returning()
+        .get()
+    )
+    if (!updated) return false
+    this.emitUpdated(updated)
+    this.startRunner(updated)
+    return true
+  }
+
+  public deleteSubscription(subscriptionId: string, ownership?: { agentId?: string; sessionId?: string }): boolean {
+    const existing = this.findRow(subscriptionId)
+    if (!existing) return false
+    if (ownership?.agentId !== undefined && existing.agentId !== ownership.agentId) return false
+    if (
+      ownership?.sessionId !== undefined &&
+      existing.scope === 'session' &&
+      existing.sessionId !== ownership.sessionId
+    ) {
+      return false
+    }
+
+    this.stopRunner(subscriptionId)
+    this.clearPendingBatch(subscriptionId)
+    const deleted = application
+      .get('DbService')
+      .withWriteTx((tx) =>
+        tx.delete(mcpEventSubscriptionTable).where(eq(mcpEventSubscriptionTable.id, subscriptionId)).returning().get()
+      )
+    if (deleted) {
+      this.emitUpdated({ ...deleted, status: 'completed' })
+    }
+    return Boolean(deleted)
+  }
+
+  public killAll(): number {
+    const active = application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.status, 'active'))
+      .all()
+
+    let count = 0
+    for (const row of active) {
+      if (this.pauseSubscription(row.id, 'Paused via global Kill Switch')) count++
+    }
+    return count
+  }
+
+  public recoverActiveSubscriptions(): void {
+    const activeRows = application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.status, 'active'))
+      .all()
+
+    const now = Date.now()
+    for (const row of activeRows) {
+      if (row.expiresAt !== null && row.expiresAt <= now) {
+        this.markCompleted(row.id)
+        continue
+      }
+      const identity = this.resolveServerIdentity(row.serverId)
+      if (!identity || !identity.isActive || identity.serverKey !== row.serverKey) {
+        this.invalidateForServerChange(row.id, 'MCP server disabled, removed, or reconfigured; subscription paused')
+        continue
+      }
+      if (row.serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID && !cherryInternalEventBus.getDescriptor(row.eventName)) {
+        // Provider may have unregistered dynamically; release runner until it re-registers.
+        this.stopRunner(row.id)
+        continue
+      }
+      this.startRunner(row)
+    }
+  }
+
+  /** Exposed primarily for deterministic unit testing and internal event injection. */
+  public ingestOccurrences(
+    subscriptionId: string,
+    occurrences: readonly EventOccurrence[],
+    opts?: { cursor?: string; truncated?: boolean }
+  ): void {
+    const row = this.findRow(subscriptionId)
+    if (!row || row.status !== 'active') return
+
+    const existingBatch = this.batches.get(subscriptionId)
+    const seen = new Set<string>([
+      ...(row.recentEventIdsJson ?? []),
+      ...(existingBatch?.events.map((item) => item.eventId) ?? [])
+    ])
+    const fresh: EventOccurrence[] = []
+    for (const evt of occurrences) {
+      if (seen.has(evt.eventId)) continue
+      seen.add(evt.eventId)
+      fresh.push(evt)
+    }
+
+    const updatedRecent = [...seen].slice(-RECENT_EVENT_ID_WINDOW)
+    application.get('DbService').withWriteTx((tx) =>
+      tx
+        .update(mcpEventSubscriptionTable)
+        .set({
+          ...(opts?.cursor !== undefined ? { cursor: opts.cursor } : {}),
+          recentEventIdsJson: updatedRecent
+        })
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .run()
+    )
+
+    if (fresh.length === 0 && !opts?.truncated) return
+
+    const batch = existingBatch ?? { events: [], truncated: false }
+    batch.events.push(...fresh)
+    if (opts?.truncated) batch.truncated = true
+    this.batches.set(subscriptionId, batch)
+
+    if (!batch.timer) {
+      batch.timer = setTimeout(
+        () => {
+          batch.timer = undefined
+          void this.flushBatch(subscriptionId).catch((error) => {
+            logger.error('Failed to flush MCP events batch', { subscriptionId, error })
+          })
+        },
+        Math.max(50, row.debounceMs)
+      )
+    }
+  }
+
+  public async flushBatch(subscriptionId: string): Promise<void> {
+    const batch = this.batches.get(subscriptionId)
+    if (!batch) return
+    this.batches.delete(subscriptionId)
+    if (batch.timer) clearTimeout(batch.timer)
+    if (batch.events.length === 0 && !batch.truncated) return
+
+    const row = this.findRow(subscriptionId)
+    if (!row || row.status !== 'active') return
+
+    if (row.expiresAt !== null && row.expiresAt <= Date.now()) {
+      this.markCompleted(row.id)
+      return
+    }
+
+    if (row.consecutiveAutoFires >= MCP_EVENTS_CIRCUIT_BREAKER_LIMIT) {
+      this.tripCircuitBreaker(row.id)
+      return
+    }
+
+    const now = Date.now()
+    const nextFires = row.consecutiveAutoFires + 1
+    const shouldCompleteAfterFire = row.lifecycle === 'once'
+
+    const updated = application.get('DbService').withWriteTx((tx) => {
+      const current = tx
+        .select()
+        .from(mcpEventSubscriptionTable)
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .get()
+      if (!current || current.status !== 'active') return null
+      return tx
+        .update(mcpEventSubscriptionTable)
+        .set({
+          consecutiveAutoFires: nextFires,
+          lastFiredAt: now,
+          status: shouldCompleteAfterFire ? 'completed' : 'active'
+        })
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .returning()
+        .get()
+    })
+    if (!updated) return
+
+    if (shouldCompleteAfterFire) {
+      this.stopRunner(subscriptionId)
+    }
+    this.emitUpdated(updated)
+
+    const content = frameMcpEventsBatch({
+      subscriptionId: updated.id,
+      scope: updated.scope as McpEventSubscriptionScope,
+      serverId: updated.serverId,
+      serverName: updated.serverName,
+      eventName: updated.eventName,
+      instruction: updated.instruction,
+      truncated: batch.truncated,
+      permissionProfile: updated.permissionProfile as McpEventPermissionProfile,
+      events: batch.events.map((evt) => ({
+        eventId: evt.eventId,
+        occurredAt: evt.timestamp,
+        data: evt.data
+      }))
+    })
+
+    if (updated.scope === 'session' && updated.sessionId) {
+      application.get('AgentSessionDeliveryService').accept({
+        senderAgentId: updated.agentId,
+        senderSessionId: updated.sessionId,
+        receiverSessionId: updated.sessionId,
+        content,
+        replyPolicy: 'none'
+      })
+      return
+    }
+
+    await this.dispatchStandingTrigger(updated, content)
+  }
+
+  private async dispatchStandingTrigger(row: McpEventSubscriptionRow, content: string): Promise<void> {
+    let targetSessionId = row.reuseSession ? row.stickySessionId : null
+    if (targetSessionId) {
+      try {
+        const existing = agentSessionService.getById(targetSessionId)
+        if (existing.agentId !== row.agentId) targetSessionId = null
+      } catch {
+        targetSessionId = null
+      }
+    }
+
+    if (!targetSessionId) {
+      const created = agentSessionService.create(
+        {
+          agentId: row.agentId,
+          name: `${row.serverName}: ${row.eventName}`,
+          workspace: { type: 'system' }
+        },
+        'conversation'
+      )
+      targetSessionId = created.id
+      if (row.reuseSession) {
+        application
+          .get('DbService')
+          .withWriteTx((tx) =>
+            tx
+              .update(mcpEventSubscriptionTable)
+              .set({ stickySessionId: targetSessionId })
+              .where(eq(mcpEventSubscriptionTable.id, row.id))
+              .run()
+          )
+      }
+    }
+
+    const trustedNotifyChannels = agentChannelService
+      .listChannels({ agentId: row.agentId })
+      .filter((ch) => ch.isActive)
+      .map((ch) => ({ id: ch.id, type: ch.type }))
+
+    await startAgentSessionRun({
+      sessionId: targetSessionId,
+      userParts: [{ type: 'text', text: content }],
+      listeners: [],
+      headless: true,
+      autoApproveHeadlessTools: row.permissionProfile === 'elevated',
+      trustedNotifyChannels,
+      requireIdle: { expectedAgentId: row.agentId }
+    })
+  }
+
+  private startRunner(row: McpEventSubscriptionRow): void {
+    if (this.stopping || this.runners.has(row.id) || row.status !== 'active') return
+
+    const controller = new AbortController()
+    const state: RunnerState = {
+      controller,
+      lastHeartbeatAt: Date.now()
+    }
+    this.runners.set(row.id, state)
+
+    if (row.serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
+      if (!cherryInternalEventBus.getDescriptor(row.eventName)) {
+        this.runners.delete(row.id)
+        return
+      }
+      const args = row.argumentsJson ?? undefined
+      if (!cherryInternalEventBus.isDemandDriven(row.eventName)) {
+        const initial = cherryInternalEventBus.poll(row.eventName, {
+          ...(row.cursor ? { cursor: row.cursor } : {}),
+          maxEvents: 200
+        })
+        if (initial.events.length > 0 || initial.truncated) {
+          this.ingestOccurrences(row.id, initial.events, {
+            ...(initial.cursor !== null ? { cursor: initial.cursor } : {}),
+            truncated: initial.truncated
+          })
+        }
+      }
+      try {
+        state.internalUnsub = cherryInternalEventBus.subscribe(
+          row.eventName,
+          (entry) => {
+            this.ingestOccurrences(row.id, [entry.event], { cursor: String(entry.seq) })
+          },
+          args
+        )
+      } catch (error) {
+        this.runners.delete(row.id)
+        const reason = error instanceof Error ? error.message : String(error)
+        logger.warn('Failed to attach internal MCP event subscription; pausing', { subscriptionId: row.id, error })
+        this.pauseSubscription(row.id, reason)
+      }
+      return
+    }
+
+    void this.runExternalLoop(row.id, state).finally(() => {
+      this.cleanupStreamRegistration(state)
+      if (this.runners.get(row.id) === state) this.runners.delete(row.id)
+    })
+  }
+
+  private handlePermanentExternalError(subscriptionId: string, error: unknown, mode: 'stream' | 'poll'): boolean {
+    if (!isPermanentEventRpcError(error)) return false
+    const message = error instanceof Error ? error.message : String(error)
+    logger.warn(`Permanent MCP event ${mode} error; pausing subscription`, { subscriptionId, message })
+    this.pauseSubscription(subscriptionId, message)
+    return true
+  }
+
+  private async runExternalLoop(subscriptionId: string, state: RunnerState): Promise<void> {
+    const runtime = application.get('McpRuntimeService')
+    let backoffAttempt = 0
+
+    while (!state.controller.signal.aborted && !this.stopping) {
+      const row = this.findRow(subscriptionId)
+      if (!row || row.status !== 'active') return
+      if (row.expiresAt !== null && row.expiresAt <= Date.now()) {
+        this.markCompleted(row.id)
+        return
+      }
+
+      if (row.deliveryMode === 'push') {
+        try {
+          const opened = await runtime.openEventStream(
+            row.serverId,
+            {
+              name: row.eventName,
+              ...(row.argumentsJson ? { arguments: row.argumentsJson } : {}),
+              ...(row.cursor ? { cursor: row.cursor } : {})
+            },
+            state.controller.signal
+          )
+          backoffAttempt = 0
+          state.streamId = opened.streamId
+          state.closeStream = opened.close
+          state.heartbeatMs = opened.heartbeatMs
+          state.lastHeartbeatAt = Date.now()
+          this.streamIndex.set(`${row.serverId}\u0000${opened.streamId}`, row.id)
+
+          if (opened.truncated) {
+            this.ingestOccurrences(row.id, [], {
+              ...(opened.cursor !== null ? { cursor: opened.cursor } : {}),
+              truncated: true
+            })
+          } else if (opened.cursor !== null && opened.cursor !== row.cursor) {
+            this.updateCursor(row.id, opened.cursor)
+          }
+
+          const watchdogMs = opened.heartbeatMs ? Math.max(opened.heartbeatMs * 2.5, 2_000) : 60_000
+          const closedReason = await Promise.race([
+            this.waitStreamHealthy(state, watchdogMs, row.expiresAt),
+            opened.done.then(() => 'terminated' as const)
+          ])
+          opened.close()
+          state.closeStream = undefined
+          this.cleanupStreamRegistration(state)
+          if (closedReason === 'aborted') return
+        } catch (error) {
+          if (state.controller.signal.aborted || this.stopping) return
+          if (this.handlePermanentExternalError(subscriptionId, error, 'stream')) return
+          logger.warn('MCP event stream interrupted; backing off before reconnect', {
+            subscriptionId,
+            error
+          })
+          const waitMs = Math.min(1_000 * 2 ** backoffAttempt, STREAM_RECONNECT_MAX_BACKOFF_MS)
+          backoffAttempt++
+          await delay(waitMs, undefined, { signal: state.controller.signal }).catch(() => undefined)
+        }
+        continue
+      }
+
+      // Poll delivery: drain `hasMore: true` pages immediately, then honor `nextPollMs` (>= 1,000 ms floor).
+      let pollSleepMs = normalizeEventPollMs()
+      try {
+        let hasMore = true
+        while (hasMore && !state.controller.signal.aborted) {
+          const latest = this.findRow(subscriptionId)
+          if (!latest || latest.status !== 'active') return
+          const result = await runtime.pollEvents(
+            latest.serverId,
+            {
+              name: latest.eventName,
+              ...(latest.argumentsJson ? { arguments: latest.argumentsJson } : {}),
+              ...(latest.cursor ? { cursor: latest.cursor } : {})
+            },
+            state.controller.signal
+          )
+          pollSleepMs = normalizeEventPollMs(result.nextPollMs)
+          if (result.events.length > 0 || result.truncated) {
+            this.ingestOccurrences(latest.id, result.events, {
+              ...(result.cursor !== null ? { cursor: result.cursor } : {}),
+              truncated: result.truncated
+            })
+          } else if (result.cursor !== null && result.cursor !== latest.cursor) {
+            this.updateCursor(latest.id, result.cursor)
+          }
+          hasMore = Boolean(result.hasMore)
+        }
+      } catch (error) {
+        if (state.controller.signal.aborted || this.stopping) return
+        if (this.handlePermanentExternalError(subscriptionId, error, 'poll')) return
+        logger.warn('MCP event poll failed; retrying', { subscriptionId, error })
+      }
+      const latestForSleep = this.findRow(subscriptionId)
+      if (!latestForSleep || latestForSleep.status !== 'active') return
+      const sleepMs =
+        latestForSleep.expiresAt !== null
+          ? Math.min(pollSleepMs, Math.max(10, latestForSleep.expiresAt - Date.now()))
+          : pollSleepMs
+      await delay(sleepMs, undefined, { signal: state.controller.signal }).catch(() => undefined)
+    }
+  }
+
+  private async waitStreamHealthy(
+    state: RunnerState,
+    watchdogMs: number,
+    expiresAt: number | null
+  ): Promise<'stalled' | 'terminated' | 'aborted'> {
+    while (!state.controller.signal.aborted) {
+      const remainingTtl = expiresAt !== null ? Math.max(10, expiresAt - Date.now()) : Infinity
+      const waitMs = Math.min(watchdogMs, remainingTtl)
+      const stepAbort = new AbortController()
+      let terminated = false
+      state.lastHeartbeatReset = () => {
+        state.lastHeartbeatAt = Date.now()
+        stepAbort.abort('heartbeat')
+      }
+      const prevStreamId = state.streamId
+      try {
+        await delay(waitMs, undefined, {
+          signal: AbortSignal.any([state.controller.signal, stepAbort.signal])
+        })
+        if (expiresAt !== null && Date.now() >= expiresAt) return 'terminated'
+        if (Date.now() - state.lastHeartbeatAt >= watchdogMs) return 'stalled'
+      } catch {
+        if (state.controller.signal.aborted) return 'aborted'
+        if (state.streamId !== prevStreamId) terminated = true
+      } finally {
+        state.lastHeartbeatReset = undefined
+      }
+      if (terminated) return 'terminated'
+    }
+    return 'aborted'
+  }
+
+  private updateCursor(subscriptionId: string, cursor: string): void {
+    application
+      .get('DbService')
+      .withWriteTx((tx) =>
+        tx
+          .update(mcpEventSubscriptionTable)
+          .set({ cursor })
+          .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+          .run()
+      )
+  }
+
+  private handleStreamNotification(serverId: string, notification: McpEventStreamNotification): void {
+    const subscriptionId = this.streamIndex.get(`${serverId}\u0000${notification.streamId}`)
+    if (!subscriptionId) return
+    const state = this.runners.get(subscriptionId)
+    if (!state) return
+
+    if (notification.kind === 'active') {
+      if (notification.heartbeatMs) state.heartbeatMs = notification.heartbeatMs
+      state.lastHeartbeatReset?.()
+      if (notification.truncated) {
+        this.ingestOccurrences(subscriptionId, [], {
+          ...(notification.cursor !== null ? { cursor: notification.cursor } : {}),
+          truncated: true
+        })
+      } else if (notification.cursor !== null) {
+        this.updateCursor(subscriptionId, notification.cursor)
+      }
+      return
+    }
+    if (notification.kind === 'heartbeat') {
+      state.lastHeartbeatReset?.()
+      if (notification.cursor) this.updateCursor(subscriptionId, notification.cursor)
+      return
+    }
+    if (notification.kind === 'event') {
+      state.lastHeartbeatReset?.()
+      const cursor = notification.cursor ?? notification.event.cursor ?? undefined
+      this.ingestOccurrences(subscriptionId, [notification.event], {
+        ...(cursor ? { cursor } : {})
+      })
+      return
+    }
+    if (notification.kind === 'error') {
+      state.lastHeartbeatReset?.()
+      logger.warn('Recoverable MCP event stream error', {
+        subscriptionId,
+        code: notification.code,
+        message: notification.message
+      })
+      return
+    }
+    if (notification.kind === 'terminated') {
+      state.closeStream?.()
+      state.closeStream = undefined
+      this.cleanupStreamRegistration(state)
+      state.streamId = undefined
+      state.lastHeartbeatReset?.()
+    }
+  }
+
+  private handleServerConfigChanged(serverId: string): void {
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(and(eq(mcpEventSubscriptionTable.serverId, serverId), eq(mcpEventSubscriptionTable.status, 'active')))
+      .all()
+    if (rows.length === 0) return
+
+    const identity = this.resolveServerIdentity(serverId)
+    for (const row of rows) {
+      if (!identity || !identity.isActive || identity.serverKey !== row.serverKey) {
+        this.invalidateForServerChange(
+          row.id,
+          'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared'
+        )
+      }
+    }
+  }
+
+  private invalidateForServerChange(subscriptionId: string, reason: string): void {
+    this.stopRunner(subscriptionId)
+    this.clearPendingBatch(subscriptionId)
+    const updated = application.get('DbService').withWriteTx((tx) =>
+      tx
+        .update(mcpEventSubscriptionTable)
+        .set({
+          status: 'paused',
+          cursor: null,
+          lastError: reason
+        })
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .returning()
+        .get()
+    )
+    if (updated) this.emitUpdated(updated)
+  }
+
+  private tripCircuitBreaker(subscriptionId: string): void {
+    this.stopRunner(subscriptionId)
+    this.clearPendingBatch(subscriptionId)
+    const updated = application.get('DbService').withWriteTx((tx) =>
+      tx
+        .update(mcpEventSubscriptionTable)
+        .set({
+          status: 'circuit_open',
+          lastError: `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires`
+        })
+        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .returning()
+        .get()
+    )
+    if (updated) this.emitUpdated(updated)
+  }
+
+  private markCompleted(subscriptionId: string): void {
+    this.stopRunner(subscriptionId)
+    this.clearPendingBatch(subscriptionId)
+    const updated = application
+      .get('DbService')
+      .withWriteTx((tx) =>
+        tx
+          .update(mcpEventSubscriptionTable)
+          .set({ status: 'completed' })
+          .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+          .returning()
+          .get()
+      )
+    if (updated) this.emitUpdated(updated)
+  }
+
+  private stopRunner(subscriptionId: string): void {
+    const state = this.runners.get(subscriptionId)
+    if (!state) return
+    state.internalUnsub?.()
+    state.closeStream?.()
+    state.closeStream = undefined
+    state.controller.abort(new DOMException('Subscription stopped', 'AbortError'))
+    this.cleanupStreamRegistration(state)
+    this.runners.delete(subscriptionId)
+  }
+
+  private cleanupStreamRegistration(state: RunnerState): void {
+    if (!state.streamId) return
+    for (const [key, id] of this.streamIndex) {
+      if (key.endsWith(`\u0000${state.streamId}`)) {
+        this.streamIndex.delete(key)
+        void id
+      }
+    }
+  }
+
+  private clearPendingBatch(subscriptionId: string): void {
+    const batch = this.batches.get(subscriptionId)
+    if (!batch) return
+    if (batch.timer) clearTimeout(batch.timer)
+    this.batches.delete(subscriptionId)
+  }
+
+  private resolveServerIdentity(serverId: string): {
+    id: string
+    name: string
+    serverKey: string
+    isActive: boolean
+  } | null {
+    if (serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
+      return {
+        id: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+        name: CHERRY_INTERNAL_EVENTS_SERVER_NAME,
+        serverKey: CHERRY_INTERNAL_EVENTS_SERVER_KEY,
+        isActive: true
+      }
+    }
+    try {
+      const server = mcpServerService.getById(serverId)
+      const identity = application.get('McpRuntimeService').getTaskServerIdentity(serverId)
+      if (!identity) return null
+      return { id: identity.id, name: identity.name, serverKey: identity.serverKey, isActive: server.isActive }
+    } catch {
+      return null
+    }
+  }
+
+  private findRow(subscriptionId: string): McpEventSubscriptionRow | undefined {
+    return application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+      .get()
+  }
+
+  private emitUpdated(row: McpEventSubscriptionRow): void {
+    try {
+      application.get('IpcApiService').broadcast('mcp.events.subscription_updated', rowToSummary(row))
+    } catch {
+      // IpcApiService or WindowManager may not be active in headless unit tests.
+    }
+  }
+}

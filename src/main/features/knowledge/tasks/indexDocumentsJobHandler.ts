@@ -59,7 +59,8 @@ type LoadedIndexDocumentsInput = {
 type LoadedDocuments = Awaited<ReturnType<typeof loadKnowledgeItemDocuments>>
 
 export function createIndexDocumentsJobHandler(
-  knowledgeLockManager: KeyedMutex
+  knowledgeLockManager: KeyedMutex,
+  onIndexReady?: (payload: { baseId: string; itemId: string; name?: string }) => void
 ): JobHandler<KnowledgeIndexDocumentsPayload> {
   return {
     // Don't auto-resume on restart — a deliberate app quit must not re-spend the
@@ -154,6 +155,11 @@ export function createIndexDocumentsJobHandler(
         const item = knowledgeItemService.getById(event.input.itemId)
         if (item.status === 'deleting') return
         const base = knowledgeBaseService.getById(event.input.baseId)
+        onIndexReady?.({
+          baseId: base.id,
+          itemId: item.id,
+          name: getKnowledgeItemDisplayTitle(item)
+        })
         await application.get('NotificationService').publish(
           {
             eventKey: `knowledge:${event.jobId}`,

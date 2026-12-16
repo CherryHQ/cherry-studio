@@ -1,0 +1,371 @@
+import {
+  type Client,
+  type ClientExtension,
+  type ClientExtensionContext,
+  ProtocolError,
+  ProtocolErrorCode,
+  type RequestOptions
+} from '@modelcontextprotocol/client'
+
+import {
+  EVENT_ACTIVE_NOTIFICATION_METHOD,
+  EVENT_ERROR_NOTIFICATION_METHOD,
+  EVENT_HEARTBEAT_NOTIFICATION_METHOD,
+  EVENT_OCCURRENCE_NOTIFICATION_METHOD,
+  EVENT_TERMINATED_NOTIFICATION_METHOD,
+  EVENTS_EXTENSION_ID,
+  EVENTS_LIST_METHOD,
+  EVENTS_POLL_METHOD,
+  EVENTS_STREAM_METHOD,
+  EventsErrorCode,
+  EventStreamActiveParamsSchema,
+  EventStreamErrorParamsSchema,
+  EventStreamHeartbeatParamsSchema,
+  EventStreamOccurrenceParamsSchema,
+  EventStreamTerminatedParamsSchema,
+  extractSubscriptionId,
+  type ListEventsResult,
+  ListEventsResultSchema,
+  type McpEventStreamNotification,
+  type OpenEventStreamHandle,
+  type PollEventsParams,
+  type PollEventsResult,
+  PollEventsResultSchema,
+  serverSupportsEvents,
+  type StreamEventsParams,
+  StreamEventsResultSchema,
+  validateEventHeaders
+} from './schemas'
+
+const MAX_STREAM_REQUEST_TIMEOUT_MS = 2_147_483_647
+const DEFAULT_STREAM_OPEN_TIMEOUT_MS = 15_000
+
+const PERMANENT_EVENT_RPC_ERROR_CODES = new Set<number>([
+  ProtocolErrorCode.MethodNotFound,
+  ProtocolErrorCode.InvalidParams,
+  EventsErrorCode.NotFound,
+  EventsErrorCode.Forbidden,
+  EventsErrorCode.Unsupported
+])
+
+/** Identify permanent JSON-RPC / SEP-3415 rejections that cannot succeed on blind retry. */
+export function isPermanentEventRpcError(error: unknown): boolean {
+  const seen = new Set<unknown>()
+  let current: unknown = error
+  while (current && typeof current === 'object' && !seen.has(current) && seen.size < 16) {
+    seen.add(current)
+    const code = ProtocolError.isInstance(current) ? current.code : (current as { code?: unknown }).code
+    if (typeof code === 'number' && PERMANENT_EVENT_RPC_ERROR_CODES.has(code)) {
+      return true
+    }
+    current = 'cause' in current ? current.cause : undefined
+  }
+  return false
+}
+
+interface PendingStreamOpener {
+  settle: (
+    outcome:
+      | { kind: 'active'; active: Extract<McpEventStreamNotification, { kind: 'active' }> }
+      | { kind: 'error'; error: Error }
+  ) => void
+}
+
+interface ActiveStreamRecord {
+  close: () => void
+}
+
+export class EventsClientExtension implements ClientExtension {
+  public readonly id = EVENTS_EXTENSION_ID
+  private client: Client | undefined
+  private readonly pendingOpeners: PendingStreamOpener[] = []
+  private readonly activeStreams = new Map<string, ActiveStreamRecord>()
+
+  constructor(private readonly onNotification?: (notification: McpEventStreamNotification) => void) {}
+
+  public setup(ctx: ClientExtensionContext): void {
+    this.client = ctx.client
+    ctx.capability({})
+
+    ctx.client.setNotificationHandler(
+      EVENT_ACTIVE_NOTIFICATION_METHOD,
+      { params: EventStreamActiveParamsSchema },
+      (p) => {
+        const streamId = extractSubscriptionId(p._meta)
+        if (!streamId) return
+        const activeNotif: Extract<McpEventStreamNotification, { kind: 'active' }> = {
+          kind: 'active',
+          streamId,
+          cursor: p.cursor ?? null,
+          truncated: p.truncated,
+          heartbeatMs: p.heartbeatMs
+        }
+        // Mid-stream active notifications (gap recovery) keep the existing stream instead of popping a pending opener.
+        if (!this.activeStreams.has(streamId)) {
+          const opener = this.pendingOpeners.shift()
+          opener?.settle({ kind: 'active', active: activeNotif })
+        }
+        this.onNotification?.(activeNotif)
+      }
+    )
+
+    ctx.client.setNotificationHandler(
+      EVENT_OCCURRENCE_NOTIFICATION_METHOD,
+      { params: EventStreamOccurrenceParamsSchema },
+      (p) => {
+        const streamId = extractSubscriptionId(p._meta)
+        if (!streamId) return
+        const occurrence = { ...p }
+        Reflect.deleteProperty(occurrence, '_meta')
+        this.onNotification?.({
+          kind: 'event',
+          streamId,
+          event: occurrence,
+          ...(p.cursor !== undefined ? { cursor: p.cursor } : {})
+        })
+      }
+    )
+
+    ctx.client.setNotificationHandler(
+      EVENT_HEARTBEAT_NOTIFICATION_METHOD,
+      { params: EventStreamHeartbeatParamsSchema },
+      (p) => {
+        const streamId = extractSubscriptionId(p._meta)
+        if (!streamId) return
+        this.onNotification?.({
+          kind: 'heartbeat',
+          streamId,
+          ...(p.cursor !== undefined ? { cursor: p.cursor } : {})
+        })
+      }
+    )
+
+    ctx.client.setNotificationHandler(
+      EVENT_ERROR_NOTIFICATION_METHOD,
+      { params: EventStreamErrorParamsSchema },
+      (p) => {
+        const streamId = extractSubscriptionId(p._meta)
+        if (!streamId) return
+        this.onNotification?.({
+          kind: 'error',
+          streamId,
+          code: p.error.code,
+          message: p.error.message,
+          ...(p.error.data !== undefined ? { data: p.error.data } : {})
+        })
+      }
+    )
+
+    ctx.client.setNotificationHandler(
+      EVENT_TERMINATED_NOTIFICATION_METHOD,
+      { params: EventStreamTerminatedParamsSchema },
+      (p) => {
+        const streamId = extractSubscriptionId(p._meta)
+        if (!streamId) return
+        this.onNotification?.({
+          kind: 'terminated',
+          streamId,
+          code: p.error.code,
+          message: p.error.message,
+          ...(p.error.data !== undefined ? { data: p.error.data } : {})
+        })
+      }
+    )
+  }
+
+  public get supported(): boolean {
+    return this.client?.getProtocolEra() === 'modern' && serverSupportsEvents(this.client.getServerCapabilities())
+  }
+
+  private requireSupportedClient(): Client {
+    if (!this.client) throw new Error('Events client extension is not attached to a Client')
+    if (!this.supported) throw new Error('Server does not advertise io.modelcontextprotocol/events on 2026-07-28')
+    return this.client
+  }
+
+  public closeAll(): void {
+    for (const opener of this.pendingOpeners.splice(0)) {
+      opener.settle({ kind: 'error', error: new Error('MCP connection closed before event stream activated') })
+    }
+    for (const stream of [...this.activeStreams.values()]) {
+      stream.close()
+    }
+    this.activeStreams.clear()
+  }
+
+  public async listEvents(
+    cursor?: string,
+    paramsMeta?: Record<string, unknown>,
+    options?: RequestOptions
+  ): Promise<ListEventsResult> {
+    const client = this.requireSupportedClient()
+    return client.request(
+      {
+        method: EVENTS_LIST_METHOD,
+        params: {
+          ...(cursor !== undefined ? { cursor } : {}),
+          ...(paramsMeta ? { _meta: paramsMeta } : {})
+        }
+      },
+      ListEventsResultSchema,
+      options
+    )
+  }
+
+  public async pollEvents(
+    params: PollEventsParams,
+    paramsMeta?: Record<string, unknown>,
+    options?: RequestOptions
+  ): Promise<PollEventsResult> {
+    const client = this.requireSupportedClient()
+    const headers = validateEventHeaders(params.headers)
+    return client.request(
+      {
+        method: EVENTS_POLL_METHOD,
+        params: {
+          ...params,
+          ...(headers ? { headers } : {}),
+          ...(paramsMeta ? { _meta: paramsMeta } : {})
+        }
+      },
+      PollEventsResultSchema,
+      options
+    )
+  }
+
+  public openStream(
+    params: StreamEventsParams,
+    paramsMeta?: Record<string, unknown>,
+    options?: { signal?: AbortSignal; timeout?: number }
+  ): Promise<OpenEventStreamHandle> {
+    const client = this.requireSupportedClient()
+    const headers = validateEventHeaders(params.headers)
+    const streamAbort = new AbortController()
+
+    if (options?.signal?.aborted) {
+      return Promise.reject(
+        options.signal.reason instanceof Error
+          ? options.signal.reason
+          : new DOMException('Event stream aborted', 'AbortError')
+      )
+    }
+
+    const onCallerAbort = () => {
+      streamAbort.abort(options?.signal?.reason)
+    }
+    options?.signal?.addEventListener('abort', onCallerAbort, { once: true })
+
+    let resolvedStreamId: string | undefined
+    let closedLocally = false
+    const close = () => {
+      if (closedLocally) return
+      closedLocally = true
+      options?.signal?.removeEventListener('abort', onCallerAbort)
+      if (resolvedStreamId) this.activeStreams.delete(resolvedStreamId)
+      streamAbort.abort(new DOMException('Event stream closed', 'AbortError'))
+    }
+
+    const requestPromise = client.request(
+      {
+        method: EVENTS_STREAM_METHOD,
+        params: {
+          ...params,
+          ...(headers ? { headers } : {}),
+          ...(paramsMeta ? { _meta: paramsMeta } : {})
+        }
+      },
+      StreamEventsResultSchema,
+      {
+        signal: streamAbort.signal,
+        timeout: MAX_STREAM_REQUEST_TIMEOUT_MS
+      }
+    )
+
+    const done = requestPromise
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        if (!closedLocally && !streamAbort.signal.aborted) {
+          throw error
+        }
+      })
+      .finally(() => {
+        options?.signal?.removeEventListener('abort', onCallerAbort)
+        if (resolvedStreamId) this.activeStreams.delete(resolvedStreamId)
+      })
+    // Prevent unhandled rejections if a stream closes before callers await `done`.
+    void done.catch(() => undefined)
+
+    return new Promise<OpenEventStreamHandle>((resolve, reject) => {
+      let settled = false
+      const startupTimeoutMs = options?.timeout ?? DEFAULT_STREAM_OPEN_TIMEOUT_MS
+      const removeOpener = () => {
+        const idx = this.pendingOpeners.indexOf(opener)
+        if (idx !== -1) this.pendingOpeners.splice(idx, 1)
+      }
+
+      const startupTimer = setTimeout(() => {
+        opener.settle({
+          kind: 'error',
+          error: new Error(`Timed out waiting for notifications/events/active after ${startupTimeoutMs} ms`)
+        })
+      }, startupTimeoutMs)
+
+      const abortListener = () => {
+        opener.settle({
+          kind: 'error',
+          error:
+            options?.signal?.reason instanceof Error
+              ? options.signal.reason
+              : new DOMException('Event stream aborted', 'AbortError')
+        })
+      }
+      options?.signal?.addEventListener('abort', abortListener, { once: true })
+
+      const opener: PendingStreamOpener = {
+        settle: (outcome) => {
+          if (settled) return
+          settled = true
+          clearTimeout(startupTimer)
+          options?.signal?.removeEventListener('abort', abortListener)
+          removeOpener()
+          if (outcome.kind === 'error') {
+            close()
+            reject(outcome.error)
+            return
+          }
+          resolvedStreamId = outcome.active.streamId
+          this.activeStreams.set(resolvedStreamId, { close })
+          resolve({
+            streamId: resolvedStreamId,
+            cursor: outcome.active.cursor,
+            truncated: outcome.active.truncated,
+            heartbeatMs: outcome.active.heartbeatMs,
+            close,
+            done
+          })
+        }
+      }
+
+      this.pendingOpeners.push(opener)
+
+      requestPromise.then(
+        () => {
+          if (!settled) {
+            opener.settle({
+              kind: 'error',
+              error: new Error('events/stream finished before notifications/events/active was received')
+            })
+          }
+        },
+        (error: unknown) => {
+          if (!settled) {
+            opener.settle({
+              kind: 'error',
+              error: error instanceof Error ? error : new Error(String(error))
+            })
+          }
+        }
+      )
+    })
+  }
+}

@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import type {
@@ -36,6 +37,12 @@ import { createPrepareRootJobHandler } from './tasks/prepareRootJobHandler'
 import { createReindexSubtreeJobHandler } from './tasks/reindexSubtreeJobHandler'
 import type { KnowledgeBaseDiscoveryOptions, KnowledgeBaseDiscoveryPage } from './types'
 
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'knowledge.index_ready': { baseId: string; itemId: string; name?: string }
+  }
+}
+
 /**
  * Facade of the knowledge feature: registers the job handlers, runs boot-time
  * recovery, and delegates every public operation to the module that owns it —
@@ -59,6 +66,15 @@ export class KnowledgeService extends BaseService {
 
   protected onInit(): void {
     const jobManager = application.get('JobManager')
+    const indexReadyPublisher = internalEventRegistry.registerEvent({
+      name: 'knowledge.index_ready',
+      title: 'Knowledge Base Item Indexed',
+      description: 'Emitted when a knowledge base document finishes processing and is ready to query.',
+      delivery: ['push', 'poll'],
+      defaultPollIntervalMs: 2_000,
+      heartbeatMs: 30_000
+    })
+    this.registerDisposable(indexReadyPublisher)
     jobManager.registerHandler(
       'knowledge.copy-sources',
       createCopySourcesJobHandler(this.knowledgeLockManager, this.ingestionService)
@@ -67,7 +83,10 @@ export class KnowledgeService extends BaseService {
       'knowledge.prepare-root',
       createPrepareRootJobHandler(this.knowledgeLockManager, this.ingestionService)
     )
-    jobManager.registerHandler('knowledge.index-documents', createIndexDocumentsJobHandler(this.knowledgeLockManager))
+    jobManager.registerHandler(
+      'knowledge.index-documents',
+      createIndexDocumentsJobHandler(this.knowledgeLockManager, (payload) => indexReadyPublisher.emit(payload))
+    )
     jobManager.registerHandler(
       'knowledge.check-file-processing-result',
       createCheckFileProcessingResultJobHandler(this.knowledgeLockManager, this.ingestionService)

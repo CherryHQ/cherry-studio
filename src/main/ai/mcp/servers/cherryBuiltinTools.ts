@@ -29,6 +29,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { application } from '@application'
 import { genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { InMemoryTaskStore, TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
@@ -100,7 +101,7 @@ async function readGeneratedImages(files: { id: string }[], signal: AbortSignal)
   return blocks
 }
 
-function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext): void {
+function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext, tasks?: TasksServerExtension): void {
   server.registerTool(
     WEB_SEARCH_TOOL_NAME,
     { description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema },
@@ -133,12 +134,19 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
       inputSchema: buildGenerateImageToolSchema(configuredModel?.support, { reconfigurable: true })
     },
     async (input, ctx) => {
-      const signal = ctx.mcpReq.signal
-      const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
-      const text = paintingModelOutput(result).value
-      // On failure `result` is the model-facing note — text only, no image to attach.
-      const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
-      return { content: [{ type: 'text', text }, ...images] }
+      const execute = async (signal: AbortSignal) => {
+        const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
+        const text = paintingModelOutput(result).value
+        // On failure `result` is the model-facing note — text only, no image to attach.
+        const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
+        return { content: [{ type: 'text' as const, text }, ...images] }
+      }
+      if (!tasks) return execute(ctx.mcpReq.signal)
+      return tasks.runAsTaskIfSupported(
+        ctx,
+        { pollIntervalMs: 1_500, ttlMs: 10 * 60_000, statusMessage: 'Generating image...' },
+        (handle) => execute(handle?.signal ?? ctx.mcpReq.signal)
+      )
     }
   )
 }
@@ -160,12 +168,19 @@ function registerGenUiTool(server: McpServer): void {
 }
 
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
-  const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-  registerBuiltinTools(server, options)
+  const taskStore = new InMemoryTaskStore()
+  const tasksExtension = new TasksServerExtension(taskStore)
+  const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' }, { extensions: [tasksExtension] })
+  const prevOnClose = server.server.onclose
+  server.server.onclose = () => {
+    taskStore.close()
+    prevOnClose?.()
+  }
+  registerBuiltinTools(server, options, tasksExtension)
   if (options.genUiEnabled) registerGenUiTool(server)
   registerKnowledgeTools(server, options)
-  registerAutonomyTools(server, options)
+  registerAutonomyTools(server, options, tasksExtension)
   registerCliTools(server)
-  registerDocumentTools(server, options)
+  registerDocumentTools(server, options, tasksExtension)
   return server
 }

@@ -1,0 +1,544 @@
+import { InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+
+import { application } from '@application'
+
+const startRunMock = vi.hoisted(() => vi.fn(async () => ({ mode: 'started' })))
+
+vi.mock('@main/ai/streamManager', () => ({
+  startAgentSessionRun: startRunMock
+}))
+
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { mcpEventSubscriptionTable } from '@data/db/schemas/mcpEventSubscription'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { mcpServerService } from '@data/services/McpServerService'
+import { BaseService, Emitter } from '@main/core/lifecycle'
+
+import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
+import type { McpConnectionEvents } from '../../connections/McpConnection'
+import {
+  classifyDesktopEventSupport,
+  EventsServerExtension,
+  InMemoryEventBus,
+  type McpEventStreamNotification
+} from '../../extensions/events'
+import { CHERRY_INTERNAL_EVENTS_SERVER_ID } from '../../servers/cherryInternalEvents'
+import { internalEventRegistry } from '../internalEventRegistry'
+import { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT, McpEventSubscriptionService } from '../McpEventSubscriptionService'
+
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'test.internal_signal': { path: string; kind: string }
+    'test.demand_source': { target: string }
+    'test.late_provider': { ok: boolean }
+  }
+}
+
+const dbh = setupTestDatabase()
+
+function setupHarness(options?: { maxBufferPerEvent?: number }) {
+  const notifEmitter = new Emitter<{ serverId: string; notification: McpEventStreamNotification }>()
+  const bus = new InMemoryEventBus(options?.maxBufferPerEvent ?? 200)
+  bus.registerEvent({
+    name: 'push.item',
+    delivery: ['push', 'poll'],
+    heartbeatMs: 250
+  })
+  bus.registerEvent({
+    name: 'poll.only',
+    delivery: ['poll'],
+    defaultPollIntervalMs: 200
+  })
+
+  const serverExt = new EventsServerExtension(bus)
+  const [upstream, peer] = InMemoryTransport.createLinkedPair()
+  const serverHandle = serveStdio(
+    () => new McpServer({ name: 'events-srv', version: '1.0.0' }, { extensions: [serverExt] }),
+    { transport: peer, legacy: 'reject' }
+  )
+
+  const events: McpConnectionEvents = {
+    toolsChanged: vi.fn(),
+    promptsChanged: vi.fn(),
+    resourcesChanged: vi.fn(),
+    resourceUpdated: vi.fn(),
+    taskUpdated: vi.fn(),
+    eventsChanged: vi.fn(),
+    eventStreamNotification: (notification) => notifEmitter.fire({ serverId: 'srv-ext', notification }),
+    log: vi.fn()
+  }
+
+  const connection = new ClientMcpConnection(
+    { name: 'cherry-test', version: '1.0.0' },
+    {
+      capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, roots: {} },
+      versionNegotiation: { mode: { pin: '2026-07-28' } }
+    },
+    events
+  )
+
+  const deliveries: Array<{
+    senderAgentId: string
+    senderSessionId: string
+    receiverSessionId: string
+    content: string
+    replyPolicy?: string
+  }> = []
+  let serverKey = 'key-ext-1'
+
+  MockApplicationUtils.setService('McpRuntimeService', {
+    onEventStreamNotification: notifEmitter.event,
+    getTaskServerIdentity: (id: string) =>
+      id === 'srv-ext' ? { id: 'srv-ext', name: 'External Events MCP', serverKey } : null,
+    pollEvents: (_serverId: string, params: Parameters<ClientMcpConnection['pollEvents']>[0], signal?: AbortSignal) =>
+      connection.pollEvents(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 }),
+    openEventStream: (
+      _serverId: string,
+      params: Parameters<ClientMcpConnection['openEventStream']>[0],
+      signal?: AbortSignal
+    ) => connection.openEventStream(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+  })
+
+  MockApplicationUtils.setService('McpCatalogService', {
+    listEvents: async (serverId: string) => {
+      if (serverId !== 'srv-ext') return []
+      return (await connection.listEvents()).map((d) => ({
+        ...d,
+        desktopSupport: classifyDesktopEventSupport(d)
+      }))
+    }
+  })
+
+  MockApplicationUtils.setService('AgentSessionDeliveryService', {
+    accept: vi.fn((input) => {
+      deliveries.push(input)
+      return { id: `msg-${deliveries.length}` }
+    })
+  })
+
+  MockApplicationUtils.setService('IpcApiService', {
+    broadcast: vi.fn()
+  })
+
+  const service = new McpEventSubscriptionService()
+
+  onTestFinished(async () => {
+    await service._doStop()
+    notifEmitter.dispose()
+    await connection.close().catch(() => undefined)
+    serverExt.close()
+    await serverHandle.close().catch(() => undefined)
+    MockApplicationUtils.resetServices()
+    BaseService.resetInstances()
+  })
+
+  const start = async () => {
+    await connection.connect(upstream)
+    await service._doInit()
+    await service._doAllReady()
+  }
+
+  return {
+    service,
+    bus,
+    deliveries,
+    setServerKey: (next: string) => {
+      serverKey = next
+    },
+    start
+  }
+}
+
+describe('McpEventSubscriptionService', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    BaseService.resetInstances()
+    const now = Date.now()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-1', type: 'pi-durable', name: 'Agent 1', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', type: 'user', name: 'Workspace', path: '/tmp', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'sess-1', agentId: 'agent-1', workspaceId: 'ws-1', name: 'Session 1', orderKey: 's0' })
+      .run()
+    dbh.db
+      .insert(mcpServerTable)
+      .values({
+        id: 'srv-ext',
+        name: 'External Events MCP',
+        type: 'streamableHttp',
+        baseUrl: 'https://events.example/mcp',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+  })
+
+  it('coalesces push stream bursts, deduplicates eventId, and completes once watches on fire', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'once',
+      debounceMs: 200,
+      instruction: 'Handle burst'
+    })
+    expect(sub.deliveryMode).toBe('push')
+
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    h.bus.emit('push.item', { seq: 1 }, { eventId: 'dup-id' })
+    h.bus.emit('push.item', { seq: 1 }, { eventId: 'dup-id' })
+    h.bus.emit('push.item', { seq: 2 }, { eventId: 'unique-id' })
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    const delivery = h.deliveries[0]
+    expect(delivery.receiverSessionId).toBe('sess-1')
+    expect(delivery.content).toContain('count=2')
+    expect(delivery.content).toContain('unique-id')
+
+    const row = dbh.db.select().from(mcpEventSubscriptionTable).where(eq(mcpEventSubscriptionTable.id, sub.id)).get()
+    expect(row?.status).toBe('completed')
+  })
+
+  it('drains hasMore poll batches with truncated warning surfaced into the wakeup envelope', async () => {
+    const h = setupHarness({ maxBufferPerEvent: 60 })
+    await h.start()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'poll.only',
+      lifecycle: 'manual',
+      debounceMs: 200,
+      instruction: 'Process poll updates'
+    })
+    expect(sub.deliveryMode).toBe('poll')
+
+    // Pause before seeding stale cursor='0' so no initial cursor-less poll races ahead.
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    dbh.db.update(mcpEventSubscriptionTable).set({ cursor: '0' }).where(eq(mcpEventSubscriptionTable.id, sub.id)).run()
+
+    // Emit 65 events with buffer cap 60 -> 5 evicted (truncated=true), 60 remain (>50 limit -> hasMore=true).
+    for (let i = 1; i <= 65; i++) {
+      h.bus.emit('poll.only', { item: i }, { eventId: `p${i}` })
+    }
+
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 4_000 })
+    expect(h.deliveries[0].content).toContain('WARNING: truncated=true')
+    expect(h.deliveries[0].content).toContain('count=60')
+  })
+
+  it('opens circuit breaker after 15 consecutive unattended fires and resets on resume', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'manual',
+      debounceMs: 200,
+      instruction: 'Continuous check'
+    })
+
+    dbh.db
+      .update(mcpEventSubscriptionTable)
+      .set({ consecutiveAutoFires: MCP_EVENTS_CIRCUIT_BREAKER_LIMIT })
+      .where(eq(mcpEventSubscriptionTable.id, sub.id))
+      .run()
+
+    h.service.ingestOccurrences(sub.id, [{ eventId: 'trip-1', name: 'push.item', timestamp: '2026-12-16T00:00:00Z' }])
+    await h.service.flushBatch(sub.id)
+
+    expect(h.deliveries).toHaveLength(0)
+    const tripped = dbh.db
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.id, sub.id))
+      .get()
+    expect(tripped?.status).toBe('circuit_open')
+
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+    const resumed = dbh.db
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.id, sub.id))
+      .get()
+    expect(resumed?.status).toBe('active')
+    expect(resumed?.consecutiveAutoFires).toBe(0)
+  })
+
+  it('pauses active subscriptions on killAll and clears cursors when server is disabled or reconfigured', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'manual',
+      debounceMs: 200,
+      instruction: 'Watch'
+    })
+    dbh.db.update(mcpEventSubscriptionTable).set({ cursor: '42' }).where(eq(mcpEventSubscriptionTable.id, sub.id)).run()
+
+    h.setServerKey('key-ext-2')
+    mcpServerService.update('srv-ext', { baseUrl: 'https://changed.example/mcp' })
+
+    const updated = dbh.db
+      .select()
+      .from(mcpEventSubscriptionTable)
+      .where(eq(mcpEventSubscriptionTable.id, sub.id))
+      .get()
+    expect(updated?.status).toBe('paused')
+    expect(updated?.cursor).toBeNull()
+
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+    expect(h.service.killAll()).toBe(1)
+    expect(
+      dbh.db.select().from(mcpEventSubscriptionTable).where(eq(mcpEventSubscriptionTable.id, sub.id)).get()?.status
+    ).toBe('paused')
+  })
+
+  it('dispatches persistent cherry-events triggers through startAgentSessionRun with readonly_notify default', async () => {
+    const publisher = internalEventRegistry.registerEvent({
+      name: 'test.internal_signal',
+      delivery: ['push', 'poll'],
+      heartbeatMs: 30_000
+    })
+    onTestFinished(() => publisher.dispose())
+
+    const h = setupHarness()
+    await h.start()
+
+    await h.service.createSubscription({
+      scope: 'agent',
+      agentId: 'agent-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Check workspace diff',
+      permissionProfile: 'readonly_notify'
+    })
+
+    publisher.emit({ path: '/tmp/foo.ts', kind: 'change' })
+    await vi.waitFor(() => expect(startRunMock).toHaveBeenCalledTimes(1), { timeout: 3_000 })
+
+    expect(startRunMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headless: true,
+        autoApproveHeadlessTools: false
+      })
+    )
+  })
+
+  it('rejects invalid demand-driven internal event arguments without persisting and auto-attaches late providers', async () => {
+    const sourceDisp = internalEventRegistry.registerEventSource(
+      {
+        name: 'test.demand_source',
+        delivery: ['push'],
+        heartbeatMs: 30_000
+      },
+      {
+        validateArguments: (args) => {
+          if (!args || typeof args.target !== 'string') throw new Error('target must be a string')
+        },
+        activate: () => ({ dispose: () => {} })
+      }
+    )
+    onTestFinished(() => sourceDisp.dispose())
+
+    const h = setupHarness()
+    await h.start()
+
+    await expect(
+      h.service.createSubscription({
+        scope: 'session',
+        agentId: 'agent-1',
+        sessionId: 'sess-1',
+        serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+        eventName: 'test.demand_source',
+        arguments: { target: 123 },
+        lifecycle: 'manual',
+        instruction: 'Invalid args check'
+      })
+    ).rejects.toThrow(/target must be a string/)
+    expect(dbh.db.select().from(mcpEventSubscriptionTable).all()).toHaveLength(0)
+
+    const now = Date.now()
+    dbh.db
+      .insert(mcpEventSubscriptionTable)
+      .values({
+        scope: 'session',
+        agentId: 'agent-1',
+        sessionId: 'sess-1',
+        serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+        serverName: 'Cherry Studio Events',
+        serverKey: 'cherry-events:v1',
+        eventName: 'test.late_provider',
+        deliveryMode: 'push',
+        lifecycle: 'manual',
+        debounceMs: 200,
+        instruction: 'Wait for late provider',
+        reuseSession: false,
+        permissionProfile: 'readonly_notify',
+        recentEventIdsJson: [],
+        consecutiveAutoFires: 0,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+
+    h.service.recoverActiveSubscriptions()
+    expect(h.deliveries).toHaveLength(0)
+
+    const latePub = internalEventRegistry.registerEvent({
+      name: 'test.late_provider',
+      delivery: ['push'],
+      heartbeatMs: 30_000
+    })
+    onTestFinished(() => latePub.dispose())
+
+    latePub.emit({ ok: true })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    expect(h.deliveries[0].content).toContain('"ok":true')
+  })
+
+  it('validates external inputSchema required & additionalProperties before persisting', async () => {
+    const h = setupHarness()
+    h.bus.registerEvent({
+      name: 'component.updated',
+      delivery: ['poll'],
+      inputSchema: {
+        type: 'object',
+        required: ['ids'],
+        additionalProperties: false,
+        properties: {
+          ids: { type: 'array' }
+        }
+      }
+    })
+    await h.start()
+
+    await expect(
+      h.service.createSubscription({
+        scope: 'session',
+        agentId: 'agent-1',
+        sessionId: 'sess-1',
+        serverId: 'srv-ext',
+        eventName: 'component.updated',
+        lifecycle: 'manual',
+        instruction: 'Missing required ids'
+      })
+    ).rejects.toThrow(/requires argument\(s\): ids/)
+
+    await expect(
+      h.service.createSubscription({
+        scope: 'session',
+        agentId: 'agent-1',
+        sessionId: 'sess-1',
+        serverId: 'srv-ext',
+        eventName: 'component.updated',
+        arguments: { ids: ['agents/mcp-expert'], extra: true },
+        lifecycle: 'manual',
+        instruction: 'Unknown argument'
+      })
+    ).rejects.toThrow(/does not accept unknown argument\(s\): extra/)
+
+    expect(dbh.db.select().from(mcpEventSubscriptionTable).all()).toHaveLength(0)
+  })
+
+  it('pauses poll subscriptions immediately on permanent JSON-RPC errors and clamps TTL sleep to expiresAt', async () => {
+    const h = setupHarness()
+    h.bus.registerEvent({
+      name: 'poll.only',
+      delivery: ['poll'],
+      defaultPollIntervalMs: 900_000
+    })
+    await h.start()
+
+    const pollSpy = vi
+      .spyOn(application.get('McpRuntimeService'), 'pollEvents')
+      .mockRejectedValueOnce(
+        new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid arguments for component.updated')
+      )
+
+    const erroredSub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'poll.only',
+      lifecycle: 'manual',
+      instruction: 'Handle permanent RPC error'
+    })
+
+    await vi.waitFor(
+      () => {
+        const stored = h.service.listSubscriptions({ agentId: 'agent-1' }).find((s) => s.id === erroredSub.id)
+        expect(stored?.status).toBe('paused')
+        expect(stored?.lastError).toContain('Invalid arguments')
+      },
+      { timeout: 3_000 }
+    )
+    expect(pollSpy).toHaveBeenCalledTimes(1)
+
+    pollSpy.mockResolvedValue({
+      events: [],
+      cursor: 'seq:20',
+      truncated: false,
+      hasMore: false,
+      nextPollMs: 900_000
+    })
+
+    const ttlSub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'poll.only',
+      lifecycle: 'ttl',
+      ttlMs: 120,
+      instruction: 'Expire promptly despite 15m nextPollMs'
+    })
+
+    await vi.waitFor(
+      () => {
+        const stored = h.service.listSubscriptions({ agentId: 'agent-1' }).find((s) => s.id === ttlSub.id)
+        expect(stored?.status).toBe('completed')
+      },
+      { timeout: 3_000 }
+    )
+  })
+})

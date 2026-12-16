@@ -406,6 +406,13 @@
       "when": 1797337667258,
       "tag": "0057_painting_requested_size",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797416549554,
+      "tag": "0058_tiresome_shaman",
+      "breakpoints": true
     }
   ],
   "version": "7"

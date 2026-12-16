@@ -7,7 +7,7 @@
  * manage its own configuration), so they take the per-session agent context.
  */
 
-import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import type { CallToolResult, McpServer, ServerContext } from '@modelcontextprotocol/server'
 import QRCode from 'qrcode'
 import * as z from 'zod'
 
@@ -43,6 +43,7 @@ import {
   updateAgentChannel,
   updateAgentChannelAndWaitForQr
 } from '@main/ai/channels'
+import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { conversationEvidence } from '@main/ai/messages/conversationEvidence'
 import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
@@ -70,12 +71,19 @@ import {
   CONFIG_TOOL_NAME,
   CONFIG_UPDATE_TOOL_NAME,
   CRON_TOOL_NAME,
+  MCP_EVENTS_LIST_TOOL_NAME,
+  MCP_EVENTS_UNWATCH_TOOL_NAME,
+  MCP_EVENTS_WATCH_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME,
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
   NOTIFY_TOOL_NAME
 } from '@shared/ai/builtinTools'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { JOB_ERROR_CODES, type Trigger } from '@shared/data/api/schemas/jobs'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
+import { McpTaskStatusSchema } from '@shared/types/mcpTasks'
 
 const logger = loggerService.withContext('McpServer:CherryAutonomyTools')
 
@@ -372,6 +380,188 @@ const SessionSendInputSchema = z.object({
     .optional()
     .describe('completion returns one asynchronous terminal result in a separate turn.')
 })
+
+const McpTaskListInputSchema = z.object({
+  status: z
+    .enum(['active', 'all', 'working', 'input_required', 'completed', 'failed', 'cancelled'])
+    .optional()
+    .describe('Filter tasks for the current Session. Defaults to active (working + input_required).')
+})
+
+const McpTaskStatusInputSchema = z.strictObject({
+  task_id: z.string().trim().min(1).describe('The taskId returned by a detached MCP tool call or mcp_task_list.'),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe('Fetch a fresh remote status snapshot via tasks/get if the task is still active.')
+})
+
+const McpTaskCancelInputSchema = z.strictObject({
+  task_id: z.string().trim().min(1).describe('The taskId of the background MCP task to cancel.')
+})
+
+const McpEventsListInputSchema = z.object({
+  server_id: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Optional MCP server ID (e.g. "cherry-events" or external serverId). Omit to discover all supported events.'
+    )
+})
+
+const McpEventsWatchInputSchema = z.strictObject({
+  server_id: z.string().trim().min(1).describe('MCP server ID publishing the event (use mcp_events_list to discover).'),
+  event_name: z.string().trim().min(1).describe('Exact event name advertised by events/list.'),
+  instruction: z.string().trim().min(1).describe('What this agent should do when matching events arrive.'),
+  scope: z
+    .enum(['session', 'agent'])
+    .optional()
+    .describe(
+      'session wakes this current Session (default); agent runs as a standing trigger in fresh/reused sessions.'
+    ),
+  lifecycle: z
+    .enum(['once', 'ttl', 'manual', 'persistent'])
+    .optional()
+    .describe(
+      'once auto-unwatches after first batch; ttl expires after ttl_seconds; persistent stays active until stopped.'
+    ),
+  ttl_seconds: z
+    .number()
+    .int()
+    .positive()
+    .max(86_400 * 30)
+    .optional()
+    .describe('TTL in seconds when lifecycle="ttl".'),
+  debounce_ms: z
+    .number()
+    .int()
+    .min(200)
+    .max(10_000)
+    .optional()
+    .describe('Coalescing window in milliseconds (default 3000 ms).'),
+  arguments: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('Optional filter arguments declared in inputSchema.'),
+  reuse_session: z.boolean().optional().describe('For standing agent triggers, reuse one sticky session across fires.')
+})
+
+const McpEventsUnwatchInputSchema = z.strictObject({
+  subscription_id: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('Subscription ID returned by mcp_events_watch or active triggers list.')
+})
+
+async function listMcpEventCatalog(args: z.output<typeof McpEventsListInputSchema>): Promise<CallToolResult> {
+  const catalog = await application.get('McpEventSubscriptionService').listCatalog(args.server_id)
+  return { content: [{ type: 'text', text: JSON.stringify({ events: catalog }) }] }
+}
+
+async function watchMcpEvent(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpEventsWatchInputSchema>
+): Promise<CallToolResult> {
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
+  if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            ok: false,
+            error: 'Creating dynamic MCP event subscriptions requires an interactive user turn with explicit approval.'
+          })
+        }
+      ]
+    }
+  }
+  const scope = args.scope ?? 'session'
+  const lifecycle = args.lifecycle ?? (scope === 'agent' ? 'persistent' : 'once')
+  const subscription = await application.get('McpEventSubscriptionService').createSubscription({
+    scope,
+    agentId: ctx.agentId,
+    sessionId: scope === 'session' ? ctx.sessionId : null,
+    serverId: args.server_id,
+    eventName: args.event_name,
+    arguments: args.arguments,
+    lifecycle,
+    ttlMs: args.ttl_seconds ? args.ttl_seconds * 1_000 : undefined,
+    debounceMs: args.debounce_ms,
+    instruction: args.instruction,
+    reuseSession: args.reuse_session ?? false,
+    permissionProfile: 'readonly_notify'
+  })
+  return { content: [{ type: 'text', text: JSON.stringify({ subscription }) }] }
+}
+
+function unwatchMcpEvent(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpEventsUnwatchInputSchema>
+): CallToolResult {
+  const removed = application
+    .get('McpEventSubscriptionService')
+    .deleteSubscription(args.subscription_id, { agentId: ctx.agentId, sessionId: ctx.sessionId })
+  if (!removed) {
+    return {
+      isError: true,
+      content: [
+        { type: 'text', text: JSON.stringify({ ok: false, error: `Subscription not found: ${args.subscription_id}` }) }
+      ]
+    }
+  }
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, subscriptionId: args.subscription_id }) }] }
+}
+
+function listSessionMcpTasks(ctx: AutonomyToolsContext, args: z.output<typeof McpTaskListInputSchema>): CallToolResult {
+  const mode = args.status ?? 'active'
+  const statusParsed = McpTaskStatusSchema.safeParse(mode)
+  const tasks = application.get('McpTaskService').listTasks({
+    sessionId: ctx.sessionId,
+    status: statusParsed.success ? statusParsed.data : undefined,
+    includeTerminal: mode === 'all' || statusParsed.success
+  })
+  return { content: [{ type: 'text', text: JSON.stringify({ tasks }) }] }
+}
+
+async function getSessionMcpTask(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpTaskStatusInputSchema>
+): Promise<CallToolResult> {
+  const task = await application
+    .get('McpTaskService')
+    .getTask(args.task_id, { sessionId: ctx.sessionId, refresh: args.refresh })
+  if (!task) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: JSON.stringify({ ok: false, error: `MCP task not found: ${args.task_id}` }) }]
+    }
+  }
+  return { content: [{ type: 'text', text: JSON.stringify({ task }) }] }
+}
+
+async function cancelSessionMcpTask(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpTaskCancelInputSchema>
+): Promise<CallToolResult> {
+  const cancelled = await application.get('McpTaskService').cancelTask(args.task_id, { sessionId: ctx.sessionId })
+  if (!cancelled) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ ok: false, error: `MCP task not found or already finished: ${args.task_id}` })
+        }
+      ]
+    }
+  }
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, taskId: args.task_id }) }] }
+}
 
 function assertCurrentSessionIdentity(ctx: AutonomyToolsContext): void {
   const session = agentSessionService.getById(ctx.sessionId)
@@ -1006,7 +1196,12 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
   }
 }
 
-async function configAddChannel(ctx: AutonomyToolsContext, args: ConfigInput): Promise<CallToolResult> {
+async function configAddChannel(
+  ctx: AutonomyToolsContext,
+  args: ConfigInput,
+  tasks?: TasksServerExtension,
+  serverCtx?: ServerContext
+): Promise<CallToolResult> {
   const { type, name, enabled, config: rawConfig } = args
   const authMode = args.auth_mode ?? 'credentials'
 
@@ -1050,13 +1245,23 @@ async function configAddChannel(ctx: AutonomyToolsContext, args: ConfigInput): P
 
     if (existingChannel) {
       const config = ChannelConfigSchema.parse({ type, ...cfg })
-      const { qrUrl } = await updateAgentChannelAndWaitForQr(
-        existingChannel.id,
-        ctx.agentId,
-        { name, config, isActive: true },
-        30_000
-      )
-      return await configReconnectChannel(ctx, existingChannel.id, qrUrl)
+      const runUpdateQr = async () => {
+        const { qrUrl } = await updateAgentChannelAndWaitForQr(
+          existingChannel.id,
+          ctx.agentId,
+          { name, config, isActive: true },
+          30_000
+        )
+        return await configReconnectChannel(ctx, existingChannel.id, qrUrl)
+      }
+      if (tasks && serverCtx) {
+        return tasks.runAsTaskIfSupported(
+          serverCtx,
+          { pollIntervalMs: 1_500, ttlMs: 5 * 60_000, statusMessage: 'Waiting for channel QR code...' },
+          runUpdateQr
+        )
+      }
+      return await runUpdateQr()
     }
   }
   if (authMode === 'credentials') {
@@ -1080,54 +1285,64 @@ async function configAddChannel(ctx: AutonomyToolsContext, args: ConfigInput): P
         ? 'scan with WeChat to log in'
         : 'scan with Feishu to create a bot app and obtain credentials automatically'
 
-    try {
-      const { channel: newChannel, qrUrl } = await createAgentChannelAndWaitForQr(
-        {
-          type: channelType,
-          name,
-          agentId: ctx.agentId,
-          workspace: ctx.workspaceSource,
-          config,
-          isActive: enabled ?? true
-        },
-        30_000
-      )
-      const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
-      // Extract base64 from data URI: "data:image/png;base64,..."
-      const base64 = qrDataUrl.split(',')[1]
-
-      logger.info(`${channelLabel} channel added, QR code generated`, {
-        agentId: ctx.agentId,
-        channelId: newChannel.id
-      })
-      return {
-        content: [
+    const runQrAdd = async (): Promise<CallToolResult> => {
+      try {
+        const { channel: newChannel, qrUrl } = await createAgentChannelAndWaitForQr(
           {
-            type: 'text',
-            text: `${channelLabel} channel created (ID: ${newChannel.id}). QR code generated — display it to the user so they can ${scanHint}.`
+            type: channelType,
+            name,
+            agentId: ctx.agentId,
+            workspace: ctx.workspaceSource,
+            config,
+            isActive: enabled ?? true
           },
-          {
-            type: 'image',
-            data: base64,
-            mimeType: 'image/png'
-          }
-        ]
-      }
-    } catch (err) {
-      logger.warn(`Failed to get ${channelLabel} QR code`, {
-        agentId: ctx.agentId,
-        error: err instanceof Error ? err.message : String(err)
-      })
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to set up ${channelLabel} channel: ${err instanceof Error ? err.message : String(err)}. The channel was not saved. Please try again.`
-          }
-        ],
-        isError: true
+          30_000
+        )
+        const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
+        // Extract base64 from data URI: "data:image/png;base64,..."
+        const base64 = qrDataUrl.split(',')[1]
+
+        logger.info(`${channelLabel} channel added, QR code generated`, {
+          agentId: ctx.agentId,
+          channelId: newChannel.id
+        })
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `${channelLabel} channel created (ID: ${newChannel.id}). QR code generated — display it to the user so they can ${scanHint}.`
+            },
+            {
+              type: 'image',
+              data: base64,
+              mimeType: 'image/png'
+            }
+          ]
+        }
+      } catch (err) {
+        logger.warn(`Failed to get ${channelLabel} QR code`, {
+          agentId: ctx.agentId,
+          error: err instanceof Error ? err.message : String(err)
+        })
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Failed to set up ${channelLabel} channel: ${err instanceof Error ? err.message : String(err)}. The channel was not saved. Please try again.`
+            }
+          ],
+          isError: true
+        }
       }
     }
+    if (tasks && serverCtx) {
+      return tasks.runAsTaskIfSupported(
+        serverCtx,
+        { pollIntervalMs: 1_500, ttlMs: 5 * 60_000, statusMessage: `Waiting for ${channelLabel} QR code...` },
+        runQrAdd
+      )
+    }
+    return runQrAdd()
   }
 
   const newChannel = createAgentChannel({
@@ -1190,7 +1405,9 @@ async function configRemoveChannel(ctx: AutonomyToolsContext, args: ConfigInput)
 async function configReconnectChannel(
   ctx: AutonomyToolsContext,
   channelId: string | undefined,
-  preparedQrUrl?: string
+  preparedQrUrl?: string,
+  tasks?: TasksServerExtension,
+  serverCtx?: ServerContext
 ): Promise<CallToolResult> {
   const channel = getOwnedChannel(ctx, channelId, 'reconnect_channel')
 
@@ -1206,36 +1423,46 @@ async function configReconnectChannel(
 
   const channelLabel = channel.type === 'wechat' ? 'WeChat' : 'Feishu'
 
-  try {
-    const qrUrl = preparedQrUrl ?? (await reconnectAgentChannelWithQr(ctx.agentId, channel.id, 30_000))
-    const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
-    const base64 = qrDataUrl.split(',')[1]
+  const runQrReconnect = async (): Promise<CallToolResult> => {
+    try {
+      const qrUrl = preparedQrUrl ?? (await reconnectAgentChannelWithQr(ctx.agentId, channel.id, 30_000))
+      const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
+      const base64 = qrDataUrl.split(',')[1]
 
-    logger.info(`${channelLabel} channel reconnect QR generated`, { agentId: ctx.agentId, channelId: channel.id })
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `${channelLabel} channel "${channel.id}" needs re-authentication. Display this QR code for the user to scan.`
-        },
-        {
-          type: 'image',
-          data: base64,
-          mimeType: 'image/png'
-        }
-      ]
-    }
-  } catch (err) {
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Failed to generate QR for reconnect: ${err instanceof Error ? err.message : String(err)}`
-        }
-      ],
-      isError: true
+      logger.info(`${channelLabel} channel reconnect QR generated`, { agentId: ctx.agentId, channelId: channel.id })
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `${channelLabel} channel "${channel.id}" needs re-authentication. Display this QR code for the user to scan.`
+          },
+          {
+            type: 'image',
+            data: base64,
+            mimeType: 'image/png'
+          }
+        ]
+      }
+    } catch (err) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Failed to generate QR for reconnect: ${err instanceof Error ? err.message : String(err)}`
+          }
+        ],
+        isError: true
+      }
     }
   }
+  if (tasks && serverCtx && !preparedQrUrl) {
+    return tasks.runAsTaskIfSupported(
+      serverCtx,
+      { pollIntervalMs: 1_500, ttlMs: 5 * 60_000, statusMessage: `Waiting for ${channelLabel} reconnect QR code...` },
+      runQrReconnect
+    )
+  }
+  return runQrReconnect()
 }
 
 function configRename(ctx: AutonomyToolsContext, args: ConfigInput): CallToolResult {
@@ -1270,7 +1497,12 @@ function assertConfigMutationAuthorized(ctx: AutonomyToolsContext): void {
   }
 }
 
-async function runConfig(ctx: AutonomyToolsContext, args: ConfigInput): Promise<CallToolResult> {
+async function runConfig(
+  ctx: AutonomyToolsContext,
+  args: ConfigInput,
+  tasks?: TasksServerExtension,
+  serverCtx?: ServerContext
+): Promise<CallToolResult> {
   if (args.action !== 'status') assertConfigMutationAuthorized(ctx)
   switch (args.action) {
     case 'status':
@@ -1278,13 +1510,13 @@ async function runConfig(ctx: AutonomyToolsContext, args: ConfigInput): Promise<
     case 'rename':
       return configRename(ctx, args)
     case 'add_channel':
-      return configAddChannel(ctx, args)
+      return configAddChannel(ctx, args, tasks, serverCtx)
     case 'update_channel':
       return configUpdateChannel(ctx, args)
     case 'remove_channel':
       return configRemoveChannel(ctx, args)
     case 'reconnect_channel':
-      return configReconnectChannel(ctx, args.channel_id)
+      return configReconnectChannel(ctx, args.channel_id, undefined, tasks, serverCtx)
     case 'complete_bootstrap':
       return configSetBootstrap(ctx, true)
     case 'reset_bootstrap':
@@ -1292,7 +1524,11 @@ async function runConfig(ctx: AutonomyToolsContext, args: ConfigInput): Promise<
   }
 }
 
-export function registerAutonomyTools(server: McpServer, ctx: AutonomyToolsContext): void {
+export function registerAutonomyTools(
+  server: McpServer,
+  ctx: AutonomyToolsContext,
+  tasks?: TasksServerExtension
+): void {
   server.registerTool(CRON_TOOL_NAME, { description: CRON_DESCRIPTION, inputSchema: CronInputSchema }, (args) =>
     runCron(ctx, args)
   )
@@ -1313,7 +1549,7 @@ export function registerAutonomyTools(server: McpServer, ctx: AutonomyToolsConte
         : CONFIG_DESCRIPTION,
       inputSchema: ConfigInputSchema
     },
-    (args) => runConfig(ctx, args)
+    (args, serverCtx) => runConfig(ctx, args, tasks, serverCtx)
   )
   if (ctx.selfConfigEnabled) {
     server.registerTool(
@@ -1447,5 +1683,72 @@ export function registerAutonomyTools(server: McpServer, ctx: AutonomyToolsConte
       inputSchema: SessionSendInputSchema
     },
     (args) => runSessionTool(ctx, () => sendSessionMessage(ctx, args))
+  )
+  server.registerTool(
+    MCP_TASK_LIST_TOOL_NAME,
+    {
+      description: 'List background MCP tasks belonging to this Session.',
+      inputSchema: McpTaskListInputSchema
+    },
+    (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return listSessionMcpTasks(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_TASK_STATUS_TOOL_NAME,
+    {
+      description: 'Inspect the latest status, input prompt, or full result of a Session MCP task.',
+      inputSchema: McpTaskStatusInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return getSessionMcpTask(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_TASK_CANCEL_TOOL_NAME,
+    {
+      description: 'Cancel an active background MCP task owned by this Session.',
+      inputSchema: McpTaskCancelInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return cancelSessionMcpTask(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_EVENTS_LIST_TOOL_NAME,
+    {
+      description: 'Discover available SEP-3415 event types across active MCP servers and Cherry internal signals.',
+      inputSchema: McpEventsListInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return listMcpEventCatalog(args)
+    }
+  )
+  server.registerTool(
+    MCP_EVENTS_WATCH_TOOL_NAME,
+    {
+      description:
+        'Subscribe to an MCP event type (push/poll). Requires interactive user approval; wakes the Session or runs as a standing trigger.',
+      inputSchema: McpEventsWatchInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return watchMcpEvent(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_EVENTS_UNWATCH_TOOL_NAME,
+    {
+      description: 'Unsubscribe and stop an active MCP event watch owned by this Agent or Session.',
+      inputSchema: McpEventsUnwatchInputSchema
+    },
+    (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return unwatchMcpEvent(ctx, args)
+    }
   )
 }

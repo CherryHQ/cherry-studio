@@ -10,6 +10,9 @@ import {
   type ClientOptions,
   type ConnectOptions,
   type CreateMessageRequestParamsBase,
+  type CreateMessageResult,
+  type ElicitRequest,
+  type ElicitResult,
   type GetPromptRequest,
   type GetPromptResult,
   LOG_LEVEL_META_KEY,
@@ -22,6 +25,7 @@ import {
   type ReadResourceRequest,
   type ReadResourceResult,
   type Resource,
+  type Root,
   SdkError,
   SdkErrorCode,
   type JsonSchemaValidator,
@@ -32,6 +36,9 @@ import { withInputRequired } from '@modelcontextprotocol/client'
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import {
+  CallToolResultSchema,
+  CreateMessageRequestSchema,
+  ElicitRequestSchema,
   GetPromptResultSchema,
   ReadResourceResultSchema,
   RequestMetaSchema,
@@ -42,8 +49,30 @@ import { ListSkillsResultSchema, SKILLS_GET_METHOD, SKILLS_LIST_METHOD } from '@
 import { validateMcpSkill } from '@main/ai/skills/mcpSkillContent'
 import type { McpSkill } from '@shared/types/mcpSkills'
 
+import {
+  EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
+  type EventDescriptor,
+  EventListChangedParamsSchema,
+  EVENTS_EXTENSION_ID,
+  EventsClientExtension,
+  type OpenEventStreamHandle,
+  type PollEventsParams,
+  type PollEventsResult,
+  type StreamEventsParams
+} from '../extensions/events'
+import {
+  clientSupportsTasks,
+  type CreateTaskResult,
+  type DetailedTask,
+  normalizePollIntervalMs,
+  TASK_STATUS_NOTIFICATION_METHOD,
+  TASKS_EXTENSION_ID,
+  TasksClientExtension,
+  TaskStatusNotificationParamsSchema
+} from '../extensions/tasks'
 import type {
   McpCallToolOptions,
+  McpCallToolOrTaskResult,
   McpConnection,
   McpConnectionEvents,
   McpInteractionContext,
@@ -83,6 +112,8 @@ function requireInteractionContext(active: ActiveInteraction | undefined, capabi
 export class ClientMcpConnection implements McpConnection {
   private readonly client: Client
   private readonly skills: SkillsClient
+  private readonly tasksExtension = new TasksClientExtension()
+  private readonly eventsExtension: EventsClientExtension
   private readonly interactionStorage = new AsyncLocalStorage<ActiveInteraction>()
   private readonly closeHooks: Array<() => Promise<void>> = []
   private readonly activeRequests = new Map<ActiveInteraction, AbortController>()
@@ -96,8 +127,12 @@ export class ClientMcpConnection implements McpConnection {
     options: Omit<ClientOptions, 'listChanged' | 'inputRequired'>,
     private readonly events: McpConnectionEvents
   ) {
+    this.eventsExtension = new EventsClientExtension((notification) =>
+      this.events.eventStreamNotification?.(notification)
+    )
     this.client = new Client(clientInfo, {
       ...options,
+      extensions: [...(options.extensions ?? []), this.tasksExtension, this.eventsExtension],
       inputRequired: { autoFulfill: true, maxRounds: 10 },
       listChanged: {
         tools: {
@@ -119,46 +154,73 @@ export class ClientMcpConnection implements McpConnection {
     this.client.setNotificationHandler('notifications/resources/updated', async (notification) => {
       events.resourceUpdated(notification.params.uri)
     })
+    this.client.setNotificationHandler(
+      TASK_STATUS_NOTIFICATION_METHOD,
+      { params: TaskStatusNotificationParamsSchema },
+      (params) => {
+        events.taskUpdated?.(params)
+      }
+    )
+    this.client.setNotificationHandler(
+      EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
+      { params: EventListChangedParamsSchema },
+      () => {
+        events.eventsChanged?.(null)
+      }
+    )
     this.client.setNotificationHandler('notifications/message', async (notification) => {
       events.log(notification.params.level, notification.params.logger, notification.params.data)
     })
 
-    this.client.setRequestHandler('elicitation/create', async (request, ctx) => {
-      const active = requireInteractionContext(this.interactionStorage.getStore(), 'elicitation')
-      if (!active.context.requestElicitation) {
-        throw new Error('MCP elicitation rejected: no authorization host is available')
-      }
-      return active.context.requestElicitation(
-        request,
-        AbortSignal.any([active.signal, ctx.mcpReq.signal, AbortSignal.timeout(INTERACTION_TIMEOUT_MS)])
-      )
-    })
+    this.client.setRequestHandler('elicitation/create', async (request, ctx) =>
+      this.dispatchElicitation(request, ctx.mcpReq.signal)
+    )
 
-    this.client.setRequestHandler('sampling/createMessage', async (request, ctx) => {
-      const active = requireInteractionContext(this.interactionStorage.getStore(), 'sampling')
-      if (!active.context.model || !active.context.sample) {
-        throw new Error('MCP sampling rejected: no model or sampling host is available')
-      }
-      const withoutTools: CreateMessageRequestParamsBase = { ...request.params }
-      Reflect.deleteProperty(withoutTools, 'tools')
-      Reflect.deleteProperty(withoutTools, 'toolChoice')
-      return active.context.sample(
-        withoutTools,
-        AbortSignal.any([active.signal, ctx.mcpReq.signal, AbortSignal.timeout(INTERACTION_TIMEOUT_MS)])
-      )
-    })
+    this.client.setRequestHandler('sampling/createMessage', async (request, ctx) =>
+      this.dispatchSampling(request.params, ctx.mcpReq.signal)
+    )
 
-    this.client.setRequestHandler('roots/list', async (_request, ctx) => {
-      const active = requireInteractionContext(this.interactionStorage.getStore(), 'roots')
-      if (!active.context.roots || !active.context.requestRoots) {
-        throw new Error('MCP roots rejected: no precomputed workspace allow-list is available')
-      }
-      const signal = AbortSignal.any([active.signal, ctx.mcpReq.signal, AbortSignal.timeout(INTERACTION_TIMEOUT_MS)])
-      if (!(await active.context.requestRoots(active.context.roots, signal))) {
-        throw new Error('MCP roots request was declined')
-      }
-      return { roots: active.context.roots.map((root) => ({ ...root })) }
-    })
+    this.client.setRequestHandler('roots/list', async (_request, ctx) => this.dispatchRoots(ctx.mcpReq.signal))
+  }
+
+  private dispatchElicitation(request: ElicitRequest, requestSignal: AbortSignal): Promise<ElicitResult> {
+    const active = requireInteractionContext(this.interactionStorage.getStore(), 'elicitation')
+    if (!active.context.requestElicitation) {
+      throw new Error('MCP elicitation rejected: no authorization host is available')
+    }
+    return active.context.requestElicitation(
+      request,
+      AbortSignal.any([active.signal, requestSignal, AbortSignal.timeout(INTERACTION_TIMEOUT_MS)])
+    )
+  }
+
+  private dispatchSampling(
+    params: CreateMessageRequestParamsBase & { tools?: unknown; toolChoice?: unknown },
+    requestSignal: AbortSignal
+  ): Promise<CreateMessageResult> {
+    const active = requireInteractionContext(this.interactionStorage.getStore(), 'sampling')
+    if (!active.context.model || !active.context.sample) {
+      throw new Error('MCP sampling rejected: no model or sampling host is available')
+    }
+    const withoutTools: CreateMessageRequestParamsBase = { ...params }
+    Reflect.deleteProperty(withoutTools, 'tools')
+    Reflect.deleteProperty(withoutTools, 'toolChoice')
+    return active.context.sample(
+      withoutTools,
+      AbortSignal.any([active.signal, requestSignal, AbortSignal.timeout(INTERACTION_TIMEOUT_MS)])
+    )
+  }
+
+  private async dispatchRoots(requestSignal: AbortSignal): Promise<{ roots: Root[] }> {
+    const active = requireInteractionContext(this.interactionStorage.getStore(), 'roots')
+    if (!active.context.roots || !active.context.requestRoots) {
+      throw new Error('MCP roots rejected: no precomputed workspace allow-list is available')
+    }
+    const signal = AbortSignal.any([active.signal, requestSignal, AbortSignal.timeout(INTERACTION_TIMEOUT_MS)])
+    if (!(await active.context.requestRoots(active.context.roots, signal))) {
+      throw new Error('MCP roots request was declined')
+    }
+    return { roots: active.context.roots.map((root) => ({ ...root })) }
   }
 
   public async connect(transport: Transport, options?: ConnectOptions): Promise<void> {
@@ -276,7 +338,7 @@ export class ClientMcpConnection implements McpConnection {
     const lifetime = new AbortController()
     const signal = AbortSignal.any([
       lifetime.signal,
-      ...(options ? [options.signal] : []),
+      ...(options?.signal ? [options.signal] : []),
       AbortSignal.timeout(options?.maxTotalTimeoutMs ?? options?.timeoutMs ?? 60_000)
     ])
     const active = { context: options?.interactionContext ?? {}, signal }
@@ -315,6 +377,14 @@ export class ClientMcpConnection implements McpConnection {
     return this.client.getInstructions()
   }
 
+  public get supportsTasks(): boolean {
+    return this.tasksExtension.supported
+  }
+
+  public get supportsEvents(): boolean {
+    return this.eventsExtension.supported
+  }
+
   private paramsWithLogLevel<T extends { _meta?: Record<string, unknown> }>(params: T): T {
     if (this.era !== 'modern') return params
     const context = this.interactionStorage.getStore()?.context
@@ -326,10 +396,61 @@ export class ClientMcpConnection implements McpConnection {
         [CLIENT_CAPABILITIES_META_KEY]: {
           ...(context?.requestElicitation ? { elicitation: { form: {}, url: {} } } : {}),
           ...(context?.model && context.sample ? { sampling: {} } : {}),
-          ...(context?.roots && context.requestRoots ? { roots: {} } : {})
+          ...(context?.roots && context.requestRoots ? { roots: {} } : {}),
+          extensions: {
+            [TASKS_EXTENSION_ID]: {},
+            [EVENTS_EXTENSION_ID]: {}
+          }
         }
       }
     }
+  }
+
+  public async listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]> {
+    if (!this.supportsEvents) return []
+    return this.withRequestContext(options, async (signal) => {
+      const descriptors: EventDescriptor[] = []
+      const cursors = new Set<string>()
+      const names = new Set<string>()
+      let cursor: string | undefined
+      do {
+        const result = await this.eventsExtension.listEvents(cursor, this.paramsWithLogLevel({ _meta: {} })._meta, {
+          signal,
+          timeout: options?.timeoutMs
+        })
+        for (const descriptor of result.events) {
+          if (names.has(descriptor.name)) throw new Error('Duplicate event name in catalog')
+          names.add(descriptor.name)
+          descriptors.push(descriptor)
+        }
+        cursor = result.nextCursor
+        if (cursor !== undefined && cursors.has(cursor)) throw new Error('Repeated event catalog cursor')
+        if (cursor !== undefined) cursors.add(cursor)
+      } while (cursor !== undefined)
+      return descriptors
+    })
+  }
+
+  public async pollEvents(params: PollEventsParams, options?: McpRequestOptions): Promise<PollEventsResult> {
+    return this.withRequestContext(options, (signal) =>
+      this.eventsExtension.pollEvents(params, this.paramsWithLogLevel({ _meta: {} })._meta, {
+        signal,
+        timeout: options?.timeoutMs
+      })
+    )
+  }
+
+  public async openEventStream(
+    params: StreamEventsParams,
+    options?: McpRequestOptions
+  ): Promise<OpenEventStreamHandle> {
+    const signal = options?.signal
+      ? AbortSignal.any([this.subscriptionAbort.signal, options.signal])
+      : this.subscriptionAbort.signal
+    return await this.eventsExtension.openStream(params, this.paramsWithLogLevel({ _meta: {} })._meta, {
+      signal,
+      timeout: options?.timeoutMs
+    })
   }
 
   private get supportsSkills(): boolean {
@@ -377,21 +498,182 @@ export class ClientMcpConnection implements McpConnection {
   }
 
   public async callTool(name: string, args: unknown, options: McpCallToolOptions): Promise<CallToolResult> {
+    const outcome = await this.callToolOrTask(name, args, options)
+    if (outcome.kind === 'complete') return outcome.result
+    return this.awaitTaskToCompletion(name, outcome.task, options)
+  }
+
+  public async callToolOrTask(
+    name: string,
+    args: unknown,
+    options: McpCallToolOptions
+  ): Promise<McpCallToolOrTaskResult> {
     return this.withRequestContext(options, async (signal) => {
       const params: CallToolRequest['params'] = {
         name,
         arguments: (args ?? {}) as Record<string, unknown>
       }
-      return this.client.callTool(this.paramsWithLogLevel(params), {
+      const requestOptions = {
         signal,
-        timeout: options.timeoutMs,
-        resetTimeoutOnProgress: options.resetTimeoutOnProgress,
-        maxTotalTimeout: options.maxTotalTimeoutMs,
-        onprogress: options.onProgress
-          ? (progress) => options.onProgress?.(progress.progress, progress.total)
+        timeout: options?.timeoutMs,
+        resetTimeoutOnProgress: options?.resetTimeoutOnProgress,
+        maxTotalTimeout: options?.maxTotalTimeoutMs,
+        onprogress: options?.onProgress
+          ? (progress: { progress: number; total?: number }) => options.onProgress?.(progress.progress, progress.total)
           : undefined
-      })
+      }
+      if (!this.supportsTasks) {
+        return {
+          kind: 'complete',
+          result: await this.client.callTool(this.paramsWithLogLevel(params), requestOptions)
+        }
+      }
+      const outcome = await this.tasksExtension.callToolOrTask(this.paramsWithLogLevel(params), requestOptions)
+      if (outcome.kind === 'complete') {
+        await this.validateToolResultOutput(name, outcome.result, signal)
+      }
+      return outcome
     })
+  }
+
+  public async getTask(taskId: string, options?: McpRequestOptions): Promise<DetailedTask> {
+    return this.withRequestContext(options, () =>
+      this.tasksExtension.getTask(taskId, this.paramsWithLogLevel({ _meta: {} })._meta, {
+        signal: options?.signal,
+        timeout: options?.timeoutMs
+      })
+    )
+  }
+
+  public async updateTask(
+    taskId: string,
+    inputResponses: Record<string, unknown>,
+    options?: McpRequestOptions
+  ): Promise<void> {
+    await this.withRequestContext(options, () =>
+      this.tasksExtension.updateTask(taskId, inputResponses, this.paramsWithLogLevel({ _meta: {} })._meta, {
+        signal: options?.signal,
+        timeout: options?.timeoutMs
+      })
+    )
+  }
+
+  public async cancelTask(taskId: string, options?: McpRequestOptions): Promise<void> {
+    await this.withRequestContext(options, () =>
+      this.tasksExtension.cancelTask(taskId, this.paramsWithLogLevel({ _meta: {} })._meta, {
+        signal: options?.signal,
+        timeout: options?.timeoutMs
+      })
+    )
+  }
+
+  public async fulfillTaskInputRequests(
+    inputRequests: Record<string, unknown>,
+    options: McpRequestOptions
+  ): Promise<Record<string, unknown>> {
+    return this.withRequestContext(
+      { ...options, timeoutMs: Math.max(options.timeoutMs, INTERACTION_TIMEOUT_MS), maxTotalTimeoutMs: undefined },
+      async (signal) => {
+        const responses: Record<string, unknown> = {}
+        for (const [key, rawRequest] of Object.entries(inputRequests)) {
+          const method = (rawRequest as { method?: unknown } | null)?.method
+          if (method === 'elicitation/create') {
+            const parsed = ElicitRequestSchema.parse(rawRequest)
+            responses[key] = await this.dispatchElicitation(parsed, signal)
+          } else if (method === 'sampling/createMessage') {
+            const parsed = CreateMessageRequestSchema.parse(rawRequest)
+            responses[key] = await this.dispatchSampling(parsed.params, signal)
+          } else if (method === 'roots/list') {
+            responses[key] = await this.dispatchRoots(signal)
+          } else {
+            throw new Error(`Unsupported MCP task input request method: ${String(method)}`)
+          }
+        }
+        return responses
+      }
+    )
+  }
+
+  private async awaitTaskToCompletion(
+    toolName: string,
+    initialTask: CreateTaskResult,
+    options: McpCallToolOptions,
+    toolDefinition?: Tool
+  ): Promise<CallToolResult> {
+    let currentPollIntervalMs = initialTask.pollIntervalMs
+    let deadline = initialTask.ttlMs !== null ? Date.now() + initialTask.ttlMs : undefined
+    let firstPoll = initialTask.status !== 'input_required'
+
+    try {
+      while (true) {
+        options.signal.throwIfAborted()
+        if (firstPoll) {
+          firstPoll = false
+          await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
+        }
+        if (deadline !== undefined && Date.now() > deadline) {
+          throw new Error(`MCP task ${initialTask.taskId} exceeded TTL`)
+        }
+        const detailed = await this.getTask(initialTask.taskId, {
+          signal: options.signal,
+          timeoutMs: options.timeoutMs,
+          interactionContext: options.interactionContext
+        })
+        options.onTaskStatus?.(detailed)
+        currentPollIntervalMs = detailed.pollIntervalMs
+        if (detailed.ttlMs !== null) {
+          const createdAtMs = Date.parse(detailed.createdAt)
+          if (Number.isFinite(createdAtMs)) deadline = createdAtMs + detailed.ttlMs
+        }
+
+        if (detailed.status === 'input_required') {
+          const responses = await this.fulfillTaskInputRequests(detailed.inputRequests, options)
+          await this.updateTask(initialTask.taskId, responses, {
+            signal: options.signal,
+            timeoutMs: options.timeoutMs,
+            interactionContext: options.interactionContext
+          })
+          continue
+        }
+        if (detailed.status === 'completed') {
+          const parsed = CallToolResultSchema.parse(detailed.result)
+          await this.validateToolResultOutput(toolName, parsed, options.signal, toolDefinition)
+          return parsed
+        }
+        if (detailed.status === 'failed') {
+          throw new ProtocolError(detailed.error.code, detailed.error.message, detailed.error.data)
+        }
+        if (detailed.status === 'cancelled') {
+          throw new DOMException(detailed.statusMessage ?? 'MCP task was cancelled', 'AbortError')
+        }
+
+        await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
+      }
+    } catch (error) {
+      if (options.signal.aborted) {
+        void this.cancelTask(initialTask.taskId, {
+          signal: AbortSignal.timeout(5_000),
+          timeoutMs: 5_000
+        }).catch(() => undefined)
+      }
+      throw error
+    }
+  }
+
+  private async validateToolResultOutput(
+    name: string,
+    result: CallToolResult,
+    signal: AbortSignal,
+    toolDefinition?: Tool
+  ): Promise<void> {
+    if (result.isError) return
+    const definition = toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
+    if (!definition?.outputSchema) return
+    if (result.structuredContent === undefined) {
+      throw new Error(`Tool ${name} did not return its declared structured content`)
+    }
+    const checked = this.outputValidator(definition.outputSchema)(result.structuredContent)
+    if (!checked.valid) throw new Error(checked.errorMessage)
   }
 
   public async listPrompts(cacheMode: CacheMode = 'use', signal?: AbortSignal): Promise<Prompt[]> {
@@ -447,7 +729,29 @@ export class ClientMcpConnection implements McpConnection {
       const name = String(params.name)
       const definition =
         options.toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
-      const validate = definition?.outputSchema && this.outputValidator(definition.outputSchema)
+      const shouldResolveTasks = this.supportsTasks && !clientSupportsTasks(options.capabilities)
+      if (shouldResolveTasks) {
+        const forwardedWithTasks = {
+          ...forwarded,
+          _meta: {
+            ...forwarded._meta,
+            [CLIENT_CAPABILITIES_META_KEY]: {
+              ...options.capabilities,
+              extensions: { ...options.capabilities.extensions, [TASKS_EXTENSION_ID]: {} }
+            }
+          }
+        }
+        const outcome = await this.tasksExtension.callToolOrTask(
+          { ...forwardedWithTasks, name },
+          { ...requestOptions, allowInputRequired: true }
+        )
+        if (outcome.kind === 'input_required') return outcome.result
+        if (outcome.kind === 'task') {
+          return this.awaitTaskToCompletion(name, outcome.task, options, definition)
+        }
+        await this.validateToolResultOutput(name, outcome.result, signal, definition)
+        return outcome.result
+      }
       // callTool's complete-result validator cannot accept input_required; validate only the final result here.
       const result = await this.client.callTool(
         { ...forwarded, name },
@@ -456,11 +760,8 @@ export class ClientMcpConnection implements McpConnection {
           toolDefinition: definition ? { ...definition, outputSchema: undefined } : undefined
         }
       )
-      if (!isInputRequiredResult(result) && validate && !result.isError) {
-        if (result.structuredContent === undefined)
-          throw new Error(`Tool ${name} did not return its declared structured content`)
-        const checked = validate(result.structuredContent)
-        if (!checked.valid) throw new Error(checked.errorMessage)
+      if (!isInputRequiredResult(result)) {
+        await this.validateToolResultOutput(name, result, signal, definition)
       }
       return result
     })
@@ -572,6 +873,7 @@ export class ClientMcpConnection implements McpConnection {
 
   private async closeOnce(): Promise<void> {
     this.subscriptionAbort.abort()
+    this.eventsExtension.closeAll()
     for (const lifetime of this.activeRequests.values()) lifetime.abort()
     await this.resourceObservations.close()
     let firstError: unknown

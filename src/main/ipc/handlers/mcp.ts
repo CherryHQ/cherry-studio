@@ -106,5 +106,22 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     application.get('McpRuntimeService').respondInteraction(response, senderId),
   'mcp.request.cancel': async ({ requestId }, { senderId }) => {
     if (senderId) application.get('McpRuntimeService').cancelDesktopRequest(senderId, requestId)
-  }
+  },
+  // Background MCP task control & input_required verification.
+  'mcp.task.list': async (filter) => application.get('McpTaskService').listTasks(filter),
+  'mcp.task.get': async ({ taskId }) => application.get('McpTaskService').getTask(taskId),
+  'mcp.task.cancel': async ({ taskId }) => application.get('McpTaskService').cancelTask(taskId),
+  'mcp.task.respond_input': async (input) => application.get('McpTaskService').respondToTaskInput(input),
+  // MCP Events discovery and durable subscriptions.
+  'mcp.events.list_catalog': async ({ serverId }) =>
+    application.get('McpEventSubscriptionService').listCatalog(serverId),
+  'mcp.events.list_subscriptions': async (filter) =>
+    application.get('McpEventSubscriptionService').listSubscriptions(filter),
+  'mcp.events.pause_subscription': async ({ subscriptionId }) =>
+    application.get('McpEventSubscriptionService').pauseSubscription(subscriptionId),
+  'mcp.events.resume_subscription': async ({ subscriptionId }) =>
+    application.get('McpEventSubscriptionService').resumeSubscription(subscriptionId),
+  'mcp.events.delete_subscription': async ({ subscriptionId }) =>
+    application.get('McpEventSubscriptionService').deleteSubscription(subscriptionId),
+  'mcp.events.kill_all': async () => application.get('McpEventSubscriptionService').killAll()
 }

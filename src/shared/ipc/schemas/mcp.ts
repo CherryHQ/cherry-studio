@@ -11,7 +11,19 @@ import {
   McpServerInstructionsSchema
 } from '@shared/types/mcp'
 import { McpAppMessageReferenceSchema } from '@shared/types/mcpApp'
+import {
+  McpEventCatalogItemSchema,
+  type McpEventSubscriptionSummary,
+  McpEventSubscriptionStatusSchema,
+  McpEventSubscriptionSummarySchema
+} from '@shared/types/mcpEvents'
 import { McpSkillEntrySchema } from '@shared/types/mcpSkills'
+import {
+  McpTaskDetailSchema,
+  McpTaskStatusSchema,
+  type McpTaskSummary,
+  McpTaskSummarySchema
+} from '@shared/types/mcpTasks'
 
 import { defineRoute } from '../define'
 
@@ -147,7 +159,63 @@ export const mcpRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() })
+  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() }),
+  // Background MCP task control & input_required verification.
+  'mcp.task.list': defineRoute({
+    input: z.object({
+      sessionId: z.string().optional(),
+      topicId: z.string().optional(),
+      status: McpTaskStatusSchema.optional(),
+      includeTerminal: z.boolean().optional()
+    }),
+    output: McpTaskSummarySchema.array()
+  }),
+  'mcp.task.get': defineRoute({
+    input: z.object({ taskId: z.string().min(1) }),
+    output: McpTaskDetailSchema.nullable()
+  }),
+  'mcp.task.cancel': defineRoute({
+    input: z.object({ taskId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.task.respond_input': defineRoute({
+    input: z.object({
+      taskId: z.string().min(1),
+      decision: interactionDecision,
+      value: z.unknown().optional(),
+      questionDigest: z.string().optional()
+    }),
+    output: z.boolean()
+  }),
+  // MCP Events discovery and durable subscriptions.
+  'mcp.events.list_catalog': defineRoute({
+    input: z.object({ serverId: z.string().optional() }),
+    output: McpEventCatalogItemSchema.array()
+  }),
+  'mcp.events.list_subscriptions': defineRoute({
+    input: z.object({
+      agentId: z.string().optional(),
+      sessionId: z.string().optional(),
+      status: McpEventSubscriptionStatusSchema.optional()
+    }),
+    output: McpEventSubscriptionSummarySchema.array()
+  }),
+  'mcp.events.pause_subscription': defineRoute({
+    input: z.object({ subscriptionId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.events.resume_subscription': defineRoute({
+    input: z.object({ subscriptionId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.events.delete_subscription': defineRoute({
+    input: z.object({ subscriptionId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.events.kill_all': defineRoute({
+    input: z.void(),
+    output: z.number().int().nonnegative()
+  })
 }
 
 export type McpEventSchemas = {
@@ -169,6 +237,11 @@ export type McpEventSchemas = {
     topicId: string
     kind: 'elicitation' | 'sampling' | 'roots'
     payload: unknown
+    taskId?: string
+    toolName?: string
+    questionDigest?: string
   }
   'mcp.interaction.ended': { requestId: string }
+  'mcp.task.updated': McpTaskSummary
+  'mcp.events.subscription_updated': McpEventSubscriptionSummary
 }

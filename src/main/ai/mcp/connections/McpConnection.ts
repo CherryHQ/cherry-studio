@@ -20,10 +20,21 @@ import type {
 
 import type { McpSkill } from '@shared/types/mcpSkills'
 
+import type {
+  EventDescriptor,
+  McpEventStreamNotification,
+  OpenEventStreamHandle,
+  PollEventsParams,
+  PollEventsResult,
+  StreamEventsParams
+} from '../extensions/events'
+import type { CreateTaskResult, DetailedTask } from '../extensions/tasks'
+
 export interface McpInteractionContext {
   windowId?: string
   allowInteractiveAuthorization?: boolean
   topicId?: string
+  agentId?: string
   sessionId?: string
   requestId?: string
   model?: string
@@ -38,6 +49,9 @@ export interface McpConnectionEvents {
   promptsChanged(error: Error | null, prompts: Prompt[] | null): void
   resourcesChanged(error: Error | null, resources: Resource[] | null): void
   resourceUpdated(uri: string): void
+  taskUpdated?(task: DetailedTask): void
+  eventsChanged?(error: Error | null): void
+  eventStreamNotification?(notification: McpEventStreamNotification): void
   log(level: string, logger: string | undefined, data: unknown): void
 }
 
@@ -54,8 +68,13 @@ export interface McpRequestOptions {
   interactionContext?: McpInteractionContext
 }
 
+export type McpCallToolOrTaskResult =
+  | { kind: 'complete'; result: CallToolResult }
+  | { kind: 'task'; task: CreateTaskResult }
+
 export interface McpCallToolOptions extends McpRequestOptions {
   onProgress?: (progress: number, total?: number) => void
+  onTaskStatus?: (task: DetailedTask) => void
 }
 
 export type McpForwardMethod = 'tools/call' | 'prompts/get' | 'resources/read'
@@ -76,11 +95,24 @@ export interface McpConnection {
   readonly serverVersion: string | null
   readonly serverCapabilities: ServerCapabilities | undefined
   readonly instructions: string | undefined
+  readonly supportsTasks: boolean
+  readonly supportsEvents: boolean
 
+  listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]>
+  pollEvents(params: PollEventsParams, options?: McpRequestOptions): Promise<PollEventsResult>
+  openEventStream(params: StreamEventsParams, options?: McpRequestOptions): Promise<OpenEventStreamHandle>
   listSkills(options?: McpRequestOptions): Promise<McpSkill[]>
   getSkill(uri: string, options?: McpRequestOptions): Promise<McpSkill>
   listTools(cacheMode?: CacheMode, signal?: AbortSignal): Promise<Tool[]>
   callTool(name: string, args: unknown, options: McpCallToolOptions): Promise<CallToolResult>
+  callToolOrTask(name: string, args: unknown, options: McpCallToolOptions): Promise<McpCallToolOrTaskResult>
+  getTask(taskId: string, options?: McpRequestOptions): Promise<DetailedTask>
+  updateTask(taskId: string, inputResponses: Record<string, unknown>, options?: McpRequestOptions): Promise<void>
+  cancelTask(taskId: string, options?: McpRequestOptions): Promise<void>
+  fulfillTaskInputRequests(
+    inputRequests: Record<string, unknown>,
+    options: McpRequestOptions
+  ): Promise<Record<string, unknown>>
   forwardRequest(
     method: McpForwardMethod,
     params: Record<string, unknown>,
