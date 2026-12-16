@@ -44,7 +44,7 @@ Per-run task conversations stay out of desktop ordinary Agent topic lists and re
 - Each run shows its time, status, duration, and the summary its Agent wrote or the failure reason. A run in progress counts its minutes. A completed run without a report says so, as does a report that was not delivered or relayed. A missed row gives how many fires it covers.
 - View in conversation opens the conversation that received the report and locates its report marker. For a run in progress of a task that uses an existing conversation, it opens that conversation.
 - View run process opens a dialog for a run whose run session is retained, such as a failed run within 7 days. It lists the session's reply texts and tool calls in order, then the failure. While the run is in progress, the dialog refreshes every 3 seconds.
-- A relayed report stays unread until its task-result notification is read or dismissed. Opening a conversation marks the notifications of every report delivered to it as read.
+- A relayed report stays unread until its task-result notification is read or dismissed. Opening a conversation marks the notifications of every report delivered to it as read. A report delivered while the System category of the notification center is off records no notification and is never unread, and a report reads as read once its notification expires after 30 days.
 
 A task that reuses a session starts each run from a fork of its bound conversation and never runs in the conversation itself, so a busy conversation does not skip a run. A scheduled Claude tool permission denial or ACP output limit is recorded as a failed run, with any reply preserved in its run session.
 
