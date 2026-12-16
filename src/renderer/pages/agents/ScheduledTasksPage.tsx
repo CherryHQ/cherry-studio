@@ -166,7 +166,7 @@ export default function ScheduledTasksPage() {
           <span className="flex-1 text-left">{t('scheduledTasks.recent.title')}</span>
           {unreadTotal > 0 && (
             <span
-              className="min-w-4.5 rounded-full bg-primary px-1.5 text-center text-[11px] leading-4.5 font-medium text-primary-foreground tabular-nums"
+              className="min-w-4.5 rounded-full bg-secondary px-1.5 text-center text-[11px] leading-4.5 font-medium text-secondary-foreground tabular-nums"
               aria-label={t('scheduledTasks.recent.unread', { count: unreadTotal })}>
               {unreadTotal}
             </span>
