@@ -844,6 +844,20 @@ export const REGRESSION_CASES = [
     tasks: ['chat-core', 'daily-20261215'],
     phase: 'chatCore',
     capabilities: []
+  },
+  {
+    id: 'MP-149',
+    title: 'Text selection toolbar: copy, quote, and save to notes',
+    tasks: ['chat-core', 'daily-1216'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-169',
+    title: 'Sealed builtin agents hide the Skills tab in the edit dialog',
+    tasks: ['agents', 'daily-1216'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

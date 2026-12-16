@@ -30,6 +30,7 @@ import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { mp169SealedBuiltinAgentSkills } from '../scenarios/mp169SealedBuiltinAgentSkills'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
 
@@ -141,4 +142,9 @@ test(...caseDefinition('MP-58'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-157'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(8 * 60_000)
   await agentKnowledgeManage(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-169'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(8 * 60_000)
+  await mp169SealedBuiltinAgentSkills(app, mainWindow, testInfo)
 })
