@@ -182,8 +182,7 @@ describe('SessionItem', () => {
     expect(screen.getByRole('img', { name: 'message.tools.status.error' })).toBeInTheDocument()
   })
 
-  it.each([false, true])('archives through the hover action without permanent deletion (pinned=%s)', async (pinned) => {
-    const user = userEvent.setup()
+  function renderArchiveRow(pinned = false) {
     const onDelete = vi.fn()
     const Provider = ResourceList.Provider<AgentSessionEntity>
 
@@ -192,6 +191,7 @@ describe('SessionItem', () => {
         <SessionHoverPreviewGroup>
           <SessionItem
             pinned={pinned}
+            onTogglePin={vi.fn()}
             session={session}
             sessionMenuActions={sessionMenuActions}
             onDelete={onDelete}
@@ -202,11 +202,42 @@ describe('SessionItem', () => {
       </Provider>
     )
 
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
+    return onDelete
+  }
+
+  it.each([false, true])('keeps pin inline and archives only from the menu (pinned=%s)', async (pinned) => {
+    const user = userEvent.setup()
+    const onDelete = renderArchiveRow(pinned)
+
+    expect(screen.queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: pinned ? 'agent.session.unpin.title' : 'agent.session.pin.title' })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
 
     expect(onDelete).toHaveBeenCalledWith('session-a')
     expect(screen.queryByRole('menuitem', { name: /common.delete_permanently/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('disables archive in the context menu while streaming', async () => {
+    using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
+    statusSpy.mockReturnValue({
+      status: 'streaming',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: true,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    const user = userEvent.setup()
+    const onDelete = renderArchiveRow()
+
+    const archive = screen.getByRole('menuitem', { name: 'Archive' })
+    expect(archive).toBeDisabled()
+    await user.click(archive)
+    expect(onDelete).not.toHaveBeenCalled()
   })
 
   it('offers permanent delete with the supplied shortcut and leaves archive untouched', async () => {
