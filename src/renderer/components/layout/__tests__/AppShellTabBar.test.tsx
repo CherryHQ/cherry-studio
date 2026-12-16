@@ -46,7 +46,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       </button>
     )
   },
-  Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>
+  Tooltip: ({ children, asChild }: { children: ReactNode; asChild?: boolean }) =>
+    asChild ? children : <div>{children}</div>
 }))
 
 vi.mock('@renderer/hooks/useMacTransparentWindow', () => ({
@@ -365,6 +366,55 @@ describe('AppShellTabBar', () => {
     stripWidth = 210
     notifyResize()
     expect(activeTab.getBoundingClientRect().right).toBeLessThanOrEqual(strip.getBoundingClientRect().right - 12)
+  })
+
+  it('reveals the active tab clear of the sticky Launchpad button', () => {
+    const tabs = [createTab('a'), createTab('b'), createTab('c')]
+    const props = {
+      tabs,
+      openTab: vi.fn(),
+      setActiveTab: vi.fn(),
+      closeTab: vi.fn(),
+      closeTabs: vi.fn(),
+      reorderTabs: vi.fn(),
+      pinTab: vi.fn(),
+      unpinTab: vi.fn()
+    }
+    const { rerender } = render(<AppShellTabBar {...props} activeTabId="a" />)
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    const launchpad = screen.getByRole('button', { name: 'Launchpad' })
+    const tab = screen.getByRole('button', { name: 'B' })
+    Object.defineProperties(strip, { clientWidth: { value: 200 }, scrollWidth: { value: 320 } })
+    strip.style.paddingRight = '12px'
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 42))
+    vi.spyOn(launchpad, 'getBoundingClientRect').mockReturnValue(new DOMRect(172, 7, 28, 28))
+    vi.spyOn(tab, 'getBoundingClientRect').mockImplementation(() => new DOMRect(100 - strip.scrollLeft, 6, 80, 36))
+
+    rerender(<AppShellTabBar {...props} activeTabId="b" />)
+    expect(tab.getBoundingClientRect().right).toBe(launchpad.getBoundingClientRect().left - 12)
+  })
+
+  it('keeps Launchpad sticky and opens new tabs across an overflowing strip with the sidebar hidden', async () => {
+    const user = userEvent.setup()
+    const openTab = vi.fn()
+    const tabs = Array.from({ length: 24 }, (_, i) => createTab(`tab-${i}`, { url: '/app/launchpad' }))
+    renderTabBar({ tabs, activeTabId: tabs[0].id, openTab })
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    Object.defineProperties(strip, { clientWidth: { value: 1288 }, scrollWidth: { value: 2346 } })
+    const launchpad = within(strip).getByRole('button', { name: 'Launchpad' })
+
+    // #28217: a button-sized Tooltip wrapper leaves no room for sticky positioning at scrollLeft = 0.
+    expect(launchpad.parentElement === strip).toBe(true)
+    expect(launchpad).toHaveClass('sticky', 'right-0', 'z-10', '[-webkit-app-region:no-drag]')
+    const maxScroll = strip.scrollWidth - strip.clientWidth
+    for (const scrollLeft of [0, maxScroll / 2, maxScroll]) {
+      strip.scrollLeft = scrollLeft
+      fireEvent.scroll(strip)
+      expect(launchpad).toBeVisible()
+      await user.click(launchpad)
+      expect(openTab).toHaveBeenCalledExactlyOnceWith('/app/launchpad', expect.objectContaining({ forceNew: true }))
+      openTab.mockClear()
+    }
   })
 
   it('shows supplied hints on pinned and normal tabs without changing their accessible names', () => {

@@ -64,7 +64,7 @@ function TabBarLaunchpadButton({
   const { t } = useTranslation()
   const label = t('title.launchpad')
   return (
-    <Tooltip content={label} placement="bottom" delay={800}>
+    <Tooltip content={label} placement="bottom" delay={800} asChild>
       <Button
         ref={ref}
         type="button"
@@ -72,7 +72,7 @@ function TabBarLaunchpadButton({
         size="icon"
         aria-label={label}
         onClick={() => openLaunchpadInNewTab(label, openTab)}
-        className="shell-navigation-item sticky right-0 size-7 shrink-0 rounded-[10px] [-webkit-app-region:no-drag]">
+        className="shell-navigation-item sticky right-0 z-10 size-7 shrink-0 rounded-[10px] [-webkit-app-region:no-drag]">
         <Plus className="size-3.5" />
       </Button>
     </Tooltip>
