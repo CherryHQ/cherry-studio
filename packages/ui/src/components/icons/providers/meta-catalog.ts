@@ -41,6 +41,7 @@ import { meta as claudeCodeMeta } from './claude-code/meta'
 import { meta as cloudflareMeta } from './cloudflare/meta'
 import { meta as cohereMeta } from './cohere/meta'
 import { meta as comfyuiMeta } from './comfyui/meta'
+import { meta as anironMeta } from './aniron/meta'
 import { meta as commandcodeMeta } from './commandcode/meta'
 import { meta as composioMeta } from './composio/meta'
 import { meta as cozeMeta } from './coze/meta'
@@ -220,6 +221,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   cloudflare: cloudflareMeta,
   cohere: cohereMeta,
   comfyui: comfyuiMeta,
+  aniron: anironMeta,
   commandcode: commandcodeMeta,
   composio: composioMeta,
   coze: cozeMeta,

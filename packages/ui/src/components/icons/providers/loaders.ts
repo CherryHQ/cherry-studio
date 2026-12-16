@@ -44,6 +44,7 @@ export const PROVIDER_ICON_LOADERS = {
   cloudflare: () => import('./cloudflare').then(({ CloudflareIcon }) => CloudflareIcon),
   cohere: () => import('./cohere').then(({ CohereIcon }) => CohereIcon),
   comfyui: () => import('./comfyui/comfyui').then(({ ComfyuiIcon }) => ComfyuiIcon),
+  aniron: () => import('./aniron/aniron').then(({ AnironIcon }) => AnironIcon),
   commandcode: () => import('./commandcode/commandcode').then(({ CommandcodeIcon }) => CommandcodeIcon),
   composio: () => import('./composio').then(({ ComposioIcon }) => ComposioIcon),
   coze: () => import('./coze').then(({ CozeIcon }) => CozeIcon),

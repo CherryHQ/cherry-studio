@@ -22,6 +22,32 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships Aniron as a keyed OpenAI-compatible provider with chat completions only', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('aniron')
+
+    expect(provider).toMatchObject({
+      name: 'Aniron',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.aniron.ai/v1',
+          modelsApiUrls: { default: 'https://api.aniron.ai/v1/models' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://portal.aniron.ai',
+          docs: 'https://aniron.ai/docs/quickstart/',
+          models: 'https://aniron.ai/models/',
+          official: 'https://aniron.ai'
+        }
+      }
+    })
+    expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 

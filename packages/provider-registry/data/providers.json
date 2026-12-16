@@ -2998,7 +2998,34 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Aniron - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.aniron.ai/v1",
+          "modelsApiUrls": {
+            "default": "https://api.aniron.ai/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "aniron",
+      "metadata": {
+        "website": {
+          "apiKey": "https://portal.aniron.ai",
+          "docs": "https://aniron.ai/docs/quickstart/",
+          "models": "https://aniron.ai/models/",
+          "official": "https://aniron.ai"
+        }
+      },
+      "name": "Aniron"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "c05bedda18ea4244"
 }

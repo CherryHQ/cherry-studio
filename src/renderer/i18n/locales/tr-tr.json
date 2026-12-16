@@ -4323,6 +4323,7 @@
   "provider.aihubmix": "AiHubMix",
   "provider.aionly": "AiOnly",
   "provider.alayanew": "Alaya NeW",
+  "provider.aniron": "Aniron",
   "provider.anthropic": "Anthropic",
   "provider.aws-bedrock": "AWS Bedrock",
   "provider.azure-openai": "Azure OpenAI",
