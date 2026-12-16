@@ -2921,11 +2921,12 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
         sizingPolicy={workbenchSizingPolicy}
         dockDragActive={workbench.dockDrag.active}
         onMainRegionSizeChange={workbench.setMainRegionSize}>
-        {isNonWorkbench ? <RightPanel /> : rightOpen && !renderCtx ? <RightPanel hideHeader /> : null}
+        {isNonWorkbench ? <RightPanel activeOnly /> : rightOpen && !renderCtx ? <RightPanel hideHeader /> : null}
         {(rightOpen || keepAliveFilesBrowser || hasRetainedPlugin(workbench, 'right')) && renderCtx && (
           <Activity mode={isNonWorkbench ? 'hidden' : 'visible'}>
             <AgentWorkbenchGroupPane
               group="right"
+              covered={isNonWorkbench}
               workspacePath={renderCtx.workspacePath}
               attachPathToContext={renderCtx.attachPathToContext}
               renderTabBody={renderCtx.renderTabBody}

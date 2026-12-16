@@ -269,6 +269,11 @@ vi.mock('@renderer/components/chat/shell/RightPaneHost', () => ({
   }
 }))
 
+vi.mock('@renderer/components/chat/panes/profile', () => ({
+  PROFILE_PANE_ID: 'profile',
+  AgentProfilePane: () => <div>Agent profile</div>
+}))
+
 vi.mock('@renderer/components/chat/shell/BottomPaneHost', () => ({
   BottomPaneHost: ({
     children,
@@ -1025,6 +1030,45 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
   })
+
+  it.each(['keep', 'close'] as const)(
+    'gives the workbench sole ownership of %s panels behind the agent profile',
+    async (selected) => {
+      const user = userEvent.setup()
+      registerCustomPlugin(
+        defineUiPlugin({
+          id: 'plugin.profile-test',
+          setup(ctx) {
+            for (const whenHidden of ['keep', 'close'] as const) {
+              ctx.slots.register(agentRightPanelSlot, {
+                id: 'draft-' + whenHidden,
+                icon: Puzzle,
+                whenHidden,
+                resolve: (scope) => ({ instanceKey: scope.sessionId, title: whenHidden, readiness: 'ready' }),
+                component: () => <input aria-label={'Draft ' + whenHidden} />
+              })
+            }
+          }
+        })
+      )
+      render(<TestWorkbenchHarness extraChildren={<ExplicitPluginTrigger panelId="profile" />} />)
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      await user.click(screen.getByTestId('workbench-tool-tile-draft-keep'))
+      const draft = screen.getByLabelText('Draft keep')
+      await user.type(draft, 'saved')
+      if (selected === 'close') {
+        await openLauncherViaPlus(user)
+        await user.click(screen.getByTestId('workbench-tool-tile-draft-close'))
+        expect(screen.getByLabelText('Draft close')).toBeVisible()
+      }
+      await user.click(screen.getByTestId('open-explicit-profile'))
+      expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('profile')
+      expect(screen.queryByLabelText('Draft close')).toBeNull()
+      expect(screen.getAllByLabelText('Draft keep')).toHaveLength(1)
+      expect(draft).toHaveValue('saved')
+      expect(draft).not.toBeVisible()
+    }
+  )
 
   it.each(['bottom', 'right'] as const)('retains plugin state while the %s dock is collapsed', async (group) => {
     const user = userEvent.setup()

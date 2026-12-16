@@ -42,6 +42,7 @@ import {
 } from './agentWorkbenchTabLayout'
 
 export interface WorkbenchGroupPaneRenderProps {
+  readonly covered?: boolean
   readonly group: WorkbenchDockGroup
   readonly workspacePath?: string
   readonly attachPathToContext?: (path: string, kind: 'file' | 'directory', name?: string) => void
@@ -168,6 +169,7 @@ function getTabIconAndStatus(
 
 export function AgentWorkbenchGroupPane({
   group,
+  covered,
   workspacePath,
   attachPathToContext,
   renderTabBody
@@ -176,6 +178,7 @@ export function AgentWorkbenchGroupPane({
     <AgentResourceHeaderProvider>
       <WorkbenchGroupPaneInner
         group={group}
+        covered={covered}
         workspacePath={workspacePath}
         attachPathToContext={attachPathToContext}
         renderTabBody={renderTabBody}
@@ -186,6 +189,7 @@ export function AgentWorkbenchGroupPane({
 
 function WorkbenchGroupPaneInner({
   group,
+  covered,
   workspacePath,
   attachPathToContext,
   renderTabBody
@@ -206,7 +210,7 @@ function WorkbenchGroupPaneInner({
   const [closingBatch, setClosingBatch] = useState(false)
 
   const { dockState, tabMap, feasibility, dockDrag } = workbench
-  const isGroupOpen = dockState.openByGroup[group]
+  const isGroupOpen = dockState.openByGroup[group] && !covered
   const showingLauncher = isGroupShowingLauncher(dockState, group)
   const isCoveredByOtherMax = dockState.maximizedGroup !== null && dockState.maximizedGroup !== group
   const groupActive = isGroupOpen && !isCoveredByOtherMax
