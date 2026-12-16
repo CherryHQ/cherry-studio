@@ -150,6 +150,7 @@
   "binary.verification.no_active_installation": "mise không báo cáo bản cài đặt đang hoạt động",
   "binary.verification.no_runnable_shim": "Không thể phân giải shim thực thi nào thành đích có thể chạy",
   "binary.verification.unverified_installation": "Không thể xác minh tệp thực thi đã phân giải thuộc bản cài đặt mise đang hoạt động",
+  "chat.cherry_cloud.unreachable": "Không thể kết nối với Cherry Cloud. Hãy kiểm tra kết nối mạng và thử gửi lại tin nhắn.",
   "chat.cherryai.sign_in_required": "Đăng nhập Cherry AI để dùng mô hình này",
   "chat.conversation.new": "Cuộc trò chuyện mới",
   "code.cli_config.invalid_model_list": "{{field}} trong cấu hình {{tool}} phải là một danh sách. Hãy kiểm tra tệp cấu hình CLI.",

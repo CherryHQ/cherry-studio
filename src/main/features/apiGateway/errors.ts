@@ -57,6 +57,16 @@ function isNonJsonProxy413Error(api: unknown): boolean {
 export function internalGatewayError(error: unknown, fallback: SerializedError): SerializedError {
   error = getTerminalModelError(error)
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
+  const extracted = extractError(error)
+  if (extracted.name === 'ModelUnavailableError' && extracted.status === 503 && extracted.category === 'network') {
+    return {
+      name: extracted.name,
+      message: error.message,
+      stack: null,
+      statusCode: extracted.status,
+      [providerDetails]: { body: {}, error: { providerErrorCategory: 'network' }, headers: {} }
+    }
+  }
   const api = APICallError.isInstance(error) ? error : undefined
   const nonJsonProxy413 = isNonJsonProxy413Error(api)
   let body: Record<string, unknown>
@@ -107,6 +117,12 @@ export function objectGatewayError(error: unknown, fallback: SerializedError, fo
       : format === 'gemini'
         ? transformGoogleError(retained)
         : transformOpenAiError(retained)
+  if (APICallError.isInstance(error)) {
+    const envelope: Record<string, unknown> = errorResponse
+    delete envelope.providerErrorCategory
+    const detail: Record<string, unknown> = errorResponse.error
+    delete detail.providerErrorCategory
+  }
   return Object.assign(new Error(errorResponse.error.message), {
     status: statusCode,
     error: errorResponse,

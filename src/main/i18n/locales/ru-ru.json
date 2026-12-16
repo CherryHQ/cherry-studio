@@ -150,6 +150,7 @@
   "binary.verification.no_active_installation": "mise не сообщил об активной установке",
   "binary.verification.no_runnable_shim": "Не удалось сопоставить ни один исполняемый shim с запускаемым целевым файлом",
   "binary.verification.unverified_installation": "Не удалось подтвердить, что найденный исполняемый файл принадлежит активной установке mise",
+  "chat.cherry_cloud.unreachable": "Не удаётся подключиться к Cherry Cloud. Проверьте подключение к сети и попробуйте отправить сообщение ещё раз.",
   "chat.cherryai.sign_in_required": "Войдите в Cherry AI, чтобы использовать эту модель",
   "chat.conversation.new": "Новый чат",
   "code.cli_config.invalid_model_list": "Поле {{field}} в конфигурации {{tool}} должно быть списком. Проверьте файл конфигурации CLI.",

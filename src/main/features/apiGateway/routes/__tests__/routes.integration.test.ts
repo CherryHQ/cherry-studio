@@ -1,5 +1,6 @@
 import { request, type Server } from 'node:http'
 
+import { APICallError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -105,7 +106,12 @@ vi.mock('@data/services/KnowledgeBaseService', () => ({
   knowledgeBaseService: { list: vi.fn(async () => ({ items: [], total: 0, page: 1 })), getById: vi.fn() }
 }))
 
+import { ModelUnavailableError } from '@main/ai/provider/cherryCloud'
+import { serializeError } from '@main/ai/utils/serializeError'
+import zhCN from '@main/i18n/locales/zh-cn.json'
+
 import { buildApp } from '../../app'
+import { internalGatewayError } from '../../errors'
 import { ApiGateway } from '../../server'
 import { CountTokensBodySchema, MessagesBodySchema } from '../schemas'
 
@@ -620,6 +626,52 @@ describe('API gateway routes (integration)', () => {
 
   describe('thrown provider errors → dialect status mapping (not a flat 500)', () => {
     const chat = { model: 'openai:gpt-4', messages: [{ role: 'user', content: 'hi' }] }
+
+    it.each([
+      { wrapped: true, cause: Object.assign(new Error('socket reset by peer'), { code: 'ECONNRESET' }) },
+      { wrapped: false, cause: new Error('net::ERR_SOCKET_NOT_CONNECTED') }
+    ])(
+      'returns a localized Cherry Cloud network error to internal Anthropic clients (wrapped: $wrapped)',
+      async ({ wrapped, cause }) => {
+        const message = zhCN['chat.cherry_cloud.unreachable']
+        const unavailable = Object.assign(new ModelUnavailableError(message, { cause }), {
+          statusCode: 503,
+          providerErrorCategory: 'network'
+        })
+        const originalError = wrapped
+          ? new APICallError({
+              message: 'SDK wrapper failure',
+              url: 'https://fixture.invalid',
+              requestBodyValues: {},
+              cause: unavailable
+            })
+          : unavailable
+        mockProcessMessage.mockRejectedValueOnce(internalGatewayError(originalError, serializeError(originalError)))
+
+        const { status, body } = await read(
+          await post(
+            internalApp,
+            '/v1/messages',
+            {
+              model: 'cherryai-subscription:cloud-model',
+              messages: [{ role: 'user', content: 'hi' }]
+            },
+            { ...AUTH, 'x-api-key': 'internal-agent-key' }
+          )
+        )
+
+        expect(status).toBe(503)
+        expect(body.type).toBe('error')
+        expect(body).not.toHaveProperty('providerErrorCategory')
+        expect(body.error).toMatchObject({ type: 'api_error', message, providerErrorCategory: 'network' })
+        expect(body.error).not.toHaveProperty('cause')
+        expect(body.error).not.toHaveProperty('code')
+        const serialized = JSON.stringify(body)
+        expect(serialized).not.toContain('ECONNRESET')
+        expect(serialized).not.toContain(cause.message)
+        expect(serialized).not.toContain('SDK wrapper failure')
+      }
+    )
 
     it('chat: a 429 SerializedError → OpenAI 429 envelope, message preserved, extras dropped', async () => {
       mockProcessMessage.mockRejectedValueOnce({

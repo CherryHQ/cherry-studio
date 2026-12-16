@@ -150,6 +150,7 @@
   "binary.verification.no_active_installation": "mise ไม่ได้รายงานการติดตั้งที่ใช้งานอยู่",
   "binary.verification.no_runnable_shim": "ไม่สามารถระบุเป้าหมายที่เรียกใช้ได้จาก shim ที่เรียกใช้ได้ใด ๆ",
   "binary.verification.unverified_installation": "ไม่สามารถยืนยันได้ว่าไฟล์ปฏิบัติการที่พบเป็นของการติดตั้ง mise ที่ใช้งานอยู่",
+  "chat.cherry_cloud.unreachable": "ไม่สามารถเชื่อมต่อกับ Cherry Cloud ได้ โปรดตรวจสอบการเชื่อมต่อเครือข่ายแล้วลองส่งข้อความอีกครั้ง",
   "chat.cherryai.sign_in_required": "ลงชื่อเข้าใช้ Cherry AI เพื่อใช้โมเดลนี้",
   "chat.conversation.new": "แชทใหม่",
   "code.cli_config.invalid_model_list": "{{field}} ในการกำหนดค่า {{tool}} ต้องเป็นรายการ โปรดตรวจสอบไฟล์กำหนดค่า CLI",

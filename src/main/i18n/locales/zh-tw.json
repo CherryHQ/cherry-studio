@@ -150,6 +150,7 @@
   "binary.verification.no_active_installation": "mise 未回報有效安裝",
   "binary.verification.no_runnable_shim": "無法將任何可執行墊片解析為可執行的目標",
   "binary.verification.unverified_installation": "無法驗證解析出的執行檔屬於目前有效的 mise 安裝",
+  "chat.cherry_cloud.unreachable": "無法連線至 Cherry Cloud。請檢查網路連線，然後再試著傳送訊息。",
   "chat.cherryai.sign_in_required": "登入 CherryAI 後才能使用此模型",
   "chat.conversation.new": "新對話",
   "code.cli_config.invalid_model_list": "{{tool}} 設定中的 {{field}} 必須是清單，請檢查 CLI 設定檔。",

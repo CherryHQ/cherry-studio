@@ -7,8 +7,10 @@ import { Semaphore } from 'async-mutex'
 import { status } from 'elysia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ModelUnavailableError } from '@main/ai/provider/cherryCloud'
 import type { StreamListener } from '@main/ai/streamManager/types'
 import { serializeError } from '@main/ai/utils/serializeError'
+import zhCN from '@main/i18n/locales/zh-cn.json'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
@@ -1024,6 +1026,40 @@ describe('processMessage (error & pause)', () => {
       expect(text).not.toContain('private-token')
     }
   )
+
+  it('ends a committed internal Anthropic stream with a localized Cherry Cloud network error', async () => {
+    mockIsInternalAgentRequest.mockReturnValue(true)
+    useGatewayModel('cloud-model', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'cherryai-subscription')
+    const pending = processMessage({
+      params: createAnthropicParams('cloud-model', [], true, 'cherryai-subscription'),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers({ authorization: 'Bearer fixture' })
+    })
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+    commit(listener)
+    const response = await pending
+    const message = zhCN['chat.cherry_cloud.unreachable']
+    const cause = Object.assign(new Error('socket reset by peer'), { code: 'ECONNRESET' })
+    const originalError = Object.assign(new ModelUnavailableError(message, { cause }), {
+      statusCode: 503,
+      providerErrorCategory: 'network'
+    })
+    await listener.onError({ status: 'error', error: serializeError(originalError) }, originalError)
+
+    expect(response.status).toBe(200)
+    const text = await readAll(response.body)
+    expect(text).toContain('hello')
+    const frame = text.trim().split('\n\n').at(-1)!
+    expect(frame).toMatch(/^event: error\n/)
+    expect(JSON.parse(frame.split('data: ')[1])).toEqual({
+      type: 'error',
+      error: { type: 'api_error', message, providerErrorCategory: 'network' }
+    })
+    expect(text).not.toContain('ECONNRESET')
+    expect(text).not.toContain(cause.message)
+  })
 
   it('rejects with a 504 when the stream pauses before semantic commitment', async () => {
     const { response, listener } = await startStreaming()

@@ -150,6 +150,7 @@
   "binary.verification.no_active_installation": "Το mise δεν ανέφερε ενεργή εγκατάσταση",
   "binary.verification.no_runnable_shim": "Κανένα εκτελέσιμο shim δεν μπόρεσε να αντιστοιχιστεί σε εκτελέσιμο προορισμό",
   "binary.verification.unverified_installation": "Δεν ήταν δυνατή η επαλήθευση ότι το εκτελέσιμο που εντοπίστηκε ανήκει στην ενεργή εγκατάσταση του mise",
+  "chat.cherry_cloud.unreachable": "Δεν είναι δυνατή η σύνδεση στο Cherry Cloud. Ελέγξτε τη σύνδεσή σας στο δίκτυο και δοκιμάστε να στείλετε ξανά το μήνυμα.",
   "chat.cherryai.sign_in_required": "Συνδεθείτε στο Cherry AI για να χρησιμοποιήσετε αυτό το μοντέλο",
   "chat.conversation.new": "Νέα συνομιλία",
   "code.cli_config.invalid_model_list": "Το {{field}} στη διαμόρφωση του {{tool}} πρέπει να είναι λίστα. Ελέγξτε το αρχείο διαμόρφωσης CLI.",

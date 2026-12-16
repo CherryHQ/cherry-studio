@@ -150,6 +150,7 @@
   "binary.verification.no_active_installation": "mise no informó de ninguna instalación activa",
   "binary.verification.no_runnable_shim": "No se pudo resolver ningún shim ejecutable a un destino que se pueda ejecutar",
   "binary.verification.unverified_installation": "No se pudo verificar que el ejecutable resuelto pertenezca a la instalación activa de mise",
+  "chat.cherry_cloud.unreachable": "No se puede conectar con Cherry Cloud. Comprueba tu conexión de red y vuelve a enviar el mensaje.",
   "chat.cherryai.sign_in_required": "Inicia sesión en Cherry AI para usar este modelo",
   "chat.conversation.new": "Nuevo chat",
   "code.cli_config.invalid_model_list": "{{field}} en la configuración de {{tool}} debe ser una lista. Revisa el archivo de configuración de la CLI.",

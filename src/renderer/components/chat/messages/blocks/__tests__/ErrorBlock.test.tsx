@@ -11,7 +11,11 @@ import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import {
+  CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
+  CHERRYAI_PROVIDER_ID,
+  CHERRY_CLOUD_PROVIDER_ID
+} from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { createLocalError } from '@shared/utils/localError'
 
@@ -1371,6 +1375,101 @@ required service tier.`
     expect(screen.getByText('error.diagnosis.auth')).toBeInTheDocument()
     fireEvent.click(screen.getByText(GO_TO_SETTINGS_LABEL))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  describe('Cherry Cloud Work errors', () => {
+    const cloudMessage: MessageListItem = {
+      ...message,
+      status: 'error',
+      model: { id: `${CHERRY_CLOUD_PROVIDER_ID}::cloud-model`, name: 'Cloud', provider: CHERRY_CLOUD_PROVIDER_ID }
+    }
+    const workError = { name: 'Error', stack: null, reason: 'model_error', streamStage: 'response-stream' }
+    const chineseCopy = '无法连接到 Cherry Cloud。请检查网络连接，然后重试发送消息。'
+
+    describe.each([
+      ['en-US', enUS, 'Cherry Cloud is unreachable. Check your network connection and retry the message.'],
+      ['zh-CN', zhCN, chineseCopy]
+    ] as const)('%s', (language, catalog, copy) => {
+      const navigateErrorTarget = vi.fn()
+      beforeEach(() => {
+        mocks.language = language
+        mocks.translations = new Map(Object.entries(catalog))
+        mocks.translations.set('HTTP 503', catalog['error.http.503'])
+        mocks.actions = { navigateErrorTarget, diagnoseMessageError: vi.fn() }
+      })
+
+      it.each(['openai', 'anthropic'])('opens network settings for a marked %s failure', async (format) => {
+        const user = userEvent.setup()
+        const detail = { message: copy, providerErrorCategory: 'network' }
+        const body =
+          format === 'anthropic'
+            ? { type: 'error', error: { type: 'api_error', ...detail } }
+            : { error: { ...detail, type: 'server_error', code: 'internal_error' } }
+        const error = { ...workError, message: '503: ' + JSON.stringify(body), providerErrorCategory: 'network' }
+        render(<ErrorBlock partId="message-1-part-0" error={error} message={cloudMessage} />)
+
+        expect(screen.getByText(catalog['error.diagnosis.network'])).toBeInTheDocument()
+        expect(screen.getByText(copy)).toBeInTheDocument()
+        expect(screen.queryByText(catalog['error.http.503'])).not.toBeInTheDocument()
+        expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+        expect(screen.queryByText(catalog['error.diagnosis.stream'])).not.toBeInTheDocument()
+        expect(screen.queryByText(catalog['error.diagnosis.ai_button'])).not.toBeInTheDocument()
+        expect(screen.queryByText(/503:|"providerErrorCategory"/)).not.toBeInTheDocument()
+        await user.click(screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] }))
+        expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/general')
+      })
+
+      it.each(['net::ERR_CERT_AUTHORITY_INVALID', 'net::ERR_TUNNEL_CONNECTION_FAILED'])(
+        'opens proxy settings for %s',
+        async (cause) => {
+          const user = userEvent.setup()
+          const body = {
+            error: {
+              message: 'Cherry Cloud model availability could not be refreshed',
+              cause: { name: 'Error', message: cause }
+            }
+          }
+          const error = { ...workError, message: '500: ' + JSON.stringify(body) }
+          render(<ErrorBlock partId="message-1-part-0" error={error} message={cloudMessage} />)
+          expect(screen.getByText(catalog['error.diagnosis.proxy'])).toBeInTheDocument()
+          await user.click(screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] }))
+          expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/general')
+        }
+      )
+    })
+
+    const unmarkedChinese503 =
+      '503: ' + JSON.stringify({ error: { message: chineseCopy, type: 'server_error', code: 'internal_error' } })
+
+    it('keeps an unmarked Chinese 503 diagnosis unknown', () => {
+      mocks.language = 'zh-CN'
+      mocks.translations = new Map(Object.entries(zhCN))
+      mocks.translations.set('HTTP 503', zhCN['error.http.503'])
+      mocks.actions = { navigateErrorTarget: vi.fn() }
+      const error = { ...workError, message: unmarkedChinese503 }
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={cloudMessage} />)
+      expect(screen.getByText(zhCN['error.diagnosis.unknown'])).toBeInTheDocument()
+      expect(screen.queryByText(zhCN['error.diagnosis.network'])).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: zhCN['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    })
+
+    it('uses projected network category for an unmarked Chinese 503', async () => {
+      const user = userEvent.setup()
+      const navigateErrorTarget = vi.fn()
+      mocks.language = 'zh-CN'
+      mocks.translations = new Map(Object.entries(zhCN))
+      mocks.translations.set('HTTP 503', zhCN['error.http.503'])
+      mocks.actions = { navigateErrorTarget, diagnoseMessageError: vi.fn() }
+      const error = { ...workError, message: unmarkedChinese503, providerErrorCategory: 'network' }
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={cloudMessage} />)
+      expect(screen.getByText(zhCN['error.diagnosis.network'])).toBeInTheDocument()
+      expect(screen.getByText(chineseCopy)).toBeInTheDocument()
+      expect(screen.queryByText(zhCN['error.http.503'])).not.toBeInTheDocument()
+      expect(screen.queryByText(zhCN['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(zhCN['error.diagnosis.ai_button'])).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: zhCN['error.diagnosis.go_to_settings'] }))
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/general')
+    })
   })
 
   // #26943: main refuses the built-in Cherry AI model while signed out and attaches the provider

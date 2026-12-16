@@ -150,6 +150,7 @@
   "binary.verification.no_active_installation": "mise neohlásil aktivní instalaci",
   "binary.verification.no_runnable_shim": "Žádný spustitelný shim nebylo možné přeložit na spustitelný cíl",
   "binary.verification.unverified_installation": "Nelze ověřit, že nalezený spustitelný soubor patří k aktivní instalaci mise",
+  "chat.cherry_cloud.unreachable": "K Cherry Cloud se nelze připojit. Zkontrolujte připojení k internetu a zkuste zprávu odeslat znovu.",
   "chat.cherryai.sign_in_required": "Pro použití tohoto modelu se přihlaste k Cherry AI",
   "chat.conversation.new": "Nový chat",
   "code.cli_config.invalid_model_list": "Konfigurace {{tool}}: {{field}} musí být seznam. Zkontrolujte konfigurační soubor CLI.",
