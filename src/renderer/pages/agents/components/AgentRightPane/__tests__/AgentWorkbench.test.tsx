@@ -1026,6 +1026,38 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
   })
 
+  it.each(['bottom', 'right'] as const)('retains plugin state while the %s dock is collapsed', async (group) => {
+    const user = userEvent.setup()
+    registerCustomPlugin(
+      defineUiPlugin({
+        id: 'plugin.draft',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'draft',
+            icon: Puzzle,
+            whenHidden: 'keep',
+            resolve: (scope) => ({ instanceKey: scope.sessionId, title: 'Draft', readiness: 'ready' }),
+            component: () => <input aria-label="Draft" />
+          })
+        }
+      })
+    )
+    render(<TestWorkbenchHarness />)
+    const toggle = screen.getByTestId(group === 'bottom' ? 'agent-workbench-bottom-toggle' : 'agent-workbench-toggle')
+    await user.click(toggle)
+    await user.click(screen.getByTestId('workbench-tool-tile-draft'))
+    const draft = screen.getByRole('textbox', { name: 'Draft' })
+    await user.type(draft, 'local edits')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull()
+    await user.click(toggle)
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('local edits')
+    await user.click(toggle)
+    act(() => uiPluginRegistry.disablePlugin('plugin.draft'))
+    expect(draft).not.toBeInTheDocument()
+  })
+
   it.each(['keep', 'close'] as const)(
     'honors plugin whenHidden=%s across tab switches and releases disabled panels',
     async (whenHidden) => {

@@ -164,6 +164,7 @@ import { AgentSessionDetailsProvider } from './AgentSessionDetails'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
+  type AgentWorkbenchContextValue,
   AgentWorkbenchProvider,
   buildFileTabKey,
   useAgentWorkbench,
@@ -2856,6 +2857,13 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
   }
 ] satisfies readonly RightPanelCapability<AgentRightPanelScope>[]
 
+function hasRetainedPlugin(workbench: AgentWorkbenchContextValue, group: WorkbenchDockGroup): boolean {
+  return workbench.dockState.orderByGroup[group].some((key) => {
+    const tab = workbench.tabMap.get(key)
+    return tab?.kind === 'plugin' && tab.whenHidden === 'keep'
+  })
+}
+
 const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
   const panel = useRightPanelState()
   const workbench = useAgentWorkbench()
@@ -2913,18 +2921,17 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
         sizingPolicy={workbenchSizingPolicy}
         dockDragActive={workbench.dockDrag.active}
         onMainRegionSizeChange={workbench.setMainRegionSize}>
-        {isNonWorkbench ? (
-          <RightPanel />
-        ) : (rightOpen || keepAliveFilesBrowser) && renderCtx ? (
-          <AgentWorkbenchGroupPane
-            group="right"
-            workspacePath={renderCtx.workspacePath}
-            attachPathToContext={renderCtx.attachPathToContext}
-            renderTabBody={renderCtx.renderTabBody}
-          />
-        ) : rightOpen ? (
-          <RightPanel hideHeader />
-        ) : null}
+        {isNonWorkbench ? <RightPanel /> : rightOpen && !renderCtx ? <RightPanel hideHeader /> : null}
+        {(rightOpen || keepAliveFilesBrowser || hasRetainedPlugin(workbench, 'right')) && renderCtx && (
+          <Activity mode={isNonWorkbench ? 'hidden' : 'visible'}>
+            <AgentWorkbenchGroupPane
+              group="right"
+              workspacePath={renderCtx.workspacePath}
+              attachPathToContext={renderCtx.attachPathToContext}
+              renderTabBody={renderCtx.renderTabBody}
+            />
+          </Activity>
+        )}
         {!isNonWorkbench &&
           !rightOpen &&
           !keepAliveFilesBrowser &&
@@ -2957,7 +2964,7 @@ const AgentRightPaneBottomViewport = memo(function AgentRightPaneBottomViewport(
       closeDragOvershoot={WORKBENCH_BOTTOM_CLOSE_DRAG_OVERSHOOT}
       dataUi="part:conversation-bottom-workbench"
       onDragClose={() => workbench.closeGroupAndRestoreFocus('bottom')}>
-      {bottomOpen && renderCtx && (
+      {(bottomOpen || hasRetainedPlugin(workbench, 'bottom')) && renderCtx && (
         <AgentWorkbenchGroupPane
           group="bottom"
           workspacePath={renderCtx.workspacePath}
