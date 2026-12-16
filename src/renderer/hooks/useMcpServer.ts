@@ -24,6 +24,18 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
 
   const addMcpServer = useCallback((dto: CreateMcpServerDto) => createMcpServer({ body: dto }), [createMcpServer])
 
+  const { trigger: importTrigger } = useMutation('POST', '/mcp-servers/import', {
+    refresh: ['/mcp-servers']
+  })
+
+  const importMcpServers = useCallback(
+    (servers: CreateMcpServerDto[]) => {
+      const idempotencyKey = crypto.randomUUID()
+      return importTrigger({ body: { servers, idempotencyKey } })
+    },
+    [importTrigger]
+  )
+
   const { trigger: reorderTrigger } = useMutation('PATCH', '/mcp-servers', {
     refresh: ['/mcp-servers']
   })
@@ -44,6 +56,7 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
     error,
     isLoading,
     addMcpServer,
+    importMcpServers,
     reorderMcpServers,
     refetch: mutate
   }

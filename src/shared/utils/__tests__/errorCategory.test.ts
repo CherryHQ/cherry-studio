@@ -4,11 +4,54 @@ import {
   classifyErrorCategory,
   extractHttpStatus,
   extractProviderRequestStatus,
+  isIncompleteMaxOutputTokensError,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
   parseInsufficientCreditMaxTokens
 } from '../errorCategory'
+
+describe('Work incomplete output limits', () => {
+  const message = 'Incomplete response returned, reason: max_output_tokens'
+
+  it.each([
+    message,
+    ' Error: INCOMPLETE RESPONSE RETURNED (reason=max_output_tokens). ',
+    'Response incomplete: max_output_tokens',
+    'Response incomplete (reason: max_output_tokens)',
+    'Response incomplete, reason: max_output_tokens',
+    'incomplete: max_output_tokens'
+  ])('recognizes %s', (text) => {
+    expect(isIncompleteMaxOutputTokensError({ message: text, providerErrorCategory: 'unknown' })).toBe(true)
+  })
+
+  it.each([
+    'Incomplete response returned, reason: content_filter',
+    "Field 'max_output_tokens' must be at most 4096",
+    '402: This request requires more credits, or fewer max_tokens',
+    'net::ERR_INCOMPLETE_CHUNKED_ENCODING',
+    'HTTP 400: ' + message,
+    'Parameter incomplete: max_output_tokens',
+    message + ' must be at most 4096'
+  ])('rejects %s', (text) => {
+    expect(isIncompleteMaxOutputTokensError({ message: text })).toBe(false)
+  })
+
+  it.each([
+    { status: 400 },
+    { status: '401' },
+    { statusCode: 403 },
+    { statusCode: '429' },
+    { statusCode: 500 },
+    { providerErrorCategory: 'auth' },
+    { providerErrorCategory: 'network' },
+    { providerErrorCategory: 'quota' },
+    { providerErrorCategory: 'content' },
+    { providerErrorCategory: 'bad_request' }
+  ])('respects structured failures %j', (fields) => {
+    expect(isIncompleteMaxOutputTokensError({ message, ...fields })).toBe(false)
+  })
+})
 
 describe('classifyErrorCategory unusable API responses', () => {
   const text =
