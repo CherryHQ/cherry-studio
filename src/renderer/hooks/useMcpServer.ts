@@ -3,10 +3,10 @@ import { useCallback, useMemo } from 'react'
 import { useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import type { McpTool } from '@renderer/types/tool'
 import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import type { McpTool } from '@shared/types/mcp'
 
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
@@ -21,6 +21,18 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
   })
 
   const addMcpServer = useCallback((dto: CreateMcpServerDto) => createMcpServer({ body: dto }), [createMcpServer])
+
+  const { trigger: importTrigger } = useMutation('POST', '/mcp-servers/import', {
+    refresh: ['/mcp-servers']
+  })
+
+  const importMcpServers = useCallback(
+    (servers: CreateMcpServerDto[]) => {
+      const idempotencyKey = crypto.randomUUID()
+      return importTrigger({ body: { servers, idempotencyKey } })
+    },
+    [importTrigger]
+  )
 
   const { trigger: reorderTrigger } = useMutation('PATCH', '/mcp-servers', {
     refresh: ['/mcp-servers']
@@ -42,6 +54,7 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
     error,
     isLoading,
     addMcpServer,
+    importMcpServers,
     reorderMcpServers,
     refetch: mutate
   }

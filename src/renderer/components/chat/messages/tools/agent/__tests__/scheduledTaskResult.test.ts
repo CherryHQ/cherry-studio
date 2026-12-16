@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildToolResponseFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { getScheduledTaskResult, isScheduledTaskResultPart, parseScheduledTaskResult } from '../scheduledTaskResult'
+import {
+  getScheduledTaskResult,
+  isScheduledTaskResultPart,
+  parseScheduledTaskResult
+} from '../../model/scheduledTaskResult'
 
 const TASK_JSON = JSON.stringify({ id: 'task-1', agentId: 'agent-1', name: 'Gold price', status: 'active' }, null, 2)
 const CHERRY_TOOLS_METADATA = { type: 'mcp', name: 'cron', serverName: 'cherry-tools', serverId: 'cherry-tools' }
@@ -41,10 +45,10 @@ describe('parseScheduledTaskResult', () => {
 
 describe('scheduled task tool results', () => {
   it('turns a completed cherry-tools cron write into a scheduled task result', () => {
-    const toolResponse = buildToolResponseFromPart(cronPart())
+    const view = projectToolCall(cronPart())
 
     expect(isScheduledTaskResultPart(cronPart())).toBe(true)
-    expect(getScheduledTaskResult(toolResponse!)).toEqual({ taskId: 'task-1', name: 'Gold price' })
+    expect(getScheduledTaskResult(view!)).toEqual({ taskId: 'task-1', name: 'Gold price' })
   })
 
   it('keeps a write in the result lane before its deferred output has loaded', () => {
@@ -67,9 +71,9 @@ describe('scheduled task tool results', () => {
       })
     ]
   ])('does not treat %s as a scheduled task card', (_label, part) => {
-    const toolResponse = buildToolResponseFromPart(part)
+    const view = projectToolCall(part)
 
     expect(isScheduledTaskResultPart(part)).toBe(false)
-    expect(toolResponse && getScheduledTaskResult(toolResponse)).toBeFalsy()
+    expect(view && getScheduledTaskResult(view)).toBeFalsy()
   })
 })

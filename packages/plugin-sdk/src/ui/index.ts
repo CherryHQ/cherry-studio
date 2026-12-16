@@ -11,7 +11,13 @@ import {
   useSyncExternalStore
 } from 'react'
 
-import { assertValidPluginId, type Disposable, DisposableStore, toDisposable } from '../shared'
+import {
+  assertValidPluginId,
+  assertValidPluginSettingKey,
+  type Disposable,
+  DisposableStore,
+  toDisposable
+} from '../shared'
 
 export type { AnyContractRouter, ContractRouterClient }
 
@@ -296,6 +302,9 @@ export class UiPluginRegistry {
     if (this.settingsPages.has(pluginId)) {
       throw new Error(`Plugin "${pluginId}" already registered a settings page`)
     }
+    for (const field of contribution.schema ?? []) {
+      assertValidPluginSettingKey(field.key)
+    }
     const entry: RegisteredPluginSettingsEntry = { pluginId, contribution }
     this.settingsPages.set(pluginId, entry)
     this.notify()
@@ -539,6 +548,10 @@ function useRequiredHostBridge(): PluginUiHostBridge {
     throw new Error('Plugin UI hooks must run inside <PluginUiHostProvider>')
   }
   return bridge
+}
+
+export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
+  return use(PluginUiHostContext)
 }
 
 export function useCurrentPluginId(explicitPluginId?: string): string {

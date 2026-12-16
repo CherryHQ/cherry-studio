@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-11T08:45:21.525Z
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -37,6 +37,7 @@ import { BytedanceIcon } from './bytedance'
 import { CanvaIcon } from './canva/canva'
 import { CephalonIcon } from './cephalon'
 import { CerebrasIcon } from './cerebras'
+import { CherryIcon } from './cherry/cherry'
 import { CherryinIcon } from './cherryin'
 import { ClaudeCodeIcon } from './claude-code'
 import { CloudflareIcon } from './cloudflare'
@@ -216,6 +217,7 @@ export const PROVIDER_ICON_CATALOG = {
   canva: CanvaIcon,
   cephalon: CephalonIcon,
   cerebras: CerebrasIcon,
+  cherry: CherryIcon,
   cherryin: CherryinIcon,
   'claude-code': ClaudeCodeIcon,
   cloudflare: CloudflareIcon,

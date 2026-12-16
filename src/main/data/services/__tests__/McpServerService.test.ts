@@ -1,10 +1,13 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import { CreateMcpServerSchema, UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('McpServerService', () => {
@@ -25,6 +28,229 @@ describe('McpServerService', () => {
     await dbh.db.insert(mcpServerTable).values(values)
     return values
   }
+
+  describe('importMany', () => {
+    const server = {
+      name: 'qa_json_probe',
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-everything'],
+      env: { MODE: 'test' }
+    }
+    const remote = {
+      name: server.name,
+      type: 'sse' as const,
+      baseUrl: 'https://example.com/mcp',
+      headers: { Accept: 'application/json' }
+    }
+
+    it('refuses a repeat import after activation without changing the original row', async () => {
+      const submit = (installedAt: number) =>
+        mcpServerHandlers['/mcp-servers/import'].POST({
+          body: {
+            servers: [
+              {
+                ...server,
+                baseUrl: '',
+                isActive: false,
+                installSource: 'manual',
+                isTrusted: true,
+                installedAt,
+                trustedAt: installedAt
+              }
+            ]
+          },
+          query: undefined,
+          params: {} as never
+        })
+      await expect(submit(100)).resolves.toMatchObject([server])
+      const [created] = mcpServerService.list({}).items
+      const active = mcpServerService.update(created.id, { isActive: true })
+      await expect(submit(200)).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        details: { resource: 'McpServer', identifiers: [server.name] }
+      })
+      expect(mcpServerService.list({}).items).toEqual([active])
+    })
+
+    it('persists default order and inactive state for a minimal import', () => {
+      const [created] = mcpServerService.importMany([{ name: 'minimal', command: 'npx' }])
+      expect(mcpServerService.getById(created.id)).toMatchObject({ sortOrder: 0, isActive: false })
+    })
+
+    it('replays a committed import through the endpoint only for the same submission', async () => {
+      const submit = (idempotencyKey: string) =>
+        mcpServerHandlers['/mcp-servers/import'].POST({
+          body: { servers: [server], idempotencyKey },
+          query: undefined,
+          params: {} as never
+        })
+      const created = await submit('first')
+      await expect(submit('first')).resolves.toEqual(created)
+      await expect(submit('second')).rejects.toMatchObject({ code: ErrorCode.CONFLICT })
+      expect(mcpServerService.list({}).items).toEqual(created)
+    })
+
+    it('replays a committed submission without acquiring another write lock', () => {
+      const write = vi.spyOn(application.get('DbService'), 'withWriteTx')
+      try {
+        const submit = () => mcpServerService.importMany([server], { idempotencyKey: 'lock' })
+        const created = submit()
+        expect(submit()).toEqual(created)
+        expect(write).toHaveBeenCalledTimes(1)
+      } finally {
+        write.mockRestore()
+      }
+    })
+
+    it('expires a committed replay after 60 seconds even when timer delivery is delayed', () => {
+      vi.useFakeTimers()
+      try {
+        const submit = () => mcpServerService.importMany([server], { idempotencyKey: 'expiry' })
+        const created = submit()
+        vi.advanceTimersByTime(59_999)
+        expect(submit()).toEqual(created)
+        vi.setSystemTime(Date.now() + 1)
+        expect(submit).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('creates a fresh row instead of replaying a deleted server', () => {
+      const submit = () => mcpServerService.importMany([server], { idempotencyKey: 'deleted' })
+      const [created] = submit()
+      mcpServerService.delete(created.id)
+      const [replacement] = submit()
+      expect(replacement.id).not.toBe(created.id)
+      expect(mcpServerService.getById(replacement.id)).toMatchObject(server)
+    })
+
+    it('does not replay a different payload or cache a failed import', () => {
+      const options = { idempotencyKey: 'retry' }
+      const [created] = mcpServerService.importMany([server], options)
+      expect(mcpServerService.importMany([server], options)).toEqual([created])
+      expect(() => mcpServerService.importMany([server, remote], options)).toThrow(
+        expect.objectContaining({ code: ErrorCode.CONFLICT })
+      )
+      expect(mcpServerService.importMany([server], options)).toEqual([created])
+      expect(mcpServerService.list({}).total).toBe(1)
+    })
+
+    it('restores a mixed backup with distinct working directories only once', () => {
+      const demo = { name: 'demo', type: 'stdio' as const, command: 'node', args: ['server.js'] }
+      const backup = [
+        { ...demo, cwd: '/work/one' },
+        { ...demo, cwd: '/work/two' },
+        { name: 'other', command: 'npx', args: ['-y', 'other'] }
+      ]
+      const created = mcpServerService.importMany(backup)
+      expect(created.map(({ id }) => mcpServerService.getById(id))).toMatchObject(backup)
+      expect(() => mcpServerService.importMany(backup)).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
+      expect(mcpServerService.list({}).total).toBe(3)
+    })
+
+    it('rejects a trailing duplicate in a large same-name batch regardless of record key order', () => {
+      const env = { A: '1', B: '2' }
+      const batch = Array.from({ length: 500 }, (_, i) => ({
+        ...server,
+        args: [String(i)],
+        env,
+        headers: env,
+        configSample: { command: 'node', args: [], env }
+      }))
+      const reversed = { B: '2', A: '1' }
+      const duplicate = {
+        ...batch[0],
+        env: reversed,
+        headers: reversed,
+        configSample: { env: reversed, args: [], command: 'node' }
+      }
+      expect(() => mcpServerService.importMany([...batch, duplicate])).toThrow(
+        expect.objectContaining({ code: ErrorCode.CONFLICT })
+      )
+      expect(mcpServerService.list({}).total).toBe(0)
+      expect(mcpServerService.importMany(batch)).toHaveLength(500)
+    })
+
+    it('distinguishes the winning Windows PATH alias within a batch', () => {
+      const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+      try {
+        Object.defineProperty(process, 'platform', { value: 'win32' })
+        const batch = [
+          { ...server, env: { Path: 'one', PATH: 'two' } },
+          { ...server, env: { PATH: 'two', Path: 'one' } }
+        ]
+        expect(mcpServerService.importMany(batch)).toMatchObject(batch)
+      } finally {
+        Object.defineProperty(process, 'platform', descriptor)
+      }
+    })
+
+    it('restores same-name exports with different timeouts, tool policies or metadata only once', () => {
+      const base = { ...server, type: 'stdio' as const, timeout: 30 }
+      const backup = [
+        base,
+        { ...base, timeout: 120 },
+        { ...base, longRunning: true },
+        { ...base, disabledTools: ['read'] },
+        { ...base, disabledAutoApproveTools: ['write'] },
+        { ...base, description: 'Local' }
+      ]
+      const restored = mcpServerService.importMany(backup)
+      expect(restored).toMatchObject(backup)
+      expect(mcpServerService.list({}).items).toEqual(expect.arrayContaining(restored))
+      expect(() => mcpServerService.importMany(backup)).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
+      expect(mcpServerService.list({}).total).toBe(backup.length)
+    })
+
+    it('ignores tool order and omitted defaults when checking a saved import', () => {
+      mcpServerService.importMany([{ ...server, disabledTools: ['read', 'write'] }])
+      expect(() =>
+        mcpServerService.importMany([
+          { ...server, disabledTools: ['write', 'read'], disabledAutoApproveTools: [], longRunning: false, tags: [] }
+        ])
+      ).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
+    })
+
+    it('preserves distinct connections and display names across and within imports', () => {
+      mcpServerService.importMany([server, remote])
+      const variants = [
+        { ...server, command: 'node' },
+        { ...server, args: ['other'] },
+        { ...server, env: { MODE: 'prod' } },
+        { ...server, env: { MODE: 'dev' } },
+        { ...server, cwd: '/tmp' },
+        { ...server, name: 'other' },
+        { ...remote, type: 'streamableHttp' as const },
+        { ...remote, baseUrl: 'https://other.example.com' },
+        { ...server, headers: { Accept: 'text/plain' } },
+        { ...remote, env: { MODE: 'prod' } },
+        { ...remote, headers: { Accept: 'text/plain' } }
+      ]
+      expect(mcpServerService.importMany(variants)).toMatchObject(variants)
+      expect(mcpServerService.list({}).total).toBe(variants.length + 2)
+    })
+
+    it('rejects a mixed batch with a plugin conflict before inserting any rows', async () => {
+      await seedServer({ ...server, installSource: 'plugin', sourcePluginId: 'demo' })
+      const before = mcpServerService.list({})
+      expect(() => mcpServerService.importMany([{ ...server, name: 'new' }, server])).toThrow(
+        expect.objectContaining({ code: ErrorCode.CONFLICT })
+      )
+      expect(mcpServerService.list({})).toEqual(before)
+    })
+
+    it('reports each duplicate name once and writes nothing for repeats within a batch', () => {
+      const other = { ...remote, name: 'other' }
+      expect(() => mcpServerService.importMany([server, server, server, other, other])).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.CONFLICT,
+          details: expect.objectContaining({ identifiers: [server.name, other.name] })
+        })
+      )
+      expect(mcpServerService.list({}).total).toBe(0)
+    })
+  })
 
   describe('installPreset', () => {
     it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {
@@ -57,6 +283,13 @@ describe('McpServerService', () => {
       args: ['-y', 'my-server'],
       env: { API_KEY: 'test', OTHER: 'x' }
     }
+
+    it('matches an existing working directory when the installer omits cwd', async () => {
+      await seedServer({ ...config, cwd: '/work/app' })
+      expect(mcpServerService.findByConfig(config)).toMatchObject({ id: 'srv-1', cwd: '/work/app' })
+      const [created] = mcpServerService.importMany([config])
+      expect(created.id).not.toBe('srv-1')
+    })
 
     it('finds an equivalent stdio definition independent of ordinary object key order', async () => {
       await seedServer({ env: { OTHER: 'x', API_KEY: 'test' } })
@@ -460,6 +693,133 @@ describe('McpServerService', () => {
 
     it('should handle empty array', () => {
       expect(mcpServerService.reorder([])).toBeUndefined()
+    })
+  })
+
+  describe('plugin ownership protection and internal projection updates', () => {
+    it('rejects sourcePluginId in CreateMcpServerSchema, UpdateMcpServerSchema, and DataApi handlers', async () => {
+      expect(() =>
+        CreateMcpServerSchema.parse({
+          name: 'Spoofed Server',
+          type: 'stdio',
+          command: 'node',
+          sourcePluginId: 'acme-tools'
+        })
+      ).toThrow()
+
+      expect(() =>
+        UpdateMcpServerSchema.parse({
+          name: 'Updated Name',
+          sourcePluginId: 'acme-tools'
+        })
+      ).toThrow()
+
+      await expect(
+        mcpServerHandlers['/mcp-servers'].POST({
+          body: {
+            name: 'Spoofed Handler Server',
+            type: 'stdio',
+            command: 'node',
+            sourcePluginId: 'acme-tools'
+          } as never,
+          query: undefined,
+          params: {} as never
+        })
+      ).rejects.toThrow()
+
+      const created = mcpServerService.create({ name: 'User Server', type: 'stdio', command: 'node' })
+      await expect(
+        mcpServerHandlers['/mcp-servers/:id'].PATCH({
+          params: { id: created.id },
+          body: {
+            name: 'Updated User Server',
+            sourcePluginId: 'acme-tools'
+          } as never,
+          query: undefined
+        })
+      ).rejects.toThrow()
+    })
+
+    it('strips sourcePluginId in service create, createMany, and update', () => {
+      const created = mcpServerService.create({
+        name: 'Direct Service Create',
+        type: 'stdio',
+        command: 'node',
+        sourcePluginId: 'acme-tools'
+      } as never)
+      expect(created.sourcePluginId).toBeUndefined()
+
+      const batch = mcpServerService.createMany([
+        {
+          name: 'Direct Service Batch',
+          type: 'stdio',
+          command: 'node',
+          sourcePluginId: 'acme-tools'
+        } as never
+      ])
+      expect(batch[0].sourcePluginId).toBeUndefined()
+
+      const updated = mcpServerService.update(created.id, {
+        name: 'Direct Service Updated',
+        sourcePluginId: 'acme-tools'
+      } as never)
+      expect(updated.sourcePluginId).toBeUndefined()
+
+      const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
+      expect(row?.sourcePluginId).toBeNull()
+    })
+
+    it('clears omitted transport and credential fields in updatePluginProjectedTx while keeping server id', () => {
+      const dbService = application.get('DbService')
+      const created = dbService.withWriteTx((tx) =>
+        mcpServerService.createPluginProjectedTx(tx, {
+          name: 'Plugin Remote',
+          type: 'streamableHttp',
+          reference: 'plugin:acme-tools:remote',
+          sourcePluginId: 'acme-tools',
+          baseUrl: 'https://example.com/mcp',
+          headers: { Authorization: 'Bearer secret-token' },
+          isActive: true
+        })
+      )
+
+      const updated = dbService.withWriteTx((tx) =>
+        mcpServerService.updatePluginProjectedTx(tx, created.id, {
+          name: 'Plugin Local',
+          type: 'stdio',
+          reference: 'plugin:acme-tools:remote',
+          sourcePluginId: 'acme-tools',
+          command: 'npx',
+          args: ['-y', '@acme/mcp'],
+          cwd: '/tmp/plugin-data',
+          isActive: false
+        })
+      )
+
+      expect(updated.id).toBe(created.id)
+      expect(updated.baseUrl).toBeUndefined()
+      expect(updated.headers).toBeUndefined()
+      expect(updated.command).toBe('npx')
+      expect(updated.cwd).toBe('/tmp/plugin-data')
+
+      const backToRemote = dbService.withWriteTx((tx) =>
+        mcpServerService.updatePluginProjectedTx(tx, created.id, {
+          name: 'Plugin Remote No Auth',
+          type: 'streamableHttp',
+          reference: 'plugin:acme-tools:remote',
+          sourcePluginId: 'acme-tools',
+          baseUrl: 'https://example.com/v2/mcp',
+          isActive: true
+        })
+      )
+
+      expect(backToRemote.id).toBe(created.id)
+      expect(backToRemote.command).toBeUndefined()
+      expect(backToRemote.args).toBeUndefined()
+      expect(backToRemote.env).toBeUndefined()
+      expect(backToRemote.cwd).toBeUndefined()
+      expect(backToRemote.headers).toBeUndefined()
+      expect(backToRemote.baseUrl).toBe('https://example.com/v2/mcp')
     })
   })
 })

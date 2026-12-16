@@ -60,12 +60,12 @@ export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseD
     '--glob=!dist/*',
     '--glob=!build/*',
     '--glob=!__pycache__/*',
-    validPath
+    '.'
   ]
 
   // Use ripgrep for file listing
   logger.debug('Running ripgrep with args', { rgArgs })
-  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS })
+  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS, cwd: validPath })
   for await (const line of rg.lines) {
     const filePath = line.trim()
     if (!filePath) continue

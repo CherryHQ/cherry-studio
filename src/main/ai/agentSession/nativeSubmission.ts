@@ -12,6 +12,24 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
+import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
+import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
+
+const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
+
+export function normalizeWorkOutputTruncationError(error: unknown): unknown {
+  if (!isIncompleteMaxOutputTokensError(error) || ('i18nKey' in error && error.i18nKey)) return error
+  const copy = new Error(error.message, { cause: 'cause' in error ? error.cause : undefined })
+  if (error instanceof Error) {
+    copy.name = error.name
+    copy.stack = error.stack
+  }
+  Object.assign(copy, error, outputLimit, {
+    reason: 'reason' in error && error.reason != null ? error.reason : 'output-truncated'
+  })
+  if (hasReportingOwner(error)) markReportingHandled(copy)
+  return copy
+}
 
 function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
   if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
@@ -78,10 +96,8 @@ export function nativeOutcomeTerminal(
         status: 'error',
         error: Object.assign(new Error(input.error?.message ?? input.outcome), {
           reason: input.error?.code,
-          ...(input.error?.code === 'output-truncated' && {
-            finishReason: 'length',
-            i18nKey: 'output_token_limit_reached'
-          })
+          ...((input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)) &&
+            outputLimit)
         })
       }
     default:

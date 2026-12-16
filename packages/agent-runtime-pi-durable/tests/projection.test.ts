@@ -454,7 +454,7 @@ describe('Durable preview identity', () => {
           parentTaskId: taskId,
           taskId: 8 as TaskId,
           callId: 'child',
-          name: 'read',
+          name: 'bash',
           status: 'running',
           arguments: {},
           output: 'first'
@@ -466,7 +466,11 @@ describe('Durable preview identity', () => {
       update(view([parent], { ...active, nestedTools: [{ ...active.nestedTools![0], output }] }))
       const parts = projection.feed.snapshot.messages[0].parts
       expect(parts).toHaveLength(2)
-      expect(parts[1]).toMatchObject({ toolCallId: 'child', output: { content: [{ text: output }] } })
+      expect(parts[1]).toMatchObject({
+        toolCallId: 'child',
+        callProviderMetadata: { pi: { toolTaskId: '8' } },
+        output: { content: [{ text: output }] }
+      })
     }
   })
 
@@ -483,7 +487,10 @@ describe('Durable preview identity', () => {
           toolCallId: 'parent',
           toolName: 'script',
           content: [{ type: 'text', text }],
-          nestedCalls: { complete: true, calls: [{ id: 'parent/key', name: 'read', status: 'ok', result: text }] },
+          nestedCalls: {
+            complete: true,
+            calls: [{ id: 'parent/key', toolTaskId: String(id), name: 'bash', status: 'ok', result: text }]
+          },
           isError: false,
           timestamp: 0
         }
@@ -500,7 +507,7 @@ describe('Durable preview identity', () => {
     expect(newer.parts).toMatchObject([
       { type: 'text', text: 'next' },
       { toolCallId: 'parent', state: 'output-available' },
-      { toolCallId: 'parent/key', output: 'second' }
+      { toolCallId: 'parent/key', callProviderMetadata: { pi: { toolTaskId: '4' } }, output: 'second' }
     ])
   })
 
@@ -1000,4 +1007,22 @@ it('retains exact input answer positions while another native Run remains active
   })
   await vi.waitFor(() => expect(reopened[0]?.answers).toEqual([{ inputId, entryId: '11' }]))
   await reattached.stop()
+})
+
+it('keeps the completed and live Bash task identities distinct before the first output', () => {
+  const assistant = fauxAssistantMessage(fauxToolCall('bash', {}, { id: 'same' }), { stopReason: 'toolUse' })
+  const result: EntryRecord = {
+    ...entry(11, ''),
+    byTaskId: 8 as TaskId,
+    model: [{ role: 'toolResult', toolCallId: 'same', toolName: 'bash', content: [], isError: false, timestamp: 0 }]
+  }
+  const { projection } = setup(
+    view([{ ...entry(10, ''), model: [assistant] }, result, { ...entry(12, ''), model: [assistant] }], {
+      run: live().run,
+      tools: [{ callId: 'same', name: 'bash', status: 'running', taskId: 9 as TaskId }]
+    })
+  )
+  expect(projection.feed.snapshot.messages.map((message) => message.parts[0])).toMatchObject(
+    ['8', '9'].map((toolTaskId) => ({ toolCallId: 'same', callProviderMetadata: { pi: { toolTaskId } } }))
+  )
 })

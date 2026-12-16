@@ -252,7 +252,7 @@ export function HistoryRecordList<T>({
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <HistoryVirtualTable
         emptyContent={emptyContent}
         estimateSize={() => descriptor.rowHeight}

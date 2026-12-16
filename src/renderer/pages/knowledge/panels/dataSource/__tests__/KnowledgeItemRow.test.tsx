@@ -1,11 +1,15 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import enUs from '@renderer/i18n/locales/en-us.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
-import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED } from '@shared/data/types/knowledge'
+import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
@@ -165,7 +169,7 @@ vi.mock('@renderer/components/command', async () => {
 })
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
+  useTranslation: vi.fn(() => ({
     i18n: {
       language: 'zh-CN'
     },
@@ -174,6 +178,7 @@ vi.mock('react-i18next', () => ({
         return `复制中 ${options?.percent}%`
       }
       const translations: Record<string, string> = {
+        'knowledge.reindex.directory_blocked': '此文件夹包含单独添加的文档。',
         'knowledge.data_source.status.ready': '就绪',
         'knowledge.data_source.status.error': '失败',
         'knowledge.error.directory_not_migrated': '该文件夹内容迁移失败，请删除后重新上传。',
@@ -199,7 +204,7 @@ vi.mock('react-i18next', () => ({
       }
       return translations[key] ?? key
     }
-  })
+  }))
 }))
 
 const defaultHandlers = {
@@ -215,6 +220,7 @@ const defaultHandlers = {
 describe('KnowledgeItemRow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(useTranslation).mockReset()
     mockUseQuery.mockReturnValue({
       data: undefined,
       isLoading: false,
@@ -241,6 +247,43 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('文件')).toBeInTheDocument()
   })
 
+  it('distinguishes retained directory names with edge spaces while preserving their source paths', () => {
+    const names = ['Docs', 'Docs ', '   ', ' My Notes', 'A\\ ', 'B\\ ']
+    render(
+      <>
+        {names.map((name, index) => (
+          <KnowledgeItemRow
+            key={name}
+            item={{
+              ...createDirectoryItem({ id: String(index) }),
+              data: { source: `/tmp/${name}`, relativePath: KnowledgeRelativePathSchema.parse(name) }
+            }}
+            {...defaultHandlers}
+          />
+        ))}
+      </>
+    )
+
+    expect(screen.getByText('Docs')).toBeVisible()
+    expect(screen.getByText('Docs␣')).toHaveAttribute('title', '/tmp/Docs ')
+    expect(screen.getByText('␣␣␣')).toHaveAttribute('title', '/tmp/   ')
+    expect(screen.getByText('␣My Notes')).toBeVisible()
+    expect(screen.getByText('A\\␣')).toHaveAttribute('title', '/tmp/A\\ ')
+    expect(screen.getByText('B\\␣')).toHaveAttribute('title', '/tmp/B\\ ')
+  })
+
+  it.each([
+    ['/tmp/parent/A\\ ', 'A\\␣'],
+    ['/tmp/parent/\t', '␉'],
+    ['C:\\parent\\Notes\\', 'Notes'],
+    ['\\\\server\\share\\My Notes', 'My Notes']
+  ])('renders nested directory basenames from source alone (%s)', (source, title) => {
+    render(
+      <KnowledgeItemRow item={{ ...createDirectoryItem({ id: 'nested' }), data: { source } }} {...defaultHandlers} />
+    )
+    expect(screen.getByText(title)).toHaveAttribute('title', source)
+  })
+
   it('renders the completed status label for ready items', () => {
     render(<KnowledgeItemRow item={createFileItem({ id: 'file-1', status: 'completed' })} {...defaultHandlers} />)
 
@@ -257,6 +300,45 @@ describe('KnowledgeItemRow', () => {
     const nameCell = within(screen.getByRole('row')).getAllByRole('gridcell')[1]
     expect(within(nameCell).getByText(failureReason)).toBeVisible()
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('updates the same failed OCR row and tooltip when switching languages both ways', async () => {
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en-US',
+      keySeparator: false,
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn } }
+    })
+    const user = userEvent.setup()
+    const item = {
+      ...createFileItem({ id: 'file-1' }),
+      status: 'failed' as const,
+      error: 'local_ocr_model_not_downloaded'
+    }
+    await vi.mocked(useTranslation).withImplementation(
+      () => useRealTranslation(undefined, { i18n }),
+      async () => {
+        render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+        const row = within(screen.getByRole('row'))
+        const key = 'knowledge.error.local_ocr_model_not_downloaded'
+        expect(row.getByText(enUs[key])).toBeVisible()
+        await user.hover(row.getByLabelText(enUs[key]))
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(enUs[key])
+        for (const [language, expected] of [
+          ['zh-CN', zhCn[key]],
+          ['en-US', enUs[key]]
+        ]) {
+          await act(async () => {
+            await i18n.changeLanguage(language)
+          })
+          expect(row.getByText(expected)).toBeVisible()
+          expect(screen.getByRole('tooltip')).toHaveTextContent(expected)
+        }
+      }
+    )
   })
 
   it('keeps the complete failure reason accessible from the status badge', async () => {
@@ -427,7 +509,9 @@ describe('KnowledgeItemRow', () => {
   })
 
   it('shows the copy percentage while preparing a directory', () => {
-    mockUseSharedCacheValue.mockReturnValue(38)
+    mockUseSharedCacheValue.mockImplementation((key) =>
+      key === 'knowledge.item.directory_copy_progress.directory-1' ? 38 : undefined
+    )
 
     render(
       <KnowledgeItemRow item={createDirectoryItem({ id: 'directory-1', status: 'preparing' })} {...defaultHandlers} />
@@ -813,6 +897,32 @@ describe('KnowledgeItemRow', () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('数据源重新索引失败: reindex failed')
     })
+  })
+
+  it('shows the current language for a rebuild blocked in English after remount', () => {
+    const cachedReason = 'This folder contains individually added documents.'
+    const reason = '此文件夹包含单独添加的文档。'
+    const row = (
+      <KnowledgeItemRow item={createDirectoryItem({ id: 'folder-1', status: 'completed' })} {...defaultHandlers} />
+    )
+    const initial = render(row)
+    expect(screen.getByText('就绪')).toBeVisible()
+    initial.unmount()
+
+    mockUseSharedCacheValue.mockImplementation((key) =>
+      key === 'knowledge.item.reindex_blocked.folder-1' ? cachedReason : undefined
+    )
+    const blocked = render(row)
+    expect(screen.getByText(reason)).toHaveAttribute('title', reason)
+    expect(screen.getByLabelText(reason)).toBeVisible()
+    expect(screen.getByText('失败')).toBeVisible()
+    expect(screen.queryByText('就绪')).not.toBeInTheDocument()
+    blocked.unmount()
+
+    mockUseSharedCacheValue.mockReturnValue(undefined)
+    render(row)
+    expect(screen.getByText('就绪')).toBeVisible()
+    expect(screen.queryByText(reason)).not.toBeInTheDocument()
   })
 
   it.each(['completed', 'failed'] as const)('shows reindex for %s items', (status) => {

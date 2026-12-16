@@ -297,6 +297,21 @@ export abstract class ClaudeSdkConnection<
     return this.runActive || this.pendingSubmissions > 0
   }
 
+  isIdleForStop(): boolean {
+    return (
+      !!this.handle &&
+      !this.closing &&
+      !this.processDiagnostics?.terminalReason &&
+      this.processDiagnostics?.exitCode === undefined &&
+      !this.processDiagnostics?.exitSignal &&
+      !this.isRunActive &&
+      !this.slashCommand &&
+      !this.hasPendingBackgroundResults &&
+      !this.pendingAdmissionContextId &&
+      !this.handle.claude.state().active
+    )
+  }
+
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
     return this.runSlashCommand(command.name, args, requestId, branchHead)
   }
@@ -765,10 +780,14 @@ export abstract class ClaudeSdkConnection<
       logger.warn(control.message, { detail: control.detail })
     } else if (control.type === 'result') {
       if (control.sessionId !== this.handle?.claude.sessionId) return
-      if (control.terminal || control.failure) this.runActive = false
-      if (control.failure) {
+      // Only task runs request structured output. Running out of retries still finishes the turn, and the
+      // run keeps its final reply as the report instead of failing.
+      const failure = control.failure?.subtype === 'error_max_structured_output_retries' ? undefined : control.failure
+      if (control.failure && !failure) logger.warn('Claude Code ended a turn without structured output')
+      if (control.terminal || failure) this.runActive = false
+      if (failure) {
         this.pendingAdmissionContextId = undefined
-        const error = new ClaudeCodeResultError(control.failure)
+        const error = new ClaudeCodeResultError(failure)
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }
       }

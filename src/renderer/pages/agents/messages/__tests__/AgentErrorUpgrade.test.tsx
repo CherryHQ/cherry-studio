@@ -38,11 +38,11 @@ beforeEach(() => {
     .mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect')
         return [{ presetId: 'codex', source: 'system', path: '/bin/codex' }] as never
-      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade } as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade }
       if (route === 'ai.local_agents.install')
         return new Promise((resolve) => {
           finishInstall = resolve
-        }) as never
+        })
       throw new Error(`Unexpected route: ${route}`)
     })
 })

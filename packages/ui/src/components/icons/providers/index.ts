@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-11T08:45:21.090Z
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -35,6 +35,7 @@ export { BytedanceIcon as Bytedance } from './bytedance'
 export { CanvaIcon as Canva } from './canva/canva'
 export { CephalonIcon as Cephalon } from './cephalon'
 export { CerebrasIcon as Cerebras } from './cerebras'
+export { CherryIcon as Cherry } from './cherry/cherry'
 export { CherryinIcon as Cherryin } from './cherryin'
 export { ClaudeCodeIcon as ClaudeCode } from './claude-code'
 export { CloudflareIcon as Cloudflare } from './cloudflare'

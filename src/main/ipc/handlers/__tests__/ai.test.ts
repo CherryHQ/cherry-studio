@@ -103,6 +103,7 @@ const agentLifecycleService = {
   archiveSessions: vi.fn(),
   deleteActiveSessionsPermanently: vi.fn(),
   restoreSession: vi.fn(),
+  reassignSession: vi.fn(),
   restoreAgent: vi.fn(),
   reuseOrCreateSession: vi.fn(),
   archiveAgent: vi.fn(),
@@ -239,6 +240,37 @@ describe('aiHandlers', () => {
 
     await expect(aiHandlers['ai.agent.session.restore']({ sessionId: 'session-1' }, ctx)).resolves.toBe(restored)
     expect(agentLifecycleService.restoreSession).toHaveBeenCalledWith('session-1')
+  })
+
+  it('reassigns a Session agent through the lifecycle service', async () => {
+    const reassigned = { id: 'session-1', agentId: 'agent-2' }
+    agentLifecycleService.reassignSession.mockResolvedValue(reassigned)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).resolves.toBe(reassigned)
+    expect(agentLifecycleService.reassignSession).toHaveBeenCalledWith('session-1', { agentId: 'agent-2' })
+  })
+
+  it.each([
+    [
+      'a busy Session',
+      DataApiErrorFactory.resourceLocked('Agent session', 'session-1', 'unsettled work'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    [
+      'a disabled local target Agent',
+      DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled'),
+      aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED
+    ],
+    ['a missing target Agent', DataApiErrorFactory.notFound('Agent', 'agent-2'), aiErrorCodes.AI_AGENT_NOT_FOUND],
+    ['a missing Session', DataApiErrorFactory.notFound('Session', 'session-1'), aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND]
+  ])('keeps reassignment of %s an expected, branchable rejection', async (_case, error, code) => {
+    agentLifecycleService.reassignSession.mockRejectedValue(error)
+
+    await expect(
+      aiHandlers['ai.agent.session.reassign']({ sessionId: 'session-1', agentId: 'agent-2' }, ctx)
+    ).rejects.toMatchObject({ code, message: error.message })
   })
 
   it('preserves a branchable error when Session restoration loses the lifecycle race', async () => {

@@ -2,6 +2,8 @@ import { ORPCError } from '@orpc/client'
 import { type AnyContractRouter, eventIterator, oc } from '@orpc/contract'
 import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
 
+import type { EntityType } from '@cherrystudio/protocol/domain/entity'
+
 import {
   defineProvider,
   type Disposable,
@@ -137,19 +139,43 @@ export class HookRegistry {
   async runCollector<TInput, TItem>(
     token: HookToken<TInput, TItem | null, 'collect'>,
     input: TInput,
-    makeContext: (pluginId: string, generation: number) => CallContext,
-    onError?: (pluginId: string, err: unknown) => void
+    makeContext: (pluginId: string, generation: number, signal?: AbortSignal) => CallContext,
+    onError?: (pluginId: string, err: unknown) => void,
+    options?: { readonly timeoutMs?: number; readonly onTimeout?: (pluginId: string) => void }
   ): Promise<TItem[]> {
     const entries = [...(this.handlers.get(token.id) ?? [])]
     const results: TItem[] = []
     await Promise.all(
       entries.map(async (entry) => {
+        const timeoutMs = options?.timeoutMs
+        const controller = timeoutMs !== undefined ? new AbortController() : undefined
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let timedOut = false
         try {
-          const item = (await entry.handler(input, makeContext(entry.pluginId, entry.generation))) as TItem | null
-          if (item !== null && item !== undefined) results.push(item)
+          const invocation = Promise.resolve(
+            entry.handler(input, makeContext(entry.pluginId, entry.generation, controller?.signal))
+          )
+          const item =
+            timeoutMs !== undefined && controller
+              ? await Promise.race([
+                  invocation,
+                  new Promise<null>((resolve) => {
+                    timer = setTimeout(() => {
+                      timedOut = true
+                      // Settle the race before aborting so sync abort rejections cannot win.
+                      resolve(null)
+                      controller.abort()
+                    }, timeoutMs)
+                  })
+                ])
+              : await invocation
+          if (!timedOut && item !== null && item !== undefined) results.push(item as TItem)
         } catch (err) {
-          onError?.(entry.pluginId, err)
+          if (!timedOut) onError?.(entry.pluginId, err)
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
         }
+        if (timedOut) options?.onTimeout?.(entry.pluginId)
       })
     )
     return results
@@ -189,12 +215,122 @@ export interface PluginCacheHandle {
   clear(): void
 }
 
+/**
+ * Host entity kinds that plugins can attach durable state to.
+ * Derived directly from `@cherrystudio/protocol/domain/entity` so SDK and host cannot drift.
+ */
+export type PluginEntityType = EntityType
+
+export interface PluginStoredRecord<T = unknown> {
+  readonly value: T
+  readonly revision: number
+  readonly updatedAt: number
+}
+
+export type PluginStorageBatchOp =
+  | { readonly op: 'assertKvRevision'; readonly key: string; readonly expectedRevision: number | null }
+  | { readonly op: 'setKv'; readonly key: string; readonly value: unknown }
+  | { readonly op: 'deleteKv'; readonly key: string }
+  | {
+      readonly op: 'assertEntityRevision'
+      readonly entityType: PluginEntityType
+      readonly entityId: string
+      readonly namespace: string
+      readonly key: string
+      readonly expectedRevision: number | null
+    }
+  | {
+      readonly op: 'setEntity'
+      readonly entityType: PluginEntityType
+      readonly entityId: string
+      readonly namespace: string
+      readonly key: string
+      readonly value: unknown
+    }
+  | {
+      readonly op: 'deleteEntity'
+      readonly entityType: PluginEntityType
+      readonly entityId: string
+      readonly namespace: string
+      readonly key: string
+    }
+
+export interface PluginStorageHandle {
+  readonly kv: {
+    get<T = unknown>(key: string): Promise<PluginStoredRecord<T> | undefined>
+    set<T>(key: string, value: T): Promise<{ readonly revision: number }>
+    delete(key: string): Promise<void>
+    list(prefix?: string): Promise<readonly { readonly key: string; readonly record: PluginStoredRecord }[]>
+  }
+  readonly entity: {
+    get<T = unknown>(
+      entityType: PluginEntityType,
+      entityId: string,
+      namespace: string,
+      key: string
+    ): Promise<PluginStoredRecord<T> | undefined>
+    set<T>(
+      entityType: PluginEntityType,
+      entityId: string,
+      namespace: string,
+      key: string,
+      value: T
+    ): Promise<{ readonly revision: number }>
+    delete(entityType: PluginEntityType, entityId: string, namespace: string, key: string): Promise<void>
+    listByEntity(
+      entityType: PluginEntityType,
+      entityId: string,
+      namespace?: string
+    ): Promise<readonly { readonly namespace: string; readonly key: string; readonly record: PluginStoredRecord }[]>
+    listByEntities(
+      entityType: PluginEntityType,
+      entityIds: readonly string[],
+      namespace: string,
+      key?: string
+    ): Promise<Readonly<Record<string, readonly { readonly key: string; readonly record: PluginStoredRecord }[]>>>
+  }
+  batch(ops: readonly PluginStorageBatchOp[]): Promise<void>
+}
+
+export interface PluginSecretsHandle {
+  get(key: string): Promise<string | undefined>
+  set(key: string, value: string): Promise<void>
+  delete(key: string): Promise<void>
+  has(key: string): Promise<boolean>
+  listKeys(): Promise<readonly string[]>
+}
+
+export interface PluginEntityWriteIntent {
+  readonly target: 'created-session' | 'created-workspace' | 'created-environment'
+  readonly namespace: string
+  readonly key: string
+  readonly value: unknown
+}
+
 export interface ServerPluginContext {
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
   readonly memoryCache: PluginCacheHandle
   readonly persistCache: PluginCacheHandle
+  readonly storage: PluginStorageHandle
+  readonly secrets: PluginSecretsHandle
+  readonly paths: {
+    /** Plugin-private disposable cache/scratch directory; purged by Clear Cache and Clear Data. */
+    readonly cache: string
+    /** Plugin-private durable data directory; purged by Clear Data and Uninstall. */
+    readonly data: string
+    /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
+    readonly userAssets: string
+    /** User-facing application home directory (e.g. ~/.cherrystudio) for shared user-visible directories. */
+    readonly home?: string
+  }
+  readonly system: {
+    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
+    /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
+    findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
+  }
   readonly events: {
     emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
   }

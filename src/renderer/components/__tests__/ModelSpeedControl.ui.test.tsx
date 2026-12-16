@@ -6,7 +6,15 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { type Model, MODEL_CAPABILITY, type ServiceTierSelection } from '@shared/data/types/model'
 
-import { ModelSpeedControl, resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '../ModelSpeedControl'
+import {
+  getModelSpeedSummary,
+  ModelSpeedControl,
+  ModelSpeedControlPanel,
+  ReasoningEffortControl,
+  ReasoningEffortPanel,
+  resolveSupportedReasoningEffort,
+  resolveSupportedServiceTier
+} from '../ModelSpeedControl'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -104,6 +112,13 @@ vi.mock('@cherrystudio/ui', () => ({
       <button type="button" data-testid="select-slider-max" onClick={() => onValueChange([max])}>
         select maximum
       </button>
+    </div>
+  ),
+  ScrollArea: ({ children }: { children: ReactNode }) => <div data-slot="scroll-area">{children}</div>,
+  Tooltip: ({ children, content }: { children: ReactNode; content?: ReactNode }) => (
+    <div>
+      {children}
+      {content ? <div data-testid="tooltip-content">{content}</div> : null}
     </div>
   )
 }))
@@ -492,5 +507,435 @@ describe('ModelSpeedControl service tiers', () => {
   it('omits the Details toggle when the endpoint carries no provider terms', () => {
     render(<ControlledServiceTier model={groqModel} initialTier="standard" />)
     expect(screen.queryByRole('button', { name: 'agent.speed.service_tier.details' })).not.toBeInTheDocument()
+  })
+
+  it('renders compact ModelSpeedControlPanel as a single-row segmented radiogroup without slider or faster/smarter labels', async () => {
+    const user = userEvent.setup()
+    const onEffortChange = vi.fn()
+
+    render(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    expect(screen.queryByText('agent.speed.faster')).not.toBeInTheDocument()
+    expect(screen.queryByText('agent.speed.smarter')).not.toBeInTheDocument()
+
+    const radiogroup = screen.getByRole('radiogroup', { name: 'agent.speed.effort' })
+    expect(radiogroup).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.default' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.off' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+
+    await user.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.max' }))
+    expect(onEffortChange).toHaveBeenCalledWith('max')
+  })
+
+  it('renders compact ReasoningEffortPanel as a single-row segmented radiogroup', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+
+    render(
+      <ReasoningEffortPanel
+        options={[
+          { value: 'low', label: 'Low' },
+          { value: 'medium', label: 'Medium' },
+          { value: 'high', label: 'High' }
+        ]}
+        currentValue="medium"
+        compact
+        onChange={onChange}
+      />
+    )
+
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    expect(screen.queryByText('agent.speed.faster')).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Medium' })).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    expect(onChange).toHaveBeenCalledWith('high')
+  })
+
+  it('slides a persistent CSS grid pill indicator horizontally when compact reasoning effort changes', () => {
+    const onEffortChange = vi.fn()
+    const { rerender } = render(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="default"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    const radiogroup = screen.getByRole('radiogroup', { name: 'agent.speed.effort' })
+    const indicator = radiogroup.querySelector<HTMLElement>('[data-testid="compact-reasoning-effort-indicator"]')
+    expect(indicator).not.toBeNull()
+    expect(indicator).toHaveClass('transition-transform')
+    expect(indicator!.style.transform).toBe('translateX(0%)')
+    expect(indicator!.style.width).toMatch(/%$/)
+
+    rerender(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    expect(radiogroup.querySelector('[data-testid="compact-reasoning-effort-indicator"]')).toBe(indicator)
+    expect(indicator).toHaveClass('transition-transform')
+    expect(indicator!.style.transform).toMatch(/^translateX\([1-9]\d*%/)
+
+    rerender(
+      <ModelSpeedControlPanel
+        model={codexModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+
+    expect(indicator).toHaveClass('transition-transform')
+    expect(indicator).not.toHaveClass('transition-none')
+
+    // Switching to a model with a different effort option set remounts the indicator cleanly at the new percentage width.
+    const smallerModel: Model = {
+      ...codexModel,
+      id: 'openai::smaller-reasoning',
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    }
+    rerender(
+      <ModelSpeedControlPanel
+        model={smallerModel}
+        reasoningEffort="high"
+        compact
+        onReasoningEffortChange={onEffortChange}
+      />
+    )
+    const nextIndicator = radiogroup.querySelector<HTMLElement>('[data-testid="compact-reasoning-effort-indicator"]')
+    expect(nextIndicator).not.toBeNull()
+    expect(nextIndicator).not.toBe(indicator)
+  })
+
+  it('renders compact service tier as a single-row segmented slider with tooltip descriptions and updates on click', async () => {
+    const user = userEvent.setup()
+    const onServiceTierChange = vi.fn()
+    const tierModel: Model = {
+      ...codexModel,
+      requestControls: {
+        serviceTier: {
+          default: 'standard',
+          options: ['standard', 'fast', 'flex'],
+          values: { flex: 'flex' }
+        }
+      }
+    }
+
+    const { rerender } = render(
+      <ModelSpeedControlPanel
+        model={tierModel}
+        reasoningEffort="default"
+        serviceTier="standard"
+        compact
+        onReasoningEffortChange={vi.fn()}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+
+    const tierGroup = screen.getByRole('radiogroup', { name: 'agent.speed.service_tier.label' })
+    const indicator = tierGroup.querySelector<HTMLElement>('[data-testid="compact-service-tier-indicator"]')
+    expect(indicator).not.toBeNull()
+    expect(indicator!.style.transform).toBe('translateX(0%)')
+    expect(screen.getByText('agent.speed.service_tier.flex.description')).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.service_tier.provider_value')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
+    expect(onServiceTierChange).toHaveBeenCalledExactlyOnceWith('flex')
+
+    rerender(
+      <ModelSpeedControlPanel
+        model={tierModel}
+        reasoningEffort="default"
+        serviceTier="flex"
+        compact
+        onReasoningEffortChange={vi.fn()}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+
+    expect(tierGroup.querySelector('[data-testid="compact-service-tier-indicator"]')).toBe(indicator)
+    expect(indicator!.style.transform).toMatch(/^translateX\([1-9]\d*%/)
+
+    // A stored tier unsupported by the model renders disabled with an explanation tooltip.
+    rerender(
+      <ModelSpeedControlPanel
+        model={tierModel}
+        reasoningEffort="default"
+        serviceTier="auto"
+        compact
+        onReasoningEffortChange={vi.fn()}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.auto' })).toBeDisabled()
+    expect(screen.getAllByText('agent.speed.service_tier.unsupported').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('summarizes non-default service tier in compactLabel and exposes fastActive separately from label text', () => {
+    const t = (key: string) => key
+    const tierModel: Model = {
+      ...codexModel,
+      supportsFastMode: true,
+      requestControls: { serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] } }
+    }
+
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierModel,
+          reasoningEffort: 'high',
+          serviceTier: 'standard',
+          fastMode: true,
+          onServiceTierChange: vi.fn(),
+          onFastModeChange: vi.fn()
+        },
+        t as never
+      )
+    ).toMatchObject({
+      fastActive: true,
+      compactLabel: 'assistants.settings.reasoning_effort.high',
+      label: 'assistants.settings.reasoning_effort.high · agent.speed.fast'
+    })
+
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierModel,
+          reasoningEffort: 'high',
+          serviceTier: 'flex',
+          fastMode: false,
+          onServiceTierChange: vi.fn(),
+          onFastModeChange: vi.fn()
+        },
+        t as never
+      )
+    ).toMatchObject({
+      fastActive: false,
+      compactLabel: 'assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex',
+      label: 'assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex'
+    })
+
+    const tierOnlyModel: Model = {
+      ...tierModel,
+      capabilities: [],
+      reasoning: undefined,
+      supportsFastMode: false
+    }
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierOnlyModel,
+          reasoningEffort: 'default',
+          serviceTier: 'standard',
+          onServiceTierChange: vi.fn()
+        },
+        t as never
+      ).compactLabel
+    ).toBe('agent.speed.service_tier.standard')
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierOnlyModel,
+          reasoningEffort: 'default',
+          serviceTier: 'flex',
+          onServiceTierChange: vi.fn()
+        },
+        t as never
+      ).compactLabel
+    ).toBe('agent.speed.service_tier.flex')
+  })
+
+  it('renders compact ModelSpeedControl trigger and opens unified effort/serviceTier/fast popover', async () => {
+    const user = userEvent.setup()
+    const onEffortChange = vi.fn()
+    const onServiceTierChange = vi.fn()
+    const onFastModeChange = vi.fn()
+    const fullModel: Model = {
+      ...codexModel,
+      supportsFastMode: true,
+      requestControls: {
+        serviceTier: {
+          default: 'standard',
+          options: ['standard', 'fast', 'flex']
+        }
+      }
+    }
+
+    const { rerender } = render(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="high"
+        serviceTier="standard"
+        fastMode={false}
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+
+    const trigger = screen.getByTestId('model-speed-trigger')
+    expect(trigger).toHaveTextContent('assistants.settings.reasoning_effort.high')
+    expect(screen.queryByTestId('model-speed-trigger-fast')).not.toBeInTheDocument()
+
+    await user.click(trigger)
+    expect(screen.getByRole('radiogroup', { name: 'agent.speed.effort' })).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'agent.speed.service_tier.label' })).toBeInTheDocument()
+    expect(screen.getAllByText('agent.speed.service_tier.standard.description').length).toBeGreaterThanOrEqual(1)
+
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
+    expect(onServiceTierChange).toHaveBeenCalledWith('flex')
+
+    await user.click(screen.getByRole('button', { name: 'agent.speed.fast' }))
+    expect(onFastModeChange).toHaveBeenCalledWith(true)
+
+    rerender(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="high"
+        serviceTier="flex"
+        fastMode
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+
+    expect(trigger).toHaveTextContent('assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex')
+    expect(screen.getByTestId('model-speed-trigger-fast')).toBeInTheDocument()
+
+    // Fast-only model displays speed/fast label cleanly
+    const fastOnlyModel: Model = {
+      ...codexModel,
+      capabilities: [],
+      reasoning: undefined,
+      supportsFastMode: true,
+      requestControls: undefined
+    }
+    rerender(
+      <ModelSpeedControl
+        model={fastOnlyModel}
+        reasoningEffort="default"
+        fastMode={false}
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+    expect(screen.getByTestId('model-speed-trigger')).toHaveTextContent('agent.speed.label')
+
+    rerender(
+      <ModelSpeedControl
+        model={fastOnlyModel}
+        reasoningEffort="default"
+        fastMode
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+    expect(screen.getByTestId('model-speed-trigger')).toHaveTextContent('agent.speed.fast')
+    expect(screen.getByTestId('model-speed-trigger-fast')).toBeInTheDocument()
+  })
+
+  it('renders compact ReasoningEffortControl trigger and opens compact segmented popover', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+
+    render(
+      <ReasoningEffortControl
+        options={[
+          { value: 'low', label: 'Low' },
+          { value: 'high', label: 'High' }
+        ]}
+        currentValue="low"
+        compact
+        onChange={onChange}
+      />
+    )
+
+    const trigger = screen.getByTestId('reasoning-effort-trigger')
+    expect(trigger).toHaveTextContent('Low')
+    await user.click(trigger)
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    expect(onChange).toHaveBeenCalledWith('high')
+  })
+
+  it('supports roving tabIndex, arrow/Home/End keyboard selection, and inset focus-visible styles on compact segmented radios', async () => {
+    const user = userEvent.setup()
+    const onEffortChange = vi.fn()
+    const onServiceTierChange = vi.fn()
+    const fullModel: Model = {
+      ...codexModel,
+      capabilities: ['reasoning'],
+      reasoning: { selectableEfforts: ['low', 'high'] },
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] }
+      }
+    }
+
+    render(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="low"
+        serviceTier="standard"
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+
+    await user.click(screen.getByTestId('model-speed-trigger'))
+
+    const lowRadio = screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.low' })
+    const highRadio = screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })
+    const defaultRadio = screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.default' })
+
+    expect(lowRadio).toHaveAttribute('tabIndex', '0')
+    expect(defaultRadio).toHaveAttribute('tabIndex', '-1')
+    expect(highRadio).toHaveAttribute('tabIndex', '-1')
+    expect(lowRadio.className).toContain('focus-visible:ring-inset')
+
+    lowRadio.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(highRadio).toHaveFocus()
+    expect(onEffortChange).toHaveBeenCalledWith('high')
+
+    await user.keyboard('{Home}')
+    expect(defaultRadio).toHaveFocus()
+    expect(onEffortChange).toHaveBeenCalledWith('default')
+
+    const standardTier = screen.getByRole('radio', { name: 'agent.speed.service_tier.standard' })
+    const flexTier = screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' })
+    expect(standardTier).toHaveAttribute('tabIndex', '0')
+    expect(flexTier).toHaveAttribute('tabIndex', '-1')
+
+    standardTier.focus()
+    await user.keyboard('{End}')
+    expect(flexTier).toHaveFocus()
+    expect(onServiceTierChange).toHaveBeenCalledWith('flex')
   })
 })

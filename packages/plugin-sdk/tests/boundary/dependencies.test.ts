@@ -83,7 +83,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('exposes only the documented sealed host-owned subpath exports', () => {
-    expect(Object.keys(manifest.exports ?? {})).toEqual(['.', './server', './ui', './ui/agent'])
+    expect(Object.keys(manifest.exports ?? {})).toEqual(['.', './server', './server/agent', './ui', './ui/agent'])
   })
 
   it('keeps src/shared free of runtime external dependencies after type erasure', () => {
@@ -103,12 +103,12 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     }
   })
 
-  it('keeps src/server free of React, UI, and host alias imports after type erasure', () => {
-    for (const entry of ['../../src/server/index.ts']) {
+  it('keeps src/server free of React, UI, protocol runtime, and host alias imports after type erasure', () => {
+    for (const entry of ['../../src/server/index.ts', '../../src/server/agent/index.ts']) {
       const specifiers = collectRuntimeImports(entry)
       for (const specifier of specifiers) {
         expect(specifier).not.toMatch(
-          /^(?:react|react-dom|@cherrystudio\/ui|@main|@renderer|@data|@application|@logger|@shared)/
+          /^(?:react|react-dom|@cherrystudio\/ui|@cherrystudio\/protocol|@main|@renderer|@data|@application|@logger|@shared)/
         )
       }
     }
@@ -120,15 +120,18 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     const coreFiles = [
       '../../src/shared/index.ts',
       '../../src/server/index.ts',
+      '../../src/server/agent/index.ts',
       '../../src/ui/index.ts',
       '../../src/ui/agent/index.ts',
+      '../../../../src/main/data/db/schemas/pluginStorage.ts',
+      '../../../../src/main/data/services/PluginStorageService.ts',
       '../../../../src/main/services/plugins/PluginRegistryService.ts',
       '../../../../src/main/ipc/handlers/plugin.ts',
       '../../../../src/shared/ipc/schemas/plugin.ts',
       '../../../../src/renderer/services/plugins/uiPluginRegistry.ts',
       '../../../../src/renderer/components/plugins/CherryPluginUiHostProvider.tsx',
-      '../../../../src/renderer/pages/settings/PluginsSettings/PluginsSettings.tsx',
-      '../../../../src/renderer/pages/settings/PluginsSettings/PluginSettingsDetail.tsx'
+      '../../../../src/renderer/pages/extensions/plugins/PluginsSettings.tsx',
+      '../../../../src/renderer/pages/extensions/plugins/PluginSettingsDetail.tsx'
     ]
     const forbiddenCoreTokens =
       /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i

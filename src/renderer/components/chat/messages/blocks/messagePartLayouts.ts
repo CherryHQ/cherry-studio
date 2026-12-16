@@ -2,21 +2,17 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
-import {
-  isAgentSessionMessagePartType,
-  readAgentSessionMessagePart,
-  readExternalContentPart
-} from '@shared/ai/externalPart'
+import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
 
-import { agentInlineResultPresentationRegistry } from '../tools/agent'
+import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
+import { readCachedCherryMeta } from '../tools/model/cherryMetaCache'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { getCanonicalToolName } from '../tools/toolResponse'
-import { isHiddenPart, isVisibleAgentPlan, isVisibleSessionMessage } from './messagePartPresentation'
+import { isHiddenPart, isVisibleAgentPlan } from './messagePartPresentation'
 
 export { isHiddenPart, isTimelineMarkerPart } from './messagePartPresentation'
 
@@ -49,6 +45,9 @@ interface MessagePartLayoutOptions {
   keepIntermediateAssistantText?: boolean
 }
 
+export type MessagePartRole = 'hidden' | 'report' | 'subagent-message' | 'process' | 'inline' | 'content'
+export type PartHistoryKind = 'barrier' | 'process' | 'images' | 'video' | 'content'
+
 const ASSOCIATED_RESULT_PART_TYPES = new Set(['data-error', 'data-imported-status', 'file', 'data-video'])
 
 function isIgnorableEmptyContentPart(part: CherryMessagePart): boolean {
@@ -60,7 +59,7 @@ function isIgnorableEmptyContentPart(part: CherryMessagePart): boolean {
 function hasVisibleComposerToken(part: CherryMessagePart): boolean {
   if (part.type !== 'text') return false
   const text = part.text ?? ''
-  const composer = readCherryMeta(part)?.composer
+  const composer = readCachedCherryMeta(part)?.composer
   if (!composer) return false
 
   return getDisplayComposerTokens(composer).some((token) => {
@@ -70,14 +69,14 @@ function hasVisibleComposerToken(part: CherryMessagePart): boolean {
   })
 }
 
-function isEmptyContentPart(part: CherryMessagePart): boolean {
+export function isEmptyContentPart(part: CherryMessagePart): boolean {
   // Narrow on `part.type` itself; an aliased copy would not discriminate the
   // union, which is what previously forced a `part as { text?: string }` cast.
   if (part.type !== 'text' && part.type !== 'reasoning') return false
   return !part.text?.trim() && !hasVisibleComposerToken(part)
 }
 
-function isEllipsisOnlyTextPart(part: CherryMessagePart): boolean {
+export function isEllipsisOnlyTextPart(part: CherryMessagePart): part is Extract<CherryMessagePart, { type: 'text' }> {
   if (part.type !== 'text') return false
   return /^(?:\.{3}|…)$/.test(part.text?.trim() ?? '')
 }
@@ -125,12 +124,22 @@ function getPartToolName(part: CherryMessagePart): string {
 
 function isReportToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'custom' && canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS) {
+    return true
+  }
   const toolName = getPartToolName(part)
-  return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  return (
+    stripCherryBuiltinPrefixes(toolName) === REPORT_ARTIFACTS_TOOL_NAME ||
+    toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  )
 }
 
 function isAskUserQuestionPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && isAskUserQuestionToolName(getCanonicalToolName(part))
+  if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'ask_user_question') return true
+  return isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
 function isInlineResultToolPart(part: CherryMessagePart): boolean {
@@ -152,22 +161,48 @@ export function isProcessToolPart(part: CherryMessagePart): boolean {
   return !isAskUserQuestionPart(part) && !isInlineResultToolPart(part)
 }
 
+export function isSubagentSessionMessagePart(part: CherryMessagePart): boolean {
+  return (part.type === 'text' || part.type === 'file') && Boolean(readCachedCherryMeta(part)?.subagentMessage)
+}
+
 function isVisibleProcessPart(part: CherryMessagePart): boolean {
   return (
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
-    readExternalContentPart(part)?.reasoning === true ||
-    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
+    isSubagentSessionMessagePart(part) ||
+    (part.type === 'file' && readCachedCherryMeta(part)?.reasoning === true)
   )
 }
 
 export function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
+  if (isSubagentSessionMessagePart(part)) return false
   return (
     part.type === 'data-agent-session-fork' ||
-    (isAgentSessionMessagePartType(part.type) && isVisibleSessionMessage(readAgentSessionMessagePart(part))) ||
+    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data)) ||
     (part.type !== 'text' && isSubstantiveAnswerPart(part))
   )
+}
+
+/** Single source of truth for classifying how a message part participates in timeline layout. */
+export function classifyMessagePart(
+  part: CherryMessagePart,
+  options?: { keepIntermediateAssistantText?: boolean }
+): MessagePartRole {
+  if (isHiddenPart(part)) return 'hidden'
+  if (isReportToolPart(part)) return 'report'
+  if (isSubagentSessionMessagePart(part)) return 'subagent-message'
+  if (isVisibleProcessPart(part)) return 'process'
+  if (isInlineLayoutPart(part) || (options?.keepIntermediateAssistantText && part.type === 'text')) return 'inline'
+  return 'content'
+}
+
+export function getPartHistoryKind(part: CherryMessagePart, isReport = isReportToolPart(part)): PartHistoryKind {
+  if (isReport) return 'barrier'
+  if (part.type === 'reasoning' || isProcessToolPart(part)) return 'process'
+  if (part.type === 'file' && typeof part.mediaType === 'string' && part.mediaType.startsWith('image/')) return 'images'
+  if (part.type === 'data-video') return 'video'
+  return 'content'
 }
 
 function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartEntry> {
@@ -205,13 +240,14 @@ function projectOrderedMessageParts(
     const { part } = entry
     const associated = inlineValue && isAssociatedResultPart(part)
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+    const role = classifyMessagePart(part, { keepIntermediateAssistantText })
     if (
       (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
       (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
-      isInlineLayoutPart(part) ||
-      inlineResultIntroductions.has(entry) ||
-      (keepIntermediateAssistantText && part.type === 'text')
+      role === 'inline' ||
+      role === 'report' ||
+      inlineResultIntroductions.has(entry)
     ) {
       flush()
       items.push({ kind: 'part', key: entry.partId ?? entry.index, entry })
@@ -280,6 +316,7 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
     case 'data-conversation-reset':
       return true
     case 'text':
+      if (readCachedCherryMeta(part)?.subagentMessage) return false
       return !!part.text?.trim() || hasVisibleComposerToken(part)
     case 'data-code':
     case 'data-compact':
@@ -291,8 +328,10 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
 }
 
 function isAssociatedResultPart(part: CherryMessagePart): boolean {
-  const externalContent = readExternalContentPart(part)
-  if (externalContent) return !externalContent.reasoning
+  if (part.type === 'file') {
+    const meta = readCachedCherryMeta(part)
+    if (meta?.reasoning === true || meta?.subagentMessage) return false
+  }
   return ASSOCIATED_RESULT_PART_TYPES.has(part.type)
 }
 
@@ -327,7 +366,12 @@ export function projectCompletedMessageParts(
   let visibleAnswer: { start: number; end: number } | undefined
   if (lastNonReasoningPart?.type === 'text' && isSubstantiveAnswerPart(lastNonReasoningPart)) {
     let start = lastNonReasoningPosition
-    while (content[start - 1]?.part.type === 'text') start--
+    while (content[start - 1]?.part.type === 'text' && !isSubagentSessionMessagePart(content[start - 1].part)) start--
+    visibleAnswer = { start, end: lastNonReasoningPosition }
+  } else if (lastNonReasoningPart && isSubagentSessionMessagePart(lastNonReasoningPart)) {
+    // Keep trailing subagent summaries visible outside the process fold when no main answer follows.
+    let start = lastNonReasoningPosition
+    while (start > 0 && isSubagentSessionMessagePart(content[start - 1].part)) start--
     visibleAnswer = { start, end: lastNonReasoningPosition }
   }
   return {

@@ -37,9 +37,6 @@
   --cs-border-strong: oklch(0 0 0 / 0.2);
   --cs-border-selected: oklch(0 0 0 / 0.3);
 
-  /* Ring (Focus) */
-  --cs-ring: color-mix(in srgb, var(--cs-primary) 40%, transparent);
-
   /* UI Element Colors */
   --cs-secondary: oklch(0 0 0 / 0.05); /* Secondary Button Background */
   --cs-secondary-hover: oklch(0 0 0 / 0.1);
@@ -119,9 +116,6 @@
   --cs-border-subtle: oklch(1 0 0 / 0.05);
   --cs-border-strong: oklch(1 0 0 / 0.2);
   --cs-border-selected: oklch(1 0 0 / 0.3);
-
-  /* Ring (Focus) */
-  --cs-ring: color-mix(in srgb, var(--cs-primary) 45%, transparent);
 
   /* UI Element Colors - Dark Mode */
   --cs-secondary: oklch(1 0 0 / 0.1); /* Secondary Button Background */

@@ -27,6 +27,7 @@ import type { AgentSessionType } from '@data/db/schemas/agentSession'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import {
   HEARTBEAT_PROMPT_SENTINEL,
   normalizeTaskSessionReuseRevision,
@@ -40,6 +41,7 @@ import { agentDataDirectoryPath, assertAgentStorageDirectory } from '@main/ai/ag
 import { readHeartbeat } from '@main/ai/agents/heartbeat'
 import { pauseHeartbeatSchedule } from '@main/ai/agents/heartbeatSchedule'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
+import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { LocalAgentSessionRestoreError } from '@main/ai/runtime/LocalAgentSessionRestoreError'
 import { ChannelAdapterListener, startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
@@ -60,19 +62,37 @@ export type AgentTaskInput = {
   reuseRevision: number
 }
 
-export type AgentTaskOutput = {
-  kind: 'executed' | 'skipped'
-  /** First 200 chars of the assistant reply, or a status marker for skipped runs. */
-  result: string
-}
+/** Why a fire did not run, recorded in the run audit. */
+export type AgentTaskSkipReason =
+  | 'owner-disabled'
+  | 'heartbeat-disabled'
+  | 'runtime-capability'
+  | 'untrusted-data-path'
+  | 'heartbeat-missing'
+  | 'session-busy'
+
+export type AgentTaskOutput =
+  | {
+      kind: 'executed'
+      /** Status text shown by older run logs: the summary, else the start of the report. */
+      result: string
+      /** The run's summary for the user; null without a valid result. */
+      summary: string | null
+    }
+  | {
+      kind: 'skipped'
+      /** Status marker shown by older run logs. */
+      result: string
+      reasonCode: AgentTaskSkipReason
+    }
 
 /** Combine the JobManager-provided abort signal with an optional per-task timeout. */
 function makeRunSignal(
   outerSignal: AbortSignal,
   timeoutMinutes: number | undefined
-): { signal: AbortSignal; dispose: () => void } {
+): { signal: AbortSignal; dispose: () => void; timedOut: () => boolean } {
   if (!timeoutMinutes || timeoutMinutes <= 0) {
-    return { signal: outerSignal, dispose: () => {} }
+    return { signal: outerSignal, dispose: () => {}, timedOut: () => false }
   }
   // Own the timeout so `dispose()` can actually release the timer on normal
   // completion (an `AbortSignal.timeout` keeps a live timer until it fires).
@@ -82,7 +102,7 @@ function makeRunSignal(
     timeoutMinutes * 60_000
   )
   const signal = AbortSignal.any([outerSignal, timeoutController.signal])
-  return { signal, dispose: () => clearTimeout(timer) }
+  return { signal, dispose: () => clearTimeout(timer), timedOut: () => timeoutController.signal.aborted }
 }
 
 /**
@@ -158,7 +178,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
 
   const config = agent.configuration ?? {}
   if (agent.type === 'local' && !agent.localRuntime?.enabled) {
-    return { kind: 'skipped', result: 'Skipped (disabled)' }
+    return { kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'owner-disabled' }
   }
 
   // Identity is the reserved prompt, not the schedule name — see HEARTBEAT_PROMPT_SENTINEL.
@@ -172,7 +192,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   if (isHeartbeat) {
     if (!isHeartbeatEnabled(config)) {
       logger.debug('Heartbeat skipped (disabled)', { agentId, scheduleId })
-      return { kind: 'skipped', result: 'Skipped (disabled)' }
+      return { kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'heartbeat-disabled' }
     }
     // Runtime changes may bypass heartbeat configuration events; recheck capabilities at execution.
     const capabilities = Object.hasOwn(AGENT_RUNTIME_CAPABILITIES, agent.type)
@@ -180,7 +200,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
       : undefined
     if (capabilities?.heartbeat !== true) {
       logger.debug('Heartbeat skipped (runtime lacks the capability)', { agentId, scheduleId, type: agent.type })
-      return { kind: 'skipped', result: 'Skipped (capability)' }
+      return { kind: 'skipped', result: 'Skipped (capability)', reasonCode: 'runtime-capability' }
     }
     const agentsDataRoot = application.getPath('feature.agents.data')
     const agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
@@ -213,12 +233,12 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
             logger.warn('Post-pause heartbeat sync failed', { agentId, scheduleId, error })
           })
       }
-      return { kind: 'skipped', result: 'Skipped (untrusted agent data path)' }
+      return { kind: 'skipped', result: 'Skipped (untrusted agent data path)', reasonCode: 'untrusted-data-path' }
     }
     const content = await readHeartbeat(agentDataPath)
     if (!content) {
       logger.debug('Heartbeat skipped (no heartbeat.md)', { agentId, scheduleId })
-      return { kind: 'skipped', result: 'Skipped (no file)' }
+      return { kind: 'skipped', result: 'Skipped (no file)', reasonCode: 'heartbeat-missing' }
     }
     effectivePrompt = frameScheduledTrigger({ kind: 'heartbeat', instruction: content })
   } else {
@@ -263,12 +283,12 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     return adapter.notifyChatIds.map((chatId) => new ChannelAdapterListener(adapter, chatId, true))
   })
 
-  const { signal: runSignal, dispose } = makeRunSignal(ctx.signal, timeoutMinutes)
+  const { signal: runSignal, dispose, timedOut } = makeRunSignal(ctx.signal, timeoutMinutes)
   const startTimeMs = Date.now()
 
-  let resolveExecution!: (text: string) => void
+  let resolveExecution!: (textParts: string[]) => void
   let rejectExecution!: (err: unknown) => void
-  const executionDone = new Promise<string>((resolve, reject) => {
+  const executionDone = new Promise<string[]>((resolve, reject) => {
     resolveExecution = resolve
     rejectExecution = reject
   })
@@ -293,11 +313,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     // channel sinks. Re-invoking them here delivered each cron result twice.
     onDone(result) {
       complete(() =>
-        resolveExecution(
-          (
-            result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('') ?? ''
-          ).trim()
-        )
+        resolveExecution(result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])) ?? [])
       )
     },
     onPaused(result) {
@@ -349,16 +365,18 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     rejectExecution(reason instanceof Error ? reason : new Error(String(reason ?? 'Task aborted')))
   }
   let runError: Error | null = null
-  let resultText = ''
+  let replyParts: string[] = []
   try {
     let rebound = false
     while (true) {
       await ctx.patchMetadata({ sessionId: session.id })
+      recordRunSession(ctx.jobId, session.id)
       const started = await startAgentSessionRun({
         sessionId: session.id,
         userParts: [{ type: 'text', text: effectivePrompt }],
         listeners: [sentinel, ...channelListeners],
         headless: true,
+        autoApproveHeadlessTools: true,
         trustedNotifyChannels,
         requireIdle: { expectedAgentId: agentId }
       })
@@ -370,7 +388,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
       }
       if (started.reason === 'busy') {
         completionActive = false
-        return { kind: 'skipped', result: 'Skipped (session busy)' }
+        return { kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' }
       }
       if (rebound) throw new Error(`Agent session ${session.id} became invalid while starting task`)
       rebound = true
@@ -396,7 +414,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     if (runSignal.aborted) onRunAbort()
     else runSignal.addEventListener('abort', onRunAbort, { once: true })
 
-    resultText = await executionDone
+    replyParts = await executionDone
   } catch (err) {
     runError = err instanceof Error ? err : new Error(String(err))
     if (
@@ -409,6 +427,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
       application.get('AgentJobsService').releaseTaskSessionReuse(reuseBinding, session.id)
     }
     if (pausedStatus) await ctx.patchMetadata({ taskResultStatus: pausedStatus })
+    else if (timedOut()) await ctx.patchMetadata({ taskFailureReason: 'timeout' })
     if (!runSignal.aborted && !pausedStatus && subscribedChannels.length > 0) {
       await notifyTaskError(
         { id: scheduleId, name: taskName, durationMs: Date.now() - startTimeMs },
@@ -422,7 +441,21 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     dispose()
   }
 
-  return { kind: 'executed', result: resultText.slice(0, 200) || 'Completed' }
+  const result = readTaskRunResult(replyParts)
+  return {
+    kind: 'executed',
+    result: (result.summary ?? result.report ?? '').slice(0, 200) || 'Completed',
+    summary: result.summary
+  }
+}
+
+/** Best effort: the settled outcome links the session again from job metadata. */
+function recordRunSession(jobId: string, sessionId: string): void {
+  try {
+    application.get('DbService').withWriteTx((tx) => agentTaskRunService.recordRunSessionTx(tx, jobId, sessionId))
+  } catch (error) {
+    logger.warn('Failed to link the task run to its session', { jobId, sessionId, error })
+  }
 }
 
 async function notifyTaskError(

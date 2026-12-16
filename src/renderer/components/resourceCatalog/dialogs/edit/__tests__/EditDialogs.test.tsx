@@ -352,6 +352,8 @@ vi.mock('react-i18next', async (importOriginal) => {
           // definitions' own fallbacks, so copy changes need no edit here.
           'common.avatar': 'Avatar',
           'common.back': 'Back',
+          'library.config.dialogs.create.avatar_cherry_ip': 'Avatar',
+          'library.config.dialogs.create.avatar_emoji_tab': 'Emoji',
           'library.config.dialogs.create.avatar_upload': 'Image Upload',
           'library.config.dialogs.create.avatar_remove_image': 'Remove image',
           'common.add': 'Add',
@@ -1154,7 +1156,7 @@ describe('edit dialogs', () => {
     const resource = { ...ASSISTANT, avatarSrc: 'file:///saved.webp' }
     const { rerender } = render(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: 'Pick avatar' }))
-    await user.click(screen.getByRole('button', { name: 'Remove image' }))
+    await user.click(screen.getAllByRole('button', { name: 'Remove image' })[0])
     expect(ipcRequestMock).toHaveBeenCalledWith('assistant.set_avatar', {
       assistantId: ASSISTANT.id,
       avatar: { kind: 'default' }
@@ -1163,7 +1165,7 @@ describe('edit dialogs', () => {
     rerender(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: 'Pick avatar' }))
     await act(async () => pendingAvatar.resolve(undefined))
-    expect(screen.getByRole('button', { name: 'Remove image' })).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Remove image' })[0]).toBeVisible()
     expect(updateAssistantMock).not.toHaveBeenCalled()
   })
 
@@ -2644,8 +2646,10 @@ describe('edit dialogs', () => {
     expect(avatarControls).toHaveLength(1)
     await user.click(avatarControls[0])
 
-    expect(screen.getByRole('button', { name: 'Graduation cap' })).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Avatar' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Image Upload' })).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Emoji' }))
+    expect(screen.getByRole('button', { name: 'Graduation cap' })).toBeVisible()
   })
 
   it('keeps popover content inside the dialog container', async () => {
@@ -2654,7 +2658,7 @@ describe('edit dialogs', () => {
     const dialog = screen.getByRole('dialog')
     fireEvent.click(screen.getByLabelText('Pick avatar'))
 
-    expect(dialog).toContainElement(screen.getByRole('button', { name: 'Graduation cap' }))
+    expect(dialog).toContainElement(screen.getByRole('tab', { name: 'Avatar' }))
   })
 
   it('keeps edited agent values while moving between pages before save', async () => {

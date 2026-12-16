@@ -1,10 +1,26 @@
 import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 
-import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
+import {
+  classifyProviderErrorCodes,
+  getProviderErrorCodes,
+  getSafeProviderErrorMessage,
+  serializeNestedProviderError
+} from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
-import { isErrorCategory } from '@shared/utils/errorCategory'
+import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 import { hasReportingOwner } from '@shared/utils/errorReporting'
+import { getSafeLocalErrorMessage } from '@shared/utils/localError'
+
+function readHttpStatus(value: unknown, min: 100 | 400): number | undefined {
+  const status =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[1-5]\d{2}$/.test(value.trim())
+        ? Number(value.trim())
+        : undefined
+  return status !== undefined && Number.isInteger(status) && status >= min && status <= 599 ? status : undefined
+}
 
 /** Lenient JSON serialization with circular-reference safety.
  *  Returns null for absent values so callers can preserve the `string | null`
@@ -28,6 +44,20 @@ function toSerializable(value: unknown): Serializable {
   }
 }
 
+function findSqliteError(error: unknown): { name: string; code: string; message: string } | undefined {
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 5; cause = cause.cause, depth++) {
+    if (
+      cause.name === 'SqliteError' &&
+      'code' in cause &&
+      typeof cause.code === 'string' &&
+      /^SQLITE_[A-Z_]+$/.test(cause.code)
+    ) {
+      return { name: cause.name, code: cause.code, message: cause.message }
+    }
+  }
+  return undefined
+}
+
 /** Serialize any Error to a plain object safe for IPC / JSON.
  *  Detects AI SDK error types and extracts their specific fields
  *  (statusCode, responseBody, etc.) so Renderer can use type guards.
@@ -39,6 +69,16 @@ export function serializeError(error: unknown): SerializedError {
   const ownership: Record<string, Serializable> = hasReportingOwner(error) ? { reportingHandled: true } : {}
   if (APICallError.isInstance(error) || JSONParseError.isInstance(error) || TypeValidationError.isInstance(error)) {
     return { ...(serializeNestedProviderError(error) as SerializedError), ...ownership }
+  }
+  const sqliteError = findSqliteError(error)
+  if (sqliteError) {
+    return {
+      name: sqliteError.name,
+      message: getSafeLocalErrorMessage(`[${sqliteError.code}] ${sqliteError.message}`),
+      stack: null,
+      errorSource: 'local',
+      ...ownership
+    }
   }
   if (error instanceof Error) {
     const e = error as unknown as Record<string, unknown>
@@ -96,11 +136,23 @@ export function serializeError(error: unknown): SerializedError {
     if ('providerErrorCategory' in e && isErrorCategory(e.providerErrorCategory)) {
       serialized.providerErrorCategory = e.providerErrorCategory
     }
+    if ('providerErrorCodeCategory' in e && isErrorCategory(e.providerErrorCodeCategory)) {
+      serialized.providerErrorCodeCategory = e.providerErrorCodeCategory
+    }
     if ('claudeCodeExitCategory' in e && isErrorCategory(e.claudeCodeExitCategory)) {
       serialized.claudeCodeExitCategory = e.claudeCodeExitCategory
     }
     if ('diagnosticReference' in e && typeof e.diagnosticReference === 'string') {
       serialized.diagnosticReference = e.diagnosticReference
+    }
+    if (
+      error.name === 'ClaudeCodeProcessExitError' &&
+      typeof e.code === 'string' &&
+      // Keep in sync with the spawn-code filter in processExitDiagnostics.ts:
+      // UNKNOWN is Node's symbolic code for unmapped libuv errors (UV_UNKNOWN).
+      /^(?:E[A-Z0-9_]{1,63}|UNKNOWN)$/.test(e.code)
+    ) {
+      serialized.code = e.code
     }
     if ('processExitCode' in e && typeof e.processExitCode === 'number') serialized.processExitCode = e.processExitCode
     if ('processExitSignal' in e && typeof e.processExitSignal === 'string') {
@@ -110,10 +162,34 @@ export function serializeError(error: unknown): SerializedError {
     return serialized
   }
   const safeMessage = getSafeProviderErrorMessage({ data: error })
+  let statusCode: number | undefined
+  let category: ErrorCategory | undefined
+  let providerErrorCodeCategory: ErrorCategory | undefined
+  if (typeof error === 'object' && error !== null && !Array.isArray(error)) {
+    const record = error as Record<string, unknown>
+    if (record.errorSource !== 'local' && typeof record.message === 'string') {
+      statusCode =
+        readHttpStatus(record.statusCode, 100) ?? readHttpStatus(record.status, 100) ?? readHttpStatus(record.code, 400)
+      if (statusCode !== undefined) {
+        const errorCodes = getProviderErrorCodes({ data: record })
+        category = classifyErrorCategory({
+          text: [safeMessage, errorCodes].filter(Boolean).join('\n'),
+          status: statusCode
+        })
+        const structuredCodeCategory = classifyProviderErrorCodes({ data: record })
+        if (structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit') {
+          providerErrorCodeCategory = structuredCodeCategory
+        }
+      }
+    }
+  }
   return {
     name: null,
     message: safeMessage || (typeof error === 'object' && error !== null ? null : String(error)),
     stack: null,
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(providerErrorCodeCategory ? { providerErrorCodeCategory } : {}),
+    ...(category && category !== 'unknown' ? { providerErrorCategory: category } : {}),
     ...ownership
   }
 }

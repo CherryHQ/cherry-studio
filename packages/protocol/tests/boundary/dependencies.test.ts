@@ -54,11 +54,21 @@ describe('@cherrystudio/protocol package boundary', () => {
   })
 
   it('exposes only the documented sealed protocol subpaths', () => {
-    expect(Object.keys(manifest.exports ?? {})).toEqual(['./domain/agent-session', './ui/right-panel'])
+    expect(Object.keys(manifest.exports ?? {})).toEqual([
+      './domain/agent-session',
+      './domain/entity',
+      './ui/diff',
+      './ui/right-panel'
+    ])
   })
 
   it('erases to empty runtime modules with zero runtime imports', () => {
-    for (const entry of ['../../src/domain/agentSession.ts', '../../src/ui/rightPanel.ts']) {
+    for (const entry of [
+      '../../src/domain/agentSession.ts',
+      '../../src/domain/entity.ts',
+      '../../src/ui/diff.ts',
+      '../../src/ui/rightPanel.ts'
+    ]) {
       const emitted = transpile(entry)
         .replace(/^\s*export\s*\{\s*\}\s*;?\s*$/gm, '')
         .trim()
@@ -67,8 +77,14 @@ describe('@cherrystudio/protocol package boundary', () => {
   })
 
   it('stays free of concrete plugin or domain-specific SPI leaks', () => {
-    const forbidden = /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest)\b/i
-    for (const entry of ['../../src/domain/agentSession.ts', '../../src/ui/rightPanel.ts']) {
+    const forbidden =
+      /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest|working-tree|staged|unstaged|branch-range|merge-base|commit|pull-request)\b/i
+    for (const entry of [
+      '../../src/domain/agentSession.ts',
+      '../../src/domain/entity.ts',
+      '../../src/ui/diff.ts',
+      '../../src/ui/rightPanel.ts'
+    ]) {
       expect(read(entry)).not.toMatch(forbidden)
     }
   })

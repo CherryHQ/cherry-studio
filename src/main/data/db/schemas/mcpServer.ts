@@ -21,6 +21,7 @@ export const mcpServerTable = sqliteTable(
     description: text(),
     baseUrl: text(),
     command: text(),
+    cwd: text(),
     registryUrl: text(),
     args: text({ mode: 'json' }).$type<string[]>(),
     env: text({ mode: 'json' }).$type<Record<string, string>>(),
@@ -43,6 +44,7 @@ export const mcpServerTable = sqliteTable(
     sortOrder: integer().default(0),
     isActive: integer({ mode: 'boolean' }).notNull().default(false),
     installSource: text(),
+    sourcePluginId: text(),
     isTrusted: integer({ mode: 'boolean' }),
     trustedAt: integer(),
     installedAt: integer(),
@@ -53,13 +55,14 @@ export const mcpServerTable = sqliteTable(
     index('mcp_server_name_idx').on(t.name),
     index('mcp_server_is_active_idx').on(t.isActive),
     index('mcp_server_sort_order_idx').on(t.sortOrder),
+    index('mcp_server_source_plugin_id_idx').on(t.sourcePluginId),
     check(
       'mcp_server_type_check',
       sql`${t.type} IS NULL OR ${t.type} IN ('stdio', 'sse', 'streamableHttp', 'inMemory')`
     ),
     check(
       'mcp_server_install_source_check',
-      sql`${t.installSource} IS NULL OR ${t.installSource} IN ('builtin', 'manual', 'ai_assisted', 'protocol', 'unknown')`
+      sql`${t.installSource} IS NULL OR ${t.installSource} IN ('builtin', 'manual', 'ai_assisted', 'protocol', 'plugin', 'unknown')`
     )
   ]
 )

@@ -210,31 +210,30 @@ describe('server-tool model eligibility', () => {
     }
   )
 
-  it('narrows official DeepSeek web search to its Responses endpoint', () => {
-    const deepseek = {
-      id: 'deepseek',
-      serverTools: [
-        {
-          id: SERVER_TOOL.WEB_SEARCH,
-          modelScope: 'model-dependent',
-          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
-        }
-      ]
-    } as Provider
-    const flash = model('deepseek-flash', { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
-    const route = (endpointType: (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE]) =>
-      resolveWebToolRoutes(flash, deepseek, {
+  describe('official DeepSeek web search', () => {
+    const deepseek = bundledProviders.providers.find((p) => p.id === 'deepseek')! as unknown as Provider
+    const route = (modelId: string, endpointType: (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE]) =>
+      resolveWebToolRoutes(model(modelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }), deepseek, {
         webSearchEnabled: true,
         clientSearchAvailable: true,
         clientFetchAvailable: false,
         modelToolsPreferred: true,
         endpointType
-      })
+      }).webSearch
 
-    expect(route(ENDPOINT_TYPE.OPENAI_RESPONSES)).toMatchObject({ webSearch: 'server' })
-    expect(route(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toMatchObject({ webSearch: 'client' })
-    expect(route(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toMatchObject({ webSearch: 'client' })
-    expect(isBuiltinWebSearchAvailable(model('deepseek-v3.2'), deepseek, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+    it('serves V4 Pro on the Responses endpoint only', () => {
+      expect(route('deepseek-v4-pro', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('server')
+      expect(route('deepseek-v4-pro', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe('client')
+      expect(route('deepseek-v4-pro', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('client')
+    })
+
+    // The API accepts `web_search` for Flash but ignores it, so a server route leaves the model without search.
+    it.each(['deepseek-flash', 'deepseek-flash-latest', 'deepseek-v4-flash', 'deepseek-v4.1-flash', 'deepseek-v3.2'])(
+      'uses the client search tool for %s',
+      (modelId) => {
+        expect(route(modelId, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('client')
+      }
+    )
   })
 
   it('rejects non-chat models even when their ids are otherwise eligible', () => {
