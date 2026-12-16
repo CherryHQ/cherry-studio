@@ -454,7 +454,7 @@
           "CommandOrControl",
           "K"
         ],
-        "when": "!chat.messages.focused"
+        "yieldSharedDefaultTo": "chat.message.focus_prev"
       }
     },
     {
@@ -1010,7 +1010,8 @@
           "CommandOrControl",
           "J"
         ],
-        "when": "agent.workbench.active && !input.focused && !webview.focused && !chat.messages.focused"
+        "when": "agent.workbench.active && !input.focused && !webview.focused",
+        "yieldSharedDefaultTo": "chat.message.focus_next"
       }
     },
     {

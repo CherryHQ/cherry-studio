@@ -246,6 +246,18 @@ export const resolveCommandKeybinding = ({
   }
 }
 
+const yieldsSharedDefaultTo = (
+  rule: RegisteredKeybindingRule<CommandId>,
+  target: RegisteredKeybindingRule<CommandId>,
+  binding: ShortcutBinding,
+  platform?: SupportedPlatform
+): boolean =>
+  rule.scope === 'renderer' &&
+  target.scope === 'renderer' &&
+  rule.yieldSharedDefaultTo === target.command &&
+  shortcutBindingMatches(binding, getDefaultShortcutPreferenceForRule(rule, platform).binding) &&
+  shortcutBindingMatches(binding, getDefaultShortcutPreferenceForRule(target, platform).binding)
+
 export const resolveCommandByKeybinding = ({
   binding,
   preferences,
@@ -258,15 +270,15 @@ export const resolveCommandByKeybinding = ({
     return undefined
   }
 
-  for (const rule of REGISTERED_KEYBINDINGS) {
+  const resolveCandidate = (rule: RegisteredKeybindingRule<CommandId>) => {
     if (!isScopeSupported(rule, scope)) {
-      continue
+      return undefined
     }
     if (!isPlatformSupported(rule, platform) || !evaluateContextExpr(rule.when, context)) {
-      continue
+      return undefined
     }
     if (canExecuteCommand && !canExecuteCommand(rule.command)) {
-      continue
+      return undefined
     }
 
     const resolved = resolveCommandKeybinding({
@@ -276,13 +288,29 @@ export const resolveCommandByKeybinding = ({
       platform
     })
     if (!resolved?.enabled || !resolved.binding.length) {
-      continue
+      return undefined
     }
 
     const triggerBindings = [resolved.binding, ...resolved.additionalBindings]
-    if (triggerBindings.some((triggerBinding) => shortcutBindingMatches(binding, triggerBinding))) {
-      return rule.command
+    return triggerBindings.some((triggerBinding) => shortcutBindingMatches(binding, triggerBinding))
+      ? resolved
+      : undefined
+  }
+
+  for (const rule of REGISTERED_KEYBINDINGS) {
+    const resolved = resolveCandidate(rule)
+    if (!resolved) continue
+
+    const target = rule.yieldSharedDefaultTo ? findKeybindingRule(rule.yieldSharedDefaultTo) : undefined
+    if (
+      target &&
+      shortcutBindingMatches(binding, resolved.binding) &&
+      yieldsSharedDefaultTo(rule, target, binding, platform)
+    ) {
+      const preferred = resolveCandidate(target)
+      if (preferred && shortcutBindingMatches(binding, preferred.binding)) return preferred.command
     }
+    return resolved.command
   }
 
   return undefined
@@ -346,6 +374,14 @@ export const findKeybindingConflicts = ({
     for (const candidate of candidateTriggers) {
       for (const conflicting of conflictingTriggers) {
         if (shortcutBindingMatches(candidate.binding, conflicting.binding)) {
+          if (
+            candidate.trigger === 'primary' &&
+            conflicting.trigger === 'primary' &&
+            (yieldsSharedDefaultTo(commandRule, rule, candidate.binding, platform) ||
+              yieldsSharedDefaultTo(rule, commandRule, candidate.binding, platform))
+          ) {
+            continue
+          }
           conflicts.push({
             command,
             conflictingCommand: rule.command,

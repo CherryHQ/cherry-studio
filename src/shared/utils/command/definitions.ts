@@ -247,8 +247,7 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: ['CommandOrControl', 'K'],
-      // Ctrl/Cmd+K steps to the previous turn while the message list has focus.
-      when: '!chat.messages.focused'
+      yieldSharedDefaultTo: 'chat.message.focus_prev'
     }
   }),
   defineCommand({
@@ -615,9 +614,9 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.chat',
     scope: 'renderer',
     keybinding: {
-      // Ctrl/Cmd+J steps to the next turn while the message list has focus.
       defaultBinding: ['CommandOrControl', 'J'],
-      when: 'agent.workbench.active && !input.focused && !webview.focused && !chat.messages.focused'
+      when: 'agent.workbench.active && !input.focused && !webview.focused',
+      yieldSharedDefaultTo: 'chat.message.focus_next'
     }
   }),
   defineCommand({

@@ -162,6 +162,78 @@ describe('resolveCommandByKeybinding', () => {
     expect(resolve(false)).toBe('chat.context.toggle_new')
   })
 
+  describe.each([
+    ['J', 'chat.message.focus_next', 'agent.workbench.open_terminal'],
+    ['K', 'chat.message.focus_prev', 'chat.context.toggle_new']
+  ] as const)('shared %s key', (key, navigation, other) => {
+    it.each(['darwin', 'win32', 'linux'] as const)('respects defaults and distinct rebinds on %s', (platform) => {
+      const context = { 'agent.workbench.active': true, 'chat.messages.focused': true }
+      const defaultBinding = ['CommandOrControl', key] as const
+      const customBinding = ['CommandOrControl', 'Shift', key] as const
+      const customPreference = { binding: customBinding, enabled: true }
+      const resolve = (options: Partial<Parameters<typeof resolveCommandByKeybinding>[0]> = {}) =>
+        resolveCommandByKeybinding({ binding: defaultBinding, context, platform, scope: 'renderer', ...options })
+
+      expect(resolve({ binding: customBinding, preferences: { [other]: customPreference } })).toBe(other)
+      expect(resolve()).toBe(navigation)
+      expect(resolve({ context: { ...context, 'chat.messages.focused': false } })).toBe(other)
+      expect(resolve({ preferences: { [other]: customPreference } })).toBe(navigation)
+      for (const preference of [
+        customPreference,
+        { binding: [], enabled: true },
+        { binding: defaultBinding, enabled: false }
+      ]) {
+        expect(resolve({ preferences: { [navigation]: preference } })).toBe(other)
+      }
+      expect(
+        resolve({ binding: customBinding, preferences: { [other]: { ...customPreference, enabled: false } } })
+      ).toBeUndefined()
+
+      for (const [command, counterpart] of [
+        [other, navigation],
+        [navigation, other]
+      ] as const) {
+        expect(
+          findKeybindingConflicts({ command, platform, preference: { binding: defaultBinding, enabled: true } })
+        ).toEqual([])
+        expect(findKeybindingConflicts({ command, platform, preference: customPreference })).toEqual([])
+        expect(
+          findKeybindingConflicts({
+            command,
+            platform,
+            preference: customPreference,
+            preferences: { [counterpart]: customPreference }
+          })
+        ).toEqual([
+          expect.objectContaining({
+            command,
+            conflictingCommand: counterpart,
+            trigger: 'primary',
+            conflictingTrigger: 'primary'
+          })
+        ])
+      }
+    })
+  })
+
+  it('preserves the original guards on a rebound terminal command', () => {
+    for (const context of [
+      { 'agent.workbench.active': false },
+      { 'agent.workbench.active': true, 'input.focused': true },
+      { 'agent.workbench.active': true, 'webview.focused': true }
+    ]) {
+      const binding = ['CommandOrControl', 'Shift', 'J'] as const
+      expect(
+        resolveCommandByKeybinding({
+          binding,
+          context: { ...context, 'chat.messages.focused': true },
+          preferences: { 'agent.workbench.open_terminal': { binding, enabled: true } },
+          scope: 'renderer'
+        })
+      ).toBeUndefined()
+    }
+  })
+
   it('does not resolve disabled, cleared, unsupported, or unavailable commands', () => {
     expect(
       resolveCommandByKeybinding({

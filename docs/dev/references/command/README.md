@@ -126,6 +126,11 @@ with `editable: false` as fixed. A keyboard-only `when` condition does not hide 
 configured shortcut from settings or its label from a menu. Platform support,
 command enablement and user shortcut enable switches still apply.
 
+A renderer rule may use `yieldSharedDefaultTo` to share its shipped primary
+shortcut with another renderer command. If both can handle that key, the named
+command wins. Distinct rebindings still work, and collisions on other bindings
+are still reported in Settings.
+
 ## Dispatch flows
 
 ### Renderer keyboard
