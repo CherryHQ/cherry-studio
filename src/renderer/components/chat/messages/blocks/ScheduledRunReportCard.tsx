@@ -52,7 +52,9 @@ export function ScheduledRunReportCard({
           chevron={hasDetails ? 'always' : 'none'}
           className="h-6 min-w-0 max-w-[min(36rem,85%)] shrink-0 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
           <AlarmClock aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="shrink-0">{label}</span> <span className="ml-1 min-w-0 truncate">{taskName}</span>
+          <span className="shrink-0">{label}</span>{' '}
+          {/* Clip sideways only: overflow:hidden also cut off focus indicators below the task name. */}
+          <span className="ml-1 min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">{taskName}</span>
         </MessageDisclosure.Trigger>
         {failed && (
           <Tooltip content={errorMessage ?? label}>
