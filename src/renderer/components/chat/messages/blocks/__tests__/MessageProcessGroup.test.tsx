@@ -220,13 +220,12 @@ describe('MessageProcessGroup', () => {
   it('forwards live tool digest and thinking activity on active phase, and suppresses error badge when paused', () => {
     const failedTool = {
       id: 'tool-1',
-      toolResponse: {
+      view: {
         id: 'tool-1',
-        toolCallId: 'tool-1',
-        tool: { id: 'tool-1', name: 'Read', type: 'builtin' as const },
-        arguments: { file_path: 'a.ts' },
-        status: 'error' as const,
-        response: { isError: true }
+        identity: { toolCallId: 'tool-1', wireName: 'Read', displayName: 'Read', toolType: 'builtin' as const },
+        input: { file_path: 'a.ts' },
+        execution: { phase: 'error' as const, errorText: 'failed' },
+        turnEnded: false
       }
     }
     const baseMessage = {

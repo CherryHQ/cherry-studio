@@ -1,3 +1,4 @@
+import { ContactRound } from 'lucide-react'
 import type { ComponentProps, FC } from 'react'
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,8 +9,11 @@ import {
 } from '@renderer/components/chat/editing/MessageEditingContext'
 import type { TopicMessageFlowLiveState } from '@renderer/components/chat/flow'
 import type { MessageListActions, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
+import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
+import { RightPanelShortcut } from '@renderer/components/chat/panes/Shell'
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
+import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type {
   ChatComposerResolvedContext,
   ChatContextUsageSource,
@@ -423,13 +427,26 @@ const ChatContentInner: FC<InnerProps> = ({
 
   const activeDisplayMessages = activeSlotSnapshot.chatMainProps.messages
   const isEmptyConversation = !activeSlotSnapshot.chatMainProps.isInitialLoading && activeDisplayMessages.length === 0
+  // Deleting the last reply leaves a prompt with neither a greeting nor a reply avatar.
+  const needsProfileShortcut =
+    activeDisplayMessages.length > 0 && !activeDisplayMessages.some((message) => message.role === 'assistant')
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      {needsProfileShortcut && assistant?.name && (
+        <ConversationTopBarPortal>
+          <RightPanelShortcut
+            tab={PROFILE_PANE_ID}
+            label={t('chat.profile_pane.open', { name: assistant.name })}
+            icon={<ContactRound />}
+          />
+        </ConversationTopBarPortal>
+      )}
       {isEmptyConversation && (
         <div className="pointer-events-none absolute inset-0 z-10">
           <ConversationGreeting
             avatar={assistant?.avatarSrc ?? assistant?.emoji}
             fallbackEmoji={assistant?.emoji}
+            profileName={assistant?.name}
             title={t('chat.home.welcome_title')}
           />
         </div>

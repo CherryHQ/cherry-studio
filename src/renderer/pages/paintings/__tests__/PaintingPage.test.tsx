@@ -5,9 +5,11 @@ import { useEffect, useRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TabIdContext } from '@renderer/hooks/tab'
+import type { EndpointType } from '@shared/data/types/model'
 
 import type * as ArtboardModule from '../components/Artboard'
 import type { ArtboardProps } from '../components/Artboard'
+import { usePaintingGenerationSubmit } from '../hooks/usePaintingGenerationSubmit'
 import type { PaintingData } from '../model/types/paintingData'
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   historyIsLoading: false,
   draftModelId: undefined as string | undefined,
   draftProviderId: 'provider-1',
+  endpoint: 'google-generate-content' as EndpointType,
   modelOptions: [{ value: 'model-1', isEnabled: true }] as { value: string; isEnabled?: boolean }[],
   persistedAt: undefined as string | undefined,
   saveCurrent: vi.fn(),
@@ -66,8 +69,13 @@ vi.mock('@renderer/components/ImageViewer', () => ({
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
-  useModels: () => ({
+  useModels: (query?: { providerId?: string }) => ({
     models: [
+      {
+        providerId: 'vertexai',
+        apiModelId: 'gemini-nano-banana-3',
+        endpointTypes: [query?.providerId ? 'google-generate-content' : mocks.endpoint]
+      },
       { providerId: 'provider-a', apiModelId: 'model-a', name: 'Flux Schnell' },
       { providerId: 'provider-1', apiModelId: 'model-b', name: 'Composer Model B' },
       { providerId: 'provider-1', apiModelId: 'model-1', name: 'Default Composer Model' }
@@ -151,12 +159,12 @@ vi.mock('../components/PaintingStrip', () => ({
 }))
 
 vi.mock('../hooks/usePaintingGenerationSubmit', () => ({
-  usePaintingGenerationSubmit: () => ({
+  usePaintingGenerationSubmit: vi.fn(() => ({
     generating: mocks.generating,
     submitting: mocks.submitting,
     submit: mocks.generate,
     cancel: mocks.cancel
-  })
+  }))
 }))
 
 vi.mock('../hooks/usePaintingHistory', () => ({
@@ -260,6 +268,7 @@ describe('PaintingPage showcase', () => {
     mocks.generating = false
     mocks.historyItems = []
     mocks.historyIsLoading = false
+    mocks.endpoint = 'google-generate-content'
     mocks.draftModelId = undefined
     mocks.draftProviderId = 'provider-1'
     mocks.modelOptions = [{ value: 'model-1', isEnabled: true }]
@@ -282,6 +291,18 @@ describe('PaintingPage showcase', () => {
 
     expect(screen.getByTestId('painting-composer')).toHaveAttribute('data-provider-id', 'openai')
     expect(screen.getByTestId('painting-composer')).toHaveAttribute('data-model-id', 'dall-e-3')
+  })
+
+  it('passes the refreshed mask-compatible endpoint to generation without a catalog option', () => {
+    mocks.draftProviderId = 'vertexai'
+    mocks.draftModelId = 'gemini-nano-banana-3'
+    const { rerender } = render(<PaintingPage />)
+    const generationModel = () => vi.mocked(usePaintingGenerationSubmit).mock.lastCall?.[0].model
+    expect.soft(generationModel()).toMatchObject({ endpointTypes: ['google-generate-content'] })
+
+    mocks.endpoint = 'openai-image-generation'
+    rerender(<PaintingPage />)
+    expect(generationModel()).toMatchObject({ endpointTypes: ['openai-image-generation'] })
   })
 
   it('falls back to the first enabled model when the configured model is unavailable', () => {

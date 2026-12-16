@@ -139,19 +139,43 @@ export class HookRegistry {
   async runCollector<TInput, TItem>(
     token: HookToken<TInput, TItem | null, 'collect'>,
     input: TInput,
-    makeContext: (pluginId: string, generation: number) => CallContext,
-    onError?: (pluginId: string, err: unknown) => void
+    makeContext: (pluginId: string, generation: number, signal?: AbortSignal) => CallContext,
+    onError?: (pluginId: string, err: unknown) => void,
+    options?: { readonly timeoutMs?: number; readonly onTimeout?: (pluginId: string) => void }
   ): Promise<TItem[]> {
     const entries = [...(this.handlers.get(token.id) ?? [])]
     const results: TItem[] = []
     await Promise.all(
       entries.map(async (entry) => {
+        const timeoutMs = options?.timeoutMs
+        const controller = timeoutMs !== undefined ? new AbortController() : undefined
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let timedOut = false
         try {
-          const item = (await entry.handler(input, makeContext(entry.pluginId, entry.generation))) as TItem | null
-          if (item !== null && item !== undefined) results.push(item)
+          const invocation = Promise.resolve(
+            entry.handler(input, makeContext(entry.pluginId, entry.generation, controller?.signal))
+          )
+          const item =
+            timeoutMs !== undefined && controller
+              ? await Promise.race([
+                  invocation,
+                  new Promise<null>((resolve) => {
+                    timer = setTimeout(() => {
+                      timedOut = true
+                      // Settle the race before aborting so sync abort rejections cannot win.
+                      resolve(null)
+                      controller.abort()
+                    }, timeoutMs)
+                  })
+                ])
+              : await invocation
+          if (!timedOut && item !== null && item !== undefined) results.push(item as TItem)
         } catch (err) {
-          onError?.(entry.pluginId, err)
+          if (!timedOut) onError?.(entry.pluginId, err)
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
         }
+        if (timedOut) options?.onTimeout?.(entry.pluginId)
       })
     )
     return results
@@ -298,6 +322,14 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
+    /** User-facing application home directory (e.g. ~/.cherrystudio) for shared user-visible directories. */
+    readonly home?: string
+  }
+  readonly system: {
+    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
+    /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
+    findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
     emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void

@@ -331,15 +331,19 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
-  listSessionUsage(environmentId: string): Array<{ id: string; trashed: boolean }> {
+  listSessionUsage(environmentId: string): Array<{ id: string; ownerSessionId: string | null; trashed: boolean }> {
     return application
       .get('DbService')
       .getDb()
-      .select({ id: sessionsTable.id, deletedAt: sessionsTable.deletedAt })
+      .select({
+        id: sessionsTable.id,
+        ownerSessionId: sessionsTable.ownerSessionId,
+        deletedAt: sessionsTable.deletedAt
+      })
       .from(sessionsTable)
       .where(eq(sessionsTable.environmentId, environmentId))
       .all()
-      .map((row) => ({ id: row.id, trashed: row.deletedAt !== null }))
+      .map((row) => ({ id: row.id, ownerSessionId: row.ownerSessionId, trashed: row.deletedAt !== null }))
   }
 
   markReleasedTx(tx: DbOrTx, id: string, releasedAt = Date.now()): boolean {

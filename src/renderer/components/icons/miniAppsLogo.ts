@@ -1,6 +1,8 @@
 import type { CompoundIcon } from '@cherrystudio/ui'
 import { type IconRef, modelIconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
 
+import { KlingMiniAppIcon } from './KlingMiniAppIcon'
+
 /**
  * Mini-app logo id → exact catalog ref. Keys are compile-time checked against
  * the generated meta catalogs; refs resolve synchronously, the icon component
@@ -99,5 +101,8 @@ export function getMiniAppsLogoRef(logoId: string | undefined): IconRef | undefi
 
 /** Async-loaded CompoundIcon for a mini-app logo id; undefined while loading or when unknown. */
 export function useMiniAppLogo(logoId: string | undefined): CompoundIcon | undefined {
-  return useIcon(getMiniAppsLogoRef(logoId))
+  const ref = getMiniAppsLogoRef(logoId)
+  const isKling = ref?.key === 'kling'
+  const icon = useIcon(isKling ? undefined : ref)
+  return isKling ? KlingMiniAppIcon : icon
 }

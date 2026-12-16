@@ -110,6 +110,8 @@ overrides:
   # with ranges, which used to resolve to a second, unpatched copy. Pin every instance
   # to the patched build so the app runs exactly one `ai` module.
   ai: "6.0.185"
+  # Keep fetch-socks on the dual-dispatcher undici 7 line shared by Electron 45 (Node 24) and Node 26.
+  "fetch-socks>undici": "7.30.5"
 
 patchedDependencies:
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
@@ -180,6 +182,9 @@ patchedDependencies:
   # Ignore XML processing instructions when locating EPUB container and package roots.
   epub@2.1.1: patches/epub@2.1.1.patch
   node-pty@1.1.0: patches/node-pty@1.1.0.patch
+  # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
+  # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
+  undici@7.30.5: patches/undici@7.30.5.patch
 
 allowBuilds:
   "@google/genai": false

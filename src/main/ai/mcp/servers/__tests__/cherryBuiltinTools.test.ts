@@ -143,6 +143,27 @@ describe('cherry-tools render_ui', () => {
     expect((await (await connect(false)).listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
   })
 
+  it('reports missing children and invalid sources in order without rejecting workspace files', async () => {
+    const elements = [
+      { id: 'local', type: 'Image', props: { src: 'out/map.png', alt: 'Map' } },
+      { id: 'file', type: 'Image', props: { src: 'file:///tmp/a.png', alt: 'File' } },
+      { id: 'data', type: 'Image', props: { src: 'data:image/png;base64,AAAA', alt: 'Data' } },
+      { id: 'network', type: 'Image', props: { src: '\\\\host\\share\\a.png', alt: 'Network' } },
+      { id: 'group', type: 'Stack', props: {}, children: ['missing'] }
+    ]
+    const expected = [
+      'The UI was not rendered. Fix these issues and call render_ui again:',
+      '- Element "group" lists missing child "missing".',
+      '- Image "file" src must be an http(s) URL or the path of a local image file.',
+      '- Image "data" src must be an http(s) URL or the path of a local image file.',
+      '- Image "network" src must be an http(s) URL or the path of a local image file.'
+    ].join('\n')
+    const client = await connect(true)
+    const result = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(expected)
+  })
+
   // Catches a broken structure reported as rendered, which leaves the model unaware that the UI is missing.
   it('returns the structural issues as a tool error', async () => {
     const client = await connect(true)

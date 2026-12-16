@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "47adc5b7-b7f6-4c14-9ef3-cdba44492ee0",
+  "id": "783b9e1c-1bf4-4c22-be1a-b7fb9a2f7313",
   "prevId": "5fcdf398-bbc6-4788-bbd3-262e34481d7b",
   "tables": {
     "agent": {
@@ -4024,7 +4024,7 @@
       "checkConstraints": {
         "asmfr_role_check": {
           "name": "asmfr_role_check",
-          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar', 'tool_output')"
+          "value": "\"agent_session_message_file_ref\".\"role\" IN ('attachment', 'author_avatar')"
         }
       }
     },
@@ -6697,6 +6697,13 @@
         },
         "model_id": {
           "name": "model_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "requested_size": {
+          "name": "requested_size",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

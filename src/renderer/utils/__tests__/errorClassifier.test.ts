@@ -5,7 +5,13 @@ import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 import { serializeError } from '../../../main/ai/utils/serializeError'
-import { classifyError, getLocalModelResolutionFailure, isUnattributedClaudeCodeExit } from '../errorClassifier'
+import { OAuthAuthenticationRequiredError } from '../../../main/services/oauth/errors'
+import {
+  classifyError,
+  getLocalModelResolutionFailure,
+  getProviderAuthenticationFailure,
+  isUnattributedClaudeCodeExit
+} from '../errorClassifier'
 import { serializeToastError } from '../errorToast'
 
 function makeError(overrides: Partial<SerializedError> = {}): SerializedError {
@@ -357,6 +363,105 @@ describe('classifyError', () => {
   })
 
   const piRefusal = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  const oauth = new OAuthAuthenticationRequiredError('openai-codex')
+
+  describe.each(['downstream ', ''])('Pi HTTP 400 OAuth quote with marker "%s"', (marker) => {
+    const detail = `${piRefusal}: ${marker}${oauth.message}`
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+    it.each([
+      apiError,
+      makeError({ message: `HTTP 400: ${detail}`, streamStage: 'response-stream' }),
+      makeCopiedRetry(detail, [apiError, apiError])
+    ])('keeps bad request recovery for $name', (error) => {
+      expect(getProviderAuthenticationFailure(error)).toBeNull()
+      expect(classifyError(error, 'aimock')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.bad_request',
+        navTarget: '/settings/provider?id=aimock'
+      })
+    })
+  })
+
+  it.each([
+    serializeError(oauth),
+    makeError({ message: oauth.message }),
+    makeError({ statusCode: 400, message: oauth.message }),
+    makeError({ statusCode: 401, message: `${piRefusal}: ${oauth.message}` }),
+    makeError({ message: `${piRefusal}: ${oauth.message}` }),
+    makeError({ statusCode: 400, message: `${oauth.message} Previous error: ${piRefusal}` })
+  ])('preserves direct Codex sign-in for $statusCode $message', (error) => {
+    expect(classifyError(error, 'aimock')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.chat.provider_sign_in_required',
+      navTarget: '/settings/provider?id=openai-codex'
+    })
+  })
+
+  it('keeps the reporting provider key failure before a quoted Pi OAuth error', () => {
+    const error = makeError({
+      statusCode: 400,
+      message: `Invalid API key. Previous error: ${piRefusal}: downstream ${oauth.message}`
+    })
+    expect(classifyError(error, 'aimock')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth',
+      navTarget: '/settings/provider?id=aimock'
+    })
+  })
+
+  it.each([
+    [`${piRefusal}: downstream rate limit exceeded`, 'bad_request'],
+    [`${piRefusal}: downstream invalid api key`, 'bad_request'],
+    [
+      'Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents (downstream rate limit exceeded)',
+      'bad_request'
+    ],
+    ['rate_limit exceeded', 'rate_limit'],
+    ['Invalid API key', 'auth'],
+    ['downstream rate limit exceeded', 'rate_limit'],
+    ['downstream invalid api key', 'auth'],
+    [`Invalid API key. Previous error: ${piRefusal}`, 'auth'],
+    [`Invalid API key. Previous error: ${piRefusal}: downstream invalid api key`, 'auth'],
+    [piRefusal, 'auth', 'invalid_api_key'],
+    [`${piRefusal}: downstream rate limit exceeded`, 'auth', 'invalid_api_key']
+  ] as const)('classifies HTTP 400 "%s" as %s', (message, category, code?: string) => {
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message, code } })
+      })
+    )
+
+    expect(classifyError(error).category).toBe(category)
+  })
+
+  it('recognizes a Pi relay in a 400-prefixed stream without a stored category', () => {
+    const error = makeError({
+      message: `HTTP 400: ${piRefusal}: downstream rate limit exceeded`,
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(error).category).toBe('bad_request')
+  })
+
+  it('preserves a safety finish reason over an HTTP 400 Pi relay', () => {
+    const error = makeError({
+      statusCode: 400,
+      message: `${piRefusal}: downstream invalid api key`,
+      finishReason: 'safety'
+    })
+    expect(classifyError(error).category).toBe('content')
+  })
 
   it.each([
     [null, `HTTP 400: ${piRefusal}`],
@@ -576,7 +681,7 @@ required service tier.`
     ['model', '/settings/provider?id=anthropic'],
     ['rate_limit', '/settings/provider?id=anthropic'],
     ['network', '/settings/general'],
-    ['mcp', '/settings/mcp/servers'],
+    ['mcp', '/app/marketplace/mcp'],
     ['unknown', null]
   ] as const)('uses an explicit Claude Code %s exit category', (category, navTarget) => {
     expect(

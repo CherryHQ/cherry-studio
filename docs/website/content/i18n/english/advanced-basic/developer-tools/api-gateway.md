@@ -5,7 +5,7 @@ icon: bridge
 
 The Unified Gateway exposes the model capabilities configured in Cherry Studio to local programs via OpenAI and Anthropic-compatible HTTP APIs. It also serves as the internal service required for Agent execution.
 
-Path: [Settings] → [Unified Gateway].
+Path: [Launchpad] → [Unified Gateway].
 
 ## Distinguish Between Agent Usage and External Calls
 
@@ -64,7 +64,7 @@ The API key can invoke the model services you have configured in Cherry Studio. 
 *   The port and key are read-only while the gateway is running; stop it before making changes.
 *   Do not display the key in public repositories, Issues, logs, or tutorial screenshots.
 *   Only store the key in programs that need to make calls.
-*   Usage and costs are incurred by the actual model provider. You can view Cherry Studio records in [Settings] → [Usage Statistics].
+*   Usage and costs are incurred by the actual model provider. You can view Cherry Studio records in [Launchpad] → [Usage].
 
 <details>
 
