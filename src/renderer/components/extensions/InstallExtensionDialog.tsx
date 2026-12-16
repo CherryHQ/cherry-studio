@@ -79,7 +79,9 @@ export function InstallExtensionDialog({
   const inFlightPreviewIdRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const openRef = useRef(open)
+  const canAcceptDropRef = useRef(false)
   openRef.current = open
+  canAcceptDropRef.current = open && !loading && !installing && sourceTab === 'zip'
 
   const parsedSkillUrl = useMemo(
     () => (sourceTab === 'url' && target.trim() ? parseSkillSourceUrl(target.trim()) : null),
@@ -139,7 +141,9 @@ export function InstallExtensionDialog({
       load: (current: () => boolean, begin: () => string) => Promise<PluginInstallPreview | void>,
       fallback = t('settings.plugins.installPreviewFailed')
     ) => {
-      const generation = ++requestGenerationRef.current
+      if (!mountedRef.current || !openRef.current) return
+      cancelPendingOrActivePreview()
+      const generation = requestGenerationRef.current
       const current = () => isCurrent(generation)
       const begin = () => {
         const previewId = crypto.randomUUID()
@@ -166,7 +170,7 @@ export function InstallExtensionDialog({
         }
       }
     },
-    [isCurrent, t]
+    [cancelPendingOrActivePreview, isCurrent, t]
   )
 
   const inspectJson = useCallback(
@@ -506,6 +510,7 @@ export function InstallExtensionDialog({
                   maxFiles={1}
                   src={selectedArchive ? [selectedArchive] : undefined}
                   onDrop={(files) => {
+                    if (!canAcceptDropRef.current) return
                     const dropped = files[0]
                     if (dropped) void previewArchiveFile(dropped)
                   }}

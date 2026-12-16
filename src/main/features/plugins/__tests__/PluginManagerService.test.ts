@@ -265,6 +265,34 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('removes completed staging during shutdown while another preview is still parsing', async () => {
+    const target = path.join(tempRoot, 'source')
+    createSamplePackage(target, { version: '1.0.0' })
+    const source = { kind: 'local_dir', target } as const
+    await manager.previewInstall(source, 'win-1')
+    const staging = path.join(tempRoot, 'staging')
+    const [completed] = fs.readdirSync(staging)
+    const started = createDeferred<void>()
+    const resume = createDeferred<void>()
+    const parse = parser.parsePluginPackage
+    vi.spyOn(parser, 'parsePluginPackage').mockImplementationOnce(async (...args) => {
+      started.resolve()
+      await resume.promise
+      return parse(...args)
+    })
+    const active = manager.previewInstall(source, 'win-1')
+    await Promise.race([started.promise, active])
+    const shutdown = manager._doDestroy()
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(path.join(staging, completed))).toBe(false))
+    } finally {
+      resume.resolve()
+      await expect(active).rejects.toThrow(/cancel/i)
+      await shutdown
+    }
+    expect(fs.readdirSync(staging)).toEqual([])
+  })
+
   it('discards a preview cancelled while parsing and protects the next staged preview against collisions', async () => {
     const target = path.join(tempRoot, 'source')
     createSamplePackage(target, { version: '1.0.0' })

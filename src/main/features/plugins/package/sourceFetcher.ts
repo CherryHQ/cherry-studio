@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { loggerService } from '@logger'
+import { isWin } from '@main/core/platform'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { isOutsidePath } from '@main/utils/file'
 import {
@@ -216,7 +217,8 @@ async function runBoundedGit(
   }
 
   return new Promise<string>((resolve, reject) => {
-    const child = crossPlatformSpawn('git', args, { env })
+    // Give Git its own POSIX process group so killProcessTree also signals transport helpers.
+    const child = crossPlatformSpawn('git', args, { env, detached: !isWin })
     const stdoutChunks: Buffer[] = []
     const stderrChunks: Buffer[] = []
     let outputBytes = 0

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -448,6 +448,43 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
   })
 
+  it('ignores a delayed directory drop while previewing a URL and cancels the URL request', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<unknown>()
+    mocks.ipcRequest.mockImplementation(async (route) => {
+      if (route === 'plugin.install.preview' || route === 'plugin.install.preview_archive') return pending.promise
+      return undefined
+    })
+    render(<InstallExtensionDialog open initialTab="zip" onOpenChange={vi.fn()} />)
+    const file = new File([], 'plugin.zip', { type: 'application/zip' })
+    file.arrayBuffer = async () => new ArrayBuffer(1)
+    const directory = Promise.withResolvers<void>()
+    const readEntries = vi
+      .fn()
+      .mockImplementationOnce(async (accept) => {
+        await directory.promise
+        accept([{ fullPath: '/plugin.zip', file: (resolve: (file: File) => void) => resolve(file) }])
+      })
+      .mockImplementationOnce((accept) => accept([]))
+    const item = {
+      kind: 'file',
+      webkitGetAsEntry: () => ({ isDirectory: true, createReader: () => ({ readEntries }) })
+    }
+    fireEvent.drop(screen.getByRole('button', { name: /Drop or choose/ }), {
+      dataTransfer: { files: [], items: [item], types: ['Files'] }
+    })
+    await user.click(screen.getByRole('tab', { name: 'URL' }))
+    await user.type(screen.getByRole('textbox', { name: 'URL' }), 'https://example.com/plugin.zip')
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    const request = mocks.ipcRequest.mock.calls.find(([route]) => route === 'plugin.install.preview')?.[1]
+    expect(request.previewId).toEqual(expect.any(String))
+    await act(async () => directory.resolve())
+    expect(readEntries).toHaveBeenCalledTimes(2)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: request.previewId })
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.preview_archive', expect.anything())
+  })
+
   it('releases a late archive preview after external close and reopen without replacing the new session', async () => {
     const pending = Promise.withResolvers<unknown>()
     mocks.ipcRequest.mockImplementation(async (route) => {
@@ -466,14 +503,17 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     rerender(<InstallExtensionDialog open={false} onOpenChange={onOpenChange} />)
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: archive.previewId })
     rerender(<InstallExtensionDialog open initialTarget="new" onOpenChange={onOpenChange} />)
+    mocks.ipcRequest.mockClear()
     pending.resolve({
-      previewId: 'late',
+      previewId: archive.previewId,
       display: { displayName: 'Late plugin' },
       skills: [],
       mcpServers: [],
       diagnostics: []
     })
-    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'late' }))
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: archive.previewId })
+    )
     expect(screen.getByDisplayValue('new')).toBeVisible()
     expect(screen.queryByText('Late plugin')).not.toBeInTheDocument()
     expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())

@@ -310,10 +310,12 @@ export class PluginManagerService extends BaseService {
     const active = [...this.inFlightPreviews.values()]
     this.inFlightPreviews.clear()
     for (const { controller } of active) controller.abort(new Error('Plugin preview cancelled'))
-    await Promise.all(active.map(({ done }) => done))
     const entries = [...this.pendingPreviews.values()]
     this.pendingPreviews.clear()
-    await Promise.allSettled(entries.map((entry) => fs.promises.rm(entry.stagingDir, { recursive: true, force: true })))
+    await Promise.allSettled([
+      ...entries.map((entry) => fs.promises.rm(entry.stagingDir, { recursive: true, force: true })),
+      ...active.map(({ done }) => done)
+    ])
   }
 
   listPlugins(): PluginDescriptorSummary[] {

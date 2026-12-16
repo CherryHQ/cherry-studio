@@ -15,6 +15,7 @@ import * as shellEnv from '@main/utils/shellEnv'
 import { computeDirectoryDigest } from '../package/containment'
 import { parsePluginPackage } from '../package/parser'
 import { fetchPluginSource, fetchViaGitClone } from '../package/sourceFetcher'
+import { expectGitHttpCancellation } from './gitCancellation'
 
 const execFileAsync = promisify(execFile)
 
@@ -264,6 +265,10 @@ describe('sourceFetcher hardening', () => {
       })
     ).rejects.toThrow(/size|byte|limit/i)
     expect(fs.existsSync(path.join(underDir, 'payload.txt'))).toBe(false)
+  })
+
+  it('disconnects the Git HTTP helper when a fetch is cancelled', async () => {
+    await expectGitHttpCancellation(tempRoot)
   })
 
   it('propagates GitHub archive cancellation without falling back to git', async () => {
