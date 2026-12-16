@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "Historie",
   "agent.diff.scope_group.session": "Relace",
   "agent.diff.scope_group.workspace": "Pracovní prostor",
+  "agent.diff.scope_unavailable": "Požadovaný rozsah diffu již není dostupný.",
   "agent.diff.search_files": "Filtrovat změněné soubory...",
   "agent.diff.show_file_tree": "Zobrazit strom souborů",
   "agent.diff.switch_to_split": "Rozdělené zobrazení",

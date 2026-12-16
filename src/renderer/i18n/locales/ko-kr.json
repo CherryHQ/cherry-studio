@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "기록",
   "agent.diff.scope_group.session": "세션",
   "agent.diff.scope_group.workspace": "작업 공간",
+  "agent.diff.scope_unavailable": "요청한 차이 범위를 더 이상 사용할 수 없습니다.",
   "agent.diff.search_files": "변경된 파일 필터링...",
   "agent.diff.show_file_tree": "파일 트리 표시",
   "agent.diff.switch_to_split": "분할 보기",

@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "Historique",
   "agent.diff.scope_group.session": "Session",
   "agent.diff.scope_group.workspace": "Espace de travail",
+  "agent.diff.scope_unavailable": "La portée de diff demandée n'est plus disponible.",
   "agent.diff.search_files": "Filtrer les fichiers modifiés...",
   "agent.diff.show_file_tree": "Afficher l’arborescence",
   "agent.diff.switch_to_split": "Vue scindée",

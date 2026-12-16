@@ -440,4 +440,112 @@ describe('createGitVcsProvider', () => {
     expect(stagedDiff.patch).toContain('+staged-line')
     expect(stagedDiff.patch).not.toContain('+newer-working-line')
   })
+
+  it('reconciles paths that were rm --cached and recreated or restored identically', async () => {
+    sh(repo, 'rm', '--cached', 'a.txt', 'b.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\nrecreated\n')
+    await writeFile(path.join(repo, 'b.txt'), 'b1\n')
+
+    const workingSummary = await provider.getDiffSummary(repo, { kind: 'working' })
+    expect(workingSummary).toEqual([
+      { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false }
+    ])
+
+    const workingDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt')
+    expect(workingDiff).toMatchObject({ path: 'a.txt', kind: 'modified', binary: false, truncated: false })
+    expect(workingDiff.patch).toContain('-a2')
+    expect(workingDiff.patch).toContain('+recreated')
+
+    await expect(provider.getFileDiff(repo, { kind: 'working' }, 'b.txt')).rejects.toMatchObject({
+      code: 'NOT_FOUND'
+    })
+    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toHaveLength(2)
+    expect(byPath(await provider.getDiffSummary(repo, { kind: 'unstaged' })).map((item) => item.path)).toEqual([
+      'a.txt',
+      'b.txt'
+    ])
+  })
+
+  it('allows stage and selective commit for already-staged renames and deletions', async () => {
+    sh(repo, 'mv', 'a.txt', 'moved-a.txt')
+    sh(repo, 'rm', 'b.txt')
+
+    await provider.stage(repo, ['moved-a.txt', 'a.txt', 'b.txt'])
+    const { sha } = await provider.commit(repo, {
+      message: 'refactor: commit staged rename and deletion',
+      paths: ['moved-a.txt', 'a.txt', 'b.txt']
+    })
+
+    expect(sh(repo, 'show', '--name-only', '--format=', sha).split('\n').sort()).toEqual(['b.txt', 'moved-a.txt'])
+    expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 0 })
+  })
+
+  it('rejects discard and commit on unresolved merge conflicts without wiping stages', async () => {
+    sh(repo, 'checkout', '-b', 'side')
+    await writeFile(path.join(repo, 'a.txt'), 'side-change\n')
+    sh(repo, 'add', 'a.txt')
+    sh(repo, 'commit', '-m', 'side change')
+
+    sh(repo, 'checkout', 'main')
+    await writeFile(path.join(repo, 'a.txt'), 'main-change\n')
+    sh(repo, 'add', 'a.txt')
+    sh(repo, 'commit', '-m', 'main change')
+
+    shAllowFail(repo, 'merge', 'side')
+    expect((await provider.getStatus(repo)).hasConflicts).toBe(true)
+
+    await expect(provider.discard(repo, ['a.txt'])).rejects.toMatchObject({ code: 'CONFLICT' })
+    await expect(
+      provider.commit(repo, { message: 'selective conflict commit', paths: ['a.txt'] })
+    ).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+    await expect(provider.commit(repo, { message: 'full conflict commit' })).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+
+    expect(await provider.listConflicts(repo)).toHaveLength(1)
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toContain('<<<<<<<')
+    expect(sh(repo, 'rev-parse', '--verify', 'MERGE_HEAD')).toMatch(/^[0-9a-f]{40}$/)
+  })
+
+  it('commits worktree content for selected paths while preserving unrelated staged changes and supports unborn selective commit', async () => {
+    await writeFile(path.join(repo, 'x.ts'), 'v1\n')
+    await writeFile(path.join(repo, 'y.ts'), 'y1\n')
+    await provider.stage(repo, ['x.ts', 'y.ts'])
+    await provider.commit(repo, { message: 'chore: add x and y' })
+
+    await writeFile(path.join(repo, 'x.ts'), 'v2-staged\n')
+    await writeFile(path.join(repo, 'y.ts'), 'y2-staged\n')
+    await provider.stage(repo, ['x.ts', 'y.ts'])
+    await writeFile(path.join(repo, 'x.ts'), 'v3-worktree\n')
+
+    const { sha } = await provider.commit(repo, { message: 'fix: commit worktree x', paths: ['x.ts'] })
+    expect(sh(repo, 'show', '--name-only', '--format=', sha).split('\n')).toEqual(['x.ts'])
+    expect(sh(repo, 'show', `${sha}:x.ts`)).toBe('v3-worktree')
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('y.ts')
+    expect(sh(repo, 'show', ':x.ts')).toBe('v3-worktree')
+
+    const unborn = path.join(tmp, 'unborn-selective')
+    await mkdir(unborn)
+    sh(unborn, 'init', '-b', 'main')
+    await writeFile(path.join(unborn, 'x.ts'), 'first-x\n')
+    await writeFile(path.join(unborn, 'y.ts'), 'untracked-y\n')
+
+    const first = await provider.commit(unborn, { message: 'feat: initial x only', paths: ['x.ts'] })
+    expect(sh(unborn, 'show', '--name-only', '--format=', first.sha).split('\n')).toEqual(['x.ts'])
+    expect(await provider.getStatus(unborn)).toMatchObject({ dirtyCount: 1, untrackedCount: 1 })
+  })
+
+  it('returns the full patch when getFileDiff is invoked with full: true', async () => {
+    await writeFile(path.join(repo, 'large.txt'), `${'x'.repeat(600 * 1024)}\n`)
+
+    const defaultDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'large.txt')
+    expect(defaultDiff.truncated).toBe(true)
+    expect(defaultDiff.patch.length).toBe(512 * 1024)
+
+    const fullDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'large.txt', { full: true })
+    expect(fullDiff.truncated).toBe(false)
+    expect(fullDiff.patch.length).toBeGreaterThan(512 * 1024)
+  })
 })

@@ -64,7 +64,10 @@ export const vcsServerPlugin = defineServerPlugin({
             ...(await provider.getDiffSummary(input.workspacePath, input.scope, { signal: context.signal }))
           ]),
           fileDiff: osContract.changes.fileDiff.handler(({ input, context }) =>
-            provider.getFileDiff(input.workspacePath, input.scope, input.filePath, { signal: context.signal })
+            provider.getFileDiff(input.workspacePath, input.scope, input.filePath, {
+              signal: context.signal,
+              full: input.full
+            })
           ),
           stage: osContract.changes.stage.handler(async ({ input, context }) => {
             await provider.stage(input.workspacePath, input.paths, { signal: context.signal })

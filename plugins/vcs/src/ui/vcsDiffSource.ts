@@ -124,7 +124,7 @@ export const vcsDiffSource: AgentDiffSourceContribution = {
     }))
   },
 
-  async loadFileDiff(ctx, scopeId, file): Promise<DiffFileContent> {
+  async loadFileDiff(ctx, scopeId, file, options): Promise<DiffFileContent> {
     const workspacePath = ctx.scope.workspacePath
     const vcsScope = toVcsDiffScope(scopeId)
     if (!workspacePath || !vcsScope || !ctx.createRpcClient) {
@@ -141,7 +141,7 @@ export const vcsDiffSource: AgentDiffSourceContribution = {
 
     const rpc = ctx.createRpcClient<VcsRpcContract>()
     const diff = await rpc.changes.fileDiff(
-      { workspacePath, scope: vcsScope, filePath: file.path },
+      { workspacePath, scope: vcsScope, filePath: file.path, ...(options?.full ? { full: true } : undefined) },
       { signal: ctx.signal }
     )
     return {

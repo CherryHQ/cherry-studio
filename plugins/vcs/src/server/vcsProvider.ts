@@ -6,7 +6,7 @@ import type { Git } from './git'
 import { listGitRefs } from './refs'
 import { currentBranch, readRepo } from './repo'
 import { captureTreeSnapshot } from './snapshot'
-import { readPorcelainStatus } from './status'
+import { type PorcelainEntry, readPorcelainStatus } from './status'
 import { createWorktree, listWorktrees, removeWorktree } from './worktrees'
 
 const DEFAULT_COMMIT_LIMIT = 50
@@ -25,6 +25,16 @@ function toSignal(opts?: CallOptions): AbortSignal | undefined {
 
 function uniquePaths(paths: Iterable<string>): string[] {
   return [...new Set(paths)]
+}
+
+function groupPorcelainByPath(entries: readonly PorcelainEntry[]): Map<string, PorcelainEntry[]> {
+  const byPath = new Map<string, PorcelainEntry[]>()
+  for (const entry of entries) {
+    const list = byPath.get(entry.path) ?? []
+    list.push(entry)
+    byPath.set(entry.path, list)
+  }
+  return byPath
 }
 
 async function hasHead(git: Git, cwd: string, signal?: AbortSignal): Promise<boolean> {
@@ -217,12 +227,16 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
     async getDiffSummary(cwd, scope, callOpts) {
       const root = await requireRoot(cwd, callOpts)
-      return readDiffSummary(git, root, scope, toSignal(callOpts))
+      return readDiffSummary(git, root, scope, { signal: toSignal(callOpts), tempDir: opts.tempDir })
     },
 
     async getFileDiff(cwd, scope, filePath, callOpts) {
       const root = await requireRoot(cwd, callOpts)
-      return readFileDiff(git, root, scope, filePath, toSignal(callOpts))
+      return readFileDiff(git, root, scope, filePath, {
+        signal: toSignal(callOpts),
+        full: callOpts?.full,
+        tempDir: opts.tempDir
+      })
     },
 
     async stage(cwd, paths, callOpts) {
@@ -232,7 +246,28 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         await git.run(['add', '-A'], { cwd: root, signal })
         return
       }
-      await git.run(['--literal-pathspecs', 'add', '--', ...paths], { cwd: root, signal })
+      const entries = await readPorcelainStatus(git, root, signal)
+      const entriesByPath = groupPorcelainByPath(entries)
+      const stagedRenameSources = new Set(
+        entries
+          .filter((entry) => entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath))
+          .map((entry) => entry.previousPath!)
+      )
+      const toStage = uniquePaths(paths).filter((filePath) => {
+        if (stagedRenameSources.has(filePath)) return false
+        const pathEntries = entriesByPath.get(filePath)
+        if (
+          pathEntries?.length === 1 &&
+          pathEntries[0].index === 'D' &&
+          pathEntries[0].worktree === ' ' &&
+          !pathEntries[0].untracked
+        ) {
+          return false
+        }
+        return true
+      })
+      if (toStage.length === 0) return
+      await git.run(['--literal-pathspecs', 'add', '--', ...toStage], { cwd: root, signal })
     },
 
     async unstage(cwd, paths, callOpts) {
@@ -263,6 +298,14 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const wanted = new Set(paths)
       const matched = (await readPorcelainStatus(git, root, signal)).filter((entry) => wanted.has(entry.path))
       if (matched.length === 0) return
+      const conflicted = matched.filter((entry) => entry.conflicted)
+      if (conflicted.length > 0) {
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Cannot discard unresolved conflict(s): ${uniquePaths(conflicted.map((entry) => entry.path)).join(', ')}`,
+          { outcome: 'response-received' }
+        )
+      }
 
       const headExists = await hasHead(git, root, signal)
       const tracked: string[] = []
@@ -299,7 +342,8 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
       const uniqueTracked = uniquePaths(tracked)
       const uniqueAdded = uniquePaths(added)
-      const uniqueUntracked = uniquePaths(untracked)
+      const trackedOrAdded = new Set([...uniqueTracked, ...uniqueAdded])
+      const uniqueUntracked = uniquePaths(untracked).filter((filePath) => !trackedOrAdded.has(filePath))
 
       if (uniqueTracked.length > 0) {
         await git.run(['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...uniqueTracked], {
@@ -329,24 +373,50 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         })
       }
 
+      const entries = await readPorcelainStatus(git, root, signal)
       const requestedPaths = uniquePaths((input.paths ?? []).filter(Boolean))
       if (requestedPaths.length === 0) {
+        const conflictedPaths = uniquePaths(entries.filter((entry) => entry.conflicted).map((entry) => entry.path))
+        if (conflictedPaths.length > 0) {
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            `Cannot commit unresolved conflict(s): ${conflictedPaths.join(', ')}`,
+            { outcome: 'response-received' }
+          )
+        }
         await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
         return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
       }
 
-      const entries = await readPorcelainStatus(git, root, signal)
-      const entryByPath = new Map(entries.map((entry) => [entry.path, entry]))
+      const entriesByPath = groupPorcelainByPath(entries)
       const commitPaths = new Set(requestedPaths)
       const untrackedToTrack: string[] = []
 
       for (const filePath of requestedPaths) {
-        const entry = entryByPath.get(filePath)
-        if (!entry) continue
-        if (entry.untracked) {
+        const pathEntries = entriesByPath.get(filePath)
+        if (!pathEntries) continue
+        for (const entry of pathEntries) {
+          if (entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath)) {
+            commitPaths.add(entry.previousPath)
+          }
+        }
+      }
+
+      const conflictedPaths = uniquePaths(
+        [...commitPaths].filter((filePath) => entriesByPath.get(filePath)?.some((entry) => entry.conflicted))
+      )
+      if (conflictedPaths.length > 0) {
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Cannot commit unresolved conflict(s): ${conflictedPaths.join(', ')}`,
+          { outcome: 'response-received' }
+        )
+      }
+
+      for (const filePath of requestedPaths) {
+        const pathEntries = entriesByPath.get(filePath)
+        if (pathEntries?.some((entry) => entry.untracked) && !pathEntries.some((entry) => !entry.untracked)) {
           untrackedToTrack.push(filePath)
-        } else if (entry.index === 'R' && entry.previousPath && !entryByPath.has(entry.previousPath)) {
-          commitPaths.add(entry.previousPath)
         }
       }
 

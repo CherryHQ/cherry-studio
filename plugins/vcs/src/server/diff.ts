@@ -1,4 +1,6 @@
-import { readFile, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -10,10 +12,13 @@ import { readPorcelainStatus } from './status'
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const MAX_PATCH_BYTES = 512 * 1024
+const MAX_FULL_PATCH_BYTES = 8 * 1024 * 1024
 const MAX_UNTRACKED_STAT_BYTES = 5 * 1024 * 1024
+const MAX_FULL_UNTRACKED_STAT_BYTES = 6 * 1024 * 1024
 const MAX_UNTRACKED_SUMMARY_STATS = 200
 const UNTRACKED_STAT_CONCURRENCY = 8
 const BINARY_SNIFF_BYTES = 8000
+const CACHEINFO_CHUNK_SIZE = 100
 
 function hasUnsafeControlOrSpace(value: string): boolean {
   return /\s/.test(value) || [...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
@@ -219,35 +224,116 @@ function formatPatchDiff(
   filePath: string,
   previousPath: string | null,
   kind: VcsFileChangeKind,
-  patch: string
+  patch: string,
+  maxBytes: number = MAX_PATCH_BYTES
 ): VcsFileDiff {
   const binary = isBinaryPatch(patch)
-  const truncated = patch.length > MAX_PATCH_BYTES
+  const truncated = !binary && patch.length > maxBytes
   return {
     path: filePath,
     previousPath,
     kind,
     binary,
-    patch: binary ? '' : truncated ? patch.slice(0, MAX_PATCH_BYTES) : patch,
+    patch: binary ? '' : truncated ? patch.slice(0, maxBytes) : patch,
     truncated
   }
+}
+
+interface LsTreeEntry {
+  readonly mode: string
+  readonly oid: string
+  readonly path: string
+}
+
+function parseLsTree(stdout: string): LsTreeEntry[] {
+  const entries: LsTreeEntry[] = []
+  for (const record of stdout.split('\0')) {
+    if (!record) continue
+    const tab = record.indexOf('\t')
+    if (tab < 0) continue
+    const [mode, type, oid] = record.slice(0, tab).split(' ')
+    const entryPath = record.slice(tab + 1)
+    if (mode && type === 'blob' && oid && entryPath) {
+      entries.push({ mode, oid, path: entryPath })
+    }
+  }
+  return entries
+}
+
+function getReconcilableBaseTreeish(revision: DiffRevision): string | null {
+  if (!revision.includesUntracked || revision.subcommand !== 'diff' || revision.args.length !== 1) return null
+  const [base] = revision.args
+  return base && base !== '--cached' && base !== EMPTY_TREE_OID ? base : null
+}
+
+/**
+ * Seeds a throwaway index from `baseTreeish` for specific paths so paths that are
+ * both `rm --cached` (deleted) and recreated in the working tree diff cleanly against
+ * the base tree instead of surfacing as both deleted and untracked.
+ */
+async function withTempBaseIndex<T>(
+  git: Git,
+  root: string,
+  tempDir: string | undefined,
+  baseTreeish: string,
+  filePaths: readonly string[],
+  signal: AbortSignal | undefined,
+  fn: (indexFile: string) => Promise<T>
+): Promise<T | null> {
+  if (filePaths.length === 0) return null
+  const lsOut = await git.run(['--literal-pathspecs', 'ls-tree', '-r', '-z', baseTreeish, '--', ...filePaths], {
+    cwd: root,
+    signal
+  })
+  const entries = parseLsTree(lsOut)
+  if (entries.length === 0) return null
+
+  const dir = tempDir ?? tmpdir()
+  await mkdir(dir, { recursive: true })
+  const indexFile = path.join(dir, `diff-index-${randomUUID()}`)
+  try {
+    for (let offset = 0; offset < entries.length; offset += CACHEINFO_CHUNK_SIZE) {
+      const chunk = entries.slice(offset, offset + CACHEINFO_CHUNK_SIZE)
+      const cacheArgs = chunk.flatMap((entry) => ['--cacheinfo', entry.mode, entry.oid, entry.path])
+      await git.run(['--literal-pathspecs', 'update-index', '--add', ...cacheArgs], {
+        cwd: root,
+        signal,
+        env: { GIT_INDEX_FILE: indexFile }
+      })
+    }
+    return await fn(indexFile)
+  } finally {
+    await rm(indexFile, { force: true }).catch(() => {})
+  }
+}
+
+export interface ReadDiffSummaryOptions {
+  readonly signal?: AbortSignal
+  readonly tempDir?: string
+}
+
+export interface ReadFileDiffOptions {
+  readonly signal?: AbortSignal
+  readonly full?: boolean
+  readonly tempDir?: string
 }
 
 export async function readDiffSummary(
   git: Git,
   root: string,
   scope: VcsDiffScope,
-  signal?: AbortSignal
+  options?: ReadDiffSummaryOptions
 ): Promise<readonly VcsChangedFile[]> {
+  const signal = options?.signal
   const revision = await resolveRevision(git, root, scope, signal)
-  const [nameStatusOut, numstatOut, untrackedPaths] = await Promise.all([
+  const [nameStatusOut, numstatOut, rawUntrackedPaths] = await Promise.all([
     git.run(buildArgs(revision, 'name-status'), { cwd: root, signal }),
     git.run(buildArgs(revision, 'numstat'), { cwd: root, signal }),
     revision.includesUntracked ? readUntrackedPaths(git, root, signal) : Promise.resolve([])
   ])
 
   const stats = new Map(parseNumstat(numstatOut).map((entry) => [entry.path, entry]))
-  const tracked: VcsChangedFile[] = parseNameStatus(nameStatusOut).map((entry) => {
+  let tracked: VcsChangedFile[] = parseNameStatus(nameStatusOut).map((entry) => {
     const statEntry = stats.get(entry.path)
     return {
       path: entry.path,
@@ -258,6 +344,66 @@ export async function readDiffSummary(
       binary: statEntry?.binary ?? false
     }
   })
+
+  let untrackedPaths = rawUntrackedPaths
+  const untrackedSet = new Set(rawUntrackedPaths)
+  const baseTreeish = getReconcilableBaseTreeish(revision)
+  const collidingPaths = baseTreeish
+    ? tracked.filter((entry) => entry.kind === 'deleted' && untrackedSet.has(entry.path)).map((entry) => entry.path)
+    : []
+
+  if (baseTreeish && collidingPaths.length > 0) {
+    const collidingSet = new Set(collidingPaths)
+    const reconciled = await withTempBaseIndex(
+      git,
+      root,
+      options?.tempDir,
+      baseTreeish,
+      collidingPaths,
+      signal,
+      async (indexFile) => {
+        const indexEnv = { GIT_INDEX_FILE: indexFile }
+        const [reconciledNameStatus, reconciledNumstat] = await Promise.all([
+          git.run(['--literal-pathspecs', 'diff', '--name-status', '-z', '--', ...collidingPaths], {
+            cwd: root,
+            signal,
+            env: indexEnv
+          }),
+          git.run(['--literal-pathspecs', 'diff', '--numstat', '-z', '--', ...collidingPaths], {
+            cwd: root,
+            signal,
+            env: indexEnv
+          })
+        ])
+        const reconciledStats = new Map(parseNumstat(reconciledNumstat).map((entry) => [entry.path, entry]))
+        return new Map<string, VcsChangedFile>(
+          parseNameStatus(reconciledNameStatus).map((entry) => {
+            const statEntry = reconciledStats.get(entry.path)
+            return [
+              entry.path,
+              {
+                path: entry.path,
+                previousPath: entry.previousPath,
+                kind: kindFromStatus(entry.status),
+                additions: statEntry?.additions ?? 0,
+                deletions: statEntry?.deletions ?? 0,
+                binary: statEntry?.binary ?? false
+              }
+            ]
+          })
+        )
+      }
+    )
+
+    if (reconciled) {
+      tracked = tracked.flatMap((entry) => {
+        if (!collidingSet.has(entry.path)) return [entry]
+        const merged = reconciled.get(entry.path)
+        return merged ? [merged] : []
+      })
+      untrackedPaths = rawUntrackedPaths.filter((filePath) => !collidingSet.has(filePath))
+    }
+  }
 
   const statTargets = untrackedPaths.slice(0, MAX_UNTRACKED_SUMMARY_STATS)
   const untrackedStats = new Array<{ readonly additions: number; readonly binary: boolean }>(statTargets.length)
@@ -291,8 +437,11 @@ export async function readFileDiff(
   root: string,
   scope: VcsDiffScope,
   filePath: string,
-  signal?: AbortSignal
+  options?: ReadFileDiffOptions
 ): Promise<VcsFileDiff> {
+  const signal = options?.signal
+  const maxPatchBytes = options?.full ? MAX_FULL_PATCH_BYTES : MAX_PATCH_BYTES
+  const maxUntrackedBytes = options?.full ? MAX_FULL_UNTRACKED_STAT_BYTES : MAX_UNTRACKED_STAT_BYTES
   const revision = await resolveRevision(git, root, scope, signal)
   // Renames are only detectable when both sides are visible, so the status pass must not be path-filtered.
   const nameStatusOut = await git.run(buildArgs(revision, 'name-status'), { cwd: root, signal })
@@ -306,7 +455,7 @@ export async function readFileDiff(
       })
     }
     const info = await stat(path.join(root, filePath)).catch(() => null)
-    if (info && info.size > MAX_UNTRACKED_STAT_BYTES) {
+    if (info && info.size > maxUntrackedBytes) {
       return {
         path: filePath,
         previousPath: null,
@@ -317,12 +466,56 @@ export async function readFileDiff(
       }
     }
     const patch = await readNoIndexPatch(git, root, filePath, signal)
-    return formatPatchDiff(filePath, null, 'untracked', patch)
+    return formatPatchDiff(filePath, null, 'untracked', patch, maxPatchBytes)
+  }
+
+  const baseTreeish = getReconcilableBaseTreeish(revision)
+  if (entry.status[0] === 'D' && baseTreeish && (await readUntrackedPaths(git, root, signal)).includes(filePath)) {
+    const reconciledDiff = await withTempBaseIndex(
+      git,
+      root,
+      options?.tempDir,
+      baseTreeish,
+      [filePath],
+      signal,
+      async (indexFile) => {
+        const indexEnv = { GIT_INDEX_FILE: indexFile }
+        const reconciledOut = await git.run(['--literal-pathspecs', 'diff', '--name-status', '-z', '--', filePath], {
+          cwd: root,
+          signal,
+          env: indexEnv
+        })
+        const reconciled = parseNameStatus(reconciledOut).find((candidate) => candidate.path === filePath)
+        if (!reconciled) {
+          throw new PluginError(PluginErrorCode.NOT_FOUND, `No changes for "${filePath}" in the requested scope`, {
+            outcome: 'response-received'
+          })
+        }
+        const info = await stat(path.join(root, filePath)).catch(() => null)
+        if (info && info.size > maxUntrackedBytes) {
+          return {
+            path: filePath,
+            previousPath: null,
+            kind: kindFromStatus(reconciled.status),
+            binary: false,
+            patch: '',
+            truncated: true
+          }
+        }
+        const patch = await git.run(['--literal-pathspecs', 'diff', '--patch', '--', filePath], {
+          cwd: root,
+          signal,
+          env: indexEnv
+        })
+        return formatPatchDiff(filePath, null, kindFromStatus(reconciled.status), patch, maxPatchBytes)
+      }
+    )
+    if (reconciledDiff) return reconciledDiff
   }
 
   const patch = await git.run(
     buildArgs(revision, 'patch', entry.previousPath ? [entry.previousPath, filePath] : filePath),
     { cwd: root, signal }
   )
-  return formatPatchDiff(filePath, entry.previousPath, kindFromStatus(entry.status), patch)
+  return formatPatchDiff(filePath, entry.previousPath, kindFromStatus(entry.status), patch, maxPatchBytes)
 }

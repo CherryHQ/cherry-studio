@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "Verlauf",
   "agent.diff.scope_group.session": "Sitzung",
   "agent.diff.scope_group.workspace": "Arbeitsbereich",
+  "agent.diff.scope_unavailable": "Der angeforderte Diff-Bereich ist nicht mehr verfügbar.",
   "agent.diff.search_files": "Geänderte Dateien filtern...",
   "agent.diff.show_file_tree": "Dateibaum anzeigen",
   "agent.diff.switch_to_split": "Geteilte Ansicht",

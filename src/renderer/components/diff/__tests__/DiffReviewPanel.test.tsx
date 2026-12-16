@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -13,6 +14,7 @@ import {
   type AgentDiffSourceContribution,
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
+import type * as CherryUi from '@cherrystudio/ui'
 import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
 
 import DiffReviewPanel from '../DiffReviewPanel'
@@ -23,6 +25,8 @@ const capturedDiffViews: StyledDiffViewProps[] = []
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryUi>())
 
 vi.mock('../StyledDiffView', () => ({
   StyledDiffView: (props: StyledDiffViewProps) => {
@@ -521,5 +525,116 @@ describe('DiffReviewPanel', () => {
     } finally {
       i18nBridge.dispose()
     }
+  })
+
+  it('retains unresolved scope target across transient listScopes failures, allows retry refresh and manual dismissal, and hides full-diff button after retry remains truncated', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    let failScopes = true
+    const loadFileDiff = vi.fn(async (_ctx, _scopeId, file, opts?: { full?: boolean }) => ({
+      format: 'patch' as const,
+      path: file.path,
+      previousPath: null,
+      kind: file.kind,
+      binary: false,
+      patch: opts?.full ? 'hard-cap-patch' : 'initial-patch',
+      truncated: true
+    }))
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.retry',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, {
+            id: 'plugin.retry.source',
+            order: 10,
+            listScopes: async () => {
+              if (failScopes) throw new Error('transient failure')
+              return [{ id: 'custom:working', kind: 'workspace', group: 'workspace', label: 'Retry Scope' }]
+            },
+            listFiles: async () => [
+              { path: 'src/target.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
+            ],
+            loadFileDiff
+          })
+        }
+      })
+    )
+
+    const { unmount } = render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'custom:working', filePath: 'src/target.ts' } }}
+        registry={registry}
+      />
+    )
+
+    // Initial transient failure surfaces unavailable notice without consuming the target.
+    const notice = await screen.findByTestId('diff-scope-unavailable-notice')
+    expect(within(notice).getByText('agent.diff.scope_unavailable')).toBeInTheDocument()
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+
+    // Once transient error clears, clicking Refresh retries and selects the target scope + file.
+    failScopes = false
+    fireEvent.click(within(notice).getByRole('button', { name: 'agent.diff.refresh' }))
+    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('Retry Scope')
+    await waitFor(() => {
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('initial-patch')
+    })
+    expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+
+    // Clicking Load full diff reloads with { full: true }, then hides the button if still truncated.
+    expect(screen.getByText('agent.diff.truncated_notice')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.load_full_diff' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('hard-cap-patch')
+    })
+    expect(screen.getByText('agent.diff.truncated_notice')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.diff.load_full_diff' })).not.toBeInTheDocument()
+    unmount()
+
+    // If a subsequent scope target misses and the user manually chooses another scope,
+    // the unavailable notice clears and does not hijack future refreshes.
+    const registryManual = new UiPluginRegistry()
+    let failSecond = true
+    registryManual.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.manual',
+        setup(ctx) {
+          ctx.slots.register(agentDiffSourceSlot, {
+            id: 'plugin.manual.source',
+            order: 10,
+            listScopes: async () =>
+              failSecond ? [] : [{ id: 'custom:late', kind: 'workspace', group: 'workspace', label: 'Late Scope' }],
+            listFiles: async () => [],
+            loadFileDiff
+          })
+        }
+      })
+    )
+
+    render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        targetRequest={{ seq: 2, target: { kind: 'scope', scopeId: 'custom:late' } }}
+        registry={registryManual}
+      />
+    )
+
+    expect(await screen.findByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+
+    expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+    failSecond = false
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Turn 1 (1)')
+    })
   })
 })

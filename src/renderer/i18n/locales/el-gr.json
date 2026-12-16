@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "Ιστορικό",
   "agent.diff.scope_group.session": "Συνεδρία",
   "agent.diff.scope_group.workspace": "Χώρος εργασίας",
+  "agent.diff.scope_unavailable": "Το ζητούμενο εύρος διαφορών δεν είναι πλέον διαθέσιμο.",
   "agent.diff.search_files": "Φιλτράρισμα αλλαγμένων αρχείων...",
   "agent.diff.show_file_tree": "Εμφάνιση δέντρου αρχείων",
   "agent.diff.switch_to_split": "Διαιρεμένη προβολή",

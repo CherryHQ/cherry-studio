@@ -5,7 +5,7 @@ import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherr
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import { AccordionContent, AccordionItem, AccordionTrigger, Button, Checkbox, Textarea } from '@cherrystudio/ui'
 
-import type { VcsChangedFileDto, VcsRpcContract, VcsStatusDto } from '../server/rpcContract'
+import type { VcsChangedFileDto, VcsRpcContract } from '../server/rpcContract'
 import { notifyVcsChangesUpdated, VCS_WORKING_SCOPE_ID } from './vcsDiffSource'
 
 const WORKING_SCOPE = { kind: 'working' } as const
@@ -42,7 +42,6 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const workspacePath = scope.workspacePath
 
-  const [status, setStatus] = useState<VcsStatusDto | null>(null)
   const [files, setFiles] = useState<readonly VcsChangedFileDto[]>([])
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set())
   const [message, setMessage] = useState('')
@@ -50,25 +49,26 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
 
-  const load = useCallback(async () => {
-    if (!workspacePath) return
-    try {
-      const [nextStatus, nextFiles] = await Promise.all([
-        rpc.changes.status({ workspacePath }),
-        rpc.changes.summary({ workspacePath, scope: WORKING_SCOPE })
-      ])
-      setStatus(nextStatus)
-      setFiles(nextFiles)
-      setError(null)
-      setExcluded((prev) => new Set([...prev].filter((path) => nextFiles.some((file) => file.path === path))))
-    } catch (err) {
-      setStatus(null)
-      setFiles([])
-      setError(errorMessage(err))
-    } finally {
-      setLoaded(true)
-    }
-  }, [rpc, workspacePath])
+  const load = useCallback(
+    async (options?: { readonly preserveError?: boolean }) => {
+      if (!workspacePath) return
+      try {
+        const [, nextFiles] = await Promise.all([
+          rpc.changes.status({ workspacePath }),
+          rpc.changes.summary({ workspacePath, scope: WORKING_SCOPE })
+        ])
+        setFiles(nextFiles)
+        if (!options?.preserveError) setError(null)
+        setExcluded((prev) => new Set([...prev].filter((path) => nextFiles.some((file) => file.path === path))))
+      } catch (err) {
+        setFiles([])
+        setError(errorMessage(err))
+      } finally {
+        setLoaded(true)
+      }
+    },
+    [rpc, workspacePath]
+  )
 
   useEffect(() => {
     setLoaded(false)
@@ -76,8 +76,6 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
   }, [load])
 
   const includedFiles = useMemo(() => files.filter((file) => !excluded.has(file.path)), [excluded, files])
-  const excludedFiles = useMemo(() => files.filter((file) => excluded.has(file.path)), [excluded, files])
-  const includedSet = useMemo(() => new Set(includedFiles.map((file) => file.path)), [includedFiles])
   const totals = useMemo(
     () => ({
       additions: files.reduce((sum, file) => sum + file.additions, 0),
@@ -109,31 +107,63 @@ export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope
     setBusy(true)
     setError(null)
     let committedSha: string | null = null
+    let submitFailed = false
     try {
-      const excludedPaths = expandChangePaths(excludedFiles, includedSet)
-      const includedPaths = expandChangePaths(includedFiles, excluded)
-      if (excludedPaths.length > 0) {
-        await rpc.changes.unstage({ workspacePath, paths: excludedPaths })
+      const preCommitStatus = await rpc.changes.status({ workspacePath })
+      if (preCommitStatus.hasConflicts) {
+        submitFailed = true
+        setError(t('changes.commit.conflicts'))
+        return
       }
-      await rpc.changes.stage({ workspacePath, paths: includedPaths })
+      const expectedBranch = preCommitStatus.head.kind === 'branch' ? preCommitStatus.head.name : null
+      if (withPush && expectedBranch === null) {
+        submitFailed = true
+        setError(t('changes.push.detached_head'))
+        return
+      }
+
+      const includedPaths = expandChangePaths(includedFiles, excluded)
       const { sha } = await rpc.changes.commit({ workspacePath, message: trimmed, paths: includedPaths })
       committedSha = sha
       if (withPush) {
-        const branch = status?.head.kind === 'branch' ? status.head.name : undefined
-        await rpc.changes.push({ workspacePath, branch, setUpstream: status?.upstream === null })
+        const postCommitStatus = await rpc.changes.status({ workspacePath })
+        if (postCommitStatus.head.kind !== 'branch') {
+          submitFailed = true
+          const msg = t('changes.push.detached_head')
+          setError(msg)
+          notify({ level: 'error', title: msg })
+          return
+        }
+        if (postCommitStatus.head.name !== expectedBranch) {
+          submitFailed = true
+          const msg = t('changes.push.branch_changed')
+          setError(msg)
+          notify({ level: 'error', title: msg })
+          return
+        }
+        await rpc.changes.push({
+          workspacePath,
+          branch: postCommitStatus.head.name,
+          setUpstream: postCommitStatus.upstream === null
+        })
       }
       notify({
         level: 'success',
         title: t(withPush ? 'changes.commit_push.success' : 'changes.commit.success', { sha: sha.slice(0, 7) })
       })
     } catch (err) {
-      setError(errorMessage(err))
+      submitFailed = true
+      const msg = errorMessage(err)
+      setError(msg)
+      if (committedSha !== null) {
+        notify({ level: 'error', title: msg })
+      }
     } finally {
       if (committedSha !== null) {
         setMessage('')
         setExcluded(new Set())
         notifyVcsChangesUpdated(workspacePath)
-        await load()
+        await load({ preserveError: submitFailed })
       }
       setBusy(false)
     }

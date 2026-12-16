@@ -173,6 +173,7 @@
   "agent.diff.scope_group.history": "Lịch sử",
   "agent.diff.scope_group.session": "Phiên",
   "agent.diff.scope_group.workspace": "Không gian làm việc",
+  "agent.diff.scope_unavailable": "Phạm vi diff được yêu cầu không còn khả dụng nữa.",
   "agent.diff.search_files": "Lọc tệp đã thay đổi...",
   "agent.diff.show_file_tree": "Hiện cây tệp",
   "agent.diff.switch_to_split": "Chế độ chia đôi",

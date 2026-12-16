@@ -118,9 +118,20 @@ export interface VcsListCommitsInput {
   readonly limit?: number
 }
 
+export interface VcsFileDiffOptions extends CallOptions {
+  /** When true, lift the default patch truncation budget up to the provider's hard safety cap. */
+  readonly full?: boolean
+}
+
 export interface VcsCommitInput {
   readonly message: string
   readonly amend?: boolean
+  /**
+   * When non-empty, commits the current working-tree content of these paths
+   * (via `git commit --only`, including untracked files and staged
+   * renames/deletions) and updates their index entries while leaving unrelated
+   * staged changes intact. When omitted or empty, commits the staged index.
+   */
   readonly paths?: readonly string[]
 }
 
@@ -165,12 +176,17 @@ export interface VcsProvider {
   checkoutBranch(cwd: string, input: VcsCheckoutBranchInput, opts?: CallOptions): Promise<void>
   listCommits(cwd: string, input?: VcsListCommitsInput, opts?: CallOptions): Promise<readonly VcsCommit[]>
   getDiffSummary(cwd: string, scope: VcsDiffScope, opts?: CallOptions): Promise<readonly VcsChangedFile[]>
-  getFileDiff(cwd: string, scope: VcsDiffScope, filePath: string, opts?: CallOptions): Promise<VcsFileDiff>
+  getFileDiff(cwd: string, scope: VcsDiffScope, filePath: string, opts?: VcsFileDiffOptions): Promise<VcsFileDiff>
   /** Stages `paths`; an empty list stages every change in the working tree. */
   stage(cwd: string, paths: readonly string[], opts?: CallOptions): Promise<void>
   unstage(cwd: string, paths: readonly string[], opts?: CallOptions): Promise<void>
-  /** Drops staged and unstaged changes to `paths`, deleting untracked files. */
+  /** Drops staged and unstaged changes to `paths`, deleting untracked files. Rejects conflicted paths with `CONFLICT`. */
   discard(cwd: string, paths: readonly string[], opts?: CallOptions): Promise<void>
+  /**
+   * Commits the staged index, or when `input.paths` is non-empty, commits the current
+   * working-tree content of those paths via `git commit --only` (overwriting their
+   * index entries while preserving unrelated staged changes). Rejects conflicted targets with `CONFLICT`.
+   */
   commit(cwd: string, input: VcsCommitInput, opts?: CallOptions): Promise<{ readonly sha: string }>
   push(cwd: string, input?: VcsPushInput, opts?: CallOptions): Promise<void>
   pull(cwd: string, input?: VcsPullInput, opts?: CallOptions): Promise<void>

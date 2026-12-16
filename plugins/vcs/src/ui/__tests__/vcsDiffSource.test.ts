@@ -218,6 +218,12 @@ describe('vcsDiffSource', () => {
       patch: '@@ -1 +1 @@\n-old\n+new',
       truncated: false
     })
+
+    await vcsDiffSource.loadFileDiff(ctx, VCS_WORKING_SCOPE_ID, files[0], { full: true })
+    expect(fileDiffMock).toHaveBeenLastCalledWith(
+      { workspacePath: '/repo', scope: { kind: 'working' }, filePath: 'src/renamed.ts', full: true },
+      { signal: controller.signal }
+    )
   })
 
   it('notifies only matching workspace subscribers and cleans up on unsubscribe', () => {

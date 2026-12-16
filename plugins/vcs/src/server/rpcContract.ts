@@ -135,7 +135,13 @@ export const vcsRpcContract = {
     status: oc.input(WorkspacePathInput).output(VcsStatusSchema),
     summary: oc.input(WorkspacePathInput.extend({ scope: VcsDiffScopeSchema })).output(z.array(VcsChangedFileSchema)),
     fileDiff: oc
-      .input(WorkspacePathInput.extend({ scope: VcsDiffScopeSchema, filePath: z.string().min(1) }))
+      .input(
+        WorkspacePathInput.extend({
+          scope: VcsDiffScopeSchema,
+          filePath: z.string().min(1),
+          full: z.boolean().optional()
+        })
+      )
       .output(VcsFileDiffSchema),
     stage: oc.input(WorkspacePathInput.extend({ paths: z.array(z.string()) })).output(OkOutput),
     unstage: oc.input(WorkspacePathInput.extend({ paths: z.array(z.string()) })).output(OkOutput),

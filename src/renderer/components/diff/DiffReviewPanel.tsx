@@ -202,9 +202,12 @@ export default function DiffReviewPanel({
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
   const [fullDiffForKey, setFullDiffForKey] = useState<string | null>(null)
+  const [unmatchedTargetScopeId, setUnmatchedTargetScopeId] = useState<string | null>(null)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const lastConsumedTargetSeqRef = useRef(-1)
+  const latestTargetSeqRef = useRef(-1)
+  latestTargetSeqRef.current = targetRequest?.seq ?? -1
   const toolCallScopeLabelRef = useRef('')
   toolCallScopeLabelRef.current = t('agent.diff.tool_call_scope_label')
 
@@ -309,20 +312,25 @@ export default function DiffReviewPanel({
         targetRequest && targetRequest.seq !== lastConsumedTargetSeqRef.current ? targetRequest : null
 
       if (unconsumedTarget) {
-        lastConsumedTargetSeqRef.current = unconsumedTarget.seq
         const target = unconsumedTarget.target
         if (target?.kind === 'turn') {
-          pendingFilePathRef.current = target.filePath ?? null
           const scopeId = `${TURN_SCOPE_PREFIX}${target.turnId}`
           const matched = flatScopes.find(
             (item) => item.source.id === builtInSource.id && item.descriptor.id === scopeId
           )
           if (matched) {
+            lastConsumedTargetSeqRef.current = unconsumedTarget.seq
+            pendingFilePathRef.current = target.filePath ?? null
+            setUnmatchedTargetScopeId(null)
             setSelectedScope(matched)
             return
           }
+          pendingFilePathRef.current = null
+          setUnmatchedTargetScopeId(null)
         } else if (target?.kind === 'tool-call') {
+          lastConsumedTargetSeqRef.current = unconsumedTarget.seq
           pendingFilePathRef.current = target.filePath ?? null
+          setUnmatchedTargetScopeId(null)
           const scopeId = `${TOOL_CALL_SCOPE_PREFIX}${target.toolCallId}`
           setSelectedScope({
             key: makeScopeKey(builtInSource.id, scopeId),
@@ -336,15 +344,23 @@ export default function DiffReviewPanel({
           })
           return
         } else if (target?.kind === 'scope') {
-          pendingFilePathRef.current = target.filePath ?? null
           const matched = flatScopes.find((item) => item.descriptor.id === target.scopeId)
           if (matched) {
+            lastConsumedTargetSeqRef.current = unconsumedTarget.seq
+            pendingFilePathRef.current = target.filePath ?? null
+            setUnmatchedTargetScopeId(null)
             setSelectedScope(matched)
             return
           }
-        } else {
           pendingFilePathRef.current = null
+          setUnmatchedTargetScopeId(target.scopeId)
+        } else {
+          lastConsumedTargetSeqRef.current = unconsumedTarget.seq
+          pendingFilePathRef.current = null
+          setUnmatchedTargetScopeId(null)
         }
+      } else {
+        setUnmatchedTargetScopeId(null)
       }
 
       const current = selectedScopeRef.current
@@ -503,6 +519,10 @@ export default function DiffReviewPanel({
     (scopeKey: string) => {
       const targetScope = loadedScopes.find((item) => item.key === scopeKey)
       if (!targetScope) return
+      if (latestTargetSeqRef.current >= 0) {
+        lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
+      }
+      setUnmatchedTargetScopeId(null)
       pendingFilePathRef.current = null
       setFullDiffForKey(null)
       setSelectedScope(targetScope)
@@ -655,9 +675,11 @@ export default function DiffReviewPanel({
       {diffContent?.truncated && currentFileRequestKey ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
           <span>{t('agent.diff.truncated_notice')}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => setFullDiffForKey(currentFileRequestKey)}>
-            {t('agent.diff.load_full_diff')}
-          </Button>
+          {!forceFull ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => setFullDiffForKey(currentFileRequestKey)}>
+              {t('agent.diff.load_full_diff')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -843,6 +865,17 @@ export default function DiffReviewPanel({
           {paneActions}
         </div>
       </div>
+
+      {unmatchedTargetScopeId ? (
+        <div
+          data-testid="diff-scope-unavailable-notice"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
+          <span>{t('agent.diff.scope_unavailable')}</span>
+          <Button type="button" variant="outline" size="sm" onClick={handleRefresh}>
+            {t('agent.diff.refresh')}
+          </Button>
+        </div>
+      ) : null}
 
       {!scopesLoaded && loadedScopes.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center">

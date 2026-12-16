@@ -153,7 +153,8 @@ describe('GitChangesSection', () => {
         fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit' }))
       })
 
-      expect(mockStage).toHaveBeenCalledWith({ workspacePath: '/repo', paths: ['src/app.ts'] })
+      expect(mockStage).not.toHaveBeenCalled()
+      expect(mockUnstage).not.toHaveBeenCalled()
       expect(mockCommit).toHaveBeenCalledWith({
         workspacePath: '/repo',
         message: 'feat: update app',
@@ -163,5 +164,193 @@ describe('GitChangesSection', () => {
     } finally {
       unsubscribe?.()
     }
+  })
+
+  it('commits staged renames without restaging and preserves excluded hunk staging without blanket unstage', async () => {
+    mockSummary.mockResolvedValue([
+      {
+        path: 'src/renamed.ts',
+        previousPath: 'src/old.ts',
+        kind: 'renamed',
+        additions: 1,
+        deletions: 1,
+        binary: false
+      },
+      {
+        path: 'src/hunks.ts',
+        previousPath: null,
+        kind: 'modified',
+        additions: 2,
+        deletions: 0,
+        binary: false
+      }
+    ])
+
+    render(<GitChangesSection scope={sessionScope} />)
+    await act(async () => {})
+
+    fireEvent.click(screen.getByLabelText('src/hunks.ts'))
+    fireEvent.change(screen.getByPlaceholderText('changes.commit.placeholder'), {
+      target: { value: 'refactor: rename only' }
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit' }))
+    })
+
+    expect(mockStage).not.toHaveBeenCalled()
+    expect(mockUnstage).not.toHaveBeenCalled()
+    expect(mockCommit).toHaveBeenCalledWith({
+      workspacePath: '/repo',
+      message: 'refactor: rename only',
+      paths: ['src/renamed.ts', 'src/old.ts']
+    })
+  })
+
+  it('refreshes status before commit & push and aborts if conflicts exist, HEAD is detached, or branch changed', async () => {
+    mockStatus.mockResolvedValueOnce({
+      head: { kind: 'branch', name: 'branch-a' },
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      dirtyCount: 1,
+      stagedCount: 0,
+      unstagedCount: 1,
+      untrackedCount: 0,
+      hasConflicts: false
+    })
+    render(<GitChangesSection scope={sessionScope} />)
+    await act(async () => {})
+
+    // 1. Conflicted workspace rejects before commit without calling commit/stage/unstage
+    mockStatus.mockResolvedValueOnce({
+      head: { kind: 'branch', name: 'branch-b' },
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      dirtyCount: 1,
+      stagedCount: 0,
+      unstagedCount: 1,
+      untrackedCount: 0,
+      hasConflicts: true
+    })
+    fireEvent.change(screen.getByPlaceholderText('changes.commit.placeholder'), {
+      target: { value: 'wip' }
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit_push' }))
+    })
+    expect(screen.getByText('changes.commit.conflicts')).toBeTruthy()
+    expect(mockCommit).not.toHaveBeenCalled()
+    expect(mockStage).not.toHaveBeenCalled()
+    expect(mockUnstage).not.toHaveBeenCalled()
+
+    // 2. Branch switched before submit -> pushes current branch-b instead of stale branch-a
+    mockStatus
+      .mockResolvedValueOnce({
+        head: { kind: 'branch', name: 'branch-b' },
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        dirtyCount: 1,
+        stagedCount: 0,
+        unstagedCount: 1,
+        untrackedCount: 0,
+        hasConflicts: false
+      })
+      .mockResolvedValueOnce({
+        head: { kind: 'branch', name: 'branch-b' },
+        upstream: null,
+        ahead: 1,
+        behind: 0,
+        dirtyCount: 0,
+        stagedCount: 0,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        hasConflicts: false
+      })
+      .mockResolvedValueOnce({
+        head: { kind: 'branch', name: 'branch-b' },
+        upstream: null,
+        ahead: 1,
+        behind: 0,
+        dirtyCount: 0,
+        stagedCount: 0,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        hasConflicts: false
+      })
+    mockPush.mockResolvedValueOnce({ ok: true })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit_push' }))
+    })
+    expect(mockPush).toHaveBeenCalledWith({ workspacePath: '/repo', branch: 'branch-b', setUpstream: true })
+
+    // 3. Branch changes between commit and push -> aborts push and preserves error message across reload
+    mockPush.mockClear()
+    mockNotify.mockClear()
+    mockStatus
+      .mockResolvedValueOnce({
+        head: { kind: 'branch', name: 'branch-a' },
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        dirtyCount: 1,
+        stagedCount: 0,
+        unstagedCount: 1,
+        untrackedCount: 0,
+        hasConflicts: false
+      })
+      .mockResolvedValueOnce({
+        head: { kind: 'branch', name: 'branch-b' },
+        upstream: null,
+        ahead: 1,
+        behind: 0,
+        dirtyCount: 0,
+        stagedCount: 0,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        hasConflicts: false
+      })
+      .mockResolvedValueOnce({
+        head: { kind: 'branch', name: 'branch-b' },
+        upstream: null,
+        ahead: 1,
+        behind: 0,
+        dirtyCount: 0,
+        stagedCount: 0,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        hasConflicts: false
+      })
+    fireEvent.change(screen.getByPlaceholderText('changes.commit.placeholder'), {
+      target: { value: 'fix: push guard' }
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit_push' }))
+    })
+    expect(mockPush).not.toHaveBeenCalled()
+    expect(mockNotify).toHaveBeenCalledWith({ level: 'error', title: 'changes.push.branch_changed' })
+    expect(mockNotify).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('changes.push.branch_changed')).toBeTruthy()
+
+    // 4. Detached HEAD refuses push cleanly
+    mockStatus.mockResolvedValueOnce({
+      head: { kind: 'detached', sha: '1234567' },
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      dirtyCount: 1,
+      stagedCount: 0,
+      unstagedCount: 1,
+      untrackedCount: 0,
+      hasConflicts: false
+    })
+    fireEvent.change(screen.getByPlaceholderText('changes.commit.placeholder'), {
+      target: { value: 'detached test' }
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'changes.commit.submit_push' }))
+    })
+    expect(screen.getByText('changes.push.detached_head')).toBeTruthy()
   })
 })
