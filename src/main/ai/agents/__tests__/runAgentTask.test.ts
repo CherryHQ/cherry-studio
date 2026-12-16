@@ -818,7 +818,8 @@ describe('runAgentTask', () => {
 
     await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
     const patch = vi.mocked(ctx.patchMetadata)
-    expect(patch).toHaveBeenCalledWith({ sessionId: 'sess-new' })
+    // Catches a replay without a context keeping the context its previous attempt recorded.
+    expect(patch).toHaveBeenCalledWith({ sessionId: 'sess-new', contextSource: null, contextReason: null })
     expect(patch.mock.invocationCallOrder[0]).toBeLessThan(mockStartRun.mock.invocationCallOrder[0])
 
     captured.listeners[0].onError({ error: new Error('boom'), status: 'error' })

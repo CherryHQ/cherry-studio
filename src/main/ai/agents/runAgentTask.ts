@@ -292,12 +292,11 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   let runError: Error | null = null
   let replyParts: string[] = []
   try {
+    // Write both keys even without a context: metadata merges, and a replay must not keep the last attempt's.
     await ctx.patchMetadata({
       sessionId: session.id,
-      ...(context && {
-        contextSource: context.source,
-        contextReason: context.source === 'fresh' ? context.reason : null
-      })
+      contextSource: context?.source ?? null,
+      contextReason: context?.source === 'fresh' ? context.reason : null
     })
     const started = await startAgentSessionRun({
       sessionId: session.id,
