@@ -203,7 +203,8 @@ export const voiceRequestSchemas = {
       voice: z.string().optional(),
       language,
       speed: z.number(),
-      status: voiceStatus
+      status: voiceStatus,
+      capabilities: voiceCapabilities.optional()
     })
   }),
   'file.voice_recording.create': defineRoute({

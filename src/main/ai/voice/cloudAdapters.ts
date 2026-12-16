@@ -117,17 +117,34 @@ function mapCloudError(error: unknown, signal?: AbortSignal): VoiceRuntimeError 
   return new VoiceRuntimeError('operation_failed')
 }
 
+function assertAllowedVoiceBaseUrl(baseUrl: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(baseUrl)
+  } catch {
+    throw new VoiceRuntimeError('invalid_request')
+  }
+  if (parsed.username || parsed.password || baseUrl.includes('?') || baseUrl.includes('#')) {
+    throw new VoiceRuntimeError('invalid_request')
+  }
+  const hostname = parsed.hostname.toLowerCase()
+  const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]'
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
+    throw new VoiceRuntimeError('invalid_request')
+  }
+}
+
 function resolveConnection({ provider, vendorId, apiModelId, model }: CloudModel, endpoint?: EndpointType) {
   let baseUrl = withoutTrailingSlash(getBaseUrl(provider, endpoint).trim())
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
   if (isOpenAiAudio(vendorId)) baseUrl = formatApiHost(baseUrl)
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
   if (vendorId === 'minimax' || vendorId === 'elevenlabs') baseUrl = baseUrl.replace(/\/v1$/, '')
+  assertAllowedVoiceBaseUrl(baseUrl)
   const headers = new Headers(getExtraHeaders(provider))
   if (vendorId !== 'volcengine') return { baseUrl, headers }
 
-  const realtimeAppId = isRealtimeModel(model) ? headers.get('X-Api-App-Id') : undefined
-  const appId = (realtimeAppId ?? headers.get('X-Api-App-Key'))?.trim() || undefined
+  const appId = (headers.get('X-Api-App-Id') ?? headers.get('X-Api-App-Key'))?.trim() || undefined
   if (!appId && (isRealtimeModel(model) || apiModelId === 'seed-tts-1.1')) {
     throw new VoiceRuntimeError('invalid_request')
   }
@@ -205,13 +222,15 @@ export function resolveCloudSpeechConfiguration(
       (target.vendorId === 'openai'
         ? 'alloy'
         : vendor.builtinVoices.find(
-            ({ capabilities }) =>
-              !capabilities?.length || capabilities.some((c) => c === 'tts-stream' || c === 'tts-batch')
+            ({ id, capabilities }) =>
+              supportsSpeechVoice(target.vendorId, target.apiModelId, id) &&
+              (!capabilities?.length || capabilities.some((c) => c === 'tts-stream' || c === 'tts-batch'))
           )?.id)
     return {
       ...selection,
       speed: clampSpeechSpeed(selection.speed, target.vendorId),
       voice,
+      capabilities: { speech: speechCapabilities },
       status: statusFor(target, ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH)
     }
   } catch (error) {
@@ -232,6 +251,14 @@ export function resolveCloudTranscriptionConfiguration(
     }
   } catch (error) {
     return { ...input, status: failedStatus(error) }
+  }
+}
+
+export function getCloudVoiceLookupScope(modelId: string): 'realtime' | 'speech' {
+  try {
+    return isRealtimeModel(resolveCloudModel(modelId).model) ? 'realtime' : 'speech'
+  } catch {
+    return 'speech'
   }
 }
 

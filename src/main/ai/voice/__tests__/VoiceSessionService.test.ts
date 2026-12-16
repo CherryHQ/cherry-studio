@@ -2448,4 +2448,50 @@ describe('VoiceSessionService file and admission contract', () => {
     await service.discard(replacementOwner, input.sessionId)
     expect(fileEntryService.findById(replacement.id)).toBeNull()
   })
+
+  it('does not let a stalled cloud voice discovery block unrelated playback and aborts superseded lookups', async () => {
+    const provider = makeProvider({
+      id: 'elevenlabs',
+      presetProviderId: 'elevenlabs',
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH]: { baseUrl: 'https://api.elevenlabs.io' } },
+      isEnabled: true
+    })
+    const cloudModelId = createUniqueModelId(provider.id, 'eleven_flash_v2_5')
+    const model = makeModel({
+      id: cloudModelId,
+      providerId: provider.id,
+      apiModelId: 'eleven_flash_v2_5',
+      capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
+      isEnabled: true
+    })
+    vi.spyOn(modelService, 'getByKey').mockReturnValue(model)
+    vi.spyOn(providerService, 'getByProviderId').mockReturnValue(provider)
+    vi.spyOn(providerService, 'getRotatedApiKey').mockReturnValue('el-secret')
+    vi.spyOn(providerService, 'getApiKeys').mockReturnValue([{ id: 'k1', key: 'el-secret', isEnabled: true }])
+
+    let stalledSignal: AbortSignal | undefined
+    vi.mocked(customFetch).mockImplementationOnce(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          stalledSignal = init?.signal ?? undefined
+          stalledSignal?.addEventListener('abort', () => reject(stalledSignal?.reason ?? new Error('aborted')), {
+            once: true
+          })
+        })
+    )
+
+    const pendingLookup = service.voices(a, cloudModelId)
+    await vi.waitFor(() => expect(stalledSignal).toBeDefined())
+
+    // Unrelated local playback must still proceed instead of rejecting with busy.
+    const playback = await speech(a)
+    expect(playback.result.output.kind).toBe('audio')
+    await service.discard(a, playback.result.sessionId)
+
+    // Switching to another lookup supersedes and aborts the stalled remote discovery.
+    vi.mocked(customFetch).mockResolvedValueOnce(Response.json({ voices: [] }))
+    await expect(service.voices(a, cloudModelId)).resolves.toBeInstanceOf(Array)
+    await expect(pendingLookup).rejects.toMatchObject({ reason: 'aborted' })
+    expect(stalledSignal?.aborted).toBe(true)
+  })
 })

@@ -1,5 +1,6 @@
 import type { VoiceVendorId } from '@cherrystudio/voice-runtime/contracts'
-import { type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import { isUnsupportedRealtimeModel } from '@cherrystudio/voice-runtime/discovery'
+import { type Model, parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isRealtimeModel, isSpeechToTextModel, isTextToSpeechModel } from '@shared/utils/model'
 import { isGeminiProvider, matchesPreset } from '@shared/utils/provider'
@@ -26,14 +27,26 @@ export function supportsCloudSpeech(model: Model, vendorId: VoiceVendorId): bool
   return isTextToSpeechModel(model) && !isRealtimeModel(model) && vendorId !== 'gemini'
 }
 
+function rawVoiceModelId(model: Pick<Model, 'id' | 'apiModelId'>): string {
+  if (model.apiModelId) return model.apiModelId
+  return UniqueModelIdSchema.safeParse(model.id).success ? parseUniqueModelId(model.id).modelId : model.id
+}
+
 export function supportsCloudTranscription(model: Model, vendorId: VoiceVendorId): boolean {
   return (
-    (vendorId === 'openai' || vendorId === 'openai-compatible') && isSpeechToTextModel(model) && !isRealtimeModel(model)
+    (vendorId === 'openai' || vendorId === 'openai-compatible') &&
+    isSpeechToTextModel(model) &&
+    !isRealtimeModel(model) &&
+    !isUnsupportedRealtimeModel(rawVoiceModelId(model))
   )
 }
 
 export function supportsCloudRealtime(model: Model, vendorId: VoiceVendorId): boolean {
-  return isRealtimeModel(model) && (vendorId === 'openai' || vendorId === 'gemini' || vendorId === 'volcengine')
+  return (
+    isRealtimeModel(model) &&
+    !isUnsupportedRealtimeModel(rawVoiceModelId(model)) &&
+    (vendorId === 'openai' || vendorId === 'gemini' || vendorId === 'volcengine')
+  )
 }
 
 export const SpeechInputKind = { Text: 'text', TextStream: 'text-stream' } as const

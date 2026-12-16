@@ -782,6 +782,16 @@ describe('listModels — geminiFetcher API key transport', () => {
             name: 'models/gemini-2.5-flash-native-audio-dialog',
             displayName: 'Gemini Native Audio',
             supportedGenerationMethods: ['countTokens', 'bidiGenerateContent']
+          },
+          {
+            name: 'models/gemini-transcribe-live-1',
+            displayName: 'Gemini Transcribe Live',
+            supportedGenerationMethods: ['bidiGenerateContent']
+          },
+          {
+            name: 'models/gemini-4-live-translate',
+            displayName: 'Gemini Live Translate',
+            supportedGenerationMethods: ['bidiGenerateContent']
           }
         ]
       }
@@ -831,6 +841,7 @@ describe('listModels — openAIFetcher (official OpenAI provider)', () => {
           { id: 'whisper-1' },
           { id: 'gpt-4o-transcribe' },
           { id: 'gpt-4o-realtime-preview' },
+          { id: 'gpt-live-transcribe' },
           { id: 'gpt-realtime-whisper' },
           { id: 'gpt-realtime-translate' },
           { id: 'gpt-4o-audio-preview' },

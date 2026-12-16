@@ -2,7 +2,7 @@ import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { ExecutionContentUpdate } from '@renderer/types/message'
 import { getTextFromParts, joinMessageText } from '@renderer/utils/message/partsHelpers'
-import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
+import { isCloudVoiceModelId, SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
@@ -83,7 +83,18 @@ async function supportsTextStreaming(): Promise<boolean> {
     voiceService.readSpeechPreferenceInput(),
     voiceService.listModels()
   ])
-  const model = catalog.models.find((model) => model.id === (preferences.modelId ?? catalog.defaultSpeechModelId))
+  const modelId = preferences.modelId ?? catalog.defaultSpeechModelId
+  if (modelId && isCloudVoiceModelId(modelId)) {
+    const resolved = await voiceService.resolveSpeechConfiguration({ ...preferences, modelId }).catch(() => undefined)
+    return (
+      resolved?.status.status === 'ready' &&
+      (resolved.capabilities?.speech?.some(
+        (operation) => operation.input === SpeechInputKind.TextStream && operation.output === SpeechOutputKind.PcmStream
+      ) ??
+        false)
+    )
+  }
+  const model = catalog.models.find((model) => model.id === modelId)
   return (
     model?.voiceCapabilities.speech?.some(
       (operation) => operation.input === SpeechInputKind.TextStream && operation.output === SpeechOutputKind.PcmStream

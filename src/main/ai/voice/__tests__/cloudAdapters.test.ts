@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { customFetch } from '@main/ai/utils/customFetch'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
-import { SpeechInputKind, TranscriptionInputKind, type SpeechTextEvent } from '@shared/ai/voice'
+import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, type SpeechTextEvent } from '@shared/ai/voice'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY, createUniqueModelId } from '@shared/data/types/model'
 
@@ -423,6 +423,65 @@ describe('cloud voice execution', () => {
       app: { appid: 'app-id' },
       audio: { encoding: 'pcm', voice_type: 'legacy', rate: 24000 },
       request: { model: 'seed-tts-1.1', operation: 'query' }
+    })
+  })
+
+  it('preserves Volcengine V3 TTS legacy X-Api-App-Id header and filters incompatible Seed voices', async () => {
+    const id = configure(
+      'volcengine-speech',
+      'seed-tts-2.0',
+      MODEL_CAPABILITY.AUDIO_GENERATION,
+      'https://openspeech.example',
+      { 'X-Api-App-Id': 'legacy-app-id' }
+    )
+    fetchMock.mockResolvedValue(new Response('{"code":20000000,"data":"AEA="}\n'))
+    const execution = startCloudSpeech(
+      id,
+      { kind: SpeechInputKind.Text, text: '你好' },
+      { voice: 'zh_female_vv_uranus_bigtts' }
+    )
+    await expect(Array.fromAsync((await execution.output).chunks)).resolves.toHaveLength(1)
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers)
+    expect(headers.get('X-Api-App-Id')).toBe('legacy-app-id')
+    expect(headers.get('X-Api-Access-Key')).toBe(key)
+    expect(headers.get('X-Api-Key')).toBeNull()
+
+    const voices20 = await listCloudVoices(id)
+    expect(voices20.map((v) => v.id)).toContain('zh_female_vv_uranus_bigtts')
+    expect(voices20.map((v) => v.id)).not.toContain('zh_female_cancan_mars_bigtts')
+
+    const id11 = configure(
+      'volcengine-speech',
+      'seed-tts-1.1',
+      MODEL_CAPABILITY.AUDIO_GENERATION,
+      'https://openspeech.example',
+      { 'X-Api-App-Id': 'legacy-app-id' }
+    )
+    const voices11 = await listCloudVoices(id11)
+    expect(voices11.map((v) => v.id)).toContain('zh_female_cancan_mars_bigtts')
+    expect(voices11.map((v) => v.id)).not.toContain('zh_female_vv_uranus_bigtts')
+  })
+
+  it('rejects non-loopback HTTP endpoints in status checks and exposes speech streaming capabilities', () => {
+    const insecure = configure(
+      'custom-remote',
+      'whisper-1',
+      MODEL_CAPABILITY.AUDIO_TRANSCRIPT,
+      'http://remote.example.com/v1'
+    )
+    expect(getCloudVoiceStatus(insecure)).toEqual({ status: 'failed', reason: 'invalid_request' })
+
+    const speechId = configure(
+      'openai',
+      'gpt-4o-mini-tts',
+      MODEL_CAPABILITY.AUDIO_GENERATION,
+      'https://api.openai.com/v1'
+    )
+    expect(resolveCloudSpeechConfiguration({ modelId: speechId, language: 'en-US' })).toMatchObject({
+      status: { status: 'ready' },
+      capabilities: {
+        speech: expect.arrayContaining([{ input: SpeechInputKind.TextStream, output: SpeechOutputKind.PcmStream }])
+      }
     })
   })
 })

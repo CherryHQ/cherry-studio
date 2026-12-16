@@ -348,7 +348,6 @@ const ollamaFetcher: ModelFetcher = {
 const GEMINI_REALTIME_METADATA: Partial<Model> = voiceModelMetadata(['realtime-s2s'])
 
 const GEMINI_MODEL_TYPES: Array<{ methods: string[]; metadata: Partial<Model> | null }> = [
-  { methods: ['bidiGenerateContent'], metadata: GEMINI_REALTIME_METADATA },
   { methods: ['predictLongRunning', 'bidiGenerateMusic'], metadata: null },
   {
     methods: ['embedContent', 'batchEmbedContents', 'asyncBatchEmbedContent'],
@@ -375,13 +374,16 @@ function getGeminiModelMetadata(
   model: z.infer<typeof GeminiModelsResponseSchema>['models'][number]
 ): Partial<Model> | null {
   const id = (model.name.startsWith('models/') ? model.name.slice(7) : model.name).toLowerCase()
-  if (EXCLUDED_GEMINI_MODEL_KEYWORDS.some((keyword) => id.includes(keyword))) return null
+  if (EXCLUDED_GEMINI_MODEL_KEYWORDS.some((keyword) => id.includes(keyword)) || isUnsupportedRealtimeModel(id)) {
+    return null
+  }
 
   const methods = model.supportedGenerationMethods ?? []
-  const voice = classifyVoiceModel('gemini', id)
-  const type = GEMINI_MODEL_TYPES.find((entry) => entry.methods.some((method) => methods.includes(method)))
-  if (type?.metadata === GEMINI_REALTIME_METADATA || type?.metadata === null) return type.metadata
+  const voice = classifyVoiceModel('gemini', id, methods)
   if (voice.includes('realtime-s2s')) return GEMINI_REALTIME_METADATA
+  if (methods.includes('bidiGenerateContent')) return null
+  const type = GEMINI_MODEL_TYPES.find((entry) => entry.methods.some((method) => methods.includes(method)))
+  if (type?.metadata === null) return null
   if (methods.length === 0) return {}
   return type?.metadata ?? null
 }
