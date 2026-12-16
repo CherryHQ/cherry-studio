@@ -26,6 +26,8 @@ A set of metric cards at the top:
 
 The **Daily Activity** heatmap below displays usage intensity by day. You can switch between **Token / Cost** dimensions; darker colors indicate higher usage for that day.
 
+<a id="explore--analysis"></a>
+
 ### Analysis
 
 In **Analysis**, you can break down usage by **Group by** (Provider / Model / API key / Source), select a **Metric** (Tokens / Requests / Cost), choose a **Chart** (**Bar / Line / Pie**), and adjust **Granularity** (**Total / Daily / Weekly / Monthly**) to view distribution and trends.
@@ -34,7 +36,7 @@ In **Analysis**, you can break down usage by **Group by** (Provider / Model / AP
 
 **Requests** lists individual request records, helping you identify which requests generated the primary consumption.
 
-> Want to filter specific requests? Click a data point in the **Analysis** chart to filter **Requests** to that period or group. Click the clear (`×`) button on the filter badge next to **Requests** to return.
+> Want to filter specific requests? Click a named group or time-period data point in the **Analysis** chart to filter **Requests** to that period or group (the aggregate **Other** bucket cannot filter requests in **Total** mode). Click the clear (`×`) button on the filter badge next to **Requests** to return.
 
 {% hint style="info" %}
 Costs are **estimated values**: they are converted based on the model's public pricing. Actual billing is subject to the invoices from each model provider. Free models and local models do not incur costs.
