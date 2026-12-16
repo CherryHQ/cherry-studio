@@ -140,6 +140,183 @@ describe('useSmoothStream', () => {
     expect(rafCallbacks.size).toBe(0)
   })
 
+  describe('held word streams', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    function wordStream() {
+      const onUpdate = vi.fn()
+      return { onUpdate, ...renderHook(() => useSmoothStream({ onUpdate, unit: 'word', markdown: true })) }
+    }
+
+    it('reveals a held first word despite repeated updates and preserves its suffix on completion', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.update('HELD_RESPONSE', false)
+        vi.advanceTimersByTime(200)
+        result.current.update('HELD_RESPONSE', false)
+        vi.advanceTimersByTime(49)
+      })
+      expect(rafCallbacks.size).toBe(0)
+      expect(onUpdate).not.toHaveBeenCalled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('HELD_RESPONSE')
+      act(() => {
+        result.current.addChunk('S and ')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('HELD_RESPONSES and ')
+      act(() => {
+        result.current.update('HELD_RESPONSES and more', true)
+        tick(16, 20)
+      })
+      expect(lastText(onUpdate)).toBe('HELD_RESPONSES and more')
+    })
+
+    it('reveals the held tail after earlier words finish playing', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('S5 held response')
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('S5 held ')
+      act(() => {
+        vi.advanceTimersByTime(250)
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('S5 held response')
+    })
+
+    it('restarts the wait on new input and keeps rapid continuations together', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('hel')
+        vi.advanceTimersByTime(200)
+        result.current.addChunk('lo')
+        vi.advanceTimersByTime(100)
+        tick(16, 60)
+      })
+      expect(onUpdate).not.toHaveBeenCalled()
+      act(() => {
+        result.current.addChunk(' 你好')
+        tick(16, 60)
+        vi.advanceTimersByTime(100)
+        result.current.addChunk('。')
+        tick(16, 60)
+      })
+      expect(onUpdate).not.toHaveBeenCalledWith('hello 你好')
+      expect(lastText(onUpdate)).toBe('hello 你好。')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('cancels held words on reset and unmount', () => {
+      const { result, onUpdate, unmount } = wordStream()
+      act(() => {
+        result.current.addChunk('obsolete')
+        result.current.reset()
+      })
+      expect(vi.getTimerCount()).toBe(0)
+      act(() => result.current.addChunk('another'))
+      unmount()
+      act(() => {
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect(onUpdate.mock.calls).toEqual([['']])
+      expect(rafCallbacks.size).toBe(0)
+    })
+
+    it('preserves a Markdown fence split across a pause', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('``')
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect(onUpdate).not.toHaveBeenCalled()
+      act(() => {
+        result.current.addChunk('`ts\ncode\nnext')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('```ts\ncode\nnext')
+    })
+
+    it('resumes word playback after a pause midway through an empty block’s closing fence', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => result.current.addChunk('~~~txt\n~~'))
+      expect.soft(vi.getTimerCount()).toBe(0)
+      act(() => {
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect.soft(onUpdate).not.toHaveBeenCalled()
+      act(() => {
+        result.current.addChunk('~\nNext sentence ')
+        result.current.addChunk('more')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('~~~txt\n~~~\nNext sentence ')
+    })
+
+    it('waits for the opening fence and first code line to finish across pauses', () => {
+      const { result, onUpdate } = wordStream()
+      for (const chunk of ['```ts', '\nconst x = 3.14']) {
+        act(() => {
+          result.current.addChunk(chunk)
+          vi.advanceTimersByTime(500)
+          tick(16, 60)
+        })
+        expect.soft(onUpdate).not.toHaveBeenCalled()
+      }
+      act(() => {
+        result.current.addChunk('\nnext')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('```ts\nconst x = 3.14\nnext')
+    })
+
+    it('keeps code playback when a possible closing fence gains a nonblank suffix', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('```ts\ncode\n')
+        tick(16, 60)
+        result.current.addChunk('``` ')
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect.soft(lastText(onUpdate)).toBe('```ts\ncode\n')
+      act(() => {
+        result.current.addChunk('not closer\nnext')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('```ts\ncode\n``` not closer\nnext')
+    })
+
+    it('holds a partial table header across a pause until the newline', () => {
+      const { result, onUpdate } = wordStream()
+      act(() => {
+        result.current.addChunk('| City | Name')
+        vi.advanceTimersByTime(500)
+        tick(16, 60)
+      })
+      expect(onUpdate).not.toHaveBeenCalled()
+      act(() => {
+        result.current.addChunk(' |\n')
+        tick(16, 60)
+      })
+      expect(lastText(onUpdate)).toBe('| City | Name |\n')
+    })
+  })
+
   it('waits for a phrase boundary and releases the final unpunctuated phrase', () => {
     const onUpdate = vi.fn()
     const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'phrase' }))
