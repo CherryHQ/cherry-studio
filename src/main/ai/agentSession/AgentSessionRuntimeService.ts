@@ -199,7 +199,12 @@ import { AgentSessionUsageAttribution } from './AgentSessionUsageAttribution'
 import { childTimelines } from './childTimelines'
 import { validateEditedInput } from './editInput'
 import { resolveLocalContext, resolveLocalSessionBinding } from './localContext'
-import { bindNativeInput, markLocalInput, nativeOutcomeTerminal } from './nativeSubmission'
+import {
+  bindNativeInput,
+  markLocalInput,
+  nativeOutcomeTerminal,
+  normalizeWorkOutputTruncationError
+} from './nativeSubmission'
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
@@ -4581,7 +4586,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, {
         type: 'runtime-terminal',
         turn,
-        outcome: { status: 'error', error }
+        outcome: { status: 'error', error: normalizeWorkOutputTruncationError(error) }
       })
     } else if (isAbortError(error)) {
       // Expected when a turn was interrupted/closed — the connection ending is not a fault.

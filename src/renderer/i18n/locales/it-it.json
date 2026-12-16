@@ -1974,7 +1974,7 @@
   "error.ocr_detail_failed": "Il processore OCR configurato ha riscontrato un errore: {{reason}} Controlla o cambia il processore OCR in Impostazioni → Elaborazione file.",
   "error.originalError": "Errore originale",
   "error.originalMessage": "Messaggio originale",
-  "error.output_token_limit_reached": "La risposta ha raggiunto il limite di token di output prima di terminare. Anche il ragionamento rientra in questo limite. Aumenta il limite di output del modello o riduci lo sforzo di ragionamento, quindi riprova.",
+  "error.output_token_limit_reached": "La risposta si è interrotta al raggiungimento del limite di token di output. Anche il ragionamento rientra in questo limite. Chiedi al modello di continuare, aumenta il numero massimo di token di output o riduci lo sforzo di ragionamento.",
   "error.parameter": "Parametro",
   "error.prompt": "Prompt",
   "error.provider": "Fornitore",
