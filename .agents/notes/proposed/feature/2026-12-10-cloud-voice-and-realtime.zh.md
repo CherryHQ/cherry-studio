@@ -35,15 +35,15 @@ Cherry Studio 本地的语音链路（`VoiceSessionService`、`VoiceStream`、`P
 
 - 将云端 Batch STT 与流式/批量 TTS 接入 `src/main/ai/voice/execution.ts`，直接复用 `VoiceSessionService`、`VoiceStream`、`PcmPlayback` 与 `AutoReadService`。
 - 为 `VoiceSessionService` 增加互斥的 `realtime` 会话租约，与录音/朗读互斥，并在结束、窗口关闭或电源休眠时完整清理。
-- OpenAI Realtime 在 Main 申请短效 `client_secret` 后交由 Renderer `RTCPeerConnection` 直连（失败自动降级至 Main WebSocket PCM 代理）；Gemini Live 与豆包 Realtime 由 Main 代理 WebSocket，复用现有 `PcmCapture`、`VoiceStream` 与 `PcmPlayback`。
+- OpenAI Realtime 在 Main 申请短效 `client_secret` 后交由 Renderer `RTCPeerConnection` 直连（失败自动降级至 Main WebSocket PCM 代理）；Gemini Live 与豆包 Realtime 由 Main 代理 WebSocket，通过现有 `PcmCapture` 采集上行 PCM，并将解码后的下行 PCM 经 `ai.voice.realtime_event` 流式送回渲染进程的 `RealtimeAudioOutput` 播放。
 - 鉴于旧版 Chat 即将收敛至 `pi-durable`，Realtime 统一并仅挂载于 `AgentComposer`（`agent-session:<sessionId>`），采用前台语音 + 后台执行「双脑解耦」（不保留旧版 Chat 入口与 `messageService.create` `<details>` 写库路径；摄像头/屏幕流与 #15578 中非实时聊天的 `AudioBlock` 渲染不纳入本组 Stack 范围）：
   - 前台语音直接回答日常问题。仅在需要执行任务且协议支持工具时，模型才可通过 `submit_work`（`follow-up` / `steer`）委派给后台智能体，用 `get_work_status` / `stop_work` 查询或停止。用户也可从通话设置手动转交。任务经 `AiStreamManager` 进入原会话，`onTurnTerminal` 通知执行结果，挂断不取消任务。
 
 ### 转写、上下文与资源边界
 
-- WebSocket（主进程代理）只采信主进程确认的轮次。WebRTC（渲染进程直连）由渲染进程按稳定标识和顺序增量同步。进程间通信每批最多 200 条，正常和异常结束共用完整去重归档。时间线记录、即时模型上下文和冷启动恢复均使用同一批轮次，后两者共用 `formatVoiceModelContext`。
+- WebSocket（主进程代理）只采信主进程确认的轮次。WebRTC（渲染进程直连）由渲染进程按稳定标识和顺序增量同步（超过 20,000 字符的单轮会按序分片传输而不截断）。进程间通信每批最多 200 条，正常和异常结束共用完整去重归档。时间线记录、即时模型上下文和冷启动恢复均使用同一批轮次，后两者共用 `formatVoiceModelContext`。
 - `AgentSessionRuntimeService` 按通话绑定时选中的分支与 `expectedContextId` 校验写入。`/clear` 或切换分支后跳过过期记录。挂断立即释放媒体租约，先用稳定的 `requestId` 在同步事务中写入 SQLite，再在事务外异步写入支持参考上下文的原生运行时。失败时只保留最近五份待重试归档，相同请求重试不重复插入消息。
-- 打开模型管理抽屉只发现模型，新增时才应用语音分类。设置页和通话设置依据提供商的 `realtimeCapabilities` 展示语言、语音活动检测灵敏度和降噪选项，隐藏选项保留偏好值。主进程在读取密钥前校验短效令牌地址，只允许 HTTPS 或本机回环 HTTP。
+- 打开模型管理抽屉只发现模型，新增时才应用语音分类。设置页和通话设置按模型维度的 `realtimeCapabilities` 展示语言、语音活动检测灵敏度和降噪选项，隐藏选项保留偏好值。主进程在读取密钥前校验短效令牌地址，只允许 HTTPS 或本机回环 HTTP。
 
 ## 已考虑的替代方案
 
