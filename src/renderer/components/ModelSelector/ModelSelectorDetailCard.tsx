@@ -374,6 +374,7 @@ function getSidePanelPlacement(
   const rightSpace = viewport.width - anchorRect.right - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
   const leftSpace = anchorRect.left - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
 
+  const targetRect = targetElement?.getBoundingClientRect()
   let mode: SidePanelPlacement['mode'] = 'outside'
   let side: HorizontalHoverCardSide
   let width: number
@@ -400,19 +401,24 @@ function getSidePanelPlacement(
         DETAIL_CARD_COLLISION_PADDING,
         viewport.width - DETAIL_CARD_COLLISION_PADDING - width
       )
-      const targetViewportLeft = side === 'right' ? maxViewportLeft : DETAIL_CARD_COLLISION_PADDING
+      // Center over the list so adjacent rows keep their leading and trailing actions.
+      let targetViewportLeft = side === 'right' ? maxViewportLeft : DETAIL_CARD_COLLISION_PADDING
+      if (targetRect && targetRect.height > 0) {
+        const centeredLeft = targetRect.left + (targetRect.width - width) / 2
+        targetViewportLeft = Math.min(maxViewportLeft, Math.max(DETAIL_CARD_COLLISION_PADDING, centeredLeft))
+      }
       insetLeft = Math.round(targetViewportLeft - anchorRect.left)
     } else {
       width = maxSpace
     }
   }
 
-  const targetRect = targetElement?.getBoundingClientRect()
   if (mode === 'inset' && targetRect && targetRect.height > 0) {
     // Round away from the row so the inset card never intercepts clicks on its favorite star.
     const belowTop = Math.ceil(targetRect.bottom - anchorRect.top)
     const aboveBottom = Math.ceil(anchorRect.height - (targetRect.top - anchorRect.top))
-    const viewportMinTop = DETAIL_CARD_COLLISION_PADDING - anchorRect.top
+    const bodyTop = targetElement?.closest('[data-selector-shell-body]')?.getBoundingClientRect().top
+    const viewportMinTop = Math.max(DETAIL_CARD_COLLISION_PADDING, bodyTop ?? 0) - anchorRect.top
     const viewportMaxBottom = viewport.height - DETAIL_CARD_COLLISION_PADDING - anchorRect.top
     const spaceBelow = Math.max(0, Math.floor(viewportMaxBottom - belowTop))
     const spaceAbove = Math.max(0, Math.floor(anchorRect.height - aboveBottom - viewportMinTop))
