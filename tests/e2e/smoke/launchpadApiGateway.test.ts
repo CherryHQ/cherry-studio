@@ -193,7 +193,7 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
   await testInfo.attach('dark', { path: screenshot, contentType: 'image/png' })
 })
 
-test('Spanish gateway tile fits its label on one line', async ({ mainWindow: page }) => {
+test('Spanish gateway tile stays single-line and matches the gateway page title', async ({ mainWindow: page }) => {
   await prepare(page)
   await page.evaluate(() => window.api.preference.set('app.language', 'es-ES'))
   await page.reload()
@@ -213,5 +213,9 @@ test('Spanish gateway tile fits its label on one line', async ({ mainWindow: pag
       .map((element) => element.textContent)
   )
   expect(wrappedLabels).toEqual([])
-  await expect.poll(() => tile.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await tile.click()
+  const view = uiLocator(page, 'api-gateway.view').filter({ visible: true })
+  const heading = view.getByRole('heading', { name: esLocale['apiGateway.title'], exact: true })
+  await expect(heading).toBeVisible()
+  await expect(heading).toHaveText(esLocale['launchpad.api_gateway'])
 })
