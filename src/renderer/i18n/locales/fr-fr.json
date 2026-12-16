@@ -7382,7 +7382,7 @@
   "title.settings": "Paramètres",
   "title.translate": "Traduire",
   "title.work": "Travail",
-  "toast.error.account": "Ouvrir les paramètres du compte",
+  "toast.error.account": "Ouvrir « $t(settings.profile.title) »",
   "toast.error.billing": "Ouvrir la facturation",
   "toast.error.configure": "Ouvrir les paramètres du fournisseur",
   "toast.error.mcp": "Voir le serveur MCP",
