@@ -90,6 +90,7 @@ interface AutoSaveQueueItem {
   providerId: string
   modelId: string
   patch: UpdateModelDto
+  tierIds?: (symbol | undefined)[]
 }
 
 export default function EditModelDrawer({ providerId, open, model: modelProp, onClose }: EditModelDrawerProps) {
@@ -119,6 +120,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [maxInputTokens, setMaxInputTokens] = useState<number | null>(null)
   const [maxOutputTokens, setMaxOutputTokens] = useState<number | null>(null)
   const [pricing, setPricing] = useState<Model['pricing']>()
+  const [tierIds, setTierIds] = useState<(symbol | undefined)[]>([])
+  const [savedTierIds, setSavedTierIds] = useState<Set<symbol>>(new Set())
   const [failedPricing, setFailedPricing] = useState<Model['pricing']>()
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
@@ -157,6 +160,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setMaxInputTokens(model.maxInputTokens ?? null)
     setMaxOutputTokens(model.maxOutputTokens ?? null)
     setPricing(model.pricing)
+    setTierIds([])
+    setSavedTierIds(new Set())
     setInitializedModel(model)
   }, [model, open])
 
@@ -286,6 +291,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
         try {
           await handleUpdateModel(item)
+          const saved = item.tierIds?.filter((id) => id !== undefined)
+          if (saved?.length) setSavedTierIds((current) => new Set([...current, ...saved]))
         } catch {
           if (item.patch.pricing) setFailedPricing(item.patch.pricing)
           toast.error(t('common.error'))
@@ -297,7 +304,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   }, [handleUpdateModel, t])
 
   const autoSave = useCallback(
-    (overrides?: BuildPatchOverrides) => {
+    (overrides?: BuildPatchOverrides, pricingTierIds?: (symbol | undefined)[]) => {
       if (!model) {
         return
       }
@@ -306,13 +313,16 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       const item: AutoSaveQueueItem = {
         providerId: model.providerId ?? providerId,
         modelId,
-        patch: buildPatch(overrides)
+        patch: buildPatch(overrides),
+        tierIds: pricingTierIds
       }
       const queueKey = `${item.providerId}/${item.modelId}`
       const pendingItem = autoSavePendingItemsRef.current.get(queueKey)
       autoSavePendingItemsRef.current.set(
         queueKey,
-        pendingItem ? { ...item, patch: { ...pendingItem.patch, ...item.patch } } : item
+        pendingItem
+          ? { ...item, tierIds: pricingTierIds ?? pendingItem.tierIds, patch: { ...pendingItem.patch, ...item.patch } }
+          : item
       )
       void processAutoSaveQueue()
     },
@@ -320,9 +330,10 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   )
 
   const handlePricingCommit = useCallback(
-    (pricing: NonNullable<Model['pricing']>) => {
+    (pricing: NonNullable<Model['pricing']>, ids: (symbol | undefined)[]) => {
       setPricing(pricing)
-      autoSave({ pricing })
+      setTierIds(ids)
+      autoSave({ pricing }, ids)
     },
     [autoSave]
   )
@@ -597,6 +608,8 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 <ModelPricingFields
                   key={`${providerId}:${model.id}`}
                   pricing={pricing}
+                  tierIds={tierIds}
+                  savedTierIds={savedTierIds}
                   retrySave={!!pricing && pricing === failedPricing}
                   onCommit={handlePricingCommit}
                 />

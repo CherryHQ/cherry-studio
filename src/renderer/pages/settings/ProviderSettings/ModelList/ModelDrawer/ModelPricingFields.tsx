@@ -41,7 +41,9 @@ import {
 interface ModelPricingFieldsProps {
   retrySave: boolean
   pricing: Model['pricing']
-  onCommit: (pricing: NonNullable<Model['pricing']>) => void
+  tierIds: (symbol | undefined)[]
+  savedTierIds: ReadonlySet<symbol>
+  onCommit: (pricing: NonNullable<Model['pricing']>, ids: (symbol | undefined)[]) => void
 }
 
 interface TierPriceFieldProps {
@@ -264,7 +266,7 @@ function translateErrors(errors: ModelPricingDraftErrors, t: TFunction) {
   )
 }
 
-export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricingFieldsProps) {
+export function ModelPricingFields({ pricing, retrySave, tierIds, savedTierIds, onCommit }: ModelPricingFieldsProps) {
   const { t } = useTranslation()
   const [unit, setUnit] = useState<'token' | 'image'>(() =>
     getModelImagePriceDraft(pricing) === '' ? 'token' : 'image'
@@ -273,18 +275,26 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
   const [imageError, setImageError] = useState<ModelPricingDraftError>()
   const currencySymbol = getModelPricingCurrencySymbol(pricing)
   const [blockedCurrency, setBlockedCurrency] = useState<ModelPricingCurrencySymbol | null>(null)
-  const [draft, setDraft] = useState<ModelPricingDraft>(() => createModelPricingDraft(pricing))
+  const [draft, setDraft] = useState<ModelPricingDraft>(() => ({
+    tiers: createModelPricingDraft(pricing).tiers.map((tier, index) => ({ ...tier, draftId: tierIds[index] }))
+  }))
   const [errors, setErrors] = useState<ModelPricingDraftErrors>(() => draft.tiers.map(() => ({})))
 
   const commitImagePrice = (nextPrice?: string, nextCurrencySymbol = currencySymbol) => {
     const result = buildModelImagePricing(pricing, nextCurrencySymbol, nextPrice)
     if (nextPrice !== undefined) setImageError(result.error)
-    if (result.pricing) onCommit(result.pricing)
+    if (result.pricing) onCommit(result.pricing, tierIds)
   }
 
   const commitDraft = useCallback(
     (nextDraft: ModelPricingDraft, nextCurrencySymbol: ModelPricingCurrencySymbol = currencySymbol) => {
-      const result = buildModelPricingFromDraft(pricing, nextDraft, nextCurrencySymbol)
+      // Protect saved and in-flight tiers, but allow clearing a new tier after its write failed.
+      const tiers = nextDraft.tiers.map((tier) =>
+        tier.draftId && (savedTierIds.has(tier.draftId) || (!retrySave && tierIds.includes(tier.draftId)))
+          ? { ...tier, draftId: undefined }
+          : tier
+      )
+      const result = buildModelPricingFromDraft(pricing, { tiers }, nextCurrencySymbol)
       setErrors(result.errors)
       if (!result.pricing) {
         return false
@@ -292,23 +302,28 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
 
       setBlockedCurrency(null)
       const normalizedDraft = createModelPricingDraft(result.pricing)
-      if (nextDraft.tiers.slice(0, normalizedDraft.tiers.length).some((tier) => !tier.committed)) {
-        setDraft({
-          ...nextDraft,
-          tiers: [...normalizedDraft.tiers, ...nextDraft.tiers.slice(normalizedDraft.tiers.length)]
-        })
-      }
-
+      const submitted = nextDraft.tiers.slice(0, normalizedDraft.tiers.length)
       if (
         retrySave ||
         nextCurrencySymbol !== currencySymbol ||
         !isEqual(normalizedDraft, createModelPricingDraft(pricing))
       ) {
-        onCommit(result.pricing)
+        onCommit(
+          result.pricing,
+          submitted.map((tier) => tier.draftId)
+        )
+      } else if (submitted.some((tier, index) => tier.draftId !== tierIds[index])) {
+        // Replacing a tier with an identical row needs no write. Keep the original row's save status.
+        setDraft({
+          tiers: [
+            ...submitted.map((tier, index) => ({ ...tier, draftId: tierIds[index] })),
+            ...nextDraft.tiers.slice(submitted.length)
+          ]
+        })
       }
       return true
     },
-    [currencySymbol, onCommit, pricing, retrySave]
+    [currencySymbol, onCommit, pricing, retrySave, savedTierIds, tierIds]
   )
 
   const handleTierChange = useCallback((tierIndex: number, field: ModelPricingDraftField, value: string) => {
