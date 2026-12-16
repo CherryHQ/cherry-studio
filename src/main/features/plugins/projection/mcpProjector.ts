@@ -32,12 +32,12 @@ function makeLegacyPluginServerRef(pluginId: string, serverKey: string): string 
 function toProjectedInput(
   pluginId: string,
   server: ParsedPluginMcpServer,
-  enabled: boolean
+  isActive: boolean
 ): PluginProjectedMcpServerInput {
   return {
     name: server.name,
     type: server.type,
-    isActive: enabled,
+    isActive,
     description: server.description,
     logoUrl: server.logoUrl,
     provider: server.provider,
@@ -93,17 +93,21 @@ export function applyPluginMcpProjectionTx(
   for (const server of servers) {
     const prev =
       existingByComponentKey.get(server.key) ?? existingByLegacyRef.get(makeLegacyPluginServerRef(pluginId, server.key))
-    const input = toProjectedInput(pluginId, server, enabled)
     let targetId: string
 
     if (prev) {
       desiredIds.add(prev.id)
-      mcpServerService.updatePluginProjectedTx(tx, prev.id, input)
+      // Preserve the user's per-server toggle across upgrades while a disabled plugin still forces servers off.
+      mcpServerService.updatePluginProjectedTx(
+        tx,
+        prev.id,
+        toProjectedInput(pluginId, server, enabled && prev.isActive)
+      )
       updatedIds.push(prev.id)
       serverIds.push(prev.id)
       targetId = prev.id
     } else {
-      const created = mcpServerService.createPluginProjectedTx(tx, input)
+      const created = mcpServerService.createPluginProjectedTx(tx, toProjectedInput(pluginId, server, enabled))
       desiredIds.add(created.id)
       createdIds.push(created.id)
       serverIds.push(created.id)

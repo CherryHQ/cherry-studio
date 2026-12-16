@@ -317,10 +317,18 @@ describe('PluginManagerService (SQLite integration)', () => {
     const upgradedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
     expect(upgradedSkills.map((s) => s.name)).toEqual(['acme-deploy'])
     expect(upgradedSkills[0].isGlobalEnabled).toBe(false)
+    expect(mcpServerService.listBySourcePluginId('acme-tools').every((s) => !s.isActive)).toBe(true)
     const upgradedCatalog = await manager.listCatalog()
     const upgradedEntry = upgradedCatalog.find((entry) => entry.id === 'acme-tools')
     expect(upgradedEntry?.version).toBe('1.1.0')
     expect(upgradedEntry?.skills.map((s) => s.name)).toEqual(['acme-deploy'])
+
+    // 4b. Re-enable cascades back to all projected MCP servers and refreshes tools
+    refreshToolsSpy.mockClear()
+    await manager.setEnabled('acme-tools', true)
+    expect(pluginInstallationService.getById('acme-tools')?.installState).toBe('installed-enabled')
+    expect(mcpServerService.listBySourcePluginId('acme-tools').every((s) => s.isActive)).toBe(true)
+    expect(refreshToolsSpy).toHaveBeenCalledTimes(2)
 
     // 5. Clear Data purges plugin_kv & data dir while preserving packages/ and user-assets/
     pluginStorageService.setKv('acme-tools', 'state.key', 'value')
@@ -342,6 +350,107 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
     expect(removeServerSpy).toHaveBeenCalledTimes(2)
     expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
+  })
+
+  it('preserves a user-disabled MCP server across an enabled-plugin upgrade', async () => {
+    const v1Dir = path.join(tempRoot, 'source-acme-v1')
+    createSamplePackage(v1Dir, { version: '1.0.0' })
+
+    const v1Preview = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    expect(v1Preview.isUpgrade).toBe(false)
+    await manager.confirmInstall(v1Preview.previewId, 'win-1')
+
+    const v1Components = pluginComponentService.listByPluginAndKind('acme-tools', 'mcp')
+    const v1TargetByKey = new Map(v1Components.map((c) => [c.componentKey, c.targetId]))
+    const docsV1Id = v1TargetByKey.get('docs')!
+    const runnerV1Id = v1TargetByKey.get('runner')!
+    expect(docsV1Id).toBeTruthy()
+    expect(runnerV1Id).toBeTruthy()
+
+    // User disables one projected MCP server through the same service the UI uses
+    mcpServerService.update(docsV1Id, { isActive: false })
+    expect(mcpServerService.getById(docsV1Id)?.isActive).toBe(false)
+
+    // Upgrade to v2: keeps docs (with updated URL) and runner, adds a new server key "extra"
+    const v2Dir = path.join(tempRoot, 'source-acme-v2')
+    createSamplePackage(v2Dir, { version: '2.0.0' })
+    writeFile(
+      v2Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: 'streamable-http',
+            url: 'https://docs.acme.example/v2/mcp'
+          },
+          runner: {
+            command: './bin/mcp.js',
+            args: ['--data', '${PLUGIN_DATA}'],
+            cwd: './bin'
+          },
+          extra: {
+            type: 'streamable-http',
+            url: 'https://extra.acme.example/mcp'
+          }
+        }
+      })
+    )
+
+    const v2Preview = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    expect(v2Preview.isUpgrade).toBe(true)
+    await manager.confirmInstall(v2Preview.previewId, 'win-1')
+
+    const v2Components = pluginComponentService.listByPluginAndKind('acme-tools', 'mcp')
+    const v2TargetByKey = new Map(v2Components.map((c) => [c.componentKey, c.targetId]))
+    expect(v2TargetByKey.get('docs')).toBe(docsV1Id)
+    expect(v2TargetByKey.get('runner')).toBe(runnerV1Id)
+    const extraV2Id = v2TargetByKey.get('extra')!
+    expect(extraV2Id).toBeTruthy()
+
+    const v2ById = new Map(mcpServerService.listBySourcePluginId('acme-tools').map((s) => [s.id, s]))
+    expect(v2ById.get(docsV1Id)?.isActive).toBe(false)
+    expect(v2ById.get(docsV1Id)?.baseUrl).toBe('https://docs.acme.example/v2/mcp')
+    expect(v2ById.get(runnerV1Id)?.isActive).toBe(true)
+    expect(v2ById.get(extraV2Id)?.isActive).toBe(true)
+
+    // Restart persistence: fresh DB read still reflects the disabled server
+    const freshRead = mcpServerService.listBySourcePluginId('acme-tools')
+    expect(freshRead.find((s) => s.id === docsV1Id)?.isActive).toBe(false)
+
+    // Newly declared server can be toggled off and stays off across a subsequent upgrade
+    mcpServerService.update(extraV2Id, { isActive: false })
+    const v3Dir = path.join(tempRoot, 'source-acme-v3')
+    createSamplePackage(v3Dir, { version: '3.0.0' })
+    writeFile(
+      v3Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: 'streamable-http',
+            url: 'https://docs.acme.example/v3/mcp'
+          },
+          runner: {
+            command: './bin/mcp.js',
+            args: ['--data', '${PLUGIN_DATA}'],
+            cwd: './bin'
+          },
+          extra: {
+            type: 'streamable-http',
+            url: 'https://extra.acme.example/v3/mcp'
+          }
+        }
+      })
+    )
+
+    const v3Preview = await manager.previewInstall({ kind: 'local_dir', target: v3Dir }, 'win-1')
+    expect(v3Preview.isUpgrade).toBe(true)
+    await manager.confirmInstall(v3Preview.previewId, 'win-1')
+
+    const v3ById = new Map(mcpServerService.listBySourcePluginId('acme-tools').map((s) => [s.id, s]))
+    expect(v3ById.get(docsV1Id)?.isActive).toBe(false)
+    expect(v3ById.get(runnerV1Id)?.isActive).toBe(true)
+    expect(v3ById.get(extraV2Id)?.isActive).toBe(false)
   })
 
   it('rejects confirmInstall when staged files are modified after preview (digest pin)', async () => {

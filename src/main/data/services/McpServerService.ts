@@ -347,7 +347,10 @@ export class McpServerService {
     return rowToMcpServer(row)
   }
 
-  /** Replace all package-managed fields explicitly (setting omitted ones to NULL) while keeping user settings. */
+  /**
+   * Replace all package-managed fields (omitted ones to NULL); `isActive` is caller-supplied
+   * (the plugin projector passes `enabled && prev.isActive` so user-disabled servers survive an upgrade).
+   */
   updatePluginProjectedTx(tx: DbOrTx, id: string, input: PluginProjectedMcpServerInput): McpServer {
     this.validateName(input.name)
     const [row] = tx
