@@ -27,11 +27,11 @@ afterEach(() => {
 })
 
 describe('archiving a bound conversation', () => {
-  function open() {
+  function open(taskNames: readonly string[] = ['Daily digest']) {
     render(<PopupHost />)
     let result!: Promise<BoundConversationArchiveChoice>
     act(() => {
-      result = boundConversationArchivePopup.show({ conversationName: 'Inbox', taskName: 'Daily digest' })
+      result = boundConversationArchivePopup.show({ conversationName: 'Inbox', taskNames })
     })
     return result
   }
@@ -63,6 +63,19 @@ describe('archiving a bound conversation', () => {
 
     await user.click(await screen.findByRole('checkbox', { name: 'Also delete this scheduled task' }))
     expect(screen.getByText(/Restoring the conversation won't bring them back/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Archive' }))
+    await expect(result).resolves.toEqual({ deleteTask: true })
+  })
+
+  // Catches a conversation bound by several tasks naming only one, or offering to delete only one.
+  it('names every bound task and offers to delete them all', async () => {
+    const user = userEvent.setup()
+    const result = open(['Daily digest', 'Inbox check'])
+
+    const dialog = await screen.findByRole('dialog', { name: /^Archive\s+Inbox\s*\?$/ })
+    expect(dialog).toHaveTextContent(/bound to scheduled tasks Daily digest and Inbox check/)
+    await user.click(screen.getByRole('checkbox', { name: 'Also delete these scheduled tasks' }))
+    expect(screen.getByText(/The tasks and their run history will be deleted/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Archive' }))
     await expect(result).resolves.toEqual({ deleteTask: true })
   })

@@ -119,7 +119,7 @@ describe('useTaskConversations', () => {
     const getCalls: string[] = []
     vi.spyOn(dataApiService, 'get').mockImplementation((async (path: string) => {
       getCalls.push(path)
-      if (path === '/agent-task-conversations') return [task]
+      if (path === '/agent-task-conversations') return [task, { ...task, id: 'weekly', name: 'Weekly report' }]
       if (path === '/agent-task-runs/attention') return attention
       return undefined
     }) as never)
@@ -142,12 +142,13 @@ describe('useTaskConversations', () => {
       { wrapper: Wrapper }
     )
 
-    await waitFor(() =>
-      expect(result.current.first.get('conv-1')?.run).toEqual({
+    await waitFor(() => {
+      expect(result.current.first.get('conv-1')?.map(({ task: item }) => item.id)).toEqual(['daily', 'weekly'])
+      expect(result.current.first.get('conv-1')?.[0]?.run).toEqual({
         taskId: 'daily',
         startedAt: '2026-12-16T09:55:00Z'
       })
-    )
+    })
     expect(result.current.disabled.size).toBe(0)
 
     getCalls.length = 0
