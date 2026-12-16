@@ -56,7 +56,7 @@ export function useCherryCloudSubscriptionReminder(): void {
             return
           toast.info(
             t('settings.subscription.default_model_switched', {
-              model: model?.name ?? parseUniqueModelId(defaultModelId).modelId
+              model: model?.name?.trim() ? model.name : parseUniqueModelId(defaultModelId).modelId
             })
           )
         })
