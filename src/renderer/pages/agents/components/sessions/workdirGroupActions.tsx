@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 import { FolderOpen, Pin, PinOff, SquarePen, Trash2 } from 'lucide-react'
 
+import type { ActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import {
   type ActionDescriptor,
   projectMenu,
@@ -100,4 +101,14 @@ export async function executeWorkdirGroupAction(
   if (!command || !Object.hasOwn(handlers, command)) return false
   await handlers[command](context)
   return true
+}
+
+export function workdirGroupMenu(context: WorkdirGroupActionContext): ActionMenu {
+  return {
+    location: 'workspace.group.context',
+    target: { resourceId: context.group.id },
+    ids: allowedCommand.commandIds,
+    read: () => resolveWorkdirGroupActions(context),
+    run: (action) => executeWorkdirGroupAction(action, context)
+  }
 }

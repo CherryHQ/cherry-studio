@@ -2,63 +2,194 @@ import i18n, { type i18n as I18nInstance } from 'i18next'
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { Disposable } from '@cherrystudio/plugin-sdk'
+import {
+  type Disposable,
+  toDisposable,
+  assertValidPluginId,
+  PluginError,
+  PluginErrorCode
+} from '@cherrystudio/plugin-sdk'
 import {
   getPluginI18nNamespace,
   normalizePluginLocale,
   type PluginI18nBundle,
   type PluginI18nLoader,
-  UiPluginRegistry
+  type UiPluginModule,
+  type ExtensionPoint,
+  isDefinedUiPlugin
 } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
+import { pluginCommandHost } from '@renderer/services/command'
 
-import { pluginContributionBridge } from './pluginContributionBridge'
-import { loadPluginManifest } from './pluginManifest'
+import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
+import { parseUiManifest } from './pluginManifest'
 import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
+import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
-const logger = loggerService.withContext('PluginI18nBridge')
+export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
+
+const logger = loggerService.withContext('UiPluginRegistry')
 const FALLBACK_LOCALE = 'en-US'
 
-export const uiPluginRegistry = new UiPluginRegistry(pluginContributionBridge)
+function notify(listener: () => void) {
+  try {
+    listener()
+  } catch (error) {
+    logger.error('Plugin subscriber failed', error as Error)
+  }
+}
 
-export class InstalledUiPlugins {
-  private readonly generations = new Map<string, symbol>()
-  private readonly registrations = new Map<string, Disposable>()
+export class UiPluginRegistry {
+  private sequence = 0
+  private modules = new Map<string, UiRegistration>()
+  private snapshot = projectUi(this.modules, 0)
+  private readonly listeners = new Set<() => void>()
+  private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
+  private readonly revisions = new Map<string, { revision: number }>()
 
-  constructor(private readonly registry: UiPluginRegistry = uiPluginRegistry) {}
+  constructor(private readonly commands?: typeof pluginCommandHost) {}
 
-  async sync({ id, installState }: { id: string; installState: string }, initial = false) {
-    if (initial && this.generations.has(id)) return
-    const generation = Symbol(id)
-    this.generations.set(id, generation)
-    this.registrations.get(id)?.dispose()
-    this.registrations.delete(id)
-    const enabled = installState === 'installed-enabled'
-    try {
-      if (this.registry.isRegistered(id)) {
-        if (enabled) this.registry.enablePlugin(id)
-        else this.registry.disablePlugin(id)
-        return
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  readonly getSnapshot = () => this.snapshot.summary
+
+  getExtensions<T>(point: ExtensionPoint<T>): readonly RegisteredExtension<T>[] {
+    const slot = this.snapshot.slots.get(point.id)
+    return slot?.point === point ? (slot.entries as RegisteredExtension<T>[]) : []
+  }
+  getSettingsPage(id: string) {
+    return this.snapshot.settings.get(id)
+  }
+  isRegistered(id: string) {
+    return this.modules.has(id)
+  }
+  isEnabled(id: string) {
+    return !!this.modules.get(id)?.active
+  }
+
+  onI18nChange(listener: (event: PluginI18nChangeEvent) => void) {
+    this.i18nListeners.add(listener)
+    for (const event of this.snapshot.locales.values()) notify(() => listener(event))
+    return toDisposable(() => {
+      this.i18nListeners.delete(listener)
+    })
+  }
+
+  private publish(id: string, next?: UiRegistration) {
+    const previous = this.modules.get(id)
+    const candidate = new Map(this.modules)
+    if (next) candidate.set(id, next)
+    else candidate.delete(id)
+    const snapshot = projectUi(candidate, this.snapshot.summary.version + 1)
+    const hadLocale = this.snapshot.locales.has(id)
+    const updateCommands = this.snapshot.commandOwners.has(id) || snapshot.commandOwners.has(id)
+    this.modules = candidate
+    this.snapshot = snapshot
+    if (updateCommands) this.commands?.replace(snapshot.commands)
+    const event = snapshot.locales.get(id)
+    if (event || hadLocale)
+      for (const listener of this.i18nListeners) notify(() => listener(event ?? { type: 'dispose', pluginId: id }))
+    for (const listener of this.listeners) notify(listener)
+    if (previous?.active !== next?.active) previous?.active?.store.dispose()
+  }
+
+  private activate(module: UiModule) {
+    const record: UiRegistration = { module }
+    record.active = activateUiPlugin(
+      module,
+      () => ++this.sequence,
+      () => {
+        if (this.modules.get(module.id) === record) this.publish(module.id, record)
       }
-      if (!enabled) return
-      const source = await ipcApi.request('plugin.ui_manifest', { pluginId: id })
-      if (!source || this.generations.get(id) !== generation) return
-      const module = loadPluginManifest(source)
-      if (module.id !== id || module.execution === 'trusted-worker') return
-      this.registrations.set(id, this.registry.registerPlugin(module))
-    } catch {
-      logger.warn('Failed to register installed plugin UI', { pluginId: id })
+    )
+    try {
+      this.publish(module.id, record)
+    } catch (error) {
+      if (this.modules.get(module.id) !== record) record.active.store.dispose()
+      throw error
     }
   }
 
-  dispose() {
-    this.generations.clear()
-    for (const registration of this.registrations.values()) registration.dispose()
-    this.registrations.clear()
+  registerPlugin(module: UiPluginModule, { enabled = true } = {}): Disposable {
+    if (!isDefinedUiPlugin(module)) throw new Error('Unvalidated UI module')
+    assertValidPluginId(module.id)
+    return this.install(module, enabled)
+  }
+
+  registerManifest(source: unknown, activate?: Activate): Disposable {
+    const module = parseUiManifest(source)
+    if ((module.execution !== 'trusted-worker' && activate) || (module.actions?.commands.length && !activate))
+      throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Invalid manifest loader')
+    return this.install({ ...module, activate }, true)
+  }
+
+  private install(module: UiModule, enabled: boolean) {
+    const { id } = module
+    if (this.modules.has(id)) throw new Error(`UI plugin "${id}" is already registered`)
+    if (enabled) this.activate(module)
+    else this.publish(id, { module })
+    return toDisposable(() => {
+      if (this.modules.get(id)?.module === module) this.publish(id)
+    })
+  }
+
+  enablePlugin(id: string) {
+    const previous = this.modules.get(id)
+    if (previous && !previous.active) this.activate(previous.module)
+  }
+
+  disablePlugin(id: string) {
+    const previous = this.modules.get(id)
+    if (previous?.active) this.publish(id, { module: previous.module })
+  }
+
+  /** Retain removals until window teardown so an old list cannot resurrect a package. */
+  async sync({ id, installState, revision }: { id: string; installState: string; revision?: number }, initial = false) {
+    const previous = this.revisions.get(id)
+    if (previous && (revision === undefined ? initial : revision <= previous.revision)) return
+    const current = { revision: revision ?? -1 }
+    this.revisions.set(id, current)
+    const enabled = installState === 'installed-enabled'
+    const existing = this.modules.get(id)
+    const builtin = existing && 'setup' in existing.module
+    try {
+      if (builtin) {
+        if (enabled) this.enablePlugin(id)
+        else this.disablePlugin(id)
+        return
+      }
+      const source = enabled ? await ipcApi.request('plugin.ui_manifest', { pluginId: id }) : null
+      if (this.revisions.get(id) !== current) return
+      const module = source ? parseUiManifest(source) : undefined
+      if (module?.id === id && module.execution !== 'trusted-worker') this.activate(module)
+      else if (existing) this.publish(id)
+    } catch (error) {
+      if (this.revisions.get(id) !== current) return
+      if (!builtin && this.modules.has(id)) this.publish(id)
+      logger.warn('Failed to register plugin UI', { pluginId: id, error })
+    }
+  }
+
+  releaseInstallations() {
+    for (const id of this.revisions.keys()) {
+      const entry = this.modules.get(id)
+      if (entry && !('setup' in entry.module)) this.publish(id)
+    }
+    this.revisions.clear()
   }
 }
+
+export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
+  return useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot)
+}
+
+export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
 
 /** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId`. */
 export function clearPluginUiPersistCache(pluginId: string): void {

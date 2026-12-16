@@ -98,10 +98,10 @@ export function forkTargets(
       }
     ],
     renderIcon: (key) => (key === command ? <Split size={15} /> : null),
-    onCommand: async (id, origin, args) => {
+    command,
+    run: async (origin, args) => {
       if (
         !enabled ||
-        id !== command ||
         origin.sessionId !== target.sessionId ||
         origin.messageId !== target.messageId ||
         typeof args !== 'string'

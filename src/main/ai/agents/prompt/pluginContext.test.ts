@@ -33,8 +33,7 @@ describe('collectAgentPluginContext', () => {
             agentContextProviderHook,
             async (input, call) => (await handler(input, call.signal)) as AgentContextItem | null
           )
-      }),
-      { builtin: true }
+      })
     )
   }
 
@@ -53,6 +52,21 @@ describe('collectAgentPluginContext', () => {
         '<plugin_context id="zeta">\nbranch in /repo\n</plugin_context>'
       ].join('\n\n')
     )
+  })
+
+  it('drops a late contribution after the source plugin has been reactivated', async () => {
+    const pending = Promise.withResolvers<AgentContextItem>()
+    const entered = Promise.withResolvers<void>()
+    await register('fixture.late', async () => {
+      entered.resolve()
+      return pending.promise
+    })
+    const first = collectAgentPluginContext('/repo')
+    await entered.promise
+    await registry.deactivatePlugin('fixture.late')
+    await registry.activatePlugin('fixture.late')
+    pending.resolve({ id: 'stale', content: 'from the old activation' })
+    expect(await first).toBeUndefined()
   })
 
   it('adds nothing when no plugin contributes', async () => {
@@ -94,8 +108,7 @@ describe('collectAgentPluginContext', () => {
                 })
               })
           )
-      }),
-      { builtin: true }
+      })
     )
 
     const pending = collectAgentPluginContext('/repo')

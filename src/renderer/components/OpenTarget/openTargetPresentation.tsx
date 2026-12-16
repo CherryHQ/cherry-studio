@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import { AppWindow } from 'lucide-react'
 
 import { Badge } from '@cherrystudio/ui'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 import {
   type ExternalOpenTargetPathKind,
   externalOpenTargetService
@@ -44,16 +44,16 @@ export function buildOpenTargetMenuItems({
   targets: readonly ExternalOpenTarget[]
   onOpen: (target: ExternalOpenTarget) => void
   t: TFunction
-}): CommandContextMenuExtraItem[] {
+}): MenuAction[] {
   const defaultApp = targets.find((target) => target.kind === 'system_default')
   const fileManager = targets.find((target) => target.kind === 'file_manager')
   const others = targets.filter((target) => target !== defaultApp && target !== fileManager)
-  const item = (target: ExternalOpenTarget, label: string): CommandContextMenuExtraItem => ({
-    type: 'item',
+  const item = (target: ExternalOpenTarget, label: string): MenuAction => ({
+    type: 'command',
     id: `external-open-target.${target.id}`,
     label,
     icon: <OpenTargetIcon target={target} />,
-    onSelect: () => onOpen(target)
+    run: () => onOpen(target)
   })
   const revealLabel = t(
     isMac
@@ -87,7 +87,7 @@ export async function loadOpenTargetMenuItems({
   targetPath: string
   pathKind: ExternalOpenTargetPathKind
   t: TFunction
-}): Promise<readonly CommandContextMenuExtraItem[]> {
+}): Promise<readonly MenuAction[]> {
   try {
     const result = await externalOpenTargetService.list(targetPath, pathKind)
     return buildOpenTargetMenuItems({

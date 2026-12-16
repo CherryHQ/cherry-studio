@@ -1,23 +1,9 @@
-export interface AtomOptions<T> {
-  readonly persist?: 'memory' | 'plugin' | 'workspace' | 'storage'
-  readonly workspaceId?: string
-  readonly version?: number
-  readonly migrate?: (value: unknown, previousVersion: number) => T
-}
-
-export interface AtomStorage {
-  read(pluginId: string, key: string, durable: boolean): Promise<unknown>
-  write(pluginId: string, key: string, durable: boolean, value: unknown): Promise<void>
-}
-
-export interface PluginAtom<T> {
-  get(): Promise<T>
-  set(value: T): Promise<void>
-  subscribe(listener: () => void): () => void
-}
+import type { AtomOptions, PluginAtom } from '@cherrystudio/plugin-sdk/ui'
+import { cacheService } from '@data/CacheService'
+import { ipcApi } from '@renderer/ipc'
 
 /** A fresh factory per activation keeps memory values and listeners out of other plugins and generations. */
-export function createAtomFactory(pluginId: string, isDisposed: () => boolean, storage?: AtomStorage) {
+export function createAtomFactory(pluginId: string, isDisposed: () => boolean) {
   const memory = new Map<string, unknown>()
   const subscriptions = new Map<string, Set<() => void>>()
   const check = () => {
@@ -35,13 +21,17 @@ export function createAtomFactory(pluginId: string, isDisposed: () => boolean, s
       throw new Error('Invalid atom scope or version')
     const name = JSON.stringify([persist, persist === 'workspace' ? workspaceId : null, key])
     const durable = persist === 'storage'
-    if (persist !== 'memory' && !storage) throw new Error('Atom storage unavailable')
     const listeners = subscriptions.get(name) ?? new Set<() => void>()
     subscriptions.set(name, listeners)
     return {
       async get() {
         check()
-        const record = persist === 'memory' ? memory.get(name) : await storage?.read(pluginId, name, durable)
+        const record =
+          persist === 'memory'
+            ? memory.get(name)
+            : durable
+              ? await ipcApi.request('plugin.atom.read', { pluginId, key: name })
+              : cacheService.getPersist('plugin.ui_persist_cache')[pluginId]?.[name]
         check()
         if (
           !record ||
@@ -58,7 +48,12 @@ export function createAtomFactory(pluginId: string, isDisposed: () => boolean, s
         check()
         const record = { value, version }
         if (persist === 'memory') memory.set(name, record)
-        else await storage?.write(pluginId, name, durable, record)
+        else if (durable) await ipcApi.request('plugin.atom.write', { pluginId, key: name, value: record })
+        else
+          cacheService.setPersist('plugin.ui_persist_cache', (prev) => ({
+            ...prev,
+            [pluginId]: { ...prev[pluginId], [name]: record }
+          }))
         if (!isDisposed()) for (const listener of listeners) listener()
       },
       subscribe(listener) {

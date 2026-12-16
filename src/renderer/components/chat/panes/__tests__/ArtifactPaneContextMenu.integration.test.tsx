@@ -82,12 +82,12 @@ vi.mock('@renderer/components/FileTree', () => ({
     getMenuItems?: (
       node: unknown
     ) => Promise<
-      Array<{ type: string; children?: Array<{ id: string; label: string; onSelect: () => void; enabled?: boolean }> }>
+      Array<{ type: string; children?: Array<{ id: string; label: string; run: () => void; enabled?: boolean }> }>
     >
   }) => {
-    const [items, setItems] = React.useState<
-      Array<{ id: string; label: string; onSelect: () => void; enabled?: boolean }>
-    >([])
+    const [items, setItems] = React.useState<Array<{ id: string; label: string; run: () => void; enabled?: boolean }>>(
+      []
+    )
     return (
       <div data-testid="file-tree">
         {nodes.map((node) => (
@@ -101,7 +101,7 @@ vi.mock('@renderer/components/FileTree', () => ({
           </button>
         ))}
         {items.map((item) => (
-          <button type="button" key={item.id} role="menuitem" disabled={item.enabled === false} onClick={item.onSelect}>
+          <button type="button" key={item.id} role="menuitem" disabled={item.enabled === false} onClick={item.run}>
             {item.label}
           </button>
         ))}

@@ -342,8 +342,7 @@ describe('desktop Pi Durable connection', () => {
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())

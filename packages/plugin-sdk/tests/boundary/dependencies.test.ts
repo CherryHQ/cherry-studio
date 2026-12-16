@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
@@ -114,6 +114,25 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     }
   })
 
+  it('keeps Fork behind Workspace and the execution registry independent of installation policy', () => {
+    const main = '../../../../src/main/'
+    const fork = main + 'ai/agentSession/fork/'
+    const check = (file: string, forbidden: RegExp) => {
+      const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest)
+      const visit = (node: ts.Node) => {
+        if (ts.isStringLiteralLike(node)) expect(node.text, file).not.toMatch(forbidden)
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+    const files = readdirSync(new URL(fork, import.meta.url), { recursive: true })
+    for (const file of files) {
+      if (!file.endsWith('.ts') || file.includes('__tests__')) continue
+      check(fork + file, /@cherrystudio\/plugin-sdk|PluginRegistryService|services\/plugins/)
+    }
+    check(main + 'services/plugins/PluginRegistryService.ts', /PluginManagerService|features\/plugins/)
+  })
+
   // Second-Plugin Test guard: ensures the entire host plugin SDK and generic Main/Renderer host
   // plumbing stay free of concrete plugin IDs or domain-specific SPI leaks.
   it('keeps plugin-sdk and core host plugin infrastructure free of concrete plugin or domain leaks', () => {
@@ -126,9 +145,12 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '../../../../src/main/data/db/schemas/pluginStorage.ts',
       '../../../../src/main/data/services/PluginStorageService.ts',
       '../../../../src/main/services/plugins/PluginRegistryService.ts',
+      '../../../../src/main/services/plugins/HookRegistry.ts',
       '../../../../src/main/ipc/handlers/plugin.ts',
       '../../../../src/shared/ipc/schemas/plugin.ts',
       '../../../../src/renderer/services/plugins/uiPluginRegistry.ts',
+      '../../../../src/renderer/services/plugins/pluginActivation.ts',
+      '../../../../src/renderer/services/plugins/uiContributions.ts',
       '../../../../src/renderer/components/plugins/CherryPluginUiHostProvider.tsx',
       '../../../../src/renderer/pages/extensions/plugins/PluginsSettings.tsx',
       '../../../../src/renderer/pages/extensions/plugins/PluginSettingsDetail.tsx'

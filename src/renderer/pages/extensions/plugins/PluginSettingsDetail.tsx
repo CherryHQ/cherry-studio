@@ -4,13 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
-import {
-  getPluginI18nNamespace,
-  PluginScopeProvider,
-  type SettingsFieldSchema,
-  type UiPluginRegistry,
-  useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace, PluginScopeProvider, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -47,7 +41,9 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiPersistCache,
   uiPluginRegistry,
-  usePluginNamespaceTranslation
+  usePluginNamespaceTranslation,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'

@@ -5,7 +5,7 @@ import { useState } from 'react'
 
 import { Button, type RenderRowArgs } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem, type MaybePromise } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, type MaybePromise } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 
 import type { FileTreeAnimationSlot, FileTreeNode, FileTreeRenameSlot } from './types'
@@ -16,7 +16,7 @@ interface FileTreeRowProps {
   animationSlot?: FileTreeAnimationSlot
   renderRowExtras?: (node: FileTreeNode) => React.ReactNode
   renderRowDetail?: (node: FileTreeNode) => React.ReactNode
-  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly MenuAction[]>
   fileIcon?: (node: FileTreeNode) => React.ReactNode
   folderIcon?: (node: FileTreeNode, expanded: boolean) => React.ReactNode
   showFolderIcons?: boolean
@@ -168,7 +168,11 @@ export function FileTreeRow(props: FileTreeRowProps) {
   )
 
   const rowWithMenu = getMenuItems ? (
-    <CommandContextMenu location="resource.context" getExtraItems={() => getMenuItems(node)} onOpenChange={setMenuOpen}>
+    <CommandContextMenu
+      location="resource.context"
+      key={node.id}
+      resolveContributions={() => getMenuItems(node)}
+      onOpenChange={setMenuOpen}>
       {row}
     </CommandContextMenu>
   ) : (

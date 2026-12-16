@@ -1,17 +1,12 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
+import { useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
-import {
-  type AssistantGroupActionContext,
-  executeAssistantGroupAction,
-  resolveAssistantGroupActions
-} from './assistantGroupActions'
+import { type AssistantGroupActionContext, assistantGroupMenu } from './assistantGroupActions'
 
 export function AssistantGroupMoreMenu({
   assistantId,
@@ -51,55 +46,27 @@ export function AssistantGroupMoreMenu({
   onToggleSidebar: (assistantId: string) => void | Promise<void>
 }) {
   const { t } = useTranslation()
-  const binding = useMemo(() => {
-    const actionContext: AssistantGroupActionContext = {
-      assistantId,
-      assistantIconType,
-      deleteAssistantDisabled,
-      deleteTopicsDisabled,
-      disabled,
-      isGroupGrouping,
-      onDeleteAssistant,
-      onDeleteAllTopics,
-      onPermanentDeleteAssistant,
-      permanentDeleteShortcut,
-      onEdit,
-      onSetAssistantIconType,
-      onToggleGrouping,
-      onTogglePin,
-      onToggleSidebar,
-      pinned,
-      sidebarPinned,
-      t
-    }
-    return bindMenu(
-      'assistant.group.context',
-      { assistantId },
-      () => resolveAssistantGroupActions(actionContext),
-      (action) => {
-        void executeAssistantGroupAction(action, actionContext)
-      }
-    )
-  }, [
-    assistantIconType,
+  const actionContext: AssistantGroupActionContext = {
     assistantId,
+    assistantIconType,
     deleteAssistantDisabled,
     deleteTopicsDisabled,
     disabled,
     isGroupGrouping,
-    onDeleteAllTopics,
     onDeleteAssistant,
-    onEdit,
+    onDeleteAllTopics,
     onPermanentDeleteAssistant,
+    permanentDeleteShortcut,
+    onEdit,
     onSetAssistantIconType,
     onToggleGrouping,
     onTogglePin,
     onToggleSidebar,
-    permanentDeleteShortcut,
     pinned,
     sidebarPinned,
     t
-  ])
+  }
+  const binding = useActionMenu(assistantGroupMenu(actionContext))
 
   return (
     <CommandPopupMenu {...binding} align="end" side="bottom">

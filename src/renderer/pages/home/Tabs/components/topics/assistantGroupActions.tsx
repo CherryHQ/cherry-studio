@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 import { Archive, BrushCleaning, Edit3, PinIcon, PinOffIcon, Smile, Tags, Trash2 } from 'lucide-react'
 
+import type { ActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import {
   type ActionDescriptor,
   projectMenu,
@@ -151,4 +152,14 @@ export async function executeAssistantGroupAction(
   if (!command || !Object.hasOwn(handlers, command)) return false
   await handlers[command](context)
   return true
+}
+
+export function assistantGroupMenu(context: AssistantGroupActionContext): ActionMenu {
+  return {
+    location: 'assistant.group.context',
+    target: { assistantId: context.assistantId },
+    ids: allowedCommand.commandIds,
+    read: () => resolveAssistantGroupActions(context),
+    run: (action) => executeAssistantGroupAction(action, context)
+  }
 }

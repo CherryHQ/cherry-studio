@@ -4,10 +4,11 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
-import { commandService } from '@renderer/services/command'
+import { commandService, menuRegistryService } from '@renderer/services/command'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
@@ -17,44 +18,32 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () => ({
   ResourceListActionContextMenu: ({
     children,
-    getActions,
-    target
+    binding: { target, contributions, location }
   }: {
     children: ReactNode
-    getActions: () => Array<{
-      id: string
-      label: string
-      shortcut?: string
-      availability: { enabled: boolean; visible: boolean }
-      children?: Array<{
-        id: string
-        label: string
-        shortcut?: string
-        availability: { enabled: boolean; visible: boolean }
-      }>
-    }>
-    target: Parameters<typeof commandService.execute>[1]
+    binding: ReturnType<typeof menuEntries>
   }) => {
-    const renderActions = (actions: ReturnType<typeof getActions>): ReactNode =>
-      actions
-        .filter((action) => action.availability.visible)
-        .flatMap((action) => [
+    const { items } = menuRegistryService.resolve(location, target, {}, contributions)
+    const renderActions = (actions: typeof items): ReactNode =>
+      actions.map((action) => {
+        if (action.type === 'submenu') return renderActions(action.children)
+        if (action.type !== 'command') return null
+        return (
           <button
-            key={action.id}
+            key={action.command}
             type="button"
             role="menuitem"
-            disabled={!action.availability.enabled}
-            onClick={() => void commandService.execute(action.id, target, action.id)}>
+            disabled={!action.enabled}
+            onClick={() => void commandService.execute(action.command, target, action.args)}>
             {action.label}
-            {action.shortcut ? <span>{action.shortcut}</span> : null}
-          </button>,
-          ...(action.children ? [renderActions(action.children)] : [])
-        ])
-
+            {action.shortcutLabel ? <span>{action.shortcutLabel}</span> : null}
+          </button>
+        )
+      })
     return (
       <>
         {children}
-        {renderActions(getActions())}
+        {renderActions(items)}
       </>
     )
   }

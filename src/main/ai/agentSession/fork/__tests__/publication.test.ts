@@ -174,8 +174,7 @@ describe('Agent fork publication', () => {
         defineServerPlugin({
           id: target.pluginId,
           setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provider)
-        }),
-        { builtin: true }
+        })
       )
     const attachSource = async () => {
       const sourcePath = path.join(directory, 'source')
@@ -362,6 +361,54 @@ describe('Agent fork publication', () => {
       expect(provider.provision).toHaveBeenCalledOnce()
     })
 
+    it('selects the requested plugin when providers share a local id', async () => {
+      const otherProvision = vi.fn<typeof provider.provision>((input, ctx) => provider.provision(input, ctx))
+      await registry.registerPlugin(
+        defineServerPlugin({
+          id: 'fixture.other',
+          setup: (ctx) =>
+            void ctx.registerProvider(agentWorkspaceProvisionerToken, { ...provider, provision: otherProvision })
+        })
+      )
+      await register()
+      const childId = await new AgentSessionForkOperations().fork(sessionId, messageId, target)
+      expect(otherProvision).not.toHaveBeenCalled()
+      expect(agentSessionService.getById(childId).environment).toMatchObject({
+        pluginId: target.pluginId,
+        provisionerId: target.provisionerId,
+        path: childPath
+      })
+    })
+
+    it('compensates with the provider that created the directory even after its registration is replaced', async () => {
+      const replacementRollback = vi.fn(async () => {})
+      let replaceProvider!: () => void
+      await registry.registerPlugin(
+        defineServerPlugin({
+          id: target.pluginId,
+          setup(ctx) {
+            const registration = ctx.registerProvider(agentWorkspaceProvisionerToken, provider)
+            replaceProvider = () => {
+              registration.dispose()
+              ctx.registerProvider(agentWorkspaceProvisionerToken, { ...provider, rollback: replacementRollback })
+            }
+          }
+        })
+      )
+      beforeForkResult = async () => {
+        replaceProvider()
+        throw new Error('native history failed')
+      }
+
+      await expect(new AgentSessionForkOperations().fork(sessionId, messageId, target)).rejects.toThrow(
+        'native history failed'
+      )
+      expect(replacementRollback).not.toHaveBeenCalled()
+      expect(provider.rollback).toHaveBeenCalledOnce()
+      await expect(readdir(childPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readForkResources()).toEqual([])
+    })
+
     it('rejects invalid options before allocating a provider directory', async () => {
       await register()
       await expect(
@@ -402,7 +449,7 @@ describe('Agent fork publication', () => {
             : expect(result).rejects.toThrow()
         if (failure === 'cancel' || failure === 'disable') {
           await entered.promise
-          if (failure === 'disable') await registry.disablePlugin(target.pluginId)
+          if (failure === 'disable') await registry.deactivatePlugin(target.pluginId)
           else expect(operations.cancelOperation(operationId)).toBe(true)
         }
         await rejected

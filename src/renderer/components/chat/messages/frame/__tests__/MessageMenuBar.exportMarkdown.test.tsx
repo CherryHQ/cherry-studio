@@ -77,7 +77,7 @@ vi.mock('@renderer/components/command', async () => {
         items.flatMap((item): ExtraMenuItem[] => {
           if (item.type === 'separator') return []
           if (item.type === 'submenu')
-            return [{ id: item.submenu, label: item.label, children: convert(item.children) }]
+            return [{ id: String(item.submenu), label: item.label, children: convert(item.children) }]
           return [
             {
               id: item.command,

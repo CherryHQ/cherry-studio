@@ -21,7 +21,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem, type MaybePromise } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, type MaybePromise } from '@renderer/components/command'
 
 export interface RightPaneTab {
   key: string
@@ -46,31 +46,31 @@ export function buildTabCloseMenuItems({
   close: () => void
   closeMany: (keys: readonly string[]) => void
   enabled?: boolean
-}): CommandContextMenuExtraItem[] {
+}): MenuAction[] {
   const others = keys.filter((candidate) => candidate !== key)
   const right = keys.slice(keys.indexOf(key) + 1)
   return [
-    { type: 'item', id: 'resource-tab.close', label: t('tab.close'), enabled, onSelect: close },
+    { type: 'command', id: 'resource-tab.close', label: t('tab.close'), enabled, run: close },
     {
-      type: 'item',
+      type: 'command',
       id: 'resource-tab.close-others',
       label: t('tab.close_others'),
       enabled: enabled && others.length > 0,
-      onSelect: () => closeMany(others)
+      run: () => closeMany(others)
     },
     {
-      type: 'item',
+      type: 'command',
       id: 'resource-tab.close-right',
       label: t('tab.close_to_right'),
       enabled: enabled && right.length > 0,
-      onSelect: () => closeMany(right)
+      run: () => closeMany(right)
     },
     {
-      type: 'item',
+      type: 'command',
       id: 'resource-tab.close-all',
       label: t('webview.tabs.close_all'),
       enabled,
-      onSelect: () => closeMany(keys)
+      run: () => closeMany(keys)
     }
   ]
 }
@@ -94,7 +94,7 @@ interface RightPaneTabsProps {
   renderTab?: (tab: RightPaneTab, row: ReactNode) => ReactNode
   tabTooltip?: (tab: RightPaneTab) => ReactNode
   isTabTooltipDisabled?: (tab: RightPaneTab) => boolean
-  getMenuItems?: (key: string) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+  getMenuItems?: (key: string) => MaybePromise<readonly MenuAction[]>
 }
 
 // Preferred tab width plus the gap; the overflow button (size-7) plus the gap.
@@ -229,7 +229,10 @@ export function RightPaneTabs({
             </div>
           )
           const withMenu = getMenuItems ? (
-            <CommandContextMenu key={tab.key} location="resource.context" getExtraItems={() => getMenuItems(tab.key)}>
+            <CommandContextMenu
+              key={tab.key}
+              location="resource.context"
+              resolveContributions={() => getMenuItems(tab.key)}>
               {row}
             </CommandContextMenu>
           ) : (
@@ -263,7 +266,8 @@ export function RightPaneTabs({
                 <CommandContextMenu
                   key={tab.key}
                   location="resource.context"
-                  getExtraItems={() => getMenuItems(tab.key)}>
+
+                  resolveContributions={() => getMenuItems(tab.key)}>
                   {item}
                 </CommandContextMenu>
               ) : (

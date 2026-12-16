@@ -282,6 +282,31 @@ describe('McpRuntimeService connection ownership', () => {
     expect(service.getConnectedServerInstructions(server.id)).toBeUndefined()
   })
 
+  it('retries the detached transport after a failed stop without making it reusable', async () => {
+    const service = new McpRuntimeService()
+    const close = vi.fn(async () => {}).mockRejectedValueOnce(new Error('stop failed'))
+    const create = vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+      era: 'modern',
+      instructions: 'Search',
+      listTools: async () => [],
+      close
+    })
+    await service.listTools(server.id)
+    await expect(service.stopServer(server.id)).rejects.toThrow('stop failed')
+    expect(service.getConnectedServerInstructions(server.id)).toBeUndefined()
+    await Promise.all([service.stopServer(server.id), service.stopServer(server.id)])
+    expect(close).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenCalledOnce()
+  })
+
+  it('blocks stale plugin server snapshots after the parent is disabled', async () => {
+    const service = new McpRuntimeService()
+    const snapshot = { ...server, sourcePluginId: 'fixture.tools', installSource: 'plugin' as const }
+    getByIdMock.mockReturnValue({ ...snapshot, isActive: false })
+    await expect(service.callToolByServer({ server: snapshot, name: 'test', args: {} })).rejects.toThrow(/disabled/i)
+    expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
+  })
+
   it('answers capability queries with an empty list once the server is disabled', async () => {
     const service = new McpRuntimeService()
     getByIdMock.mockReturnValue({ ...server, isActive: false })

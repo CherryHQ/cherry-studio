@@ -1,9 +1,10 @@
 import { ChevronRight } from 'lucide-react'
-import type { ComponentProps, MouseEvent, ReactNode, Ref } from 'react'
+import type { ComponentProps, MouseEvent, ReactElement, Ref } from 'react'
 import { isValidElement, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
+import { type ActionMenu, useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import { CommandContextMenu, CommandFocusScope } from '@renderer/components/command'
 import { useCommandHandler } from '@renderer/hooks/command'
 import { cn } from '@renderer/utils/style'
@@ -127,15 +128,6 @@ function useLabelOverflow(label: string) {
   return { overflowing, ref: setElement }
 }
 
-/**
- * A pass-through wrapper — group-header context menus are scoped to each
- * {@link GroupHeader} via its own {@link CommandContextMenu} so that right-clicks
- * on row items below the header are not intercepted.
- */
-export function ResourceListGroupHeaderContextMenuOwner({ children }: { children: ReactNode }) {
-  return <>{children}</>
-}
-
 type GroupHeaderProps = ComponentProps<'div'> & {
   group: ResourceListGroup
   ref?: Ref<HTMLDivElement>
@@ -235,7 +227,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const groupHeaderAction = meta.getGroupHeaderAction?.(group)
   const hasGroupHeaderContextMenu = meta.hasGroupHeaderContextMenu
     ? meta.hasGroupHeaderContextMenu(group)
-    : Boolean(meta.getGroupHeaderMenu || meta.getGroupHeaderContextMenu)
+    : Boolean(meta.getGroupHeaderMenu)
   const groupHeaderLeadingAction = meta.getGroupHeaderLeadingAction?.(group, groupHeaderContext)
   const customGroupHeaderIcon = meta.getGroupHeaderIcon?.(group, groupHeaderContext)
   const groupHeaderLabelSuffix = meta.getGroupHeaderLabelSuffix?.(group)
@@ -288,10 +280,6 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
 
   // Lazy: ContextMenuContent stays empty until right-click — stopPropagated bubbles must not reveal items.
   const menu = hasGroupHeaderContextMenu ? meta.getGroupHeaderMenu?.(group) : undefined
-  const resolveHeaderContextMenuItems = useCallback(
-    () => (menu && !('location' in menu) ? menu : (meta.getGroupHeaderContextMenu?.(group) ?? [])),
-    [group, meta, menu]
-  )
 
   if (!group.label) return null
   // Type separates kinds of header, not click behaviour: rows naming a manageable entity (agent,
@@ -457,18 +445,14 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   return (
     <CommandFocusScope rootRef={headerRef} context={{ 'resource.focused': true }}>
       <GroupHeaderPermanentDelete group={group} />
-      {hasGroupHeaderContextMenu ? (
-        <CommandContextMenu
-          {...(menu && 'location' in menu
-            ? menu
-            : { location: 'resource.context' as const, getExtraItems: resolveHeaderContextMenuItems })}>
-          {header}
-        </CommandContextMenu>
-      ) : (
-        header
-      )}
+      {menu ? <GroupContextMenu menu={menu}>{header}</GroupContextMenu> : header}
     </CommandFocusScope>
   )
+}
+
+function GroupContextMenu({ menu, children }: { menu: ActionMenu; children: ReactElement }) {
+  const binding = useActionMenu(menu)
+  return <CommandContextMenu {...binding}>{children}</CommandContextMenu>
 }
 
 type GroupShowMoreProps = ComponentProps<'div'> & {

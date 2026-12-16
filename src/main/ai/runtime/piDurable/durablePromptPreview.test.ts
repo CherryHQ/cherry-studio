@@ -521,8 +521,7 @@ describe('previewAgentSystemPrompt', () => {
             content: 'Current branch: feat/branch-a'
           }))
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())
@@ -568,8 +567,7 @@ describe('previewAgentSystemPrompt', () => {
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())

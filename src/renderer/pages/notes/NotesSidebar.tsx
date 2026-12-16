@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
 import HighlightText from '@renderer/components/HighlightText'
 import { useActiveNode } from '@renderer/hooks/useNotesQuery'
@@ -332,7 +332,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   )
 
   const getTreeNodeMenuItems = useCallback(
-    (node: FileTreeNode): readonly CommandContextMenuExtraItem[] => {
+    (node: FileTreeNode): readonly MenuAction[] => {
       const treeNode = findNode(notesTreeRef.current, node.id)
       if (!treeNode) return []
       return getMenuItems(treeNode)
@@ -347,36 +347,36 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     [onMoveNode]
   )
 
-  const emptyAreaMenuItems = useMemo<CommandContextMenuExtraItem[]>(
+  const emptyAreaMenuItems = useMemo<MenuAction[]>(
     () => [
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.new-note',
         label: t('notes.new_note'),
         icon: <FilePlus size={14} />,
-        onSelect: handleCreateNote
+        run: handleCreateNote
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.new-folder',
         label: t('notes.new_folder'),
         icon: <Folder size={14} />,
-        onSelect: handleCreateFolder
+        run: handleCreateFolder
       },
       { type: 'separator' },
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.upload-files',
         label: t('notes.upload_files'),
         icon: <Upload size={14} />,
-        onSelect: handleSelectFiles
+        run: handleSelectFiles
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.upload-folder',
         label: t('notes.upload_folder'),
         icon: <FolderUp size={14} />,
-        onSelect: handleSelectFolder
+        run: handleSelectFolder
       }
     ],
     [t, handleCreateNote, handleCreateFolder, handleSelectFiles, handleSelectFolder]
@@ -434,7 +434,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
         )}
 
         <div className="min-h-0 flex-1">
-          <CommandContextMenu location="resource.context" extraItems={emptyAreaMenuItems}>
+          <CommandContextMenu location="resource.context" contributions={emptyAreaMenuItems}>
             <div className="h-full min-h-0">
               <FileTree
                 contentProps={{ className: 'px-1.5 pt-1.5' }}

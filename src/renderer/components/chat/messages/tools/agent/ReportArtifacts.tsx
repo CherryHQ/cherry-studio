@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 
 import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 import { Button } from '@cherrystudio/ui'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
@@ -253,52 +253,52 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     }
   }, [notifyError, t, targetPath])
 
-  const contextMenuItems = useMemo<readonly CommandContextMenuExtraItem[]>(() => {
-    const items: CommandContextMenuExtraItem[] = []
+  const contextMenuItems = useMemo<readonly MenuAction[]>(() => {
+    const items: MenuAction[] = []
     if (openArtifactFile) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'artifact.preview',
         label: t('common.preview'),
-        onSelect: handlePreview
+        run: handlePreview
       })
     }
     if (hasAbsoluteTargetPath) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'artifact.open-target.file_manager',
         label: getOpenTargetLabel(FILE_MANAGER_TARGET, t),
         icon: <OpenTargetIcon target={FILE_MANAGER_TARGET} />,
-        onSelect: handleReveal
+        run: handleReveal
       })
     }
     if (hasAbsoluteTargetPath && targets.length === 0 && !data && !error) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'artifact.open-target.loading',
         label: t('common.loading'),
         enabled: false,
-        onSelect: () => undefined
+        run: () => undefined
       })
     }
     for (const target of targets) {
       if (target.kind === 'file_manager') continue
       items.push({
-        type: 'item',
+        type: 'command',
         id: `artifact.open-target.${target.id}`,
         label: getOpenTargetLabel(target, t),
         icon: <OpenTargetIcon target={target} />,
         badge: getOpenTargetBadge(target, t),
-        onSelect: () => handleOpenTarget(target)
+        run: () => handleOpenTarget(target)
       })
     }
     if (copyText) {
       if (items.length > 0) items.push({ type: 'separator' })
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'artifact.copy-path',
         label: t('common.copy'),
-        onSelect: handleCopyPath
+        run: handleCopyPath
       })
     }
     return items
@@ -350,8 +350,9 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
       </button>
       {hasOpenActions && (
         <CommandPopupMenu
+          key={artifact.path}
           location="resource.context"
-          extraItems={contextMenuItems}
+          contributions={contextMenuItems}
           onOpenChange={setPopupMenuOpen}
           align="end"
           side="bottom"
@@ -378,7 +379,11 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
   }
 
   return (
-    <CommandContextMenu location="resource.context" extraItems={contextMenuItems} onOpenChange={setContextMenuOpen}>
+    <CommandContextMenu
+      key={artifact.path}
+      location="resource.context"
+      contributions={contextMenuItems}
+      onOpenChange={setContextMenuOpen}>
       {card}
     </CommandContextMenu>
   )

@@ -2,7 +2,7 @@ import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
 import { type ReactNode, useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -23,7 +23,12 @@ import {
   type PendingEnvironmentProvision,
   WORKSPACE_ENVIRONMENT_CANCELLED_CODE
 } from '@renderer/services/AgentWorkspaceProvisioningService'
-import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  uiPluginRegistry,
+  usePluginNamespaceTranslation,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { cn } from '@renderer/utils/style'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
@@ -101,7 +106,7 @@ export function WorkspaceEnvironmentComposerBar({
     void snapshot.version
     if (!pendingProvision) return undefined
     return registry
-      .getSlotEntries(agentWorkspaceProvisionerOptionsSlot)
+      .getExtensions(agentWorkspaceProvisionerOptionsSlot)
       .find(
         (entry) =>
           entry.pluginId === pendingProvision.pluginId &&
@@ -111,7 +116,7 @@ export function WorkspaceEnvironmentComposerBar({
 
   const statusEntries = useMemo(() => {
     void snapshot.version
-    return registry.getSlotEntries(agentWorkspaceInlineStatusSlot)
+    return registry.getExtensions(agentWorkspaceInlineStatusSlot)
   }, [registry, snapshot.version])
 
   const hasModeChoices = provisioners.length > 0 || environments.length > 0

@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
-import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
   deleteConversationOwnerPopup,
@@ -127,7 +126,7 @@ import {
 import { rejectPendingAgentSessionImageActions } from '../../messages/agentSessionImageActionBus'
 import type { CreateAgentSessionDefaults } from '../../types'
 import { useOptionalAgentFileNavigation } from '../AgentRightPane'
-import { type AgentGroupActionContext, executeAgentGroupAction, resolveAgentGroupActions } from './agentGroupActions'
+import { type AgentGroupActionContext, agentGroupMenu } from './agentGroupActions'
 import { buildCreateSessionSeedIndex } from './createSessionSeed'
 import { AgentGroupMoreMenu, WorkdirGroupMoreMenu } from './groupMoreMenus'
 import { SessionListBody } from './SessionListBody'
@@ -138,11 +137,7 @@ import { useSessionGroupStructure } from './useSessionGroupStructure'
 import { useSessionItemMenuActions } from './useSessionItemMenuActions'
 import { useSessionRename } from './useSessionRename'
 import { useWorkdirGroupHandlers } from './useWorkdirGroupHandlers'
-import {
-  executeWorkdirGroupAction,
-  resolveWorkdirGroupActions,
-  type WorkdirGroupActionContext
-} from './workdirGroupActions'
+import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroupActions'
 
 const AgentSessionImageCaptureHost = lazy(() => import('../../messages/AgentSessionImageCaptureHost'))
 
@@ -1926,14 +1921,7 @@ const Sessions = ({
           sidebarPinned: sidebarAgentFavoriteIdSet.has(agentId),
           t
         }
-        return bindMenu(
-          'agent.group.context',
-          { agentId },
-          () => resolveAgentGroupActions(actionContext),
-          (action) => {
-            void executeAgentGroupAction(action, actionContext)
-          }
-        )
+        return agentGroupMenu(actionContext)
       }
 
       if (displayMode !== 'workdir') return null
@@ -1957,14 +1945,7 @@ const Sessions = ({
         t,
         workdirPath
       }
-      return bindMenu(
-        'workspace.group.context',
-        { resourceId: group.id },
-        () => resolveWorkdirGroupActions(actionContext),
-        (action) => {
-          void executeWorkdirGroupAction(action, actionContext)
-        }
-      )
+      return workdirGroupMenu(actionContext)
     },
     [
       agentById,

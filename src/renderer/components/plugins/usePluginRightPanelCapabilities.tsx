@@ -2,13 +2,7 @@ import DOMPurify from 'dompurify'
 import { Puzzle } from 'lucide-react'
 import { type ComponentType, type RefObject, useMemo, useRef } from 'react'
 
-import {
-  PluginScopeProvider,
-  useHostActions,
-  type RegisteredSlotEntry,
-  type UiPluginRegistry,
-  useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider, useHostActions } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
   AgentSessionPluginProvider,
@@ -19,7 +13,13 @@ import {
 import { loggerService } from '@logger'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  uiPluginRegistry,
+  usePluginNamespaceTranslation,
+  type RegisteredExtension,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 
 import { PluginPanelSessionContext } from './PluginSessionHost'
 
@@ -99,7 +99,7 @@ export interface PluginRightPanelCapability<TScope> extends RightPanelCapability
 }
 
 function createPluginRightPanelCapability<TScope>(
-  entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>,
+  entry: RegisteredExtension<AgentRightPanelSlotContribution>,
   toSessionScopeRef: RefObject<(scope: TScope) => AgentSessionScope | null>
 ): PluginRightPanelCapability<TScope> {
   const view = entry.contribution.view ?? ({ mode: 'component', component: entry.contribution.component } as const)
@@ -191,7 +191,7 @@ export function usePluginRightPanelCapabilities<TScope>(
   return useMemo(() => {
     void snapshot.version
     return registry
-      .getSlotEntries(agentRightPanelSlot)
+      .getExtensions(agentRightPanelSlot)
       .map((entry) => createPluginRightPanelCapability(entry, toSessionScopeRef))
   }, [registry, snapshot.version])
 }

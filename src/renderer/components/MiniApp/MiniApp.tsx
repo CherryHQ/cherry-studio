@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog, IndicatorLight, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import MiniAppIcon from '@renderer/components/icons/MiniAppIcon'
 import { getMiniAppsLogoRef } from '@renderer/components/icons/miniAppsLogo'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
@@ -32,7 +32,7 @@ interface Props {
   onHide: (appId: string) => Promise<unknown>
   onRemoveCustom: (appId: string) => Promise<unknown>
   onToggleSidebarFavorite: (appId: string) => void
-  extraMenuItems?: readonly CommandContextMenuExtraItem[]
+  openActions?: readonly MenuAction[]
   isPinned: boolean
   isSidebarFavorite: boolean
   isOpened: boolean
@@ -55,7 +55,7 @@ const MiniApp: FC<Props> = ({
   onHide,
   onRemoveCustom,
   onToggleSidebarFavorite,
-  extraMenuItems,
+  openActions,
   isPinned,
   isSidebarFavorite,
   isOpened,
@@ -195,77 +195,77 @@ const MiniApp: FC<Props> = ({
     <MiniAppIcon size={size} app={app} appearance="avatar" />
   )
 
-  const contextMenuItems: CommandContextMenuExtraItem[] = [
-    ...(extraMenuItems ?? []),
+  const contextMenuItems: MenuAction[] = [
+    ...(openActions ?? []),
     {
-      type: 'item',
+      type: 'command',
       id: 'mini-app.toggle-pin',
       label: togglePinLabel,
       icon: isPinned ? <Grid2X2X size={14} /> : <Grid2X2Plus size={14} />,
-      onSelect: handleTogglePin
+      run: handleTogglePin
     },
     {
-      type: 'item',
+      type: 'command',
       id: 'mini-app.toggle-sidebar-favorite',
       label: t(isSidebarFavorite ? 'miniApp.remove_from_sidebar' : 'miniApp.add_to_sidebar'),
       icon: <SidebarShortcutIcon size={14} pinned={isSidebarFavorite} />,
-      onSelect: handleToggleSidebarFavorite
+      run: handleToggleSidebarFavorite
     },
     ...(!isPinned
       ? ([
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.hide',
             label: t('miniApp.sidebar.hide.title'),
             icon: <EyeOff size={14} />,
-            onSelect: handleHide
+            run: handleHide
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : []),
     ...(updating
       ? ([
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.updating',
             label: t('miniApp.menu.updating'),
             icon: <LoaderCircle size={14} className="motion-safe:animate-spin" />,
             enabled: false,
-            onSelect: () => undefined
+            run: () => undefined
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : attention?.updateVersion
         ? ([
             {
-              type: 'item',
+              type: 'command',
               id: 'mini-app.update',
               label: t('miniApp.menu.update', { version: attention.updateVersion }),
               icon: <Download size={14} />,
               // A fresh check, never the dot's token: the dot may be hours old and its token expired.
-              onSelect: () => void update.check()
+              run: () => void update.check()
             }
-          ] satisfies CommandContextMenuExtraItem[])
+          ] satisfies MenuAction[])
         : []),
     ...(attention && attention.pendingPermissions.length > 0
       ? ([
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.grant-pending',
             label: t('miniApp.menu.grant_pending'),
             icon: <ShieldCheck size={14} />,
-            onSelect: () => setPendingOpen(true)
+            run: () => setPendingOpen(true)
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : []),
     ...(app.kind === 'app'
       ? ([
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.detail',
             label: t('miniApp.detail.open'),
             icon: <Info size={14} />,
-            onSelect: () => setDetailOpen(true)
+            run: () => setDetailOpen(true)
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : []),
     // Installed apps also have a null `presetMiniAppId`, but the service refuses to edit
     // or delete them — offering the items would only produce an error toast.
@@ -274,29 +274,32 @@ const MiniApp: FC<Props> = ({
           ...(onEditCustom
             ? ([
                 {
-                  type: 'item',
+                  type: 'command',
                   id: 'mini-app.edit-custom',
                   label: t('common.edit'),
                   icon: <Pencil size={14} />,
-                  onSelect: () => onEditCustom(app.appId)
+                  run: () => onEditCustom(app.appId)
                 }
-              ] satisfies CommandContextMenuExtraItem[])
+              ] satisfies MenuAction[])
             : []),
           {
-            type: 'item',
+            type: 'command',
             id: 'mini-app.remove-custom',
             label: t('common.delete'),
             icon: <Trash2 size={14} />,
             destructive: true,
-            onSelect: () => setRemoveConfirmOpen(true)
+            run: () => setRemoveConfirmOpen(true)
           }
-        ] satisfies CommandContextMenuExtraItem[])
+        ] satisfies MenuAction[])
       : [])
   ]
 
   return (
     <>
-      <CommandContextMenu location="resource.context" extraItems={contextMenuItems}>
+      <CommandContextMenu
+        location="resource.context"
+        target={{ resourceId: app.appId }}
+        contributions={contextMenuItems}>
         <div
           className={cn(
             'flex flex-col items-center justify-center overflow-hidden outline-none',
@@ -440,7 +443,7 @@ const arePropsEqual = (previous: Props, next: Props) =>
   previous.onHide === next.onHide &&
   previous.onRemoveCustom === next.onRemoveCustom &&
   previous.onToggleSidebarFavorite === next.onToggleSidebarFavorite &&
-  previous.extraMenuItems === next.extraMenuItems &&
+  previous.openActions === next.openActions &&
   previous.isPinned === next.isPinned &&
   previous.isSidebarFavorite === next.isSidebarFavorite &&
   previous.isOpened === next.isOpened &&

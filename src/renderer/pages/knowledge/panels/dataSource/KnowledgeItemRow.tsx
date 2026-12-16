@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
 import { toast } from '@renderer/services/toast'
@@ -169,18 +169,18 @@ const KnowledgeItemRow = ({
 
   // Row actions, surfaced via the whole-row right-click menu (replacing the old per-row more
   // button). Same shape the navigator's KnowledgeBaseRow uses, so presentation stays consistent.
-  const contextMenuItems = useMemo<CommandContextMenuExtraItem[]>(() => {
-    const items: CommandContextMenuExtraItem[] = []
+  const contextMenuItems = useMemo<MenuAction[]>(() => {
+    const items: MenuAction[] = []
 
     // Notes have no external source to preview — their original text opens via the row's primary
     // click — so the "preview original" action only applies to files, URLs, and directories.
     if (item.type !== 'note') {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'preview-source',
         label: t('knowledge.data_source.actions.preview_source'),
         icon: <BookOpen className="size-3.5" />,
-        onSelect: () => {
+        run: () => {
           void Promise.resolve(onPreviewSource()).catch((error) => {
             toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.preview.failed')))
           })
@@ -190,21 +190,21 @@ const KnowledgeItemRow = ({
 
     if (canViewChunks) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'view-chunks',
         label: t('knowledge.data_source.actions.view_chunks'),
         icon: <Eye className="size-3.5" />,
-        onSelect: onViewChunks
+        run: onViewChunks
       })
     }
 
     if (canReindex) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'reindex',
         label: t('knowledge.data_source.actions.reindex'),
         icon: <RefreshCw className="size-3.5" />,
-        onSelect: () => {
+        run: () => {
           void Promise.resolve(onReindex()).catch((error) => {
             toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.reindex_failed')))
           })
@@ -214,12 +214,12 @@ const KnowledgeItemRow = ({
 
     items.push({ type: 'separator' })
     items.push({
-      type: 'item',
+      type: 'command',
       id: 'delete',
       label: t('knowledge.data_source.actions.delete'),
       icon: <Trash2 className="size-3.5" />,
       destructive: true,
-      onSelect: () => {
+      run: () => {
         void Promise.resolve(onDelete()).catch((error) => {
           toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.delete_failed')))
         })
@@ -242,7 +242,7 @@ const KnowledgeItemRow = ({
   }
 
   return (
-    <CommandContextMenu location="resource.context" extraItems={contextMenuItems}>
+    <CommandContextMenu location="resource.context" target={{ resourceId: item.id }} contributions={contextMenuItems}>
       <div
         role="row"
         data-state={selected ? 'selected' : undefined}
@@ -309,7 +309,7 @@ const KnowledgeItemRow = ({
           {updatedAt}
         </div>
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
-          <KnowledgeRowActionsMenu items={contextMenuItems} />
+          <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>
       </div>
     </CommandContextMenu>

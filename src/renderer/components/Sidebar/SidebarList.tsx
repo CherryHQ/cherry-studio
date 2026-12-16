@@ -31,18 +31,24 @@ export function SidebarList({ layout, ...props }: SidebarListProps) {
 type ListProps = Omit<SidebarListProps, 'layout'>
 
 function EntryContextMenu({
+  resourceId,
   children,
   items,
   onOpenChange
 }: {
   children: ReactNode
+  resourceId: string
   items?: ResolvedSidebarEntry['contextMenuItems']
   onOpenChange?: (open: boolean) => void
 }) {
   if (!items?.length) return <>{children}</>
 
   return (
-    <CommandContextMenu location="resource.context" extraItems={items} onOpenChange={onOpenChange}>
+    <CommandContextMenu
+      location="resource.context"
+      target={{ resourceId }}
+      contributions={items}
+      onOpenChange={onOpenChange}>
       {children}
     </CommandContextMenu>
   )
@@ -95,7 +101,10 @@ function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
           <SidebarTooltip
             key={entry.key}
             content={entry.statusLabel ? `${entry.label} — ${entry.statusLabel}` : entry.label}>
-            <EntryContextMenu items={entry.contextMenuItems} onOpenChange={onContextMenuOpenChange}>
+            <EntryContextMenu
+              resourceId={entry.key}
+              items={entry.contextMenuItems}
+              onOpenChange={onContextMenuOpenChange}>
               <Button
                 type="button"
                 variant="ghost"
@@ -147,7 +156,10 @@ function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
               placement="right"
               delay={400}
               fullWidthTrigger>
-              <EntryContextMenu items={entry.contextMenuItems} onOpenChange={onContextMenuOpenChange}>
+              <EntryContextMenu
+                resourceId={entry.key}
+                items={entry.contextMenuItems}
+                onOpenChange={onContextMenuOpenChange}>
                 <MenuItem
                   variant="ghost"
                   icon={<SidebarEntryIcon entry={entry} presentation={SIDEBAR_ICON_PRESENTATION.full} />}

@@ -18,6 +18,8 @@ export {
 } from './definitions'
 export {
   shortcutBindingMatches,
+  resolveKeybinding,
+  type KeybindingCandidate,
   findKeybindingConflicts,
   type FindKeybindingConflictsOptions,
   getCommandAccelerator,
@@ -33,11 +35,3 @@ export {
   type ResolvedCommandKeybinding,
   type ResolvedCommandShortcutPreference
 } from './keybindings'
-export {
-  type CommandMenuState,
-  MENU_CONTRIBUTIONS,
-  MenuRegistry,
-  resolveMenu,
-  type ResolveMenuOptions,
-  resolveMenuPresentationMode
-} from './menus'

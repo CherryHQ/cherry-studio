@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
 
 import { Tooltip } from '@cherrystudio/ui'
-import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import { menuRegistryService } from '@renderer/services/command'
 
 import { MessageActionButton } from './MessageActionButton'
@@ -102,17 +102,17 @@ const TranslateMenuPopover = ({
   align?: 'start' | 'center' | 'end'
   onOpenChange?: (open: boolean) => void
 }) => {
-  const getExtraItems = useCallback<() => readonly CommandContextMenuExtraItem[]>(
+  const resolveContributions = useCallback<() => readonly MenuAction[]>(
     () =>
       getTranslationItems().map((item) =>
         isMessageMenuBarTranslationDivider(item)
           ? { type: 'separator' as const }
           : {
-              type: 'item' as const,
+              type: 'command' as const,
               id: item.key,
               label: item.label,
               enabled: item.enabled,
-              onSelect: () => {
+              run: () => {
                 void item.onSelect()
               }
             }
@@ -123,7 +123,7 @@ const TranslateMenuPopover = ({
   return (
     <CommandPopupMenu
       location="resource.context"
-      getExtraItems={getExtraItems}
+      resolveContributions={resolveContributions}
       align={align}
       side="top"
       onOpenChange={onOpenChange}

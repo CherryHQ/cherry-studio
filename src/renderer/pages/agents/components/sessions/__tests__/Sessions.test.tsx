@@ -13,7 +13,7 @@ import type * as AgentHooks from '@renderer/hooks/agent/useAgent'
 import type * as TabHooks from '@renderer/hooks/tab'
 import type * as ImageCaptureTargetsHook from '@renderer/hooks/useImageCaptureTargets'
 import { ipcApi } from '@renderer/ipc'
-import { menuRegistryService } from '@renderer/services/command'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import { popup } from '@renderer/services/popup'
 import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
@@ -1074,7 +1074,7 @@ describe('Sessions', () => {
   })
 
   it('shows a selected-row contribution only on the active session', ({ onTestFinished }) => {
-    const dispose = menuRegistryService.register('agent.session.context', {
+    const dispose = fixture.menu('agent.session.context', {
       type: 'command',
       command: 'plugin.example.inspect',
       label: 'Inspect active session',

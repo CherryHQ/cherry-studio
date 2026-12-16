@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
-import { useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -22,7 +21,11 @@ import { SlotOutlet } from '@renderer/components/plugins/SlotOutlet'
 import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { ProvisionerInfo } from '@renderer/services/agents'
-import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  uiPluginRegistry,
+  usePluginNamespaceTranslation,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -40,7 +43,7 @@ interface Params {
 
 export function optionsFor(provisioner: ProvisionerInfo) {
   return uiPluginRegistry
-    .getSlotEntries(agentWorkspaceProvisionerOptionsSlot)
+    .getExtensions(agentWorkspaceProvisionerOptionsSlot)
     .find(
       (item) => item.pluginId === provisioner.pluginId && item.contribution.provisionerId === provisioner.provisionerId
     )

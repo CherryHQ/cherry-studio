@@ -94,7 +94,8 @@ export interface CreateGitOptions {
  * Tools are installed, so a missing install never opens the OS install dialog.
  */
 export function createGit(system: System, platform: NodeJS.Platform = process.platform, opts?: CreateGitOptions): Git {
-  let resolved: Promise<string> | null = null
+  // In-flight discovery belongs to the caller and carries its cancellation signal.
+  let resolved: string | undefined
 
   async function guardMacOsShim(executable: string, signal?: AbortSignal): Promise<string> {
     if (platform === 'darwin' && (await isMacOsShim(executable))) {
@@ -118,12 +119,10 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     const override = (await opts?.getExecutableOverride?.())?.trim()
     const executablePromise = override
       ? guardMacOsShim(override, options.signal)
-      : (resolved ??= resolveExecutable(options.signal).catch((error: unknown) => {
-          resolved = null
-          throw error
-        }))
+      : (resolved ?? resolveExecutable(options.signal))
     const [executable, shellEnv] = await Promise.all([executablePromise, system.shellEnv(options.signal)])
     options.signal?.throwIfAborted()
+    if (!override) resolved ??= executable
     const finalArgs = platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : [...args]
     return { executable, finalArgs, env: sanitizeGitEnv(shellEnv) }
   }

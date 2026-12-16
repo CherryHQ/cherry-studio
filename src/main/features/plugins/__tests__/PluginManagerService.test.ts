@@ -7,7 +7,8 @@ import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
+import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
@@ -20,8 +21,10 @@ import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import * as registerBuiltinPlugins from '@main/services/plugins/registerBuiltinPlugins'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginManagerService } from '../PluginManagerService'
 import { syncPluginSkillsProjection } from '../projection/skillProjector'
@@ -134,6 +137,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     })
     broadcastSpy = vi.fn()
 
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([])
     registry = new PluginRegistryService()
     manager = new PluginManagerService()
 
@@ -152,7 +156,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         }
       }
       if (name === 'McpCatalogService') {
-        return catalogServiceOverride ?? { refreshTools: refreshToolsSpy }
+        return catalogServiceOverride ?? { refreshTools: refreshToolsSpy, clearSharedToolsCache: vi.fn() }
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy }
@@ -219,6 +223,140 @@ describe('PluginManagerService (SQLite integration)', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  it('orders installation, removal and same-ID reinstall independently of runtime generation', async () => {
+    const target = path.join(tempRoot, 'revision')
+    createSamplePackage(target)
+    const install = () => manager.installPackageDirect({ kind: 'local_dir', target })
+    await install()
+    const current = () =>
+      pluginRequestSchemas['plugin.list'].output.parse(manager.listPlugins()).find((item) => item.id === 'acme-tools')!
+    const first = current()
+    const disabled = await manager.setEnabled(first.id, false)
+    expect(current()).toEqual(disabled)
+    await manager.uninstall(first.id)
+    expect(current()).toBeUndefined()
+    await install()
+    const installed = current()
+    const changes = broadcastSpy.mock.calls
+      .filter(([event]) => event === 'plugin.state_changed')
+      .map(([, item]) => item)
+    expect(changes).toMatchObject([first, disabled, { id: first.id, installState: 'uninstalled' }, installed])
+    expect(first.revision).toBeGreaterThan(0)
+    expect(disabled.revision).toBeGreaterThan(first.revision!)
+    expect(changes[2].revision).toBeGreaterThan(disabled.revision!)
+    expect(installed.revision).toBeGreaterThan(changes[2].revision)
+    expect(installed.generation).toBe(first.generation)
+    expect(installed.runtimeState).not.toBe('active')
+  })
+
+  it('reserves a builtin ID and reports its persisted intent before runtime registration', async () => {
+    const mod = defineServerPlugin({ id: 'acme-tools', version: '2.0.0' })
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([mod])
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.mocked(application.get).mockImplementation((name) => {
+      if (name === 'PreferenceService') return { get: () => [mod.id] } as never
+      return baseGet(name)
+    })
+    const expected = {
+      id: mod.id,
+      version: mod.version,
+      builtin: true,
+      installState: 'installed-disabled',
+      runtimeState: 'dormant',
+      generation: 0
+    }
+    expect(manager.listPlugins()).toMatchObject([expected])
+    expect(await manager.listCatalog()).toMatchObject([expected])
+    expect(await manager.getCatalogItem(mod.id)).toMatchObject(expected)
+    const target = path.join(tempRoot, 'reserved')
+    createSamplePackage(target)
+    await expect(manager.installPackageDirect({ kind: 'local_dir', target })).rejects.toThrow(
+      /conflicts with a built-in/
+    )
+  })
+
+  it('does not expose durable atoms while enabled server setup is faulted', async () => {
+    const mod = defineServerPlugin({
+      id: 'fixture.fault',
+      setup() {
+        throw new Error('setup failed')
+      }
+    })
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([mod])
+    await manager._doInit()
+    try {
+      expect(manager.listPlugins()).toMatchObject([
+        { id: mod.id, installState: 'installed-enabled', runtimeState: 'faulted' }
+      ])
+      expect(() => registry.writeAtom(mod.id, 'draft', 'stale')).toThrow()
+      expect(() => registry.readAtom(mod.id, 'draft')).toThrow()
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+  })
+
+  it('owns builtin enablement through restart and publishes only after preference persistence', async () => {
+    const id = 'fixture.builtin'
+    const token = defineProvider<{ id: string }>('fixture.provider')
+    const setup = vi.fn((ctx: ServerPluginContext) => {
+      ctx.registerProvider(token, { id: 'local' })
+    })
+    const next = defineServerPlugin({ id, setup })
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([next])
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    let disabled: string[] = []
+    const set = vi.fn(async (_key: string, ids: string[]) => {
+      disabled = ids
+    })
+    vi.mocked(application.get).mockImplementation((name) => {
+      if (name === 'PreferenceService') return { get: () => disabled, set } as never
+      return baseGet(name)
+    })
+    await manager._doInit()
+    try {
+      expect(setup).toHaveBeenCalledTimes(1)
+      broadcastSpy.mockClear()
+      set.mockRejectedValueOnce(new Error('disk full'))
+      await expect(manager.setEnabled(id, false)).rejects.toThrow('disk full')
+      expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'active', installState: 'installed-enabled' }])
+      expect(registry.getProvider(token, 'local')).toBeDefined()
+      expect(broadcastSpy).not.toHaveBeenCalled()
+      const stopped = await manager.setEnabled(id, false)
+      expect(disabled).toEqual([id])
+      expect(registry.getProvider(token, 'local')).toBeUndefined()
+      expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', stopped)
+      await manager._doStop()
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('Plugin manager is stopping')
+      expect(disabled).toEqual([id])
+      await manager._doDestroy()
+      await registry._doDestroy()
+      BaseService.resetInstances()
+      registry = new PluginRegistryService()
+      manager = new PluginManagerService()
+      await manager._doInit()
+      expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'dormant', installState: 'installed-disabled' }])
+      expect(setup).toHaveBeenCalledTimes(1)
+      set.mockRejectedValueOnce(new Error('disk full'))
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('disk full')
+      expect(registry.getProvider(token, 'local')).toBeUndefined()
+      await manager.clearData(id)
+      expect(manager.listPlugins()).toMatchObject([{ id, installState: 'installed-disabled' }])
+      expect(setup).toHaveBeenCalledTimes(1)
+      broadcastSpy.mockClear()
+      const started = await manager.setEnabled(id, true)
+      expect(setup).toHaveBeenCalledTimes(2)
+      expect(registry.getProvider(token, 'local')).toBeDefined()
+      expect(disabled).toEqual([])
+      expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', started)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
   })
 
   it.each(['declarative', 'trusted-worker', 'foreign-id'])(
@@ -1371,6 +1509,79 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentSkillIds()).toContain(skillC.id)
   })
 
+  it('preserves MCP choices across package toggles and upgrade and gates PATCH results and filtered lists by the parent', async () => {
+    const install = async (version: string) => {
+      const target = path.join(tempRoot, version)
+      createSamplePackage(target, { version })
+      const preview = await manager.previewInstall({ kind: 'local_dir', target }, 'win-1')
+      await manager.confirmInstall(preview.previewId, 'win-1')
+    }
+    await install('1.0.0')
+    const [off, on] = mcpServerService.listBySourcePluginId('acme-tools')
+    const standalone = mcpServerService.create({ name: 'Local', command: 'node', type: 'stdio', isActive: true })
+    const toggle = (id: string, isActive: boolean) =>
+      mcpServerHandlers['/mcp-servers/:id'].PATCH({ params: { id }, query: undefined, body: { isActive } })
+    await toggle(off.id, false)
+    await manager.setEnabled('acme-tools', false)
+    expect(await toggle(on.id, true)).toMatchObject({ isActive: false })
+    expect(mcpServerService.getById(on.id).isActive).toBe(false)
+    expect(mcpServerService.findByIdOrName(on.id)?.isActive).toBe(false)
+    expect(mcpServerService.list({ id: on.id, isActive: true })).toMatchObject({ items: [], total: 0 })
+    expect(mcpServerService.list({ id: on.id, isActive: false })).toMatchObject({ items: [{ id: on.id }], total: 1 })
+    expect(mcpServerService.getById(standalone.id).isActive).toBe(true)
+
+    refreshToolsSpy.mockClear()
+    await manager.setEnabled('acme-tools', true)
+    expect(mcpServerService.getById(off.id).isActive).toBe(false)
+    expect(refreshToolsSpy).not.toHaveBeenCalledWith(off.id)
+    expect(refreshToolsSpy).toHaveBeenCalledWith(on.id)
+    await install('2.0.0')
+    expect(restartServerSpy).not.toHaveBeenCalledWith(off.id, null)
+    expect(restartServerSpy).toHaveBeenCalledWith(on.id, null)
+    await manager.setEnabled('acme-tools', false)
+    await install('3.0.0')
+    BaseService.resetInstances()
+    const restarted = new PluginManagerService()
+    await restarted.setEnabled('acme-tools', true)
+    expect(mcpServerService.getById(off.id).isActive).toBe(false)
+    expect(mcpServerService.getById(on.id).isActive).toBe(true)
+  })
+
+  it('publishes committed disable before cleanup, retries failed stops and gates tools while stopping', async () => {
+    const target = path.join(tempRoot, 'mcp-disable')
+    createSamplePackage(target)
+    const preview = await manager.previewInstall({ kind: 'local_dir', target }, 'win-1')
+    await manager.confirmInstall(preview.previewId, 'win-1')
+    const [first, second] = mcpServerService.listBySourcePluginId('acme-tools')
+    const catalog = new McpCatalogService()
+    catalogServiceOverride = catalog
+    listToolsSpy.mockResolvedValue([{ name: 'search', inputSchema: { type: 'object' } }])
+    await catalog.refreshTools(first.id)
+    expect(catalog.listTools(first.id)).toHaveLength(1)
+    const gate = createDeferred<void>()
+    const started = createDeferred<void>()
+    stopServerSpy.mockImplementationOnce(() => {
+      started.resolve()
+      return gate.promise
+    })
+    broadcastSpy.mockClear()
+    const pending = manager.setEnabled('acme-tools', false)
+    await started.promise
+    try {
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ id: 'acme-tools', installState: 'installed-disabled' })
+      )
+      expect(mcpServerService.listBySourcePluginId('acme-tools').map((s) => s.isActive)).toEqual([false, false])
+      expect(catalog.listTools(first.id, { includeDisabled: true })).toEqual([])
+    } finally {
+      gate.reject(new Error('temporary stop failure'))
+      await pending
+    }
+    expect(stopServerSpy.mock.calls.filter(([id]) => id === first.id)).toHaveLength(2)
+    expect(stopServerSpy).toHaveBeenCalledWith(second.id)
+  })
+
   it('rejects unconfirmed direct overwrites and installs initialMcpEnabled=false servers disabled', async () => {
     const sourceDir = path.join(tempRoot, 'direct-mcp-plugin')
     createSamplePackage(sourceDir, { version: '1.0.0' })
@@ -1461,7 +1672,8 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.installPackageDirect({ kind: 'local_dir', target: sourceA })
 
     const builtinMod = defineServerPlugin({ id: 'builtin.single', version: '2.0.0', setup: vi.fn() })
-    await registry.registerPlugin(builtinMod, { builtin: true, enabled: true })
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([builtinMod])
+    await registry.registerPlugin(builtinMod)
 
     const externalItem = await manager.getCatalogItem('acme-tools')
     expect(externalItem).toMatchObject({

@@ -211,6 +211,8 @@ export interface PluginDescriptorSummary {
   readonly installState: PluginInstallState
   readonly runtimeState: PluginRuntimeState
   readonly generation: number
+  /** Main-process catalog order, independent of the lifetime of any one activation. */
+  readonly revision?: number
   readonly lastError?: string
 }
 

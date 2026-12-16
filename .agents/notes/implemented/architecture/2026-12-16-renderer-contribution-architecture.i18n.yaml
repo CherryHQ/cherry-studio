@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-16-renderer-contribution-architecture.md
-2026-12-16-renderer-contribution-architecture.md: 825ca4936cf73e11f61843ca4a0d1393a699f91c
-2026-12-16-renderer-contribution-architecture.zh.md: 8787d883c6c61c32cb3e57f5434ed296fd79a8d1
+2026-12-16-renderer-contribution-architecture.md: 48afa86d5b0ea4693f67c670f32f5a89a1b5f647
+2026-12-16-renderer-contribution-architecture.zh.md: 94346330b987ba8db7a334bd4051c39a1dbd8e82

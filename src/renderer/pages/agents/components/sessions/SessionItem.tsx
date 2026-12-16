@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Kbd, Tooltip } from '@cherrystudio/ui'
+import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   SessionActionContext,
@@ -196,8 +197,8 @@ const SessionItem = ({
     canTogglePin: !!onTogglePin,
     canToggleSidebar: !!onToggleSidebar
   }
-  const target = useCommandView(commands.target, sessionCommandIds, (id, args) => {
-    if (id === 'agent.session.fork') return { run: () => commands.onCommand(id, commands.target, args) }
+  const target = useCommandView(commands.target, sessionCommandIds, (id, args, origin) => {
+    if (id === commands.command) return { run: () => commands.run(origin, args) }
     const action = resolveSessionCommand(state, typeof args === 'string' ? args : id)
     if (!action || action.command !== id) return
     return {
@@ -382,12 +383,10 @@ const SessionItem = ({
 
   return (
     <ResourceListActionContextMenu
-      location="agent.session.context"
-      overlay={{ 'row.selected': isActive }}
-      target={target}
-      commands={commands}
       item={session}
-      getActions={() => resolveSessionMenuActions(state)}>
+      binding={menuEntries('agent.session.context', target, () => resolveSessionMenuActions(state), commands, {
+        'row.selected': isActive
+      })}>
       {row}
     </ResourceListActionContextMenu>
   )

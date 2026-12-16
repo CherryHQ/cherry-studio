@@ -277,6 +277,19 @@ describe('McpServerService', () => {
       expect(result.items[0].isActive).toBe(true)
     })
 
+    it('keeps managed MCP servers inactive without an installed owner across reads and writes', async () => {
+      await seedServer({ id: 'orphan', sourcePluginId: 'removed', installSource: 'plugin', isActive: true })
+      const dto = { name: 'unowned', installSource: 'plugin', isActive: true } as const
+      const created = mcpServerService.create(dto)
+      const [batch] = mcpServerService.createMany([dto])
+
+      expect(mcpServerService.getById('orphan').isActive).toBe(false)
+      expect(created.isActive).toBe(false)
+      expect(batch.isActive).toBe(false)
+      expect(mcpServerService.list({ isActive: true })).toMatchObject({ items: [], total: 0 })
+      expect(mcpServerService.list({ isActive: false }).total).toBe(3)
+    })
+
     it('should filter by type', async () => {
       await seedServer({ id: 'srv-stdio', type: 'stdio' })
       await seedServer({ id: 'srv-sse', type: 'sse' })

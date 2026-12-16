@@ -6,12 +6,14 @@
  * - Listing with optional filters (isActive, type)
  */
 
-import { and, asc, eq, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/pluginComponent'
+import { pluginInstallationTable } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
@@ -31,6 +33,13 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:McpServerService')
+
+// Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
+const ownerId = sql`coalesce(${pluginComponentTable.pluginId}, ${mcpServerTable.sourcePluginId})`
+const effectiveActive = sql`(${mcpServerTable.isActive} and (
+  (${ownerId} is null and ${mcpServerTable.installSource} is not 'plugin')
+  or ${pluginInstallationTable.installState} is 'installed-enabled'
+))`.mapWith(mcpServerTable.isActive)
 
 /**
  * Convert database row to McpServer entity
@@ -86,19 +95,27 @@ export class McpServerService {
 
   private selectWithComponent(dbOrTx: DbOrTx) {
     return dbOrTx
-      .select({ server: mcpServerTable, component: pluginComponentTable })
+      .select({
+        server: { ...getTableColumns(mcpServerTable), isActive: effectiveActive },
+        component: pluginComponentTable
+      })
       .from(mcpServerTable)
       .leftJoin(
         pluginComponentTable,
         and(eq(pluginComponentTable.kind, 'mcp'), eq(pluginComponentTable.targetId, mcpServerTable.id))
       )
+      .leftJoin(pluginInstallationTable, eq(pluginInstallationTable.id, ownerId))
   }
 
   /**
    * Get an MCP server by ID
    */
   getById(id: string): McpServer {
-    const [row] = this.selectWithComponent(this.db).where(eq(mcpServerTable.id, id)).limit(1).all()
+    return this.readById(this.db, id)
+  }
+
+  private readById(db: DbOrTx, id: string): McpServer {
+    const [row] = this.selectWithComponent(db).where(eq(mcpServerTable.id, id)).limit(1).all()
 
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
@@ -116,7 +133,7 @@ export class McpServerService {
       conditions.push(eq(mcpServerTable.id, query.id))
     }
     if (query.isActive !== undefined) {
-      conditions.push(eq(mcpServerTable.isActive, query.isActive))
+      conditions.push(eq(effectiveActive, Number(query.isActive)))
     }
     if (query.type !== undefined) {
       conditions.push(eq(mcpServerTable.type, query.type))
@@ -125,15 +142,9 @@ export class McpServerService {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
 
     const rows = this.selectWithComponent(this.db).where(whereClause).orderBy(asc(mcpServerTable.sortOrder)).all()
-    const [{ count }] = this.db
-      .select({ count: sql<number>`count(*)` })
-      .from(mcpServerTable)
-      .where(whereClause)
-      .all()
-
     return {
       items: rows.map((row) => rowToMcpServer(row.server, row.component)),
-      total: count,
+      total: rows.length,
       page: 1
     }
   }
@@ -230,7 +241,7 @@ export class McpServerService {
 
     logger.info('Created MCP server', { id: row.id, name: row.name })
 
-    return rowToMcpServer(row)
+    return row.installSource === 'plugin' ? this.getById(row.id) : rowToMcpServer(row)
   }
 
   installPreset({ name, activate }: InstallMcpServerPresetDto): McpServer {
@@ -282,12 +293,12 @@ export class McpServerService {
           })
           .returning()
           .all()
-        return row
+        return row.installSource === 'plugin' ? this.readById(tx, row.id) : rowToMcpServer(row)
       })
     })
 
     logger.info('Created MCP servers', { count: created.length })
-    return created.map((row) => rowToMcpServer(row))
+    return created
   }
 
   /**
@@ -307,11 +318,11 @@ export class McpServerService {
       const updates = Object.fromEntries(Object.entries(safeDto).filter(([, v]) => v !== undefined)) as Partial<
         typeof mcpServerTable.$inferInsert
       >
-      const [row] = tx.update(mcpServerTable).set(updates).where(eq(mcpServerTable.id, id)).returning().all()
-      return rowToMcpServer(row, pluginComponentService.getByTargetTx(tx, 'mcp', id))
+      tx.update(mcpServerTable).set(updates).where(eq(mcpServerTable.id, id)).run()
+      return this.readById(tx, id)
     })
 
-    this._onChanged.fire(id)
+    this.notifyAvailabilityChanged([id])
     logger.info('Updated MCP server', { id, changes: Object.keys(dto) })
 
     return result
@@ -344,7 +355,7 @@ export class McpServerService {
       })
       .returning()
       .all()
-    return rowToMcpServer(row)
+    return this.readById(tx, row.id)
   }
 
   /** Replace all package-managed fields explicitly (setting omitted ones to NULL) while keeping user settings. */
@@ -355,7 +366,6 @@ export class McpServerService {
       .set({
         name: input.name,
         type: input.type,
-        isActive: input.isActive,
         description: input.description ?? null,
         logoUrl: input.logoUrl ?? null,
         provider: input.provider ?? null,
@@ -378,7 +388,7 @@ export class McpServerService {
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
     }
-    return rowToMcpServer(row, pluginComponentService.getByTargetTx(tx, 'mcp', id))
+    return this.readById(tx, id)
   }
 
   deleteTx(tx: DbOrTx, id: string): string[] {
@@ -386,6 +396,16 @@ export class McpServerService {
     pluginComponentService.deleteByTargetTx(tx, 'mcp', id)
     tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
     return affectedAgentIds
+  }
+
+  notifyAvailabilityChanged(ids: readonly string[]): void {
+    if (!ids.length) return
+    notifyDataApiDataChange([
+      { endpoint: '/mcp-servers', kind: 'membership', entityIds: ids },
+      { endpoint: '/mcp-servers', kind: 'projection', entityIds: ids },
+      { endpoint: '/mcp-servers/:id', entityIds: ids }
+    ])
+    for (const id of ids) this.notifyChanged(id)
   }
 
   notifyChanged(id: string): void {

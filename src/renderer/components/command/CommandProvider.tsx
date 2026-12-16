@@ -4,16 +4,14 @@ import { KeyboardLayerProvider } from '@cherrystudio/ui'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
-  type CommandHandler,
+  type CommandHandlerOptions,
   CommandMenuPresentationModeContext,
   CommandRuntimeContext,
   type CommandRuntime,
   runCommandHandler,
   type CommandSharedPreferences,
   CommandSharedPreferencesContext,
-  useCommandContextStore
-} from '@renderer/hooks/command'
-import {
+  useCommandContextStore,
   CommandFocusHostContext,
   CommandFocusRegistry,
   CommandFocusScopeContext,
@@ -22,15 +20,17 @@ import {
   readScopeContext,
   readRegisteredHandler
 } from '@renderer/hooks/command'
-import { commandService, keybindingService } from '@renderer/services/command'
+import { commandService, windowContributions } from '@renderer/services/command'
 import { platform } from '@renderer/utils/platform'
 import type { ContextReader, SupportedPlatform } from '@shared/types/command'
-import { type CommandId, REGISTERED_KEYBINDINGS, resolveCommandByKeybinding } from '@shared/utils/command'
+import { type CommandId, REGISTERED_KEYBINDINGS, resolveKeybinding } from '@shared/utils/command'
 import { getShortcutBindingFromKeyboardEvent } from '@shared/utils/shortcut'
 
 import { CommandKeyboardLayer } from './CommandFocusScope'
 
 const logger = loggerService.withContext('CommandProvider')
+
+type KeyboardAction = Pick<CommandHandlerOptions, 'shouldHandleKeyEvent'> & { run: () => void }
 
 function isEditableEvent(event: KeyboardEvent): boolean {
   for (const node of event.composedPath()) {
@@ -79,40 +79,43 @@ export function CommandProvider({ children }: { children: ReactNode }) {
       const base = readScopeContext(scope, stateRef.current.context)
       const context: ContextReader = (key) =>
         key === 'input.focused' ? editable : typeof base === 'function' ? base(key) : undefined
-      const candidates = new Map<
-        CommandId,
-        { entry: NonNullable<ReturnType<typeof findScopeHandler>>; handler: CommandHandler }
-      >()
-      const binding = getShortcutBindingFromKeyboardEvent(event, platform as SupportedPlatform)
-      const command = resolveCommandByKeybinding({
-        binding,
-        preferences: stateRef.current.shortcutPreferences,
-        context,
-        platform: platform as SupportedPlatform,
-        scope: 'renderer',
-        canExecuteCommand: (id) => {
-          const entry = findScopeHandler(scope, id)
-          if (entry) candidates.set(id, { entry, handler: readRegisteredHandler(entry) })
-          return Boolean(entry)
+      const candidate = resolveKeybinding(
+        windowContributions.snapshot.bindings,
+        {
+          scope: 'renderer',
+          binding: getShortcutBindingFromKeyboardEvent(event, platform as SupportedPlatform),
+          preferences: stateRef.current.shortcutPreferences,
+          context,
+          platform: platform as SupportedPlatform
+        },
+        (rule): KeyboardAction | undefined => {
+          if ('preferenceKey' in rule) {
+            const id = rule.command
+            const entry = findScopeHandler(scope, id)
+            if (!entry) return undefined
+            const handler = readRegisteredHandler(entry)
+            return {
+              run: () => runCommandHandler(id, handler),
+              shouldHandleKeyEvent: entry.options.shouldHandleKeyEvent
+            }
+          }
+          const id = rule.command
+          for (let current: CommandFocusScopeState | null = scope; current; current = current.parent) {
+            if (current.options.boundary || !current.isActive()) return undefined
+          }
+          if (!commandService.has(id)) return undefined
+          return {
+            run: () => {
+              void commandService
+                .execute(id)
+                .catch((error: unknown) => logger.error('Plugin shortcut failed', error as Error))
+            }
+          }
         }
-      })
-      if (!command) {
-        for (let current: CommandFocusScopeState | null = scope; current; current = current.parent) {
-          if (current.options.boundary || !current.isActive()) return
-        }
-        const pluginCommand = keybindingService.resolve(binding, context, (id) => commandService.has(id))
-        if (pluginCommand) {
-          event.preventDefault()
-          void commandService
-            .execute(pluginCommand)
-            .catch((error: unknown) => logger.error('Plugin shortcut failed', error as Error))
-        }
-        return
-      }
-      const candidate = candidates.get(command)
-      if (!candidate || candidate.entry.options.shouldHandleKeyEvent?.(event) === false) return
+      )
+      if (!candidate || candidate.shouldHandleKeyEvent?.(event) === false) return
       event.preventDefault()
-      runCommandHandler(command, candidate.handler)
+      candidate.run()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)

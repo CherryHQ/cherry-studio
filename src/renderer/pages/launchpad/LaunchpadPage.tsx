@@ -21,7 +21,7 @@ import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import App from '@renderer/components/MiniApp/MiniApp'
@@ -181,42 +181,39 @@ export default function LaunchpadPage() {
   )
 
   const getOpenMenuItems = useCallback(
-    (
-      destination: Parameters<SidebarActivationGateway['openWorkspace']>[0],
-      id: string
-    ): CommandContextMenuExtraItem[] => [
+    (destination: Parameters<SidebarActivationGateway['openWorkspace']>[0], id: string): MenuAction[] => [
       {
-        type: 'item',
+        type: 'command',
         id: `launchpad.open-in-new-tab.${id}`,
         label: t('common.open_in_new_tab'),
         icon: <ExternalLink size={14} />,
         enabled: canOpenTabs,
-        onSelect: () => openWorkspace(destination, 'new-tab')
+        run: () => openWorkspace(destination, 'new-tab')
       },
       {
-        type: 'item',
+        type: 'command',
         id: `launchpad.open-in-new-window.${id}`,
         label: t('tab.open_in_new_window'),
         icon: <OpenInNewWindowIcon size={14} />,
-        onSelect: () => openWorkspace(destination, 'new-window')
+        run: () => openWorkspace(destination, 'new-window')
       }
     ],
     [canOpenTabs, openWorkspace, t]
   )
 
   const getAppContextMenuItems = useCallback(
-    (favorite: SidebarAppId, url: string, title: string): CommandContextMenuExtraItem[] => {
+    (favorite: SidebarAppId, url: string, title: string): MenuAction[] => {
       const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.APP, favorite)
       const pinned = isPinned(target)
 
       return [
         ...getOpenMenuItems({ url, title }, favorite),
         {
-          type: 'item',
+          type: 'command',
           id: `launchpad.${pinned ? 'unpin-from-sidebar' : 'pin-to-sidebar'}.${favorite}`,
           label: t(pinned ? 'launchpad.unpin_from_sidebar' : 'launchpad.pin_to_sidebar'),
           icon: <SidebarShortcutIcon size={14} pinned={pinned} />,
-          onSelect: () => (pinned ? unpinFromSidebar(favorite) : pinToSidebar(favorite))
+          run: () => (pinned ? unpinFromSidebar(favorite) : pinToSidebar(favorite))
         }
       ]
     },
@@ -284,7 +281,11 @@ export default function LaunchpadPage() {
   )
 
   const renderAppMenuItem = (item: (typeof appMenuItems)[number]) => (
-    <CommandContextMenu key={item.id} location="resource.context" extraItems={item.menuItems}>
+    <CommandContextMenu
+      key={item.id}
+      location="resource.context"
+      target={{ resourceId: item.id }}
+      contributions={item.menuItems}>
       <button
         type="button"
         data-dnd-row-control
@@ -315,7 +316,7 @@ export default function LaunchpadPage() {
         onHide={hideMiniApp}
         onRemoveCustom={removeCustomMiniApp}
         onToggleSidebarFavorite={toggleMiniApp}
-        extraMenuItems={getOpenMenuItems(
+        openActions={getOpenMenuItems(
           {
             url: `/app/mini-app/${encodeURIComponent(app.appId)}`,
             title: app.nameKey ? t(app.nameKey) : app.name,

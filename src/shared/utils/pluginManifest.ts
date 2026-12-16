@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import type { MenuId } from '@cherrystudio/protocol/ui/menu'
+
 export const pluginApiVersion = 1
 const id = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-zA-Z0-9_-]{1,128}$/)
 const label = z.string().min(1).max(256)
@@ -17,12 +19,24 @@ const schema = z.strictObject({
     )
     .max(32)
 })
+const suffix = z.string().regex(/^[\w.-]+$/)
+const location = z.union([
+  z.enum([
+    'command.palette',
+    'chat.input.toolbar',
+    'chat.input.tools.context',
+    'chat.message.context',
+    'resource.context'
+  ]),
+  z.templateLiteral(['topic.', suffix]),
+  z.templateLiteral(['agent.session.', suffix]),
+  z.templateLiteral(['agent.message.', suffix]),
+  z.templateLiteral(['plugin.', suffix, '.', id])
+]) satisfies z.ZodType<MenuId>
+export type PluginMenuLocation = z.infer<typeof location>
+
 const common = {
-  location: z
-    .string()
-    .regex(
-      /^(?:command\.palette|chat\.(?:input\.(?:toolbar|tools\.context)|message\.context)|agent\.(?:session|message)\.[\w.-]+|topic\.[\w.-]+|plugin\.[\w.-]+)$/
-    ),
+  location,
   label,
   group: id.optional(),
   order: z.number().optional(),

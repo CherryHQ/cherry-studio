@@ -1,6 +1,8 @@
 # Main-Process Plugin Host (`src/main/services/plugins/`)
 
-`PluginRegistryService` owns server-side plugin registration, installation/runtime lifecycle states, monotonic `generation` anti-zombie fencing, typed `HookRegistry`, provider lookup, and oRPC dispatch over `IpcApi`.
+`PluginRegistryService` owns server registration and activation sessions, including hooks, providers and RPC dispatch. An RPC belongs to its sending window and activation generation. Closing or pooling a window cancels its calls.
+
+[PluginManagerService](../../features/plugins/PluginManagerService.ts) reserves built-in IDs from the bootstrap list. It combines the user’s Preference with `getRuntime()` to describe each built-in and reads installation rows for external packages. Only the manager publishes catalog revisions. These order changes within a main process, including reinstalls that reset the activation generation.
 
 ## Rules
 

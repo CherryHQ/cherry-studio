@@ -3,10 +3,12 @@ import { type RefObject, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@cherrystudio/ui'
+import { actionCommandIds, useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
-import { CommandFocusScope } from '@renderer/components/command'
+import { CommandContextMenu, CommandFocusScope } from '@renderer/components/command'
 import EditNameDialog from '@renderer/components/EditNameDialog'
 import { useCommandHandler } from '@renderer/hooks/command'
+import { commandService } from '@renderer/services/command'
 
 import type { HistoryRecordDescriptor, HistoryRowActions, HistoryRowState } from '../historyRecordsDescriptor'
 import type { SelectAllState } from '../useHistoryRecordsController'
@@ -88,6 +90,17 @@ function HistoryRecordListScopedRow<T>({
   const { t } = useTranslation()
   const id = descriptor.getId(item)
   const rowActions = descriptor.getRowActions(item, openRename, rowState)
+  const binding = useActionMenu({
+    location: 'topicId' in rowActions.target ? 'topic.context' : 'agent.session.context',
+    target: rowActions.target,
+    ids: actionCommandIds(rowActions.actions),
+    read: () => descriptor.getRowActions(item, openRename, rowState).actions,
+    run: rowActions.onAction
+  })
+  const execute = async (action: ResolvedAction) => {
+    const command = action.commandId ?? action.id
+    if (commandService.has(command, binding.target)) await commandService.execute(command, binding.target, action.id)
+  }
   const pinned = descriptor.isPinned(id)
   const pendingRef = useRef(false)
   const rowActionsRef = useRef<HistoryRowActions>(rowActions)
@@ -107,14 +120,9 @@ function HistoryRecordListScopedRow<T>({
       const action = findPermanentDeleteAction(rowActionsRef.current.actions)
       if (!isRunnablePermanentDelete(action)) return Promise.resolve()
       pendingRef.current = true
-      try {
-        return Promise.resolve(rowActionsRef.current.onAction(action)).finally(() => {
-          pendingRef.current = false
-        })
-      } catch (error) {
+      return execute(action).finally(() => {
         pendingRef.current = false
-        throw error
-      }
+      })
     },
     { enabled: () => canRunPermanentDelete() }
   )
@@ -135,14 +143,20 @@ function HistoryRecordListScopedRow<T>({
       timeLabel={formatHistoryTime(descriptor.getUpdatedAt(item), t)}
       title={descriptor.getName(item)}
       unpinLabel={descriptor.strings.unpinLabel}
-      onAction={rowActions.onAction}
+      onAction={execute}
       onOpen={() => descriptor.onOpen(item)}
       onSelectedChange={(checked, selectRange) => onToggleSelection(id, checked, selectRange)}
       onTogglePin={() => onTogglePin(item)}
     />
   )
 
-  return descriptor.renderRowMenu(item, row, rowActions)
+  return rowActions.actions.length ? (
+    <CommandContextMenu {...binding} contentClassName="z-50">
+      <div className="contents">{row}</div>
+    </CommandContextMenu>
+  ) : (
+    row
+  )
 }
 
 export function HistoryRecordList<T>({
@@ -172,7 +186,6 @@ export function HistoryRecordList<T>({
     onOpen,
     onRename,
     renderAvatar,
-    renderRowMenu,
     rowHeight,
     strings: { deleteLabel, pinLabel, unpinLabel }
   } = descriptor
@@ -193,7 +206,6 @@ export function HistoryRecordList<T>({
       onOpen,
       pinLabel,
       renderAvatar,
-      renderRowMenu,
       rowHeight,
       unpinLabel
     ]

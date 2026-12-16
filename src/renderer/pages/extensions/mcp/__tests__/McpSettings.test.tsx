@@ -166,7 +166,7 @@ describe('McpSettings', () => {
     currentSearch = { autoEnable: 'true' }
     mocks.confirm.mockResolvedValue(false)
     mocks.invalidate.mockResolvedValue(undefined)
-    mocks.updateMcpServer.mockResolvedValue(undefined)
+    mocks.updateMcpServer.mockImplementation(async ({ body }) => ({ ...currentServer, ...body }))
     mocks.runtimeStatus = { state: 'disabled', lastError: undefined }
     mockUseMcpServer.mockImplementation(() => ({
       server: currentServer,
@@ -479,6 +479,26 @@ describe('McpSettings', () => {
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
+  it('does not start a managed server if the parent still gates activation after PATCH', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'managed',
+      name: 'Managed',
+      type: 'stdio',
+      command: 'node',
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools',
+      isActive: false
+    }
+    mocks.updateMcpServer.mockResolvedValue(currentServer)
+    const user = userEvent.setup()
+    render(<McpSettings />)
+    await user.click(screen.getByRole('switch'))
+    await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: true } }))
+    expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: currentServer.id })
+    expect(mocks.popupError).not.toHaveBeenCalled()
+  })
+
   it('locks package-managed fields, hides delete, saves runtime fields only, and links to plugin details', async () => {
     currentSearch = {}
     currentServer = {
@@ -512,8 +532,7 @@ describe('McpSettings', () => {
       expect(mocks.updateMcpServer).toHaveBeenCalledWith({
         body: {
           timeout: 120,
-          longRunning: false,
-          isActive: false
+          longRunning: false
         }
       })
     )

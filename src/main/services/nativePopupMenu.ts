@@ -7,8 +7,7 @@ import type {
   MenuAnchor,
   NativePopupMenuItem,
   NativePopupMenuModel,
-  NativePopupMenuResult,
-  ResolvedMenuItem
+  NativePopupMenuResult
 } from '@shared/types/command'
 import { type CommandId, findCommandDefinition } from '@shared/utils/command'
 
@@ -45,7 +44,7 @@ const isMenuAnchor = (value: unknown): value is MenuAnchor => {
   )
 }
 
-const isResolvedMenuItem = (value: unknown): value is ResolvedMenuItem<CommandId> => {
+const isNativePopupMenuItem = (value: unknown): value is NativePopupMenuItem<CommandId> => {
   if (!isRecord(value) || typeof value.type !== 'string') {
     return false
   }
@@ -66,25 +65,6 @@ const isResolvedMenuItem = (value: unknown): value is ResolvedMenuItem<CommandId
       typeof value.shortcutLabel === 'string' &&
       (value.accelerator === undefined || typeof value.accelerator === 'string')
     )
-  }
-
-  if (value.type === 'submenu') {
-    return (
-      typeof value.label === 'string' &&
-      typeof value.enabled === 'boolean' &&
-      (value.disabledReason === undefined || typeof value.disabledReason === 'string') &&
-      (value.iconKey === undefined || typeof value.iconKey === 'string') &&
-      Array.isArray(value.children) &&
-      value.children.every(isResolvedMenuItem)
-    )
-  }
-
-  return false
-}
-
-const isNativePopupMenuItem = (value: unknown): value is NativePopupMenuItem<CommandId> => {
-  if (!isRecord(value)) {
-    return false
   }
 
   if (value.type === 'custom') {
@@ -110,7 +90,7 @@ const isNativePopupMenuItem = (value: unknown): value is NativePopupMenuItem<Com
     )
   }
 
-  return isResolvedMenuItem(value)
+  return false
 }
 
 const isNativePopupMenuModel = (value: unknown): value is NativePopupMenuModel<CommandId> =>

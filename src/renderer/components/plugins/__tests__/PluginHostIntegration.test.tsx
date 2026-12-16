@@ -11,7 +11,6 @@ import {
   getPluginContextKey,
   getPluginI18nNamespace,
   PluginScopeProvider,
-  UiPluginRegistry,
   usePluginContextKey,
   useHostActions,
   usePluginRpcClient,
@@ -29,13 +28,8 @@ import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@r
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
-import { pluginContributionBridge } from '@renderer/services/plugins/pluginContributionBridge'
-import { loadPluginManifest } from '@renderer/services/plugins/pluginManifest'
-import {
-  attachPluginI18nBridge,
-  InstalledUiPlugins,
-  uiPluginRegistry
-} from '@renderer/services/plugins/uiPluginRegistry'
+import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
+import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { popup } from '@renderer/services/popup'
 
 import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
@@ -65,9 +59,37 @@ describe('Renderer plugin host bridges', () => {
     vi.restoreAllMocks()
   })
 
+  it('replaces a package once and ignores earlier removals after a same-ID reinstall', async () => {
+    const registry = new UiPluginRegistry()
+    const id = 'fixture.revision'
+    const enabled = { id, installState: 'installed-enabled' }
+    const removed = { id, installState: 'uninstalled' }
+    const data = {
+      id,
+      engines: { cherry: 1 },
+      execution: 'data',
+      contributes: { settings: { titleKey: 'original', schema: [] } }
+    }
+    vi.spyOn(ipcApi, 'request').mockResolvedValue(data)
+    await registry.sync({ ...enabled, revision: 1 })
+    await registry.sync({ ...removed, revision: 2 })
+    await registry.sync({ ...enabled, revision: 3 })
+    await registry.sync({ ...removed, revision: 2 })
+    expect(registry.isEnabled(id)).toBe(true)
+    const seen: string[] = []
+    const stop = registry.subscribe(() => seen.push(registry.getSettingsPage(id)?.contribution.titleKey ?? 'missing'))
+    vi.mocked(ipcApi.request).mockResolvedValue({
+      ...data,
+      contributes: { settings: { titleKey: 'updated', schema: [] } }
+    })
+    await registry.sync({ ...enabled, revision: 4 })
+    expect(seen).toEqual(['updated'])
+    stop()
+    registry.releaseInstallations()
+  })
+
   it('never restores stale manifest reads and isolates installed webviews on hide', async () => {
-    const registry = new UiPluginRegistry(pluginContributionBridge)
-    const installed = new InstalledUiPlugins(registry)
+    const registry = new UiPluginRegistry()
     const id = 'fixture.isolated'
     const summary = { id, installState: 'installed-enabled' }
     const data = {
@@ -84,16 +106,16 @@ describe('Renderer plugin host bridges', () => {
         ]
       }
     }
-    expect(() => loadPluginManifest({ ...data, execution: 'declarative' })).toThrow()
+    expect(() => parseUiManifest({ ...data, execution: 'declarative' })).toThrow()
     const pending = Promise.withResolvers<unknown>()
     vi.spyOn(ipcApi, 'request').mockResolvedValue(data).mockReturnValueOnce(pending.promise)
-    const loading = installed.sync(summary)
-    await installed.sync({ id, installState: 'installed-disabled' })
+    const loading = registry.sync(summary)
+    await registry.sync({ id, installState: 'installed-disabled' })
     pending.resolve(data)
     await loading
-    await installed.sync(summary, true)
+    await registry.sync(summary, true)
     expect(registry.isRegistered(id)).toBe(false)
-    await installed.sync(summary)
+    await registry.sync(summary)
     const scope = { sessionId: 'one', workspaceId: 'ws', workspacePath: '/ws', isStreaming: false }
     function Close() {
       const actions = useRightPanelActions()
@@ -120,7 +142,7 @@ describe('Renderer plugin host bridges', () => {
     expect(frame.getAttribute('srcdoc')).toContain("default-src 'none'")
     fireEvent.click(screen.getByText('close'))
     expect(frame).not.toBeInTheDocument()
-    act(() => installed.dispose())
+    act(() => registry.releaseInstallations())
     expect(registry.isRegistered(id)).toBe(false)
   })
 

@@ -3,7 +3,7 @@ import { type FC, type SVGProps, useCallback, useEffect, useMemo, useRef } from 
 import { useTranslation } from 'react-i18next'
 import type { ExtraProps } from 'streamdown'
 
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { isKatexGeneratedSvg, makeSvgSizeAdaptive } from '@renderer/utils/image'
 
@@ -37,9 +37,9 @@ const MarkdownSvgRenderer: FC<SvgProps> = (props) => {
     delete finalProps.height
   }
 
-  const items = useMemo<CommandContextMenuExtraItem[]>(
+  const items = useMemo<MenuAction[]>(
     () => [
-      { type: 'item', id: 'svg.preview', label: t('common.preview'), icon: <Eye size="1rem" />, onSelect: onPreview }
+      { type: 'command', id: 'svg.preview', label: t('common.preview'), icon: <Eye size="1rem" />, run: onPreview }
     ],
     [onPreview, t]
   )
@@ -48,7 +48,7 @@ const MarkdownSvgRenderer: FC<SvgProps> = (props) => {
   if (isKatexGeneratedSvg(node)) return svg
 
   return (
-    <CommandContextMenu location="resource.context" extraItems={items}>
+    <CommandContextMenu key={sourceKey} location="resource.context" contributions={items}>
       {svg}
     </CommandContextMenu>
   )

@@ -70,7 +70,7 @@ export const isPlatformSupported = (
   return rule.supportedPlatforms.includes(platform)
 }
 
-const isScopeSupported = (rule: RegisteredKeybindingRule, scope?: CommandScope): boolean => {
+const isScopeSupported = (rule: Pick<RegisteredKeybindingRule, 'scope'>, scope?: CommandScope): boolean => {
   if (!scope) {
     return true
   }
@@ -209,10 +209,14 @@ export const resolveCommandShortcutPreference = (
   platform?: SupportedPlatform
 ): ResolvedCommandShortcutPreference | undefined => {
   const rule = findKeybindingRule(command)
-  if (!rule) {
-    return undefined
-  }
+  return rule && resolveRulePreference(rule, preference, platform)
+}
 
+const resolveRulePreference = (
+  rule: RegisteredKeybindingRule,
+  preference?: PreferenceShortcutType | null,
+  platform?: SupportedPlatform
+): ResolvedCommandShortcutPreference => {
   const fallback = getDefaultShortcutPreferenceForRule(rule, platform)
 
   return {
@@ -232,11 +236,7 @@ export const resolveCommandKeybinding = ({
     return undefined
   }
 
-  const shortcutPreference = resolveCommandShortcutPreference(command, preference, platform)
-  if (!shortcutPreference) {
-    return undefined
-  }
-
+  const shortcutPreference = resolveRulePreference(rule, preference, platform)
   return {
     command,
     binding: shortcutPreference.binding,
@@ -246,47 +246,43 @@ export const resolveCommandKeybinding = ({
   }
 }
 
-export const resolveCommandByKeybinding = ({
-  binding,
-  preferences,
-  context,
-  platform,
-  scope,
-  canExecuteCommand
-}: ResolveCommandByKeybindingOptions): CommandId | undefined => {
-  if (!binding.length) {
-    return undefined
+export type KeybindingCandidate =
+  | RegisteredKeybindingRule<CommandId>
+  | (Pick<RegisteredKeybindingRule, 'command' | 'when'> & { scope: 'renderer'; binding: ShortcutBinding })
+
+/** Registration order breaks ties. Only ask for a handler once its trigger and context match. */
+export function resolveKeybinding<Rule extends KeybindingCandidate, T>(
+  rules: Iterable<Rule>,
+  { binding, preferences, context, platform, scope }: Omit<ResolveCommandByKeybindingOptions, 'canExecuteCommand'>,
+  select: (rule: Rule) => T | undefined
+): T | undefined {
+  if (!binding.length) return undefined
+  for (const rule of rules) {
+    if (!isScopeSupported(rule, scope)) continue
+    if ('preferenceKey' in rule && !isPlatformSupported(rule, platform)) continue
+    const resolved =
+      'preferenceKey' in rule
+        ? resolveRulePreference(rule, preferences?.[rule.command], platform)
+        : { binding: rule.binding, enabled: true }
+    if (!resolved.enabled || !resolved.binding.length) continue
+    const additional = 'additionalBindings' in rule ? rule.additionalBindings : undefined
+    if (
+      !shortcutBindingMatches(binding, resolved.binding) &&
+      !additional?.some((other) => shortcutBindingMatches(binding, other))
+    ) {
+      continue
+    }
+    if (!evaluateContextExpr(rule.when, context)) continue
+    const match = select(rule)
+    if (match !== undefined) return match
   }
-
-  for (const rule of REGISTERED_KEYBINDINGS) {
-    if (!isScopeSupported(rule, scope)) {
-      continue
-    }
-    if (!isPlatformSupported(rule, platform) || !evaluateContextExpr(rule.when, context)) {
-      continue
-    }
-    if (canExecuteCommand && !canExecuteCommand(rule.command)) {
-      continue
-    }
-
-    const resolved = resolveCommandKeybinding({
-      command: rule.command,
-      preference: preferences?.[rule.command],
-      context,
-      platform
-    })
-    if (!resolved?.enabled || !resolved.binding.length) {
-      continue
-    }
-
-    const triggerBindings = [resolved.binding, ...resolved.additionalBindings]
-    if (triggerBindings.some((triggerBinding) => shortcutBindingMatches(binding, triggerBinding))) {
-      return rule.command
-    }
-  }
-
   return undefined
 }
+
+export const resolveCommandByKeybinding = (options: ResolveCommandByKeybindingOptions): CommandId | undefined =>
+  resolveKeybinding(REGISTERED_KEYBINDINGS, options, ({ command }) =>
+    options.canExecuteCommand?.(command) === false ? undefined : command
+  )
 
 export const findKeybindingConflicts = ({
   command,

@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { type KeyboardEvent, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { Badge, Button, EmptyState, ScrollArea, Switch } from '@cherrystudio/ui'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
@@ -19,7 +19,11 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  uiPluginRegistry,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'

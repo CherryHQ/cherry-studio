@@ -6,44 +6,21 @@ import { useLongPressToContextMenu } from '@renderer/hooks/useLongPress'
 
 import { type ResourceListItemBase, useResourceListActions, useResourceListItemAccessors } from '../resourceList/base'
 import { useSessionHoverPreviewContextMenu } from '../resourceList/SessionHoverPreview'
-import { bindMenu, menuEntries, type MenuCommandBinding } from './bindMenu'
-import type { ResolvedAction } from './menuPresentation'
-import { runConfirmed } from './useCommandView'
+import type { menuEntries } from './bindMenu'
 
-type ResourceListActionContextMenuProps<T extends ResourceListItemBase, TActionContext = unknown> = {
-  actions?: readonly ResolvedAction<TActionContext>[]
-  getActions?: () => readonly ResolvedAction<TActionContext>[]
-  location?: 'topic.context' | 'agent.session.context' | 'resource.context'
-  target?: MenuCommandBinding['target']
-  overlay?: MenuCommandBinding['overlay']
-  commands?: MenuCommandBinding
+export function ResourceListActionContextMenu<T extends ResourceListItemBase>({
+  binding,
+  item,
+  children
+}: {
+  binding: ReturnType<typeof menuEntries>
   item: T
   children: ReactNode
-  onAction?: (action: ResolvedAction<TActionContext>) => void | Promise<void>
-}
-
-export function ResourceListActionContextMenu<T extends ResourceListItemBase, TActionContext = unknown>({
-  location = 'resource.context',
-  target,
-  overlay,
-  commands,
-  actions,
-  getActions,
-  item,
-  children,
-  onAction
-}: ResourceListActionContextMenuProps<T, TActionContext>) {
+}) {
   const listActions = useResourceListActions()
   const { getItemId } = useResourceListItemAccessors<T>()
   const onContextMenuOpenChange = useSessionHoverPreviewContextMenu(getItemId(item))
 
-  const read = getActions ?? (() => actions ?? [])
-  const origin = target ?? { resourceId: getItemId(item) }
-  const binding = onAction
-    ? bindMenu(location, origin, read, async (action) => {
-        await runConfirmed(() => ({ confirm: action.confirm, run: () => onAction(action) }))
-      })
-    : menuEntries(location, origin, read, commands)
   // Set the active context-menu item on the right-click itself, not via `onOpenChange`:
   // open-change does not include the clicked row, while this wrapper fires for both
   // Cherry and native presentation modes.
@@ -57,7 +34,7 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
   const longPress = useLongPressToContextMenu()
 
   return (
-    <CommandContextMenu {...binding} overlay={overlay} onOpenChange={onContextMenuOpenChange}>
+    <CommandContextMenu {...binding} onOpenChange={onContextMenuOpenChange}>
       <span
         className="contents"
         onClickCapture={longPress.onClickCapture}

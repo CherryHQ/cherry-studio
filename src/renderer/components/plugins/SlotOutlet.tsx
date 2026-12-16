@@ -1,9 +1,10 @@
-import { PluginScopeProvider, type RegisteredSlotEntry } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentWorkspaceProvisionerOptionsContribution,
   AgentWorkspaceProvisionerOptionsProps
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import type { RegisteredExtension } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { DeclarativeOptionsRenderer } from './DeclarativeOptionsRenderer'
 
@@ -11,7 +12,7 @@ export function SlotOutlet({
   entry,
   ...props
 }: AgentWorkspaceProvisionerOptionsProps & {
-  entry: RegisteredSlotEntry<AgentWorkspaceProvisionerOptionsContribution>
+  entry: RegisteredExtension<AgentWorkspaceProvisionerOptionsContribution>
 }) {
   const { pluginId, contribution } = entry
   const Component = contribution.component

@@ -1,6 +1,6 @@
 import type { KeyboardEvent, MenuItem, MenuItemConstructorOptions } from 'electron'
 
-import type { ResolvedMenuItem } from '@shared/types/command'
+import type { NativePopupMenuItem } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
 
 export interface NativeMenuCommandExecutionContext {
@@ -9,7 +9,7 @@ export interface NativeMenuCommandExecutionContext {
   event: KeyboardEvent
 }
 
-export type NativeCommandMenuItem = Extract<ResolvedMenuItem<CommandId>, { type: 'command' }>
+export type NativeCommandMenuItem = Extract<NativePopupMenuItem<CommandId>, { type: 'command' }>
 
 export type NativeMenuItem =
   | NativeCommandMenuItem

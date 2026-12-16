@@ -52,13 +52,7 @@ import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/e
 
 import { HistoryRecordsContent } from './components/HistoryRecordsContent'
 import { HistorySourceFilterField } from './components/HistorySourceFilter'
-import { HistoryActionContextMenu } from './components/HistoryTableParts'
-import type {
-  HistoryBulkDeleteResult,
-  HistoryRecordDescriptor,
-  HistoryRowActions,
-  HistoryRowState
-} from './historyRecordsDescriptor'
+import type { HistoryBulkDeleteResult, HistoryRecordDescriptor, HistoryRowState } from './historyRecordsDescriptor'
 import {
   ALL_SOURCE_ID,
   buildAssistantSources,
@@ -603,20 +597,13 @@ const AssistantHistoryRecords = ({
         const contextOverride = { isRenaming, onStartRename: () => openRename(topic.id, topic.name ?? '') }
         const actions = topicMenuPreset.getActions(topic, contextOverride)
         return {
+          target: { topicId: topic.id, assistantId: topic.assistantId ?? undefined },
           actions,
           onAction: (action: ResolvedAction) => topicMenuPreset.onAction(topic, action, contextOverride)
         }
       },
       onOpen: handleTopicSelect,
-      onTogglePin: handlePinTopic,
-      renderRowMenu: (_topic: HistoryTopicItem, row: ReactElement, rowActions: HistoryRowActions) =>
-        rowActions.actions.length ? (
-          <HistoryActionContextMenu actions={rowActions.actions} className="z-50" onAction={rowActions.onAction}>
-            {row}
-          </HistoryActionContextMenu>
-        ) : (
-          row
-        )
+      onTogglePin: handlePinTopic
     }),
     [
       assistantById,

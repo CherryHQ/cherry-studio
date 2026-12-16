@@ -4,7 +4,6 @@ import { lstat, mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
-import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
@@ -17,6 +16,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
+import { type ForkProvisioning, workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
 import { type RuntimeForkCheckpoint, type RuntimeForkResult, RuntimeForkAnchorSchema } from '@main/ai/runtime/fork'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { t } from '@main/i18n'
@@ -79,13 +79,12 @@ export class AgentSessionForkOperations {
     const promise = Promise.resolve()
       .then(() =>
         target.kind === 'provision'
-          ? application
-              .get('PluginRegistryService')
-              .runPluginOperation(
-                target.pluginId,
-                (ctx) => this.run(sourceSessionId, messageId, operationId, ctx.signal, target, requestId, ctx),
-                controller.signal
-              )
+          ? workspaceEnvironmentService.withForkProvisioner(
+              target,
+              (operation) =>
+                this.run(sourceSessionId, messageId, operationId, operation.signal, target, requestId, operation),
+              controller.signal
+            )
           : this.run(sourceSessionId, messageId, operationId, controller.signal, target)
       )
       .finally(() => this.pending.delete(key))
@@ -315,7 +314,7 @@ export class AgentSessionForkOperations {
     signal: AbortSignal,
     target: AgentSessionForkTargetEnvironment,
     requestId?: string,
-    pluginContext?: CallContext
+    provisioning?: ForkProvisioning
   ): Promise<string> {
     signal.throwIfAborted()
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
@@ -365,11 +364,11 @@ export class AgentSessionForkOperations {
     try {
       await this.prepareResources(resources)
       if (target.kind === 'provision') {
-        if (!pluginContext) throw new AgentSessionForkError('workspace_changed')
+        if (!provisioning) throw new AgentSessionForkError('workspace_changed')
         targetEnvironment = await provisionForkEnvironment(
           source,
           target,
-          pluginContext,
+          provisioning,
           resources,
           requestId ?? operationId,
           reservations
@@ -468,7 +467,7 @@ export class AgentSessionForkOperations {
     } catch (error) {
       if (!agentSessionForkService.hasPublishedSession(resources.targetSessionId)) {
         try {
-          await this.cleanup(resources, pluginContext)
+          await this.cleanup(resources, provisioning)
         } catch (cleanupError) {
           logger.warn('Fork rollback requires recovery', { operationId, error: cleanupError })
         }
@@ -478,7 +477,7 @@ export class AgentSessionForkOperations {
     }
   }
 
-  private async cleanup(resources: AgentSessionForkResources, pluginContext?: CallContext): Promise<void> {
+  private async cleanup(resources: AgentSessionForkResources, provisioning?: ForkProvisioning): Promise<void> {
     if (this.hasPublishedResources(resources)) return
     const environment = resources.provisionedEnvironment
     const failures: unknown[] = []
@@ -489,14 +488,14 @@ export class AgentSessionForkOperations {
       try {
         // A crash after commit followed by session deletion must never roll back a tracked environment.
         if (!agentWorkspaceEnvironmentService.hasTrackedPath(environment.path)) {
-          if (pluginContext) await rollbackForkEnvironment(environment, pluginContext)
+          if (provisioning) await rollbackForkEnvironment(environment, provisioning)
           else {
             // A recovered journal has no live fork holding its reservation.
             using reservations = new DisposableStack()
             reservations.defer(application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(environment.path))
-            await application
-              .get('PluginRegistryService')
-              .runPluginOperation(pluginId, (ctx) => rollbackForkEnvironment(environment, ctx))
+            await workspaceEnvironmentService.withForkProvisioner(environment, (operation) =>
+              rollbackForkEnvironment(environment, operation)
+            )
           }
         }
         delete resources.provisionedEnvironment

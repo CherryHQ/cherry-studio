@@ -6,7 +6,7 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
-import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
@@ -15,7 +15,8 @@ import { ipcApi } from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
-  uiPluginRegistry
+  uiPluginRegistry,
+  UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { PluginSettingsDetail } from '../PluginSettingsDetail'

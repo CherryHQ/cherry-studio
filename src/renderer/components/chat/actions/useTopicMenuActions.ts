@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 
 import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import {
+  clearTopicConfirmation,
   resolveTopicCommand,
   topicCommandIds,
   resolveTopicMenuActions,
@@ -15,7 +16,7 @@ import { chooseImageExportMode } from '@renderer/services/imageExportModeChooser
 import { toast } from '@renderer/services/toast'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 
-import { useCommandView, runConfirmed } from './useCommandView'
+import { useCommandView } from './useCommandView'
 
 interface TopicMenuOptions extends TopicActionContext {
   notesPath: string
@@ -103,11 +104,7 @@ async function runTopicCommand(
 function invocation(state: TopicMenuOptions, dispatch: Dispatch, id: string, args: unknown) {
   const action = resolveTopicCommand(state, typeof args === 'string' ? args : id)
   if (!action || id !== action.command) return
-  const { t } = state
-  const confirm =
-    id === 'topic.clear-messages'
-      ? { title: t('chat.input.clear.title'), confirmText: t('common.confirm'), cancelText: t('common.cancel') }
-      : undefined
+  const confirm = id === 'topic.clear-messages' ? clearTopicConfirmation(state) : undefined
   return { confirm, run: () => runTopicCommand(state, id, action.destination, dispatch) }
 }
 
@@ -133,28 +130,26 @@ export function useTopicMenuPreset<TItem>({ getActionContext }: { getActionConte
   )
   const onAction = useCallback(
     async (item: TItem, action: ResolvedAction, { isRenaming, onStartRename }: Rename) => {
-      await runConfirmed(() => {
-        const { state, dispatch } = getActionContext(item)
-        return invocation(
-          { ...state, isRenaming },
-          (id, destination) => {
-            switch (id) {
-              case 'topic.rename':
-                return onStartRename()
-              case 'topic.copy.image':
-                void EventEmitter.emit(EVENT_NAMES.COPY_TOPIC_IMAGE, state.topic)
-                return
-              case 'topic.export.image':
-                void EventEmitter.emit(EVENT_NAMES.EXPORT_TOPIC_IMAGE, state.topic)
-                return
-              default:
-                return dispatch(id, destination)
-            }
-          },
-          action.commandId ?? action.id,
-          action.id
-        )
-      })
+      const { state, dispatch } = getActionContext(item)
+      await invocation(
+        { ...state, isRenaming },
+        (id, destination) => {
+          switch (id) {
+            case 'topic.rename':
+              return onStartRename()
+            case 'topic.copy.image':
+              void EventEmitter.emit(EVENT_NAMES.COPY_TOPIC_IMAGE, state.topic)
+              return
+            case 'topic.export.image':
+              void EventEmitter.emit(EVENT_NAMES.EXPORT_TOPIC_IMAGE, state.topic)
+              return
+            default:
+              return dispatch(id, destination)
+          }
+        },
+        action.commandId ?? action.id,
+        action.id
+      )?.run()
     },
     [getActionContext]
   )

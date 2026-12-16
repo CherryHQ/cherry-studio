@@ -1,15 +1,31 @@
 import { application } from '@application'
 import { discoverLocalPlugins } from '@main/features/plugins'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
-import type { IpcHandlersFor } from '@shared/ipc/types'
+import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
 
 export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.atom.read': async ({ pluginId, key }) => application.get('PluginRegistryService').readAtom(pluginId, key),
   'plugin.atom.write': async ({ pluginId, key, value }) =>
     application.get('PluginRegistryService').writeAtom(pluginId, key, value),
-  'plugin.rpc.call': async (input) => application.get('PluginRegistryService').invokeRpc(input),
-  'plugin.rpc.cancel': async ({ callId }) => ({
-    cancelled: application.get('PluginRegistryService').cancelRpc(callId)
+  'plugin.rpc.call': async (input, { senderId }) => {
+    if (!senderId) throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER)
+    const windows = application.get('WindowManager')
+    const controller = new AbortController()
+    const onClose = ({ id }: { id: WindowId }) => {
+      if (id === senderId) controller.abort()
+    }
+    const destroyed = windows.onWindowDestroyed(onClose)
+    const released = windows.onWindowReleasedToPool(onClose)
+    try {
+      return await application.get('PluginRegistryService').invokeRpc(input, { senderId, signal: controller.signal })
+    } finally {
+      destroyed.dispose()
+      released.dispose()
+    }
+  },
+  'plugin.rpc.cancel': async ({ callId }, { senderId }) => ({
+    cancelled: senderId !== null && application.get('PluginRegistryService').cancelRpc(senderId, callId)
   }),
   'plugin.ui_manifest': async ({ pluginId }) => application.get('PluginManagerService').readUiManifest(pluginId),
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),

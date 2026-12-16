@@ -20,6 +20,7 @@ const pluginDescriptorSummarySchema = z.object({
   installState: z.enum(['installed-enabled', 'installed-disabled', 'updating', 'uninstalling', 'uninstalled']),
   runtimeState: z.enum(['dormant', 'activating', 'active', 'draining', 'faulted', 'disposed']),
   generation: z.number().int().nonnegative(),
+  revision: z.number().int().nonnegative().optional(),
   lastError: z.string().optional()
 })
 

@@ -3,6 +3,25 @@ import { describe, expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 describe('plugin isolation import boundaries', () => {
+  it('restricts the window command writer to the window plugin registry', () => {
+    const source = "import { pluginCommandHost as writer } from '@renderer/services/command'\nexport const probe=writer"
+    const files = {
+      'src/renderer/services/plugins/uiPluginRegistry.ts': source,
+      'src/renderer/components/Probe.tsx': source,
+      'src/renderer/hooks/Probe.ts':
+        "import * as kernel from '@renderer/services/command'\nexport const probe=kernel.pluginCommandHost",
+      'src/renderer/pages/Probe.tsx': source.replace('@renderer/services/command', '../services/command'),
+      'src/renderer/services/command/Probe.ts': source.replace('@renderer/services/command', './contributions'),
+      'src/renderer/services/plugins/Probe.ts': source
+    }
+    const { diagnostics } = lintSources(files)
+    expect(
+      diagnostics
+        .filter((d) => d.code === 'eslint(no-restricted-imports)')
+        .map((d) => d.filename)
+        .sort()
+    ).toEqual(Object.keys(files).slice(1).sort())
+  })
   it('keeps command and workspace catalog consumers independent of the plugin bridge', () => {
     const command = "import '@cherrystudio/plugin-sdk/ui'\nimport '@renderer/services/plugins/uiPluginRegistry'"
     const files = {

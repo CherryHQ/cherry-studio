@@ -161,31 +161,39 @@ function triggerServerToolsRefresh(
   }
 }
 
+async function stopInactiveServer(pluginId: string, serverId: string): Promise<void> {
+  const runtime = application.get('McpRuntimeService')
+  // Revoke cached tools before asynchronous shutdown, even if the transport never closes.
+  application.get('McpCatalogService').clearSharedToolsCache(serverId)
+  try {
+    await runtime.stopServer(serverId)
+  } catch (error) {
+    logger.warn('Failed to stop inactive MCP server, retrying', { pluginId, serverId, error })
+    if (mcpServerService.getById(serverId).isActive) return
+    await runtime.stopServer(serverId).catch((retryError) => {
+      logger.warn('MCP stop still pending after retry', { pluginId, serverId, error: retryError })
+    })
+  }
+}
+
 /**
  * Perform post-commit event emission, cache invalidation, and live runtime
  * stop/cleanup after `applyPluginMcpProjectionTx` has committed.
  */
-export async function finalizePluginMcpProjection(
-  pluginId: string,
-  staged: StagedPluginMcpProjection,
-  enabled: boolean
-): Promise<void> {
+export async function finalizePluginMcpProjection(pluginId: string, staged: StagedPluginMcpProjection): Promise<void> {
   const runtime = application.get('McpRuntimeService')
   const catalog = application.get('McpCatalogService')
 
+  mcpServerService.notifyAvailabilityChanged(staged.serverIds)
   for (const id of staged.createdIds) {
-    mcpServerService.notifyChanged(id)
-    if (enabled) {
+    if (mcpServerService.getById(id).isActive) {
       triggerServerToolsRefresh(catalog, pluginId, id)
     }
   }
 
   for (const id of staged.updatedIds) {
-    mcpServerService.notifyChanged(id)
-    if (!enabled) {
-      await runtime.stopServer(id).catch((error) => {
-        logger.warn('Failed to stop updated disabled plugin MCP server', { pluginId, serverId: id, error })
-      })
+    if (!mcpServerService.getById(id).isActive) {
+      await stopInactiveServer(pluginId, id)
     } else {
       // The package dir path is version-independent, so the launch config (and connection key) is unchanged;
       // without an explicit restart the runtime keeps the process that loaded the old package files.
@@ -206,7 +214,7 @@ export async function finalizePluginMcpProjection(
     })
   }
 
-  logger.info('Synced plugin MCP servers', { pluginId, count: staged.count, enabled })
+  logger.info('Synced plugin MCP servers', { pluginId, count: staged.count })
 }
 
 /**
@@ -222,31 +230,20 @@ export async function syncPluginMcpProjection(
   const staged = application
     .get('DbService')
     .withWriteTx((tx) => applyPluginMcpProjectionTx(tx, pluginId, servers, enabled))
-  await finalizePluginMcpProjection(pluginId, staged, enabled)
+  await finalizePluginMcpProjection(pluginId, staged)
   return { serverIds: staged.serverIds, count: staged.count }
 }
 
-export async function setPluginMcpProjectionEnabled(pluginId: string, enabled: boolean): Promise<void> {
+export async function reconcilePluginMcpServers(pluginId: string): Promise<void> {
   const servers = mcpServerService.listBySourcePluginId(pluginId)
-  const runtime = application.get('McpRuntimeService')
+  mcpServerService.notifyAvailabilityChanged(servers.map((server) => server.id))
   const catalog = application.get('McpCatalogService')
-
-  for (const server of servers) {
-    mcpServerService.update(server.id, { isActive: enabled })
-    if (enabled) {
-      triggerServerToolsRefresh(catalog, pluginId, server.id)
-    }
-  }
-  if (!enabled && servers.length > 0) {
-    await Promise.allSettled(
-      servers.map((server) =>
-        runtime.stopServer(server.id).catch((error) => {
-          logger.warn('Failed to stop disabled plugin MCP server', { pluginId, serverId: server.id, error })
-        })
-      )
-    )
-  }
-  logger.info('Updated plugin MCP servers enabled state', { pluginId, count: servers.length, enabled })
+  await Promise.all(
+    servers.map(async (server) => {
+      if (server.isActive) triggerServerToolsRefresh(catalog, pluginId, server.id)
+      else await stopInactiveServer(pluginId, server.id)
+    })
+  )
 }
 
 export async function removePluginMcpProjection(pluginId: string): Promise<void> {

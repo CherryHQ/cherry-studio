@@ -1,7 +1,7 @@
 import type React from 'react'
 
 import type { DragPosition, TreeListSlotArgs } from '@cherrystudio/ui'
-import type { CommandContextMenuExtraItem, MaybePromise } from '@renderer/components/command'
+import type { MenuAction, MaybePromise } from '@renderer/components/command'
 
 export type FileTreeNodeKind = 'file' | 'folder'
 
@@ -58,7 +58,7 @@ export interface FileTreeProps {
   /** Optional block rendered below a row, outside its click target - e.g. search match lines. */
   renderRowDetail?: (node: FileTreeNode) => React.ReactNode
   /** Optional command-system context menu items for the whole row (Cherry/Native presentation). */
-  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly MenuAction[]>
 
   /**
    * When false, folders show only the chevron and file icons take the chevron column,

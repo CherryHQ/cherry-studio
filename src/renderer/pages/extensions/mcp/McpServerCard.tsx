@@ -91,9 +91,10 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
       logger.debug('toggle activate', { serverId: serverForUpdate.id, active })
       try {
         if (active) {
-          await updateMcpServer({ body: { isActive: true } })
+          const saved = await updateMcpServer({ body: { isActive: true } })
+          if (!saved.isActive) return
           try {
-            await fetchServerVersion({ ...serverForUpdate, isActive: true }, false)
+            await fetchServerVersion(saved, false)
             await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
           } catch (error: any) {
             toast.errorFromException(error, { category: 'mcp', mcpServer: server })

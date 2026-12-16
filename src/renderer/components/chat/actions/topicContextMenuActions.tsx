@@ -121,6 +121,10 @@ function renderMoveAssistantTargetIcon(icon: ReactNode) {
   )
 }
 
+export function clearTopicConfirmation({ t }: TopicActionContext) {
+  return { title: t('chat.input.clear.title'), confirmText: t('common.confirm'), cancelText: t('common.cancel') }
+}
+
 const items: ActionDescriptor<TopicActionContext>[] = [
   {
     id: 'topic.auto-rename',
@@ -284,6 +288,7 @@ const items: ActionDescriptor<TopicActionContext>[] = [
   {
     id: 'topic.clear-messages',
     commandId: 'topic.clear-messages',
+    confirm: clearTopicConfirmation,
     label: ({ t }) => t('chat.topics.clear.title'),
     icon: () => <BrushCleaning size={14} />,
     order: 40,

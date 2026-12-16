@@ -12,7 +12,7 @@ import {
   type ImagePreviewTransform
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { toast } from '@renderer/services/toast'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
@@ -248,13 +248,13 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   }, [])
 
   const imageMenuItems = contextActions.map(
-    (action): CommandContextMenuExtraItem => ({
-      type: 'item',
+    (action): MenuAction => ({
+      type: 'command',
       id: action.id,
       label: action.label,
       icon: action.icon,
       enabled: !action.disabled,
-      onSelect: () => {
+      run: () => {
         try {
           const result = action.onSelect(displayItem, contextMenuActionContext)
           void Promise.resolve(result).catch((error) => onActionError(error, action, displayItem))
@@ -284,7 +284,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   return (
     <>
-      <CommandContextMenu location="resource.context" extraItems={imageMenuItems}>
+      <CommandContextMenu key={displayItem.id} location="resource.context" contributions={imageMenuItems}>
         {image}
       </CommandContextMenu>
       {previewEnabled && (

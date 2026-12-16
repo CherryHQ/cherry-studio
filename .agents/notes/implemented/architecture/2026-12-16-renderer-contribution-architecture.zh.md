@@ -12,7 +12,7 @@ Status: implemented
 
 [命令服务](../../../../src/renderer/services/command/)负责命令分发、菜单投影和上下文键订阅。协议传递可序列化的目标。视图在挂载期间注册处理器，菜单打开时叠加当前行的上下文，执行时宿主重新核对视图。原生菜单和 Cherry 菜单共享可见性、可用性、禁用原因和勾选状态。
 
-[插件桥接层](../../../../src/renderer/services/plugins/pluginContributionBridge.ts)将校验后的清单和运行时贡献接入命令服务。SDK 用扩展点承载数据源，用插槽承载视图。插件层负责执行模式、配额、激活、释放和出站权限。替换钩子只适用于白名单命令，不能接管事务。
+[窗口注册表](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)从同一份激活记录生成命令、菜单、快捷键和视图插槽。所有贡献通过校验后才一起发布。SDK 用扩展点承载数据源，用插槽承载视图。插件层负责执行模式、配额、激活、释放和出站权限。替换钩子只适用于白名单命令，不能接管事务。
 
 工作区目录在窗口内共享能力查询，收到主进程广播时刷新。两个 Fork 入口共用这份目录。[宿主](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)记录资源创建日志，在一次写事务中发布环境和会话数据，失败时执行补偿。恢复期间若提供方尚未就绪，宿主保留待清理记录。
 
@@ -33,8 +33,8 @@ Status: implemented
 - AC1 — `dependencies.test.ts + plugin-isolation-boundary.test.ts`: 包边界与 lint 测试拒绝内核依赖具体插件。
 - AC2 — `contributions.test.ts`: 无关键不会触发通知，行级上下文仅在本地生效。
 - AC3 — `contributions.test.ts + nativePopupMenu.test.ts`: 验证菜单状态、单项折叠和命令分发。
-- AC4 — `pluginContributionBridge.test.ts`: 通过校验的声明按需激活，卸载时释放贡献。
-- AC5 — `pluginContributionBridge.test.ts`: 宿主调用需要授权，事务命令拒绝替换。
+- AC4 — `pluginActivation.test.ts`: 通过校验的声明按需激活，卸载时释放贡献。
+- AC5 — `pluginActivation.test.ts`: 宿主调用需要授权，事务命令拒绝替换。
 - AC6 — `Sessions.test.tsx + Topics.test.tsx + messageMenuBarActions.test.tsx`: 会话、话题和页脚操作分发到预期目标。
 - AC7 — `workspaceEnvironmentCatalog.test.ts + Electron`: 两个窗口各有 20 个订阅者，每个窗口首次只发出一组请求，每次广播后刷新。
 - AC8 — `ForkSessionDialog.test.tsx + Electron`: 测试目录提供五个选项，选择环境后取消不会创建分支会话。

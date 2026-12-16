@@ -15,6 +15,7 @@ export type HistoryOpenRename = (id: string, name: string) => void
 
 /** Per-row menu/action wiring produced from a mode's menu preset. */
 export interface HistoryRowActions {
+  target: { topicId: string; assistantId?: string } | { sessionId: string; agentId?: string }
   actions: readonly ResolvedAction[]
   onAction: (action: ResolvedAction) => void | Promise<void>
 }
@@ -79,9 +80,6 @@ export interface HistoryRecordDescriptor<T> {
   getRowActions: (item: T, openRename: HistoryOpenRename, rowState: HistoryRowState) => HistoryRowActions
   onOpen: (item: T) => void
   onTogglePin: (item: T) => boolean | void | Promise<boolean | void>
-  /** Wrap a rendered row with its right-click context menu (returns the row unchanged if empty). */
-  renderRowMenu: (item: T, row: ReactElement, actions: HistoryRowActions) => ReactElement
-
   // --- filter bar + toolbar ---
   /** Valid source ids (assistants/agents that exist) — drives the "selected source vanished" reset. */
   sources: HistorySourceOption[]

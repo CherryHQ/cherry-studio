@@ -178,7 +178,7 @@ export const defaultServiceInstances = {
     onDidActivate: vi.fn(() => ({ dispose: vi.fn() })),
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
     getProtectedDataPaths: vi.fn(() => []),
-    getHooks: vi.fn(() => ({ runCollector: vi.fn(async () => []) }))
+    collect: vi.fn(async () => [])
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const

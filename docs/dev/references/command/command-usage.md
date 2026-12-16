@@ -153,8 +153,9 @@ current values directly.
 ## Building menus
 
 Use `CommandContextMenu` for right-click surfaces and `CommandPopupMenu` for
-click-triggered menus. Both resolve static `MENU_CONTRIBUTIONS` for their
-`location` and can append caller-owned `extraItems`.
+click-triggered menus. Both use `MenuRegistryService` to resolve built-in, view
+and plugin contributions for their `location` in one pass. Entries in the same
+group share an ordering even when their sources differ.
 
 For a session, message or topic, pass the formal `location`, a `target` containing
 stable IDs, and `contributions`. Register the view's allowed commands with
@@ -173,13 +174,18 @@ the menu opens. Use `overlay` for row-specific keys. `when` controls visibility,
 item, and `toggled` controls the check mark. A Cherry menu subscribes to referenced
 keys and its optional data source while open. Native popups use a snapshot.
 
-Custom items are appropriate for surface-local actions that do not need a stable
-`CommandId`. They can use:
+For a view-local operation, pass a `MenuAction` in `contributions`. Give each
+command a stable, unique `id`, a translated `label`, and a `run` handler.
+The menu registers a view with the command service and keeps handlers, icons
+and badges in the renderer. Pass a stable `target` when a component can display
+different resources. A native selection rechecks the target and the current
+action's availability. Use `shortcutCommand` for a configured shortcut or
+`shortcutLabel` for a literal hint.
 
-- `shortcutCommand` to display an existing command's effective shortcut label;
-  this does not make the custom item's callback command-backed.
-- `shortcutLabel` for a label that is not associated with a command.
-- `getExtraItems` when a context menu must resolve items lazily.
+Use `resolveContributions` to read the selection at open time. A context menu
+can return a promise and show `pendingContributions` while it loads. A later
+request supersedes the earlier one. The selection snapshot stays in the
+renderer until the native popup closes.
 
 The same model renders through Cherry UI or a native popup according to
 `menu.presentation_mode`. `app.menu` and `tray.menu` remain native regardless of
@@ -238,9 +244,9 @@ single-surface action local when no cross-surface contract is needed.
    Never edit `src/shared/data/preference/preferenceSchemas.ts` by hand.
 4. Register the behavior with `useCommandHandler` in the owning renderer surface,
    or add a main handler in `CommandService` that delegates to the owning service.
-5. If an existing menu surface needs the command, add a `MENU_CONTRIBUTIONS`
-   entry in `src/shared/utils/command/menus.ts`. Do not add a contribution for a
-   reserved location without a current consumer.
+5. For a focus-scoped command on an existing renderer menu, add an entry to
+   `builtinMenus` in `src/renderer/services/command/MenuRegistryService.ts`.
+   For entity actions, use the owning view's command registration and target.
 
 ## Verification
 

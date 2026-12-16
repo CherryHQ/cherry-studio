@@ -35,7 +35,6 @@ export {
   useCommandShortcuts
 } from './useCommandShortcuts'
 export { useResolvedCommand } from './useResolvedCommand'
-export { useResolvedCommandMenu, useCommandMenuResolver } from './useResolvedCommandMenu'
 
 export type { FocusScopeOptions } from './commandFocusScope'
 export {

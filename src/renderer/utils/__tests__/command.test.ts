@@ -4,7 +4,12 @@ import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { resolveCommandByKeybinding } from '@shared/utils/command'
 import { getShortcutBindingFromKeyboardEvent } from '@shared/utils/shortcut'
 
-import { getCommandShortcutLabel, resolveCommandDisplayState, resolveCommandPresentationKeybinding } from '../command'
+import {
+  getCommandShortcutLabel,
+  resolveCommandDisplayState,
+  resolveCommandPresentationKeybinding,
+  resolveMenuPresentationMode
+} from '../command'
 
 describe('getShortcutBindingFromKeyboardEvent', () => {
   const focusOptions = {
@@ -163,4 +168,16 @@ describe('sidebar item shortcuts', () => {
       ).toBeUndefined()
     }
   )
+})
+
+describe('resolveMenuPresentationMode', () => {
+  it('keeps app and tray menus native', () => {
+    expect(resolveMenuPresentationMode('app.menu', 'cherry')).toBe('native')
+    expect(resolveMenuPresentationMode('tray.menu', 'cherry')).toBe('native')
+  })
+
+  it('uses the preferred mode for renderer menu locations', () => {
+    expect(resolveMenuPresentationMode('chat.input.tools.context', 'native')).toBe('native')
+    expect(resolveMenuPresentationMode('chat.input.tools.context', 'cherry')).toBe('cherry')
+  })
 })

@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ResolvedMenuItem } from '@shared/types/command'
-import type { CommandId } from '@shared/utils/command'
-
-import { toElectronMenuTemplate } from '../nativeMenuAdapter'
+import { type NativeMenuItem, toElectronMenuTemplate } from '../nativeMenuAdapter'
 
 describe('toElectronMenuTemplate', () => {
   it('maps command items to Electron menu options', () => {
@@ -41,7 +38,7 @@ describe('toElectronMenuTemplate', () => {
 
   it('preserves separators, checkbox state, roles, custom items, and nested submenus', () => {
     const customClick = vi.fn()
-    const items: ResolvedMenuItem<CommandId>[] = [
+    const items: NativeMenuItem[] = [
       { type: 'separator' },
       {
         type: 'submenu',

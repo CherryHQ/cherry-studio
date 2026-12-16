@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { getMessageDeleteUnavailableText } from '@renderer/components/chat/messages/utils/messageDeleteAvailability'
-import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import CopyIcon from '@renderer/components/icons/CopyIcon'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import type { MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
@@ -47,18 +47,18 @@ const MultiSelectActionPopup: FC<Props> = ({
   onClose
 }) => {
   const { t } = useTranslation()
-  const exportItems = useMemo<CommandContextMenuExtraItem[]>(() => {
+  const exportItems = useMemo<MenuAction[]>(() => {
     if (!onExport) return []
-    const toItem = ({ target, labelKey }: (typeof messageExportTargets)[number]): CommandContextMenuExtraItem => ({
-      type: 'item',
+    const toItem = ({ target, labelKey }: (typeof messageExportTargets)[number]): MenuAction => ({
+      type: 'command',
       id: `multi-select-export.${target}`,
       label: t(labelKey),
-      onSelect: () => onExport(target)
+      run: () => onExport(target)
     })
     const enabledTargets = messageExportTargets.filter(({ option }) => exportMenuOptions?.[option])
     const fileItems = enabledTargets.filter(({ group }) => group === 'file').map(toItem)
     const externalItems = enabledTargets.filter(({ group }) => group === 'external').map(toItem)
-    const separator: CommandContextMenuExtraItem = { type: 'separator' }
+    const separator: MenuAction = { type: 'separator' }
     return [...fileItems, ...(fileItems.length > 0 && externalItems.length > 0 ? [separator] : []), ...externalItems]
   }, [exportMenuOptions, onExport, t])
 
@@ -101,7 +101,7 @@ const MultiSelectActionPopup: FC<Props> = ({
             <Tooltip content={t('chat.topics.export.title')}>
               <CommandPopupMenu
                 location="resource.context"
-                extraItems={exportItems}
+                contributions={exportItems}
                 align="center"
                 side="top"
                 deferActionsUntilClosed>

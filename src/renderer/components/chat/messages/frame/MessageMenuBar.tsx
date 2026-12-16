@@ -176,8 +176,8 @@ const MessageMenuBar: FC<Props> = (props) => {
   const target = useCommandView(
     fork?.target ?? { messageId: message.sourceMessageId ?? message.id, topicId: message.topicId, sessionId },
     messageCommandIds,
-    (id, args) => {
-      if (id === 'agent.session.fork' && fork) return { run: () => fork.onCommand(id, fork.target, args) }
+    (id, args, origin) => {
+      if (id === fork?.command) return { run: () => fork.run(origin, args) }
       return resolveMessageInvocation(actionContext, id, args)
     }
   )

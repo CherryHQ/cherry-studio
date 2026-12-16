@@ -2,14 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandService } from '../CommandService'
 import { ContextKeyStore } from '../ContextKeyStore'
+import { CommandContributions } from '../contributions'
 import { MenuRegistryService } from '../MenuRegistryService'
+import { fixtures } from './fixtures'
 
 describe('renderer contributions', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
   it('routes a shared resource to its originating view and rejects stale or unrelated commands', async () => {
-    const commands = new CommandService()
+    const commands = new CommandService(new CommandContributions())
     const left = vi.fn()
     const right = vi.fn()
     const target = { viewId: 'one', topicId: 'same' }
@@ -25,10 +27,12 @@ describe('renderer contributions', () => {
   })
 
   it('appends unordered contributions to their group without moving that group ahead of earlier commands', () => {
-    const menus = new MenuRegistryService()
+    const owner = new CommandContributions()
+    const fixture = fixtures(owner)
+    const menus = new MenuRegistryService(owner)
     const location = 'agent.session.context'
     const command = { type: 'command' as const, command: 'x', label: 'X' }
-    const remove = menus.register(location, { ...command, group: 'share' })
+    const remove = fixture.menu(location, { ...command, group: 'share' })
     const items = menus.resolve(location, {}, {}, [
       { ...command, group: 'edit', order: 10, label: 'Rename' },
       { ...command, group: 'share', order: 60, label: 'Share' }
@@ -59,8 +63,10 @@ describe('renderer contributions', () => {
   })
 
   it('keeps the correct command arguments when a disabled submenu collapses and skips recursive edges', () => {
-    const menus = new MenuRegistryService()
-    menus.register('agent.session.context', {
+    const owner = new CommandContributions()
+    const fixture = fixtures(owner)
+    const menus = new MenuRegistryService(owner)
+    fixture.menu('agent.session.context', {
       type: 'submenu',
       label: 'Fork',
       submenu: 'agent.session.forkTargets',
@@ -68,12 +74,12 @@ describe('renderer contributions', () => {
       precondition: 'ready',
       disabledReason: 'Busy'
     })
-    menus.register('agent.session.forkTargets', {
+    fixture.menu('agent.session.forkTargets', {
       type: 'submenu',
       label: 'Recursive',
       submenu: 'agent.session.context'
     })
-    const remove = menus.register('agent.session.forkTargets', {
+    const remove = fixture.menu('agent.session.forkTargets', {
       type: 'dynamic',
       resolve: (target) => [
         {
@@ -97,16 +103,15 @@ describe('renderer contributions', () => {
 
   it('skips a timed-out replacement after shared activation while allowing other invocations', async () => {
     vi.useFakeTimers()
-    const commands = new CommandService()
+    const owner = new CommandContributions()
+    const fixture = fixtures(owner)
+    const commands = new CommandService(owner)
     const original = vi.fn()
     const handler = vi.fn()
     const activation = Promise.withResolvers<void>()
     const id = 'plugin.one.open'
-    commands.declare(id, 'Open', async () => {
-      await activation.promise
-      commands.register(id, handler)
-    })
-    commands.replace('app.search', id, () => true)
+    fixture.command(id, handler, () => activation.promise)
+    fixture.replace('app.search', id, () => true)
     const first = commands.runBuiltin('app.search', original)
     const second = commands.execute(id, { sessionId: 'other' })
     await vi.advanceTimersByTimeAsync(2000)
@@ -117,16 +122,18 @@ describe('renderer contributions', () => {
     expect(handler).toHaveBeenCalledExactlyOnceWith({ sessionId: 'other' }, undefined)
   })
 
-  it('blocks transactional replacements and falls back once when an enabled navigation override stalls', async () => {
+  it('blocks transactional replacements and never duplicates a dispatched action on timeout', async () => {
     vi.useFakeTimers()
-    const commands = new CommandService()
+    const owner = new CommandContributions()
+    const fixture = fixtures(owner)
+    const commands = new CommandService(owner)
     const original = vi.fn()
     const handler = vi.fn(() => new Promise(() => {}))
-    commands.register('plugin.one.open', handler)
+    fixture.command('plugin.one.open', handler)
     for (const id of ['agent.session.fork', 'topic.delete', 'app.quit'])
-      expect(() => commands.replace(id, 'plugin.one.open', () => true)).toThrow()
+      expect(() => fixture.replace(id, 'plugin.one.open', () => true)).toThrow()
     let enabled = false
-    commands.replace('app.search', 'plugin.one.open', () => enabled)
+    fixture.replace('app.search', 'plugin.one.open', () => enabled)
     await commands.runBuiltin('app.search', original)
     expect(original).toHaveBeenCalledTimes(1)
     enabled = true
@@ -135,17 +142,19 @@ describe('renderer contributions', () => {
     expect(original).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     await completion
-    expect(original).toHaveBeenCalledTimes(2)
+    expect(original).toHaveBeenCalledTimes(1)
     expect(handler).toHaveBeenCalledTimes(1)
   })
   it('gives the first enabled plugin precedence and routes calls from a replacement to the original', async () => {
-    const commands = new CommandService()
+    const owner = new CommandContributions()
+    const fixture = fixtures(owner)
+    const commands = new CommandService(owner)
     const original = vi.fn()
     const second = vi.fn()
-    commands.register('plugin.one.open', () => commands.runBuiltin('app.search', original))
-    commands.register('plugin.two.open', second)
-    const remove = commands.replace('app.search', 'plugin.one.open', () => true)
-    commands.replace('app.search', 'plugin.two.open', () => true)
+    fixture.command('plugin.one.open', () => commands.runBuiltin('app.search', original))
+    fixture.command('plugin.two.open', second)
+    const remove = fixture.replace('app.search', 'plugin.one.open', () => true)
+    fixture.replace('app.search', 'plugin.two.open', () => true)
     await commands.runBuiltin('app.search', original)
     expect(original).toHaveBeenCalledTimes(1)
     expect(second).not.toHaveBeenCalled()

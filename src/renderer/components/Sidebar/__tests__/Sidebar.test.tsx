@@ -86,11 +86,11 @@ vi.mock('@renderer/hooks/useMacTransparentWindow', () => ({
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems,
+    contributions,
     onOpenChange
   }: {
     children: ReactNode
-    extraItems: ReadonlyArray<{ id: string; label: string; enabled?: boolean; onSelect?: () => void }>
+    contributions: ReadonlyArray<{ id: string; label: string; enabled?: boolean; run?: () => void }>
     onOpenChange?: (open: boolean) => void
   }) => {
     uiMocks.contextMenuOpenChange = onOpenChange
@@ -98,13 +98,13 @@ vi.mock('@renderer/components/command', () => ({
     return (
       <div data-testid="command-context-menu">
         {children}
-        {extraItems.map((item) => (
+        {contributions.map((item) => (
           <button
             key={item.id}
             type="button"
             data-testid={`context-menu-${item.id}`}
             disabled={item.enabled === false}
-            onClick={item.onSelect}>
+            onClick={item.run}>
             {item.label}
           </button>
         ))}
@@ -426,7 +426,7 @@ describe('Sidebar resize handle', () => {
         entries={[
           appEntry({
             ...items[0],
-            contextMenuItems: [{ type: 'item', id: 'remove-chat', label: 'Remove from Sidebar', onSelect: onRemove }]
+            contextMenuItems: [{ type: 'command', id: 'remove-chat', label: 'Remove from Sidebar', run: onRemove }]
           })
         ]}
       />
@@ -483,7 +483,7 @@ describe('Sidebar resize handle', () => {
           entries={[
             appEntry({
               ...items[0],
-              contextMenuItems: [{ type: 'item', id: 'remove-chat', label: 'Remove from Sidebar', onSelect: vi.fn() }]
+              contextMenuItems: [{ type: 'command', id: 'remove-chat', label: 'Remove from Sidebar', run: vi.fn() }]
             })
           ]}
           isFloating

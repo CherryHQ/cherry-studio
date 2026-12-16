@@ -8,7 +8,6 @@ import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/ho
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { PluginHostBridge } from '@renderer/services/plugins/PluginHostBridge'
 import {
-  InstalledUiPlugins,
   bootstrapBuiltinUiPlugins,
   clearPluginUiPersistCache,
   uiPluginRegistry,
@@ -156,7 +155,6 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
 }
 
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
-  const installed = useMemo(() => new InstalledUiPlugins(), [])
   useEffect(() => {
     bootstrapBuiltinUiPlugins()
     let active = true
@@ -164,17 +162,17 @@ export function CherryPluginUiHostProvider({ children }: { readonly children: Re
       .request('plugin.list')
       .then((list) => {
         if (!active || !Array.isArray(list)) return
-        for (const item of list) void installed.sync(item, true)
+        for (const item of list) void uiPluginRegistry.sync(item, true)
       })
       .catch(() => {})
     return () => {
       active = false
-      installed.dispose()
+      uiPluginRegistry.releaseInstallations()
     }
-  }, [installed])
+  }, [])
 
   useIpcOn('plugin.state_changed', (summary) => {
-    void installed.sync(summary)
+    void uiPluginRegistry.sync(summary)
   })
 
   useIpcOn('plugin.storage_cleared', ({ pluginId }) => {

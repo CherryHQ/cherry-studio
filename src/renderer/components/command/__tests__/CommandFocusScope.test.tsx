@@ -12,6 +12,7 @@ import {
   useCommandHandler
 } from '@renderer/hooks/command'
 import type { RendererCommandContextKey } from '@renderer/hooks/command'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import type { ContextValue } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
 import { evaluateContextExpr, parseContextExpr } from '@shared/utils/command'
@@ -99,6 +100,39 @@ describe('CommandFocusScope', () => {
   })
 
   afterEach(cleanup)
+
+  it('does not leak contributed shortcuts across a dialog boundary or into an inactive scope', () => {
+    const command = 'plugin.fixture.dialog'
+    const run = vi.fn()
+    const unregister = fixture.command(command, run)
+    const release = fixture.binding({ command, key: 'CommandOrControl+U' })
+    const tree = (open: boolean) => (
+      <Providers>
+        <Surface name="background" active={false} />
+        <button type="button">Host</button>
+        {open && (
+          <Dialog open>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>New draft</DialogTitle>
+              <input aria-label="Draft" />
+            </DialogContent>
+          </Dialog>
+        )}
+      </Providers>
+    )
+    try {
+      const { rerender } = render(tree(true))
+      expect(pressShortcut(screen.getByLabelText('Draft'), 'u', 'KeyU')).toBe(false)
+      rerender(tree(false))
+      expect(pressShortcut(screen.getByText('Focus background'), 'u', 'KeyU')).toBe(false)
+      expect(run).not.toHaveBeenCalled()
+      expect(pressShortcut(screen.getByText('Host'), 'u', 'KeyU')).toBe(true)
+      expect(run).toHaveBeenCalledOnce()
+    } finally {
+      release()
+      unregister()
+    }
+  })
 
   it('keeps the host tab open while a guarded dialog or its nested dialog has focus', () => {
     function HostTab() {

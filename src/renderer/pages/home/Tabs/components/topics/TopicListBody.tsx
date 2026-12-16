@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
+import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   TopicCustomGroupTarget,
@@ -448,11 +449,10 @@ const TopicRow = memo(function TopicRow({
   return (
     <>
       <ResourceListActionContextMenu
-        location="topic.context"
-        overlay={{ 'row.selected': rowState.selected }}
-        target={target}
         item={topic}
-        getActions={getMenuActions}>
+        binding={menuEntries('topic.context', target, getMenuActions, undefined, {
+          'row.selected': rowState.selected
+        })}>
         {row}
       </ResourceListActionContextMenu>
       <EditNameDialog

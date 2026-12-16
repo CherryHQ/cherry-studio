@@ -8,7 +8,7 @@ import { parse, stringify } from 'yaml'
 import { Checkbox, Input } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 
 import { RICH_EDITOR_USER_COMMAND_META } from '../userCommandIntent'
 import { FrontMatterHostContext } from './frontMatterHostContext'
@@ -242,13 +242,13 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     [parsedProperties, updateYamlFromProperties]
   )
 
-  const buildPropertyMenuItems = (property: ParsedProperty): CommandContextMenuExtraItem[] => [
+  const buildPropertyMenuItems = (property: ParsedProperty): MenuAction[] => [
     {
-      type: 'item',
+      type: 'command',
       id: 'edit-value',
       label: t('richEditor.frontMatter.editValue'),
       icon: <Type size={14} />,
-      onSelect: () => setEditingProperty(property.key)
+      run: () => setEditingProperty(property.key)
     },
     { type: 'separator' },
     {
@@ -256,22 +256,22 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
       id: 'change-type',
       label: t('richEditor.frontMatter.changeType'),
       children: typeOptions.map((option) => ({
-        type: 'item' as const,
+        type: 'command' as const,
         id: `change-type-${option.type}`,
         label: option.label,
         icon: option.icon,
         enabled: property.type !== option.type,
-        onSelect: () => handleChangePropertyType(property.key, option.type)
+        run: () => handleChangePropertyType(property.key, option.type)
       }))
     },
     { type: 'separator' },
     {
-      type: 'item',
+      type: 'command',
       id: 'delete',
       label: t('richEditor.frontMatter.deleteProperty'),
       icon: <Trash2 size={14} />,
       destructive: true,
-      onSelect: () => handleDeleteProperty(property.key)
+      run: () => handleDeleteProperty(property.key)
     }
   ]
 
@@ -410,7 +410,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
             key={property.key}
             location="resource.context"
             contentClassName="w-52"
-            extraItems={buildPropertyMenuItems(property)}>
+            contributions={buildPropertyMenuItems(property)}>
             <div
               className="group flex min-h-8 items-center rounded-md px-2 py-1.5 hover:bg-accent"
               onContextMenu={(e) => {
@@ -428,7 +428,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
                   location="resource.context"
                   align="end"
                   contentClassName="w-52"
-                  extraItems={buildPropertyMenuItems(property)}
+                  contributions={buildPropertyMenuItems(property)}
                   deferActionsUntilClosed>
                   <button
                     type="button"

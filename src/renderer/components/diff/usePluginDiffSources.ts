@@ -1,12 +1,12 @@
 import { useMemo } from 'react'
 
+import { agentDiffSourcePoint, type AgentDiffSourceContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
+  uiPluginRegistry,
   type RegisteredExtension,
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
-import { agentDiffSourcePoint, type AgentDiffSourceContribution } from '@cherrystudio/plugin-sdk/ui/agent'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+} from '@renderer/services/plugins/uiPluginRegistry'
 
 export function usePluginDiffSources(
   registry: UiPluginRegistry = uiPluginRegistry

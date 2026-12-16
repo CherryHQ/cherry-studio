@@ -1,9 +1,13 @@
 import { memo, type ReactNode, useMemo } from 'react'
 
-import { PluginScopeProvider, type UiPluginRegistry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
 import { agentSessionDetailsSlot, useAgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  uiPluginRegistry,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 
 function DetailsSlotErrorFallback(): ReactNode {
   return null
@@ -23,7 +27,7 @@ export const AgentSessionDetailsSlots = memo(function AgentSessionDetailsSlots({
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const entries = useMemo(() => {
     void snapshot.version
-    return registry.getSlotEntries(agentSessionDetailsSlot)
+    return registry.getExtensions(agentSessionDetailsSlot)
   }, [registry, snapshot.version])
 
   if (!scope || entries.length === 0) return null

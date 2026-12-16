@@ -3,11 +3,12 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 
 interface KnowledgeRowActionsMenuProps {
+  resourceId: string
   /** Same item model the row's right-click menu uses, so both entry points stay in sync. */
-  items: readonly CommandContextMenuExtraItem[]
+  items: readonly MenuAction[]
   className?: string
 }
 
@@ -16,11 +17,16 @@ interface KnowledgeRowActionsMenuProps {
  * item model as the row's right-click menu. Used by both the knowledge-base navigator rows and
  * the data-source item rows. The host row must set `group/row` for the reveal-on-hover to work.
  */
-const KnowledgeRowActionsMenu = ({ items, className }: KnowledgeRowActionsMenuProps) => {
+const KnowledgeRowActionsMenu = ({ items, className, resourceId }: KnowledgeRowActionsMenuProps) => {
   const { t } = useTranslation()
 
   return (
-    <CommandPopupMenu location="resource.context" extraItems={items} align="end" side="bottom">
+    <CommandPopupMenu
+      location="resource.context"
+      target={{ resourceId }}
+      contributions={items}
+      align="end"
+      side="bottom">
       <Button
         type="button"
         variant="ghost"

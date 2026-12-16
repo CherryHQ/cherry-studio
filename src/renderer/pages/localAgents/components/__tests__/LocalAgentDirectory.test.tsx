@@ -1266,7 +1266,7 @@ describe('local agent settings navigation', () => {
     render(
       <LocalAgentDirectory
         getRowMenuItems={(id) =>
-          id === 'codex' ? [{ type: 'item', id: 'pin-codex', label: '固定 Codex', onSelect }] : []
+          id === 'codex' ? [{ type: 'command', id: 'pin-codex', label: '固定 Codex', run: onSelect }] : []
         }
       />
     )

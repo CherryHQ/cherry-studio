@@ -13,6 +13,7 @@ import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceE
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
+import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -56,6 +57,21 @@ export interface CreateWorkspaceEnvironmentSessionInput {
   readonly options: unknown
 }
 
+type ProvisionSource = NonNullable<Parameters<AgentWorkspaceProvisioner['provision']>[0]['source']>
+
+export interface ForkProvisioning {
+  readonly signal: AbortSignal
+  provision(input: {
+    parentPath: string
+    environment: Pick<AgentWorkspaceEnvironmentEntity, 'id' | 'pluginId' | 'provisionerId' | 'path'> | null
+    options: unknown
+    operationId: string
+    prepareDirectory: ProvisionSource['prepareDirectory']
+  }): ReturnType<AgentWorkspaceProvisioner['provision']>
+  validateState(state: unknown): Promise<unknown>
+  rollback(path: string, state: unknown): Promise<void>
+}
+
 interface ResolvedProvisioner {
   readonly pluginId: string
   readonly provider: AgentWorkspaceProvisioner
@@ -71,6 +87,64 @@ interface ResolvedProvisioner {
 export class WorkspaceEnvironmentService {
   private readonly operations = new Map<string, { controller: AbortController; result: Promise<AgentSessionEntity> }>()
   private releaseSweep: Promise<void> = Promise.resolve()
+
+  /** Pin one provider until the caller finishes publication or compensation, even if its registration changes. */
+  withForkProvisioner<T>(
+    { pluginId, provisionerId }: Pick<WorkspaceEnvironmentProvisionerInfo, 'pluginId' | 'provisionerId'>,
+    run: (operation: ForkProvisioning) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const registry = application.get('PluginRegistryService')
+    return registry.runPluginOperation(
+      pluginId,
+      async (ctx) => {
+        const resolved = this.findProvisioner(pluginId, provisionerId)
+        if (!resolved) throw new AgentSessionForkError('workspace_changed')
+        const { provider } = resolved
+        return run({
+          signal: ctx.signal,
+          provision: async ({ parentPath, environment, options, operationId, prepareDirectory }) => {
+            const parsed = await validateProvisionerInput(provider.optionsSchema, options)
+            if (!parsed.ok) throw new AgentSessionForkError('operation_failed', parsed.message)
+            if (!(await provider.isApplicable({ parentPath }, ctx)))
+              throw new AgentSessionForkError('workspace_changed')
+            let environmentState: unknown
+            if (environment?.pluginId === pluginId && environment.provisionerId === provisionerId) {
+              const state = await this.readState(environment.id, resolved)
+              if (!state.ok) throw new AgentSessionForkError('workspace_changed')
+              environmentState = state.value
+            }
+            ctx.signal.throwIfAborted()
+            return provider.provision(
+              {
+                parentPath,
+                options: parsed.value,
+                source: {
+                  kind: 'fork',
+                  workingDirectory: environment?.path ?? parentPath,
+                  environmentState,
+                  prepareDirectory
+                },
+                onProgress: (progress) =>
+                  application
+                    .get('IpcApiService')
+                    .broadcast('agent.workspace.environment.progress', { operationId, progress })
+              },
+              ctx
+            )
+          },
+          validateState: async (state) => {
+            const parsed = await validateProvisionerInput(provider.stateSchema, state)
+            if (!parsed.ok) throw new AgentSessionForkError('operation_failed', parsed.message)
+            return parsed.value
+          },
+          rollback: (path, state) =>
+            provider.rollback({ path, state }, { ...ctx, signal: new AbortController().signal })
+        })
+      },
+      signal
+    )
+  }
 
   async listProvisioners(workspaceId: string): Promise<WorkspaceEnvironmentProvisionerInfo[]> {
     const workspace = agentWorkspaceService.getById(workspaceId)
@@ -442,10 +516,10 @@ export class WorkspaceEnvironmentService {
   }
 
   private findProvisioner(pluginId: string, provisionerId: string): ResolvedProvisioner | undefined {
-    return application
+    const provider = application
       .get('PluginRegistryService')
-      .getProviderEntries(agentWorkspaceProvisionerToken)
-      .find((entry) => entry.pluginId === pluginId && entry.provider.id === provisionerId)
+      .getProvider(agentWorkspaceProvisionerToken, provisionerId, pluginId)
+    return provider && { pluginId, provider }
   }
 
   private getUnreleased(environmentId: string): AgentWorkspaceEnvironmentEntity {
@@ -519,7 +593,7 @@ function areReleaseRisksConfirmed(
   return true
 }
 
-export async function validateProvisionerInput<T>(
+async function validateProvisionerInput<T>(
   schema: StandardSchemaV1<unknown, T>,
   value: unknown
 ): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }> {

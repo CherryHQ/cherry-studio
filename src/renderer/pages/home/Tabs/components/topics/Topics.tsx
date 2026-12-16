@@ -7,7 +7,6 @@ import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
 import type { TopicMoveAssistantTarget } from '@renderer/components/chat/actions/topicContextMenuActions'
 import {
   deleteConversationOwnerPopup,
@@ -121,11 +120,7 @@ import {
 } from '../../../messages/topicImageActionBus'
 import TopicImageCaptureHost from '../../../messages/TopicImageCaptureHost'
 import type { AddNewTopicPayload } from '../../../types'
-import {
-  type AssistantGroupActionContext,
-  executeAssistantGroupAction,
-  resolveAssistantGroupActions
-} from './assistantGroupActions'
+import { type AssistantGroupActionContext, assistantGroupMenu } from './assistantGroupActions'
 import { AssistantGroupMoreMenu } from './AssistantGroupMoreMenu'
 import { TopicListBody } from './TopicListBody'
 import { EMPTY_TOPIC_LIST_ITEM_RECONCILIATION, reconcileTopicListItems } from './topicListItemSharing'
@@ -1465,14 +1460,7 @@ export function Topics({
         sidebarPinned: sidebarAssistantFavoriteIdSet.has(assistantId),
         t
       }
-      return bindMenu(
-        'assistant.group.context',
-        { assistantId },
-        () => resolveAssistantGroupActions(actionContext),
-        (action) => {
-          void executeAssistantGroupAction(action, actionContext)
-        }
-      )
+      return assistantGroupMenu(actionContext)
     },
     [
       assistantById,

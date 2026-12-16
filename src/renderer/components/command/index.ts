@@ -6,8 +6,8 @@ export {
   CommandTooltip,
   TooltipLabelWithShortcut
 } from './CommandControls'
-export type { CommandContextMenuExtraItem, MaybePromise } from './CommandMenus'
-export { CommandContextMenu, CommandMenuItems, CommandPopupMenu } from './CommandMenus'
+export type { MenuAction, MaybePromise } from './CommandMenus'
+export { CommandContextMenu, CommandPopupMenu } from './CommandMenus'
 export { CommandProvider } from './CommandProvider'
 
 export { CommandFocusScope, CommandKeyboardLayer } from './CommandFocusScope'

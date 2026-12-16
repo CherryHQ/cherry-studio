@@ -21,7 +21,7 @@ import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
-import { type CommandContextMenuExtraItem, TooltipLabelWithShortcut } from '@renderer/components/command'
+import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
@@ -390,7 +390,7 @@ function WorkbenchGroupPaneInner({
                     </Popover>
                   )
                 }}
-                getMenuItems={async (key): Promise<readonly CommandContextMenuExtraItem[]> => {
+                getMenuItems={async (key): Promise<readonly MenuAction[]> => {
                   if (isNewTabKey(key)) {
                     return buildTabCloseMenuItems({
                       keys: groupKeys,
@@ -408,29 +408,29 @@ function WorkbenchGroupPaneInner({
 
                   const openTab = tabMap.get(key)
                   if (!openTab) return []
-                  const terminalNewItem: CommandContextMenuExtraItem[] =
+                  const terminalNewItem: MenuAction[] =
                     openTab.kind === 'terminal' || openTab.kind === 'terminal-empty'
                       ? [
                           {
-                            type: 'item',
+                            type: 'command',
                             id: 'workbench.new-terminal',
                             label: t('terminal.new_terminal'),
                             icon: <TerminalSquare className="size-3.5" />,
                             shortcutCommand: 'agent.workbench.open_terminal',
                             enabled: !terminal.creating,
-                            onSelect: () => workbench.openNewTerminalInGroup(group, { manual: true })
+                            run: () => workbench.openNewTerminalInGroup(group, { manual: true })
                           }
                         ]
                       : []
-                  const extra: readonly CommandContextMenuExtraItem[] =
+                  const extra: readonly MenuAction[] =
                     openTab.kind === 'file'
                       ? await fileMenus.getTabMenuItems({ selection: openTab.file, active: key === activeKey })
                       : openTab.kind === 'browser'
                         ? [...getBrowserMenuItems(openTab.pageId)]
                         : []
                   const topItems = [...terminalNewItem, ...extra]
-                  const moveItem: CommandContextMenuExtraItem = {
-                    type: 'item',
+                  const moveItem: MenuAction = {
+                    type: 'command',
                     id: 'workbench.move-tab',
                     label:
                       oppositeGroup === 'bottom'
@@ -444,7 +444,7 @@ function WorkbenchGroupPaneInner({
                         <PanelRight className="size-3.5" />
                       ),
                     enabled: oppositeFeasible && !isMaximized,
-                    onSelect: () => workbench.moveTabToGroup(key, oppositeGroup)
+                    run: () => workbench.moveTabToGroup(key, oppositeGroup)
                   }
                   return [
                     ...topItems,

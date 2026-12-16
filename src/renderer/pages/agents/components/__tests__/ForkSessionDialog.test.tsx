@@ -87,7 +87,7 @@ describe('Fork targets', () => {
     expect(items).toMatchObject([
       { type: 'command', label: i18n.t('agent_session_fork.label'), command: 'agent.session.fork', args: 'inherit' }
     ])
-    await row.onCommand('agent.session.fork', row.target, 'inherit')
+    await row.run(row.target, 'inherit')
     expect(request).toHaveBeenCalledWith('ai.agent.session.fork', {
       sourceSessionId: 'session',
       messageId: 'tip',
@@ -102,7 +102,7 @@ describe('Fork targets', () => {
         children: [{ args: 'inherit' }, { args: 'workspace-root' }]
       }
     ])
-    await message.onCommand('agent.session.fork', message.target, 'workspace-root')
+    await message.run(message.target, 'workspace-root')
     expect(request).toHaveBeenLastCalledWith('ai.agent.session.fork', {
       sourceSessionId: 'session',
       messageId: 'selected',
@@ -124,9 +124,9 @@ describe('Fork targets', () => {
     expect(
       menuRegistryService.resolve('agent.message.footer', disabled.target, {}, disabled.contributions).items
     ).toMatchObject([{ enabled: false, disabledReason: 'Unsupported checkpoint' }])
-    await disabled.onCommand('agent.session.fork', disabled.target, 'inherit')
+    await disabled.run(disabled.target, 'inherit')
     const active = forkTargets(i18n.t, source, 'eligible')
-    await active.onCommand('agent.session.fork', { ...active.target, sessionId: 'different' }, 'inherit')
+    await active.run({ ...active.target, sessionId: 'different' }, 'inherit')
     expect(request).not.toHaveBeenCalled()
   })
   it('passes the source copy to the options slot, submits controlled options and cancels only its own operation', async () => {

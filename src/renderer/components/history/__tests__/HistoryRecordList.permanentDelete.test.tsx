@@ -1,6 +1,6 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen } from '@testing-library/react'
-import { type ReactElement, type ReactNode, useRef } from 'react'
+import { type ReactNode, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
@@ -67,12 +67,12 @@ function descriptor(
     rowHeight: 32,
     getSelectLabel: (item) => `Select ${item.name}`,
     getRowActions: (item) => ({
+      target: mode === 'assistant' ? { topicId: item.id } : { sessionId: item.id },
       actions: [permanentAction(mode, item)],
       onAction: (action) => onAction(item.id, action.id)
     }),
     onOpen: () => undefined,
     onTogglePin: () => undefined,
-    renderRowMenu: (_item, row: ReactElement) => row,
     sources: [],
     renderSourceFilter: () => null,
     onRename: () => undefined,

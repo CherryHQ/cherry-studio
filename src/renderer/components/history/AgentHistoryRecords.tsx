@@ -40,13 +40,7 @@ import { isAgentSessionNotFoundError } from '@shared/ipc/errors/ai'
 
 import { HistoryRecordsContent } from './components/HistoryRecordsContent'
 import { HistorySourceFilterField } from './components/HistorySourceFilter'
-import { HistoryActionContextMenu } from './components/HistoryTableParts'
-import type {
-  HistoryBulkDeleteResult,
-  HistoryRecordDescriptor,
-  HistoryRowActions,
-  HistoryRowState
-} from './historyRecordsDescriptor'
+import type { HistoryBulkDeleteResult, HistoryRecordDescriptor, HistoryRowState } from './historyRecordsDescriptor'
 import {
   ALL_SOURCE_ID,
   buildAgentSources,
@@ -464,20 +458,13 @@ const AgentHistoryRecords = ({
         const contextOverride = { startEdit: () => openRename(session.id, session.name ?? '') }
         const actions = sessionMenuPreset.getActions(session)
         return {
+          target: { sessionId: session.id, agentId: session.agentId ?? undefined },
           actions,
           onAction: (action: ResolvedAction) => sessionMenuPreset.onAction(session, action, contextOverride)
         }
       },
       onOpen: handleSessionSelect,
-      onTogglePin: (session: SessionListItem) => handleToggleSessionPin(session.id),
-      renderRowMenu: (_session: SessionListItem, row: ReactElement, rowActions: HistoryRowActions) =>
-        rowActions.actions.length ? (
-          <HistoryActionContextMenu actions={rowActions.actions} className="z-50" onAction={rowActions.onAction}>
-            {row}
-          </HistoryActionContextMenu>
-        ) : (
-          row
-        )
+      onTogglePin: (session: SessionListItem) => handleToggleSessionPin(session.id)
     }),
     [
       agentById,

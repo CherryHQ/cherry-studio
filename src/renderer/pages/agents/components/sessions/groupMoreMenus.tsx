@@ -1,17 +1,13 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { bindMenu } from '@renderer/components/chat/actions/bindMenu'
+import { useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList, type ResourceListGroup } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
-import { type AgentGroupActionContext, executeAgentGroupAction, resolveAgentGroupActions } from './agentGroupActions'
-import {
-  executeWorkdirGroupAction,
-  resolveWorkdirGroupActions,
-  type WorkdirGroupActionContext
-} from './workdirGroupActions'
+import { type AgentGroupActionContext, agentGroupMenu } from './agentGroupActions'
+import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroupActions'
 
 export function AgentGroupMoreMenu({
   agentId,
@@ -68,14 +64,7 @@ export function AgentGroupMoreMenu({
     sidebarPinned,
     t
   }
-  const binding = bindMenu(
-    'agent.group.context',
-    { agentId },
-    () => resolveAgentGroupActions(actionContext),
-    (action) => {
-      void executeAgentGroupAction(action, actionContext)
-    }
-  )
+  const binding = useActionMenu(agentGroupMenu(actionContext))
 
   return (
     <CommandPopupMenu {...binding} align="end" side="bottom">
@@ -135,14 +124,7 @@ export function WorkdirGroupMoreMenu({
     t,
     workdirPath
   }
-  const binding = bindMenu(
-    'workspace.group.context',
-    { resourceId: group.id },
-    () => resolveWorkdirGroupActions(actionContext),
-    (action) => {
-      void executeWorkdirGroupAction(action, actionContext)
-    }
-  )
+  const binding = useActionMenu(workdirGroupMenu(actionContext))
 
   return (
     <CommandPopupMenu {...binding} align="end" side="bottom">

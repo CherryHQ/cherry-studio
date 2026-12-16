@@ -1,9 +1,20 @@
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
 import type { MenuId } from '@cherrystudio/protocol/ui/menu'
 import type { ContextReader } from '@shared/types/command'
-import { evaluateContextExpr, extractReferencedKeys, parseContextExpr } from '@shared/utils/command'
+import {
+  type CommandId,
+  findCommandDefinition,
+  evaluateContextExpr,
+  extractReferencedKeys,
+  parseContextExpr
+} from '@shared/utils/command'
+
+import type { CommandReference } from './CommandService'
+import { type ContributionReader, windowContributions } from './contributions'
 
 interface Presentation {
+  /** Per-projection reference to view-owned presentation. Never serialized. */
+  source?: symbol
   group?: string
   order?: number
   when?: string
@@ -18,10 +29,21 @@ interface Presentation {
   executeImmediately?: boolean
 }
 
-type Leaf = Presentation & { type: 'command'; command: string; label: string; args?: unknown }
+const builtinMenus: Partial<Record<MenuId, readonly { command: CommandId; group: string; order: number }[]>> = {
+  'command.palette': [
+    { command: 'app.search', group: 'navigation', order: 10 },
+    { command: 'topic.create', group: 'topic', order: 10 }
+  ],
+  'chat.input.tools.context': [{ command: 'topic.create', group: 'chat', order: 10 }],
+  'chat.input.toolbar': [{ command: 'topic.create', group: 'topic', order: 10 }]
+}
+type BuiltinState = { label: string; enabled: boolean; iconKey?: string; shortcutLabel?: string; accelerator?: string }
+type CommandEntry = Presentation & { type: 'command'; label: string }
+type Builtin = CommandEntry & BuiltinState & Extract<CommandReference, { builtin: true }>
+type Leaf = CommandEntry & Exclude<CommandReference, { builtin: true }>
 type Branch = Presentation & {
   type: 'submenu'
-  submenu: MenuId
+  submenu: MenuId | symbol
   label: string
   collapseSingle?: boolean
   children?: readonly MenuEntry[]
@@ -30,51 +52,28 @@ export type MenuEntry =
   | Leaf
   | Branch
   | (Presentation & { type: 'dynamic'; resolve: (target: CommandTarget) => readonly MenuEntry[] })
-export type ProjectedItem = Leaf | (Omit<Branch, 'children'> & { children: ProjectedItem[] }) | { type: 'separator' }
+export type ProjectedItem =
+  | Builtin
+  | Leaf
+  | (Omit<Branch, 'children'> & { children: ProjectedItem[] })
+  | { type: 'separator' }
 
 export class MenuRegistryService {
-  private readonly locations = new Map<MenuId, Set<() => MenuEntry>>()
-  private readonly listeners = new Set<() => void>()
-  private version = 0
-  readonly getVersion = () => this.version
-  readonly subscribe = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
-  private changed() {
-    this.version++
-    for (const listener of this.listeners) listener()
-  }
+  constructor(private readonly contributions: ContributionReader) {}
+  readonly getVersion = () => this.contributions.getVersion()
+  readonly subscribe = (listener: () => void) => this.contributions.subscribe(listener)
   has(location: MenuId) {
-    return this.locations.has(location)
+    return !!builtinMenus[location]?.length || this.contributions.snapshot.menus.has(location)
   }
 
-  register(location: MenuId, entry: MenuEntry, translate?: (key: string) => string) {
-    for (const source of [entry.when, entry.precondition, entry.toggled])
-      if (source !== undefined) parseContextExpr(source)
-    const bucket = this.locations.get(location) ?? new Set<() => MenuEntry>()
-    const snapshot = { ...entry }
-    const registration = () => {
-      if (!translate || snapshot.type === 'dynamic') return snapshot
-      return {
-        ...snapshot,
-        label: translate(snapshot.label),
-        disabledReason: snapshot.disabledReason ? translate(snapshot.disabledReason) : undefined
-      }
-    }
-    bucket.add(registration)
-    this.locations.set(location, bucket)
-    this.changed()
-    return () => {
-      if (!bucket.delete(registration)) return
-      if (!bucket.size) this.locations.delete(location)
-      this.changed()
-    }
-  }
-
-  resolve(location: MenuId, target: CommandTarget, context: ContextReader, entries: readonly MenuEntry[] = []) {
+  resolve(
+    location: MenuId,
+    target: CommandTarget,
+    context: ContextReader,
+    entries: readonly MenuEntry[] = [],
+    getState?: (command: CommandId, context: ContextReader) => BuiltinState
+  ) {
+    const { menus } = this.contributions.snapshot
     const keys = new Set<string>()
     const evaluate = (source?: string) => {
       if (source === undefined) return true
@@ -82,13 +81,24 @@ export class MenuRegistryService {
       for (const key of extractReferencedKeys(expr)) keys.add(key)
       return evaluateContextExpr(expr, context)
     }
-    const ancestors = new Set<MenuId>()
-    const visit = (id: MenuId, local: readonly MenuEntry[], enabled: boolean, reason?: string): ProjectedItem[] => {
+    const ancestors = new Set<MenuId | symbol>()
+    const visit = (
+      id: MenuId | symbol,
+      local: readonly MenuEntry[],
+      enabled: boolean,
+      reason?: string
+    ): ProjectedItem[] => {
       if (ancestors.has(id) || ancestors.size >= 16) return []
       ancestors.add(id)
       const items: ProjectedItem[] = []
       const groups = new Map<string | undefined, ProjectedItem[]>()
-      const flattened: (Leaf | Branch)[] = []
+      const flattened: (Builtin | Leaf | Branch)[] = []
+      for (const entry of typeof id === 'symbol' ? [] : (builtinMenus[id] ?? [])) {
+        const { command } = entry
+        for (const key of extractReferencedKeys(findCommandDefinition(command)?.enablement)) keys.add(key)
+        const state = getState?.(command, context) ?? { label: command, enabled: false }
+        flattened.push({ ...entry, ...state, type: 'command', builtin: true })
+      }
       const expand = (entry: MenuEntry, depth: number) => {
         if (depth >= 16 || !evaluate(entry.when)) return
         if (entry.type === 'dynamic') {
@@ -102,10 +112,10 @@ export class MenuRegistryService {
               },
               depth + 1
             )
-        } else flattened.push(entry)
+        } else flattened.push(entry.type === 'command' ? { ...entry, builtin: false } : entry)
       }
       for (const entry of local) expand(entry, 0)
-      for (const registration of this.locations.get(id) ?? []) expand(registration(), 0)
+      for (const registration of typeof id === 'symbol' ? [] : (menus.get(id) ?? [])) expand(registration(), 0)
       for (const entry of flattened.sort(
         (a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER)
       )) {
@@ -137,4 +147,4 @@ export class MenuRegistryService {
     return { items: visit(location, entries, true), keys: [...keys] }
   }
 }
-export const menuRegistryService = new MenuRegistryService()
+export const menuRegistryService = new MenuRegistryService(windowContributions)

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultMessageMenuConfig, type MessageListActions } from '@renderer/components/chat/messages/types'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { commandService, menuRegistryService } from '@renderer/services/command'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import { exportService, getMessageTitle } from '@renderer/services/ExportService'
 import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/composerClipboard'
 
@@ -65,14 +66,12 @@ vi.mock('@renderer/components/command', async () => {
       contributions,
       location,
       target,
-      extraItems = [],
-      getExtraItems,
+      resolveContributions,
       onOpenChange
     }: Partial<MenuCommandBinding> & {
       location?: 'agent.message.footer' | 'chat.message.context'
       children: ReactNode
-      extraItems?: Array<{ id: string; label: ReactNode; onSelect?: () => void }>
-      getExtraItems?: () => Array<{ id: string; label: ReactNode; onSelect?: () => void }>
+      resolveContributions?: () => Array<{ id: string; label: ReactNode; run?: () => void }>
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
@@ -87,14 +86,14 @@ vi.mock('@renderer/components/command', async () => {
                       {
                         id: item.command,
                         label: item.label,
-                        onSelect: () => commandService.execute(item.command, target, item.args)
+                        run: () => commandService.execute(item.command, target, item.args)
                       }
                     ]
                   : []
               )
-          : getExtraItems
-            ? getExtraItems()
-            : extraItems
+          : resolveContributions
+            ? resolveContributions()
+            : []
       const child = React.isValidElement<{ onClick?: (event: MouseEvent) => void }>(children) ? children : null
       const trigger = child
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -127,7 +126,7 @@ vi.mock('@renderer/components/command', async () => {
                   onClick={() => {
                     setOpen(false)
                     onOpenChange?.(false)
-                    item.onSelect?.()
+                    item.run?.()
                   }}>
                   {item.label}
                 </button>
@@ -242,10 +241,10 @@ describe('messageMenuBarActions', () => {
       )
       expect(screen.queryByRole('button', { name: 'chat.message.more' })).toBeNull()
       const execute = vi.fn()
-      const dispose = commandService.register('plugin.example.inspect', execute)
+      const dispose = fixture.command('plugin.example.inspect', execute)
       let remove = () => {}
       act(() => {
-        remove = menuRegistryService.register(location, {
+        remove = fixture.menu(location, {
           type: 'command',
           command: 'plugin.example.inspect',
           label: 'Inspect'

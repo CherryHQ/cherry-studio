@@ -3,21 +3,21 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
-import { menuRegistryService } from '@renderer/services/command'
+import { commandService, menuRegistryService } from '@renderer/services/command'
 
-import type { MenuCommandBinding } from '../bindMenu'
+import { menuEntries, useActionMenu } from '../bindMenu'
 import { ResourceListActionContextMenu } from '../ResourceListActionContextMenu'
 
 const openContextMenu = vi.fn()
 const commandMenuMocks = vi.hoisted(() => ({
-  props: [] as MenuCommandBinding[]
+  props: [] as ReturnType<typeof menuEntries>[]
 }))
 
 // The native/cherry presentation-mode branching lives in CommandMenus and is its own concern; the
 // point of this test is the *mode-independent* wrapper onContextMenu that identifies the clicked row.
 // The mock just renders the children inside a span and we assert the right-click bubbles through it.
 vi.mock('@renderer/components/command', () => ({
-  CommandContextMenu: ({ children, ...props }: { children: ReactNode } & MenuCommandBinding) => {
+  CommandContextMenu: ({ children, ...props }: { children: ReactNode } & ReturnType<typeof menuEntries>) => {
     commandMenuMocks.props.push(props)
     return <span data-testid="command-context-menu">{children}</span>
   }
@@ -58,7 +58,9 @@ describe('ResourceListActionContextMenu', () => {
     commandMenuMocks.props = []
 
     render(
-      <ResourceListActionContextMenu actions={[]} item={{ id: 'topic-7', name: 'Topic 7' }} onAction={vi.fn()}>
+      <ResourceListActionContextMenu
+        item={{ id: 'topic-7', name: 'Topic 7' }}
+        binding={menuEntries('resource.context', { resourceId: 'topic-7' }, () => [])}>
         <button type="button">Row</button>
       </ResourceListActionContextMenu>
     )
@@ -73,12 +75,12 @@ describe('ResourceListActionContextMenu', () => {
     const submit = vi.fn()
     const show = vi.spyOn(ConfirmActionPopup, 'show').mockResolvedValue(false)
     let enabled = true
-    render(
-      <ResourceListActionContextMenu
-        location="topic.context"
-        target={{ topicId: 'selected' }}
-        item={{ id: 'selected', name: 'Selected' }}
-        getActions={() => [
+    function Row() {
+      const binding = useActionMenu({
+        location: 'topic.context',
+        target: { topicId: 'selected' },
+        ids: ['topic.delete'],
+        read: () => [
           {
             id: 'delete',
             commandId: 'topic.delete',
@@ -89,23 +91,33 @@ describe('ResourceListActionContextMenu', () => {
             availability: { visible: true, enabled },
             children: []
           }
-        ]}
-        onAction={submit}>
-        <button type="button">Selected</button>
-      </ResourceListActionContextMenu>
-    )
+        ],
+        run: submit
+      })
+      return (
+        <ResourceListActionContextMenu item={{ id: 'selected', name: 'Selected' }} binding={binding}>
+          <button type="button">Selected</button>
+        </ResourceListActionContextMenu>
+      )
+    }
+    render(<Row />)
     const menu = commandMenuMocks.props.at(-1)!
     const item = menuRegistryService.resolve('topic.context', menu.target, {}, menu.contributions).items[0]
     expect(item).toMatchObject({ type: 'command', command: 'topic.delete', destructive: true, shortcutLabel: '⌘⌫' })
     if (item.type !== 'command') throw new Error('Missing command')
-    await menu.onCommand(item.command, menu.target, item.args)
+    await commandService.execute(item.command, menu.target, item.args)
     expect(submit).not.toHaveBeenCalled()
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ title: 'Delete Selected?' }))
+    enabled = false
     await show.mock.calls[0][0].action()
+    expect(submit).not.toHaveBeenCalled()
+    enabled = true
+    await commandService.execute(item.command, menu.target, item.args)
+    await show.mock.calls[1][0].action()
     expect(submit).toHaveBeenCalledOnce()
     enabled = false
-    await menu.onCommand(item.command, menu.target, item.args)
-    expect(show).toHaveBeenCalledOnce()
+    await commandService.execute(item.command, menu.target, item.args)
+    expect(show).toHaveBeenCalledTimes(2)
   })
 
   it('opens the same menu on touch long-press so the pin (favorite) entry is reachable', () => {
@@ -113,7 +125,9 @@ describe('ResourceListActionContextMenu', () => {
     commandMenuMocks.props = []
 
     render(
-      <ResourceListActionContextMenu actions={[]} item={{ id: 'topic-7', name: 'Topic 7' }} onAction={vi.fn()}>
+      <ResourceListActionContextMenu
+        item={{ id: 'topic-7', name: 'Topic 7' }}
+        binding={menuEntries('resource.context', { resourceId: 'topic-7' }, () => [])}>
         <button type="button">Row</button>
       </ResourceListActionContextMenu>
     )
@@ -132,7 +146,9 @@ describe('ResourceListActionContextMenu', () => {
     openContextMenu.mockClear()
 
     render(
-      <ResourceListActionContextMenu actions={[]} item={{ id: 'topic-7', name: 'Topic 7' }} onAction={vi.fn()}>
+      <ResourceListActionContextMenu
+        item={{ id: 'topic-7', name: 'Topic 7' }}
+        binding={menuEntries('resource.context', { resourceId: 'topic-7' }, () => [])}>
         <button type="button">Row</button>
       </ResourceListActionContextMenu>
     )

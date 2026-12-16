@@ -257,7 +257,7 @@ export class McpRuntimeService extends BaseService {
   private pendingConnections = new Map<string, Promise<McpConnection>>()
   private pendingAuthorizations = new Map<string, Promise<void>>()
   private pendingConnectionControllers = new Map<string, AbortController>()
-  private pendingConnectionClosures = new Map<string, Promise<void>>()
+  private pendingConnectionClosures = new Map<string, { closing: Promise<void> } | { failed: McpConnection }>()
   // Removal waits for initialization cleanup, but must not wait out a liveness probe.
   private pendingProbes = new Map<string, Promise<McpConnection | undefined>>()
   // Keyed by server key, so a config change starts fresh; restart/stop/remove clear it.
@@ -616,7 +616,8 @@ export class McpRuntimeService extends BaseService {
     signal?.throwIfAborted()
     if (this.stopping || this.isStopped || this.isDestroyed) throw new Error('MCP runtime is stopping')
     if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
-    if (!server.isActive) {
+    // A tool call may still hold the server snapshot from before its package was disabled.
+    if (!server.isActive || (server.sourcePluginId && !this.getServerById(server.id).isActive)) {
       this.setServerStatus(server.id, 'disabled')
       throw new McpConfigurationError(`MCP server ${server.name} is disabled`)
     }
@@ -632,9 +633,8 @@ export class McpRuntimeService extends BaseService {
       if (reused) return reused
     }
 
-    const closing = this.pendingConnectionClosures.get(serverKey)
-    if (closing) {
-      await waitForConnection(closing, signal)
+    if (this.pendingConnectionClosures.has(serverKey)) {
+      await waitForConnection(this.closeConnection(serverKey), signal)
       return this.getOrCreateConnection(server, requestContext, signal)
     }
 
@@ -1619,20 +1619,23 @@ export class McpRuntimeService extends BaseService {
 
   private async closeConnection(serverKey: string, expected?: McpConnection): Promise<void> {
     const pending = this.pendingConnectionClosures.get(serverKey)
-    if (pending) return pending
-    const connection = this.connections.get(serverKey)
+    if (pending && 'closing' in pending) return pending.closing
+    const connection = pending?.failed ?? this.connections.get(serverKey)
     if (!connection || (expected && connection !== expected)) return
     this.connections.delete(serverKey)
     this.connectionGenerations.delete(serverKey)
-    const closing = Promise.resolve()
-      .then(async () => {
+    const closing = Promise.resolve().then(async () => {
+      try {
         await connection.close()
-        this.serverLogs.remove(serverKey)
-      })
-      .finally(() => {
-        if (this.pendingConnectionClosures.get(serverKey) === closing) this.pendingConnectionClosures.delete(serverKey)
-      })
-    this.pendingConnectionClosures.set(serverKey, closing)
+      } catch (error) {
+        // Keep the detached transport available only to a later shutdown attempt.
+        this.pendingConnectionClosures.set(serverKey, { failed: connection })
+        throw error
+      }
+      this.pendingConnectionClosures.delete(serverKey)
+      this.serverLogs.remove(serverKey)
+    })
+    this.pendingConnectionClosures.set(serverKey, { closing })
     return closing
   }
 

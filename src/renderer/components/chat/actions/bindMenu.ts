@@ -6,15 +6,20 @@ import type { MenuEntry } from '@renderer/services/command'
 import type { ContextValue } from '@shared/types/command'
 
 import { findEnabledAction, type ResolvedAction } from './menuPresentation'
+import { useCommandView } from './useCommandView'
 
-export interface MenuCommandBinding {
+interface MenuPresentation {
   target: CommandTarget
   overlay?: Readonly<Record<string, ContextValue>>
   subscribeContributions?: (listener: () => void) => () => void
   getContributionsSnapshot?: () => unknown
   contributions: readonly MenuEntry[]
   renderIcon: (key?: string) => ReactNode
-  onCommand: (command: string, target: CommandTarget, args?: unknown) => void | Promise<void>
+}
+
+export interface MenuCommandBinding extends MenuPresentation {
+  command: string
+  run: (target: CommandTarget, args?: unknown) => void | Promise<void>
 }
 
 /** UI metadata stays in the owning view. Only ids and JSON arguments cross the command boundary. */
@@ -22,9 +27,9 @@ export function menuEntries<C>(
   location: MenuId,
   target: CommandTarget,
   read: () => readonly ResolvedAction<C>[],
-  overrides?: MenuCommandBinding,
-  overlay?: MenuCommandBinding['overlay']
-): Omit<MenuCommandBinding, 'onCommand'> & { location: MenuId } {
+  overrides?: MenuPresentation,
+  overlay?: MenuPresentation['overlay']
+): MenuPresentation & { location: MenuId } {
   const icons = new Map<string, ReactNode>()
   const project = (actions: readonly ResolvedAction<C>[]): MenuEntry[] =>
     actions
@@ -77,18 +82,25 @@ export function menuEntries<C>(
   }
 }
 
-export function bindMenu<C>(
-  location: MenuId,
-  target: CommandTarget,
-  read: () => readonly ResolvedAction<C>[],
-  run: (action: ResolvedAction<C>) => void | Promise<void>
-): MenuCommandBinding & { location: MenuId } {
-  return {
-    ...menuEntries(location, target, read),
-    onCommand: (command, origin, args) => {
-      if (Object.entries(target).some(([key, value]) => Reflect.get(origin, key) !== value)) return
-      const action = findEnabledAction(read(), args)
-      if (action && (action.commandId ?? action.id) === command) return run(action)
-    }
-  }
+export interface ActionMenu {
+  location: MenuId
+  target: CommandTarget
+  ids: readonly string[]
+  read: () => readonly ResolvedAction[]
+  run: (action: ResolvedAction) => void | Promise<unknown>
+}
+
+export function actionCommandIds(actions: readonly ResolvedAction[]): string[] {
+  return actions.flatMap((action) =>
+    action.children.length ? actionCommandIds(action.children) : [action.commandId ?? action.id]
+  )
+}
+
+export function useActionMenu({ location, target, ids, read, run }: ActionMenu) {
+  const origin = useCommandView(target, ids, (command, args) => {
+    const action = findEnabledAction(read(), args ?? command)
+    if (!action || (action.commandId ?? action.id) !== command) return
+    return { confirm: action.confirm, run: () => run(action) }
+  })
+  return menuEntries(location, origin, read)
 }

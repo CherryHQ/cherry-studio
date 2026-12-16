@@ -12,39 +12,37 @@ type Invocation = { confirm?: ResolvedActionConfirm; run: () => void | Promise<u
 export function useCommandView(
   target: CommandTarget,
   ids: readonly string[],
-  resolve: (command: string, args: unknown) => Invocation | undefined
+  resolve: (command: string, args: unknown, origin: CommandTarget) => Invocation | undefined
 ): CommandTarget {
   const viewId = useId()
-  const latest = useRef({ target, resolve })
+  const latest = useRef<{ target: CommandTarget; ids: readonly string[]; resolve: typeof resolve } | null>(null)
   useLayoutEffect(() => {
-    latest.current = { target, resolve }
+    latest.current = { target, ids, resolve }
+    return () => {
+      latest.current = null
+    }
   })
   useLayoutEffect(() => {
-    let mounted = true
-    const dispose = commandService.registerView(
+    return commandService.registerView(
       viewId,
       (id, origin, args) => {
         function current() {
           if (
-            !mounted ||
+            !latest.current?.ids.includes(id) ||
             Object.entries(latest.current.target).some(([key, value]) => Reflect.get(origin, key) !== value)
           )
             return
-          return latest.current.resolve(id, args)
+          return latest.current.resolve(id, args, origin)
         }
         return runConfirmed(current)
       },
       ids
     )
-    return () => {
-      mounted = false
-      dispose()
-    }
   }, [viewId, ids])
   return { ...target, viewId }
 }
 
-export function runConfirmed(current: () => Invocation | undefined) {
+function runConfirmed(current: () => Invocation | undefined) {
   const invocation = current()
   if (!invocation) return
   const { confirm } = invocation

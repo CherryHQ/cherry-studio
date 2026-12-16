@@ -289,7 +289,17 @@ const baseRendererImportPatterns = [
   },
   BAN_PLUGIN_SERVER_IN_RENDERER
 ]
-const rendererImportPatterns = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
+const rendererImports = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
+const commandIsolation = {
+  regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*(?:^|/)services/plugins(?:/|$)|(?:[.]+/)+plugins(?:/|$))',
+  message: 'Keep the host command kernel and workspace catalog independent of plugin implementations and the SDK.'
+}
+const commandWriter = {
+  regex: '(?:^|/)(?:command(?:/index)?|contributions)(?:[.][jt]s)?$',
+  importNames: ['pluginCommandHost'],
+  message: 'Only the window plugin registry publishes command entries.'
+}
+const rendererImportPatterns = [...rendererImports, commandWriter]
 const baseMainImportPatterns = [
   ...workspaceImportPatterns,
   BAN_RENDERER_FROM_MAIN,
@@ -1410,15 +1420,7 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [
-            ...rendererImportPatterns,
-            BAN_RENDERER_CHECKPOINT,
-            {
-              regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*(?:^|/)services/plugins(?:/|$)|(?:[.]+/)+plugins(?:/|$))',
-              message:
-                'Keep the host command kernel and workspace catalog independent of plugin implementations and the SDK.'
-            }
-          ]
+          patterns: [...rendererImportPatterns, BAN_RENDERER_CHECKPOINT, commandIsolation]
         }
       ]
     }
@@ -1442,12 +1444,24 @@ export const overrides = [
     }
   },
   {
+    files: ['src/renderer/services/command/index.ts', 'src/renderer/services/command/__tests__/fixtures.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [...rendererImports, BAN_RENDERER_CHECKPOINT, commandIsolation] }]
+    }
+  },
+  {
+    files: ['src/renderer/services/plugins/uiPluginRegistry.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [...rendererImports, BAN_RENDERER_CHECKPOINT] }]
+    }
+  },
+  {
     files: ['src/renderer/services/plugins/registerBuiltinUiPlugins.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...baseRendererImportPatterns, BAN_RENDERER_CHECKPOINT]
+          patterns: [...baseRendererImportPatterns, commandWriter, BAN_RENDERER_CHECKPOINT]
         }
       ]
     }

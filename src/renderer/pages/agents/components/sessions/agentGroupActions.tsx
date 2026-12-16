@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 import { Archive, Pin, PinOff, Smile, SquarePen, Trash2 } from 'lucide-react'
 
+import type { ActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import {
   type ActionDescriptor,
   projectMenu,
@@ -144,4 +145,14 @@ export async function executeAgentGroupAction(
   if (!command || !Object.hasOwn(handlers, command)) return false
   await handlers[command](context)
   return true
+}
+
+export function agentGroupMenu(context: AgentGroupActionContext): ActionMenu {
+  return {
+    location: 'agent.group.context',
+    target: { agentId: context.agentId },
+    ids: allowedCommand.commandIds,
+    read: () => resolveAgentGroupActions(context),
+    run: (action) => executeAgentGroupAction(action, context)
+  }
 }

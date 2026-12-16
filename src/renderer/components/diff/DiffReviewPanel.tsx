@@ -14,7 +14,7 @@ import {
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider, type UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentDiffSourceContext,
   AgentDiffSourceContribution,
@@ -41,7 +41,7 @@ import {
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { uiPluginRegistry, type UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { DiffFileTree } from './DiffFileTree'
 import { type DiffLineComment, StyledDiffView } from './StyledDiffView'

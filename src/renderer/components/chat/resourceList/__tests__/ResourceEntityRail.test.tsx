@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import type * as CommandComponents from '@renderer/components/command'
-import { menuRegistryService } from '@renderer/services/command'
+import { commandService, menuRegistryService } from '@renderer/services/command'
 
-import type { MenuCommandBinding } from '../../actions/bindMenu'
+import type { menuEntries } from '../../actions/bindMenu'
 import { ResourceEntityRail, type ResourceEntityRailItem } from '../ResourceEntityRail'
 
 const virtualListMocks = vi.hoisted(() => ({
@@ -26,9 +26,8 @@ vi.mock('@renderer/components/command', async (importOriginal) => {
     CommandPopupMenu: ({
       children,
       contributions,
-      target,
-      onCommand
-    }: MenuCommandBinding & { children: ReactNode }) => (
+      target
+    }: ReturnType<typeof menuEntries> & { children: ReactNode }) => (
       <div>
         {children}
         {menuRegistryService.resolve('resource.context', target, {}, contributions).items.map((item) => {
@@ -38,14 +37,13 @@ vi.mock('@renderer/components/command', async (importOriginal) => {
               key={item.command}
               type="button"
               disabled={item.enabled === false}
-              onClick={() => onCommand(item.command, target, item.args)}>
+              onClick={() => commandService.execute(item.command, target, item.args)}>
               {item.label}
             </button>
           )
         })}
       </div>
-    ),
-    CommandMenuItems: () => null
+    )
   }
 })
 

@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { ipcApi } from '@renderer/ipc'
@@ -25,7 +25,7 @@ export function useSessionBrowserTabMenu({
   const frame = useWindowFrame()
   const title = (page: NonNullable<ReturnType<AgentBrowserRuntimeService['get']>>) =>
     page.title || (page.url === 'about:blank' ? t('webview.tabs.new') : page.url)
-  const getMenuItems = (pageId: string): readonly CommandContextMenuExtraItem[] => {
+  const getMenuItems = (pageId: string): readonly MenuAction[] => {
     const page = browserRuntime.get(sessionId, pageId)
     if (!page) return []
     const openElsewhere = (destination: 'tab' | 'window') => {
@@ -44,23 +44,23 @@ export function useSessionBrowserTabMenu({
     }
     return [
       {
-        type: 'item',
+        type: 'command',
         id: 'browser.tab.open-new-tab',
         label: t('common.open_in_new_tab'),
-        onSelect: () => openElsewhere('tab')
+        run: () => openElsewhere('tab')
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'browser.tab.open-new-window',
         label: t('tab.open_in_new_window'),
-        onSelect: () => openElsewhere('window')
+        run: () => openElsewhere('window')
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'browser.tab.copy-link',
         label: t('webview.tabs.copy_link'),
         enabled: page.url !== 'about:blank',
-        onSelect: () => {
+        run: () => {
           const current = browserRuntime.get(sessionId, pageId)
           if (!current || current.url === 'about:blank') return
           void navigator.clipboard.writeText(current.url).then(
@@ -73,11 +73,11 @@ export function useSessionBrowserTabMenu({
         }
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'browser.tab.open-external',
         label: t('webview.navigation.open_external'),
         enabled: isHttpUrl(page.url),
-        onSelect: () => {
+        run: () => {
           const current = browserRuntime.get(sessionId, pageId)
           if (current && isHttpUrl(current.url))
             void openExternalWebsite(current.url).catch((error) =>
