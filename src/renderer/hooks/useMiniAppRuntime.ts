@@ -4,6 +4,7 @@ import { useCache, useSharedCacheSelector } from '@renderer/data/hooks/useCache'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useOptionalTabsContext, useTabs } from '@renderer/hooks/tab'
+import { resolveMiniAppForRegion, useMiniAppRegion } from '@renderer/hooks/useMiniAppRegion'
 import { useIpcOn } from '@renderer/ipc'
 import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
 import { toTransientMiniApp } from '@renderer/utils/miniAppDescriptor'
@@ -16,6 +17,7 @@ import {
 
 function useMiniAppDescriptors(appIds: string[]) {
   const { data: apps } = useQuery('/mini-apps')
+  const { effectiveRegion } = useMiniAppRegion()
   const descriptors = useSharedCacheSelector(
     appIds.map((id) => `mini_app.transient_descriptor.${id}` as const),
     (values) => values
@@ -25,13 +27,11 @@ function useMiniAppDescriptors(appIds: string[]) {
       new Map(
         appIds.map((id, index) => {
           const descriptor = descriptors[index]
-          return [
-            id,
-            apps?.find((app) => app.appId === id) ?? (descriptor ? toTransientMiniApp(descriptor) : undefined)
-          ]
+          const app = apps?.find((app) => app.appId === id) ?? (descriptor ? toTransientMiniApp(descriptor) : undefined)
+          return [id, app && resolveMiniAppForRegion(app, effectiveRegion)]
         })
       ),
-    [appIds, apps, descriptors]
+    [appIds, apps, descriptors, effectiveRegion]
   )
   return { apps, byId }
 }

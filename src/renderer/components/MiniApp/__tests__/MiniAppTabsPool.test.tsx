@@ -153,6 +153,22 @@ const mount = () =>
   )
 
 describe('MiniApp guest ownership', () => {
+  it.each([
+    ['Global', 'kling', 'https://kling.ai/app/'],
+    ['CN', 'kling', 'https://app.klingai.com/'],
+    ['Global', null, 'https://app.klingai.com/']
+  ] as const)('opens the %s guest for preset %s at %s', async (region, presetMiniAppId, url) => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', region)
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [
+      createMiniApp('a', { presetMiniAppId, url: 'https://app.klingai.com/' })
+    ])
+    const user = userEvent.setup()
+    mount()
+    await user.click(screen.getByText('Open A'))
+
+    expect(getGuest('a')).toHaveAttribute('src', url)
+  })
+
   it.each([false, true])('restarts only the requested guest from its configured URL (ready: %s)', async (ready) => {
     const user = userEvent.setup()
     mount()

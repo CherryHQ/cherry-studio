@@ -154,6 +154,22 @@ describe('useMiniApps', () => {
   // === Region Filtering ===
 
   describe('region filtering', () => {
+    it.each([
+      ['Global', 'https://kling.ai/app/'],
+      ['CN', 'https://app.klingai.com/']
+    ] as const)('keeps a single pinned Kling entry with the %s URL', (region, url) => {
+      const kling = createGlobalApp('kling', { url: 'https://app.klingai.com/', status: 'pinned', orderKey: 'a1' })
+      const custom = createMiniApp('custom', { name: 'Kling AI', presetMiniAppId: null })
+      MockUseDataApiUtils.mockQueryData('/mini-apps', [kling, custom])
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', region)
+
+      const { result } = renderHook(() => useMiniApps())
+
+      expect(result.current.miniApps).toEqual([custom, { ...kling, url }])
+      expect(result.current.allApps.find((app) => app.appId === 'kling')?.url).toBe(url)
+      expect(kling.url).toBe('https://app.klingai.com/')
+    })
+
     it.each(['CN', 'Global'] as const)('shows the matching Coze entry for %s without hiding custom sites', (region) => {
       const apps = [
         createGlobalApp('coze'),

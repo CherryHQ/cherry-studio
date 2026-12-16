@@ -3,13 +3,12 @@ import { useTranslation } from 'react-i18next'
 
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
-import { useCache } from '@data/hooks/useCache'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
-import { usePreference } from '@data/hooks/usePreference'
 import { useReorder } from '@data/hooks/useReorder'
 import { loggerService } from '@logger'
 import { computeMinimalMoves } from '@renderer/data/utils/reorder'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
+import { resolveMiniAppForRegion, useMiniAppRegion } from '@renderer/hooks/useMiniAppRegion'
 import { useMiniAppRuntime } from '@renderer/hooks/useMiniAppRuntime'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import i18n from '@renderer/i18n/resolver'
@@ -136,14 +135,17 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const { data, isLoading, error, mutate: refetch } = useQuery('/mini-apps', { enabled: queryEnabled })
   const { i18n: i18nInstance } = useTranslation()
   const language = i18nInstance.language
+  const { effectiveRegion, miniAppRegionSetting, detectedRegion, setDetectedRegion } = useMiniAppRegion()
   // Main resolved `name` for the language at query time and the query is cached; a
   // language switch would otherwise leave every installed app under its old name.
   const rawApps: MiniApp[] = useMemo(
     () =>
       (data ?? []).map((app) =>
-        app.kind === 'app' ? { ...app, name: resolveLocalizedText(app.nameI18n, language) } : app
+        app.kind === 'app'
+          ? { ...app, name: resolveLocalizedText(app.nameI18n, language) }
+          : resolveMiniAppForRegion(app, effectiveRegion)
       ),
-    [data, language]
+    [data, language, effectiveRegion]
   )
 
   // Partition by status in single pass (js-combine-iterations)
@@ -160,13 +162,6 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     }
     return { allApps: all, enabled: ena, disabled: dis, pinned: pin }
   }, [rawApps])
-
-  // === Region (Preference + Cache) ===
-  const [miniAppRegionSetting] = usePreference('feature.mini_app.region')
-  const [detectedRegion, setDetectedRegion] = useCache('mini_app.detected_region')
-
-  const effectiveRegion: MiniAppRegion =
-    miniAppRegionSetting === 'auto' ? (detectedRegion ?? 'CN') : miniAppRegionSetting === 'Global' ? 'Global' : 'CN'
 
   // Auto-detect region once per session
   useEffect(() => {
