@@ -456,11 +456,6 @@ export function SessionMcpConnectorsList({
                           <span className="truncate font-medium text-foreground" title={watch.eventName}>
                             {watch.eventName}
                           </span>
-                          {watch.scope === 'agent' && (
-                            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                              {t('settings.mcp.events.detail.scope_agent')}
-                            </span>
-                          )}
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
                           {watch.status === 'active' ? (
@@ -495,9 +490,16 @@ export function SessionMcpConnectorsList({
                           </Button>
                         </div>
                       </div>
-                      <p className="truncate pl-5 text-[11px] text-muted-foreground" title={subtitle}>
-                        {subtitle}
-                      </p>
+                      <div className="flex min-w-0 items-center gap-1.5 pl-5">
+                        {watch.scope === 'agent' && (
+                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
+                            {t('settings.mcp.events.detail.scope_agent')}
+                          </span>
+                        )}
+                        <p className="min-w-0 truncate text-[11px] text-muted-foreground" title={subtitle}>
+                          {subtitle}
+                        </p>
+                      </div>
                     </div>
                   )
                 })}
