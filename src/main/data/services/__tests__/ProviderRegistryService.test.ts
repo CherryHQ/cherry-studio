@@ -351,6 +351,16 @@ describe('ProviderRegistryService', () => {
     return providerRegistryService.listProviderRegistryModels({ providerId })
   }
 
+  it('keeps an unquoted OpenRouter cache write unknown instead of importing the creator rate', () => {
+    const model = listGeneratedOffers('openrouter').find(({ apiModelId }) => apiModelId === 'moonshotai/kimi-k3.1-pro')
+    expect(model?.pricing).toMatchObject({
+      input: { perMillionTokens: 0.2403 },
+      output: { perMillionTokens: 8.4023 },
+      cacheRead: { perMillionTokens: 0.2 },
+      cacheWrite: { perMillionTokens: null, currency: 'USD' }
+    })
+  })
+
   it('keeps cached input free on a free OpenRouter offer with a paid base model', () => {
     const model = listGeneratedOffers('openrouter').find(
       ({ apiModelId }) => apiModelId === 'particle-ai/particle-1:free'

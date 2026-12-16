@@ -375,6 +375,45 @@ describe('provider billing draft', () => {
     expect(preview.getByRole('row', { name: `00:00–24:00 ${expected}` })).toBeVisible()
   })
 
+  it.each([
+    [false, null, 'Unable to estimate'],
+    [false, undefined, '0.2403'],
+    [false, 0, '0'],
+    [false, 7, '7'],
+    [true, null, '0.2403']
+  ] as const)('previews OpenRouter cache writes (custom=%s, write=%s)', (hasCustomPricing, write, expected) => {
+    const openRouter = { ...allDayProvider, presetProviderId: 'openrouter' }
+    MockUseDataApiUtils.mockQueryData('/models', [
+      {
+        ...model,
+        id: 'group::moonshotai/kimi-k3.1-pro',
+        apiModelId: 'moonshotai/kimi-k3.1-pro',
+        hasCustomPricing,
+        pricing: {
+          input: price(0.2403),
+          output: price(8.4023),
+          cacheRead: price(0.2),
+          ...(write === undefined ? {} : { cacheWrite: price(write) })
+        }
+      }
+    ])
+    render(<ProviderBillingDrawer provider={openRouter} onClose={() => {}} />)
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: `00:00–24:00 0.2403 8.4023 0.2 ${expected}` })).toBeVisible()
+  })
+
+  it('retains input fallback for an explicit OpenRouter price period with no write price', () => {
+    const billing = explicitBilling(pricing(2, 6, 1, null))
+    MockUseDataApiUtils.mockQueryData('/models', [
+      { ...kimi, providerId: 'openrouter', id: 'openrouter::moonshotai/kimi-k3.1-pro' }
+    ])
+    render(
+      <ProviderBillingDrawer provider={{ ...provider, id: 'openrouter', settings: { billing } }} onClose={() => {}} />
+    )
+    const preview = within(screen.getByRole('region', { name: 'Unit price preview' }))
+    expect(preview.getByRole('row', { name: '09:00–12:00 2 6 1 2' })).toBeVisible()
+  })
+
   it('keeps unquoted CherryIN DeepSeek cache writes unknown even at zero multiplier', () => {
     MockUseDataApiUtils.mockQueryData('/models', [catalogModel('agent/deepseek-v4-flash')])
     render(
