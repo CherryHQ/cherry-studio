@@ -1,49 +1,29 @@
-import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { failResponse } from '../fixtures/responseError'
-import { encodePng } from '../fixtures/samplePng'
+import en from '../../../../src/renderer/i18n/locales/en-us.json'
+import {
+  BILLING_DETAIL,
+  IMAGE_PATH,
+  KEYS,
+  PRIVATE_PAYLOAD,
+  startPaintingProviderErrorsServer
+} from '../fixtures/paintingProviderErrorsServer'
 import { selectVisibleModel } from '../helpers/models'
 import { selectSidebarApp } from '../helpers/navigation'
 
 /** SiliconFlow model id; the registry resolves `kolors` from it. */
 const KOLORS = 'Kwai-Kolors/Kolors'
 const PROMPT = 'A lone lighthouse on a cliff at dusk, warm beam over calm water.'
-const IMAGE_PATH = '/v1/images/generations'
-/** en-US `paintings.req_error_token`; prepareScenario pins the UI language to en-US. */
-const TOKEN_ERROR = 'Please check the validity of the token'
-const BILLING_DETAIL = 'MP92_BILLING_DETAIL'
-/** A provider-private field the UI must never quote. */
-const PRIVATE_PAYLOAD = 'MP92_PRIVATE_RESPONSE_PAYLOAD'
-const KEYS = { invalid: 'mp92-invalid-key', noBalance: 'mp92-no-balance-key', valid: 'mp92-valid-key' } as const
-type Credential = keyof typeof KEYS
+const TOKEN_ERROR = en['paintings.req_error_token']
 
 interface FixtureProvider {
-  credential: Credential
   id: string
   key: string
   name: string
-}
-
-interface ImageRequest {
-  credential: Credential | 'unknown'
-  model: unknown
-  path: string
-  prompt: unknown
-  status: number
-}
-
-function credentialFor(authorization: string | undefined): Credential | 'unknown' {
-  return (
-    (Object.keys(KEYS) as Credential[]).find((credential) => authorization === `Bearer ${KEYS[credential]}`) ??
-    'unknown'
-  )
 }
 
 /**
@@ -52,78 +32,24 @@ function credentialFor(authorization: string | undefined): Credential | 'unknown
  * so the case checks what the app reports and whether it recovers, not model quality or real billing.
  */
 export async function paintingProviderErrors(page: Page, testInfo: TestInfo): Promise<void> {
-  const image = encodePng(1024, 1024, [224, 128, 48]).toString('base64')
-  const requests: ImageRequest[] = []
-  const respond = (credential: Credential | 'unknown'): { status: number; payload: object } => {
-    switch (credential) {
-      case 'invalid':
-        // Providers echo the rejected key in this message; the UI must not repeat it.
-        return {
-          status: 401,
-          payload: {
-            error: {
-              message: `Incorrect API key provided: ${KEYS.invalid}. Check the provider console.`,
-              type: 'invalid_request_error',
-              code: 'invalid_api_key'
-            },
-            debug: PRIVATE_PAYLOAD
-          }
-        }
-      case 'noBalance':
-        // 403 is the status the product's painting transports read as "no balance" (dmxapiTransport).
-        return {
-          status: 403,
-          payload: {
-            error: {
-              message: `Insufficient balance: ${BILLING_DETAIL}`,
-              type: 'insufficient_quota',
-              code: 'insufficient_quota'
-            },
-            debug: PRIVATE_PAYLOAD
-          }
-        }
-      case 'valid':
-        return { status: 200, payload: { images: [{ b64_json: image }] } }
-      default:
-        return { status: 401, payload: { error: { message: 'Unexpected MP92 credential' } } }
-    }
-  }
   testInfo.annotations.push({
     type: 'data-source',
     description:
       'Loopback mock image endpoint that answers 401, 403 or an image by API key; real Electron UI, IPC and persisted data. Does not validate external model quality or real provider billing.'
   })
-  const server = createServer((req, res) => {
-    void (async () => {
-      const chunks: Buffer[] = []
-      for await (const chunk of req) chunks.push(Buffer.from(chunk))
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>
-      const credential = credentialFor(req.headers.authorization)
-      const unexpected = { status: 404, payload: { error: { message: 'Unexpected MP92 endpoint' } } }
-      const { status, payload } = req.url === IMAGE_PATH ? respond(credential) : unexpected
-      requests.push({ path: req.url ?? '', credential, status, model: body.model, prompt: body.prompt })
-      res.setHeader('Content-Type', 'application/json')
-      res.writeHead(status).end(JSON.stringify(payload))
-    })().catch(() => failResponse(res))
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address() as AddressInfo
+  const { baseUrl, requests, close } = await startPaintingProviderErrorsServer()
   const stamp = Date.now()
   const invalid: FixtureProvider = {
-    credential: 'invalid',
     id: `regression-mp92-invalid-${stamp}`,
     key: KEYS.invalid,
     name: 'MP92 invalid token loopback'
   }
   const noBalance: FixtureProvider = {
-    credential: 'noBalance',
     id: `regression-mp92-balance-${stamp}`,
     key: KEYS.noBalance,
     name: 'MP92 no balance loopback'
   }
   const valid: FixtureProvider = {
-    credential: 'valid',
     id: `regression-mp92-valid-${stamp}`,
     key: KEYS.valid,
     name: 'MP92 valid loopback'
@@ -181,7 +107,7 @@ export async function paintingProviderErrors(page: Page, testInfo: TestInfo): Pr
         statuses.push(created.status)
         return statuses
       },
-      { providers, baseUrl: `http://127.0.0.1:${port}/v1`, modelId: KOLORS }
+      { providers, baseUrl, modelId: KOLORS }
     )
     expect(statuses).toEqual([201, 200, 201, 200, 201, 200, 201])
     await page.reload()
@@ -226,7 +152,7 @@ export async function paintingProviderErrors(page: Page, testInfo: TestInfo): Pr
     await send.click()
     await expect.poll(() => imageRequests().length).toBe(1)
     expect(imageRequests()[0]).toMatchObject({ credential: 'invalid', status: 401, model: KOLORS, prompt: PROMPT })
-    await expectFailureReported([TOKEN_ERROR], ['Insufficient balance'], 'MP-92 invalid token error')
+    await expectFailureReported([TOKEN_ERROR], ['Insufficient balance', BILLING_DETAIL], 'MP-92 invalid token error')
     expect(imageRequests()).toHaveLength(1)
 
     // 3. A provider without balance: the quota message is shown, not the token one, and nothing retries.
@@ -252,6 +178,21 @@ export async function paintingProviderErrors(page: Page, testInfo: TestInfo): Pr
     await expect(view.getByTestId('artboard-prompt-bar-measure')).toContainText(PROMPT)
     await expect(dialog).toHaveCount(0)
     expect(imageRequests()).toHaveLength(3)
+    // Read the stored reference because PATCH can echo file IDs that SQLite dropped.
+    const history = await page.evaluate(
+      (providerId) =>
+        window.api.dataApi.request({
+          id: 'mp92-recovery-history',
+          method: 'GET',
+          path: '/paintings',
+          params: { providerId }
+        }),
+      valid.id
+    )
+    expect(history.status, 'MP-92 painting history GET').toBe(200)
+    expect(history.data, 'MP-92 painting history stores the generated image').toMatchObject({
+      items: [{ providerId: valid.id, prompt: PROMPT, files: { output: [expect.stringMatching(/\S/)] } }]
+    })
     await screenshot('MP-92 recovery on the valid provider')
   } finally {
     try {
@@ -265,10 +206,7 @@ export async function paintingProviderErrors(page: Page, testInfo: TestInfo): Pr
       )
       await attachRequests()
     } finally {
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve())
-        server.closeAllConnections()
-      })
+      await close()
     }
   }
 }
