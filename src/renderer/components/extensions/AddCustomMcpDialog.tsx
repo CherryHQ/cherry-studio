@@ -51,7 +51,7 @@ import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
-import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
+import { mcpImportConflictMessage, toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
@@ -67,6 +67,7 @@ export interface AddCustomMcpDialogProps {
   readonly initialTab?: CustomMcpDialogTab
   readonly initialJson?: string
   readonly onCreateServers: (dtos: CreateMcpServerDto[]) => Promise<McpServer[]>
+  readonly onImportServers?: (dtos: CreateMcpServerDto[]) => Promise<McpServer[]>
   readonly onCreated?: (servers: McpServer[], opts?: { openDetail?: boolean }) => void
   readonly onHandoffArchive?: (file: File) => void
 }
@@ -92,6 +93,7 @@ export function AddCustomMcpDialog({
   initialTab = 'form',
   initialJson = '',
   onCreateServers,
+  onImportServers = onCreateServers,
   onCreated,
   onHandoffArchive
 }: AddCustomMcpDialogProps) {
@@ -203,7 +205,7 @@ export function AddCustomMcpDialog({
           trustedAt: installTimestamp
         })
       )
-      const created = await onCreateServers(dtos)
+      const created = await onImportServers(dtos)
       toast.success(t('settings.mcp.addSuccess'))
       onOpenChange(false)
       onCreated?.(created, { openDetail: false })
@@ -215,7 +217,9 @@ export function AddCustomMcpDialog({
         })
       }
     } catch (submitError) {
-      toast.error(submitError instanceof Error ? submitError.message : String(submitError))
+      const conflict = mcpImportConflictMessage(submitError, t)
+      if (conflict) jsonForm.setError('serverConfig', { type: 'manual', message: conflict })
+      toast.error(conflict ?? (submitError instanceof Error ? submitError.message : String(submitError)))
     } finally {
       setSubmitting(false)
     }

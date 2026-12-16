@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "高级设置",
   "settings.mcp.addServer.create": "快速创建",
   "settings.mcp.addServer.createDescription": "填写连接信息后创建，其余配置可稍后在详情页调整。",
+  "settings.mcp.addServer.importFrom.alreadyExists": "MCP 服务器已存在：{{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "连接失败",
   "settings.mcp.addServer.importFrom.dxt": "导入 DXT 包",
   "settings.mcp.addServer.importFrom.dxtFile": "DXT 包文件",

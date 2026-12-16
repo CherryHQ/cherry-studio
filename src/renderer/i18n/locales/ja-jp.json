@@ -5914,6 +5914,7 @@
   "settings.mcp.addServer.advanced": "詳細設定",
   "settings.mcp.addServer.create": "クイック作成",
   "settings.mcp.addServer.createDescription": "サーバーを作成するための接続詳細を入力してください。それ以外の設定は後で調整できます。",
+  "settings.mcp.addServer.importFrom.alreadyExists": "MCP サーバーは既に存在します：{{name}}",
   "settings.mcp.addServer.importFrom.connectionFailed": "接続に失敗しました",
   "settings.mcp.addServer.importFrom.dxt": "DXTパッケージをインポート",
   "settings.mcp.addServer.importFrom.dxtFile": "DXTパッケージファイル",

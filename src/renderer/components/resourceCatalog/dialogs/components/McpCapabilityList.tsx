@@ -46,7 +46,7 @@ export function McpCapabilityList({
 }) {
   const { t } = useTranslation()
   const catalog = useBuiltinMcpCatalog()
-  const { addMcpServer } = useMcpServers()
+  const { addMcpServer, importMcpServers } = useMcpServers()
   const [manualOpen, setManualOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   // Installs finish after later toggles; bind against the latest selection, not the one at click time.
@@ -102,8 +102,7 @@ export function McpCapabilityList({
   ]
 
   const createServers = async (dtos: CreateMcpServerDto[]): Promise<McpServer[]> => {
-    const created: McpServer[] = []
-    for (const dto of dtos) created.push(await addMcpServer(dto))
+    const created = await importMcpServers(dtos)
     setImportOpen(false)
     toast.success(t('settings.mcp.addSuccess'))
     bind(created.map((server) => server.id))
