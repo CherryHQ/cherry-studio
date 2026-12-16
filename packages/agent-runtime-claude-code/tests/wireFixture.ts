@@ -125,6 +125,7 @@ export function wireProcess(
                 frame.request.subtype === 'set_permission_mode'
                   ? (modeResponse ?? { mode: frame.request.mode })
                   : {
+                      mcp_servers_applied: frame.request.mcpServers !== undefined,
                       commands: [],
                       models: [
                         {
