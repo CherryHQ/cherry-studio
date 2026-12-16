@@ -424,6 +424,12 @@ describe('McpEventSubscriptionService', () => {
         readonlyEventTurn: true
       })
     )
+    const nonReuseCall = startRunMock.mock.calls[0]?.[0] as { sessionId?: string } | undefined
+    const nonReuseSession = nonReuseCall?.sessionId
+      ? dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, nonReuseCall.sessionId)).get()
+      : undefined
+    expect(nonReuseSession?.type).toBe('conversation')
+    expect(nonReuseSession?.taskId).toBeNull()
   })
 
   it('rejects invalid demand-driven internal event arguments without persisting and auto-attaches late providers', async () => {
