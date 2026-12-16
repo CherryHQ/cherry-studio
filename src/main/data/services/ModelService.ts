@@ -42,7 +42,6 @@ import {
   providerService
 } from '@data/services/ProviderService'
 import { insertManyWithOrderKey } from '@data/services/utils/orderKey'
-import { isLeakedInternalPresetSlugName } from '@data/services/utils/presetModelName'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CreateModelDto, ListModelsQuery, UpdateModelDto } from '@shared/data/api/schemas/models'
@@ -402,10 +401,7 @@ function presetDeltaToNewUserModel(
     providerId: dto.providerId,
     modelId: dto.modelId,
     presetModelId,
-    name:
-      fields.has('name') && !isLeakedInternalPresetSlugName(dto.name, dto.modelId, presetModelId)
-        ? (dto.name ?? null)
-        : null,
+    name: fields.has('name') ? (dto.name ?? null) : null,
     description: fields.has('description') ? (dto.description ?? null) : null,
     group: fields.has('group') ? (dto.group ?? null) : null,
     capabilities: fields.has('capabilities') ? (dto.capabilities ?? null) : null,
@@ -635,6 +631,14 @@ class ModelService {
       const [dtoKey, dbKey] = Array.isArray(entry) ? entry : [entry, entry as keyof InsertUserModelRow]
       const value = dto[dtoKey]
       if (value === undefined) continue
+
+      if (dbKey === 'name' && value === null) {
+        if (!existing.presetModelId) {
+          throw DataApiErrorFactory.validation({ name: ['Custom models require a non-null display name'] })
+        }
+        updates.name = null
+        continue
+      }
 
       if (dtoKey === 'reasoning') {
         updates.reasoning = mergeUserReasoning(existing.reasoning, dto.reasoning)

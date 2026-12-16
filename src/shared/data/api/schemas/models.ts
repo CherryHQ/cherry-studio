@@ -100,6 +100,8 @@ export const UpdateModelSchema = CreateModelSchema.omit({
 })
   .partial()
   .extend({
+    /** `null` clears a preset name override and restores the catalog name. */
+    name: z.string().nullable().optional(),
     /** `null` explicitly clears a stored limit; `undefined` or an absent key leaves it unchanged. */
     contextWindow: PositiveModelTokenLimitSchema.nullable().optional(),
     maxInputTokens: PositiveModelTokenLimitSchema.nullable().optional(),

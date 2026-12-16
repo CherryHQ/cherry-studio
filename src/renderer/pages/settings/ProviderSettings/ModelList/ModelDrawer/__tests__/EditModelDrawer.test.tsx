@@ -199,6 +199,40 @@ describe('EditModelDrawer', () => {
     useProviderMock.mockReturnValue({ provider: { id: 'openai', name: 'OpenAI' } })
   })
 
+  it('restores the returned catalog name when a preset name is cleared', async () => {
+    const user = userEvent.setup()
+    const model: Model = {
+      ...modelWithFullPricing,
+      providerId: 'radeon-cloud',
+      id: 'radeon-cloud::Qwen3.8-Flash-Next',
+      presetModelId: 'qwen3-8-flash-next',
+      name: 'qwen3-8-flash-next'
+    }
+    updateModelMock.mockResolvedValueOnce({ ...model, name: 'Qwen 3.8 Flash Next' })
+    render(<EditModelDrawer providerId={model.providerId} open onClose={vi.fn()} model={model} />)
+    const input = screen.getByLabelText('settings.models.add.model_name.label')
+    await user.clear(input)
+    await user.tab()
+    expect(updateModelMock).toHaveBeenCalledWith(
+      model.providerId,
+      'Qwen3.8-Flash-Next',
+      expect.objectContaining({ name: null })
+    )
+    await waitFor(() => expect(input).toHaveValue('Qwen 3.8 Flash Next'))
+  })
+
+  it('keeps the original custom model name when cleared', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+    await user.clear(screen.getByLabelText('settings.models.add.model_name.label'))
+    await user.tab()
+    expect(updateModelMock).toHaveBeenCalledWith(
+      'openai',
+      'claude-4-sonnet',
+      expect.objectContaining({ name: modelWithFullPricing.name })
+    )
+  })
+
   it('writes custom parameters only to the model being edited', async () => {
     const user = userEvent.setup()
     const initial: Model = {

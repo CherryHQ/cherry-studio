@@ -215,6 +215,36 @@ describe('ModelService.update', () => {
     )
   }
 
+  it('clears only the preset name override and returns the catalog name', () => {
+    const providerId = 'radeon-cloud'
+    const modelId = 'Qwen3.8-Flash-Next'
+    const presetModelId = 'qwen3-8-flash-next'
+    dbh.db.insert(userProviderTable).values(providerRow(providerId, providerId)).run()
+    dbh.db
+      .insert(userModelTable)
+      .values(modelRow(providerId, modelId, { presetModelId, name: presetModelId, group: 'Work' }))
+      .run()
+    resolveModelMock.mockReturnValue({
+      presetModel: { id: presetModelId, name: 'Qwen 3.8 Flash Next' },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    })
+    expect(modelService.update(providerId, modelId, { name: null })).toMatchObject({
+      name: 'Qwen 3.8 Flash Next',
+      group: 'Work'
+    })
+    expect(dbh.db.select().from(userModelTable).get()).toMatchObject({ name: null, group: 'Work' })
+  })
+
+  it('rejects a null custom model name before writing', () => {
+    dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI')).run()
+    dbh.db.insert(userModelTable).values(modelRow('openai', 'custom')).run()
+    expect(() => modelService.update('openai', 'custom', { name: null })).toThrow(
+      expect.objectContaining({ code: 'VALIDATION_ERROR', status: 422 })
+    )
+    expect(dbh.db.select().from(userModelTable).get()?.name).toBe('custom')
+  })
+
   it('preserves an explicit preset ID name when the editor saves a group change', async () => {
     await seedExistingModel()
     resolveModelMock.mockReturnValue({
@@ -639,6 +669,23 @@ describe('ModelService.update', () => {
 
 describe('ModelService.create', () => {
   const dbh = setupTestDatabase()
+
+  it.each([
+    ['radeon-cloud', 'Qwen3.8-Flash-Next', 'qwen3-8-flash-next', 'Qwen 3.8 Flash Next'],
+    ['minimax', 'MiniMax-M4', 'minimax-m4', 'MiniMax-M4']
+  ])('preserves a manual display name matching the %s preset ID', (providerId, modelId, name, catalogName) => {
+    dbh.db.insert(userProviderTable).values(providerRow(providerId, providerId)).run()
+    const registryData = {
+      presetModel: { id: name, name: catalogName },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+    modelService.create([{ dto: { providerId, modelId, name }, registryData }])
+    expect(dbh.db.select().from(userModelTable).get()).toMatchObject({ presetModelId: name, name })
+    expect(modelService.list({ providerId })).toMatchObject([{ name }])
+    expect(modelService.getByKey(providerId, modelId).name).toBe(name)
+  })
 
   it.each([
     ['openai', 'gpt-4o'],

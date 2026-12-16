@@ -18,7 +18,6 @@ import { MessageNavigationUpgradeSeeder } from './seeders/MessageNavigationUpgra
 import { MiniAppSeeder } from './seeders/miniAppSeeder'
 import { PoeChatEndpointUpgradeSeeder } from './seeders/PoeChatEndpointUpgradeSeeder'
 import { PreferenceSeeder } from './seeders/preferenceSeeder'
-import { PresetModelSlugNameRepairSeeder } from './seeders/PresetModelSlugNameRepairSeeder'
 import { PresetProviderSeeder } from './seeders/presetProviderSeeder'
 import { RetiredAgentRuntimeSeeder } from './seeders/RetiredAgentRuntimeSeeder'
 import { ScheduledTasksShortcutSeeder } from './seeders/scheduledTasksShortcutSeeder'
@@ -44,7 +43,6 @@ export const seeders: ISeeder[] = [
   new LegacyFileCleanupPolicySeeder(),
   new PresetProviderSeeder(),
   new PoeChatEndpointUpgradeSeeder(),
-  new PresetModelSlugNameRepairSeeder(),
   new CherryAiDefaultModelSeeder(),
   new CherryAssistantSeeder(),
   new CherryAssistantInstructionsUpgradeSeeder(),
