@@ -1,3 +1,4 @@
+import { HTML_TAG_RE } from 'markdown-it/lib/common/html_re.mjs'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { visit } from 'unist-util-visit'
 
@@ -8,17 +9,13 @@ const SEARCH_SNIPPET_MAX_LINES = 12
 const SEARCH_SNIPPET_MAX_LINE_LENGTH = 160
 const SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS = 40
 const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
-// A second "<" starts a new candidate. Only quoted attributes may contain literal angle brackets.
-const HTML_TAG_REGEX = /<(?:[!?][^>]*|\/?[A-Za-z][^\s<>]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?)>/g
+// markdown-it matches a tag at the parser cursor. Scan the entire snippet with the same grammar.
+const HTML_TAG_REGEX = new RegExp(HTML_TAG_RE.source.replace(/^\^/, ''), 'g')
 // Keep bracketed email addresses intact for literal queries.
 const EMAIL_AUTOLINK_REGEX =
   /<([\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
 
 const ESCAPED_EMAIL_AUTOLINK_REGEX = /\\(<[^<>\s]+@[^<>\s\\]+)\\?>/g
-
-function stripHtmlTags(text: string) {
-  return text.replace(HTML_TAG_REGEX, (tag) => (tag.replace(/\\>$/, '>').search(EMAIL_AUTOLINK_REGEX) === 0 ? tag : ''))
-}
 
 function stripMarkdownSyntax(text: string) {
   return text
@@ -95,11 +92,12 @@ function buildLineSnippet(line: string, regexes: RegExp[]) {
   return result
 }
 
-function formatSnippetText(text: string, preserveAngleBrackets: boolean) {
+function formatSnippetText(text: string, preserveAngleBrackets: boolean, literalEmail = false) {
   if (text.search(EMAIL_AUTOLINK_REGEX) === -1 && text.search(ESCAPED_EMAIL_AUTOLINK_REGEX) === -1) {
-    return stripHtmlTags(stripMarkdownSyntax(text))
+    return stripMarkdownSyntax(text).replace(HTML_TAG_REGEX, '')
   }
-  return stripMarkdownSyntax(formatEmailAutolinks(stripHtmlTags(text), preserveAngleBrackets))
+  const visible = text.replace(HTML_TAG_REGEX, '')
+  return stripMarkdownSyntax(literalEmail ? visible : formatEmailAutolinks(visible, preserveAngleBrackets))
 }
 
 function formatEmailAutolinks(text: string, preserveAngleBrackets: boolean) {
@@ -131,16 +129,16 @@ function formatEmailAutolinks(text: string, preserveAngleBrackets: boolean) {
   return result + text.slice(cursor)
 }
 
-export function buildSearchSnippet(text: string, terms: string[], matchMode: KeywordMatchMode) {
-  const normalized = normalizeText(stripMarkdownFormatting(text))
-  const lines = normalized.split('\n')
-  if (lines.length === 0) {
-    return ''
-  }
-
+export function buildSearchSnippet(
+  text: string,
+  terms: string[],
+  matchMode: KeywordMatchMode,
+  options?: { role?: string; query?: string }
+) {
   const nonEmptyTerms = terms.filter((term) => term.length > 0)
-  const preserveAngleBrackets = nonEmptyTerms.some((term) => /[<>]/.test(term))
-  const displayLines = normalizeText(formatSnippetText(text, preserveAngleBrackets)).split('\n')
+  const preserveAngleBrackets =
+    options?.query !== undefined ? /[<>]/.test(options.query) : nonEmptyTerms.some((term) => /[<>]/.test(term))
+  const lines = normalizeText(formatSnippetText(text, preserveAngleBrackets, options?.role === 'user')).split('\n')
   const regexes = buildKeywordRegexes(nonEmptyTerms, { matchMode, flags: 'gi' })
   const matchedLineIndexes: number[] = []
 
@@ -187,7 +185,7 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
         truncated = true
         break
       }
-      const line = displayLines[i]
+      const line = lines[i]
       outputLines.push(buildLineSnippet(line, regexes))
     }
     if (truncated) {

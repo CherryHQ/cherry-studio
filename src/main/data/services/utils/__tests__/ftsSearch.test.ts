@@ -23,7 +23,6 @@ describe('searchWithCursor', () => {
       .fn()
       .mockReturnValueOnce([{ id: 'message-1', createdAt: 100, searchableText: '**needle**' }])
       .mockReturnValueOnce([])
-    const buildSnippet = vi.fn(() => 'custom snippet')
 
     const result = searchWithCursor<TestSearchRow, TestSearchItem>({
       q: 'needle',
@@ -33,7 +32,7 @@ describe('searchWithCursor', () => {
       },
       fetchRows,
       getSearchableText: (row) => row.searchableText,
-      buildSnippet,
+      buildSnippet: (text, terms, mode, row) => `${row.id} · ${buildSearchSnippet(text, terms, mode)}`,
       mapRow: (row, { snippet }) => ({
         item: {
           id: row.id,
@@ -47,8 +46,7 @@ describe('searchWithCursor', () => {
       })
     })
 
-    expect(buildSnippet).toHaveBeenCalledWith('**needle**', ['needle'], 'substring')
-    expect(result.items).toEqual([{ id: 'message-1', createdAt: 100, snippet: 'custom snippet' }])
+    expect(result.items).toEqual([{ id: 'message-1', createdAt: 100, snippet: 'message-1 · needle' }])
   })
 
   it('retains a candidate whose search term is between literal comparison operators', () => {
@@ -59,7 +57,7 @@ describe('searchWithCursor', () => {
       cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
       fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
       getSearchableText: (candidate) => candidate.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, mode) => buildSearchSnippet(text, terms, mode),
       mapRow: (candidate, { snippet }) => ({
         item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
         sort: { createdAt: candidate.createdAt, id: candidate.id }
@@ -80,7 +78,7 @@ describe('searchWithCursor', () => {
       cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
       fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
       getSearchableText: (candidate) => candidate.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, mode) => buildSearchSnippet(text, terms, mode),
       mapRow: (candidate, { snippet }) => ({
         item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
         sort: { createdAt: candidate.createdAt, id: candidate.id }

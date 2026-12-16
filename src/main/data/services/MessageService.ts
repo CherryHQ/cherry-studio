@@ -832,7 +832,7 @@ export class MessageService {
         `)
       },
       getSearchableText: (row) => row.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, mode, row) => buildSearchSnippet(text, terms, mode, { role: row.role }),
       mapRow: (row, { snippet }) => ({
         item: {
           messageId: row.id,

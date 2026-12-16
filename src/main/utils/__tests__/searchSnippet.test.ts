@@ -24,13 +24,15 @@ describe('searchSnippet', () => {
     expect(snippet).not.toContain('https://example.com')
   })
 
-  it.each(['score < 100 and limit > 10', '1<2 && 3>0', 'count <= 10 && total >= 5'])(
-    'keeps literal comparison text searchable: %s',
-    (text) => {
-      expect(stripMarkdownFormatting(text)).toBe(text)
-      expect(buildSearchSnippet(text, ['limit'], 'substring')).toBe(text)
-    }
-  )
+  it.each([
+    'score < 100 and limit > 10',
+    '1<2 && 3>0',
+    'count <= 10 && total >= 5',
+    'If x<y, print ">" and contact alice@example.invalid when z > 0.'
+  ])('keeps literal comparison text searchable: %s', (text) => {
+    expect(stripMarkdownFormatting(text)).toBe(text)
+    expect(buildSearchSnippet(text, ['limit'], 'substring')).toBe(text)
+  })
 
   it('still removes HTML tags, comments and declarations around searchable text', () => {
     const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'

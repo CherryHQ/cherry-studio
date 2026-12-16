@@ -3937,6 +3937,28 @@ describe('AgentSessionMessageService', () => {
     expect(result.items.map((item) => item.messageId)).toEqual(['018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ba'])
   })
 
+  it('preserves literal email brackets in user messages for both session search paths', () => {
+    const text = 'Enter <_ops@example.invalid> exactly.'
+    const q = '_ops@example.invalid'
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { id: USER_MESSAGE_ID, role: 'user', data: { parts: [{ type: 'text', text }] } }
+    })
+
+    const expected = [{ messageId: USER_MESSAGE_ID, snippet: text }]
+    expect(agentSessionMessageService.search({ q }).items).toMatchObject(expected)
+    expect(agentSessionMessageService.searchRanked({ q })).toMatchObject(expected)
+  })
+
+  it.each(['<_ops@example.invalid>', '<a@b>'])('keeps explicit email brackets in ranked searches for %s', (q) => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { id: USER_MESSAGE_ID, role: 'assistant', data: { parts: [{ type: 'text', text: q }] } }
+    })
+
+    expect(agentSessionMessageService.searchRanked({ q })).toMatchObject([{ messageId: USER_MESSAGE_ID, snippet: q }])
+  })
+
   it('ranks Agent-tool search by BM25 instead of requiring every term', async () => {
     await seedSession({ id: 'session-ranked', name: 'Session Ranked', orderKey: 'sr0' })
     await seedSession({ id: 'session-ranked-secondary', name: 'Session Ranked Secondary', orderKey: 'sr1' })

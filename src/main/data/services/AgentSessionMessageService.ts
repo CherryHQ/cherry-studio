@@ -2034,7 +2034,7 @@ export class AgentSessionMessageService {
         `)
       },
       getSearchableText: (row) => row.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, mode, row) => buildSearchSnippet(text, terms, mode, { role: row.role }),
       mapRow: (row, { snippet }) => ({
         item: mapSessionMessageSearchRow(row, snippet),
         sort: {
@@ -2109,6 +2109,12 @@ export class AgentSessionMessageService {
       return rows
     }
 
+    const toItem = (row: SessionMessageSearchRow, terms: string[]) =>
+      mapSessionMessageSearchRow(
+        row,
+        buildSearchSnippet(row.searchableText, terms, 'substring', { role: row.role, query: query.q })
+      )
+
     let rows: SessionMessageSearchRow[]
     if (needsLikeFallback(query.q)) {
       const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
@@ -2138,9 +2144,7 @@ export class AgentSessionMessageService {
           OFFSET ${offset}
         `)
       )
-      return rows.map((row) =>
-        mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
-      )
+      return rows.map((row) => toItem(row, terms))
     }
 
     const shortTerms = extractShortTerms(query.q)
@@ -2148,9 +2152,7 @@ export class AgentSessionMessageService {
     if (rows.length === 0 && shortTerms.length > 0) {
       rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows([], chunkLimit, offset))
     }
-    return rows.map((row) =>
-      mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, snippetTerms, 'substring'))
-    )
+    return rows.map((row) => toItem(row, snippetTerms))
   }
 
   /**

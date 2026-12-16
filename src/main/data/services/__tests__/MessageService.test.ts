@@ -1279,11 +1279,26 @@ describe('MessageService', () => {
       expect(messageService.search({ q: 'hidden@example.invalid' }).items).toEqual([])
     })
 
+    it.each([
+      ['If x<y, print ">" and contact alice@example.invalid when z > 0.', 'alice@example.invalid'],
+      ['Enter <_ops@example.invalid> exactly.', '_ops@example.invalid'],
+      [String.raw`Enter \<alice@example.invalid\> literally.`, 'alice@example.invalid']
+    ])('retains visible addresses in plain user text: %s', async (text, q) => {
+      const topicId = 'topic-user-email'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
     it('keeps literal email brackets beside autolinks in message search snippets', async () => {
       const topicId = 'topic-literal-email'
       const message = messageService.create(topicId, {
         parentId: await seedTopicWithRoot(topicId),
-        role: 'user',
+        role: 'assistant',
         data: partsText(
           'Code `<alice@example.invalid>`, escaped \\<alice@example.invalid>, link <alice@example.invalid>.'
         ),
@@ -1308,7 +1323,7 @@ describe('MessageService', () => {
       const topicId = 'topic-escaped-email'
       const message = messageService.create(topicId, {
         parentId: await seedTopicWithRoot(topicId),
-        role: 'user',
+        role: 'assistant',
         data: partsText(`${'unrelated\n'.repeat(20)}` + String.raw`\<alice@example.invalid\>`),
         status: 'success'
       })
