@@ -78,6 +78,7 @@ export type TaskRunRecord = {
 
 const REMOTE_EXCLUDED_RUN_STATUSES = ['missed'] as const satisfies readonly AgentTaskRunStatus[]
 
+const REPORTED_RUN_STATES = new Set<AgentTaskRunRecord['report']>(['pending', 'relayed', 'relay-failed'])
 // JobManager marks a handler throw or timeout retryable and a cancellation final; the audit keeps only the code.
 const RETRYABLE_RUN_REASON_CODES = new Set<string>([
   JOB_ERROR_CODES.HANDLER_THREW,
@@ -601,11 +602,13 @@ export class AgentTaskService {
           summary: run.summary,
           reason: run.reason,
           retryable: run.reasonCode !== null && RETRYABLE_RUN_REASON_CODES.has(run.reasonCode),
-          resultLocation: !sessionId
-            ? { kind: 'none' }
-            : readable.has(sessionId)
+          // A deleted report conversation clears its ID, but the run still had a result.
+          resultLocation:
+            sessionId && readable.has(sessionId)
               ? { kind: 'session', sessionId }
-              : { kind: 'unavailable' }
+              : sessionId || REPORTED_RUN_STATES.has(run.report)
+                ? { kind: 'unavailable' }
+                : { kind: 'none' }
         }
       ]
     })
