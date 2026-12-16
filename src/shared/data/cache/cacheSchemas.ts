@@ -440,6 +440,8 @@ export type SharedCacheSchema = {
   // A file-processing task's latest state, main -> all windows. FileProcessingService rewrites it on
   // every change and lets only a terminal state expire; after that, ask `file_processing.get_task`.
   'file_processing.task.${taskId}': FileProcessingTask | null
+  // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
+  'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
@@ -507,7 +509,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.directory_copy_progress.${itemId}': null,
   'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
-  'file_processing.task.${taskId}': null
+  'file_processing.task.${taskId}': null,
+  'agent.workbench.tab_groups.${sessionId}': null
 }
 
 /**
@@ -565,17 +568,6 @@ export type RendererPersistCacheSchema = {
   'ui.agent.right_pane_open_override': boolean | null
   'ui.agent.workbench.right_width_custom': boolean
   'ui.agent.workbench.bottom_height': number | null
-  'ui.agent.workbench.tab_groups': Record<
-    string,
-    {
-      rightKeys?: string[]
-      bottomKeys?: string[]
-      rightActiveKey?: string | null
-      bottomActiveKey?: string | null
-      rightOpen?: boolean
-      bottomOpen?: boolean
-    }
-  >
   'ui.agent.details.open': boolean
   'ui.agent.session.expansion.time': string[]
   'ui.agent.session.expansion.agent': string[] | null
@@ -662,7 +654,6 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.right_pane_open_override': null,
   'ui.agent.workbench.right_width_custom': false,
   'ui.agent.workbench.bottom_height': null,
-  'ui.agent.workbench.tab_groups': {},
   'ui.agent.details.open': true,
   'ui.agent.session.expansion.time': [],
   'ui.agent.session.expansion.agent': null,
@@ -732,6 +723,8 @@ export type MainPersistCacheSchema = {
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
   // Disposable main-process plugin persist cache partitioned by pluginId.
   'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
+  // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
+  'agent.workbench.tab_groups': Record<string, CacheValueTypes.AgentWorkbenchSessionTabGroups>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -746,7 +739,8 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'window.bounds': {},
   'local_agent.session_overrides': {},
   'local_agent.subscription_usage.prewarm_agents': {},
-  'plugin.persist_cache': {}
+  'plugin.persist_cache': {},
+  'agent.workbench.tab_groups': {}
 }
 
 // ============================================================================

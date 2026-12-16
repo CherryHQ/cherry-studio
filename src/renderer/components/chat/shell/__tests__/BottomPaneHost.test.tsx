@@ -1,13 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import type { PropsWithChildren } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { type PropsWithChildren, useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
 
 import { BottomPaneHost } from '../BottomPaneHost'
-
-const persistCacheMock = vi.hoisted(() => ({
-  byKey: {} as Record<string, unknown>,
-  windowByKey: {} as Record<string, unknown>
-}))
 
 vi.mock('@renderer/utils/style', () => ({
   cn: (...inputs: unknown[]) => inputs.filter(Boolean).join(' ')
@@ -15,15 +10,6 @@ vi.mock('@renderer/utils/style', () => ({
 
 vi.mock('@renderer/components/ErrorBoundary', () => ({
   ErrorBoundary: ({ children }: PropsWithChildren) => <>{children}</>
-}))
-
-vi.mock('@renderer/hooks/useWindowScopedPersistCache', () => ({
-  useWindowScopedPersistCache: vi.fn((key: string) => [
-    persistCacheMock.byKey[key] ?? null,
-    (value: unknown) => {
-      persistCacheMock.byKey[key] = value
-    }
-  ])
 }))
 
 vi.mock('motion/react', () => ({
@@ -36,23 +22,27 @@ vi.mock('motion/react', () => ({
 }))
 
 describe('BottomPaneHost', () => {
-  beforeEach(() => {
-    persistCacheMock.byKey = {}
-    persistCacheMock.windowByKey = {}
-  })
+  it('delegates bottom height updates and double-click reset through controlled callbacks', () => {
+    const onHeightChange = vi.fn()
 
-  it('persists bottom height via keyboard resize and double-click resets only bottom axis', () => {
-    persistCacheMock.byKey['ui.chat.artifact_pane.width'] = 520
-    persistCacheMock.byKey['ui.agent.workbench.right_width_custom'] = true
-    persistCacheMock.byKey['ui.agent.workbench.bottom_height'] = 250
+    function ControlledHost() {
+      const [height, setHeight] = useState<number | null>(250)
+      return (
+        <div data-chat-app-shell-main-region style={{ height: 700, width: 1000 }}>
+          <BottomPaneHost
+            open
+            height={height}
+            onHeightChange={(next) => {
+              onHeightChange(next)
+              setHeight(next)
+            }}>
+            <div data-testid="bottom-child">Bottom terminal</div>
+          </BottomPaneHost>
+        </div>
+      )
+    }
 
-    render(
-      <div data-chat-app-shell-main-region style={{ height: 700, width: 1000 }}>
-        <BottomPaneHost open>
-          <div data-testid="bottom-child">Bottom terminal</div>
-        </BottomPaneHost>
-      </div>
-    )
+    render(<ControlledHost />)
 
     const pane = document.querySelector<HTMLElement>('[data-bottom-pane]')
     expect(pane).toHaveAttribute('data-open', 'true')
@@ -62,15 +52,30 @@ describe('BottomPaneHost', () => {
     expect(handle).not.toBeNull()
     expect(handle).toHaveAttribute('role', 'separator')
     expect(handle).toHaveAttribute('aria-orientation', 'horizontal')
+    expect(handle).toHaveAttribute('aria-valuenow', '250')
 
     fireEvent.keyDown(handle!, { key: 'ArrowUp' })
-    expect(persistCacheMock.byKey['ui.agent.workbench.bottom_height']).toBe(266)
-    expect(persistCacheMock.byKey['ui.chat.artifact_pane.width']).toBe(520)
+    expect(onHeightChange).toHaveBeenCalledWith(266)
+    expect(handle).toHaveAttribute('aria-valuenow', '266')
 
     fireEvent.doubleClick(handle!)
-    expect(persistCacheMock.byKey['ui.agent.workbench.bottom_height']).toBeNull()
-    expect(persistCacheMock.byKey['ui.agent.workbench.right_width_custom']).toBe(true)
-    expect(persistCacheMock.byKey['ui.chat.artifact_pane.width']).toBe(520)
+    expect(onHeightChange).toHaveBeenLastCalledWith(null)
+    expect(handle).toHaveAttribute('aria-valuenow', '240')
+  })
+
+  it('supports uncontrolled internal bottom height when no external callback is provided', () => {
+    render(
+      <BottomPaneHost open minHeight={160} defaultHeight={220}>
+        <div data-testid="standalone-bottom">Standalone bottom</div>
+      </BottomPaneHost>
+    )
+
+    const handle = document.querySelector<HTMLElement>('[data-bottom-pane-resize-handle]')!
+    expect(handle).toHaveAttribute('aria-valuenow', '220')
+    fireEvent.keyDown(handle, { key: 'ArrowUp' })
+    expect(handle).toHaveAttribute('aria-valuenow', '236')
+    fireEvent.doubleClick(handle)
+    expect(handle).toHaveAttribute('aria-valuenow', '220')
   })
 
   it('calls onDragClose when pointer resize drags past the close overshoot threshold', () => {

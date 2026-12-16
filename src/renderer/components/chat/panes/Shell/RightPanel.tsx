@@ -13,8 +13,12 @@ import { useIsActiveTab } from '@renderer/hooks/tab'
 import { cn } from '@renderer/utils/style'
 
 import { getRightPaneWidthPolicy, type RightPaneWidthPolicy, type RightPaneWidthPreset } from '../../shell/paneLayout'
-import { PersistentRightPaneHost, type RightPaneLayoutMode } from '../../shell/RightPaneHost'
-import type { MainRegionSize } from '../../shell/workbenchDockLayout'
+import {
+  type MainRegionSize,
+  PersistentRightPaneHost,
+  type RightPaneLayoutMode,
+  type RightPaneSizingPolicy
+} from '../../shell/RightPaneHost'
 
 export type { RightPanelHeaderMode, RightPanelReadiness }
 
@@ -635,12 +639,12 @@ function RightPanelKeyboardShortcut() {
 
 export function RightPanelViewport({
   children = <RightPanel />,
-  useWorkbenchSizing = false,
+  sizingPolicy,
   dockDragActive = false,
   onMainRegionSizeChange
 }: {
   children?: ReactNode
-  useWorkbenchSizing?: boolean
+  sizingPolicy?: RightPaneSizingPolicy
   dockDragActive?: boolean
   onMainRegionSizeChange?: (size: MainRegionSize | null) => void
 }) {
@@ -654,7 +658,7 @@ export function RightPanelViewport({
       <PersistentRightPaneHost
         open={state.presentationOpen}
         maximized={state.presentationMaximized}
-        useWorkbenchSizing={useWorkbenchSizing}
+        sizingPolicy={sizingPolicy}
         dockDragActive={dockDragActive}
         resizable
         minWidth={paneWidth.minWidth}

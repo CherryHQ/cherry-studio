@@ -1,5 +1,5 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
-import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
@@ -11,7 +11,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
+import { cacheService } from '@data/CacheService'
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
+import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/RightPaneHost'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { useCommandContextKey } from '@renderer/hooks/command'
@@ -21,6 +23,7 @@ import type * as RendererIpc from '@renderer/ipc'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { isMac } from '@renderer/utils/platform'
+import { agentWorkbenchTabGroupsKey } from '@shared/data/cache/agentWorkbenchTabGroups'
 import type {
   AgentWorkbenchConfig,
   AgentWorkbenchHintsConfig,
@@ -28,6 +31,8 @@ import type {
 } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
+
+vi.unmock('@data/hooks/useCache')
 
 const DEFAULT_CONFIG: AgentWorkbenchConfig = {
   order: ['files', 'changes', 'browser', 'terminal', 'trace'],
@@ -208,10 +213,12 @@ vi.mock('@renderer/components/chat/shell/RightPaneHost', () => ({
     children,
     maximized,
     open,
+    sizingPolicy,
     onMainRegionSizeChange
   }: PropsWithChildren<{
     maximized?: boolean
     open?: boolean
+    sizingPolicy?: RightPaneSizingPolicy
     onMainRegionSizeChange?: (size: { width: number; height: number } | null) => void
   }>) => {
     const size = rightPaneResizeState.mainRegionSize
@@ -225,7 +232,32 @@ vi.mock('@renderer/components/chat/shell/RightPaneHost', () => ({
         data-testid="right-pane"
         data-right-pane
         data-open={String(Boolean(open))}
-        data-maximized={String(Boolean(maximized))}>
+        data-maximized={String(Boolean(maximized))}
+        data-has-sizing-policy={String(Boolean(sizingPolicy))}
+        data-policy-default-width={
+          sizingPolicy?.resolveDefaultWidth
+            ? String(
+                sizingPolicy.resolveDefaultWidth({
+                  mainRegionWidth: width || null,
+                  storedWidth: 280,
+                  defaultWidth: 280,
+                  minWidth: 255,
+                  maxWidth: undefined,
+                  cacheKey: 'ui.chat.artifact_pane.width'
+                }) ?? ''
+              )
+            : ''
+        }>
+        {sizingPolicy && (
+          <>
+            <button
+              type="button"
+              data-testid="probe-right-commit-width"
+              onClick={() => sizingPolicy.onUserCommitWidth?.(520)}
+            />
+            <button type="button" data-testid="probe-right-reset-width" onClick={() => sizingPolicy.onResetWidth?.()} />
+          </>
+        )}
         {children}
       </section>
     )
@@ -236,10 +268,14 @@ vi.mock('@renderer/components/chat/shell/BottomPaneHost', () => ({
   BottomPaneHost: ({
     children,
     maximized,
-    open
+    open,
+    height,
+    onHeightChange
   }: PropsWithChildren<{
     maximized?: boolean
     open?: boolean
+    height?: number | null
+    onHeightChange?: (height: number | null) => void
   }>) => (
     <section
       data-testid="bottom-pane"
@@ -247,7 +283,14 @@ vi.mock('@renderer/components/chat/shell/BottomPaneHost', () => ({
       inert={!open}
       aria-hidden={!open || undefined}
       data-open={String(Boolean(open))}
-      data-maximized={String(Boolean(maximized))}>
+      data-maximized={String(Boolean(maximized))}
+      data-height={height === null || height === undefined ? '' : String(height)}>
+      {onHeightChange && (
+        <>
+          <button type="button" data-testid="probe-bottom-commit-height" onClick={() => onHeightChange(296)} />
+          <button type="button" data-testid="probe-bottom-reset-height" onClick={() => onHeightChange(null)} />
+        </>
+      )}
       {children}
     </section>
   )
@@ -463,7 +506,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     vi.clearAllMocks()
     disableExistingCustomPlugins()
     resizeObservers.length = 0
-    MockUseCacheUtils.resetMocks()
+    MockCacheUtils.resetMocks()
     prefStore.reset()
     prefStore.setPref('agent.workbench.config', {
       ...DEFAULT_CONFIG,
@@ -750,14 +793,14 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.queryByTestId('workbench-launcher-hint')).not.toBeInTheDocument()
 
     view.unmount()
-    MockUseCacheUtils.resetMocks()
+    MockCacheUtils.resetMocks()
     const second = render(<TestWorkbenchHarness />)
     await user.click(screen.getByTestId('agent-workbench-toggle'))
     expect(screen.queryByTestId('workbench-launcher-hint')).not.toBeInTheDocument()
 
     // Prior-use suppression: pinning stops launcher hint, and prior dock move skips Terminal dock prompt
     second.unmount()
-    MockUseCacheUtils.resetMocks()
+    MockCacheUtils.resetMocks()
     prefStore.setPref('agent.workbench.hints', {
       launcherHintDismissed: false,
       terminalDockHintDismissed: false,
@@ -772,7 +815,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     // Verify "Don't show tips again" disables remaining hints & new badges without changing customization
     third.unmount()
-    MockUseCacheUtils.resetMocks()
+    MockCacheUtils.resetMocks()
     prefStore.setPref('agent.workbench.config', {
       ...DEFAULT_CONFIG,
       pinnedIds: ['files']
@@ -1126,15 +1169,20 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
   })
 
   it('AC3: preserves saved Right and Bottom restorable tabs across async cold-boot session/workspace/developerMode hydration', async () => {
-    MockUseCacheUtils.setPersistCacheValue('ui.agent.workbench.tab_groups', {
-      'session-cold': {
-        rightKeys: ['files'],
-        bottomKeys: ['trace'],
-        rightActiveKey: 'files',
-        bottomActiveKey: 'trace',
-        rightOpen: true,
-        bottomOpen: true
-      }
+    MockCacheUtils.setInitialState({
+      shared: [
+        [
+          agentWorkbenchTabGroupsKey('session-cold'),
+          {
+            rightKeys: ['files'],
+            bottomKeys: ['trace'],
+            rightActiveKey: 'files',
+            bottomActiveKey: 'trace',
+            rightOpen: true,
+            bottomOpen: true
+          }
+        ]
+      ]
     })
     prefStore.setPref('app.developer_mode.enabled', false)
 
@@ -1155,13 +1203,63 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('probe-right-active')).toHaveTextContent('files')
     expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('trace')
 
-    const persisted = MockUseCacheUtils.getPersistCacheValue('ui.agent.workbench.tab_groups')
-    expect(persisted['session-cold']).toMatchObject({
+    const persisted = cacheService.getShared(agentWorkbenchTabGroupsKey('session-cold'))
+    expect(persisted).toMatchObject({
       rightKeys: ['files'],
       bottomKeys: ['trace'],
       rightOpen: true,
       bottomOpen: true
     })
+  })
+
+  it('AC3/ownership: hydrates late SharedCache arrival and wires Agent sizing/bottom-height persistence outside shared hosts', async () => {
+    prefStore.setPref('agent.workbench.hints', { ...DEFAULT_HINTS, tipsDisabled: true })
+    render(<TestWorkbenchHarness sessionId="session-late" />)
+
+    // Before Cache_GetAllShared resolves, pane starts closed with default workbench policy active.
+    const rightPane = screen.getByTestId('right-pane')
+    expect(rightPane).toHaveAttribute('data-open', 'false')
+    expect(rightPane).toHaveAttribute('data-has-sizing-policy', 'true')
+    expect(rightPane).toHaveAttribute('data-policy-default-width', '480')
+
+    // Async SharedCache sync arrives for session-late after initial render -> hydrates without clobbering.
+    await act(async () => {
+      cacheService.setShared(agentWorkbenchTabGroupsKey('session-late'), {
+        rightKeys: ['changes'],
+        bottomKeys: ['trace'],
+        rightActiveKey: 'changes',
+        bottomActiveKey: 'trace',
+        rightOpen: true,
+        bottomOpen: true
+      })
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
+      expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
+    })
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-bottom-keys')).toHaveTextContent('trace')
+
+    // Independent right custom-width flag & bottom height persist in Agent layer and reset independently.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('probe-right-commit-width'))
+      fireEvent.click(screen.getByTestId('probe-bottom-commit-height'))
+    })
+    expect(cacheService.getPersist('ui.agent.workbench.right_width_custom')).toBe(true)
+    expect(cacheService.getPersist('ui.agent.workbench.bottom_height')).toBe(296)
+    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-height', '296')
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('probe-right-reset-width'))
+    })
+    expect(cacheService.getPersist('ui.agent.workbench.right_width_custom')).toBe(false)
+    expect(cacheService.getPersist('ui.agent.workbench.bottom_height')).toBe(296)
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('probe-bottom-reset-height'))
+    })
+    expect(cacheService.getPersist('ui.agent.workbench.bottom_height')).toBeNull()
   })
 
   it('shortcuts & typography: Cmd/Ctrl+J spawns terminals in active group, Cmd/Ctrl+T is unbound, Launcher F/C/B/T/R are stable by ID with guards, and font weights follow 400/500 hierarchy', async () => {
@@ -1227,6 +1325,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       ['trace', 'R']
     ] as const) {
       const tile = screen.getByTestId(`workbench-tool-tile-${id}`)
+      expect(tile).toHaveAttribute('aria-keyshortcuts', key)
+      expect(tile.querySelectorAll('kbd')).toHaveLength(1)
       const labelSpan = tile.querySelector('span.truncate.text-xs')
       expect(labelSpan).toHaveClass('font-normal')
       expect(labelSpan).not.toHaveClass('font-medium')
@@ -1236,18 +1336,31 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       expect(kbdEl).toHaveClass('font-normal')
       expect(kbdEl.textContent).toBe(key)
     }
+    expect(screen.getByTestId('workbench-tool-tile-custom-slot')).not.toHaveAttribute('aria-keyshortcuts')
     expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain('·')
     expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain(terminalShortcutDisplay)
     expect(screen.queryByTestId('workbench-tool-shortcut-custom-slot')).not.toBeInTheDocument()
 
     // Tool hover/focus Tooltips expose live global chords while Launcher <Kbd> stays purely local single keys
+    // and screen-reader local single key lives in .sr-only without duplicating visible <Kbd>
     const terminalTile = screen.getByTestId('workbench-tool-tile-terminal')
     await user.hover(terminalTile)
     await waitFor(() => {
-      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
-      expect(tips.some((t) => t.includes(enUs['terminal.new_terminal']) && t.includes(terminalShortcutDisplay))).toBe(
-        true
-      )
+      const tooltips = screen.queryAllByRole('tooltip')
+      const tips = tooltips.map((el) => el.textContent ?? '')
+      expect(
+        tips.some(
+          (t) => t.includes(enUs['terminal.new_terminal']) && t.includes(terminalShortcutDisplay) && t.includes('(T)')
+        )
+      ).toBe(true)
+      const matching = tooltips.find((el) => el.textContent?.includes(enUs['terminal.new_terminal']))
+      const srText = Array.from(matching?.querySelectorAll('.sr-only') ?? [])
+        .map((el) => el.textContent ?? '')
+        .join(' ')
+      expect(srText).toContain('(T)')
+      // Only global chord (inside TooltipLabelWithShortcut) renders visible <kbd>; local T is never duplicated as visible <kbd>
+      expect(matching?.querySelectorAll('kbd')).toHaveLength(1)
+      expect(matching?.querySelector('kbd')?.textContent).toBe(terminalShortcutDisplay)
     })
     await user.unhover(terminalTile)
     fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
@@ -1272,8 +1385,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const filesTile = screen.getByTestId('workbench-tool-tile-files')
     await user.hover(filesTile)
     await waitFor(() => {
-      const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
-      expect(tips).toContain(enUs['agent.right_pane.tabs.files'])
+      const tooltips = screen.queryAllByRole('tooltip')
+      const matching = tooltips.find((el) => el.textContent?.includes(enUs['agent.right_pane.tabs.files']))
+      expect(matching).toBeDefined()
+      expect(matching?.querySelectorAll('kbd')).toHaveLength(0)
+      expect(matching?.querySelector('.sr-only')?.textContent).toContain('(F)')
     })
     await user.unhover(filesTile)
     fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
@@ -1306,7 +1422,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     await user.hover(filesTile)
     await waitFor(() => {
       const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
-      expect(tips).toContain(enUs['agent.right_pane.tabs.files'])
+      expect(tips.some((t) => t.includes(enUs['agent.right_pane.tabs.files']) && t.includes('(F)'))).toBe(true)
       expect(tips.every((t) => !t.includes(customFilesDisplay))).toBe(true)
     })
     await user.unhover(filesTile)
@@ -1343,7 +1459,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     await user.hover(terminalTile)
     await waitFor(() => {
       const tips = screen.queryAllByRole('tooltip').map((el) => el.textContent ?? '')
-      expect(tips).toContain(enUs['terminal.new_terminal'])
+      expect(tips.some((t) => t.includes(enUs['terminal.new_terminal']) && t.includes('(T)'))).toBe(true)
       expect(tips.every((t) => !t.includes(reboundTerminalTooltipDisplay))).toBe(true)
     })
     await user.unhover(terminalTile)

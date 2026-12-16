@@ -1,9 +1,13 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { resetPopupMocks } from '@test-mocks/renderer/popup'
+import { mockPreferenceService, mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
-import { useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -16,6 +20,7 @@ import {
   useRightPanelActions,
   type RightPanelCapability
 } from '@renderer/components/chat/panes/Shell'
+import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { SessionBrowserView } from '@renderer/components/SessionBrowserView'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { TerminalPane } from '@renderer/components/terminal/TerminalPane'
@@ -23,6 +28,7 @@ import {
   TerminalResourcesProvider,
   useTerminalResources
 } from '@renderer/components/terminal/TerminalResourcesProvider'
+import { TabIdContext, TabRouteActiveContext } from '@renderer/hooks/tab/useCurrentTab'
 import { agentBrowserRuntimeService as browser } from '@renderer/services/AgentBrowserRuntimeService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -30,7 +36,17 @@ import type { InputFor } from '@shared/ipc/types'
 import type { TerminalResourceView } from '@shared/types/terminal'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import { AgentResourceHeaderProvider, AgentResourceTabs, useResourceTabPrefix } from '../AgentResourceTabs'
+import { useResourceTabPrefix } from '../AgentResourceHeaderSlot'
+import { AgentSessionDetailsProvider } from '../AgentSessionDetails'
+import {
+  AgentWorkbenchProvider,
+  useAgentWorkbench,
+  type WorkbenchFlowTabMeta,
+  type WorkbenchOpenTab
+} from '../AgentWorkbenchContext'
+import { AgentWorkbenchGroupPane } from '../AgentWorkbenchGroupPane'
+import { getTabGroup } from '../agentWorkbenchTabLayout'
+import { AgentWorkbenchToolbar } from '../AgentWorkbenchToolbar'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
@@ -53,6 +69,9 @@ const original: TerminalResourceView = {
   revision: 1,
   outputCursor: 0
 }
+
+const initialApi = window.api
+
 let resources: TerminalResourceView[]
 let requests: string[]
 let pendingCleanup: boolean
@@ -61,19 +80,42 @@ let creation: Promise<void> | undefined
 let limited: boolean
 let rejectCreation: boolean
 let closeOutcome: 'confirmed' | 'unconfirmed' | 'rejected'
+let closeOutcomeById: Partial<Record<string, 'confirmed' | 'unconfirmed' | 'rejected'>>
 let stopWait: Promise<void> | undefined
 let stopCalls: number
 let stopCompleted: boolean
 let fileCloseWait: Promise<boolean> | undefined
 let fileCloseStarted: boolean
+
 const record = {
   id: '33333333-3333-4333-8333-333333333333',
   sessionId: 'purged-conversation',
   cwd: '/retained/old-workspace',
   owner: { kind: 'terminal', resourceId: original.id, generation: '44444444-4444-4444-8444-444444444444' }
 }
+
 beforeEach(() => {
+  vi.stubGlobal('api', initialApi)
+  installDndDomStubs()
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { ready: Promise.resolve() }
+  })
   resetPopupMocks()
+  vi.mocked(popup.confirm).mockReset().mockResolvedValue(true)
+  mockPreferenceService._resetMockState()
+  mockPreferenceState.set('agent.workbench.config', {
+    pinnedIds: ['files', 'changes', 'browser', 'terminal', 'trace'],
+    hiddenIds: [],
+    order: ['files', 'changes', 'browser', 'terminal', 'trace']
+  })
+  mockPreferenceState.set('agent.workbench.hints', {
+    launcherHintDismissed: true,
+    terminalDockHintDismissed: true,
+    hasMovedDock: true,
+    tipsDisabled: true,
+    seenToolIds: ['files', 'changes', 'browser', 'terminal', 'trace']
+  })
   browser.declare('resource-tabs-test', 'resource-tab-owner')
   resources = [{ ...original }]
   requests = []
@@ -83,12 +125,14 @@ beforeEach(() => {
   limited = false
   rejectCreation = false
   closeOutcome = 'confirmed'
+  closeOutcomeById = {}
   stopWait = undefined
   stopCalls = 0
   stopCompleted = false
   fileCloseWait = undefined
   fileCloseStarted = false
   window.api.file.select = vi.fn().mockResolvedValue(null)
+  window.api.ipcApi.on = vi.fn(() => () => {})
   window.api.ipcApi.request = vi.fn(async (route, payload) => {
     requests.push(route)
     if (route === 'file.get_clipboard_status') return { ok: true, data: { ok: true } }
@@ -136,22 +180,24 @@ beforeEach(() => {
     }
     if (route === 'terminal.stop') {
       stopCalls++
+      const input = payload as InputFor<'terminal.stop'>
       const target = resources.find(
-        (item) => item.id === original.id && item.host.generation === original.host.generation
+        (item) => item.id === input.ref.id && item.host.generation === input.ref.host.generation
       )
       if (!target) throw new Error('Unknown terminal scope')
       expect(payload).toEqual({
-        ref: { id: original.id, host: original.host },
+        ref: { id: target.id, host: target.host },
         operationId: expect.any(String),
         controlRevision: target.controlRevision,
         cancelRevision: target.cancelRevision
       })
       await stopWait
-      if (closeOutcome === 'rejected') return { ok: true, data: { kind: 'rejected', reason: 'stale_control' } }
+      const effectiveOutcome = closeOutcomeById[target.id] ?? closeOutcome
+      if (effectiveOutcome === 'rejected') return { ok: true, data: { kind: 'rejected', reason: 'stale_control' } }
       const closed: TerminalResourceView = {
         ...target,
         process: { kind: 'exited', exitCode: 0, signal: null },
-        cleanup: closeOutcome,
+        cleanup: effectiveOutcome,
         revision: target.revision + 1
       }
       resources = resources.map((item) =>
@@ -165,23 +211,95 @@ beforeEach(() => {
       const resource = resources.find((item) => item.id === input.ref.id)
       if (!resource) throw new Error('Unknown execution')
       const promoted = { ...resource, revision: resource.revision + 1, retention: { kind: 'session' as const } }
-      resources = [promoted]
+      resources = resources.map((item) => (item.id === promoted.id ? promoted : item))
       return { ok: true, data: { kind: 'resource', resource: promoted } }
     }
     throw new Error(`Unexpected terminal effect: ${route}`)
   })
 })
+
 afterEach(() => {
   cleanup()
   browser.dispose()
   MockCacheUtils.resetMocks()
+  mockPreferenceService._resetMockState()
+  vi.unstubAllGlobals()
 })
 
 const capabilities: RightPanelCapability<null>[] = ['files', 'browser', 'terminal'].map((id) => ({
   component: () => null,
   resolve: () => ({ id, instanceKey: id, title: id, readiness: 'ready' })
 }))
-function Content({ attachment = false, emptyFiles = false }: { attachment?: boolean; emptyFiles?: boolean }) {
+
+interface TestFlowNode {
+  toolCallId: string
+  title: string
+  previous?: TestFlowNode
+}
+
+function WorkbenchBrowserBody({
+  sessionId,
+  pageId,
+  group,
+  active
+}: {
+  sessionId: string
+  pageId: string
+  group: 'right' | 'bottom'
+  active: boolean
+}) {
+  const workbench = useAgentWorkbench()
+  const prefix = useResourceTabPrefix()
+  return (
+    <SessionBrowserView
+      sessionId={sessionId}
+      pageId={pageId}
+      securityProfile={WebviewSecurityProfile.AgentBrowser}
+      target={{ id: 'browser', label: 'Browser' }}
+      isHostActive={active}
+      header={null}
+      externalTabPrefix={prefix}
+      onActivatePage={(targetPageId) => {
+        const targetKey = `browser:${targetPageId}`
+        const ownerGroup = getTabGroup(workbench.dockStateRef.current, targetKey)
+        workbench.activateTabInGroup(ownerGroup ?? group, targetKey)
+      }}
+      onEmpty={() => workbench.closeGroup(group)}
+    />
+  )
+}
+
+const EMPTY_DIRTY_FILE_KEYS = new Set<string>()
+const EMPTY_PLUGIN_LAUNCHERS: never[] = []
+const EMPTY_PLUGIN_CAPABILITIES: never[] = []
+
+function WorkbenchShell({
+  sessionId,
+  active,
+  attachment = false,
+  emptyFiles = false,
+  open = true,
+  browserEnabled = true,
+  showBottomGroup = false,
+  withFlowControls = false,
+  activeFlow,
+  onOpenFlowNode,
+  onGoBackFlow,
+  onCloseFlowTab
+}: {
+  sessionId: string
+  active: boolean
+  attachment?: boolean
+  emptyFiles?: boolean
+  open?: boolean
+  browserEnabled?: boolean
+  showBottomGroup?: boolean
+  withFlowControls?: boolean
+  activeFlow: TestFlowNode | undefined
+  onOpenFlowNode: (node: { toolCallId: string; title: string }, nested?: boolean) => void
+  onGoBackFlow: () => TestFlowNode | undefined
+  onCloseFlowTab: (toolCallId?: string) => void
+}) {
   const terminal = useTerminalResources()
   const panel = useRightPanelActions()
   const [files, setFiles] = useState<ArtifactPaneFileSelection[]>(
@@ -203,97 +321,294 @@ function Content({ attachment = false, emptyFiles = false }: { attachment?: bool
         ]
   )
   const [selectedFile, setSelectedFile] = useState<ArtifactPaneFileSelection | null>(files[0] ?? null)
+  const pendingFlowOpenRef = useRef<string | null>(null)
+
+  const flowTab: WorkbenchFlowTabMeta | null = activeFlow
+    ? { toolCallId: activeFlow.toolCallId, title: activeFlow.title }
+    : null
+
+  useLayoutEffect(() => {
+    const targetId = pendingFlowOpenRef.current
+    if (!targetId || activeFlow?.toolCallId !== targetId) return
+    pendingFlowOpenRef.current = null
+    panel.requestOpen(`flow:${targetId}`, { userInitiated: true })
+  }, [activeFlow?.toolCallId, panel])
+
+  const openFlowNode = useCallback(
+    (node: { toolCallId: string; title: string }, nested = false) => {
+      pendingFlowOpenRef.current = node.toolCallId
+      onOpenFlowNode(node, nested)
+    },
+    [onOpenFlowNode]
+  )
+
+  const goBackFlow = useCallback(() => {
+    const prevNode = onGoBackFlow()
+    if (prevNode) pendingFlowOpenRef.current = prevNode.toolCallId
+  }, [onGoBackFlow])
+
+  const closeFile = useCallback(async (file: ArtifactPaneFileSelection) => {
+    fileCloseStarted = true
+    if (fileCloseWait && !(await fileCloseWait)) return false
+    setFiles((current) => current.filter((item) => item !== file))
+    setSelectedFile((current) => (current === file ? null : current))
+    return true
+  }, [])
+
+  const renderTabBody = useCallback(
+    (tab: WorkbenchOpenTab, ctx: { active: boolean; group: 'right' | 'bottom'; resizeSuspended: boolean }) => {
+      if (tab.kind === 'browser') {
+        return (
+          <WorkbenchBrowserBody
+            sessionId={sessionId}
+            pageId={tab.pageId}
+            group={ctx.group}
+            active={active && ctx.active}
+          />
+        )
+      }
+      if (tab.kind === 'terminal' || tab.kind === 'cleanup') {
+        return <TerminalPane sessionId={sessionId} active={active && ctx.active} />
+      }
+      if (tab.kind === 'flow') {
+        return (
+          <div data-testid={`flow-body-${tab.toolCallId}`}>
+            <span>{activeFlow?.title ?? tab.label}</span>
+            {activeFlow?.previous && (
+              <button type="button" onClick={goBackFlow}>
+                Flow Back
+              </button>
+            )}
+          </div>
+        )
+      }
+      return <div data-testid={`tab-body-${tab.key}`}>{tab.key}</div>
+    },
+    [active, activeFlow, goBackFlow, sessionId]
+  )
+
   return (
-    <>
-      <RightPanelShortcut tab="files" label={t('agent.right_pane.tabs.files')} icon={null} />
-      <AgentResourceTabs
-        files={files}
-        selectedFile={selectedFile}
-        dirty={false}
-        workspacePath="/workspace"
-        activateFile={(file) => {
+    <AgentSessionDetailsProvider sessionId={sessionId} available>
+      <AgentWorkbenchProvider
+        sessionId={sessionId}
+        workspaceKey="/workspace"
+        filesReadiness="ready"
+        browserEnabled={browserEnabled}
+        pluginLaunchers={EMPTY_PLUGIN_LAUNCHERS}
+        pluginCapabilities={EMPTY_PLUGIN_CAPABILITIES}
+        fileTabs={files}
+        activeFileSelection={selectedFile}
+        dirtyFileKeys={EMPTY_DIRTY_FILE_KEYS}
+        flowTab={flowTab}
+        browserUrl={null}
+        browserProfile={WebviewSecurityProfile.AgentBrowser}
+        onActivateFileSelection={(file) => {
           setSelectedFile(file)
           panel.requestOpen('files')
         }}
-        closeFile={async (file) => {
-          fileCloseStarted = true
-          if (fileCloseWait && !(await fileCloseWait)) return false
-          setFiles((current) => current.filter((item) => item !== file))
-          setSelectedFile((current) => (current === file ? null : current))
-          return true
-        }}
-      />
-      <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" running={bashRunning} />
-      <output aria-label="Cleanup warning">{Number(terminal.cleanupWarning)}</output>
-      <output aria-label="Cleanup count">{terminal.cleanup.data?.count}</output>
-      <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
-      <output aria-label="Terminal error">{terminal.error}</output>
-      <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
-      <output aria-label="Selected terminal">{terminal.tabs.selectedTerminalId}</output>
-      <output aria-label="Selected file mode">{selectedFile?.previewType ?? 'artifact'}</output>
-      {terminal.selectedCleanupId && <TerminalPane sessionId="resource-tabs-test" active />}
+        onCloseFileSelection={closeFile}
+        onCloseFlowTab={onCloseFlowTab}>
+        <RightPanelShortcut tab="files" label={t('agent.right_pane.tabs.files')} icon={null} />
+        <AgentWorkbenchToolbar detailsContent={null} />
+        {open && (
+          <div data-testid="right-group-container">
+            <AgentWorkbenchGroupPane group="right" workspacePath="/workspace" renderTabBody={renderTabBody} />
+          </div>
+        )}
+        {open && showBottomGroup && (
+          <div data-testid="bottom-group-container">
+            <AgentWorkbenchGroupPane group="bottom" workspacePath="/workspace" renderTabBody={renderTabBody} />
+          </div>
+        )}
+        {withFlowControls && (
+          <>
+            <button
+              type="button"
+              data-testid="open-flow-1"
+              onClick={() => openFlowNode({ toolCallId: 'flow-1', title: 'Parent Flow' }, false)}>
+              Open Flow 1
+            </button>
+            <button
+              type="button"
+              data-testid="open-flow-2"
+              onClick={() => openFlowNode({ toolCallId: 'flow-2', title: 'Child Flow' }, true)}>
+              Open Flow 2
+            </button>
+          </>
+        )}
+        <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" running={bashRunning} />
+        <output aria-label="Cleanup warning">{Number(terminal.cleanupWarning)}</output>
+        <output aria-label="Cleanup count">{terminal.cleanup.data?.count}</output>
+        <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
+        <output aria-label="Terminal error">{terminal.error}</output>
+        <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
+        <output aria-label="Selected terminal">{terminal.tabs.selectedTerminalId}</output>
+        <output aria-label="Selected file mode">{selectedFile?.previewType ?? 'artifact'}</output>
+        <WorkbenchStateProbe />
+      </AgentWorkbenchProvider>
+    </AgentSessionDetailsProvider>
+  )
+}
+
+function WorkbenchStateProbe() {
+  const workbench = useAgentWorkbench()
+  return (
+    <>
+      <output aria-label="Maximized group">{workbench.dockState.maximizedGroup ?? 'none'}</output>
+      <output aria-label="Focused group">{workbench.dockState.lastFocusedGroup}</output>
+      <output aria-label="Bottom active tab">{workbench.dockState.activeKeyByGroup.bottom ?? 'none'}</output>
+      <output aria-label="Right active tab">{workbench.dockState.activeKeyByGroup.right ?? 'none'}</output>
+      <button
+        type="button"
+        data-testid="probe-move-second-browser-bottom"
+        onClick={() => {
+          const secondBrowser = workbench.dockState.orderByGroup.right.filter((k) => k.startsWith('browser:'))[1]
+          if (secondBrowser) workbench.moveTabToGroup(secondBrowser, 'bottom')
+        }}>
+        Move browser bottom
+      </button>
+      <button type="button" data-testid="probe-maximize-right" onClick={() => workbench.toggleGroupMaximized('right')}>
+        Max right
+      </button>
     </>
   )
 }
-function BrowserPanel() {
-  const prefix = useResourceTabPrefix()
-  return (
-    <SessionBrowserView
-      sessionId="resource-tabs-test"
-      securityProfile={WebviewSecurityProfile.AgentBrowser}
-      target={{ id: 'browser', label: 'Browser' }}
-      isHostActive
-      header={null}
-      externalTabPrefix={prefix}
-    />
-  )
-}
+
 function App({
   settled = [],
-  withBrowser = false,
   attachment = false,
   emptyFiles = false,
   sessionId = 'resource-tabs-test',
   open = true,
-  active = true
+  active = true,
+  browserEnabled = true,
+  showBottomGroup = false,
+  withFlowControls = false
 }: {
   settled?: string[]
-  withBrowser?: boolean
-  open?: boolean
   attachment?: boolean
   emptyFiles?: boolean
   sessionId?: string
+  open?: boolean
   active?: boolean
+  browserEnabled?: boolean
+  showBottomGroup?: boolean
+  withFlowControls?: boolean
 }) {
+  const [flowBySession, setFlowBySession] = useState<Record<string, TestFlowNode | undefined>>({})
+  const activeFlow = flowBySession[sessionId]
+
+  const closeFlowTab = useCallback(
+    (toolCallId?: string) => {
+      setFlowBySession((current) => {
+        const entry = current[sessionId]
+        if (!entry) return current
+        if (toolCallId && entry.toolCallId !== toolCallId) return current
+        return { ...current, [sessionId]: undefined }
+      })
+    },
+    [sessionId]
+  )
+
+  const openFlowNode = useCallback(
+    (node: { toolCallId: string; title: string }, nested = false) => {
+      setFlowBySession((current) => {
+        const existing = current[sessionId]
+        const next: TestFlowNode =
+          nested && existing && existing.toolCallId !== node.toolCallId ? { ...node, previous: existing } : node
+        return { ...current, [sessionId]: next }
+      })
+    },
+    [sessionId]
+  )
+
+  const goBackFlow = useCallback((): TestFlowNode | undefined => {
+    const prevNode = flowBySession[sessionId]?.previous
+    if (!prevNode) return undefined
+    setFlowBySession((current) => ({ ...current, [sessionId]: prevNode }))
+    return prevNode
+  }, [flowBySession, sessionId])
+
+  const resolvedCapabilities = useMemo<RightPanelCapability<null>[]>(
+    () => [
+      ...capabilities,
+      ...(activeFlow
+        ? [
+            {
+              component: () => null,
+              resolve: () => ({
+                id: `flow:${activeFlow.toolCallId}`,
+                instanceKey: `session:${sessionId}:flow:${activeFlow.toolCallId}`,
+                title: activeFlow.title,
+                readiness: 'ready' as const
+              })
+            }
+          ]
+        : [])
+    ],
+    [activeFlow, sessionId]
+  )
+
   return (
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
-      <RightPanelProvider capabilities={capabilities} scope={null} defaultPanelId="files" defaultOpen={open}>
-        <TerminalResourcesProvider sessionId={sessionId} active={active}>
-          <AgentResourceHeaderProvider>
-            {withBrowser && <BrowserPanel />}
-            {settled.map((toolName, index) => (
-              <AgentExecutionTimeline
-                key={index}
-                view={projectToolCall({
-                  type: 'dynamic-tool',
-                  toolName,
-                  toolCallId: 'late-' + index,
-                  state: 'output-available',
-                  input: {},
-                  output: 'ok',
-                  callProviderMetadata: { pi: { nested: true, toolTaskId: String(index) } }
-                })!}
-              />
-            ))}
-            <Content attachment={attachment} emptyFiles={emptyFiles} />
-          </AgentResourceHeaderProvider>
-        </TerminalResourcesProvider>
-      </RightPanelProvider>
-    </SWRConfig>
+    <CommandContextKeyProvider>
+      <CommandProvider>
+        <TabRouteActiveContext value={true}>
+          <TabIdContext value="tab-agent">
+            <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+              <RightPanelProvider
+                capabilities={resolvedCapabilities}
+                scope={null}
+                defaultPanelId="files"
+                defaultOpen={open}>
+                <TerminalResourcesProvider sessionId={sessionId} active={active}>
+                  {settled.map((toolName, index) => (
+                    <AgentExecutionTimeline
+                      key={index}
+                      view={projectToolCall({
+                        type: 'dynamic-tool',
+                        toolName,
+                        toolCallId: 'late-' + index,
+                        state: 'output-available',
+                        input: {},
+                        output: 'ok',
+                        callProviderMetadata: { pi: { nested: true, toolTaskId: String(index) } }
+                      })!}
+                    />
+                  ))}
+                  <WorkbenchShell
+                    sessionId={sessionId}
+                    active={active}
+                    attachment={attachment}
+                    emptyFiles={emptyFiles}
+                    open={open}
+                    browserEnabled={browserEnabled}
+                    showBottomGroup={showBottomGroup}
+                    withFlowControls={withFlowControls}
+                    activeFlow={activeFlow}
+                    onOpenFlowNode={openFlowNode}
+                    onGoBackFlow={goBackFlow}
+                    onCloseFlowTab={closeFlowTab}
+                  />
+                </TerminalResourcesProvider>
+              </RightPanelProvider>
+            </SWRConfig>
+          </TabIdContext>
+        </TabRouteActiveContext>
+      </CommandProvider>
+    </CommandContextKeyProvider>
   )
 }
 
-function mount(options: { attachment?: boolean; emptyFiles?: boolean } = {}) {
+function mount(
+  options: {
+    attachment?: boolean
+    emptyFiles?: boolean
+    open?: boolean
+    browserEnabled?: boolean
+    showBottomGroup?: boolean
+    withFlowControls?: boolean
+  } = {}
+) {
   return render(<App {...options} />)
 }
 
@@ -306,7 +621,7 @@ it('distinguishes a read-only attachment from an editable file at the same physi
   expect(screen.getByLabelText('Selected file mode')).toHaveTextContent('artifact')
 })
 
-it('opens and reopens the file browser from both entries without invoking the system file picker', async () => {
+it('opens and reopens the file browser from both launcher and toolbar pin without invoking the system file picker', async () => {
   const user = userEvent.setup()
   mount({ emptyFiles: true })
   const files = await screen.findByRole('tab', { name: t('agent.right_pane.tabs.files') })
@@ -316,15 +631,15 @@ it('opens and reopens the file browser from both entries without invoking the sy
   await user.click(screen.getByRole('button', { name: `${t('common.close')} ${t('agent.right_pane.tabs.files')}` }))
   expect(screen.queryByRole('tab', { name: t('agent.right_pane.tabs.files') })).not.toBeInTheDocument()
   expect(screen.getByRole('tab', { name: 'zsh 1' })).toHaveAttribute('aria-selected', 'true')
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
-  await user.click(screen.getByRole('menuitem', { name: t('agent.right_pane.tabs.files') }))
+  await user.click(screen.getByTestId('agent-resources-plus'))
+  await user.click(screen.getByTestId('workbench-tool-tile-files'))
   expect(await screen.findByRole('tab', { name: t('agent.right_pane.tabs.files') })).toHaveAttribute(
     'aria-selected',
     'true'
   )
   await user.click(screen.getByRole('button', { name: `${t('common.close')} ${t('agent.right_pane.tabs.files')}` }))
   await waitFor(() => expect(screen.getByRole('tab', { name: 'zsh 1' })).toHaveAttribute('aria-selected', 'true'))
-  await user.click(screen.getByRole('button', { name: t('agent.right_pane.tabs.files') }))
+  await user.click(screen.getByTestId('workbench-pin-files'))
   expect(await screen.findByRole('tab', { name: t('agent.right_pane.tabs.files') })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -341,29 +656,26 @@ it('keeps the last file-browser tab closed until explicitly reopened', async () 
   await screen.findByRole('tab', { name: t('agent.right_pane.tabs.files') })
   await user.click(screen.getByRole('button', { name: `${t('common.close')} ${t('agent.right_pane.tabs.files')}` }))
   expect(screen.queryByRole('tab', { name: t('agent.right_pane.tabs.files') })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: t('agent.right_pane.tabs.files') })).toHaveAttribute(
-    'aria-pressed',
-    'false'
-  )
-  await user.click(screen.getByRole('button', { name: t('agent.right_pane.tabs.files') }))
+  expect(screen.getByTestId('workbench-pin-files')).toHaveAttribute('aria-pressed', 'false')
+  await user.click(screen.getByTestId('workbench-pin-files'))
   expect(await screen.findByRole('tab', { name: t('agent.right_pane.tabs.files') })).toHaveAttribute(
     'aria-selected',
     'true'
   )
 })
 
-it('returns to the selected file through the Files menu without opening another browser', async () => {
+it('returns to the selected file through the Files tool without opening another file browser tab', async () => {
   const user = userEvent.setup()
   mount()
   await user.click(await screen.findByRole('tab', { name: 'zsh 1' }))
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
-  await user.click(screen.getByRole('menuitem', { name: t('agent.right_pane.tabs.files') }))
+  await user.click(screen.getByTestId('agent-resources-plus'))
+  await user.click(screen.getByTestId('workbench-tool-tile-files'))
   expect(screen.getByRole('tab', { name: 'README.md' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('tab', { name: t('agent.right_pane.tabs.files') })).not.toBeInTheDocument()
   expect(window.api.file.select).not.toHaveBeenCalled()
 })
 
-it('stops the process before removing its tab and does not list terminal history in the plus menu', async () => {
+it('stops the process before removing its tab and does not show closed terminal history in the launcher', async () => {
   const user = userEvent.setup()
   mount()
   await user.click(await screen.findByRole('tab', { name: 'zsh 1' }))
@@ -371,9 +683,9 @@ it('stops the process before removing its tab and does not list terminal history
   await waitFor(() => expect(screen.queryByRole('tab', { name: /^zsh 1/ })).not.toBeInTheDocument())
   expect(resources[0].cleanup).toBe('confirmed')
   expect(resources[0].process.kind).toBe('exited')
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
-  expect(screen.queryByRole('menuitem', { name: /zsh 1/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('menuitem', { name: t('terminal.new_terminal') })).toBeEnabled()
+  await user.click(screen.getByTestId('agent-resources-plus'))
+  expect(screen.queryByRole('tab', { name: /zsh 1/ })).not.toBeInTheDocument()
+  expect(screen.getByTestId('workbench-tool-tile-terminal')).toBeEnabled()
 })
 
 it('keeps the process and selected tab when closing is cancelled', async () => {
@@ -450,6 +762,7 @@ it('ignores confirmation completed after switching conversations', async () => {
     host: { ...item.host, conversationId: 'another-conversation' as typeof original.host.conversationId }
   }))
   mounted.rerender(<App sessionId="another-conversation" />)
+  await user.click(screen.getByTestId('agent-workbench-toggle'))
   confirmation.resolve(true)
   await waitFor(() => expect(screen.getByRole('tab', { name: 'zsh 1' })).toBeInTheDocument())
   expect(stopCalls).toBe(0)
@@ -482,6 +795,66 @@ it.each(['unconfirmed', 'rejected'] as const)('keeps failed %s closure visible a
   await user.click(screen.getByRole('button', { name: `${t('common.close')} zsh 1` }))
   await waitFor(() => expect(screen.queryByRole('tab', { name: /^zsh 1/ })).not.toBeInTheDocument())
   expect(resources[0].cleanup).toBe('confirmed')
+})
+
+it('stops batch Close Others immediately on an unconfirmed terminal while preserving subsequent tabs and retry', async () => {
+  const second = {
+    ...original,
+    id: '22222222-2222-4222-8222-222222222222' as typeof original.id
+  }
+  resources = [{ ...original }, second]
+  const docs = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
+  browser.update('resource-tabs-test', { title: 'Docs' }, docs)
+  closeOutcomeById[original.id] = 'unconfirmed'
+  const user = userEvent.setup()
+  mount()
+  await screen.findByRole('tab', { name: 'zsh 1' })
+  await screen.findByRole('tab', { name: 'zsh 2' })
+  await user.pointer({ target: screen.getByRole('tab', { name: 'Docs' }), keys: '[MouseRight]' })
+  await user.click(await screen.findByRole('menuitem', { name: t('tab.close_others') }))
+  await waitFor(() => expect(screen.getByLabelText('Terminal error')).not.toBeEmptyDOMElement())
+  // Close Others closed README.md first, then hit zsh 1 (unconfirmed) and halted before stopping zsh 2
+  expect(screen.queryByRole('tab', { name: 'README.md' })).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: /^zsh 1/ })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'zsh 2' })).toBeInTheDocument()
+  expect(stopCalls).toBe(1)
+  closeOutcomeById[original.id] = 'confirmed'
+  await user.click(screen.getByRole('button', { name: `${t('common.close')} zsh 1` }))
+  await waitFor(() => expect(screen.queryByRole('tab', { name: /^zsh 1/ })).not.toBeInTheDocument())
+  expect(screen.getByRole('tab', { name: 'zsh 2' })).toBeInTheDocument()
+})
+
+it('aborts a pending batch close immediately when switching conversations mid-close', async () => {
+  const stop = Promise.withResolvers<void>()
+  stopWait = stop.promise
+  const second: TerminalResourceView = {
+    ...original,
+    id: '22222222-2222-4222-8222-222222222222' as typeof original.id
+  }
+  resources = [{ ...original }, second]
+  const user = userEvent.setup()
+  const mounted = mount()
+  await screen.findByRole('tab', { name: 'zsh 1' })
+  await screen.findByRole('tab', { name: 'zsh 2' })
+  await user.pointer({ target: screen.getByRole('tab', { name: 'README.md' }), keys: '[MouseRight]' })
+  await user.click(await screen.findByRole('menuitem', { name: t('webview.tabs.close_all') }))
+  await waitFor(() => expect(stopCalls).toBe(1))
+  resources = [
+    {
+      ...original,
+      host: {
+        ...original.host,
+        conversationId: 'another-conversation' as typeof original.host.conversationId,
+        generation: '55555555-5555-4555-8555-555555555555' as typeof original.host.generation
+      }
+    }
+  ]
+  mounted.rerender(<App sessionId="another-conversation" />)
+  await user.click(screen.getByTestId('agent-workbench-toggle'))
+  await act(async () => stop.resolve())
+  expect(await screen.findByRole('tab', { name: 'zsh 1' })).toBeInTheDocument()
+  expect(stopCalls).toBe(1)
+  expect(resources[0].process.kind).toBe('running')
 })
 
 it.each([
@@ -541,8 +914,9 @@ it('reports a rejected terminal creation while a file is selected', async () => 
   rejectCreation = true
   const user = userEvent.setup()
   mount()
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
-  await user.click(screen.getByRole('menuitem', { name: t('terminal.new_terminal') }))
+  const terminal = await screen.findByRole('tab', { name: 'zsh 1' })
+  await user.pointer({ target: terminal, keys: '[MouseRight]' })
+  await user.click(await screen.findByRole('menuitem', { name: new RegExp(`^${t('terminal.new_terminal')}`) }))
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('capacity_exceeded')))
   expect(screen.getByRole('tab', { name: 'README.md' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByLabelText('Selected terminal')).toBeEmptyDOMElement()
@@ -575,12 +949,12 @@ it('promotes a pending Bash call without opening a tab or re-executing the comma
   expect(requests).not.toContain('terminal.create')
 })
 
-it('keeps unconfirmed cleanup discoverable after its conversation was purged and retry is unavailable', async () => {
+it('keeps unconfirmed cleanup discoverable in the workbench More menu after conversation purge and retry unavailable', async () => {
   resources = []
   pendingCleanup = true
   const user = userEvent.setup()
   mount()
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
+  await user.click(screen.getByTestId('workbench-more-button'))
   await user.click(await screen.findByRole('menuitem', { name: record.cwd }))
   expect(await screen.findByText(t('terminal.cleanup.protected'))).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: t('terminal.retry_close') }))
@@ -602,15 +976,13 @@ it('does not apply an old close receipt to another conversation', async () => {
       ...original,
       host: {
         ...original.host,
+        conversationId: 'another-conversation' as typeof original.host.conversationId,
         generation: '55555555-5555-4555-8555-555555555555' as TerminalResourceView['host']['generation']
       }
     }
   ]
-  resources = resources.map((item) => ({
-    ...item,
-    host: { ...item.host, conversationId: 'another-conversation' as typeof original.host.conversationId }
-  }))
   mounted.rerender(<App sessionId="another-conversation" />)
+  await user.click(screen.getByTestId('agent-workbench-toggle'))
   await user.click(await screen.findByRole('tab', { name: 'zsh 1' }))
   stop.resolve()
   await waitFor(() => expect(stopCompleted).toBe(true))
@@ -705,7 +1077,7 @@ it('waits for file close protection and cancels the rest of Close All when the u
 it('links the selected unified browser tab and the mounted panel in both directions', async () => {
   const id = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
   browser.update('resource-tabs-test', { title: 'Docs' }, id)
-  render(<App withBrowser />)
+  mount()
   const tab = screen.getByRole('tab', { name: 'Docs' })
   await userEvent.setup().click(tab)
   const panel = screen.getByRole('tabpanel', { name: 'Docs' })
@@ -767,8 +1139,8 @@ it('keeps a delayed create receipt out of the next conversation', async () => {
   resources = []
   const user = userEvent.setup()
   const mounted = mount()
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
-  await user.click(screen.getByRole('menuitem', { name: t('terminal.new_terminal') }))
+  await user.click(screen.getByTestId('agent-resources-plus'))
+  await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
   expect(requests).toContain('terminal.create')
   mounted.rerender(<App sessionId="another-conversation" />)
   await act(async () => gate.resolve())
@@ -938,34 +1310,56 @@ it('refreshes a cached running command when its settled Bash card mounts with th
   expect(screen.getByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
 })
 
-it('shows All tools in the + menu and hides New web page when browserEnabled is false', async () => {
+it('omits browser from workbench launcher and toolbar pins when browserEnabled is false', async () => {
   const user = userEvent.setup()
-  const onOpenAllTools = vi.fn()
+  mount({ browserEnabled: false })
+  expect(screen.queryByTestId('workbench-pin-browser')).not.toBeInTheDocument()
+  await user.click(screen.getByTestId('agent-resources-plus'))
+  expect(screen.queryByTestId('workbench-tool-tile-browser')).not.toBeInTheDocument()
+  expect(screen.getByTestId('workbench-tool-tile-terminal')).toBeInTheDocument()
+  expect(screen.getByTestId('workbench-tool-tile-files')).toBeInTheDocument()
+})
 
-  render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
-      <RightPanelProvider capabilities={capabilities} scope={null} defaultPanelId="files" defaultOpen>
-        <TerminalResourcesProvider sessionId="resource-tabs-workbench-test" active>
-          <AgentResourceHeaderProvider>
-            <AgentResourceTabs
-              files={[{ workspacePath: '/workspace', filePath: 'README.md' }]}
-              selectedFile={null}
-              dirty={false}
-              activateFile={vi.fn()}
-              closeFile={vi.fn(() => true)}
-              workspacePath="/workspace"
-              browserEnabled={false}
-              onOpenAllTools={onOpenAllTools}
-            />
-          </AgentResourceHeaderProvider>
-        </TerminalResourcesProvider>
-      </RightPanelProvider>
-    </SWRConfig>
+it('closes Flow tab cleanly via owning state without resurrection while preserving nested Back', async () => {
+  const user = userEvent.setup()
+  mount({ withFlowControls: true })
+  await user.click(screen.getByTestId('open-flow-1'))
+  expect(await screen.findByRole('tab', { name: 'Parent Flow' })).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByTestId('open-flow-2'))
+  expect(await screen.findByRole('tab', { name: 'Child Flow' })).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('button', { name: 'Flow Back' }))
+  expect(await screen.findByRole('tab', { name: 'Parent Flow' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('tab', { name: 'Child Flow' })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: `${t('common.close')} Parent Flow` }))
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'Parent Flow' })).not.toBeInTheDocument())
+  expect(screen.queryByTestId('flow-body-flow-1')).not.toBeInTheDocument()
+})
+
+it('activates the executing fixed-pageId browser tab and clears opposite maximization on View', async () => {
+  const user = userEvent.setup()
+  const docs = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
+  browser.update('resource-tabs-test', { title: 'Docs' }, docs)
+  const preview = browser.openPage('resource-tabs-test', 'https://example.com/app')!
+  browser.update('resource-tabs-test', { title: 'Preview', executing: true }, preview)
+
+  mount({ showBottomGroup: true })
+  const docsTab = await screen.findByRole('tab', { name: 'Docs' })
+  await user.click(docsTab)
+  // Move Preview page to bottom group, then select Docs in right and maximize right
+  await user.click(screen.getByRole('tab', { name: /^Preview/ }))
+  await user.click(screen.getByTestId('probe-move-second-browser-bottom'))
+  await waitFor(() => expect(screen.getByLabelText('Bottom active tab')).toHaveTextContent(`browser:${preview}`))
+  await user.click(screen.getByRole('tab', { name: 'Docs' }))
+  await user.click(screen.getByTestId('probe-maximize-right'))
+  expect(screen.getByLabelText('Maximized group')).toHaveTextContent('right')
+
+  await user.click(screen.getByRole('button', { name: t('webview.tabs.view') }))
+  await waitFor(() => expect(screen.getByLabelText('Maximized group')).toHaveTextContent('none'))
+  expect(screen.getByLabelText('Focused group')).toHaveTextContent('bottom')
+  expect(browser.get('resource-tabs-test')?.pageId).toBe(preview)
+  expect(within(screen.getByTestId('bottom-group-container')).getByRole('tab', { name: /^Preview/ })).toHaveAttribute(
+    'aria-selected',
+    'true'
   )
-
-  await user.click(screen.getByRole('button', { name: t('agent.resources.open_create') }))
-  expect(screen.queryByText(t('agent.resources.new_web_page'))).not.toBeInTheDocument()
-  const allToolsItem = screen.getByTestId('agent-resources-all-tools')
-  await user.click(allToolsItem)
-  expect(onOpenAllTools).toHaveBeenCalledTimes(1)
 })

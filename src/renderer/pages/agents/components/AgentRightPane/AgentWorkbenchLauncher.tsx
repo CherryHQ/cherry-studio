@@ -62,7 +62,15 @@ function LauncherToolTile({
   const tooltipBaseLabel = tool.id === 'terminal' ? t('terminal.new_terminal') : tool.label
   const tooltipLabel = tool.warningLabel ? `${tooltipBaseLabel} — ${tool.warningLabel}` : tooltipBaseLabel
   const tooltipContent = globalShortcut ? (
-    <TooltipLabelWithShortcut label={tooltipLabel} shortcutLabel={globalShortcut} />
+    <span className="inline-flex items-center">
+      <TooltipLabelWithShortcut label={tooltipLabel} shortcutLabel={globalShortcut} />
+      {quickKey && <span className="sr-only"> ({quickKey})</span>}
+    </span>
+  ) : quickKey ? (
+    <>
+      {tooltipLabel}
+      <span className="sr-only"> ({quickKey})</span>
+    </>
   ) : (
     tooltipLabel
   )
@@ -75,6 +83,7 @@ function LauncherToolTile({
             type="button"
             data-testid={`workbench-tool-tile-${tool.id}`}
             aria-label={accessibleLabel}
+            aria-keyshortcuts={quickKey ?? undefined}
             className={cn(
               'group relative flex w-full flex-col items-center justify-start gap-1 rounded-lg px-2 py-2 text-center transition-colors',
               'hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring dark:hover:bg-resource-list-row-hover'

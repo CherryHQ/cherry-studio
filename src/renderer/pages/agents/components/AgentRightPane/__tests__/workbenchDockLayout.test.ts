@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { getRightPaneWidthPolicy } from '../paneLayout'
+import { getRightPaneWidthPolicy } from '@renderer/components/chat/shell/paneLayout'
+
 import {
   computeDockPreviewBounds,
   computeTabDockPreviewBounds,

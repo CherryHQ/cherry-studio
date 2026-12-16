@@ -5,19 +5,51 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useResizeDrag } from '@renderer/hooks/useResizeDrag'
-import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import { cn } from '@renderer/utils/style'
 
 import { CHAT_SHELL_TRANSITION } from './paneLayout'
 import { BOTTOM_PANE_CLIP_COLLAPSED, RIGHT_PANE_CLIP_REVEALED } from './rightPaneTransition'
 import { getHorizontalSplitterProps } from './splitterA11y'
 import { useElevatedComposerInset } from './useElevatedComposerInset'
-import {
-  getBottomPaneSpaceCap,
-  resolveDockedBottomHeight,
-  WORKBENCH_BOTTOM_CLOSE_DRAG_OVERSHOOT,
-  WORKBENCH_BOTTOM_MIN_HEIGHT
-} from './workbenchDockLayout'
+
+const DEFAULT_BOTTOM_MIN_HEIGHT = 180
+const DEFAULT_BOTTOM_MAIN_MIN_HEIGHT = 280
+const DEFAULT_BOTTOM_HEIGHT = 240
+const DEFAULT_BOTTOM_HEIGHT_RATIO = 0.32
+const DEFAULT_BOTTOM_CLOSE_DRAG_OVERSHOOT = 80
+const DEFAULT_BOTTOM_FALLBACK_CONTENT_MIN_HEIGHT = 200
+
+function getBottomSpaceCap(availableHeight: number, minHeight: number, minMainContentHeight: number): number {
+  if (availableHeight <= 0) return minHeight
+  return Math.max(minHeight, Math.floor(availableHeight - minMainContentHeight))
+}
+
+function resolveBottomHeight(
+  availableHeight: number,
+  savedHeight: number | null,
+  {
+    minHeight,
+    minMainContentHeight,
+    defaultHeightRatio,
+    minFallbackContentHeight
+  }: {
+    minHeight: number
+    minMainContentHeight: number
+    defaultHeightRatio: number
+    minFallbackContentHeight: number
+  }
+): number {
+  if (availableHeight <= 0) return 0
+  const target = savedHeight === null ? Math.round(availableHeight * defaultHeightRatio) : Math.round(savedHeight)
+  const cap = getBottomSpaceCap(availableHeight, minHeight, minMainContentHeight)
+
+  if (availableHeight < minHeight + minMainContentHeight) {
+    const fallbackCap = Math.max(0, Math.floor(availableHeight - minFallbackContentHeight))
+    return Math.max(0, Math.min(target, Math.min(minHeight, fallbackCap)))
+  }
+
+  return Math.min(cap, Math.max(minHeight, target))
+}
 
 const dockedPaneBackground = 'bg-[color:var(--shell-conversation-surface,var(--chat-message-well-solid))]'
 
@@ -55,20 +87,40 @@ export interface BottomPaneHostProps {
   maximized?: boolean
   dockDragActive?: boolean
   children?: ReactNode
+  /** Persisted custom height in pixels, or null to use the default height ratio. */
+  height?: number | null
+  /** Called when resize commits a new height or splitter double-click resets to null. */
+  onHeightChange?: (height: number | null) => void
+  minHeight?: number
+  minMainContentHeight?: number
+  defaultHeight?: number
+  defaultHeightRatio?: number
+  closeDragOvershoot?: number
+  minFallbackContentHeight?: number
+  dataUi?: string
   onDragClose?: () => void
   onResizingChange?: (active: boolean) => void
   className?: string
 }
 
 /**
- * Bottom dock host inside the conversation column. Owns independent horizontal
- * splitter sizing (remembered separately from right-pane width) and independent maximize/restore.
+ * Bottom dock host inside the conversation column. Owns horizontal splitter sizing
+ * and independent maximize/restore while delegating persistence policy to callers.
  */
 export function BottomPaneHost({
   open,
   maximized = false,
   dockDragActive = false,
   children,
+  height: heightProp,
+  onHeightChange,
+  minHeight = DEFAULT_BOTTOM_MIN_HEIGHT,
+  minMainContentHeight = DEFAULT_BOTTOM_MAIN_MIN_HEIGHT,
+  defaultHeight = DEFAULT_BOTTOM_HEIGHT,
+  defaultHeightRatio = DEFAULT_BOTTOM_HEIGHT_RATIO,
+  closeDragOvershoot = DEFAULT_BOTTOM_CLOSE_DRAG_OVERSHOOT,
+  minFallbackContentHeight = DEFAULT_BOTTOM_FALLBACK_CONTENT_MIN_HEIGHT,
+  dataUi = 'part:conversation-bottom-pane',
   onDragClose,
   onResizingChange,
   className
@@ -78,11 +130,23 @@ export function BottomPaneHost({
   const paneRef = useRef<HTMLDivElement>(null)
   const mainRegionHeight = useBottomMainRegionHeight(paneRef)
 
-  const [rawStoredHeight, setStoredHeight] = useWindowScopedPersistCache(
-    'ui.agent.workbench.bottom_height',
-    'ui.window.agent.workbench.bottom_height'
+  const [uncontrolledHeight, setUncontrolledHeight] = useState<number | null>(null)
+  const storedHeight =
+    heightProp !== undefined
+      ? typeof heightProp === 'number' && Number.isFinite(heightProp)
+        ? heightProp
+        : null
+      : uncontrolledHeight
+  const setStoredHeight = useCallback(
+    (nextHeight: number | null) => {
+      if (onHeightChange) {
+        onHeightChange(nextHeight)
+      } else {
+        setUncontrolledHeight(nextHeight)
+      }
+    },
+    [onHeightChange]
   )
-  const storedHeight = typeof rawStoredHeight === 'number' && Number.isFinite(rawStoredHeight) ? rawStoredHeight : null
   const [liveHeight, setLiveHeight] = useState<number | null>(null)
   const pendingHeightRef = useRef<number | null>(null)
   const paneBottomRef = useRef(0)
@@ -95,16 +159,23 @@ export function BottomPaneHost({
     onResizingChangeRef.current = onResizingChange
   }, [onDragClose, onResizingChange])
 
+  const heightPolicy = {
+    minHeight,
+    minMainContentHeight,
+    defaultHeightRatio,
+    minFallbackContentHeight
+  }
   const effectiveHeight =
     mainRegionHeight === null
-      ? Math.max(WORKBENCH_BOTTOM_MIN_HEIGHT, liveHeight ?? storedHeight ?? 240)
-      : resolveDockedBottomHeight(mainRegionHeight, liveHeight ?? storedHeight)
-  const spaceCap = mainRegionHeight === null ? null : getBottomPaneSpaceCap(mainRegionHeight)
+      ? Math.max(minHeight, liveHeight ?? storedHeight ?? defaultHeight)
+      : resolveBottomHeight(mainRegionHeight, liveHeight ?? storedHeight, heightPolicy)
+  const spaceCap =
+    mainRegionHeight === null ? null : getBottomSpaceCap(mainRegionHeight, minHeight, minMainContentHeight)
   const splitterMinHeight =
     mainRegionHeight === null
-      ? WORKBENCH_BOTTOM_MIN_HEIGHT
-      : Math.min(WORKBENCH_BOTTOM_MIN_HEIGHT, getBottomPaneSpaceCap(mainRegionHeight))
-  const splitterMaxHeight = spaceCap ?? Math.max(WORKBENCH_BOTTOM_MIN_HEIGHT, effectiveHeight)
+      ? minHeight
+      : Math.min(minHeight, getBottomSpaceCap(mainRegionHeight, minHeight, minMainContentHeight))
+  const splitterMaxHeight = spaceCap ?? Math.max(minHeight, effectiveHeight)
 
   const cancelPendingRaf = useCallback(() => {
     if (rafIdRef.current !== null) {
@@ -116,14 +187,14 @@ export function BottomPaneHost({
   const handleMouseMove = useCallback(
     (moveEvent: MouseEvent, stop: () => void) => {
       const geometricHeight = paneBottomRef.current - moveEvent.clientY
-      if (geometricHeight < WORKBENCH_BOTTOM_MIN_HEIGHT - WORKBENCH_BOTTOM_CLOSE_DRAG_OVERSHOOT) {
+      if (geometricHeight < minHeight - closeDragOvershoot) {
         pendingHeightRef.current = null
         pendingDragCloseRef.current = true
         stop()
         return
       }
-      const maxCap = spaceCap ?? Math.max(WORKBENCH_BOTTOM_MIN_HEIGHT, geometricHeight)
-      pendingHeightRef.current = Math.min(maxCap, Math.max(WORKBENCH_BOTTOM_MIN_HEIGHT, Math.round(geometricHeight)))
+      const maxCap = spaceCap ?? Math.max(minHeight, geometricHeight)
+      pendingHeightRef.current = Math.min(maxCap, Math.max(minHeight, Math.round(geometricHeight)))
 
       if (rafIdRef.current !== null) return
       rafIdRef.current = requestAnimationFrame(() => {
@@ -131,23 +202,41 @@ export function BottomPaneHost({
         setLiveHeight(pendingHeightRef.current)
       })
     },
-    [spaceCap]
+    [closeDragOvershoot, minHeight, spaceCap]
   )
 
   const commitHeight = useCallback(
     (requested: number) => {
       if (mainRegionHeight === null) {
-        setStoredHeight(Math.max(WORKBENCH_BOTTOM_MIN_HEIGHT, Math.round(requested)))
+        setStoredHeight(Math.max(minHeight, Math.round(requested)))
         return
       }
-      const cap = getBottomPaneSpaceCap(mainRegionHeight)
-      const currentEffective = resolveDockedBottomHeight(mainRegionHeight, storedHeight)
-      const nextEffective = resolveDockedBottomHeight(mainRegionHeight, Math.min(requested, cap))
+      const cap = getBottomSpaceCap(mainRegionHeight, minHeight, minMainContentHeight)
+      const currentEffective = resolveBottomHeight(mainRegionHeight, storedHeight, {
+        minHeight,
+        minMainContentHeight,
+        defaultHeightRatio,
+        minFallbackContentHeight
+      })
+      const nextEffective = resolveBottomHeight(mainRegionHeight, Math.min(requested, cap), {
+        minHeight,
+        minMainContentHeight,
+        defaultHeightRatio,
+        minFallbackContentHeight
+      })
       if (nextEffective !== currentEffective) {
         setStoredHeight(nextEffective)
       }
     },
-    [mainRegionHeight, setStoredHeight, storedHeight]
+    [
+      defaultHeightRatio,
+      mainRegionHeight,
+      minFallbackContentHeight,
+      minHeight,
+      minMainContentHeight,
+      setStoredHeight,
+      storedHeight
+    ]
   )
 
   const handleResizeEnd = useCallback(() => {
@@ -205,7 +294,7 @@ export function BottomPaneHost({
       transition={transition}
       inert={!hasContent}
       aria-hidden={!hasContent || undefined}
-      data-ui="part:conversation-bottom-workbench"
+      data-ui={dataUi}
       data-bottom-pane
       data-open={hasContent ? 'true' : 'false'}
       data-maximized={isMaximized ? 'true' : 'false'}

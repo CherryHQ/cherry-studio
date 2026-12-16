@@ -31,7 +31,7 @@ import { useOptionalTerminalResources } from '@renderer/components/terminal/Term
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 
-import { HeaderSlotContext } from './AgentResourceTabs'
+import { HeaderSlotContext } from './AgentResourceHeaderSlot'
 import { useAgentWorkbench } from './AgentWorkbenchContext'
 import { WORKBENCH_LAUNCHER_PANE_ID } from './agentWorkbenchModel'
 import { isGroupShowingLauncher, type WorkbenchDockGroup } from './agentWorkbenchTabLayout'

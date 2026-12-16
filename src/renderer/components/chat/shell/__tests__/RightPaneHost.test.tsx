@@ -851,14 +851,23 @@ describe('RightPaneHost', () => {
       consoleError.mockRestore()
     })
 
-    it('resets only custom right width on double-click without clearing saved bottom height', () => {
+    it('delegates baseline width resolution, commit notification, and reset through generic sizingPolicy', () => {
       persistCacheMock.state.byKey['ui.chat.artifact_pane.width'] = 520
-      persistCacheMock.state.byKey['ui.agent.workbench.right_width_custom'] = true
-      persistCacheMock.state.byKey['ui.agent.workbench.bottom_height'] = 250
+      const onUserCommitWidth = vi.fn()
+      const onResetWidth = vi.fn()
 
       const { container } = render(
-        <PersistentRightPaneHost open resizable useWorkbenchSizing>
-          <div>workbench</div>
+        <PersistentRightPaneHost
+          open
+          resizable
+          sizingPolicy={{
+            resolveMinWidth: ({ minWidth }) => Math.max(minWidth, 320),
+            resolveDefaultWidth: ({ storedWidth }) => (storedWidth && storedWidth > 300 ? undefined : 400),
+            resetWidth: ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH,
+            onUserCommitWidth,
+            onResetWidth
+          }}>
+          <div>policy pane</div>
         </PersistentRightPaneHost>
       )
 
@@ -866,24 +875,32 @@ describe('RightPaneHost', () => {
       expect(rightHandle).not.toBeNull()
       expect(rightHandle).toHaveAttribute('role', 'separator')
       expect(rightHandle).toHaveAttribute('aria-orientation', 'vertical')
+      expect(rightHandle).toHaveAttribute('aria-valuemin', '320')
+      expect(rightHandle).toHaveAttribute('aria-valuenow', '520')
+
+      fireEvent.keyDown(rightHandle!, { key: 'ArrowLeft' })
+      expect(onUserCommitWidth).toHaveBeenCalledWith(536)
 
       fireEvent.doubleClick(rightHandle!)
-      expect(persistCacheMock.state.byKey['ui.agent.workbench.right_width_custom']).toBe(false)
-      expect(persistCacheMock.state.byKey['ui.agent.workbench.bottom_height']).toBe(250)
+      expect(onResetWidth).toHaveBeenCalledTimes(1)
+      expect(persistCacheMock.setWidth).toHaveBeenLastCalledWith(ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH)
     })
 
-    it('honors a pre-existing saved custom right width on workbench open without overwriting it', () => {
+    it('honors a custom stored width returned by resolveDefaultWidth without overwriting it on open', () => {
       persistCacheMock.state.byKey['ui.chat.artifact_pane.width'] = 540
-      persistCacheMock.state.byKey['ui.agent.workbench.right_width_custom'] = false
+      const resolveDefaultWidth = vi.fn(({ storedWidth }: { storedWidth: number | null }) =>
+        storedWidth && storedWidth > 300 ? undefined : 380
+      )
 
       const { container } = render(
-        <PersistentRightPaneHost open resizable useWorkbenchSizing>
-          <div>workbench</div>
+        <PersistentRightPaneHost open resizable sizingPolicy={{ resolveDefaultWidth }}>
+          <div>policy pane</div>
         </PersistentRightPaneHost>
       )
 
       const pane = container.querySelector('[data-right-pane]')
       expect(pane).toHaveAttribute('data-right-pane-mode', 'docked')
+      expect(resolveDefaultWidth).toHaveBeenCalled()
       expect(persistCacheMock.state.byKey['ui.chat.artifact_pane.width']).toBe(540)
     })
   })

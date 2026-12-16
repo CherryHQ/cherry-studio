@@ -1,5 +1,11 @@
-import { CHAT_CENTER_FLOOR_WIDTH, type RightPaneWidthPolicy } from './paneLayout'
-import { resolveDockedPaneWidth } from './paneWidthPolicy'
+import {
+  CHAT_CENTER_FLOOR_WIDTH,
+  type MainRegionSize,
+  type RightPaneWidthPolicy
+} from '@renderer/components/chat/shell/paneLayout'
+import { resolveDockedPaneWidth } from '@renderer/components/chat/shell/paneWidthPolicy'
+
+export type { MainRegionSize }
 
 export const WORKBENCH_RIGHT_DEFAULT_RATIO = 0.4
 export const WORKBENCH_RIGHT_MIN_WIDTH = 320
@@ -38,11 +44,6 @@ export interface WorkbenchDockTargetFeasibility {
 export interface WorkbenchDockFeasibility {
   right: WorkbenchDockTargetFeasibility
   bottom: WorkbenchDockTargetFeasibility
-}
-
-export interface MainRegionSize {
-  width: number
-  height: number
 }
 
 export interface MainRegionRect extends MainRegionSize {

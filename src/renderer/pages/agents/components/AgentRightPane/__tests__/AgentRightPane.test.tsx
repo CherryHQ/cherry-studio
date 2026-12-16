@@ -41,15 +41,7 @@ import type { EventPayload } from '@shared/ipc/types'
 import type { AbsoluteFilePath, PhysicalFileMetadata } from '@shared/types/file'
 import { TreeDirRoot } from '@shared/utils/file'
 
-import type * as ResourceTabsModule from '../AgentResourceTabs'
 import type * as AgentRightPaneProjection from '../agentRightPaneProjection'
-
-vi.mock('../AgentResourceTabs', async (importActual) => ({
-  ...(await importActual<typeof ResourceTabsModule>()),
-  AgentResourceTabs: ({ leadingControls }: { leadingControls?: ReactNode }) => (
-    <div data-testid="agent-resource-header">{leadingControls}</div>
-  )
-}))
 
 const {
   desktopState,

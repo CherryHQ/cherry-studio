@@ -6,6 +6,10 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
+import {
+  evictAgentWorkbenchTabGroups,
+  initAgentWorkbenchTabGroupsStore
+} from '@data/services/agentWorkbenchTabGroupsStore'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
@@ -74,6 +78,7 @@ export class AgentLifecycleService extends BaseService {
 
   protected override onInit(): void {
     this.isShuttingDown = false
+    this.registerDisposable(initAgentWorkbenchTabGroupsStore())
     this.registerDisposable(
       application
         .get('PluginRegistryService')
@@ -720,7 +725,9 @@ export class AgentLifecycleService extends BaseService {
           )
         }
         if (permanent && deleteSessions) {
-          const deletedEnvIds = collectEnvironmentIds(envBySession, result.deletedSessionIds ?? [])
+          const deletedSessionIds = result.deletedSessionIds ?? []
+          if (deletedSessionIds.length > 0) evictAgentWorkbenchTabGroups(deletedSessionIds)
+          const deletedEnvIds = collectEnvironmentIds(envBySession, deletedSessionIds)
           if (deletedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(deletedEnvIds)
         }
         return {

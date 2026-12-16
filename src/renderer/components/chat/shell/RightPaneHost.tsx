@@ -16,6 +16,7 @@ import {
   CHAT_SHELL_PANE_WIDTH,
   CHAT_SHELL_TRANSITION,
   getRightPaneWindowCacheKey,
+  type MainRegionSize,
   type RightPaneResizeCacheKey
 } from './paneLayout'
 import { buildDockedPaneWidthExpression, getPaneSpaceCap, resolveDockedPaneWidth } from './paneWidthPolicy'
@@ -35,15 +36,23 @@ import {
 } from './rightPaneTransition'
 import { getVerticalSplitterProps } from './splitterA11y'
 import { useElevatedComposerInset } from './useElevatedComposerInset'
-import {
-  isWorkbenchRightWidthCustomized,
-  type MainRegionSize,
-  resolveWorkbenchRightWidth,
-  WORKBENCH_RIGHT_CONVERSATION_MIN_WIDTH,
-  WORKBENCH_RIGHT_MIN_WIDTH
-} from './workbenchDockLayout'
 
-export type { RightPaneLayoutMode } from './rightPaneTransition'
+export type { MainRegionSize, RightPaneLayoutMode }
+
+export interface RightPaneSizingPolicy {
+  readonly resolveMinWidth?: (context: { readonly mainRegionWidth: number | null; readonly minWidth: number }) => number
+  readonly resolveDefaultWidth?: (context: {
+    readonly mainRegionWidth: number | null
+    readonly storedWidth: number | null
+    readonly defaultWidth: number
+    readonly minWidth: number
+    readonly maxWidth: number | undefined
+    readonly cacheKey: RightPaneResizeCacheKey
+  }) => number | undefined
+  readonly resetWidth?: number
+  readonly onUserCommitWidth?: (width: number) => void
+  readonly onResetWidth?: () => void
+}
 
 interface RightPaneFrameProps {
   children?: ReactNode
@@ -67,7 +76,7 @@ export interface RightPaneHostProps extends RightPaneFrameProps {
 export interface PersistentRightPaneHostProps extends ResizableRightPaneProps {
   open: boolean
   maximized?: boolean
-  useWorkbenchSizing?: boolean
+  sizingPolicy?: RightPaneSizingPolicy
   dockDragActive?: boolean
   onMainRegionSizeChange?: (size: MainRegionSize | null) => void
   onLayoutAnimationComplete?: (mode: RightPaneLayoutMode) => void
@@ -122,25 +131,21 @@ function useMainRegionSize(
 function useRightPaneResize({
   cacheKey,
   defaultWidth,
-  useWorkbenchSizing = false,
-  rightWidthCustom = false,
+  sizingPolicy,
   mainRegionWidth = null,
   minWidth,
   maxWidth,
   spaceCapRef,
-  onUserCommitWidth,
   onDragClose
 }: {
   cacheKey: RightPaneResizeCacheKey
   defaultWidth: number
-  useWorkbenchSizing?: boolean
-  rightWidthCustom?: boolean
+  sizingPolicy?: RightPaneSizingPolicy
   mainRegionWidth?: number | null
   minWidth: number
   maxWidth: number | undefined
   /** Current space-imposed display cap; null before the main region is measured. */
   spaceCapRef?: RefObject<number | null>
-  onUserCommitWidth?: () => void
   /** Dragging well past the minimum width closes the pane (mirrors the left list's drag-collapse). */
   onDragClose?: () => void
 }) {
@@ -149,11 +154,11 @@ function useRightPaneResize({
   const paneRightRef = useRef(0)
   const pendingDragCloseRef = useRef(false)
   const onDragCloseRef = useRef(onDragClose)
-  const onUserCommitWidthRef = useRef(onUserCommitWidth)
-  useEffect(() => {
+  const sizingPolicyRef = useRef(sizingPolicy)
+  useLayoutEffect(() => {
     onDragCloseRef.current = onDragClose
-    onUserCommitWidthRef.current = onUserCommitWidth
-  }, [onDragClose, onUserCommitWidth])
+    sizingPolicyRef.current = sizingPolicy
+  }, [onDragClose, sizingPolicy])
 
   // Drag-local width shown while actively dragging; null when not dragging,
   // in which case paneWidth falls back to the persisted storedWidth.
@@ -166,22 +171,16 @@ function useRightPaneResize({
   const rafScheduledRef = useRef(false)
   const rafIdRef = useRef<number | null>(null)
 
-  const customized = useWorkbenchSizing && isWorkbenchRightWidthCustomized(rightWidthCustom, storedWidth)
-  const workbenchBaselineWidth =
-    useWorkbenchSizing && !customized
-      ? resolveWorkbenchRightWidth(
-          mainRegionWidth ?? 0,
-          null,
-          {
-            cacheKey,
-            windowCacheKey: getRightPaneWindowCacheKey(cacheKey),
-            minWidth,
-            maxWidth
-          },
-          true
-        )
-      : undefined
-  const baselineWidth = workbenchBaselineWidth ?? storedWidth ?? defaultWidth
+  const normalizedStoredWidth = typeof storedWidth === 'number' && Number.isFinite(storedWidth) ? storedWidth : null
+  const policyBaselineWidth = sizingPolicy?.resolveDefaultWidth?.({
+    mainRegionWidth,
+    storedWidth: normalizedStoredWidth,
+    defaultWidth,
+    minWidth,
+    maxWidth,
+    cacheKey
+  })
+  const baselineWidth = policyBaselineWidth ?? storedWidth ?? defaultWidth
   const paneWidth = clampRightPaneWidth(liveWidth ?? baselineWidth, minWidth, maxWidth)
 
   const cancelPendingRaf = useCallback(() => {
@@ -218,8 +217,9 @@ function useRightPaneResize({
     (requested: number) => {
       const cap = spaceCapRef?.current ?? null
       if (cap === null) {
-        setStoredWidth(clampRightPaneWidth(requested, minWidth, maxWidth))
-        onUserCommitWidthRef.current?.()
+        const committed = clampRightPaneWidth(requested, minWidth, maxWidth)
+        setStoredWidth(committed)
+        sizingPolicyRef.current?.onUserCommitWidth?.(committed)
         return
       }
       const currentStored = clampRightPaneWidth(baselineWidth, minWidth, maxWidth)
@@ -227,7 +227,7 @@ function useRightPaneResize({
       const nextEffective = clampRightPaneWidth(Math.min(requested, cap), minWidth, maxWidth)
       if (nextEffective !== currentEffective) {
         setStoredWidth(nextEffective)
-        onUserCommitWidthRef.current?.()
+        sizingPolicyRef.current?.onUserCommitWidth?.(nextEffective)
       }
     },
     [baselineWidth, maxWidth, minWidth, setStoredWidth, spaceCapRef]
@@ -265,10 +265,10 @@ function useRightPaneResize({
 
   const setPaneWidth = useCallback((nextWidth: number) => commitWidth(nextWidth), [commitWidth])
   const resetStoredWidth = useCallback(() => {
-    setStoredWidth(
-      useWorkbenchSizing ? ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH : clampRightPaneWidth(defaultWidth, minWidth, maxWidth)
-    )
-  }, [defaultWidth, maxWidth, minWidth, setStoredWidth, useWorkbenchSizing])
+    const resetTarget = sizingPolicyRef.current?.resetWidth ?? clampRightPaneWidth(defaultWidth, minWidth, maxWidth)
+    setStoredWidth(resetTarget)
+    sizingPolicyRef.current?.onResetWidth?.()
+  }, [defaultWidth, maxWidth, minWidth, setStoredWidth])
 
   return {
     isResizing,
@@ -311,7 +311,7 @@ export function PersistentRightPaneHost({
   children,
   open,
   maximized = false,
-  useWorkbenchSizing = false,
+  sizingPolicy,
   dockDragActive = false,
   onMainRegionSizeChange,
   width = CHAT_SHELL_PANE_WIDTH,
@@ -332,32 +332,20 @@ export function PersistentRightPaneHost({
   const animationControls = useAnimationControls()
   const resolvedDefaultWidth = defaultWidth ?? (typeof width === 'number' ? width : ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH)
   const spaceCapRef = useRef<number | null>(null)
-  const [rawRightWidthCustom, setRawRightWidthCustom] = useWindowScopedPersistCache(
-    'ui.agent.workbench.right_width_custom',
-    'ui.window.agent.workbench.right_width_custom'
-  )
-  const rightWidthCustom = typeof rawRightWidthCustom === 'boolean' ? rawRightWidthCustom : false
   const [mainRegionSizeState, setMainRegionSizeState] = useState<MainRegionSize | null>(null)
   const mainRegionWidth = mainRegionSizeState && mainRegionSizeState.width > 0 ? mainRegionSizeState.width : null
-  const effectiveRightMinWidth =
-    useWorkbenchSizing &&
-    (mainRegionWidth === null || mainRegionWidth >= WORKBENCH_RIGHT_MIN_WIDTH + WORKBENCH_RIGHT_CONVERSATION_MIN_WIDTH)
-      ? Math.max(minWidth, WORKBENCH_RIGHT_MIN_WIDTH)
-      : minWidth
-  const handleUserCommitWidth = useCallback(() => {
-    if (useWorkbenchSizing) setRawRightWidthCustom(true)
-  }, [setRawRightWidthCustom, useWorkbenchSizing])
+  const effectiveRightMinWidth = sizingPolicy?.resolveMinWidth
+    ? sizingPolicy.resolveMinWidth({ mainRegionWidth, minWidth })
+    : minWidth
 
   const { isResizing, paneRef, paneWidth, startResizing, setPaneWidth, resetStoredWidth } = useRightPaneResize({
     cacheKey,
     defaultWidth: resolvedDefaultWidth,
-    useWorkbenchSizing,
-    rightWidthCustom,
+    sizingPolicy,
     mainRegionWidth,
     minWidth: effectiveRightMinWidth,
     maxWidth,
     spaceCapRef,
-    onUserCommitWidth: handleUserCommitWidth,
     onDragClose
   })
   const measuredMainRegionSize = useMainRegionSize(paneRef, onMainRegionSizeChange)
@@ -565,11 +553,8 @@ export function PersistentRightPaneHost({
   }, [pointerBlockedForResizing])
 
   const handleRightSplitterDoubleClick = useCallback(() => {
-    if (useWorkbenchSizing) {
-      setRawRightWidthCustom(false)
-    }
     resetStoredWidth()
-  }, [resetStoredWidth, setRawRightWidthCustom, useWorkbenchSizing])
+  }, [resetStoredWidth])
 
   return (
     <>

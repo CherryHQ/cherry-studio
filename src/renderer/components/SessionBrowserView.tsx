@@ -34,6 +34,7 @@ export interface SessionBrowserViewProps {
   header?: ReactNode
   externalTabPrefix?: string
   onEmpty?: () => void
+  onActivatePage?: (pageId: string) => void
   onAnnotationSaved?: (payload: WebviewAnnotationSavedPayload) => void
 }
 
@@ -150,7 +151,10 @@ export function SessionBrowserView({
               variant="ghost"
               size="sm"
               className="h-6 text-xs"
-              onClick={() => browserRuntime.activate(sessionId, executing.pageId)}>
+              onClick={() => {
+                browserRuntime.activate(sessionId, executing.pageId)
+                props.onActivatePage?.(executing.pageId)
+              }}>
               {t('webview.tabs.view')}
             </Button>
           )}

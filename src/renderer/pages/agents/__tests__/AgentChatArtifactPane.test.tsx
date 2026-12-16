@@ -13,12 +13,6 @@ import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import AgentChat from '../AgentChat'
-import type * as ResourceTabsModule from '../components/AgentRightPane/AgentResourceTabs'
-
-vi.mock('../components/AgentRightPane/AgentResourceTabs', async (importActual) => ({
-  ...(await importActual<typeof ResourceTabsModule>()),
-  AgentResourceTabs: () => null
-}))
 
 const ipcRequestMock = vi.hoisted(() => vi.fn())
 const showDoctorMock = vi.hoisted(() => vi.fn())

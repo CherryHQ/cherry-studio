@@ -77,6 +77,11 @@ import { useArtifactPanePreviewNavigation } from '@renderer/components/chat/pane
 import { EmptyState } from '@renderer/components/chat/primitives'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import { BottomPaneHost } from '@renderer/components/chat/shell/BottomPaneHost'
+import {
+  ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH,
+  getRightPaneWindowCacheKey
+} from '@renderer/components/chat/shell/paneLayout'
+import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/RightPaneHost'
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/components/diff/LazyDiffReviewPanel'
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
@@ -138,7 +143,7 @@ import {
 } from '../../diff/agentTurnDiffModel'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
-import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceTabs'
+import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import {
   type AgentPreviewUrlCandidate,
   type AgentPreviewUrlFrontier,
@@ -176,6 +181,16 @@ import { AgentWorkbenchToolbar } from './AgentWorkbenchToolbar'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
 import { useAgentPreviewUrl } from './useAgentPreviewUrl'
 import { useAgentSessionDetails } from './useAgentSessionDetails'
+import {
+  isWorkbenchRightWidthCustomized,
+  resolveWorkbenchRightWidth,
+  WORKBENCH_BOTTOM_CLOSE_DRAG_OVERSHOOT,
+  WORKBENCH_BOTTOM_CONVERSATION_MIN_HEIGHT,
+  WORKBENCH_BOTTOM_DEFAULT_RATIO,
+  WORKBENCH_BOTTOM_MIN_HEIGHT,
+  WORKBENCH_RIGHT_CONVERSATION_MIN_WIDTH,
+  WORKBENCH_RIGHT_MIN_WIDTH
+} from './workbenchDockLayout'
 
 // ── Agent-specific composition over the generic right panel ─────────────────
 
@@ -937,6 +952,19 @@ function AgentRightPaneStateProvider({
   const goBackFlow = useCallback(() => {
     setFlowTabState((state) => ({ ...state, tabs: state.tabs.slice(0, -1) }))
   }, [])
+  const closeFlowTab = useCallback(
+    (toolCallId?: string) => {
+      setFlowTabState((state) => {
+        if (state.sessionId !== sessionId || state.tabs.length === 0) return state
+        if (!toolCallId || state.tabs.at(-1)?.toolCallId === toolCallId) {
+          return { sessionId, tabs: [] }
+        }
+        const nextTabs = state.tabs.filter((item) => item.toolCallId !== toolCallId)
+        return nextTabs.length === state.tabs.length ? state : { sessionId, tabs: nextTabs }
+      })
+    },
+    [sessionId]
+  )
   const previewParts = useAgentToolParts(sessionId, partsByMessageId, isAgentPreviewPart)
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })
@@ -1580,6 +1608,7 @@ function AgentRightPaneStateProvider({
                       browserProfile={browserProfile}
                       onActivateFileSelection={focusFileSelectionDirectly}
                       onCloseFileSelection={closeFileTabDirect}
+                      onCloseFlowTab={closeFlowTab}
                       onBottomOpenChange={setBottomOpen}>
                       <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
                         <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
@@ -1946,6 +1975,15 @@ function AgentBrowserRightPanel({
       target={target}
       isHostActive={active}
       onAnnotationSaved={handleAnnotationSaved}
+      onActivatePage={
+        group && workbench
+          ? (targetPageId) => {
+              const targetKey = `browser:${targetPageId}`
+              const ownerGroup = getTabGroup(workbench.dockStateRef.current, targetKey)
+              workbench.activateTabInGroup(ownerGroup ?? group, targetKey)
+            }
+          : undefined
+      }
       toolbarActions={group ? undefined : <RightPanelHeaderControls canMaximize />}
       header={null}
       externalTabPrefix={tabPrefix}
@@ -2830,10 +2868,42 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
     setVisitedFiles(true)
   }
 
+  const { rightWidthCustom, setRightWidthCustom } = workbench
+  const workbenchSizingPolicy = useMemo<RightPaneSizingPolicy | undefined>(
+    () =>
+      isNonWorkbench
+        ? undefined
+        : {
+            resolveMinWidth: ({ mainRegionWidth, minWidth }) =>
+              mainRegionWidth === null ||
+              mainRegionWidth >= WORKBENCH_RIGHT_MIN_WIDTH + WORKBENCH_RIGHT_CONVERSATION_MIN_WIDTH
+                ? Math.max(minWidth, WORKBENCH_RIGHT_MIN_WIDTH)
+                : minWidth,
+            resolveDefaultWidth: ({ mainRegionWidth, storedWidth, minWidth, maxWidth, cacheKey }) => {
+              if (isWorkbenchRightWidthCustomized(rightWidthCustom, storedWidth)) return undefined
+              return resolveWorkbenchRightWidth(
+                mainRegionWidth ?? 0,
+                null,
+                {
+                  cacheKey,
+                  windowCacheKey: getRightPaneWindowCacheKey(cacheKey),
+                  minWidth,
+                  maxWidth
+                },
+                true
+              )
+            },
+            resetWidth: ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH,
+            onUserCommitWidth: () => setRightWidthCustom(true),
+            onResetWidth: () => setRightWidthCustom(false)
+          },
+    [isNonWorkbench, rightWidthCustom, setRightWidthCustom]
+  )
+
   return (
     <>
       <RightPanelViewport
-        useWorkbenchSizing={!isNonWorkbench}
+        sizingPolicy={workbenchSizingPolicy}
         dockDragActive={workbench.dockDrag.active}
         onMainRegionSizeChange={workbench.setMainRegionSize}>
         {isNonWorkbench ? (
@@ -2872,6 +2942,13 @@ const AgentRightPaneBottomViewport = memo(function AgentRightPaneBottomViewport(
       open={bottomOpen}
       maximized={bottomMaximized}
       dockDragActive={workbench.dockDrag.active}
+      height={workbench.bottomHeight}
+      onHeightChange={workbench.setBottomHeight}
+      minHeight={WORKBENCH_BOTTOM_MIN_HEIGHT}
+      minMainContentHeight={WORKBENCH_BOTTOM_CONVERSATION_MIN_HEIGHT}
+      defaultHeightRatio={WORKBENCH_BOTTOM_DEFAULT_RATIO}
+      closeDragOvershoot={WORKBENCH_BOTTOM_CLOSE_DRAG_OVERSHOOT}
+      dataUi="part:conversation-bottom-workbench"
       onDragClose={() => workbench.closeGroupAndRestoreFocus('bottom')}>
       {bottomOpen && renderCtx && (
         <AgentWorkbenchGroupPane

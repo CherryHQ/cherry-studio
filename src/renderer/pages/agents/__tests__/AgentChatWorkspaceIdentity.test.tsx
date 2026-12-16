@@ -44,10 +44,12 @@ vi.mock('../components/AgentRightPane', () => ({
   AgentRightPane: {
     Scope: ({ children }: PropsWithChildren) => <>{children}</>,
     Viewport: () => null,
+    BottomViewport: () => null,
     Shortcuts: () => null
   },
   AgentTaskProgressCapsule: () => null,
-  useOptionalAgentRightPaneActions: () => undefined
+  useOptionalAgentRightPaneActions: () => undefined,
+  useOptionalAgentWorkbench: () => null
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({

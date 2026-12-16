@@ -14,7 +14,7 @@ import {
   TriangleAlert,
   Waypoints
 } from 'lucide-react'
-import { Activity, type ReactNode, use, useMemo, useRef, useState } from 'react'
+import { Activity, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface } from '@cherrystudio/ui'
@@ -29,7 +29,7 @@ import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services
 import { getFileIconName } from '@renderer/utils/fileIconName'
 import { cn } from '@renderer/utils/style'
 
-import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceTabs'
+import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import { useAgentWorkbench, type WorkbenchOpenTab } from './AgentWorkbenchContext'
 import { WorkbenchHeaderTrailing } from './AgentWorkbenchHeader'
 import { AgentWorkbenchLauncher } from './AgentWorkbenchLauncher'
@@ -198,6 +198,7 @@ function WorkbenchGroupPaneInner({
   const slot = use(HeaderSlotContext)
   const prefix = useResourceTabPrefix()
   const batchRunningRef = useRef(false)
+  const pendingKeyboardFocusRef = useRef(false)
   const [closingBatch, setClosingBatch] = useState(false)
 
   const { dockState, tabMap, feasibility, dockDrag } = workbench
@@ -247,20 +248,36 @@ function WorkbenchGroupPaneInner({
   })
   const fileMenus = useArtifactPaneMenus({ workspacePath, onAttachPathToContext: attachPathToContext })
 
+  const currentSessionIdRef = useRef(terminal.sessionId)
+  currentSessionIdRef.current = terminal.sessionId
+
   const closeMany = async (targets: readonly string[]) => {
     if (batchRunningRef.current) return
+    const batchSessionId = terminal.sessionId
     batchRunningRef.current = true
     setClosingBatch(true)
     try {
       for (const targetKey of targets) {
+        if (currentSessionIdRef.current !== batchSessionId) break
         const closed = await workbench.closeTabKey(targetKey)
-        if (!closed) break
+        if (!closed || currentSessionIdRef.current !== batchSessionId) break
       }
     } finally {
       batchRunningRef.current = false
       setClosingBatch(false)
     }
   }
+
+  useEffect(() => {
+    if (!pendingKeyboardFocusRef.current) return
+    pendingKeyboardFocusRef.current = false
+    if (!isGroupOpen || !activeKey || isNewTabKey(activeKey)) return
+    const targetId = `${prefix}-${activeKey}`
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(targetId)?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activeKey, isGroupOpen, prefix])
 
   const oppositeGroup = oppositeDockGroup(group)
   const oppositeFeasible = feasibility[oppositeGroup].feasible
@@ -311,8 +328,14 @@ function WorkbenchGroupPaneInner({
                 panelId={activeKey?.startsWith('browser:') ? `${prefix}-browser-content` : undefined}
                 triggerClassName="font-normal data-[state=active]:font-medium"
                 onActivate={(key) => workbench.activateTabInGroup(group, key)}
-                onClose={(key) => {
-                  if (!batchRunningRef.current) void workbench.closeTabKey(key)
+                onClose={(key, keyboard) => {
+                  if (batchRunningRef.current) return
+                  if (keyboard && key === activeKey) {
+                    pendingKeyboardFocusRef.current = true
+                  }
+                  void workbench.closeTabKey(key).then((closed) => {
+                    if (!closed) pendingKeyboardFocusRef.current = false
+                  })
                 }}
                 onTabPointerDown={(key, event) => {
                   if (!isNewTabKey(key)) dockDrag.startTabDrag(key, group, event)

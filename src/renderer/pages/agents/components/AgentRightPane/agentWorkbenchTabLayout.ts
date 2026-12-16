@@ -333,12 +333,14 @@ export function activateWorkbenchTabInGroup(
   const currentList = state.orderByGroup[group]
   const nextList = currentList.includes(tabKey) ? currentList : [...currentList, tabKey]
   const nextOpen = { ...state.openByGroup, [group]: true }
+  const nextMaximized = state.maximizedGroup && state.maximizedGroup !== group ? null : state.maximizedGroup
 
   return {
     ...state,
     orderByGroup: { ...state.orderByGroup, [group]: nextList },
     activeKeyByGroup: { ...state.activeKeyByGroup, [group]: tabKey },
     openByGroup: nextOpen,
+    maximizedGroup: nextMaximized,
     lastFocusedGroup: group,
     preferredOpenGroups: nextOpen
   }

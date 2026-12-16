@@ -17,6 +17,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
+import { cacheService } from '@data/CacheService'
+import { useSharedCacheValue } from '@data/hooks/useCache'
+import { usePreference } from '@data/hooks/usePreference'
 import type { ArtifactPaneFileSelection } from '@renderer/components/chat/panes/ArtifactPane'
 import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import {
@@ -30,31 +33,18 @@ import {
   ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH,
   getRightPaneWindowCacheKey
 } from '@renderer/components/chat/shell/paneLayout'
-import {
-  computeTabDockPreviewBounds,
-  evaluateWorkbenchDockFeasibility,
-  isWorkbenchRightWidthCustomized,
-  type MainRegionSize,
-  resolveDockedBottomHeight,
-  resolveTabDockDragTarget,
-  resolveWorkbenchRightWidth,
-  shouldAutoCollapseDockedWorkbench,
-  type WorkbenchDockFeasibility,
-  type WorkbenchPreviewBounds,
-  type WorkbenchTabDragLayout,
-  type WorkbenchTabDropTarget,
-  WORKBENCH_RIGHT_CONVERSATION_MIN_WIDTH,
-  WORKBENCH_RIGHT_MIN_WIDTH
-} from '@renderer/components/chat/shell/workbenchDockLayout'
 import type { PluginRightPanelLauncherMeta } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
-import { usePersistCache } from '@renderer/data/hooks/useCache'
-import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import {
   type AgentBrowserResource,
   agentBrowserRuntimeService as browserRuntime
 } from '@renderer/services/AgentBrowserRuntimeService'
+import {
+  AGENT_WORKBENCH_TAB_GROUPS_EMPTY_KEY,
+  agentWorkbenchTabGroupsKey,
+  isValidAgentWorkbenchSessionKeySegment
+} from '@shared/data/cache/agentWorkbenchTabGroups'
 import type { AgentWorkbenchConfig, AgentWorkbenchHintsConfig } from '@shared/data/preference/preferenceTypes'
 import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 import type { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
@@ -96,6 +86,22 @@ import {
   type WorkbenchDockGroup,
   type WorkbenchDockState
 } from './agentWorkbenchTabLayout'
+import {
+  computeTabDockPreviewBounds,
+  evaluateWorkbenchDockFeasibility,
+  isWorkbenchRightWidthCustomized,
+  type MainRegionSize,
+  resolveDockedBottomHeight,
+  resolveTabDockDragTarget,
+  resolveWorkbenchRightWidth,
+  shouldAutoCollapseDockedWorkbench,
+  type WorkbenchDockFeasibility,
+  type WorkbenchPreviewBounds,
+  type WorkbenchTabDragLayout,
+  type WorkbenchTabDropTarget,
+  WORKBENCH_RIGHT_CONVERSATION_MIN_WIDTH,
+  WORKBENCH_RIGHT_MIN_WIDTH
+} from './workbenchDockLayout'
 
 export type WorkbenchActiveHint = 'launcher' | 'terminal-dock' | null
 
@@ -205,6 +211,10 @@ export interface AgentWorkbenchContextValue {
   readonly disableAllTips: () => void
   readonly dockDrag: WorkbenchTabDragState
   readonly workbenchToggleRef: RefObject<HTMLButtonElement | null>
+  readonly rightWidthCustom: boolean
+  readonly setRightWidthCustom: (custom: boolean) => void
+  readonly bottomHeight: number | null
+  readonly setBottomHeight: (height: number | null) => void
   readonly setMainRegionSize: (size: MainRegionSize | null) => void
   readonly setShortcutsBrowserEnabled: (enabled: boolean | undefined) => void
   readonly toggleWorkbench: () => void
@@ -390,6 +400,7 @@ export interface AgentWorkbenchProviderProps {
     | typeof WebviewSecurityProfile.AgentHtmlArtifact
   onActivateFileSelection: (file: ArtifactPaneFileSelection) => void
   onCloseFileSelection: (file: ArtifactPaneFileSelection, options?: { skipPrompt?: boolean }) => Promise<boolean>
+  onCloseFlowTab?: (toolCallId: string) => void
   onBottomOpenChange?: (open: boolean) => void
   children: ReactNode
 }
@@ -409,6 +420,7 @@ export function AgentWorkbenchProvider({
   browserProfile,
   onActivateFileSelection,
   onCloseFileSelection,
+  onCloseFlowTab,
   onBottomOpenChange,
   children
 }: AgentWorkbenchProviderProps) {
@@ -421,7 +433,9 @@ export function AgentWorkbenchProvider({
   const [rawWorkbenchConfig, setRawWorkbenchConfig] = usePreference('agent.workbench.config')
   const [rawHints, setRawHints] = usePreference('agent.workbench.hints')
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
-  const [allSessionTabGroups, setAllSessionTabGroups] = usePersistCache('ui.agent.workbench.tab_groups')
+  const sessionTabGroupsKey =
+    sessionId && isValidAgentWorkbenchSessionKeySegment(sessionId) ? agentWorkbenchTabGroupsKey(sessionId) : null
+  const rawSavedForSession = useSharedCacheValue(sessionTabGroupsKey ?? AGENT_WORKBENCH_TAB_GROUPS_EMPTY_KEY)
 
   const [rawRightWidthCustom, setRawRightWidthCustom] = useWindowScopedPersistCache(
     'ui.agent.workbench.right_width_custom',
@@ -456,13 +470,12 @@ export function AgentWorkbenchProvider({
   )
 
   const savedForSession = useMemo<PersistedSessionTabGroups | null>(() => {
-    if (!sessionId || !allSessionTabGroups) return null
-    const raw = allSessionTabGroups[sessionId]
-    return raw ?? null
-  }, [allSessionTabGroups, sessionId])
+    if (!sessionTabGroupsKey || !rawSavedForSession) return null
+    return rawSavedForSession
+  }, [rawSavedForSession, sessionTabGroupsKey])
 
-  const allSessionTabGroupsRef = useRef(allSessionTabGroups)
-  allSessionTabGroupsRef.current = allSessionTabGroups
+  const hasLocalMutationForSessionRef = useRef(false)
+  const suppressLateHydrationRef = useRef(false)
   const hydratedPlacementRef = useRef<PersistedSessionTabGroups | null>(savedForSession)
 
   const [trackedSessionId, setTrackedSessionId] = useState<string | null | undefined>(sessionId)
@@ -499,6 +512,7 @@ export function AgentWorkbenchProvider({
   if (trackedSessionId !== sessionId) {
     const prevTrackedSessionId = trackedSessionId
     setTrackedSessionId(sessionId)
+    hasLocalMutationForSessionRef.current = false
     setTerminalPlaceholderActive(false)
     setFilesPlaceholderActive(false)
     setBrowserPlaceholderActive(false)
@@ -523,6 +537,7 @@ export function AgentWorkbenchProvider({
       !savedForSession && !recoveredLostSession && dockState.openByGroup.right && panel.activePanelId === 'files'
         ? fileTabs.filter((tab) => tab.previewType !== 'file')
         : []
+    suppressLateHydrationRef.current = recoveredLostSession || keptWorkspaceFiles.length > 0
     if (recoveredLostSession) {
       pendingRestorableToolIdsRef.current = new Set()
       pendingRestoreOpenRef.current = { right: false, bottom: false }
@@ -557,6 +572,29 @@ export function AgentWorkbenchProvider({
       hydratedPlacementRef.current = savedForSession
       setDockState(createInitialWorkbenchDockState(savedForSession))
     }
+  } else if (
+    sessionId &&
+    savedForSession &&
+    hydratedPlacementRef.current === null &&
+    !hasLocalMutationForSessionRef.current &&
+    !suppressLateHydrationRef.current
+  ) {
+    const restoredReady = extractRestorableToolTabIds(
+      savedForSession,
+      pluginCapabilities,
+      panelActions.canOpen('trace'),
+      panelActions.canOpen('changes')
+    )
+    setOpenToolTabIds(restoredReady)
+    pendingRestorableToolIdsRef.current = new Set(
+      extractSavedToolCandidates(savedForSession).filter((id) => !restoredReady.includes(id))
+    )
+    pendingRestoreOpenRef.current = {
+      right: Boolean(savedForSession.rightOpen),
+      bottom: Boolean(savedForSession.bottomOpen)
+    }
+    hydratedPlacementRef.current = savedForSession
+    setDockState(createInitialWorkbenchDockState(savedForSession))
   }
 
   const dockStateRef = useRef(dockState)
@@ -590,24 +628,20 @@ export function AgentWorkbenchProvider({
 
   const persistDockState = useCallback(
     (nextState: WorkbenchDockState) => {
-      if (!sessionId) return
+      if (!sessionId || !isValidAgentWorkbenchSessionKeySegment(sessionId)) return
       const serialized = serializeWorkbenchDockState(nextState)
+      hasLocalMutationForSessionRef.current = true
       hydratedPlacementRef.current = serialized
-      const nextMap = {
-        ...allSessionTabGroupsRef.current,
-        [sessionId]: {
-          rightKeys: serialized.rightKeys ? [...serialized.rightKeys] : [],
-          bottomKeys: serialized.bottomKeys ? [...serialized.bottomKeys] : [],
-          rightActiveKey: serialized.rightActiveKey ?? null,
-          bottomActiveKey: serialized.bottomActiveKey ?? null,
-          rightOpen: Boolean(serialized.rightOpen),
-          bottomOpen: Boolean(serialized.bottomOpen)
-        }
-      }
-      allSessionTabGroupsRef.current = nextMap
-      setAllSessionTabGroups(nextMap)
+      cacheService.setShared(agentWorkbenchTabGroupsKey(sessionId), {
+        rightKeys: serialized.rightKeys ? [...serialized.rightKeys] : [],
+        bottomKeys: serialized.bottomKeys ? [...serialized.bottomKeys] : [],
+        rightActiveKey: serialized.rightActiveKey ?? null,
+        bottomActiveKey: serialized.bottomActiveKey ?? null,
+        rightOpen: Boolean(serialized.rightOpen),
+        bottomOpen: Boolean(serialized.bottomOpen)
+      })
     },
-    [sessionId, setAllSessionTabGroups]
+    [sessionId]
   )
 
   const [mainRegionSize, setMainRegionSize] = useState<MainRegionSize | null>(null)
@@ -1687,8 +1721,12 @@ export function AgentWorkbenchProvider({
     [persistDockState]
   )
 
+  const currentSessionIdRef = useRef(sessionId)
+  currentSessionIdRef.current = sessionId
+
   const closeTabKey = useCallback(
     async (tabKey: string, options?: { skipPrompt?: boolean }): Promise<boolean> => {
+      const targetSessionId = currentSessionIdRef.current
       if (isNewTabKey(tabKey)) {
         const next = closeWorkbenchTab(dockStateRef.current, tabKey)
         const remainingOpen = next.openByGroup.right || next.openByGroup.bottom
@@ -1701,11 +1739,6 @@ export function AgentWorkbenchProvider({
         return true
       }
 
-      pendingRestorableToolIdsRef.current?.delete(tabKey)
-      const owningGroup = getTabGroup(dockStateRef.current, tabKey)
-      if (owningGroup && pendingRestoreOpenRef.current) {
-        pendingRestoreOpenRef.current[owningGroup] = false
-      }
       const tab = tabMap.get(tabKey)
       if (!tab) return true
 
@@ -1714,27 +1747,37 @@ export function AgentWorkbenchProvider({
         terminal?.setTabs((current) => ({ ...current, fileBrowserOpen: false }))
       } else if (tab.kind === 'file') {
         const closed = await onCloseFileSelection(tab.file, options)
+        if (currentSessionIdRef.current !== targetSessionId) return false
         if (!closed) return false
       } else if (tab.kind === 'browser') {
         if (sessionId) browserRuntime.closePages(sessionId, [tab.pageId])
       } else if (tab.kind === 'browser-empty') {
         setBrowserPlaceholderActive(false)
       } else if (tab.kind === 'terminal') {
-        if (terminal) {
-          const result = await terminal.close(tab.id)
-          if (result === 'rejected' || result === 'cancelled') return false
-        }
+        if (!terminal) return false
+        const result = await terminal.close(tab.id)
+        if (currentSessionIdRef.current !== targetSessionId) return false
+        if (result !== 'closed') return false
       } else if (tab.kind === 'terminal-empty') {
         setTerminalPlaceholderActive(false)
       } else if (tab.kind === 'cleanup') {
         terminal?.closeCleanup(tab.record.id)
+      } else if (tab.kind === 'flow') {
+        onCloseFlowTab?.(tab.toolCallId)
       } else if (tab.kind === 'changes' || tab.kind === 'trace' || tab.kind === 'plugin') {
         setOpenToolTabIds((current) => current.filter((id) => id !== tabKey))
       }
 
-      let remainingOpen = false
+      if (currentSessionIdRef.current !== targetSessionId) return false
+
+      pendingRestorableToolIdsRef.current?.delete(tabKey)
+      const owningGroup = getTabGroup(dockStateRef.current, tabKey)
+      if (owningGroup && pendingRestoreOpenRef.current) {
+        pendingRestoreOpenRef.current[owningGroup] = false
+      }
+
       const next = closeWorkbenchTab(dockStateRef.current, tabKey)
-      remainingOpen = next.openByGroup.right || next.openByGroup.bottom
+      const remainingOpen = next.openByGroup.right || next.openByGroup.bottom
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
@@ -1743,7 +1786,7 @@ export function AgentWorkbenchProvider({
       }
       return true
     },
-    [onCloseFileSelection, persistDockState, restoreFocusToToggle, sessionId, tabMap, terminal]
+    [onCloseFileSelection, onCloseFlowTab, persistDockState, restoreFocusToToggle, sessionId, tabMap, terminal]
   )
 
   const notifyToolActivated = useCallback(
@@ -2382,6 +2425,10 @@ export function AgentWorkbenchProvider({
       disableAllTips,
       dockDrag,
       workbenchToggleRef,
+      rightWidthCustom,
+      setRightWidthCustom: setRawRightWidthCustom,
+      bottomHeight,
+      setBottomHeight: setRawBottomHeight,
       setMainRegionSize,
       setShortcutsBrowserEnabled: setShortcutsBrowserEnabledOverride,
       toggleWorkbench,
@@ -2414,6 +2461,7 @@ export function AgentWorkbenchProvider({
       activateTabInGroup,
       activeHint,
       availableTabs,
+      bottomHeight,
       browserControlEnabled,
       canTabMaximize,
       cleanupWarning,
@@ -2454,7 +2502,10 @@ export function AgentWorkbenchProvider({
       reportTerminalTabActivated,
       restoreDefaults,
       restoreDockedAll,
+      rightWidthCustom,
       sessionId,
+      setRawBottomHeight,
+      setRawRightWidthCustom,
       setToolHidden,
       tabMap,
       toggleGroupMaximized,
