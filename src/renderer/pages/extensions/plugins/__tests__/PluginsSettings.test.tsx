@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { type ReactElement, useEffect, useEffectEvent } from 'react'
+import { Activity, type ReactElement, useEffect, useEffectEvent } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -548,6 +548,66 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
       'fixture.other': { filter: 'closed' }
     })
+  })
+
+  it('waits for the current Activity refresh before saving edits after a missed clear', async () => {
+    const pluginId = 'builtin.vcs'
+    const key = 'git.injectAgentContext'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'VCS',
+          schema: [{ key, type: 'boolean', labelKey: 'Inject context', defaultValue: true }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    type Snapshot = { generation: number; values: Record<string, unknown> }
+    const refresh = Promise.withResolvers<Snapshot>()
+    const stale = Promise.withResolvers<Snapshot>()
+    const resumed = Promise.withResolvers<Snapshot>()
+    const save = Promise.withResolvers<void>()
+    const reads = [{ generation: 0, values: {} }, refresh.promise, stale.promise, resumed.promise]
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') return reads.shift()
+      if (route === 'plugin.settings.set') return save.promise
+      return undefined
+    }) as typeof ipcApi.request)
+    const tab = (visible: boolean) => (
+      <Activity mode={visible ? 'visible' : 'hidden'}>
+        <PluginSettingsDetail pluginId={pluginId} registry={registry} />
+      </Activity>
+    )
+    const view = render(tab(true))
+    const toggle = await screen.findByRole('switch', { name: '' })
+    expect(toggle).toBeChecked()
+    view.rerender(tab(false))
+    act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+    view.rerender(tab(true))
+    expect(screen.getByRole('switch', { name: '' })).toBe(toggle)
+    expect(toggle).toBeDisabled()
+    await userEvent.click(toggle)
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+
+    await act(async () => refresh.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeEnabled()
+    await userEvent.click(toggle)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', { pluginId, key, value: false, generation: 1 })
+
+    view.rerender(tab(false))
+    view.rerender(tab(true))
+    view.rerender(tab(false))
+    view.rerender(tab(true))
+    await act(async () => stale.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeDisabled()
+    await act(async () => resumed.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeEnabled()
+    expect(toggle).not.toBeChecked()
+    await act(async () => save.resolve())
   })
 
   it.each(['absent key', 'saved value'])('drops a focused pre-clear draft for %s', async (initialState) => {

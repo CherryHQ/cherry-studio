@@ -64,11 +64,20 @@ interface PluginSchemaFieldRowProps {
   readonly field: SettingsFieldSchema
   readonly value: unknown
   readonly generation: number
+  readonly disabled?: boolean
   readonly onEdit: (key: string, generation: number, editing: boolean) => void
   readonly onChange: (nextValue: unknown) => void
 }
 
-function PluginSchemaFieldRow({ pluginId, field, value, generation, onEdit, onChange }: PluginSchemaFieldRowProps) {
+function PluginSchemaFieldRow({
+  pluginId,
+  field,
+  value,
+  generation,
+  disabled,
+  onEdit,
+  onChange
+}: PluginSchemaFieldRowProps) {
   const { t } = usePluginNamespaceTranslation(pluginId)
   const resolvedValue = value !== undefined ? value : field.defaultValue
   const stringValue = typeof resolvedValue === 'string' ? resolvedValue : ''
@@ -127,10 +136,16 @@ function PluginSchemaFieldRow({ pluginId, field, value, generation, onEdit, onCh
       </div>
       <div className="shrink-0">
         {field.type === 'boolean' && (
-          <Switch size="sm" checked={Boolean(resolvedValue)} onCheckedChange={(checked) => onChange(checked)} />
+          <Switch
+            size="sm"
+            disabled={disabled}
+            checked={Boolean(resolvedValue)}
+            onCheckedChange={(checked) => onChange(checked)}
+          />
         )}
         {field.type === 'string' && (
           <Input
+            disabled={disabled}
             className={cn('h-8 text-sm', settingsControlClasses.field)}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
@@ -140,6 +155,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, generation, onEdit, onCh
         )}
         {field.type === 'number' && (
           <Input
+            disabled={disabled}
             type="number"
             className={cn('h-8 text-right text-sm tabular-nums', settingsControlClasses.compact)}
             value={draft}
@@ -148,7 +164,10 @@ function PluginSchemaFieldRow({ pluginId, field, value, generation, onEdit, onCh
           />
         )}
         {field.type === 'select' && (
-          <Select value={typeof resolvedValue === 'string' ? resolvedValue : ''} onValueChange={onChange}>
+          <Select
+            disabled={disabled}
+            value={typeof resolvedValue === 'string' ? resolvedValue : ''}
+            onValueChange={onChange}>
             <SelectTrigger size="sm" className={cn('h-8', settingsControlClasses.field)}>
               <SelectValue />
             </SelectTrigger>
@@ -210,7 +229,28 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const [subtitleExpanded, setSubtitleExpanded] = useState(false)
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
   const currentSettings = useRef(settings)
+  const [settingsReady, setSettingsReady] = useState(false)
+  const settingsReadyRef = useRef(false)
+  const activeSessionRef = useRef(0)
   const localEdits = useRef({ drafts: new Set<string>(), saves: 0, revision: 0 })
+
+  // Activity retains the form but disconnects clear notifications while hidden.
+  useLayoutEffect(() => {
+    const session = activeSessionRef.current + 1
+    activeSessionRef.current = session
+    settingsReadyRef.current = false
+    setSettingsReady(false)
+    localEdits.current.drafts.clear()
+    return () => {
+      activeSessionRef.current = session + 1
+      settingsReadyRef.current = false
+    }
+  }, [])
+
+  const markSettingsReady = useCallback(() => {
+    settingsReadyRef.current = true
+    setSettingsReady(true)
+  }, [])
 
   const updateSettings = useCallback((next: OutputFor<'plugin.settings.get'>) => {
     if (currentSettings.current?.generation !== next.generation) {
@@ -255,27 +295,25 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [pluginId, syncCachedPlugin])
 
   const reloadSettings = useCallback(async () => {
+    const session = activeSessionRef.current
     const edits = localEdits.current
     const { revision } = edits
     const startedDuringEdit = edits.drafts.size > 0 || edits.saves > 0
     try {
       const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
+      if (activeSessionRef.current !== session) return
       const current = currentSettings.current
       if (!loaded || (current && loaded.generation < current.generation)) return
       const latestEdits = localEdits.current
       // A read overlapping an edit can return the pre-edit snapshot after the save settles.
       const overlapsEdit =
         edits === latestEdits ? startedDuringEdit || latestEdits.revision !== revision : latestEdits.revision > 0
-      if (loaded.generation === current?.generation && overlapsEdit) return
-      updateSettings(loaded)
+      if (loaded.generation !== current?.generation || !overlapsEdit) updateSettings(loaded)
+      markSettingsReady()
     } catch {
       // Preserve current values on transient read failure.
     }
-  }, [pluginId, updateSettings])
-
-  useEffect(() => {
-    void reloadSettings()
-  }, [reloadSettings])
+  }, [pluginId, updateSettings, markSettingsReady])
 
   useEffect(() => {
     let active = true
@@ -306,8 +344,13 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
     clearPluginUiPersistCache(pluginId)
     updateSettings({ generation: event.generation, values: {} })
+    markSettingsReady()
     void reloadSettings()
   })
+
+  useEffect(() => {
+    void reloadSettings()
+  }, [reloadSettings])
 
   useIpcOn('plugin.state_changed', (summary) => {
     if (summary.id !== pluginId) return
@@ -326,6 +369,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   })
 
   const handleSettingEdit = useCallback((key: string, generation: number, editing: boolean) => {
+    if (!settingsReadyRef.current) return
     if (currentSettings.current?.generation !== generation) return
     const edits = localEdits.current
     if (editing) {
@@ -337,6 +381,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [])
 
   const handleSettingChange = async (key: string, nextValue: unknown, generation: number) => {
+    if (!settingsReadyRef.current) return
     if (!isValidPluginSettingKey(key)) {
       toast.error({ title: t('common.save_failed') })
       return
@@ -750,6 +795,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                     field={field}
                     value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
                     generation={settings.generation}
+                    disabled={!settingsReady}
                     onEdit={handleSettingEdit}
                     onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
                   />
