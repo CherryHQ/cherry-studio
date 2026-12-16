@@ -11,6 +11,14 @@ import {
   useSyncExternalStore
 } from 'react'
 
+import type {
+  DiffAnnotationSide,
+  DiffFileHunk,
+  DiffLineAnnotation,
+  DiffLineRange,
+  DiffViewSource
+} from '@cherrystudio/protocol/ui/diff'
+
 import {
   assertValidPluginId,
   assertValidPluginSettingKey,
@@ -19,7 +27,15 @@ import {
   toDisposable
 } from '../shared'
 
-export type { AnyContractRouter, ContractRouterClient }
+export type {
+  AnyContractRouter,
+  ContractRouterClient,
+  DiffAnnotationSide,
+  DiffFileHunk,
+  DiffLineAnnotation,
+  DiffLineRange,
+  DiffViewSource
+}
 
 /**
  * Domain-owned typed Slot Token. Core `/ui` stays agnostic of concrete host
@@ -522,6 +538,25 @@ export interface PluginHostActions {
   openExternalUrl(url: string): Promise<void>
 }
 
+export interface PluginDiffViewProps<TAnnotation = unknown> {
+  readonly source: DiffViewSource
+  readonly diffStyle?: 'unified' | 'split'
+  readonly overflow?: 'scroll' | 'wrap'
+  readonly diffIndicators?: 'classic' | 'bars' | 'none'
+  readonly lineDiffType?: 'word-alt' | 'word' | 'char' | 'none'
+  readonly disableFileHeader?: boolean
+  readonly disableLineNumbers?: boolean
+  readonly hunkSeparators?: 'simple' | 'metadata' | 'line-info' | 'line-info-basic'
+  readonly enableLineSelection?: boolean
+  readonly lineAnnotations?: readonly DiffLineAnnotation<TAnnotation>[]
+  readonly renderAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
+  readonly onGutterAction?: (range: DiffLineRange) => void
+  readonly emptyMessage?: string
+  readonly className?: string
+  readonly fontSize?: number
+  readonly lineHeight?: number
+}
+
 export interface PluginUiHostBridge {
   useHostActions(): PluginHostActions
   invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
@@ -533,6 +568,7 @@ export interface PluginUiHostBridge {
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
+  readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
 }
 
 const PluginUiHostContext = createContext<PluginUiHostBridge | null>(null)
@@ -638,4 +674,11 @@ export function usePluginTranslation(explicitPluginId?: string): {
   const bridge = useRequiredHostBridge()
   const pluginId = useCurrentPluginId(explicitPluginId)
   return bridge.useTranslation(pluginId)
+}
+
+export function PluginDiffView<TAnnotation = unknown>(props: PluginDiffViewProps<TAnnotation>): ReactNode {
+  const bridge = useRequiredHostBridge()
+  const DiffView = bridge.DiffViewComponent
+  if (!DiffView) return null
+  return createElement(DiffView, props as PluginDiffViewProps<unknown>)
 }

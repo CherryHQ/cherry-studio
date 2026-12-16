@@ -11,6 +11,7 @@ import {
   defineUiPlugin,
   getPluginContextKey,
   getPluginI18nNamespace,
+  PluginDiffView,
   PluginScopeProvider,
   UiPluginRegistry,
   usePluginContextKey,
@@ -28,6 +29,7 @@ import {
 import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
+import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
 
@@ -844,5 +846,78 @@ describe('Renderer plugin host bridges', () => {
     )
     expect(screen.queryByText('sidebar page crash')).not.toBeInTheDocument()
     spy.mockRestore()
+  })
+
+  it('renders PluginDiffView inside CherryPluginUiHostProvider with lazy host diff surface and line annotations', async () => {
+    const prevWorker = globalThis.Worker
+    const prevReplaceSync = globalThis.CSSStyleSheet?.prototype?.replaceSync
+    vi.stubGlobal('Worker', undefined)
+    if (typeof CSSStyleSheet !== 'undefined') {
+      CSSStyleSheet.prototype.replaceSync = () => {}
+    }
+    try {
+      const registry = new UiPluginRegistry()
+      const DummyIcon = () => null
+      const onGutterAction = vi.fn()
+
+      function DiffPluginPage() {
+        return (
+          <PluginDiffView<{ text: string }>
+            source={{
+              kind: 'patch',
+              filePath: 'src/sample.ts',
+              patch:
+                'diff --git a/src/sample.ts b/src/sample.ts\n--- a/src/sample.ts\n+++ b/src/sample.ts\n@@ -1,1 +1,1 @@\n-oldLine\n+newLine\n'
+            }}
+            lineAnnotations={[{ side: 'additions', lineNumber: 1, metadata: { text: 'Inline review note' } }]}
+            renderAnnotation={(annotation) => (
+              <span data-testid="plugin-diff-annotation">{annotation.metadata.text}</span>
+            )}
+            onGutterAction={onGutterAction}
+          />
+        )
+      }
+
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'fixture.diff-page',
+          setup(ctx) {
+            ctx.slots.register(appSidebarPageSlot, {
+              id: 'diff',
+              titleKey: 'page.diff',
+              icon: DummyIcon,
+              component: DiffPluginPage
+            })
+          }
+        })
+      )
+
+      const mockCodeStyle = {
+        highlightRange: vi.fn(),
+        cleanupTokenizers: vi.fn(),
+        highlightCode: vi.fn(async (code: string) => code),
+        renderMarkdown: vi.fn(async (code: string) => code),
+        codeThemes: ['github-light', 'github-dark'] as [string, string],
+        activeCodeTheme: 'github-light',
+        activeCmTheme: 'light' as never,
+        requestCmTheme: vi.fn(),
+        isCodeThemeDark: false
+      }
+
+      render(
+        <CodeStyleContext value={mockCodeStyle}>
+          <CherryPluginUiHostProvider>
+            <PluginAppPage pluginId="fixture.diff-page" pageId="diff" registry={registry} />
+          </CherryPluginUiHostProvider>
+        </CodeStyleContext>
+      )
+
+      await waitFor(() => expect(screen.getByTestId('plugin-diff-annotation')).toHaveTextContent('Inline review note'))
+    } finally {
+      vi.stubGlobal('Worker', prevWorker)
+      if (typeof CSSStyleSheet !== 'undefined' && prevReplaceSync) {
+        CSSStyleSheet.prototype.replaceSync = prevReplaceSync
+      }
+    }
   })
 })

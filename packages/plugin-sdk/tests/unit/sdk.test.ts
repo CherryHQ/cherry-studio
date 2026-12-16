@@ -32,6 +32,8 @@ import {
   getPluginContextKey,
   getPluginI18nNamespace,
   normalizePluginLocale,
+  PluginDiffView,
+  type PluginDiffViewProps,
   type PluginI18nChangeEvent,
   type PluginUiHostBridge,
   PluginUiHostProvider,
@@ -633,5 +635,50 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
 
     expect(outsideBridge).toBeNull()
     expect(insideBridge).toBe(hostBridge)
+  })
+
+  it('delegates PluginDiffView props to bridge.DiffViewComponent and renders nothing when omitted', () => {
+    const receivedProps: PluginDiffViewProps<unknown>[] = []
+    const DiffViewComponent = (props: PluginDiffViewProps<unknown>) => {
+      receivedProps.push(props)
+      return createElement('div', { 'data-diff-style': props.diffStyle }, props.source.filePath)
+    }
+
+    const baseBridge: PluginUiHostBridge = {
+      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: () => ({ t: (key) => key })
+    }
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(PluginUiHostProvider, {
+        bridge: baseBridge,
+        children: createElement(PluginDiffView, {
+          source: { kind: 'patch', filePath: 'src/a.ts', patch: '@@ -1 +1 @@\n-a\n+b' }
+        })
+      })
+    )
+    expect(emptyHtml).toBe('')
+
+    const annotation = { side: 'additions' as const, lineNumber: 1, metadata: { label: 'note' } }
+    const html = renderToStaticMarkup(
+      createElement(PluginUiHostProvider, {
+        bridge: { ...baseBridge, DiffViewComponent },
+        children: createElement(PluginDiffView<{ label: string }>, {
+          source: { kind: 'patch', filePath: 'src/a.ts', patch: '@@ -1 +1 @@\n-a\n+b' },
+          diffStyle: 'split',
+          lineAnnotations: [annotation],
+          renderAnnotation: (item) => item.metadata.label
+        })
+      })
+    )
+    expect(html).toContain('data-diff-style="split"')
+    expect(html).toContain('src/a.ts')
+    expect(receivedProps).toHaveLength(1)
+    expect(receivedProps[0].lineAnnotations).toEqual([annotation])
+    expect(receivedProps[0].renderAnnotation?.({ ...annotation, metadata: { label: 'note' } })).toBe('note')
   })
 })
