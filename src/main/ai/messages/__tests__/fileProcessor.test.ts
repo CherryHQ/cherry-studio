@@ -249,7 +249,9 @@ describe('attachment image padding', () => {
 
   it('retains the original when the planned animation exceeds the pixel budget', async () => {
     const part = partFor(await input(4, 4))
-    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockResolvedValueOnce({
+    // Both the byte-budget probe and the pad probe read metadata: the planned
+    // animation exceeds the pixel budget at each stage, so the original is kept.
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockResolvedValue({
       format: 'png',
       width: 4,
       height: 4,
@@ -642,5 +644,39 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
     expect(error.message).toContain('big-photo.png')
     expect(error.message).toContain('MiB')
     expect(error.maxBytes).toBe(MODEL_IMAGE_MAX_BYTES)
+  })
+
+  it('fails closed when clamping an over-cap image throws', async () => {
+    const noisy = await makeNoisyPng(2000)
+    expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockRejectedValueOnce(new Error('Input pixels exceed limit'))
+    try {
+      const part = filePart({
+        url: `data:image/png;base64,${noisy.toString('base64')}`,
+        mediaType: 'image/png',
+        filename: 'huge.png'
+      })
+      const error = await materializeNativeFilePart(part).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(AttachmentImageTooLargeError)
+      expect((error as AttachmentImageTooLargeError).filename).toBe('huge.png')
+    } finally {
+      metadata.mockRestore()
+    }
+  })
+
+  it('uses the original bytes when clamping a within-cap image fails', async () => {
+    const small = await sharp({ create: { width: 48, height: 48, channels: 3, background: '#808080' } })
+      .png()
+      .toBuffer()
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockRejectedValueOnce(new Error('decoder quirk'))
+    try {
+      const out = await materializeNativeFilePart(
+        filePart({ url: `data:image/png;base64,${small.toString('base64')}`, mediaType: 'image/png' })
+      )
+      expect(out).not.toBeNull()
+      expect(Buffer.from(out!.url.split(',')[1], 'base64')).toEqual(small)
+    } finally {
+      metadata.mockRestore()
+    }
   })
 })

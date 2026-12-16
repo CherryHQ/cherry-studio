@@ -38,6 +38,35 @@ async function makeTwoTonePng(): Promise<Buffer> {
     .toBuffer()
 }
 
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    table[n] = c
+  }
+  return table
+})()
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+/** Mark a static PNG as animated by inserting an `acTL` chunk after `IHDR`. */
+function withAnimationHeader(base: Buffer, numFrames: number): Buffer {
+  const ihdrLength = base.readUInt32BE(8)
+  const insertAt = 8 + 12 + ihdrLength
+  const chunk = Buffer.alloc(8 + 8 + 4)
+  chunk.writeUInt32BE(8, 0)
+  chunk.write('acTL', 4, 'latin1')
+  chunk.writeUInt32BE(numFrames, 8)
+  chunk.writeUInt32BE(0, 12)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 16)), 16)
+  return Buffer.concat([base.subarray(0, insertAt), chunk, base.subarray(insertAt)])
+}
+
 describe('transcodeToEntityWebp', () => {
   it('normalizes arbitrary image bytes to WebP', async () => {
     const out = await transcodeToEntityWebp(new Uint8Array(PNG_1X1))
@@ -68,6 +97,22 @@ describe('clampImageForModel', () => {
 
   it('returns null for an image that already fits, so callers can skip re-encoding', async () => {
     await expect(clampImageForModel(new Uint8Array(PNG_1X1))).resolves.toBeNull()
+  })
+
+  it('applies EXIF orientation to the pixels so the photo is not shown rotated', async () => {
+    // Stored 3000×100 with orientation 6 displays as 100×3000 portrait.
+    const stored = await sharp({ create: { width: 3000, height: 100, channels: 3, background: '#ff0000' } })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+
+    const out = await clampImageForModel(stored, 2000)
+
+    expect(out).not.toBeNull()
+    const meta = await sharp(out!).metadata()
+    expect(meta).toMatchObject({ width: 67, height: 2000 })
+    // Normalized or stripped, but no longer claiming orientation 6.
+    expect([1, undefined]).toContain(meta.orientation)
   })
 
   it('throws on undecodable input', async () => {
@@ -118,6 +163,60 @@ describe('clampImageToByteBudget', () => {
     expect(after.format).toBe('png')
     expect(Math.max(after.width ?? 0, after.height ?? 0)).toBeLessThanOrEqual(2000)
     expect(Math.max(after.width ?? 0, after.height ?? 0)).toBeLessThan(2000)
+  })
+
+  it('checks the edge-only result against the byte cap before returning it', async () => {
+    // High-entropy palette input fits the byte cap but exceeds the edge cap;
+    // its full-color edge-clamped re-encode can exceed the cap, so the helper
+    // must keep shrinking instead of returning the inflated result.
+    const palette = await sharp(randomBytes(100 * 3000 * 3), { raw: { width: 100, height: 3000, channels: 3 } })
+      .png({ palette: true })
+      .toBuffer()
+    const edgeOnly = await clampImageForModel(palette, 2000)
+    // Guard: the fixture really expands through the edge-only path.
+    expect(edgeOnly!.length).toBeGreaterThan(palette.length)
+
+    const out = await clampImageToByteBudget(palette, palette.length, 2000)
+
+    expect(out).not.toBeNull()
+    expect(out!.length).toBeLessThanOrEqual(palette.length)
+    const meta = await sharp(out!).metadata()
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(2000)
+  })
+
+  it('applies EXIF orientation while shrinking toward the byte cap', async () => {
+    // Stored 2000×1000 with orientation 6 displays as 1000×2000 portrait.
+    const stored = await sharp(randomBytes(2000 * 1000 * 3), { raw: { width: 2000, height: 1000, channels: 3 } })
+      .jpeg({ quality: 100 })
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+    const out = await clampImageToByteBudget(stored, stored.length - 1, 2000)
+
+    expect(out).not.toBeNull()
+    expect(out!.length).toBeLessThanOrEqual(stored.length - 1)
+    const meta = await sharp(out!).metadata()
+    // Displayed 1000×2000 portrait: the long edge stays vertical after rotation.
+    expect(meta).toMatchObject({ width: 1000, height: 2000 })
+    expect([1, undefined]).toContain(meta.orientation)
+  })
+
+  it('fails closed for an animated PNG needing work instead of dropping frames', async () => {
+    // Sharp reports one page for APNG input, so without the guard the 8300px
+    // edge would resize to a single-frame PNG, silently losing the animation.
+    const base = await sharp({ create: { width: 8300, height: 20, channels: 3, background: '#00ff00' } })
+      .png()
+      .toBuffer()
+    const apng = withAnimationHeader(base, 2)
+    expect((await sharp(apng).metadata()).pages ?? 1).toBe(1)
+
+    await expect(clampImageToByteBudget(apng)).rejects.toBeInstanceOf(ImageByteBudgetExceededError)
+  })
+
+  it('leaves a fitting animated PNG untouched so its frames survive', async () => {
+    const base = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#00ff00' } })
+      .png()
+      .toBuffer()
+    await expect(clampImageToByteBudget(withAnimationHeader(base, 2))).resolves.toBeNull()
   })
 
   it('preserves animation frames when downscaling an animated image', async () => {

@@ -369,6 +369,9 @@ async function prepareChatMessage<T extends UIMessage>(
           originalBytes: error.originalBytes
         })
         kept.push(oversizedImageNote(handle, error))
+        // Path-forwarding callers (agent runtimes) still route the file by
+        // local path downstream, so keep its reference alongside the note.
+        if (ctx.keepUnroutableFileParts) kept.push(part)
         continue
       }
       logger.error('Failed to prepare attached file', error as Error, { messageId: message.id, displayName })

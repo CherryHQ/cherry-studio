@@ -64,7 +64,9 @@ export async function clampImageForModel(
   const { width, height } = await image.metadata()
   if (!width || !height) throw new Error('could not read image dimensions')
   if (width <= maxEdge && height <= maxEdge) return null
-  return image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).toBuffer()
+  // `.rotate()` applies the EXIF orientation to the pixels: the re-encode
+  // drops metadata, so without it a phone photo reaches the provider sideways.
+  return image.rotate().resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).toBuffer()
 }
 
 /** Thrown when an image still exceeds the per-image byte cap after downscaling to the floor. */
@@ -80,11 +82,46 @@ export class ImageByteBudgetExceededError extends Error {
 }
 
 /**
+ * Detect an animated PNG (APNG) by its `acTL` chunk, which precedes `IDAT`.
+ * Sharp excludes PNG from multi-page loading, so its probe reports one page
+ * for APNG input: resizing through sharp would silently drop every frame
+ * after the first. Callers fail closed instead.
+ */
+function isAnimatedPng(bytes: Uint8Array): boolean {
+  if (
+    bytes.length < 8 ||
+    bytes[0] !== 0x89 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x4e ||
+    bytes[3] !== 0x47 ||
+    bytes[4] !== 0x0d ||
+    bytes[5] !== 0x0a ||
+    bytes[6] !== 0x1a ||
+    bytes[7] !== 0x0a
+  ) {
+    return false
+  }
+  let offset = 8
+  while (offset + 8 <= bytes.length) {
+    const length =
+      bytes[offset] * 0x1000000 + bytes[offset + 1] * 0x10000 + bytes[offset + 2] * 0x100 + bytes[offset + 3]
+    const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7])
+    if (type === 'acTL') return true
+    // `acTL` precedes `IDAT`: reaching either means no animation header exists.
+    if (type === 'IDAT' || type === 'IEND') return false
+    if (length < 0 || offset + 12 + length > bytes.length) break
+    offset += 12 + length
+  }
+  return false
+}
+
+/**
  * Shrink an image until both the model-bound edge cap and the per-image byte
  * cap hold, preserving format and (for GIF/WebP) animation. Returns resized
  * bytes, or `null` when the input already satisfies both. Throws
  * {@link ImageByteBudgetExceededError} when the floor still exceeds the cap,
- * and throws on undecodable input (caller decides how to degrade).
+ * when an animated PNG would need a resize sharp cannot preserve, and on
+ * undecodable input (caller decides how to degrade).
  */
 export async function clampImageToByteBudget(
   bytes: Uint8Array,
@@ -103,20 +140,29 @@ export async function clampImageToByteBudget(
   const animated = (probe.pages ?? 1) > 1
   const fitsEdge = width <= maxEdge && height <= maxEdge
   if (bytes.length <= maxBytes && fitsEdge) return null
+  // APNG frames cannot survive a sharp resize, so an APNG needing work fails
+  // closed (caller degrades to a note / local path) instead of silently
+  // shipping its first frame.
+  if (isAnimatedPng(bytes)) throw new ImageByteBudgetExceededError(bytes.length, maxBytes)
   if (bytes.length <= maxBytes && !animated) {
     // Fast path for still images: only an oversized edge still needs work.
-    // Reuse the edge clamp so the dimension contract stays in one place.
-    return clampImageForModel(bytes, maxEdge)
+    // The edge clamp can inflate the encoding (indexed PNG → full-color), so
+    // a result still over budget falls through to the shrink loop below.
+    const edgeOnly = await clampImageForModel(bytes, maxEdge)
+    if (edgeOnly && edgeOnly.length <= maxBytes) return edgeOnly
   }
 
   let targetEdge = Math.min(Math.max(width, height), maxEdge)
   // Resize from the original each pass to avoid compounding quality loss.
-  for (let attempt = 0; attempt < 8; attempt++) {
+  // The loop always attempts the floor before giving up.
+  for (;;) {
     const resized = await sharp(bytes, {
       failOn: 'none',
       limitInputPixels: MAX_MODEL_INPUT_PIXELS,
       animated
     })
+      // Apply EXIF orientation before the metadata-stripping re-encode.
+      .rotate()
       .resize(targetEdge, targetEdge, { fit: 'inside', withoutEnlargement: true })
       .toBuffer()
     if (resized.length <= maxBytes) return resized
@@ -125,15 +171,6 @@ export async function clampImageToByteBudget(
     }
     targetEdge = Math.max(MIN_BYTE_BUDGET_EDGE, Math.floor(targetEdge * 0.8))
   }
-  const finalBytes = await sharp(bytes, {
-    failOn: 'none',
-    limitInputPixels: MAX_MODEL_INPUT_PIXELS,
-    animated
-  })
-    .resize(targetEdge, targetEdge, { fit: 'inside', withoutEnlargement: true })
-    .toBuffer()
-  if (finalBytes.length <= maxBytes) return finalBytes
-  throw new ImageByteBudgetExceededError(bytes.length, maxBytes)
 }
 
 /**

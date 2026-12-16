@@ -32,8 +32,36 @@ const logger = loggerService.withContext('ai:fileProcessor')
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
 const MAX_IMAGE_VALIDATIONS = 512
-/** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
+/** Total base64 payload retained: one 10 MiB result occupies ~13.3 MiB of base64. */
+const MAX_IMAGE_VALIDATION_BYTES = 33_554_432
+/** Larger payloads are recomputed per turn instead of retained process-wide. */
+const MAX_CACHED_IMAGE_URL_BYTES = 16_777_216
+/**
+ * Decisions by data URL digest: `null` rejects, otherwise carries the padded
+ * form's URL/mediaType.
+ */
 const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
+let imageValidationBytes = 0
+
+// The validation cache retains resized base64 URLs, so entries are evicted by
+// total retained bytes as well as count, and oversized payloads skip caching.
+function storeImageValidation(key: string, value: { url?: string; mediaType?: string } | null): void {
+  const previous = imageValidations.get(key)
+  if (previous !== undefined) {
+    imageValidationBytes -= previous?.url?.length ?? 0
+    imageValidations.delete(key)
+  }
+  if ((value?.url?.length ?? 0) > MAX_CACHED_IMAGE_URL_BYTES) return
+  imageValidations.set(key, value)
+  imageValidationBytes += value?.url?.length ?? 0
+  while (imageValidations.size > MAX_IMAGE_VALIDATIONS || imageValidationBytes > MAX_IMAGE_VALIDATION_BYTES) {
+    const oldest = imageValidations.keys().next().value
+    if (oldest === undefined) break
+    const evicted = imageValidations.get(oldest)
+    imageValidationBytes -= evicted?.url?.length ?? 0
+    imageValidations.delete(oldest)
+  }
+}
 const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
 const MAX_COMPRESSED_IMAGE_EDGE = 2000
 const MAX_LONG_SCREENSHOT_EDGE = 4096
@@ -273,11 +301,10 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
     )
   }
   const validated = await validateImage(normalized)
-  imageValidations.set(
+  storeImageValidation(
     key,
     validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
   )
-  if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
   return validated
 }
 
@@ -461,8 +488,8 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
     // before the tiny-image pad below (the pad only grows sub-15px images,
     // which are far under the byte cap). A shrunk image replaces the prepared
     // URL so history caching stores the sendable bytes.
+    const originalBytes = bytes.length
     try {
-      const originalBytes = bytes.length
       const clamped = await clampImageToByteBudget(bytes)
       if (clamped) {
         bytes = Buffer.from(clamped)
@@ -479,6 +506,11 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
     } catch (error) {
       if (error instanceof ImageByteBudgetExceededError) {
         throw new AttachmentImageTooLargeError(normalized.filename, error.originalBytes, error.maxBytes)
+      }
+      if (originalBytes > MODEL_IMAGE_MAX_BYTES) {
+        // Fail closed: the original already exceeds the provider cap, so
+        // forwarding it only moves the rejection to the provider.
+        throw new AttachmentImageTooLargeError(normalized.filename, originalBytes, MODEL_IMAGE_MAX_BYTES)
       }
       // Edge/byte clamping is best-effort: a failure here (e.g. decoder
       // quirk) falls through to the original bytes and the pad attempt below.

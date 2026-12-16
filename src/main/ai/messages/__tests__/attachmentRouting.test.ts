@@ -333,6 +333,26 @@ describe('prepareChatMessages — routing', () => {
     expect(text).toContain('per-image limit')
   })
 
+  it('keeps the managed file reference alongside the note for a path-forwarding caller', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'gif' })
+    const part = fileWithEntry('e1', 'big.gif', 'image/gif')
+    resolveMock.mockRejectedValueOnce(new AttachmentImageTooLargeError('big.gif', 19_948_980))
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'e1', handle: 'big.gif', displayName: 'big.gif' }],
+      nativeSupport: ALL,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    // The agent runtime routes the kept file part by local path downstream;
+    // the note alone would leave it with nothing readable.
+    expect(out.parts.filter((p) => p.type === 'file')).toEqual([part])
+    const text = textOf(out.parts).join(' ')
+    expect(text).toContain('big.gif')
+    expect(text).toContain('per-image limit')
+  })
+
   it('caps long text with a read_file pointer for tool models', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'txt' })
     extractMock.mockResolvedValueOnce('0123456789')
