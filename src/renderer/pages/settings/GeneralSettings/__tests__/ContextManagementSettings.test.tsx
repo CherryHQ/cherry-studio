@@ -6,6 +6,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { MIN_COMPRESS_THRESHOLD_PERCENT, MIN_TRUNCATE_THRESHOLD } from '@shared/data/types/contextSettings'
 
 const prefs = vi.hoisted(() => ({
+  model: undefined as { name: string; supportsChat: boolean } | undefined,
   state: {} as Record<string, unknown>,
   setters: {} as Record<string, ReturnType<typeof vi.fn>>
 }))
@@ -33,12 +34,14 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   )
 }))
 
-vi.mock('@renderer/hooks/useModel', () => ({ useModelById: () => ({ model: undefined }) }))
+vi.mock('@renderer/hooks/useModel', () => ({ useModelById: () => ({ model: prefs.model }) }))
 vi.mock('@renderer/hooks/useProvider', () => ({ useProviders: () => ({ providers: [] }) }))
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@renderer/components/DefaultModelSelector', () => ({
-  DefaultModelSelector: () => <div data-testid="compress-model-selector" />
+  DefaultModelSelector: ({ model, placeholder }: { model?: { name: string }; placeholder: string }) => (
+    <button type="button">{model?.name ?? placeholder}</button>
+  )
 }))
 
 import { ContextManagementSettings } from '../ContextManagementSettings'
@@ -46,6 +49,7 @@ import { ContextManagementSettings } from '../ContextManagementSettings'
 describe('ContextManagementSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    prefs.model = undefined
     prefs.state = {
       'chat.context_settings.enabled': true,
       'chat.context_settings.max_messages': null,
@@ -54,6 +58,22 @@ describe('ContextManagementSettings', () => {
       'chat.context_settings.compress.model_id': null,
       'chat.context_settings.compress.threshold_percent': 80
     }
+  })
+
+  it('flags a saved compression model rejected by the runtime without clearing the preference', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::decisions'
+    prefs.model = { name: 'Decisions 1.13', supportsChat: false }
+    const { rerender } = render(<ContextManagementSettings />)
+
+    expect(screen.getByRole('button', { name: 'Decisions 1.13' })).toBeEnabled()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'settings.models.context_management.compress_model_unavailable'
+    )
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+
+    prefs.model = { name: 'Decisions 1.13', supportsChat: true }
+    rerender(<ContextManagementSettings />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('writes the message limit and clears it back to unlimited', () => {

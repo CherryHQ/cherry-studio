@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import type { ReactElement } from 'react'
+import { Activity, type ReactElement, useEffect, useEffectEvent } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -98,9 +98,15 @@ vi.mock('@renderer/ipc', () => ({
     })
   },
   useIpcOn: (event: string, listener: (payload: unknown) => void) => {
-    const bucket = listeners.get(event) ?? new Set()
-    bucket.add(listener)
-    listeners.set(event, bucket)
+    const onEvent = useEffectEvent(listener)
+    useEffect(() => {
+      const bucket = listeners.get(event) ?? new Set()
+      bucket.add(onEvent)
+      listeners.set(event, bucket)
+      return () => {
+        bucket.delete(onEvent)
+      }
+    }, [event])
   }
 }))
 
@@ -201,7 +207,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(true)
 
       act(() => {
-        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 })
       })
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
         'fixture.other': { view: 'list' }
@@ -442,7 +448,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       }
       if (route === 'plugin.settings.get') {
         settingsReads += 1
-        return settingsReads === 1 ? { customPath: '/old/path' } : {}
+        return settingsReads === 1
+          ? { generation: 0, values: { customPath: '/old/path' } }
+          : { generation: 1, values: {} }
       }
       if (route === 'plugin.clear_data') return undefined
       return undefined
@@ -510,10 +518,12 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       }
       if (route === 'plugin.settings.get') {
         settingsReads += 1
-        return settingsReads === 1 ? { customPath: '/stale/path' } : {}
+        return settingsReads === 1
+          ? { generation: 0, values: { customPath: '/stale/path' } }
+          : { generation: 1, values: {} }
       }
       if (route === 'plugin.clear_data') {
-        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.partial', scope: 'data' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.partial', scope: 'data', generation: 1 })
         throw new Error('directory cleanup failed')
       }
       return undefined
@@ -539,6 +549,301 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
       'fixture.other': { filter: 'closed' }
     })
+  })
+
+  it('waits for the current Activity refresh before saving edits after a missed clear', async () => {
+    const pluginId = 'builtin.vcs'
+    const key = 'git.injectAgentContext'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'VCS',
+          schema: [{ key, type: 'boolean', labelKey: 'Inject context', defaultValue: true }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    type Snapshot = { generation: number; values: Record<string, unknown> }
+    const refresh = Promise.withResolvers<Snapshot>()
+    const stale = Promise.withResolvers<Snapshot>()
+    const resumed = Promise.withResolvers<Snapshot>()
+    const save = Promise.withResolvers<void>()
+    const reads = [{ generation: 0, values: {} }, refresh.promise, stale.promise, resumed.promise]
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') return reads.shift()
+      if (route === 'plugin.settings.set') return save.promise
+      return undefined
+    }) as typeof ipcApi.request)
+    const tab = (visible: boolean) => (
+      <Activity mode={visible ? 'visible' : 'hidden'}>
+        <PluginSettingsDetail pluginId={pluginId} registry={registry} />
+      </Activity>
+    )
+    const view = render(tab(true))
+    const toggle = await screen.findByRole('switch', { name: '' })
+    expect(toggle).toBeChecked()
+    view.rerender(tab(false))
+    act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+    view.rerender(tab(true))
+    expect(screen.getByRole('switch', { name: '' })).toBe(toggle)
+    expect(toggle).toBeDisabled()
+    await userEvent.click(toggle)
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+
+    await act(async () => refresh.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeEnabled()
+    await userEvent.click(toggle)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', { pluginId, key, value: false, generation: 1 })
+
+    view.rerender(tab(false))
+    view.rerender(tab(true))
+    view.rerender(tab(false))
+    view.rerender(tab(true))
+    await act(async () => stale.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeDisabled()
+    await act(async () => resumed.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeEnabled()
+    expect(toggle).not.toBeChecked()
+    await act(async () => save.resolve())
+  })
+
+  it.each(['absent key', 'saved value'])('drops a focused pre-clear draft for %s', async (initialState) => {
+    const pluginId = 'fixture.draft'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Draft',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: 'default' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const initialValues = initialState === 'saved value' ? { mode: 'saved' } : {}
+    const cleared = Promise.withResolvers<{ generation: number; values: Record<string, unknown> }>()
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') {
+        return settingsReads++ === 0 ? { generation: 0, values: initialValues } : cleared.promise
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue(initialValues.mode ?? 'default')
+
+    vi.useFakeTimers()
+    try {
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'discard me' } })
+      act(() => {
+        vi.advanceTimersByTime(249)
+      })
+      act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+
+      expect(screen.getByRole('textbox')).toHaveValue('default')
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      fireEvent.blur(screen.getByRole('textbox'))
+      expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep me' } })
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      expect(screen.getByRole('textbox')).toHaveValue('keep me')
+      act(() => {
+        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.other', scope: 'data', generation: 2 })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 })
+      })
+      expect(screen.getByRole('textbox')).toHaveValue('keep me')
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId,
+        key: 'mode',
+        value: 'keep me',
+        generation: 1
+      })
+      await act(async () => cleared.resolve({ generation: 1, values: {} }))
+      expect(screen.getByRole('textbox')).toHaveValue('keep me')
+
+      fireEvent.change(input, { target: { value: 'pending after clear' } })
+      act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+      expect(input).toHaveValue('pending after clear')
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId,
+        key: 'mode',
+        value: 'pending after clear',
+        generation: 1
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not save an untouched string with a null default after a settings refresh', async () => {
+    const pluginId = 'fixture.null-default'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Null Default',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: null }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') {
+        return settingsReads++ === 0 ? { generation: 0, values: { mode: 'saved' } } : { generation: 1, values: {} }
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('saved')
+    act(() => input.focus())
+    await act(async () => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+
+    fireEvent.blur(input)
+    expect(input).toHaveValue('')
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+  })
+
+  it('ignores obsolete snapshots and save failures during a confirming window reload', async () => {
+    const pluginId = 'fixture.confirming'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Confirming',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: 'default' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const oldSave = Promise.withResolvers<void>()
+    const oldRead = Promise.withResolvers<{ generation: number; values: Record<string, unknown> }>()
+    const confirmingRead = Promise.withResolvers<{ generation: number; values: Record<string, unknown> }>()
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: { generation?: number }) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') {
+        return [
+          { generation: 0, values: { mode: 'saved' } },
+          oldRead.promise,
+          { generation: 2, values: {} },
+          confirmingRead.promise
+        ][settingsReads++]
+      }
+      if (route === 'plugin.settings.set' && input?.generation === 0) return oldSave.promise
+      if (route === 'plugin.clear_data')
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 2 })
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('saved')
+    fireEvent.change(input, { target: { value: 'same edit' } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue('same edit')
+
+    act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+    expect(input).toHaveValue('default')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+    await user.click(screen.getByRole('menuitem', { name: /(clear data|清除数据)/i }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i })))
+    expect(input).toHaveValue('default')
+
+    fireEvent.change(input, { target: { value: 'same edit' } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue('same edit')
+    await act(async () => {
+      oldSave.reject(new Error('old save failed'))
+      oldRead.resolve({ generation: 1, values: { mode: 'obsolete snapshot' } })
+    })
+    expect(input).toHaveValue('same edit')
+
+    await act(async () => confirmingRead.resolve({ generation: 2, values: {} }))
+    expect(input).toHaveValue('same edit')
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+      pluginId,
+      key: 'mode',
+      value: 'same edit',
+      generation: 2
+    })
+  })
+
+  it('keeps the newer save after an older failure and applies a subsequent same-generation refresh', async () => {
+    const pluginId = 'fixture.refresh-after-save'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Refresh After Save',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: 'default' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const olderSave = Promise.withResolvers<void>()
+    let storedMode = 'initial value'
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: { value?: string }) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') return { generation: 0, values: { mode: storedMode } }
+      if (route === 'plugin.settings.set' && input?.value === 'older edit') return olderSave.promise
+      if (route === 'plugin.clear_data') throw new Error('clear failed before purge')
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('initial value')
+    fireEvent.change(input, { target: { value: 'older edit' } })
+    fireEvent.blur(input)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+      pluginId,
+      key: 'mode',
+      value: 'older edit',
+      generation: 0
+    })
+
+    fireEvent.change(input, { target: { value: 'newer edit' } })
+    await act(async () => fireEvent.blur(input))
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+      pluginId,
+      key: 'mode',
+      value: 'newer edit',
+      generation: 0
+    })
+    await act(async () => olderSave.reject(new Error('older save failed')))
+    expect(input).toHaveValue('newer edit')
+
+    storedMode = 'refreshed value'
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+    await user.click(screen.getByRole('menuitem', { name: /(clear data|清除数据)/i }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i })))
+    expect(input).toHaveValue('refreshed value')
   })
 
   it('keeps inert UI plugins inactive when plugin.list rejects or reports disabled, and activates only enabled plugins', async () => {
@@ -644,7 +949,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         ]
       }
       if (route === 'plugin.settings.get') {
-        return { maxRetries: 10 }
+        return { generation: 0, values: { maxRetries: 10 } }
       }
       return undefined
     }) as typeof ipcApi.request)
@@ -665,7 +970,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
         pluginId: 'fixture.number',
         key: 'maxRetries',
-        value: 0
+        value: 0,
+        generation: 0
       })
     })
   })
@@ -725,7 +1031,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       }
       if (route === 'plugin.install.confirm') return installedItem
       if (route === 'plugin.uninstall') return undefined
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -753,7 +1059,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     // Now render detail page for the installed external plugin
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.get') return installedItem
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       if (route === 'plugin.uninstall') return undefined
       return undefined
     }) as typeof ipcApi.request)
@@ -871,7 +1177,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.get') return itemWithIds
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1017,7 +1323,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         }
         return route === 'plugin.catalog' ? [longItem] : longItem
       }
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1096,7 +1402,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }
     vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: unknown) => {
       if (route === 'plugin.get' && (input as { pluginId?: string })?.pluginId === 'detail-only') return item
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1129,7 +1435,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') return [item]
       if (route === 'plugin.get') return pendingDetail
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 

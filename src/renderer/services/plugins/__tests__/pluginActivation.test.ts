@@ -367,11 +367,13 @@ describe('Plugin contribution lifetime', () => {
     }
   })
 
-  it('revokes replacements when their settings page is removed', () => {
+  it('restores replacement consent from settings and revokes it when the page is removed', async () => {
     const registry = new UiPluginRegistry(pluginCommandHost)
     let page: { dispose(): void }
     const on = vi.spyOn(ipcApi, 'on').mockReturnValue(() => {})
-    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({})
+    const request = vi
+      .spyOn(ipcApi, 'request')
+      .mockResolvedValue({ generation: 1, values: { [COMMAND_REPLACEMENT_SETTING]: true } })
     try {
       const reg = registry.registerPlugin(
         defineUiPlugin({
@@ -387,6 +389,7 @@ describe('Plugin contribution lifetime', () => {
       )
       try {
         expect(windowContributions.snapshot.replacements).toHaveLength(1)
+        await vi.waitFor(() => expect(windowContributions.snapshot.replacements[0].enabled()).toBe(true))
         page!.dispose()
         expect(windowContributions.snapshot.replacements).toHaveLength(0)
         expect(registry.getSettingsPage('fixture.alpha')).toBeUndefined()
@@ -410,7 +413,7 @@ describe('Plugin contribution lifetime', () => {
         subscriptions--
       }
     })
-    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({})
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({ generation: 0, values: {} })
     const install = () =>
       registry.registerManifest(
         {

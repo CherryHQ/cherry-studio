@@ -12,7 +12,6 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
-import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -903,8 +902,9 @@ export class PluginManagerService extends BaseService {
 
   clearCache(pluginId: string): void {
     this.assertAcceptingChanges()
+    const registry = application.get('PluginRegistryService')
     if (findBuiltin(pluginId)) {
-      application.get('PluginRegistryService').clearPluginCache(pluginId)
+      registry.clearPluginCache(pluginId)
       return
     }
     const existing = pluginInstallationService.getById(pluginId)
@@ -913,13 +913,13 @@ export class PluginManagerService extends BaseService {
     }
     this.clearPersistedCacheEntries(pluginId)
     this.purgePluginDir('feature.plugins.cache', pluginId)
-    this.broadcastStorageCleared(pluginId, 'cache')
+    registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     await this.getPluginLock(pluginId).runExclusive(async () => {
+      const registry = application.get('PluginRegistryService')
       if (findBuiltin(pluginId)) {
-        const registry = application.get('PluginRegistryService')
         try {
           await registry.clearPluginData(pluginId, options)
         } finally {
@@ -939,18 +939,20 @@ export class PluginManagerService extends BaseService {
       }
 
       this.clearPersistedCacheEntries(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-      this.purgePluginDir('feature.plugins.cache', pluginId)
-      this.purgePluginDir('feature.plugins.data', pluginId)
+      const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
+      try {
+        this.purgePluginDir('feature.plugins.cache', pluginId)
+        this.purgePluginDir('feature.plugins.data', pluginId)
 
-      if (stdioServers.length > 0) {
-        await this.ensurePluginStdioWorkingDirs(
-          pluginId,
-          stdioServers.map((server) => server.cwd)
-        )
+        if (stdioServers.length > 0) {
+          await this.ensurePluginStdioWorkingDirs(
+            pluginId,
+            stdioServers.map((server) => server.cwd)
+          )
+        }
+      } finally {
+        registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
       }
-
-      this.broadcastStorageCleared(pluginId, 'data')
     })
   }
 
@@ -1037,7 +1039,7 @@ export class PluginManagerService extends BaseService {
     await removePluginMcpProjection(pluginId)
 
     this.clearPersistedCacheEntries(pluginId)
-    pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: true })
+    application.get('PluginRegistryService').purgePluginStorage(pluginId, true)
     this.purgePluginDir('feature.plugins.cache', pluginId)
     this.purgePluginDir('feature.plugins.data', pluginId)
     this.purgePluginDir('feature.plugins.packages', pluginId)
@@ -1401,9 +1403,5 @@ export class PluginManagerService extends BaseService {
     const update = { ...summary, revision: ++this.catalogRevision }
     application.get('IpcApiService').broadcast('plugin.state_changed', update)
     return update
-  }
-
-  private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
-    application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
   }
 }

@@ -410,7 +410,8 @@ describe('PluginRegistryService', () => {
     expect(fs.existsSync(path.join(ctxB.paths.data, 'marker.txt'))).toBe(true)
     expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
       pluginId: 'fixture.paths.a',
-      scope: 'data'
+      scope: 'data',
+      generation: 1
     })
   })
 
@@ -605,7 +606,7 @@ describe('PluginRegistryService', () => {
       await expect(context.storage.batch([{ op: 'setKv', key, value: true }])).rejects.toMatchObject({
         code: 'PERMISSION_DENIED'
       })
-      expect(service.getPluginSettings(pluginId)).toEqual({})
+      expect(service.getPluginSettings(pluginId)).toEqual({ generation: 0, values: {} })
       service.writeAtom(pluginId, 'draft', { version: 1, value: 'value' })
       await service.deactivatePlugin(pluginId)
       expect(() => service.writeAtom(pluginId, 'draft', 'late')).toThrow()
@@ -655,7 +656,12 @@ describe('PluginRegistryService', () => {
       expect(await ctxB.secrets.get('api_token')).toBe('tok-b')
 
       // clear_cache clears cache only, preserving SQLite storage & secrets
-      service.clearPluginCache('fixture.persist.a')
+      const pluginId = 'fixture.persist.a'
+      const { generation: cacheGeneration } = service.getPluginSettings(pluginId)
+      const pendingSetting = { pluginId, key: 'mode', value: 'after cache clear', generation: cacheGeneration }
+      service.clearPluginCache(pluginId)
+      service.setPluginSetting(pluginId, pendingSetting.key, pendingSetting.value, pendingSetting.generation)
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('after cache clear')
       expect(firstCtxA.persistCache.get('temp')).toBeUndefined()
       expect((await firstCtxA.storage.kv.get('cursor'))?.value).toEqual({ page: 1 })
       expect(await firstCtxA.secrets.get('api_token')).toBe('tok-a')
@@ -686,7 +692,10 @@ describe('PluginRegistryService', () => {
         return baseGet(name)
       })
 
-      await pluginHandlers['plugin.clear_data']({ pluginId: 'fixture.persist.a' }, {} as never)
+      await pluginHandlers['plugin.clear_data']({ pluginId }, {} as never)
+      await pluginHandlers['plugin.clear_cache']({ pluginId }, {} as never)
+      await pluginHandlers['plugin.settings.set'](pendingSetting, {} as never)
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
 
       // Pre-clear handle is fenced; reactivated handle sees empty KV/entity state but preserved secret
       await expect(secondCtxA.storage.kv.set('resurrect', true)).rejects.toMatchObject({
@@ -707,19 +716,82 @@ describe('PluginRegistryService', () => {
       expect(await ctxB.secrets.get('api_token')).toBe('tok-b')
 
       // Settings KV IPC reads/writes both when enabled (visible to server plugin ctx.storage) and when disabled
+      const { generation } = await pluginHandlers['plugin.settings.get']({ pluginId }, {} as never)
       await pluginHandlers['plugin.settings.set'](
-        { pluginId: 'fixture.persist.a', key: 'mode.default', value: 'strict' },
+        { pluginId, key: 'mode.default', value: 'strict', generation },
         {} as never
       )
       expect((await fourthCtxA.storage.kv.get('settings.mode.default'))?.value).toBe('strict')
       await service.deactivatePlugin('fixture.persist.a')
-      await pluginHandlers['plugin.settings.set'](
-        { pluginId: 'fixture.persist.a', key: 'mode.flag', value: true },
-        {} as never
-      )
+      await pluginHandlers['plugin.settings.set']({ pluginId, key: 'mode.flag', value: true, generation }, {} as never)
       expect(await pluginHandlers['plugin.settings.get']({ pluginId: 'fixture.persist.a' }, {} as never)).toEqual({
-        'mode.default': 'strict',
-        'mode.flag': true
+        generation,
+        values: { 'mode.default': 'strict', 'mode.flag': true }
+      })
+    })
+
+    it('keeps a registered plugin setting cleared in either IPC order', async () => {
+      const pluginId = 'fixture.settings.clear'
+      const otherPluginId = 'fixture.settings.other'
+      for (const id of [pluginId, otherPluginId]) {
+        await service.registerPlugin(defineServerPlugin({ id, setup() {} }))
+      }
+      const manager = managerFor(pluginId)
+      const baseGet = vi.mocked(application.get).getMockImplementation()!
+      vi.spyOn(application, 'get').mockImplementation((name) => {
+        if (name === 'PluginRegistryService') return service
+        if (name === 'PluginManagerService') return manager
+        return baseGet(name)
+      })
+      const ctx = {} as never
+      const { generation } = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
+      const other = await pluginHandlers['plugin.settings.get']({ pluginId: otherPluginId }, ctx)
+      const edit = { pluginId, key: 'mode', value: 'old', generation }
+
+      await pluginHandlers['plugin.settings.set'](edit, ctx)
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('old')
+      await pluginHandlers['plugin.clear_data']({ pluginId }, ctx)
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
+      await expect(pluginHandlers['plugin.settings.set'](edit, ctx)).resolves.toBeUndefined()
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
+
+      const fresh = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
+      expect(fresh).toEqual({ generation: generation + 1, values: {} })
+      await expect(
+        pluginHandlers['plugin.settings.set']({ ...edit, generation: fresh.generation + 1 }, ctx)
+      ).resolves.toBeUndefined()
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
+
+      await pluginHandlers['plugin.settings.set']({ ...edit, value: 'fresh', generation: fresh.generation }, ctx)
+      await pluginHandlers['plugin.settings.set'](
+        { ...edit, pluginId: otherPluginId, generation: other.generation },
+        ctx
+      )
+      expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('fresh')
+      expect(pluginStorageService.getKv(otherPluginId, 'settings.mode')?.value).toBe('old')
+
+      const purge = vi.spyOn(pluginStorageService, 'purgeForPlugin').mockImplementationOnce(() => {
+        throw new Error('SQLite purge failed')
+      })
+      try {
+        await expect(pluginHandlers['plugin.clear_data']({ pluginId }, ctx)).rejects.toThrow('SQLite purge failed')
+      } finally {
+        purge.mockRestore()
+      }
+      expect(await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)).toEqual({
+        generation: fresh.generation,
+        values: { mode: 'fresh' }
+      })
+
+      BaseService.resetInstances()
+      const restarted = new PluginRegistryService()
+      expect(restarted.getPluginSettings(pluginId)).toEqual({ generation: 0, values: { mode: 'fresh' } })
+
+      await pluginHandlers['plugin.clear_data']({ pluginId }, ctx)
+      await pluginHandlers['plugin.clear_data']({ pluginId }, ctx)
+      expect(await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)).toEqual({
+        generation: fresh.generation + 2,
+        values: {}
       })
     })
 
@@ -794,7 +866,8 @@ describe('PluginRegistryService', () => {
       expect(pluginStorageService.getKv(pluginId, 'settings.mode')).toBeUndefined()
       expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
         pluginId,
-        scope: 'data'
+        scope: 'data',
+        generation: 1
       })
       const summary = service.getRuntime(pluginId)
       expect(summary?.runtimeState).toBe('active')
@@ -806,34 +879,56 @@ describe('PluginRegistryService', () => {
 
       const maxKey = 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH)
       expect(
-        pluginRequestSchemas['plugin.settings.set'].input.safeParse({ pluginId, key: maxKey, value: 'ok' }).success
+        pluginRequestSchemas['plugin.settings.set'].input.safeParse({
+          pluginId,
+          key: maxKey,
+          value: 'ok',
+          generation: 0
+        }).success
       ).toBe(true)
-      service.setPluginSetting(pluginId, maxKey, 'ok')
-      expect(service.getPluginSettings(pluginId)).toEqual({ [maxKey]: 'ok' })
+      service.setPluginSetting(pluginId, maxKey, 'ok', 0)
+      expect(service.getPluginSettings(pluginId)).toEqual({ generation: 0, values: { [maxKey]: 'ok' } })
 
       const tooLongKey = 'k'.repeat(MAX_PLUGIN_SETTING_KEY_LENGTH + 1)
       expect(
-        pluginRequestSchemas['plugin.settings.set'].input.safeParse({ pluginId, key: tooLongKey, value: 'no' }).success
+        pluginRequestSchemas['plugin.settings.set'].input.safeParse({
+          pluginId,
+          key: tooLongKey,
+          value: 'no',
+          generation: 0
+        }).success
       ).toBe(false)
-      expect(() => service.setPluginSetting(pluginId, tooLongKey, 'no')).toThrowError(PluginError)
+      expect(() => service.setPluginSetting(pluginId, tooLongKey, 'no', 0)).toThrowError(PluginError)
 
       for (const reserved of ['__proto__', 'constructor', 'prototype']) {
         expect(
           pluginRequestSchemas['plugin.settings.set'].input.safeParse({
             pluginId,
             key: reserved,
-            value: { polluted: true }
+            value: { polluted: true },
+            generation: 0
           }).success
         ).toBe(false)
-        expect(() => service.setPluginSetting(pluginId, reserved, { polluted: true })).toThrowError(PluginError)
+        expect(() => service.setPluginSetting(pluginId, reserved, { polluted: true }, 0)).toThrowError(PluginError)
       }
 
       // Even if SQLite holds a manually injected reserved key row, getPluginSettings skips it safely.
       pluginStorageService.setKv(pluginId, 'settings.__proto__', { polluted: true })
-      const loaded = service.getPluginSettings(pluginId)
+      const { values: loaded } = service.getPluginSettings(pluginId)
       expect(Object.hasOwn(loaded, '__proto__')).toBe(false)
       expect(loaded.polluted).toBeUndefined()
     })
+
+    it.each([undefined, -1, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+      'rejects invalid settings generation %s',
+      (generation) => {
+        const input = { pluginId: 'fixture.settings.bounds', key: 'mode', value: 'ok' }
+        const result = pluginRequestSchemas['plugin.settings.set'].input.safeParse(
+          generation === undefined ? input : { ...input, generation }
+        )
+        expect(result.success).toBe(false)
+      }
+    )
 
     it('serializes concurrent clearPluginData calls across held async teardown without provider conflict', async () => {
       const pluginId = 'fixture.clear.concurrent'

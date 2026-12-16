@@ -54,8 +54,8 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     await application.get('PluginManagerService').uninstall(pluginId)
   },
   'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
-  'plugin.settings.set': async ({ pluginId, key, value }) => {
-    application.get('PluginRegistryService').setPluginSetting(pluginId, key, value)
+  'plugin.settings.set': async ({ pluginId, key, value, generation }) => {
+    application.get('PluginRegistryService').setPluginSetting(pluginId, key, value, generation)
   },
   'plugin.discover_local': async () => discoverLocalPlugins()
 }

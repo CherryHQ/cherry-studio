@@ -36,9 +36,9 @@ Stop if authentication, installation, or the final verification fails. Do not in
    - For a direct bug fix with durable rationale, link its implemented `bug-fix` note and use `Spec PR: N/A`.
    - Automation-authored PRs (repository workflows and Dependabot) are exempt from these metadata fields. Do not make their bodies imitate a human-authored PR.
 4. For an implementation PR, complete the stack tooling preflight, then run `gh stack view --json`. If it exits 2, follow the `gh-stack` skill's remote-discovery procedure; missing local metadata does not prove the PR is standalone. Inspect every downstack implementation PR and aggregate only ACs backed by actual verification. Keep the note proposed on intermediate layers. If the current PR is the final layer and cumulative evidence covers the complete current Spec, move the bilingual triplet to `implemented/` and run `pnpm agent-notes:check-transition --base <verified-spec-ref>` before publishing.
-5. Fill `Verification` with commands and scenarios actually run. Never present a planned, pending, skipped, or CI-only check as passed.
+5. Prepare the [verification PR Artifact](../verification/SKILL.md#publish-pr-verification) with commands and scenarios actually run. Check publication prerequisites before creating the PR. Never present a planned, pending, skipped, or CI-only check as passed.
    - Use [verification](../verification/SKILL.md) to collect replayable evidence for the full scope. Include before/after screenshots or video for user-visible changes, including fixes outside UI files, and comparable before/after measurements for every performance optimization.
-   - Reuse existing evidence when it covers the revisions and scenarios in scope. Embed or link artifacts reviewers can open and put the measured values directly in `Verification`.
+   - Reuse existing evidence when it covers the revisions and scenarios in scope. Put comparisons in the report and summarize measured values in `Verification`.
    - Collect missing evidence before publishing a ready-for-review PR or marking a draft ready. If collection is blocked, report the exact gap. For an explicitly requested draft, list missing evidence as pending in `Verification`. Applicable evidence may never be marked `N/A`.
    - Use [UI capture](../verification/references/ui-capture.md) to frame the affected region so the difference reads at a glance. Reuse an issue's baseline capture only if it shows the same scene on the relevant baseline. Label any annotations that show otherwise invisible input, such as keys pressed. Place stills or GIFs side by side and check each at about 450 px wide. Place each MP4 in its own paragraph under a "Before" or "After" line.
 6. Check if the current branch has been pushed to remote. If not, push it first:
@@ -74,23 +74,24 @@ Stop if authentication, installation, or the final verification fails. Do not in
    ```
    Fill content using the template structure exactly (keep section order,
    headings, checkbox formatting). If not applicable, write `N/A` or `None`.
-   If the PR should carry images or videos, follow the `gh-attach` skill from
-   here through creation.
+   For a new PR, mark the artifact link pending until GitHub assigns a PR number.
+   For an existing PR, preserve unrelated body content and go to step 11 after inspection.
 9. Inspect the temp file content via Bash `cat "$pr_body_file"` (the `Read`
    tool can fail on `/tmp/...` paths on Windows). If the user requests a preview
-   or confirmation, show the full body and follow that request; otherwise,
+   or confirmation, show the full body, report and media list and follow that request; otherwise,
    proceed with the authorized PR creation.
-10. Create the PR, adding `--draft` when the user requests a draft:
+10. Create the PR as a draft to obtain its URL before publishing evidence:
    ```bash
-   gh pr create --base <base> --head <head> --title "<title>" --body-file "$pr_body_file"
+   gh pr create --draft --base <base> --head <head> --title "<title>" --body-file "$pr_body_file"
    ```
    For a release hotfix, use an exact classifier-compatible title so the workflow synchronizes the label and separately validates any provided bilingual note:
    ```bash
-   gh pr create --base main --head <head> --title "hotfix: <description>" --body-file "$pr_body_file"
+   gh pr create --draft --base main --head <head> --title "hotfix: <description>" --body-file "$pr_body_file"
    ```
    After creation, verify that the classifier added `hotfix`; if it did not, fix the title instead of adding the label manually. Also fix any malformed optional release-note block reported by the workflow.
-11. Clean up the temp file: `rm -f "$pr_body_file"`
-12. Report the created PR URL and summarize title/base/head, Agent Note/Spec, AC coverage, actual verification, and any required follow-up.
+11. [Publish and verify the report](../verification/SKILL.md#publish-pr-verification) against the live head. Update only `Verification` with the result and direct link, then read back the body. On failure report the PR URL and pending evidence. Leave new PRs in draft and preserve existing PR state.
+12. Mark a new PR ready only after the report and body are verified and all required evidence is present, unless the user requested a draft. Only mark an existing draft ready when requested. Clean up the temp file: `rm -f "$pr_body_file"`
+13. Report the PR and verification artifact URLs and summarize title/base/head, Agent Note/Spec, AC coverage, actual verification, and any required follow-up.
 
 ## Constraints
 
@@ -116,21 +117,3 @@ Stop if authentication, installation, or the final verification fails. Do not in
   | Dev / build tooling changes | `NONE` | ❌ |
   | Dev-only dependency bump | `NONE` | ❌ |
   | Test-only / code style changes | `NONE` | ❌ |
-
-## Command Pattern
-
-```bash
-# read template
-cat .github/pull_request_template.md
-
-# prepare and inspect the PR body
-pr_body_file="/tmp/gh-pr-body-$(date +%s).md"
-cat > "$pr_body_file" <<'EOF'
-...filled template body...
-EOF
-cat "$pr_body_file"
-
-# create the authorized PR; add --draft when requested
-gh pr create --base <base> --head <head> --title "<title>" --body-file "$pr_body_file"
-rm -f "$pr_body_file"
-```

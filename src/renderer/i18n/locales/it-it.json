@@ -6238,6 +6238,7 @@
   "settings.models.context_management.compress_enabled_description": "Riassumi automaticamente i turni precedenti quando ci si avvicina al limite della finestra di contesto. Gli assistenti possono personalizzare questa impostazione",
   "settings.models.context_management.compress_model": "Modello di compressione",
   "settings.models.context_management.compress_model_follow": "Usa il modello attuale",
+  "settings.models.context_management.compress_model_unavailable": "Questo modello non può comprimere le conversazioni. Scegli un altro modello.",
   "settings.models.context_management.compress_threshold": "Soglia di attivazione della compressione",
   "settings.models.context_management.compress_threshold_description": "Comprimi quando la conversazione supera questa percentuale del contesto disponibile in ingresso (la finestra di contesto del modello meno lo spazio riservato all'uscita). Gli assistenti possono personalizzare questa impostazione",
   "settings.models.context_management.enabled": "Attiva gestione del contesto",

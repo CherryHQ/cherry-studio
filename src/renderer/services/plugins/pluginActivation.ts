@@ -71,7 +71,7 @@ function watchReplacement(pluginId: string, store: DisposableStore) {
   void ipcApi
     .request('plugin.settings.get', { pluginId })
     .then((settings) => {
-      if (!updated) enabled = settings[COMMAND_REPLACEMENT_SETTING] === true
+      if (!updated) enabled = settings.values[COMMAND_REPLACEMENT_SETTING] === true
     })
     .catch(() => {})
   return () => enabled

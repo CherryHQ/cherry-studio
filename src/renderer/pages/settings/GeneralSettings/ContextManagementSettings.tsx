@@ -15,6 +15,7 @@ import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import {
   SettingDivider,
+  SettingHelpText,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
@@ -197,6 +198,11 @@ export const ContextManagementSettings = () => {
                     noneOptionLabel={t('settings.models.context_management.compress_model_follow')}
                   />
                 </div>
+                {compressModel?.supportsChat === false && (
+                  <SettingHelpText role="status" className="basis-full">
+                    {t('settings.models.context_management.compress_model_unavailable')}
+                  </SettingHelpText>
+                )}
               </SettingRow>
             </>
           )}
