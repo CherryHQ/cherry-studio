@@ -94,6 +94,11 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: inputGroup
   },
   {
+    anchorId: 'show-session-metrics',
+    titleKey: 'settings.messages.show_session_metrics',
+    groupKey: inputGroup
+  },
+  {
     anchorId: 'context-usage-format',
     titleKey: 'settings.messages.input.context_usage_format.label',
     groupKey: inputGroup

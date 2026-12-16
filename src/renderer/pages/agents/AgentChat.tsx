@@ -78,6 +78,7 @@ import {
   useAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
+import { AgentSessionMetricsBar } from './components/AgentSessionMetricsBar'
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
@@ -964,6 +965,13 @@ const AgentChatSessionCenter = ({
   const composer = (
     <div className="flex w-full flex-col">
       {!isMultiSelectMode && <AgentTaskProgressCapsule />}
+      {!isMultiSelectMode && (
+        <AgentSessionMetricsBar
+          messages={runtime.uiMessages}
+          partsByMessageId={runtime.partsByMessageId}
+          partial={runtime.hasOlder}
+        />
+      )}
       {checkingRestore ? (
         <p className="px-4 py-3 text-center text-sm text-muted-foreground" role="status">
           {t('common.loading')}
