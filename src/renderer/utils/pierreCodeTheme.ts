@@ -16,3 +16,16 @@ export const CHERRY_EDITOR_CSS =
   // The editor's outline rule is unlayered and beats this layer, so clear the border colour it reads instead.
   '[data-line]{--diffs-editor-line-highlight-border:transparent}' +
   '[data-column-number][data-editor-active-line]{color:var(--foreground)}'
+
+/**
+ * A neutral chip centred between line number and code instead of Pierre's filled block
+ * (which spills into code and renders "+" in a background colour the Cherry theme makes transparent).
+ */
+export const COMMENT_BUTTON_CSS =
+  '[data-utility-button]{background-color:color-mix(in oklch,var(--foreground) 10%,transparent);color:var(--foreground);width:14px;height:calc(1lh - 4px);margin-block:2px;margin-right:-8px;border-radius:4px}' +
+  '[data-utility-button]:hover{background-color:color-mix(in oklch,var(--foreground) 20%,transparent)}' +
+  '[data-utility-button] [data-icon]{width:12px;height:12px}' +
+  // Without line numbers, reserve a margin so the button is clear of the code and the pane's resize edge.
+  '[data-disable-line-numbers] [data-column-number]{min-width:24px}' +
+  '[data-disable-line-numbers] [data-gutter-utility-slot]{left:10px}' +
+  '[data-disable-line-numbers] [data-utility-button]{margin-right:0}'

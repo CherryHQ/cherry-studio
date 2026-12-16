@@ -3,6 +3,7 @@ import { type Dispatch, type SetStateAction, useCallback, useRef, useState } fro
 import type { FileEntry } from '@shared/data/types/file'
 
 import { presentPaintingGenerateError } from '../errors/paintingGenerateError'
+import type { GenerateInput } from '../model/types/generateInput'
 import type { PaintingData } from '../model/types/paintingData'
 import type { ModelOption } from '../model/types/paintingModel'
 import { presentPaintingGenerationGuardFeedback } from '../utils/presentPaintingGenerationGuardFeedback'
@@ -17,6 +18,7 @@ export type MaterializeInputs = () => Promise<{ entries: FileEntry[]; complete: 
 
 interface UsePaintingGenerationSubmitInput {
   painting: PaintingData
+  model?: GenerateInput['model']
   onPaintingChange: Dispatch<SetStateAction<PaintingData>>
   ensureCurrentCatalog: () => Promise<ModelOption[]>
 }
@@ -52,6 +54,7 @@ interface UsePaintingGenerationSubmitInput {
  */
 export function usePaintingGenerationSubmit({
   painting,
+  model,
   onPaintingChange,
   ensureCurrentCatalog
 }: UsePaintingGenerationSubmitInput) {
@@ -62,6 +65,7 @@ export function usePaintingGenerationSubmit({
   })
   const { generate, cancel, generating } = usePaintingGeneration({
     painting,
+    model,
     onPaintingChange
   })
 

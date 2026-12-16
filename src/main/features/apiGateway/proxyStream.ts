@@ -38,7 +38,7 @@ export async function processMessage(config: MessageConfig, release?: () => void
 
 async function startMessage(config: MessageConfig, release?: () => void): Promise<Response> {
   const request = await prepareGatewayMessage(config)
-  const { messages, convertedMessages, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
+  const { continuationAppended, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
   const { onError, onComplete, signal } = config
   const continuationClientError = (error: unknown) =>
     internal && request.resolvedModel.replayRouteId && error instanceof ToolContinuationRouteError
@@ -52,7 +52,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
 
   const promptOptions = gatewayPromptOptions(request, usageContext)
   const streamId = `gateway-${uuidv4()}`
-  if (messages !== convertedMessages) {
+  if (continuationAppended) {
     logger.info('Appended assistant-tail continuation for internal agent request', { ...logContext, streamId })
   }
   const aiStreamManager = application.get('AiStreamManager')

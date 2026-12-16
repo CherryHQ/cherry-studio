@@ -13,6 +13,7 @@ import {
 import { fetchRemoteFile } from '@main/utils/remoteFetch'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { assertNoFoldedPathCollisions } from '@main/utils/zipSafety'
+import { isValidGitRef } from '@shared/utils/skillMarketplace'
 
 import {
   assertPluginDirectoryWithinLimits,
@@ -20,7 +21,8 @@ import {
   MAX_PLUGIN_PACKAGE_FILES,
   MAX_PLUGIN_PACKAGE_SIZE,
   type PluginDirectoryLimits,
-  unwrapSingleTopLevelDir
+  unwrapSingleTopLevelDir,
+  validateArchiveUploadPayload
 } from './archive'
 import { resolveContainedLexicalPath, resolveContainedPath, sanitizeStagedPackageTree } from './containment'
 
@@ -70,6 +72,8 @@ function resolveLimits(limits?: PluginFetchLimits): { maxBytes: number; maxFiles
   }
 }
 
+const FULL_COMMIT_SHA_RE = /^[0-9a-f]{40}$/i
+
 function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
   const trimmed = rawInput.trim()
 
@@ -99,24 +103,34 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
   if (parsed.hostname.toLowerCase() !== 'github.com') return null
 
-  const segments = parsed.pathname.split('/').filter(Boolean)
-  if (segments.length < 2) return null
+  let rawSegments: string[]
+  try {
+    rawSegments = parsed.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+  } catch {
+    return null
+  }
+  if (rawSegments.length < 2) return null
 
-  const owner = segments[0]
-  const repo = segments[1].replace(/\.git$/i, '')
+  const owner = rawSegments[0]
+  const repo = rawSegments[1].replace(/\.git$/i, '')
   let ref: string | undefined
   let subpath: string | undefined
 
-  if (segments.length > 2) {
-    if (segments[2] === 'tree' && segments.length >= 4) {
-      ref = segments[3]
-      if (segments.length > 4) {
-        subpath = segments.slice(4).join('/')
+  if (rawSegments.length > 2) {
+    if (rawSegments[2] === 'tree' && rawSegments.length >= 4) {
+      ref = rawSegments[3]
+      if (!isValidGitRef(ref)) return null
+      if (rawSegments.length > 4) {
+        const subParts = rawSegments.slice(4)
+        if (subParts.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\\'))) return null
+        subpath = subParts.join('/')
       }
-    } else if (segments[2] === 'blob' && segments.length >= 5) {
+    } else if (rawSegments[2] === 'blob' && rawSegments.length >= 5) {
       // Allow pasting a link to plugin.json or SKILL.md inside a repo
-      ref = segments[3]
-      const dirSegments = segments.slice(4, -1)
+      ref = rawSegments[3]
+      if (!isValidGitRef(ref)) return null
+      const dirSegments = rawSegments.slice(4, -1)
+      if (dirSegments.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\\'))) return null
       if (dirSegments.length > 0) {
         subpath = dirSegments.join('/')
       }
@@ -328,6 +342,9 @@ export async function fetchViaGitClone(
   if (signal?.aborted) {
     throw new Error('Plugin fetch cancelled')
   }
+  if (ref !== undefined && !isValidGitRef(ref)) {
+    throw new Error(`Invalid git ref: ${ref}`)
+  }
 
   const { maxBytes, maxFiles } = resolveLimits(options?.limits)
   const maxStagingBytes = maxBytes + Math.max(64 * 1024, Math.ceil(maxBytes * 0.25))
@@ -476,6 +493,11 @@ export async function fetchViaGitClone(
     } catch {
       commitSha = null
     }
+    if (ref && FULL_COMMIT_SHA_RE.test(ref)) {
+      if (!commitSha || commitSha.toLowerCase() !== ref.toLowerCase()) {
+        throw new Error(`Fetched commit "${commitSha ?? 'unknown'}" does not match pinned SHA "${ref}"`)
+      }
+    }
     return commitSha
   } finally {
     await fs.promises.rm(repoGitDir, { recursive: true, force: true }).catch(() => {})
@@ -528,7 +550,10 @@ async function fetchRemoteUrl(
     const archiveZipPath = path.join(stagingDir, 'repo.zip')
     const unpackDir = path.join(stagingDir, 'unpacked')
     const zipUrl = github.ref
-      ? `https://codeload.github.com/${github.owner}/${github.repo}/zip/${encodeURIComponent(github.ref)}`
+      ? `https://codeload.github.com/${github.owner}/${github.repo}/zip/${github.ref
+          .split('/')
+          .map(encodeURIComponent)
+          .join('/')}`
       : `https://api.github.com/repos/${github.owner}/${github.repo}/zipball`
 
     let packageRoot: string | null = null
@@ -550,6 +575,13 @@ async function fetchRemoteUrl(
       const dirName = path.basename(repoRoot)
       const shaMatch = /-([0-9a-f]{7,40})$/i.exec(dirName)
       if (shaMatch) commitSha = shaMatch[1]
+
+      // When a 40-char commit SHA is pinned, require the unpacked archive root to prove exact match.
+      if (github.ref && FULL_COMMIT_SHA_RE.test(github.ref)) {
+        if (!commitSha || commitSha.toLowerCase() !== github.ref.toLowerCase()) {
+          throw new Error(`Pinned commit SHA ${github.ref} could not be verified in repository archive`)
+        }
+      }
 
       let resolvedTarget = repoRoot
       if (github.subpath) {
@@ -594,6 +626,9 @@ async function fetchRemoteUrl(
   }
   if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
     throw new Error(`Unsupported plugin URL protocol: ${parsedUrl.protocol}`)
+  }
+  if (parsedUrl.hostname.toLowerCase() === 'github.com') {
+    throw new Error(`Invalid GitHub plugin URL: ${trimmed}`)
   }
   const cloneDir = path.join(stagingDir, 'clone')
   const commitSha = await fetchViaGitClone(trimmed, undefined, cloneDir, signal, { limits })
@@ -698,4 +733,37 @@ export async function fetchPluginSource(
   }
 
   return fetchRemoteUrl(input.target, stagingDir, signal, limits)
+}
+
+/**
+ * Stage a renderer-uploaded archive buffer (`.zip`, `.dxt`, `.mcpb`) into `stagingDir`
+ * with filename, payload size, zip-slip, folded-collision, and tree-limit checks.
+ */
+export async function fetchPluginArchiveBuffer(
+  buffer: ArrayBuffer | NodeJS.ArrayBufferView,
+  fileName: string,
+  stagingDir: string,
+  limits?: PluginFetchLimits
+): Promise<FetchedPluginSource> {
+  const fileData = validateArchiveUploadPayload(buffer, fileName, ['zip', 'dxt', 'mcpb'])
+  await fs.promises.mkdir(stagingDir, { recursive: true })
+  const safeName = path.basename(fileName)
+  const tempArchivePath = path.join(stagingDir, safeName)
+  await fs.promises.writeFile(tempArchivePath, fileData)
+  try {
+    const unpackDir = path.join(stagingDir, 'unpacked')
+    await extractPluginZip(tempArchivePath, unpackDir)
+    const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
+    await sanitizeStagedPackageTree(packageRoot)
+    await assertPluginDirectoryWithinLimits(packageRoot, limits)
+    return {
+      sourceKind: 'archive',
+      sourceUrl: safeName,
+      commitSha: null,
+      packageRoot,
+      fallbackName: path.basename(safeName, path.extname(safeName)) || undefined
+    }
+  } finally {
+    await fs.promises.rm(tempArchivePath, { force: true }).catch(() => {})
+  }
 }

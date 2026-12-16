@@ -51,6 +51,7 @@ export class ClaudeMessageMetadata {
     string,
     Map<number, { startedAt: number; elapsedFrom: number; thinkingMs?: number }>
   >()
+  private readonly structuredEditPatches = new Map<string, { structuredPatch: unknown[] }>()
   private catalog: Record<string, McpToolDisplayMetadata> = {}
 
   constructor(
@@ -94,6 +95,30 @@ export class ClaudeMessageMetadata {
       for (const body of reminderBodies(message)) {
         if (!this.reminders.has(body)) refreshAll = true
         this.reminders.add(body)
+      }
+      if (
+        message.type === 'user' &&
+        'tool_use_result' in message &&
+        isRecord(message.tool_use_result) &&
+        Array.isArray(message.tool_use_result.structuredPatch) &&
+        message.tool_use_result.structuredPatch.length > 0 &&
+        isRecord(message.message) &&
+        Array.isArray(message.message.content)
+      ) {
+        const toolResultIds: string[] = []
+        let hasErrorResult = false
+        let resultBlockCount = 0
+        for (const block of message.message.content as readonly unknown[]) {
+          if (!isRecord(block) || block.type !== 'tool_result') continue
+          resultBlockCount += 1
+          if (typeof block.tool_use_id === 'string') toolResultIds.push(block.tool_use_id)
+          if (block.is_error === true) hasErrorResult = true
+        }
+        if (resultBlockCount === 1 && toolResultIds.length === 1 && !hasErrorResult) {
+          this.structuredEditPatches.set(toolResultIds[0], {
+            structuredPatch: message.tool_use_result.structuredPatch
+          })
+        }
       }
     }
     const live = batch.native.some((native) => native.source === 'live')
@@ -179,9 +204,11 @@ export class ClaudeMessageMetadata {
     }
     this.mergeToolDisplayMetadata(state)
     const output = part.state === 'output-available' ? this.buildToolOutput(part.output, state) : undefined
+    const canonicalOutput =
+      part.state === 'output-available' ? (this.structuredEditPatches.get(part.toolCallId) ?? output) : undefined
     const rawCanonical =
-      projectBuiltinToolCall(part.toolName, part.input, output) ??
-      projectClaudeToolCall(part.toolName, part.input, output)
+      projectBuiltinToolCall(part.toolName, part.input, canonicalOutput) ??
+      projectClaudeToolCall(part.toolName, part.input, canonicalOutput)
     const canonicalTool = part.state === 'output-available' ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
     const metadata = this.buildToolProviderMetadata(state, canonicalTool)
     const title = this.getToolTitle(state)

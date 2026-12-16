@@ -45,8 +45,11 @@ const ErrorBlock: React.FC<Props> = ({ partId, error, message }) => {
 function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string | undefined {
   const exit = getClaudeCodeExitInfo(error)
   if (!exit) return undefined
-  const { reference, exitCode, exitSignal } = exit
-  if (exitCode !== undefined) return t('error.claude_code_exit.code', { code: exitCode, reference })
+  const { reference, exitCode, exitSignal, exitStatusName } = exit
+  if (exitCode !== undefined) {
+    const code = exitStatusName ? `${exitCode} (${exitStatusName})` : exitCode
+    return t('error.claude_code_exit.code', { code, reference })
+  }
   if (exitSignal !== undefined) return t('error.claude_code_exit.signal', { signal: exitSignal, reference })
   return t('error.claude_code_exit.start', { reference })
 }
@@ -97,7 +100,7 @@ const ErrorMessage: React.FC<{
             provider: navigateToRoute ? (
               <button
                 type="button"
-                className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-none"
+                className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
                 onClick={(event) => {
                   event.stopPropagation()
                   void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
@@ -130,12 +133,12 @@ const ErrorMessage: React.FC<{
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
 
-  // Skip generic HTTP advice that conflicts with the diagnosis (429 quota, 400 content filter).
+  // Skip generic HTTP advice that conflicts with the provider diagnosis.
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && category === 'content')
+    !(errorStatus === 400 && (category === 'content' || category === 'quota' || category === 'context_length'))
   ) {
     return (
       <span>
@@ -335,7 +338,7 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
           onClick={onRemoveErrorPart}
           aria-label="close"
           title={t('common.close')}>
