@@ -132,6 +132,52 @@ describe('AgentTaskService active-Agent read contract', () => {
     ).rejects.toMatchObject({ code: 'NOT_FOUND' })
   })
 
+  // Catches a forked run's process listing the conversation history it inherited as its own steps.
+  it("shows a forked run's steps after the history it inherited", async () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws', name: 'ws', type: 'system', path: '/tmp/ws', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'run-session',
+        type: 'background',
+        agentId: 'owner',
+        workspaceId: 'ws',
+        name: 'run',
+        orderKey: 'a0'
+      })
+      .run()
+    seedJob(taskId, 'run', { status: 'failed', metadata: { sessionId: 'run-session', contextSource: 'fork' } })
+    reconcileRuns()
+    const save = (role: 'user' | 'assistant', parts: unknown[]) =>
+      agentSessionMessageService.saveMessage({
+        sessionId: 'run-session',
+        message: { role, status: 'success', data: { parts } as never }
+      })
+    // More history than one 200-message page, so reading must stop at the marker, not at the page end.
+    for (let turn = 0; turn < 100; turn++) {
+      save('user', [{ type: 'text', text: `Earlier question ${turn}` }])
+      save('assistant', [{ type: 'text', text: `Earlier answer ${turn}` }])
+    }
+    save('user', [{ type: 'text', text: 'Another earlier question' }])
+    save('assistant', [
+      { type: 'text', text: 'Another earlier answer' },
+      { type: 'data-agent-session-fork', data: { sourceSessionId: 'conversation' } }
+    ])
+    save('user', [{ type: 'text', text: 'Run the audit' }])
+    save('assistant', [{ type: 'text', text: 'Checking dependencies.' }])
+
+    await expect(agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'run' } })).resolves.toEqual({
+      contextSource: 'fork',
+      contextReason: null,
+      steps: [{ kind: 'text', text: 'Checking dependencies.' }]
+    })
+  })
+
   it('retains actual execution facts through queueing, cancellation request and terminal settlement', () => {
     seedAgent('owner')
     const taskId = seedTask('task', 'owner')

@@ -546,10 +546,19 @@ export class AgentTaskService {
     if (!run?.runSessionId) throw DataApiErrorFactory.notFound('Task run session', runId)
     const messages: AgentSessionMessageEntity[] = []
     let cursor: string | undefined
+    // Pages run newest first. A forked run session opens with its conversation's history, which
+    // ends at the message holding the fork marker; only later messages are this run's.
     do {
-      const page = agentSessionMessageService.listSessionMessages(run.runSessionId, { cursor, limit: 200 })
-      messages.push(...page.items)
-      cursor = page.nextCursor
+      const page = agentSessionMessageService.listSessionMessages(run.runSessionId, {
+        cursor,
+        limit: 200,
+        deferToolOutputs: true
+      })
+      const boundary = page.items.findIndex((message) =>
+        message.data.parts?.some((part) => part.type === 'data-agent-session-fork')
+      )
+      messages.push(...(boundary === -1 ? page.items : page.items.slice(0, boundary)))
+      cursor = boundary === -1 ? page.nextCursor : undefined
     } while (cursor && messages.length < RUN_PROCESS_MAX_MESSAGES)
     const steps = messages
       .reverse()
