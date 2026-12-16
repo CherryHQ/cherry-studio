@@ -485,9 +485,13 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
 
+  const lastSubtitleTextRef = useRef(subtitleText)
+
   useLayoutEffect(() => {
+    if (!subtitleText || lastSubtitleTextRef.current === subtitleText) return
+    lastSubtitleTextRef.current = subtitleText
     setSubtitleExpanded(false)
-  }, [pluginId, subtitleText])
+  }, [subtitleText])
 
   useLayoutEffect(() => {
     const element = subtitleRef.current
@@ -505,11 +509,19 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     measure()
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined
     observer?.observe(element)
-    void document.fonts?.ready?.then(measure)
+
+    // A font change can rewrap the text without resizing the three-line box.
+    const { documentElement, fonts } = element.ownerDocument
+    const themeObserver = new MutationObserver(measure)
+    themeObserver.observe(documentElement, { attributes: true, attributeFilter: ['style', 'class', 'lang'] })
+    fonts?.addEventListener?.('loadingdone', measure)
+    void fonts?.ready?.then(measure)
 
     return () => {
       cancelled = true
       observer?.disconnect()
+      themeObserver.disconnect()
+      fonts?.removeEventListener?.('loadingdone', measure)
     }
   }, [subtitleText, subtitleExpanded])
 

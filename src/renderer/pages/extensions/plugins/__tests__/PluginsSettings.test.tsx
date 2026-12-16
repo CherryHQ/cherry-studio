@@ -1302,13 +1302,19 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
   describe('plugin description overflow', () => {
     const originalResizeObserver = globalThis.ResizeObserver
+    const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
+    const description = 'Plugin description '.repeat(9).trim()
 
     afterEach(() => {
       vi.restoreAllMocks()
       globalThis.ResizeObserver = originalResizeObserver
+      document.documentElement.style.removeProperty('--app-user-font-family')
+      if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts)
+      else Reflect.deleteProperty(document, 'fonts')
     })
 
     async function renderDescription(longDescription: string, initialHeight: number) {
+      let currentDescription = longDescription
       let fullHeight = initialHeight
       let notifyResize: (() => void) | undefined
       globalThis.ResizeObserver = class {
@@ -1345,7 +1351,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
             generation: 1,
             source: 'remote' as const,
             manifestSource: 'skills-collection',
-            display: { displayName: 'Long Desc Plugin', shortDescription: longDescription },
+            display: { displayName: 'Long Desc Plugin', shortDescription: currentDescription },
             skills: [],
             mcpServers: [],
             diagnostics: []
@@ -1356,11 +1362,30 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         return undefined
       }) as typeof ipcApi.request)
 
-      renderWithSWR(<PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />)
+      const cache = new Map()
+      const tab = (visible: boolean) => (
+        <SWRConfig value={{ provider: () => cache }}>
+          <Activity mode={visible ? 'visible' : 'hidden'}>
+            <PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />
+          </Activity>
+        </SWRConfig>
+      )
+      const view = render(tab(true))
 
       const paragraph = await screen.findByText(longDescription.replace(/\s+/g, ' '))
       return {
         paragraph,
+        setFullHeight(height: number) {
+          fullHeight = height
+        },
+        setVisible(visible: boolean) {
+          view.rerender(tab(visible))
+        },
+        updateDescription(text: string, height: number) {
+          currentDescription = text
+          fullHeight = height
+          act(() => emitIpcEvent('plugin.state_changed', { id: 'long-desc-plugin', version: '1.0.0' }))
+        },
         resize(height: number) {
           fullHeight = height
           act(() => {
@@ -1380,6 +1405,47 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(paragraph).toHaveClass('line-clamp-3')
       expect(screen.getByRole('button', { name: 'Expand', expanded: false })).toBeVisible()
     }
+
+    it('remeasures a three-line box when the application font changes without resizing', async () => {
+      const { paragraph, setFullHeight } = await renderDescription(description, 60)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+
+      setFullHeight(80)
+      document.documentElement.style.setProperty('--app-user-font-family', "'Courier New'")
+      expect(await screen.findByRole('button', { name: 'Expand' })).toBeVisible()
+      await expandAndCollapse(paragraph)
+
+      setFullHeight(60)
+      document.documentElement.style.removeProperty('--app-user-font-family')
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument())
+    })
+
+    it('detects clipping when a later web font finishes loading', async () => {
+      const fonts = new EventTarget()
+      Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
+      const { setFullHeight } = await renderDescription(description, 60)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+
+      setFullHeight(80)
+      act(() => {
+        fonts.dispatchEvent(new Event('loadingdone'))
+      })
+      expect(screen.getByRole('button', { name: 'Expand' })).toBeVisible()
+    })
+
+    it('keeps the description expanded across tab switches until its text changes', async () => {
+      const { setVisible, updateDescription } = await renderDescription(description, 80)
+      await userEvent.click(screen.getByRole('button', { name: 'Expand' }))
+      setVisible(false)
+      setVisible(true)
+      expect(await screen.findByRole('button', { name: 'Collapse', expanded: true })).toBeVisible()
+      // Reapplying the clamp on tab restoration would hide the fourth line.
+      expect(screen.getByText(description)).not.toHaveClass('line-clamp-3')
+
+      updateDescription('Updated description', 40)
+      expect(await screen.findByText('Updated description')).toHaveClass('line-clamp-3')
+      expect(screen.queryByRole('button', { name: /Expand|Collapse/ })).not.toBeInTheDocument()
+    })
 
     it('expands and reclamps 140 Chinese characters at 479px and hides synthetic v0.0.0', async () => {
       const { paragraph } = await renderDescription('这是插件的详细说明文'.repeat(14), 80)
