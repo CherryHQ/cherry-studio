@@ -31,18 +31,6 @@ export const ACTIVE_AGENT_TASK_RUN_STATUSES = ['queued', 'running'] as const sat
 export const isActiveAgentTaskRunStatus = (status: AgentTaskRunStatus): boolean =>
   (ACTIVE_AGENT_TASK_RUN_STATUSES as readonly AgentTaskRunStatus[]).includes(status)
 
-/** Where an existing-session run's context came from. */
-export const AGENT_TASK_RUN_CONTEXT_SOURCES = ['fork', 'fresh'] as const
-export const AgentTaskRunContextSourceSchema = z.enum(AGENT_TASK_RUN_CONTEXT_SOURCES)
-export type AgentTaskRunContextSource = z.infer<typeof AgentTaskRunContextSourceSchema>
-
-/** Why an existing-session run started from empty context instead of a fork of its conversation. */
-export const AGENT_TASK_RUN_FRESH_REASONS = ['runtime-unsupported', 'no-forkable-reply', 'fork-failed'] as const
-export type AgentTaskRunFreshReason = (typeof AGENT_TASK_RUN_FRESH_REASONS)[number]
-
-/** Where an existing-session run's context came from; a new-session run has none. */
-export type AgentTaskRunContext = { source: 'fork' } | { source: 'fresh'; reason: AgentTaskRunFreshReason }
-
 /** The skip reason a run of a task gets while another run of that task is running. */
 export const AGENT_TASK_RUN_COALESCED_REASON = 'run-in-progress'
 

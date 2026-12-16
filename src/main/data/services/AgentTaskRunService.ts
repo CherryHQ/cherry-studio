@@ -26,7 +26,16 @@ import {
 
 import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { type AgentTaskRunRow, agentTaskRunTable, type InsertAgentTaskRunRow } from '@data/db/schemas/agentTaskRun'
+import {
+  AGENT_TASK_RUN_CONTEXT_SOURCES,
+  AGENT_TASK_RUN_FRESH_REASONS,
+  type AgentTaskRunContext,
+  type AgentTaskRunContextSource,
+  type AgentTaskRunFreshReason,
+  type AgentTaskRunRow,
+  agentTaskRunTable,
+  type InsertAgentTaskRunRow
+} from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { HEARTBEAT_PROMPT_SENTINEL } from '@data/services/agentTaskDefaults'
@@ -34,11 +43,6 @@ import { jobService } from '@data/services/JobService'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
-  AGENT_TASK_RUN_CONTEXT_SOURCES,
-  AGENT_TASK_RUN_FRESH_REASONS,
-  type AgentTaskRunContext,
-  type AgentTaskRunContextSource,
-  type AgentTaskRunFreshReason,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus

@@ -12,12 +12,12 @@
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
+import type { AgentTaskRunContext, AgentTaskRunFreshReason } from '@data/db/schemas/agentTaskRun'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { findTaskRunForkPoint } from '@main/ai/agentSession/fork'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AgentTaskRunContext, AgentTaskRunFreshReason } from '@shared/data/api/schemas/agentTaskRuns'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('taskRunSession')
