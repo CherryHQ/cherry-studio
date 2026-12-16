@@ -821,7 +821,7 @@ export class PluginManagerService extends BaseService {
     }
     this.clearPersistedCacheEntries(pluginId)
     this.purgePluginDir('feature.plugins.cache', pluginId)
-    this.broadcastStorageCleared(pluginId, 'cache')
+    registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
@@ -843,18 +843,20 @@ export class PluginManagerService extends BaseService {
       }
 
       this.clearPersistedCacheEntries(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-      this.purgePluginDir('feature.plugins.cache', pluginId)
-      this.purgePluginDir('feature.plugins.data', pluginId)
+      const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
+      try {
+        this.purgePluginDir('feature.plugins.cache', pluginId)
+        this.purgePluginDir('feature.plugins.data', pluginId)
 
-      if (stdioServers.length > 0) {
-        await this.ensurePluginStdioWorkingDirs(
-          pluginId,
-          stdioServers.map((server) => server.cwd)
-        )
+        if (stdioServers.length > 0) {
+          await this.ensurePluginStdioWorkingDirs(
+            pluginId,
+            stdioServers.map((server) => server.cwd)
+          )
+        }
+      } finally {
+        registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
       }
-
-      this.broadcastStorageCleared(pluginId, 'data')
     })
   }
 
@@ -1284,9 +1286,5 @@ export class PluginManagerService extends BaseService {
 
   private broadcastStateChanged(summary: PluginDescriptorSummary): void {
     application.get('IpcApiService').broadcast('plugin.state_changed', summary)
-  }
-
-  private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
-    application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
   }
 }
