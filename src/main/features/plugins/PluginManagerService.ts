@@ -925,6 +925,8 @@ export class PluginManagerService extends BaseService {
       if (!existing) {
         throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
       }
+      // A pending rollback may still own the only copy of the data being cleared.
+      if (this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
       const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
 
       this.clearPersistedCacheEntries(pluginId)
@@ -1057,6 +1059,7 @@ export class PluginManagerService extends BaseService {
         await this.getPluginLock(id).runExclusive(async () => {
           if (this.recoverUninstall(id) && pluginInstallationService.getById(id)) {
             await skillService.relinkPluginSkillMirrors(id)
+            await application.get('McpRuntimeService').reconcilePluginServers(id)
           }
         })
       } catch (error) {
@@ -1066,7 +1069,7 @@ export class PluginManagerService extends BaseService {
   }
 
   private uninstallRoot(): string {
-    return application.getPath('app.userdata.data', '.plugin-uninstalls')
+    return application.getPath('feature.plugins.uninstalls')
   }
 
   private uninstallDir(pluginId: string): string {

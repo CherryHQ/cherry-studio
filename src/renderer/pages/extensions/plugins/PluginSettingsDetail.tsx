@@ -357,6 +357,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       return
     }
     const current = catalogItemRef.current
+    if (!current) setConfirmUninstallOpen(false)
     setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
     patchCachedPlugin(pluginId, summary)
     if (!current || summary.version !== current.version) {
@@ -458,8 +459,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       setConfirmUninstallOpen(false)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
       void navigate({ to: '/app/marketplace/plugins' })
+      return true
     } catch {
       toast.error({ title: t('settings.plugins.uninstallFailed', { name: title }) })
+      return false
     } finally {
       setUninstalling(false)
     }
@@ -836,7 +839,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         description={t('settings.plugins.uninstallConfirmDescription', { name: title })}
         confirmText={t('settings.plugins.uninstall')}
         confirmLoading={uninstalling}
-        onConfirm={() => void handleConfirmUninstall()}
+        onConfirm={handleConfirmUninstall}
       />
     </SettingsContentColumn>
   )

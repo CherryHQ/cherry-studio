@@ -145,7 +145,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         return catalogServiceOverride ?? { refreshTools: refreshToolsSpy, clearSharedToolsCache: vi.fn() }
       }
       if (name === 'IpcApiService') {
-        return { broadcast: broadcastSpy }
+        return { broadcast: broadcastSpy, broadcastToType: vi.fn() }
       }
       if (name === 'CacheService') {
         return {
@@ -184,6 +184,8 @@ describe('PluginManagerService (SQLite integration)', () => {
       throw new Error(`[ServiceContainer] Service '${name}' is not conditional — use get('${name}').`)
     })
     vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      if (key === 'feature.plugins.uninstalls')
+        return path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls', filename ?? '')
       const base =
         key === 'feature.plugins.packages'
           ? path.join(tempRoot, 'packages')
@@ -288,7 +290,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     })
     await expect(manager.uninstall('acme-tools')).rejects.toThrow('storage write failed')
     await skillService.reconcileSkills()
-    expect.soft(fs.existsSync(path.join(privateDir, 'nested/private.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(privateDir, 'nested/private.txt'))).toBe(true)
     expect(await dbh.db.select().from(agentSkillTable)).toEqual(assignments)
     expect(fs.readFileSync(path.join(privateDir, 'nested/private.txt'), 'utf8')).toBe('private contents')
     for (const name of names) {
@@ -298,6 +300,43 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.uninstall('acme-tools')
     expect(fs.existsSync(privateDir)).toBe(false)
     expect(await dbh.db.select().from(agentSkillTable)).toEqual([])
+  })
+
+  it('blocks MCP prewarm and data clearing until an interrupted uninstall can be restored', async () => {
+    const target = path.join(tempRoot, 'source-recovery')
+    createSamplePackage(target)
+    await manager.installPackageDirect({ kind: 'local_dir', target })
+    const pluginId = 'acme-tools'
+    const server = mcpServerService.listBySourcePluginId(pluginId).find((entry) => entry.type === 'stdio')!
+    const pending = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls', pluginId)
+    const privateDir = path.join(tempRoot, 'plugin-data', pluginId)
+    writeFile(privateDir, 'private.txt', 'old')
+    fs.mkdirSync(pending, { recursive: true })
+    fs.renameSync(privateDir, path.join(pending, 'data'))
+
+    listToolsSpy.mockRestore()
+    const create = vi.spyOn(runtime as any, 'createConnection').mockRejectedValue(new Error('transport started'))
+    await expect(runtime.listTools(server.id)).rejects.toThrow(/uninstall/i)
+    expect(create).not.toHaveBeenCalled()
+
+    const blocked = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw new Error('restore denied')
+    })
+    try {
+      await expect(manager.clearData(pluginId)).rejects.toThrow('restore denied')
+      expect(fs.existsSync(path.join(pending, 'data', 'private.txt'))).toBe(true)
+    } finally {
+      blocked.mockRestore()
+    }
+    await manager.clearData(pluginId)
+    expect(fs.existsSync(pending)).toBe(false)
+    await manager._doInit()
+    try {
+      expect(fs.existsSync(path.join(privateDir, 'private.txt'))).toBe(false)
+      await expect(runtime.listTools(server.id)).rejects.toThrow('transport started')
+    } finally {
+      await manager._doStop()
+    }
   })
 
   it('recovers interrupted removals on startup using the installation row even when skills reconcile first', async () => {

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { lstatSync } from 'node:fs'
 
 import {
   InsufficientScopeError,
@@ -645,6 +646,13 @@ export class McpRuntimeService extends BaseService {
     if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
     const pendingAfterProbe = this.pendingConnections.get(serverKey)
     if (pendingAfterProbe) return waitForConnection(pendingAfterProbe, signal)
+    // Prewarm can precede plugin recovery. A launch could recreate the directory awaiting restore.
+    if (
+      server.sourcePluginId &&
+      lstatSync(application.getPath('feature.plugins.uninstalls', server.sourcePluginId), { throwIfNoEntry: false })
+    ) {
+      throw new McpConfigurationError(`MCP server ${server.name} is awaiting plugin uninstall recovery`)
+    }
     const interactive = canAuthorizeInteractively(requestContext)
     const failure = this.connectFailures.get(serverKey)
     // A background attempt cannot open the browser, so it must not block a caller that can sign in.
