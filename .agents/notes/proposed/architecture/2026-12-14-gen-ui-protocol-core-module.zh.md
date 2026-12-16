@@ -14,7 +14,7 @@ Status: proposed
 
 一个 Button 要等界面里所有必填字段都有值才可点，哪怕它的消息一个都没引用。于是"跳过这个问题"的按钮，要等它想跳过的表单填完才可点。
 
-提供规则只有一部分收在一处。`builtinAgentCapabilities.ts` 里的 `resolveAgentMcpToolExposure` 已经为 Claude Code 和 Pi Durable 合并了开关、渠道关联和 Doctor Agent 三个条件。在它之外，主进程仍在七处各自读取 `chat.gen_ui.enabled`（`agentMcpServers.ts`、`agentPromptPreview.ts`、`buildAgentParams.ts`、`agentSessionWarmup.ts`、`settingsBuilder.ts`、`durableDesktop.ts` 和 `piConnectionSignature.ts`）。Assistant 话题在 `buildAgentParams.ts` 里自己判断条件：必须有话题，且请求不是一次性窗口。只有 Pi 会检查智能体自己的 `disabledTools`（`piPrompt.ts`）。Claude Code 和 Pi Durable 各自推导工具在运行时里的名字、各自判断要不要加 Inline UI 段落（`settingsBuilder.ts`、`piPrompt.ts`），也各自拦截子代理的调用（`guardRules.ts`、`piApprovalFacts.ts`）。改一条"谁能画界面"的规则，就得在每个运行时里各改一遍。
+提供规则只有一部分收在一处。`builtinAgentCapabilities.ts` 里的 `resolveAgentMcpToolExposure` 已经为 Claude Code 和 Pi Durable 合并了开关、渠道关联和 Doctor Agent 三个条件。在它之外，主进程仍在七处各自读取 `chat.gen_ui.enabled`（`agentMcpServers.ts`、`agentPromptPreview.ts`、`buildAgentParams.ts`、`agentSessionWarmup.ts`、`settingsBuilder.ts`、`durableDesktop.ts` 和 `piConnectionSignature.ts`）。Assistant 话题在 `buildAgentParams.ts` 里自己判断条件：必须有话题，且请求不是一次性窗口。Claude Code 和 Pi Durable 各自用自己的匹配逻辑，拿智能体自己的 `disabledTools` 去对这个工具（`settingsBuilder.ts` 里的 `isToolDisallowed`、`piPrompt.ts` 里的 `isPiToolDisabled`）。Claude Code 和 Pi Durable 各自推导工具在运行时里的名字、各自判断要不要加 Inline UI 段落（`settingsBuilder.ts`、`piPrompt.ts`），也各自拦截子代理的调用（`guardRules.ts`、`piApprovalFacts.ts`）。改一条"谁能画界面"的规则，就得在每个运行时里各改一遍。
 
 ## Proposal
 
@@ -33,7 +33,7 @@ Status: proposed
 
 表单入口是纯函数：适配器自己保存字段值，每次变化后向它查询 Button 状态。只有当 Button 消息引用到的每个必填字段都有值、且填好后的消息不是空白时，这个 Button 才可点；所以不引用任何字段的 Button 在其他必填字段为空时也可点。引用了界面里不存在的字段的 Button 保持禁用，回复生成期间适配器仍会禁用所有 Button。占位符仍用 `{name}` 指代字段。
 
-文本入口先把 Card 和 Tab 的标题加粗，再写内容。Text、Metric（`label: value (delta)`）、Progress（`label: N%`）、Alert（引用块）、Table 和 List 转成各自的 Markdown 形式。Chart 转成「类目 × 系列」的表格。来源是 URL 的 Image 写成带 alt 文字的 Markdown 图片，其他 Image 只写它的 alt 文字。字段、Button、Icon 和 Divider 省略。文本按需推导，不另存一份。复制和导出对已存储的 `render_ui` 部件使用它，这部分放在针对 [#26798](https://github.com/CherryHQ/cherry-studio/issues/26798) 的单独改动里，并与 [#27146](https://github.com/CherryHQ/cherry-studio/pull/27146) 协调。
+文本入口先把 Card 和 Tab 的标题加粗，再写内容。Text、Metric（`label: value (delta)`）、Badge（它的标签）、Progress（`label: N%`）、Alert（引用块）、Table 和 List 转成各自的 Markdown 形式。Chart 转成「类目 × 系列」的表格。来源是 URL 的 Image 写成带 alt 文字的 Markdown 图片，其他 Image 只写它的 alt 文字。字段、Button、Icon 和 Divider 省略。文本按需推导，不另存一份。复制和导出对已存储的 `render_ui` 部件使用它，这部分放在针对 [#26798](https://github.com/CherryHQ/cherry-studio/issues/26798) 的单独改动里，并与 [#27146](https://github.com/CherryHQ/cherry-studio/pull/27146) 协调。
 
 `render_ui` 的两个入口都声明了严格的输入 schema，格式不对的输入在工具运行前就被工具框架拒绝。工具随后运行校验入口，仍然返回用英文逐条列出问题的工具错误，让模型能在同一轮里改正界面。renderer 读取同一份带类型的问题，用界面语言显示失败详情。
 
@@ -70,7 +70,7 @@ tool input ─► Check ─► tool error for the model
 
 ### 保留的决定
 
-请求里一旦有函数工具，3 之前的 Gemini 模型在 Gemini 和 Vertex 服务商上就会失去 Google 搜索，因为它们不能同时使用原生工具和函数工具。这是刻意的取舍：这些模型已经足够老，不为它们做兼容。生成式界面那篇 note 补上这一句。
+请求里一旦有函数工具，Gemini 模型在 Gemini 和 Vertex 服务商上就会失去 Google 搜索，除非它能同时使用原生工具和函数工具。哪些模型能这样用，由服务商注册表里的一份精确名单（`SERVER_TOOL_FUNCTION_MIXING_MODEL_IDS`）决定，而不是按版本划界：名单里只有 Gemini 3 及之后的模型，但并非之后的每个模型都在。这是刻意的取舍：不在名单上的模型不做兼容，名单随注册表更新而扩充。生成式界面那篇 note 补上这一句。
 
 ### 兼容规则
 
@@ -99,7 +99,7 @@ tool input ─► Check ─► tool error for the model
 - AC1 — 包的公开接口是读取、表单、文本、校验四个入口，加上组件清单、工具输入 schema、工具名判断、问题格式化函数、Lucide 参照表和类型；已存储的 `render_ui` 输入和不完整的工具参数经读取入口得到的文档里，Image 来源类别和等待状态、Metric 颜色都已确定，其他节点（包括 Tabs、Table 和 Icon）保留原样写的属性（verification: unit）
 - AC2 — 每个 fixture 经读取入口都按原样渲染出每个元素；未知属性、未知的可选 token、未知容器和未知叶子元素都只影响该元素本身（verification: unit）
 - AC3 — 不引用任何字段的 Button 在其他必填字段为空时可点；以下情况 Button 保持禁用：消息引用的必填字段为空、填好后的消息是空白、引用了界面里不存在的字段、回复正在生成（verification: unit and renderer）
-- AC4 — 文本入口把每个 fixture 转成 Markdown，保留每个 Text、Metric、Progress、Alert、Table、List 和 Chart 的值，省略字段、Button、Icon 和 Divider（verification: unit）
+- AC4 — 文本入口把每个 fixture 转成 Markdown，保留每个 Text、Metric、Badge、Progress、Alert、Table、List 和 Chart 的值，省略字段、Button、Icon 和 Divider（verification: unit）
 - AC5 — `render_ui` 返回的工具错误逐条列出校验入口报告的带类型问题，包括对话无法显示的本地图片；没有问题的输入照常画出（verification: unit）
 - AC6 — v2.2.8 存下的 `render_ui` 部件仍通过 json-render 内联渲染，它的 Button 仍能发送消息（verification: renderer and Electron）
 - AC7 — 主进程只在一处读取 `chat.gen_ui.enabled`；Assistant 话题、Claude Code 和 Pi Durable 从扩展后的 `resolveAgentMcpToolExposure` 得到工具和 Inline UI 段落，规则不变：开关打开时提供；开关关闭时、关联渠道的会话、没有话题或处于一次性窗口的 Assistant 请求、划词操作窗口、隔离的子任务、Doctor Agent，以及在 `disabledTools` 里禁用了这个工具的智能体都不提供（verification: unit and Electron）
