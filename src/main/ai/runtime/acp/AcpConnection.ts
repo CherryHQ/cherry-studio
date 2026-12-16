@@ -717,7 +717,11 @@ export class AcpConnection extends LocalConnection {
       ...(systemPrompt && { systemPrompt })
     }
     const configure = async (session: AcpThreadHandle<true>) => {
-      const selection = acpModelSelection(this.config, launch)
+      const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
+      const selection = acpModelSelection(this.config, launch, {
+        required: boundGateway || !!this.target.sessionModelOverride,
+        unsupported: session.acp.model.status === 'unsupported'
+      })
       if (
         this.authorizedGatewayModel &&
         selection.model &&
@@ -725,7 +729,6 @@ export class AcpConnection extends LocalConnection {
       ) {
         selection.model = this.authorizedGatewayModel
       }
-      const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
       if (!selection.model) return
       const available = session.acp.model.models.map(({ id }) => id)
       const model = boundGateway
@@ -2270,7 +2273,7 @@ export class AcpConnection extends LocalConnection {
         if (snapshot.success) this.events.push({ type: 'session-cost', snapshot: snapshot.data })
       }
       if (used < 0) return
-      const model = this.localSessionInfo.activeModel?.id ?? this.config.nativeModel ?? ''
+      const model = this.localSessionInfo.activeModel?.id ?? ''
       const contextWindow =
         size > 0
           ? size
