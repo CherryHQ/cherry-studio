@@ -22,6 +22,24 @@ describe('stream presentation', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows a readable loading label until the first translation arrives', () => {
+    vi.useFakeTimers()
+    const view = render(<StreamText wait live paced settings={translation} source="" />)
+    expect(view.queryByRole('status')).toBeNull()
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    const label = view.getByTestId('message-status-text')
+    expect(view.getByRole('status')).toContainElement(label)
+    expect(label).toBeVisible()
+    expect(label).toHaveTextContent(/\S/)
+    expect(label).toHaveClass('animation-shimmer', 'motion-reduce:animate-none!', 'motion-reduce:text-foreground!')
+    expect(parseFloat(label.style.animationDuration)).toBeGreaterThan(0)
+
+    view.rerender(<StreamText wait live paced settings={translation} source="Hello" />)
+    expect(view.queryByRole('status')).toBeNull()
+  })
+
   it('settles the soft edge on a stalled live answer and stops requesting frames', () => {
     vi.useFakeTimers()
     const highlights = mockHighlights()
