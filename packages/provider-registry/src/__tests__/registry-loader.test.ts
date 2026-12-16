@@ -154,14 +154,14 @@ describe('RegistryLoader.findModel — registry-tag (colon) size/quant ids', () 
   })
 })
 
-describe('RegistryLoader.findModel — size-preserving catalog matches', () => {
-  const realCatalogLoader = () =>
-    new RegistryLoader({
-      models: join(__dirname, '../../data/models.json'),
-      providers: join(__dirname, '../../data/providers.json'),
-      providerModels: join(__dirname, '../../data/provider-models.json')
-    })
+const realCatalogLoader = () =>
+  new RegistryLoader({
+    models: join(__dirname, '../../data/models.json'),
+    providers: join(__dirname, '../../data/providers.json'),
+    providerModels: join(__dirname, '../../data/provider-models.json')
+  })
 
+describe('RegistryLoader.findModel — size-preserving catalog matches', () => {
   it('maps version-spelled 9b ids to the 9b row instead of a same-family 27b row', () => {
     const loader = realCatalogLoader()
 
@@ -189,6 +189,12 @@ describe('RegistryLoader.findModel — size-preserving catalog matches', () => {
 
     expect(loader.findModel('qwen3.5')?.id).toBe('qwen3-5-27b')
   })
+
+  it('keeps a precision-tagged lookup out of the unsized family fallback', () => {
+    const loader = modelLoader([model('qwen3-5-27b')])
+
+    expect(loader.findModel('qwen3.5:fp8')).toBeNull()
+  })
 })
 
 describe('RegistryLoader.findModel — explicit size misses', () => {
@@ -199,5 +205,60 @@ describe('RegistryLoader.findModel — explicit size misses', () => {
     const loader = modelLoader([model(siblingId)])
 
     expect(loader.findModel(modelId)).toBeNull()
+  })
+})
+
+describe('RegistryLoader — bundled catalog tag lookups', () => {
+  it.each([
+    ['x/z-image-turbo', 'x/z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:fp8', 'x/z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:FP8', 'x/z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:fp16', 'x/z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:bf16', 'x/z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:latest', 'x/z-image-turbo', 'z-image-turbo'],
+    ['other/z-image-turbo:fp8', 'x/z-image-turbo', 'z-image-turbo'],
+    ['x/flux2-klein', 'x/flux2-klein', null],
+    ['x/flux2-klein:fp8', 'x/flux2-klein', null],
+    ['x/flux2-klein:fp16', 'x/flux2-klein', null],
+    ['x/flux2-klein:bf16', 'x/flux2-klein', null],
+    ['x/flux2-klein:latest', 'x/flux2-klein', null]
+  ])('resolves Ollama image model %s', (modelId, overrideId, presetId) => {
+    const loader = realCatalogLoader()
+
+    expect.soft(loader.findOverride('ollama', modelId)).toMatchObject({
+      modelId: overrideId,
+      capabilities: { force: ['image-generation'] },
+      outputModalities: ['image']
+    })
+    expect(loader.findModel(modelId)?.id ?? null).toBe(presetId)
+  })
+
+  it.each([
+    ['qwen2.5:7b', null],
+    ['qwen2.5:7b-fp8', null],
+    ['gpt-oss:20b', 'gpt-oss-20b'],
+    ['gpt-oss:20b-fp8', 'gpt-oss-20b'],
+    ['gpt-oss:9b-fp8', null],
+    ['gpt-image-1:fp8', 'gpt-image-1'],
+    ['x/unknown-image:fp8', null],
+    ['x/z-image-turbo:fp80', null],
+    ['x/z-image-turbo:fp8-extra', null]
+  ])('looks up %s without an Ollama override', (modelId, presetId) => {
+    const loader = realCatalogLoader()
+
+    expect(loader.findOverride('ollama', modelId)).toBeNull()
+    expect(loader.findModel(modelId)?.id ?? null).toBe(presetId)
+  })
+
+  it.each([
+    ['openrouter', 'gpt-4o:free', 'gpt-4o', 'gpt-4o'],
+    ['openrouter', 'gpt-4o:nitro', 'gpt-4o', 'gpt-4o'],
+    ['aws-bedrock', 'us.anthropic.claude-sonnet-4-5-v1:0', 'claude-sonnet-4-5', 'claude-sonnet-4-5'],
+    ['tokenhub', 'vidu-image-q2', 'viduq2', null]
+  ])('preserves %s lookup for %s', (providerId, modelId, overrideId, presetId) => {
+    const loader = realCatalogLoader()
+
+    expect(loader.findOverride(providerId, modelId)?.modelId).toBe(overrideId)
+    expect(loader.findModel(modelId)?.id ?? null).toBe(presetId)
   })
 })

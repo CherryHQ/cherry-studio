@@ -24,6 +24,26 @@ describe('stripQuantization', () => {
     expect(stripQuantization('qwen3-a22b-int4')).toBe('qwen3-a22b')
   })
 
+  it.each(['fp8', 'FP8', 'fp16', 'bf16'])('strips a trailing :%s quantization marker', (tag) => {
+    expect(stripQuantization(`x/z-image-turbo:${tag}`)).toBe('x/z-image-turbo')
+  })
+
+  it.each([
+    ':fp8',
+    '-fp8',
+    'x/z-image-turbo:fp80',
+    'x/z-image-turbo:fp8-extra',
+    'qwen2.5:7b',
+    'gpt-oss:20b',
+    'gpt-4o:free',
+    'us.anthropic.claude-sonnet-4-5-v1:0',
+    'gemma3:q8_0',
+    'gemma3:q4_K_M',
+    'vidu-image-q2'
+  ])('preserves %s when there is no terminal quantization marker after a stem', (modelId) => {
+    expect(stripQuantization(modelId)).toBe(modelId)
+  })
+
   it('leaves non-quantized ids untouched', () => {
     expect(stripQuantization('gpt-4o')).toBe('gpt-4o')
     expect(stripQuantization('claude-3-5-sonnet')).toBe('claude-3-5-sonnet')
@@ -171,6 +191,33 @@ describe('normalizeModelId — spelling variants collapse to one canonical', () 
 })
 
 describe('registry-tag colon size/quant tags — size-preserving normalization', () => {
+  it.each([
+    ['x/z-image-turbo:fp8', 'x/z-image-turbo-fp8'],
+    ['x/z-image-turbo:fp80', 'x/z-image-turbo:fp80'],
+    ['x/z-image-turbo:fp8-extra', 'x/z-image-turbo-fp8-extra'],
+    [':fp8', ':fp8']
+  ])('realigns %s only when the precision tag has a stem and a token boundary', (modelId, expected) => {
+    expect(colonVariantTagToHyphen(modelId)).toBe(expected)
+  })
+
+  it.each([
+    ['x/z-image-turbo:fp8', 'z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:FP8', 'z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:fp16', 'z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:bf16', 'z-image-turbo', 'z-image-turbo'],
+    ['x/z-image-turbo:latest', 'z-image-turbo', 'z-image-turbo'],
+    ['x/flux2-klein:fp8', 'flux2-klein', 'flux2-klein'],
+    ['x/z-image-turbo:fp80', 'z-image-turbo:fp80', 'z-image-turbo:fp80'],
+    ['x/z-image-turbo:fp8-extra', 'z-image-turbo:fp8-extra', 'z-image-turbo-fp8-extra'],
+    ['qwen2.5:7b-fp8', 'qwen2-5:7b', 'qwen2-5-7b'],
+    ['gpt-oss:20b-fp8', 'gpt-oss:20b', 'gpt-oss-20b'],
+    ['gpt-oss:9b-fp8', 'gpt-oss:9b', 'gpt-oss-9b'],
+    ['gemma3:q8_0', 'gemma3:q8-0', 'gemma3-q8-0']
+  ])('normalizes %s in both size modes', (modelId, defaultId, sizedId) => {
+    expect.soft(normalizeModelId(modelId)).toBe(defaultId)
+    expect(normalizeModelId(modelId, { keepParameterSize: true })).toBe(sizedId)
+  })
+
   it('realigns a colon size/quant tag to the catalog hyphen spelling', () => {
     // Local runners such as Ollama spell a variant with a `:tag` (`qwen2.5:7b`, `gpt-oss:20b`); the rule
     // is provider-agnostic. Only a size/quant LEADER is realigned.

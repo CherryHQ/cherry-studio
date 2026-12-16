@@ -25,20 +25,24 @@ describe('OllamaTransport', () => {
     providerParams: {}
   } as const
 
-  it('posts a minimal JSON body to /generate', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
+  it.each(['x/z-image-turbo', 'x/z-image-turbo:fp8'])(
+    'posts a minimal JSON body for %s to /generate',
+    async (modelId) => {
+      const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
 
-    const result = await transport.submit({ ...baseInput, prompt: 'a cat' })
+      const result = await transport.submit({ ...baseInput, modelId, prompt: 'a cat' })
 
-    const call = fetchMock.mock.calls[0]
-    expect(call[0]).toBe('http://localhost:11434/api/generate')
-    const init = call[1] as RequestInit
-    expect(JSON.parse(init.body as string)).toEqual({ model: 'x/z-image-turbo', prompt: 'a cat', stream: false })
-    expect(result).toEqual({ imageUrls: ['QUJD'] })
-  })
+      const call = fetchMock.mock.calls[0]
+      expect(call[0]).toBe('http://localhost:11434/api/generate')
+      const init = call[1] as RequestInit
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(init.body as string)).toEqual({ model: modelId, prompt: 'a cat', stream: false })
+      expect(result).toEqual({ imageUrls: ['QUJD'] })
+    }
+  )
 
   it('splits size into width/height, nests seed under options, and forwards providerParams.steps at the top level', async () => {
     const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
