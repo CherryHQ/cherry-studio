@@ -417,14 +417,17 @@ const TaskConversationPicker: FC<{
   onChange: (session: AgentSessionEntity | null) => void
 }> = ({ agentId, taskId, value, disabled, onChange }) => {
   const { t } = useTranslation()
+  // Another Agent's conversations cannot be bound, so none show while the chosen Agent's load.
   const { data: sessions } = useQuery('/agent-sessions', {
     query: { agentId: agentId ?? '', limit: 200 },
-    enabled: !!agentId
+    enabled: !!agentId,
+    swrOptions: { keepPreviousData: false }
   })
   const { data: tasks } = useQuery('/agents/:agentId/tasks', {
     params: { agentId: agentId ?? '' },
     query: { limit: 500 },
-    enabled: !!agentId
+    enabled: !!agentId,
+    swrOptions: { keepPreviousData: false }
   })
   const usedBy = useMemo(
     () =>
@@ -784,7 +787,11 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                 )}
                 <WorkspaceSelector
                   value={workspaceId}
-                  onChange={setWorkspaceId}
+                  onChange={(nextWorkspaceId) => {
+                    setWorkspaceId(nextWorkspaceId)
+                    // A chosen conversation works in its own workspace, so another workspace leaves it.
+                    setReuseSessionId(null)
+                  }}
                   disabled={saving || boundToConversation}
                   align="start"
                   trigger={
