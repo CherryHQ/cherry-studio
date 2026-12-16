@@ -16,7 +16,10 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { PluginScopeProvider, type RegisteredSlotEntry, useUiPluginRegistrySnapshot } from '@cherrystudio/plugin-sdk/ui'
 import {
+  agentRightPanelSlot,
+  type AgentRightPanelSlotContribution,
   type AgentSessionActions,
   AgentSessionPluginProvider,
   type AgentSessionScope
@@ -80,6 +83,7 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/components/diff/LazyDiffReviewPanel'
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -107,6 +111,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
@@ -358,6 +363,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
   isStreaming?: boolean
@@ -426,6 +432,7 @@ interface AgentRightPaneActionsProviderProps {
   workspaceCurrent: boolean
   pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
 }
 
 function AgentRightPaneActionsProvider({
@@ -447,7 +454,8 @@ function AgentRightPaneActionsProvider({
   setFileTreeSearchKeyword,
   workspaceCurrent,
   pluginSessionScope,
-  requestDiffReviewTarget
+  requestDiffReviewTarget,
+  onSendAgentPrompt
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
@@ -692,14 +700,24 @@ function AgentRightPaneActionsProvider({
     ]
   )
 
+  const onSendPromptRef = useRef(onSendAgentPrompt)
+  useLayoutEffect(() => {
+    onSendPromptRef.current = onSendAgentPrompt
+  })
+
   const pluginSessionActions = useMemo<AgentSessionActions>(
     () => ({
-      openRightPanel: (panelId: string) => panelActions.requestOpen(panelId, { userInitiated: true }),
+      openRightPanel: (panelId: string) => {
+        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
+          panelActions.requestOpen(panelId, { userInitiated: true })
+        }
+      },
       openDiffReview,
       openFileInEditor: (filePath: string, line?: number) => {
-        openArtifactFile(filePath, line ? { line } : undefined)
+        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
       },
-      sendAgentPrompt: async () => {}
+      sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) =>
+        (await onSendPromptRef.current?.(prompt, opts)) ?? false
     }),
     [openArtifactFile, openDiffReview, panelActions]
   )
@@ -737,6 +755,7 @@ function AgentRightPaneStateProvider({
   defaultOpen = false,
   onOpenChange,
   onFileNavigationRequestChange,
+  onSendAgentPrompt,
   userOpenIntentSeq,
   revealRequest,
   isStreaming = false,
@@ -1255,7 +1274,8 @@ function AgentRightPaneStateProvider({
                   setFileTreeSearchKeyword={setFileTreeSearchKeyword}
                   workspaceCurrent={fileWorkspace.key === workspaceKey}
                   pluginSessionScope={pluginSessionScope}
-                  requestDiffReviewTarget={requestDiffReviewTarget}>
+                  requestDiffReviewTarget={requestDiffReviewTarget}
+                  onSendAgentPrompt={onSendAgentPrompt}>
                   <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present}>
                     <AgentResourceHeaderProvider>
                       <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
@@ -2292,6 +2312,22 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
   )
 })
 
+function PluginShortcutErrorFallback(): ReactNode {
+  return null
+}
+
+const PluginRightPanelShortcut = memo(function PluginRightPanelShortcut({
+  entry
+}: {
+  readonly entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>
+}) {
+  const { t } = usePluginNamespaceTranslation(entry.pluginId)
+  const Icon = entry.contribution.icon
+  if (!Icon) return null
+  const label = entry.contribution.titleKey ? t(entry.contribution.titleKey) : entry.contribution.id
+  return <RightPanelShortcut tab={entry.contribution.id} label={label} icon={<Icon className="size-3.5" />} />
+})
+
 const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
   browserEnabled = true
 }: {
@@ -2299,6 +2335,11 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
 }) {
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
+  const pluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
+  const pluginShortcuts = useMemo(() => {
+    void pluginSnapshot.version
+    return uiPluginRegistry.getSlotEntries(agentRightPanelSlot).filter((entry) => Boolean(entry.contribution.icon))
+  }, [pluginSnapshot.version])
 
   const cleanupWarning = useOptionalTerminalResources()?.cleanupWarning
   return (
@@ -2325,6 +2366,15 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
         label={t(cleanupWarning ? 'terminal.cleanup.unconfirmed' : 'terminal.title')}
         icon={<TerminalSquare className={cleanupWarning ? 'size-3.5 text-warning' : 'size-3.5'} />}
       />
+      {pluginShortcuts.map((entry) => (
+        <ErrorBoundary
+          key={`${entry.pluginId}:${entry.contribution.id}`}
+          fallbackComponent={PluginShortcutErrorFallback}>
+          <PluginScopeProvider pluginId={entry.pluginId}>
+            <PluginRightPanelShortcut entry={entry} />
+          </PluginScopeProvider>
+        </ErrorBoundary>
+      ))}
       <AgentSessionDetailsToggle>
         <AgentDetailsContent />
       </AgentSessionDetailsToggle>

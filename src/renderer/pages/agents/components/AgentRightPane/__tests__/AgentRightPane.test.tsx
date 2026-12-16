@@ -13,7 +13,13 @@ import type {
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type DiffReviewTarget, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  defineUiPlugin,
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
+import { agentRightPanelSlot, type DiffReviewTarget, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -30,6 +36,7 @@ import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePrevi
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import type * as RendererIpc from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
@@ -4118,6 +4125,86 @@ describe('AgentRightPane', () => {
       expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
     } finally {
       offComment()
+    }
+  })
+
+  it('scopes plugin right-panel shortcut icons to their pluginId and isolates throwing shortcut icons', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const user = userEvent.setup()
+
+    function ScopedIcon() {
+      const { t } = usePluginTranslation()
+      return <span data-testid="scoped-icon-text">{t('icon.label')}</span>
+    }
+
+    function ThrowingIcon(): ReactNode {
+      throw new Error('shortcut icon boom')
+    }
+
+    const hostBridge: PluginUiHostBridge = {
+      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
+    }
+
+    const scopedDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.scoped-shortcut',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'scoped-panel',
+            titleKey: 'panel.title',
+            icon: ScopedIcon,
+            resolve: () => ({ instanceKey: 'scoped', readiness: 'ready' }),
+            component: () => <div data-testid="scoped-panel-body">Scoped panel</div>
+          })
+        }
+      })
+    )
+
+    const throwingDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.throwing-shortcut',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'throwing-panel',
+            titleKey: 'throwing.title',
+            icon: ThrowingIcon,
+            resolve: () => ({ instanceKey: 'throwing', readiness: 'ready' }),
+            component: () => <div>Never shown</div>
+          })
+        }
+      })
+    )
+
+    try {
+      render(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane
+            sessionId="session-plugin-shortcuts"
+            workspacePath="/workspace"
+            messages={[]}
+            partsByMessageId={{}}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
+
+      expect(screen.getByTestId('scoped-icon-text')).toHaveTextContent('fixture.scoped-shortcut:icon.label')
+      expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.changes' })).toBeInTheDocument()
+      expect(screen.queryByText('shortcut icon boom')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'panel.title' }))
+      expect(await screen.findByTestId('scoped-panel-body')).toBeInTheDocument()
+    } finally {
+      scopedDisposable.dispose()
+      throwingDisposable.dispose()
+      errorSpy.mockRestore()
     }
   })
 })
