@@ -88,7 +88,11 @@ export default function ScheduledTasksPage() {
     [active.tasks]
   )
 
-  const [processRun, setProcessRun] = useState<AgentTaskRunListItem | null>(null)
+  const [clickedProcessRun, setProcessRun] = useState<AgentTaskRunListItem | null>(null)
+  // The dialog follows the run as it settles; the clicked copy stands in once the run leaves the list.
+  const processRun = clickedProcessRun
+    ? ([...recent.runs, ...taskRuns.runs].find((run) => run.id === clickedProcessRun.id) ?? clickedProcessRun)
+    : null
   const isActiveTab = useIsActiveTab()
   const [paneOpen, setPaneOpen] = usePreference('topic.tab.show')
   const shell = useConversationShellPaneState({ persistedPaneOpen: paneOpen, setPersistedPaneOpen: setPaneOpen })

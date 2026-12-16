@@ -136,6 +136,36 @@ it('opens a report at its message and a failed run at its retained process', asy
   )
 })
 
+// Catches the dialog keeping the clicked copy: a run that fails while open never shows its error or stops polling.
+it('follows a running run in its process dialog until it settles', async () => {
+  state.search = {}
+  const runs = (values: Record<string, unknown>) => ({
+    items: [run({ id: 'live', sessionId: 'run-session', ...values })],
+    total: 1,
+    page: 1
+  })
+  queryData.set('/agent-task-runs', runs({ status: 'running', durationMs: null }))
+  queryData.set('/agent-task-runs/:runId/process', { contextSource: null, contextReason: null, steps: [] })
+  // A new element each time, so a rerender reads the changed query data.
+  const page = () => (
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  const { rerender } = render(page())
+  const processPolling = () =>
+    mockUseQuery.mock.calls.filter(([path]) => path === '/agent-task-runs/:runId/process').at(-1)?.[1]?.swrOptions
+      ?.refreshInterval
+  act(() => screen.getByRole('button', { name: i18next.t('scheduledTasks.run.viewProcess') }).click())
+  const dialog = await screen.findByRole('dialog')
+  expect(processPolling()).toBe(3000)
+
+  queryData.set('/agent-task-runs', runs({ status: 'failed', error: 'Model request timed out' }))
+  rerender(page())
+  expect(within(dialog).getByText('Model request timed out')).toBeInTheDocument()
+  expect(processPolling()).toBe(0)
+})
+
 function ToggleCommand() {
   const runtime = useCommandRuntime()
   return (
