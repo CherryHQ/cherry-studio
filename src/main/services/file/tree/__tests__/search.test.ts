@@ -644,12 +644,15 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
 
   it('preserves a distinct high-ranking match emitted after 5,000 alias duplicates', async () => {
     // Blocking regression: duplicate counting must not terminate the scan.
-    // 5,000 alias duplicates for one target followed by one distinct
+    // 5,001 alias duplicates for one target followed by one distinct
     // high-ranking file must still return the distinct file. Both rows match
-    // `doc` so the duplicates count toward the alias tally.
+    // `doc` so the duplicates count toward the alias tally. The 5,001 count
+    // matters: the first row establishes the canonical target, leaving 5,000
+    // duplicates — exactly the old 5,000-duplicate stop threshold — so this
+    // fixture fails against the previous cutoff implementation.
     const duplicateRow = `${tmp.replace(/\\/g, '/')}/doc-dup.md`
     const distinctRow = `${tmp.replace(/\\/g, '/')}/doc-distinct.md`
-    const lines = `${Array.from({ length: 5000 }, () => duplicateRow).join('\n')}\n${distinctRow}\n`
+    const lines = `${Array.from({ length: 5001 }, () => duplicateRow).join('\n')}\n${distinctRow}\n`
     mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
 
     const results = await listDirectory(tmp, {
@@ -718,6 +721,43 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
       expect(results).toContain(realLexical)
       // The alias basename does not match `doc`, so the exact filename must
       // outrank it and appear first.
+      expect(results[0]).toBe(realLexical)
+    }
+  })
+
+  it('prefers the exact filename over a nested alias path that outscores it', async () => {
+    // Blocking regression for segment-stacked scoring: `real/doc` (file) and
+    // `doc/doc/doc/other.md -> ../../../real/doc` share one canonical target.
+    // The alias has three `doc` parent segments (~232.82) outscoring the exact
+    // filename (~216.21) for query `doc`, but the Files basename filter drops
+    // `other.md`, so the exact filename must still win in both orders via the
+    // basename-substring dedup preference.
+    const realDir = path.join(tmp, 'real-nested')
+    const nestedDir = path.join(tmp, 'doc-nested', 'doc', 'doc', 'doc')
+    await mkdir(realDir, { recursive: true })
+    await mkdir(nestedDir, { recursive: true })
+    const realFile = path.join(realDir, 'doc')
+    await writeFile(realFile, 'payload')
+    await symlink(realFile, path.join(nestedDir, 'other.md'), 'file')
+    const realLexical = `${tmp.replace(/\\/g, '/')}/real-nested/doc`
+    const aliasLexical = `${tmp.replace(/\\/g, '/')}/doc-nested/doc/doc/doc/other.md`
+
+    for (const orderedRows of [
+      [aliasLexical, realLexical],
+      [realLexical, aliasLexical]
+    ]) {
+      mockRipgrepResultOnce({
+        exitCode: 0,
+        stdoutChunks: [orderedRows.join('\n') + '\n'],
+        stderr: ''
+      })
+      const results = await listDirectory(tmp, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'doc',
+        maxEntries: 200
+      })
+      expect(results).toContain(realLexical)
       expect(results[0]).toBe(realLexical)
     }
   })

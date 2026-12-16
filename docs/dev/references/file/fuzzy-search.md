@@ -106,7 +106,8 @@ Hidden entries are excluded unless `includeHidden` is true. Symbolic links and
 Windows junctions are followed by default (`followSymlinks: true`); link loops
 are listed but not recursed into, and setting `followSymlinks: false` skips
 link entries entirely. Fuzzy file search consumes NUL-delimited ripgrep output
-as a stream and keeps only the best-scoring lexical path per canonical target,
+as a stream and keeps only the preferred lexical path per canonical target (a
+basename-substring match beats a higher segment-stacked score),
 so nested aliases for one file do not flood the ranking while an exact
 filename still wins regardless of enumeration order; consumption never stops
 early so late distinct matches are always examined and ranked globally.

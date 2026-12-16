@@ -81,7 +81,9 @@ const EXCLUDED_DIRS = new Set([
 //
 // Fuzzy file search consumes ripgrep output as a stream instead of buffering
 // it: non-matching rows are discarded as they arrive, and only the
-// best-scoring lexical path per canonical target is kept. Nested directory
+// preferred lexical path per canonical target is kept (a basename-substring
+// match beats a higher segment-stacked score, so an exact filename survives
+// alias paths like `doc/doc/doc/other.md`). Nested directory
 // aliases can make `--follow` emit tens of thousands of rows for one file;
 // duplicates are skipped (counted for diagnostics) but consumption always
 // continues so unrelated distinct matches emitted later are never lost. All
@@ -657,29 +659,64 @@ function canonicalCandidateKey(entryPath: string, parentCache: Map<string, strin
   }
 }
 
+/**
+ * Whether the lexical basename contains the query as a substring
+ * (case-insensitive). This mirrors the Files panel basename filter
+ * (`useArtifactFileTreeModel.ts`), which keeps a file only when its name
+ * includes the query. Preferring such paths during alias deduplication
+ * guarantees the kept representative survives that filter when any
+ * candidate does.
+ */
+function basenameIncludesQuery(entryPath: string, queryLower: string): boolean {
+  const base = entryPath.split('/').pop() ?? ''
+  return base.toLowerCase().includes(queryLower)
+}
+
+/**
+ * Alias-dedup preference for one canonical target: a basename-substring match
+ * wins over a higher total score, because stacked parent-segment matches can
+ * otherwise outscore an exact filename (e.g. `doc/doc/doc/other.md` scores
+ * ~232.82 vs `real/doc` at ~216.21 for query `doc`, while the Files basename
+ * filter drops `other.md`). Scores break ties only when both (or neither)
+ * basenames match; lexical order keeps enumeration-order determinism.
+ */
+function isBetterAliasCandidate(
+  candidatePath: string,
+  candidateScore: number,
+  existing: ScoredSearchEntry,
+  queryLower: string
+): boolean {
+  const candidateMatch = basenameIncludesQuery(candidatePath, queryLower)
+  const existingMatch = basenameIncludesQuery(existing.path, queryLower)
+  if (candidateMatch !== existingMatch) return candidateMatch
+  if (candidateScore !== existing.score) return candidateScore > existing.score
+  return candidatePath < existing.path
+}
+
 function scoreFuzzyPaths(
   paths: readonly string[],
   resolvedPath: string,
   query: string,
   isDirectory: boolean
 ): ScoredSearchEntry[] {
-  // Keep only the best-scoring lexical path per canonical target: nested
-  // aliases otherwise flood the ranking with the same target under many
-  // names. Scoring runs before canonical selection so an exact filename
-  // (`real/doc`) wins over an alias path whose basename does not match
-  // (`doc/other.md`), regardless of enumeration order. Deduplication runs
-  // after the fuzzy filter, so a query that only matches through an alias
-  // name still keeps that alias path. Ties break by lexical path order for
-  // determinism across enumeration orders.
+  // Keep only the best lexical path per canonical target: nested aliases
+  // otherwise flood the ranking with the same target under many names. A
+  // basename-substring match wins over a higher segment-stacked score (e.g.
+  // `real/doc` over `doc/doc/doc/other.md` for query `doc`), regardless of
+  // enumeration order, so the kept representative survives the Files basename
+  // filter. Deduplication runs after the fuzzy filter, so a query that only
+  // matches through an alias name still keeps that alias path. Remaining ties
+  // break by score, then lexical path order for determinism.
   const bestByCanonical = new Map<string, ScoredSearchEntry>()
   const parentCache = new Map<string, string>()
+  const queryLower = query.toLowerCase()
   for (const entryPath of paths) {
     const relativePath = path.relative(resolvedPath, entryPath).replace(/\\/g, '/')
     if (!isFuzzyMatch(relativePath, query)) continue
     const key = canonicalCandidateKey(entryPath, parentCache)
     const score = getFuzzyMatchScore(relativePath, query)
     const existing = bestByCanonical.get(key)
-    if (!existing || score > existing.score || (score === existing.score && entryPath < existing.path)) {
+    if (!existing || isBetterAliasCandidate(entryPath, score, existing, queryLower)) {
       bestByCanonical.set(key, { path: entryPath, isDirectory, score })
     }
   }
@@ -699,13 +736,15 @@ async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions):
   // a CRLF line ending (see `executeRipgrepStreaming`).
   const args = ['--no-require-git', '--null', ...buildRipgrepBaseArgs(options)]
   const query = options.searchPattern
+  const queryLower = query.toLowerCase()
   const bestByCanonical = new Map<string, ScoredSearchEntry>()
   const parentCache = new Map<string, string>()
   let duplicateMatches = 0
   let sawAnyLine = false
 
   // Consume ripgrep output as a stream: filter and score rows as they
-  // arrive, keeping only the best-scoring path per canonical target.
+  // arrive, keeping only the preferred path per canonical target (basename
+  // match beats segment-stacked score — see `isBetterAliasCandidate`).
   // Duplicates are skipped but consumption always continues so unrelated
   // distinct matches emitted later are never lost (no pre-ranking
   // truncation — see the distinct-match and global-scoring contracts).
@@ -722,7 +761,7 @@ async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions):
     const existing = bestByCanonical.get(key)
     if (existing) {
       duplicateMatches++
-      if (score > existing.score || (score === existing.score && entryPath < existing.path)) {
+      if (isBetterAliasCandidate(entryPath, score, existing, queryLower)) {
         bestByCanonical.set(key, { path: entryPath, isDirectory: false, score })
       }
       return true
