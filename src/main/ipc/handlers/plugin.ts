@@ -23,8 +23,10 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     application.get('PluginManagerService').previewInstall(input, ctx.senderId),
   'plugin.install.preview_archive': async ({ buffer, fileName }, ctx) =>
     application.get('PluginManagerService').previewInstallArchiveBuffer(buffer, fileName, ctx.senderId),
-  'plugin.install.confirm': async ({ previewId }, ctx) =>
-    application.get('PluginManagerService').confirmInstall(previewId, ctx.senderId),
+  'plugin.install.confirm': async ({ previewId, requireSkills }, ctx) =>
+    application
+      .get('PluginManagerService')
+      .confirmInstall(previewId, ctx.senderId, requireSkills ? { minProjectedSkills: 1 } : undefined),
   'plugin.install.cancel': async ({ previewId }, ctx) => {
     await application.get('PluginManagerService').cancelInstall(previewId, ctx.senderId)
   },
@@ -32,8 +34,8 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     await application.get('PluginManagerService').uninstall(pluginId)
   },
   'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
-  'plugin.settings.set': async ({ pluginId, key, value }) => {
-    application.get('PluginRegistryService').setPluginSetting(pluginId, key, value)
+  'plugin.settings.set': async ({ pluginId, key, value, generation }) => {
+    application.get('PluginRegistryService').setPluginSetting(pluginId, key, value, generation)
   },
   'plugin.discover_local': async () => discoverLocalPlugins()
 }

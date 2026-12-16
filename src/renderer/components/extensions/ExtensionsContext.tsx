@@ -34,6 +34,11 @@ export interface ExtensionsCustomMcpOptions {
   json?: string
 }
 
+export interface ExtensionsAddSourceOptions {
+  returnFocusTo?: HTMLElement | null
+  fallbackFocusTo?: HTMLElement | null
+}
+
 export interface RecentExtensionItem {
   id: string
   entityId: string
@@ -50,6 +55,7 @@ export interface ExtensionsContextValue {
   pluginsCatalogError: Error | null
   truePluginIds: ReadonlySet<string>
   standaloneSkillWrapperIds: ReadonlySet<string>
+  localStandaloneSkillWrapperIds: ReadonlySet<string>
   refreshPluginsCatalog: () => Promise<void>
   counts: {
     plugins: number
@@ -61,7 +67,7 @@ export interface ExtensionsContextValue {
   openAddCustomMcp: (opts?: ExtensionsCustomMcpOptions) => void
   openCreateSkill: () => void
   openLocalScan: () => void
-  openAddSource: () => void
+  openAddSource: (opts?: ExtensionsAddSourceOptions) => void
   openSkillMarketplaceDialog: () => void
 }
 
@@ -88,6 +94,12 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
 
   const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
+
+  const addSourceFocusRef = useRef<{
+    primary: HTMLElement | null
+    fallback: HTMLElement | null
+    added: boolean
+  } | null>(null)
 
   const refreshPluginsCatalog = useCallback(async () => {
     const requestId = ++catalogRequestIdRef.current
@@ -135,19 +147,21 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const nonBrowserMcpServers = useMemo(() => mcpServers.filter((server) => !isBrowserMcpServer(server)), [mcpServers])
   const truePlugins = useMemo(() => pluginsCatalog.filter(isTruePlugin), [pluginsCatalog])
   const truePluginIds = useMemo(() => new Set(truePlugins.map((plugin) => plugin.id)), [truePlugins])
-  const standaloneSkillWrapperIds = useMemo(() => {
+  const { standaloneSkillWrapperIds, localStandaloneSkillWrapperIds } = useMemo(() => {
     const liveSkillCountByPlugin = new Map<string, number>()
     for (const skill of skills) {
       if (!skill.sourcePluginId) continue
       liveSkillCountByPlugin.set(skill.sourcePluginId, (liveSkillCountByPlugin.get(skill.sourcePluginId) ?? 0) + 1)
     }
     const ids = new Set<string>()
+    const localIds = new Set<string>()
     for (const plugin of pluginsCatalog) {
       if (isStandaloneSkillWrapperPlugin(plugin) && (liveSkillCountByPlugin.get(plugin.id) ?? 0) <= 1) {
         ids.add(plugin.id)
+        if (plugin.source === 'local') localIds.add(plugin.id)
       }
     }
-    return ids
+    return { standaloneSkillWrapperIds: ids, localStandaloneSkillWrapperIds: localIds }
   }, [pluginsCatalog, skills])
 
   const counts = useMemo(
@@ -231,8 +245,30 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     void navigate({ to: '/app/marketplace/scan' })
   }, [navigate])
 
-  const openAddSource = useCallback(() => {
+  const openAddSource = useCallback(({ returnFocusTo, fallbackFocusTo }: ExtensionsAddSourceOptions = {}) => {
+    const active = document.activeElement
+    addSourceFocusRef.current = {
+      primary:
+        returnFocusTo instanceof HTMLElement
+          ? returnFocusTo
+          : active instanceof HTMLElement && active !== document.body
+            ? active
+            : null,
+      fallback: fallbackFocusTo instanceof HTMLElement ? fallbackFocusTo : null,
+      added: false
+    }
     setAddSourceOpen(true)
+  }, [])
+
+  const returnAddSourceFocus = useCallback(() => {
+    const focus = addSourceFocusRef.current
+    addSourceFocusRef.current = null
+    if (!focus) return
+
+    // The empty-state action can disappear after the dialog has already closed.
+    const { primary, fallback, added } = focus
+    if (fallback?.isConnected && (added || !primary?.isConnected)) fallback.focus()
+    else if (primary?.isConnected) primary.focus()
   }, [])
 
   const openSkillMarketplaceDialog = useCallback(() => {
@@ -257,6 +293,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
+      localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,
@@ -273,6 +310,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
+      localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,
@@ -330,10 +368,11 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         open={addSourceOpen}
         onClose={() => setAddSourceOpen(false)}
         onAdded={() => {
+          if (addSourceFocusRef.current) addSourceFocusRef.current.added = true
           setAddSourceOpen(false)
           toast.success(t('extensions.sources.added_success'))
         }}
-        onReturnFocus={() => {}}
+        onReturnFocus={returnAddSourceFocus}
       />
     </ExtensionsContext>
   )

@@ -81,17 +81,24 @@ async function externalServer(title: string) {
   return `http://127.0.0.1:${address.port}/`
 }
 
-it.each(['CodeBuddy Code Remote Control', 'WorkBuddy Code Remote Control'])(
-  'reuses a recorded %s Web UI without stopping the external service',
-  async (title) => {
-    const url = await externalServer(title)
-    expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
-    expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
-    await service.stop()
-    await manager._doStop()
-    expect((await fetch(url)).ok).toBe(true)
-  }
-)
+it('does not offer the recorded port of a different WorkBuddy product', async () => {
+  await externalServer('WorkBuddy Calendar Dashboard')
+  expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+it.each([
+  'CodeBuddy Code Remote Control',
+  'WorkBuddy Code Remote Control',
+  '  WorkBuddy Code Remote Control',
+  '\nWorkBuddy Code Remote Control\t '
+])('reuses a recorded %s Web UI without stopping the external service', async (title) => {
+  const url = await externalServer(title)
+  expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
+  expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
+  await service.stop()
+  await manager._doStop()
+  expect((await fetch(url)).ok).toBe(true)
+})
 
 it('starts an authenticated owned process when a recorded port belongs to another app, then releases it', async () => {
   const externalUrl = await externalServer('Unrelated app')

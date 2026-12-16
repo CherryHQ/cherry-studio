@@ -1,0 +1,524 @@
+import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+
+import type { VcsBranch, VcsCommit, VcsConflictFile, VcsHead, VcsProvider, VcsRemoteInfo, VcsStatus } from '../contract'
+import { readDiffSummary, readFileDiff } from './diff'
+import type { Git } from './git'
+import { listGitRefs } from './refs'
+import { currentBranch, readRepo } from './repo'
+import { captureTreeSnapshot } from './snapshot'
+import { type PorcelainEntry, readPorcelainStatus } from './status'
+import { createWorktree, listWorktrees, removeWorktree } from './worktrees'
+
+const DEFAULT_COMMIT_LIMIT = 50
+const MAX_COMMIT_LIMIT = 500
+const WRITE_TIMEOUT_MS = 60_000
+
+export interface CreateGitVcsProviderOptions {
+  /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
+  readonly tempDir: string
+}
+
+/** `CallOptions.signal` is the cross-process signal shape; main-process callers pass a real `AbortSignal`. */
+function toSignal(opts?: CallOptions): AbortSignal | undefined {
+  return opts?.signal as AbortSignal | undefined
+}
+
+function uniquePaths(paths: Iterable<string>): string[] {
+  return [...new Set(paths)]
+}
+
+function groupPorcelainByPath(entries: readonly PorcelainEntry[]): Map<string, PorcelainEntry[]> {
+  const byPath = new Map<string, PorcelainEntry[]>()
+  for (const entry of entries) {
+    const list = byPath.get(entry.path) ?? []
+    list.push(entry)
+    byPath.set(entry.path, list)
+  }
+  return byPath
+}
+
+async function hasHead(git: Git, cwd: string, signal?: AbortSignal): Promise<boolean> {
+  return git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd, signal })
+}
+
+function assertSafeRef(ref: string, label: string): void {
+  if (!ref.trim() || ref.trim().startsWith('-')) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid ${label}: "${ref}"`, {
+      outcome: 'response-received'
+    })
+  }
+}
+
+async function listRemotes(git: Git, cwd: string, signal?: AbortSignal): Promise<readonly VcsRemoteInfo[]> {
+  const namesOutput = await git.run(['remote'], { cwd, signal }).catch(() => '')
+  const rawNames = namesOutput
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  // Always list origin first when present so callers see the primary remote first.
+  const ordered = rawNames.includes('origin') ? ['origin', ...rawNames.filter((name) => name !== 'origin')] : rawNames
+
+  const remotes: VcsRemoteInfo[] = []
+  for (const name of ordered) {
+    const url = await git
+      .run(['remote', 'get-url', name], { cwd, signal })
+      .then((out) => out.trim())
+      .catch(() => '')
+    if (url) remotes.push({ name, url })
+  }
+  return remotes
+}
+
+async function readTracking(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal
+): Promise<{ readonly upstream: string | null; readonly ahead: number; readonly behind: number }> {
+  const upstream = await git
+    .run(['rev-parse', '--abbrev-ref', '@{upstream}'], { cwd, signal })
+    .then((out) => out.trim() || null)
+    .catch(() => null)
+  if (!upstream) return { upstream: null, ahead: 0, behind: 0 }
+
+  const counts = await git
+    .run(['rev-list', '--left-right', '--count', `${upstream}...HEAD`], { cwd, signal })
+    .catch(() => '')
+  const [behindRaw, aheadRaw] = counts.trim().split(/\s+/)
+  return {
+    upstream,
+    behind: Number.parseInt(behindRaw ?? '0', 10) || 0,
+    ahead: Number.parseInt(aheadRaw ?? '0', 10) || 0
+  }
+}
+
+export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions): VcsProvider {
+  const requireRoot = async (cwd: string, callOpts?: CallOptions): Promise<string> => {
+    const repo = await readRepo(git, cwd, toSignal(callOpts))
+    if (!repo) {
+      throw new PluginError('GIT_NOT_REPO', `Not a Git repository: ${cwd}`, { outcome: 'response-received' })
+    }
+    return repo.root
+  }
+
+  return {
+    id: 'builtin.vcs',
+
+    async detectRepository(cwd, callOpts) {
+      const signal = toSignal(callOpts)
+      const repo = await readRepo(git, cwd, signal)
+      if (!repo) return null
+      return {
+        root: repo.root,
+        commonDir: repo.commonDir,
+        isLinkedWorktree: repo.isLinkedWorktree,
+        remotes: await listRemotes(git, repo.root, signal)
+      }
+    },
+
+    async getStatus(cwd, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const [branch, entries, tracking] = await Promise.all([
+        currentBranch(git, root, signal),
+        readPorcelainStatus(git, root, signal),
+        readTracking(git, root, signal)
+      ])
+
+      const head: VcsHead = branch
+        ? { kind: 'branch', name: branch }
+        : { kind: 'detached', sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+
+      const status: VcsStatus = {
+        head,
+        upstream: tracking.upstream,
+        ahead: tracking.ahead,
+        behind: tracking.behind,
+        dirtyCount: entries.length,
+        stagedCount: entries.filter((entry) => !entry.untracked && entry.index !== ' ').length,
+        unstagedCount: entries.filter((entry) => !entry.untracked && entry.worktree !== ' ').length,
+        untrackedCount: entries.filter((entry) => entry.untracked).length,
+        hasConflicts: entries.some((entry) => entry.conflicted)
+      }
+      return status
+    },
+
+    async listBranches(cwd, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const { items } = await listGitRefs(git, root, { limit: Number.MAX_SAFE_INTEGER }, signal)
+      const branches: VcsBranch[] = items.map((item) => ({
+        name: item.name,
+        kind: item.kind,
+        isCurrent: item.isCurrent,
+        isDefault: item.isDefault,
+        checkedOutInWorktree: item.isWorktree
+      }))
+      return branches
+    },
+
+    async resolveTargetBranch(cwd, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const originHead = await git
+        .run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, signal })
+        .then((out) => out.trim())
+        .catch(() => '')
+      if (originHead) {
+        const slash = originHead.indexOf('/')
+        const candidate = slash >= 0 ? originHead.slice(slash + 1) : originHead
+        if (candidate) return candidate
+      }
+
+      for (const candidate of ['main', 'master']) {
+        if (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`], { cwd: root, signal })) {
+          return candidate
+        }
+      }
+      return currentBranch(git, root, signal)
+    },
+
+    async checkoutBranch(cwd, input, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      assertSafeRef(input.branch, 'branch')
+      if (input.baseRef) assertSafeRef(input.baseRef, 'base ref')
+      const args = input.create ? ['checkout', '-b', input.branch] : ['checkout', input.branch]
+      if (input.create && input.baseRef) args.push(input.baseRef)
+      await git.run(args, { cwd: root, signal })
+    },
+
+    async listCommits(cwd, input, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      if (!(await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal }))) return []
+
+      let range = 'HEAD'
+      if (input?.baseRef) {
+        assertSafeRef(input.baseRef, 'base ref')
+        const mergeBase = await git
+          .run(['merge-base', input.baseRef, 'HEAD'], { cwd: root, signal })
+          .then((out) => out.trim())
+          .catch(() => '')
+        range = `${mergeBase || input.baseRef}..HEAD`
+      }
+
+      const limit = Math.min(Math.max(input?.limit ?? DEFAULT_COMMIT_LIMIT, 1), MAX_COMMIT_LIMIT)
+      const stdout = await git.run(['log', `--max-count=${limit}`, '--format=%H%x1f%h%x1f%s%x1f%an%x1f%at', range], {
+        cwd: root,
+        signal
+      })
+
+      const commits: VcsCommit[] = []
+      for (const line of stdout.split('\n')) {
+        if (!line) continue
+        const [sha, shortSha, subject, author, authoredAt] = line.split('\x1f')
+        if (!sha) continue
+        commits.push({
+          sha,
+          shortSha: shortSha ?? '',
+          subject: subject ?? '',
+          author: author ?? '',
+          authoredAt: (Number.parseInt(authoredAt ?? '0', 10) || 0) * 1000
+        })
+      }
+      return commits
+    },
+
+    async getDiffSummary(cwd, scope, callOpts) {
+      const root = await requireRoot(cwd, callOpts)
+      return readDiffSummary(git, root, scope, { signal: toSignal(callOpts), tempDir: opts.tempDir })
+    },
+
+    async getFileDiff(cwd, scope, filePath, callOpts) {
+      const root = await requireRoot(cwd, callOpts)
+      return readFileDiff(git, root, scope, filePath, {
+        signal: toSignal(callOpts),
+        full: callOpts?.full,
+        tempDir: opts.tempDir
+      })
+    },
+
+    async stage(cwd, paths, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      if (paths.length === 0) {
+        await git.run(['add', '-A'], { cwd: root, signal })
+        return
+      }
+      const entries = await readPorcelainStatus(git, root, signal)
+      const entriesByPath = groupPorcelainByPath(entries)
+      const stagedRenameSources = new Set(
+        entries
+          .filter((entry) => entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath))
+          .map((entry) => entry.previousPath!)
+      )
+      const toStage = uniquePaths(paths).filter((filePath) => {
+        if (stagedRenameSources.has(filePath)) return false
+        const pathEntries = entriesByPath.get(filePath)
+        if (
+          pathEntries?.length === 1 &&
+          pathEntries[0].index === 'D' &&
+          pathEntries[0].worktree === ' ' &&
+          !pathEntries[0].untracked
+        ) {
+          return false
+        }
+        return true
+      })
+      if (toStage.length === 0) return
+      await git.run(['--literal-pathspecs', 'add', '--', ...toStage], { cwd: root, signal })
+    },
+
+    async unstage(cwd, paths, callOpts) {
+      if (paths.length === 0) return
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const wanted = new Set(paths)
+      const entries = await readPorcelainStatus(git, root, signal)
+      const stagedEntries = entries.filter((entry) => !entry.untracked && entry.index !== ' ' && wanted.has(entry.path))
+      const stagedPaths = uniquePaths(
+        stagedEntries.flatMap((entry) =>
+          entry.index === 'R' && entry.previousPath ? [entry.path, entry.previousPath] : [entry.path]
+        )
+      )
+      if (stagedPaths.length === 0) return
+
+      if (await hasHead(git, root, signal)) {
+        await git.run(['--literal-pathspecs', 'restore', '--staged', '--', ...stagedPaths], { cwd: root, signal })
+      } else {
+        await git.run(['--literal-pathspecs', 'rm', '--cached', '-f', '--', ...stagedPaths], { cwd: root, signal })
+      }
+    },
+
+    async discard(cwd, paths, callOpts) {
+      if (paths.length === 0) return
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const wanted = new Set(paths)
+      const matched = (await readPorcelainStatus(git, root, signal)).filter((entry) => wanted.has(entry.path))
+      if (matched.length === 0) return
+      const conflicted = matched.filter((entry) => entry.conflicted)
+      if (conflicted.length > 0) {
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Cannot discard unresolved conflict(s): ${uniquePaths(conflicted.map((entry) => entry.path)).join(', ')}`,
+          { outcome: 'response-received' }
+        )
+      }
+
+      const headExists = await hasHead(git, root, signal)
+      const tracked: string[] = []
+      const added: string[] = []
+      const untracked: string[] = []
+      const headCheckCandidates: string[] = []
+
+      for (const entry of matched) {
+        if (entry.untracked) {
+          untracked.push(entry.path)
+        } else if (!headExists || entry.index === 'A' || entry.worktree === 'A') {
+          added.push(entry.path)
+        } else if (entry.index === 'R' && entry.previousPath) {
+          tracked.push(entry.previousPath)
+          headCheckCandidates.push(entry.path)
+        } else if (entry.index === 'C') {
+          headCheckCandidates.push(entry.path)
+        } else {
+          tracked.push(entry.path)
+        }
+      }
+
+      if (headCheckCandidates.length > 0) {
+        const existingInHeadOut = await git.run(
+          ['--literal-pathspecs', 'ls-tree', '-z', '--name-only', 'HEAD', '--', ...headCheckCandidates],
+          { cwd: root, signal }
+        )
+        const existingInHead = new Set(existingInHeadOut.split('\0').filter(Boolean))
+        for (const candidate of headCheckCandidates) {
+          if (existingInHead.has(candidate)) tracked.push(candidate)
+          else added.push(candidate)
+        }
+      }
+
+      const uniqueTracked = uniquePaths(tracked)
+      const uniqueAdded = uniquePaths(added)
+      const trackedOrAdded = new Set([...uniqueTracked, ...uniqueAdded])
+      const uniqueUntracked = uniquePaths(untracked).filter((filePath) => !trackedOrAdded.has(filePath))
+
+      if (uniqueTracked.length > 0) {
+        await git.run(['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...uniqueTracked], {
+          cwd: root,
+          signal
+        })
+      }
+      if (uniqueAdded.length > 0) {
+        await git.run(['--literal-pathspecs', 'rm', '-f', '--', ...uniqueAdded], { cwd: root, signal })
+      }
+      if (uniqueUntracked.length > 0) {
+        await git.run(['--literal-pathspecs', 'clean', '-f', '--', ...uniqueUntracked], { cwd: root, signal })
+      }
+    },
+
+    async commit(cwd, input, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const message = input.message.trim()
+      const args = ['commit']
+      if (input.amend) args.push('--amend')
+      if (message) args.push('-m', message)
+      else if (input.amend) args.push('--no-edit')
+      else {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Commit message must not be empty', {
+          outcome: 'response-received'
+        })
+      }
+
+      const entries = await readPorcelainStatus(git, root, signal)
+      const requestedPaths = uniquePaths((input.paths ?? []).filter(Boolean))
+      if (requestedPaths.length === 0) {
+        const conflictedPaths = uniquePaths(entries.filter((entry) => entry.conflicted).map((entry) => entry.path))
+        if (conflictedPaths.length > 0) {
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            `Cannot commit unresolved conflict(s): ${conflictedPaths.join(', ')}`,
+            { outcome: 'response-received' }
+          )
+        }
+        await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
+        return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+      }
+
+      const entriesByPath = groupPorcelainByPath(entries)
+      const commitPaths = new Set(requestedPaths)
+      const untrackedToTrack: string[] = []
+
+      for (const filePath of requestedPaths) {
+        const pathEntries = entriesByPath.get(filePath)
+        if (!pathEntries) continue
+        for (const entry of pathEntries) {
+          if (entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath)) {
+            commitPaths.add(entry.previousPath)
+          }
+        }
+      }
+
+      const conflictedPaths = uniquePaths(
+        [...commitPaths].filter((filePath) => entriesByPath.get(filePath)?.some((entry) => entry.conflicted))
+      )
+      if (conflictedPaths.length > 0) {
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Cannot commit unresolved conflict(s): ${conflictedPaths.join(', ')}`,
+          { outcome: 'response-received' }
+        )
+      }
+
+      for (const filePath of requestedPaths) {
+        const pathEntries = entriesByPath.get(filePath)
+        if (pathEntries?.some((entry) => entry.untracked) && !pathEntries.some((entry) => !entry.untracked)) {
+          untrackedToTrack.push(filePath)
+        }
+      }
+
+      if (untrackedToTrack.length > 0) {
+        await git.run(['--literal-pathspecs', 'add', '-N', '--', ...untrackedToTrack], { cwd: root, signal })
+      }
+
+      try {
+        await git.run(['--literal-pathspecs', ...args, '--only', '--', ...commitPaths], {
+          cwd: root,
+          signal,
+          timeoutMs: WRITE_TIMEOUT_MS
+        })
+      } catch (err) {
+        if (untrackedToTrack.length > 0) {
+          await git
+            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', '--', ...untrackedToTrack], {
+              cwd: root
+            })
+            .catch(() => {})
+        }
+        throw err
+      }
+
+      return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+    },
+
+    async push(cwd, input, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const args = ['push']
+      if (input?.forceWithLease) args.push('--force-with-lease')
+      if (input?.setUpstream && input.branch) {
+        const remote = input.remote?.trim() || 'origin'
+        assertSafeRef(remote, 'remote')
+        assertSafeRef(input.branch, 'branch')
+        args.push('-u', remote, input.branch)
+      }
+      await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
+    },
+
+    async pull(cwd, input, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      await git.run(['pull', input?.rebase ? '--rebase' : '--ff-only'], {
+        cwd: root,
+        signal,
+        timeoutMs: WRITE_TIMEOUT_MS
+      })
+    },
+
+    async fetch(cwd, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      await git.run(['fetch'], { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
+    },
+
+    async listConflicts(cwd, callOpts) {
+      const signal = toSignal(callOpts)
+      const root = await requireRoot(cwd, callOpts)
+      const stdout = await git.run(['ls-files', '-u', '-z'], { cwd: root, signal })
+
+      const stages = new Map<string, { base: string | null; ours: string | null; theirs: string | null }>()
+      for (const field of stdout.split('\0')) {
+        const tab = field.indexOf('\t')
+        if (tab < 0) continue
+        const meta = field.slice(0, tab).split(' ')
+        const filePath = field.slice(tab + 1)
+        const stage = Number.parseInt(meta[2] ?? '', 10)
+        const sha = meta[1] ?? null
+        const entry = stages.get(filePath) ?? { base: null, ours: null, theirs: null }
+        if (stage === 1) entry.base = sha
+        else if (stage === 2) entry.ours = sha
+        else if (stage === 3) entry.theirs = sha
+        stages.set(filePath, entry)
+      }
+
+      const conflicts: VcsConflictFile[] = [...stages].map(([filePath, entry]) => ({
+        path: filePath,
+        base: entry.base,
+        ours: entry.ours,
+        theirs: entry.theirs
+      }))
+      return conflicts
+    },
+
+    worktree: {
+      list: (repoRoot, callOpts) => listWorktrees(git, repoRoot, toSignal(callOpts)),
+
+      async create(repoRoot, input, callOpts) {
+        assertSafeRef(input.branch, 'branch')
+        if (input.baseRef) assertSafeRef(input.baseRef, 'base ref')
+        return createWorktree(git, repoRoot, input, toSignal(callOpts))
+      },
+
+      remove: (repoRoot, worktreePath, input, callOpts) =>
+        removeWorktree(git, repoRoot, worktreePath, input, toSignal(callOpts))
+    },
+
+    async captureTreeSnapshot(cwd, input, callOpts) {
+      const root = await requireRoot(cwd, callOpts)
+      return captureTreeSnapshot(git, root, opts.tempDir, input, toSignal(callOpts))
+    }
+  }
+}

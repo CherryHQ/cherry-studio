@@ -200,6 +200,26 @@ describe('GenUiRenderer', () => {
     }
   )
 
+  it.each([
+    { wrap: undefined, sibling: 'Button', expected: true },
+    { wrap: false, sibling: 'Button', expected: false },
+    { wrap: undefined, sibling: 'Text', expected: undefined }
+  ])(
+    'allows horizontal actions to wrap without overriding layout choices ($sibling, wrap=$wrap)',
+    ({ wrap, sibling, expected }) => {
+      const view = buildGenUiView({
+        elements: [
+          { id: 'row', type: 'Stack', props: { direction: 'horizontal', wrap }, children: ['reserve', 'other'] },
+          { id: 'reserve', type: 'Button', props: { label: 'Reservieren', message: 'Reserve {city}' } },
+          sibling === 'Button'
+            ? { id: 'other', type: 'Button', props: { label: 'Abbrechen', message: 'Cancel' } }
+            : { id: 'other', type: 'Text', props: { text: 'Details' } }
+        ]
+      })!
+      expect(toRenderSpec(view).elements.row.props.wrap).toBe(expected)
+    }
+  )
+
   it('keeps a missing-field button wrapper at min-content width alongside enabled horizontal actions', async () => {
     const user = userEvent.setup()
     const onSend = renderUi({

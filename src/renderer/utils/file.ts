@@ -47,10 +47,20 @@ export function removeFileExtension(filePath: string): string {
 }
 
 export function formatFileSize(bytes: number | null | undefined): string {
+  return formatBinarySize(bytes, ['KB', 'MB', 'GB', 'TB'])
+}
+
+export function formatAttachmentFileSize(bytes: number | null | undefined, locale = 'en-US'): string {
+  const label = formatBinarySize(bytes, ['KiB', 'MiB', 'GiB', 'TiB'])
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 1024) return label
+
+  return `${label} (${bytes.toLocaleString(locale)} B)`
+}
+
+function formatBinarySize(bytes: number | null | undefined, units: string[]): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '—'
   if (bytes < 1024) return `${bytes} B`
 
-  const units = ['KB', 'MB', 'GB', 'TB'] as const
   let value = bytes / 1024
   let unitIndex = 0
   while (Math.round(value) >= 1024 && unitIndex < units.length - 1) {

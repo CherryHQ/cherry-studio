@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
@@ -53,6 +53,7 @@ import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import type { OutputFor } from '@shared/ipc/types'
 
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
@@ -62,42 +63,41 @@ interface PluginSchemaFieldRowProps {
   readonly pluginId: string
   readonly field: SettingsFieldSchema
   readonly value: unknown
+  readonly generation: number
+  readonly disabled?: boolean
+  readonly onEdit: (key: string, generation: number, editing: boolean) => void
   readonly onChange: (nextValue: unknown) => void
 }
 
-function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchemaFieldRowProps) {
+function PluginSchemaFieldRow({
+  pluginId,
+  field,
+  value,
+  generation,
+  disabled,
+  onEdit,
+  onChange
+}: PluginSchemaFieldRowProps) {
   const { t } = usePluginNamespaceTranslation(pluginId)
   const resolvedValue = value !== undefined ? value : field.defaultValue
-  const [draft, setDraft] = useState<string>(() =>
-    field.type === 'number'
-      ? typeof resolvedValue === 'number'
-        ? String(resolvedValue)
-        : ''
-      : typeof resolvedValue === 'string'
-        ? resolvedValue
-        : ''
-  )
+  const stringValue = typeof resolvedValue === 'string' ? resolvedValue : ''
+  const textValue =
+    field.type === 'number' ? (typeof resolvedValue === 'number' ? String(resolvedValue) : '') : stringValue
+  const [draft, setDraft] = useState(textValue)
   const pendingTimerRef = useRef<number | null>(null)
-  const latestOnChangeRef = useRef(onChange)
-  latestOnChangeRef.current = onChange
+  useLayoutEffect(() => {
+    setDraft(textValue)
+  }, [textValue, generation])
 
-  useEffect(() => {
-    setDraft(
-      field.type === 'number'
-        ? typeof resolvedValue === 'number'
-          ? String(resolvedValue)
-          : ''
-        : typeof resolvedValue === 'string'
-          ? resolvedValue
-          : ''
-    )
-  }, [field.type, resolvedValue])
-
-  useEffect(
+  useLayoutEffect(
     () => () => {
-      if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current)
+        pendingTimerRef.current = null
+        onEdit(field.key, generation, false)
+      }
     },
-    []
+    [field.key, generation, onEdit]
   )
 
   const commitText = (raw: string) => {
@@ -105,17 +105,19 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
       window.clearTimeout(pendingTimerRef.current)
       pendingTimerRef.current = null
     }
+    onEdit(field.key, generation, false)
     if (field.type === 'number') {
       const trimmed = raw.trim()
       if (!trimmed) return
       const parsed = Number(trimmed)
-      if (Number.isFinite(parsed) && parsed !== resolvedValue) latestOnChangeRef.current(parsed)
-    } else if (raw !== resolvedValue) {
-      latestOnChangeRef.current(raw)
+      if (Number.isFinite(parsed) && parsed !== resolvedValue) onChange(parsed)
+    } else if (raw !== stringValue) {
+      onChange(raw)
     }
   }
 
   const scheduleCommitText = (raw: string) => {
+    onEdit(field.key, generation, true)
     setDraft(raw)
     if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
     pendingTimerRef.current = window.setTimeout(() => {
@@ -134,10 +136,16 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
       </div>
       <div className="shrink-0">
         {field.type === 'boolean' && (
-          <Switch size="sm" checked={Boolean(resolvedValue)} onCheckedChange={(checked) => onChange(checked)} />
+          <Switch
+            size="sm"
+            disabled={disabled}
+            checked={Boolean(resolvedValue)}
+            onCheckedChange={(checked) => onChange(checked)}
+          />
         )}
         {field.type === 'string' && (
           <Input
+            disabled={disabled}
             className={cn('h-8 text-sm', settingsControlClasses.field)}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
@@ -147,6 +155,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
         )}
         {field.type === 'number' && (
           <Input
+            disabled={disabled}
             type="number"
             className={cn('h-8 text-right text-sm tabular-nums', settingsControlClasses.compact)}
             value={draft}
@@ -155,7 +164,10 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
           />
         )}
         {field.type === 'select' && (
-          <Select value={typeof resolvedValue === 'string' ? resolvedValue : ''} onValueChange={onChange}>
+          <Select
+            disabled={disabled}
+            value={typeof resolvedValue === 'string' ? resolvedValue : ''}
+            onValueChange={onChange}>
             <SelectTrigger size="sm" className={cn('h-8', settingsControlClasses.field)}>
               <SelectValue />
             </SelectTrigger>
@@ -185,13 +197,16 @@ function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): strin
   return 'border-0 bg-muted text-muted-foreground'
 }
 
-export function PluginSettingsDetail({
-  pluginId,
-  registry = uiPluginRegistry
-}: {
+interface PluginSettingsDetailProps {
   readonly pluginId: string
   readonly registry?: UiPluginRegistry
-}) {
+}
+
+export function PluginSettingsDetail(props: PluginSettingsDetailProps) {
+  return <PluginSettingsDetailContent key={props.pluginId} {...props} />
+}
+
+function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: PluginSettingsDetailProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
@@ -212,7 +227,38 @@ export function PluginSettingsDetail({
   const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
   const [showAllSkills, setShowAllSkills] = useState(false)
   const [subtitleExpanded, setSubtitleExpanded] = useState(false)
-  const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
+  const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
+  const currentSettings = useRef(settings)
+  const [settingsReady, setSettingsReady] = useState(false)
+  const settingsReadyRef = useRef(false)
+  const activeSessionRef = useRef(0)
+  const localEdits = useRef({ drafts: new Set<string>(), saves: 0, revision: 0 })
+
+  // Activity retains the form but disconnects clear notifications while hidden.
+  useLayoutEffect(() => {
+    const session = activeSessionRef.current + 1
+    activeSessionRef.current = session
+    settingsReadyRef.current = false
+    setSettingsReady(false)
+    localEdits.current.drafts.clear()
+    return () => {
+      activeSessionRef.current = session + 1
+      settingsReadyRef.current = false
+    }
+  }, [])
+
+  const markSettingsReady = useCallback(() => {
+    settingsReadyRef.current = true
+    setSettingsReady(true)
+  }, [])
+
+  const updateSettings = useCallback((next: OutputFor<'plugin.settings.get'>) => {
+    if (currentSettings.current?.generation !== next.generation) {
+      localEdits.current = { drafts: new Set<string>(), saves: 0, revision: 0 }
+    }
+    currentSettings.current = next
+    setSettings(next)
+  }, [])
 
   const entry = registry.getSettingsPage(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
@@ -249,28 +295,31 @@ export function PluginSettingsDetail({
   }, [pluginId, syncCachedPlugin])
 
   const reloadSettings = useCallback(async () => {
+    const session = activeSessionRef.current
+    const edits = localEdits.current
+    const { revision } = edits
+    const startedDuringEdit = edits.drafts.size > 0 || edits.saves > 0
     try {
       const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
-      setSettingsValues(loaded ?? {})
+      if (activeSessionRef.current !== session) return
+      const current = currentSettings.current
+      if (!loaded || (current && loaded.generation < current.generation)) return
+      const latestEdits = localEdits.current
+      // A read overlapping an edit can return the pre-edit snapshot after the save settles.
+      const overlapsEdit =
+        edits === latestEdits ? startedDuringEdit || latestEdits.revision !== revision : latestEdits.revision > 0
+      if (loaded.generation !== current?.generation || !overlapsEdit) updateSettings(loaded)
+      markSettingsReady()
     } catch {
       // Preserve current values on transient read failure.
     }
-  }, [pluginId])
+  }, [pluginId, updateSettings, markSettingsReady])
 
   useEffect(() => {
     let active = true
     const cachedMatch = getCachedPluginRef.current(pluginId)
     setCatalogItem(cachedMatch)
     setLoading(cachedMatch === null)
-    setSettingsValues({})
-    setShowAllSkills(false)
-    setSubtitleExpanded(false)
-    void ipcApi
-      .request('plugin.settings.get', { pluginId })
-      .then((loaded) => {
-        if (active && loaded) setSettingsValues(loaded)
-      })
-      .catch(() => {})
     void ipcApi
       .request('plugin.get', { pluginId })
       .then((item) => {
@@ -290,12 +339,18 @@ export function PluginSettingsDetail({
     }
   }, [pluginId, syncCachedPlugin])
 
-  useIpcOn('plugin.storage_cleared', ({ pluginId: clearedPluginId, scope }) => {
-    if (clearedPluginId === pluginId && scope === 'data') {
-      clearPluginUiPersistCache(pluginId)
-      void reloadSettings()
-    }
+  useIpcOn('plugin.storage_cleared', (event) => {
+    if (event.pluginId !== pluginId || event.scope !== 'data') return
+    if (currentSettings.current && event.generation <= currentSettings.current.generation) return
+    clearPluginUiPersistCache(pluginId)
+    updateSettings({ generation: event.generation, values: {} })
+    markSettingsReady()
+    void reloadSettings()
   })
+
+  useEffect(() => {
+    void reloadSettings()
+  }, [reloadSettings])
 
   useIpcOn('plugin.state_changed', (summary) => {
     if (summary.id !== pluginId) return
@@ -313,46 +368,46 @@ export function PluginSettingsDetail({
     }
   })
 
-  const handleSettingChange = useCallback(
-    async (key: string, nextValue: unknown) => {
-      if (!isValidPluginSettingKey(key)) {
-        toast.error({ title: t('common.save_failed') })
-        return
+  const handleSettingEdit = useCallback((key: string, generation: number, editing: boolean) => {
+    if (!settingsReadyRef.current) return
+    if (currentSettings.current?.generation !== generation) return
+    const edits = localEdits.current
+    if (editing) {
+      edits.drafts.add(key)
+      edits.revision++
+    } else {
+      edits.drafts.delete(key)
+    }
+  }, [])
+
+  const handleSettingChange = async (key: string, nextValue: unknown, generation: number) => {
+    if (!settingsReadyRef.current) return
+    if (!isValidPluginSettingKey(key)) {
+      toast.error({ title: t('common.save_failed') })
+      return
+    }
+    const current = currentSettings.current
+    if (!current || current.generation !== generation) return
+    const edits = localEdits.current
+    edits.saves++
+    edits.revision++
+    const previousValue = Object.hasOwn(current.values, key) ? current.values[key] : undefined
+    updateSettings({ generation, values: { ...current.values, [key]: nextValue } })
+    try {
+      await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue, generation })
+    } catch {
+      const latest = currentSettings.current
+      if (latest?.generation !== generation) return
+      if (Object.is(latest.values[key], nextValue)) {
+        const restored = { ...latest.values, [key]: previousValue }
+        if (previousValue === undefined) delete restored[key]
+        updateSettings({ generation, values: restored })
       }
-      let previousValue: unknown
-      setSettingsValues((prev) => {
-        previousValue = Object.hasOwn(prev, key) ? prev[key] : undefined
-        const next = { ...prev }
-        Object.defineProperty(next, key, {
-          value: nextValue,
-          enumerable: true,
-          writable: true,
-          configurable: true
-        })
-        return next
-      })
-      try {
-        await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue })
-      } catch {
-        setSettingsValues((prev) => {
-          const restored = { ...prev }
-          if (previousValue === undefined) {
-            delete restored[key]
-          } else {
-            Object.defineProperty(restored, key, {
-              value: previousValue,
-              enumerable: true,
-              writable: true,
-              configurable: true
-            })
-          }
-          return restored
-        })
-        toast.error({ title: t('common.save_failed') })
-      }
-    },
-    [pluginId, t]
-  )
+      toast.error({ title: t('common.save_failed') })
+    } finally {
+      edits.saves--
+    }
+  }
 
   const handleToggleEnabled = async (nextEnabled: boolean) => {
     setToggling(true)
@@ -731,15 +786,18 @@ export function PluginSettingsDetail({
             </SettingGroup>
           )}
 
-          {hasSchema && entry?.contribution.schema && (
+          {hasSchema && entry?.contribution.schema && settings && (
             <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
               {entry.contribution.schema.map((field) => (
                 <div key={field.key}>
                   <PluginSchemaFieldRow
                     pluginId={pluginId}
                     field={field}
-                    value={Object.hasOwn(settingsValues, field.key) ? settingsValues[field.key] : undefined}
-                    onChange={(nextValue) => void handleSettingChange(field.key, nextValue)}
+                    value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                    generation={settings.generation}
+                    disabled={!settingsReady}
+                    onEdit={handleSettingEdit}
+                    onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
                   />
                   <SettingDivider className={settingsFlatDividerClassName} />
                 </div>

@@ -468,4 +468,35 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       expect(await getWorkspaceCurrentBranch(git, newlineRepo)).toEqual({ branch: 'repo-b' })
     }
   )
+
+  it('rejects switching to a remote branch when the matching local branch tracks another remote or none', async () => {
+    const upstreamRemote = path.join(tmp, 'upstream.git')
+    await mkdir(upstreamRemote)
+    sh(upstreamRemote, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'upstream', upstreamRemote)
+    sh(repo, 'push', 'upstream', 'main')
+
+    await expect(switchBranch(git, repo, 'refs/remotes/upstream/main', 'remote', 'normal')).rejects.toThrow(
+      /already exists and tracks origin\/main, not upstream\/main/
+    )
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('feat/current')
+
+    await writeFile(path.join(repo, 'dirty.txt'), 'keep me\n')
+    await expect(switchBranch(git, repo, 'refs/remotes/upstream/main', 'remote', 'stash')).rejects.toThrow(
+      /already exists and tracks origin\/main/
+    )
+    expect(() => sh(repo, 'rev-parse', '--verify', '--quiet', 'refs/stash')).toThrow()
+    expect(await readFile(path.join(repo, 'dirty.txt'), 'utf8')).toBe('keep me\n')
+
+    expect(await switchBranch(git, repo, 'refs/remotes/origin/main', 'remote', 'normal')).toEqual({
+      branch: 'main',
+      stashed: false
+    })
+
+    sh(repo, 'checkout', 'feat/current')
+    sh(repo, 'branch', '--unset-upstream', 'main')
+    await expect(switchBranch(git, repo, 'refs/remotes/origin/main', 'remote', 'normal')).rejects.toThrow(
+      /already exists and does not track a remote branch, not origin\/main/
+    )
+  })
 })

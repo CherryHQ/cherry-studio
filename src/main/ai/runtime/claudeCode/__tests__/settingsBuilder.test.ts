@@ -1116,6 +1116,94 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.disallowedTools).toContain('TodoWrite')
   })
 
+  it('defaults ENABLE_TOOL_SEARCH to auto', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('auto')
+  })
+
+  it.each([
+    ['false', 'false'],
+    ['true', 'true'],
+    ['auto:5', 'auto:5'],
+    [' FALSE ', 'false']
+  ])('honors an explicit agent ENABLE_TOOL_SEARCH override %s', async (override, expected) => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: override } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe(expected)
+  })
+
+  it('prefers a valid login-shell ENABLE_TOOL_SEARCH over the auto default', async () => {
+    mocks.getShellEnv.mockResolvedValue({ ENABLE_TOOL_SEARCH: 'false' })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('false')
+  })
+
+  it('ignores an invalid agent ENABLE_TOOL_SEARCH override and keeps the default', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: 'sometimes' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env?.ENABLE_TOOL_SEARCH).toBe('auto')
+  })
+
+  it('unsets ENABLE_TOOL_SEARCH for an explicit empty agent override', async () => {
+    mocks.getShellEnv.mockResolvedValue({})
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: { env_vars: { ENABLE_TOOL_SEARCH: '' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+
+    expect(settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
+  })
+
   it('skips SDK-incompatible skill names without renaming or dropping valid skills', async () => {
     const invalidNames = [
       '',

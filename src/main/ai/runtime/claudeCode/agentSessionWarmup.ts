@@ -95,10 +95,11 @@ interface ClaudeCodeRouteFacts {
   }
   /**
    * Whether the primary model accepts dynamically-loaded tool declarations — the mechanism behind
-   * the SDK's ToolSearch, which Cherry force-enables via `ENABLE_TOOL_SEARCH=auto`
-   * (settingsBuilder). False means `mergeRuntimeSettings` must strip that env var, or providers
-   * that reject the injected blocks (Moonshot's Anthropic endpoint on non-K3 models) fail every
-   * turn with `400 Invalid request: tokenization failed`. Computed from the effective connection
+   * the SDK's ToolSearch, which Cherry defaults to `ENABLE_TOOL_SEARCH=auto`
+   * (settingsBuilder). False means `mergeRuntimeSettings` must force that env var to `false`
+   * (deleting falls back to the CLI enabled default), or providers that reject the injected
+   * blocks (Moonshot's Anthropic endpoint on non-K3 models) fail every turn with
+   * `400 Invalid request: tokenization failed`. Computed from the effective connection
    * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
    */
   toolSearchCompatible: boolean
@@ -970,13 +971,9 @@ function mergeRuntimeSettings(
   if (route.branch === 'gateway' && !env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()) {
     env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = route.modelIds.primary
   }
-  // `buildEnvironment` force-enables the SDK's ToolSearch via `ENABLE_TOOL_SEARCH=auto` before the
-  // per-turn model is known, and the var is in the blocked list so agents cannot override it. When
-  // the effective connection model rejects dynamically-loaded tool declarations (e.g. Kimi models
-  // other than K3 on Moonshot's Anthropic endpoint → `400 Invalid request: tokenization failed`),
-  // drop it here so the SDK falls back to loading every tool upfront.
+  // Incompatible models require upfront schemas; deleting the variable restores the CLI default.
   if (!route.toolSearchCompatible) {
-    delete env.ENABLE_TOOL_SEARCH
+    env.ENABLE_TOOL_SEARCH = 'false'
   }
   return {
     ...settings,

@@ -401,15 +401,15 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(denied).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(PATH|HOME):/)]))
   })
 
-  it('strips ENABLE_TOOL_SEARCH when the connection model rejects dynamically-loaded tools', async () => {
-    // The settings builder force-enables ToolSearch for every agent; the route must undo that for
-    // models whose provider rejects dynamic tool declarations (Kimi non-K3 → tokenization failed).
+  it('forces ENABLE_TOOL_SEARCH=false when the connection model rejects dynamically-loaded tools', async () => {
+    // Kimi non-K3 rejects dynamic tool declarations; explicit false prevents the CLI default
+    // from enabling search when the variable is absent.
     mocks.buildSessionSettings.mockResolvedValue({ env: { ENABLE_TOOL_SEARCH: 'auto' } })
     mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'kimi-for-coding', contextWindow: 262_144 })
 
     const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
 
-    expect(request?.settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
+    expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
   })
 
   it('keeps ENABLE_TOOL_SEARCH for models that accept dynamically-loaded tools', async () => {
@@ -434,7 +434,21 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const request = await buildClaudeCodeQueryRequestForAgentSession('session-1', undefined, 'provider-1::model-2')
 
     expect(request?.settings.env).toMatchObject({ ANTHROPIC_MODEL: 'provider-1:kimi-for-coding' })
-    expect(request?.settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
+    expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
+  })
+
+  it('preserves an explicit ENABLE_TOOL_SEARCH=false through model routing', async () => {
+    // Explicit off is the user-side remedy when deferral breaks; routing must not delete it
+    // back to the CLI enabled default (absent) on incompatible models (#26728).
+    mocks.buildSessionSettings.mockResolvedValue({
+      env: { ENABLE_TOOL_SEARCH: 'false' },
+      disallowedTools: []
+    })
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'kimi-for-coding', contextWindow: 262_144 })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+
+    expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
   })
 
   it('captures the baseline from the same agent snapshot that materializes the request', async () => {

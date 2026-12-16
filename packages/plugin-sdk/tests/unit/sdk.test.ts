@@ -1,5 +1,6 @@
 import { oc } from '@orpc/contract'
-import type { ReactElement } from 'react'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -32,8 +33,11 @@ import {
   getPluginI18nNamespace,
   normalizePluginLocale,
   type PluginI18nChangeEvent,
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
   type SlotContributionBase,
-  UiPluginRegistry
+  UiPluginRegistry,
+  useOptionalPluginUiHostBridge
 } from '../../src/ui'
 import {
   type AgentDiffSourceContribution,
@@ -597,5 +601,37 @@ describe('agentDiffSourceSlot and AgentSessionPluginProvider', () => {
 
     customTree.props.value.actions.openDiffReview({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
     expect(customOpen).toHaveBeenCalledWith({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
+  })
+
+  it('returns null from useOptionalPluginUiHostBridge outside PluginUiHostProvider and resolves bridge inside it', () => {
+    let outsideBridge: PluginUiHostBridge | null | undefined
+    let insideBridge: PluginUiHostBridge | null | undefined
+
+    function CaptureOutside() {
+      outsideBridge = useOptionalPluginUiHostBridge()
+      return null
+    }
+
+    function CaptureInside() {
+      insideBridge = useOptionalPluginUiHostBridge()
+      return null
+    }
+
+    const hostBridge: PluginUiHostBridge = {
+      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: () => ({ t: (key) => key })
+    }
+
+    renderToStaticMarkup(createElement(CaptureOutside))
+    renderToStaticMarkup(
+      createElement(PluginUiHostProvider, { bridge: hostBridge, children: createElement(CaptureInside) })
+    )
+
+    expect(outsideBridge).toBeNull()
+    expect(insideBridge).toBe(hostBridge)
   })
 })
