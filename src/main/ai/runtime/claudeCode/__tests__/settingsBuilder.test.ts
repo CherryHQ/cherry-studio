@@ -7,6 +7,7 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as McpBridge from '@main/ai/mcp/createMcpBridgeServer'
 import {
   listBuiltinToolPolicies,
   toCherryBuiltinRuntimeName,
@@ -3968,6 +3969,31 @@ describe('buildClaudeCodeSessionSettings', () => {
         workspace: { type: 'user', path: '/workspace/project' }
       }
     }
+
+    it('initializes the bridge with instructions learned during warmup, even after a later disconnect', async () => {
+      const session = sessionWithMcps(['srv-a'])
+      const { createMcpBridgeServer } = await vi.importActual<typeof McpBridge>('@main/ai/mcp/createMcpBridgeServer')
+      mocks.createMcpBridgeServer.mockImplementationOnce((id, server, options) =>
+        createMcpBridgeServer(id, server, { ...options, listChanged: false })
+      )
+      const connected = new Map<string, string>()
+      mocks.warmToolsCache.mockImplementationOnce(async (id) => {
+        await Promise.resolve()
+        connected.set(id, 'Search before reading.')
+      })
+      const settings = await buildClaudeCodeSessionSettings(session as never, {} as never, {
+        captureMcpInstructions: () => new Map(connected)
+      })
+      connected.clear()
+
+      const { instance } = settings.mcpServers!['srv-a'] as McpSdkServerConfigWithInstance
+      const client = await connectMcpTestClient(instance)
+      try {
+        expect(client.getInstructions()).toBe('Search before reading.')
+      } finally {
+        await client.close()
+      }
+    })
 
     it('does not start MCP warming when workspace validation fails', async () => {
       mocks.getPathStatus.mockResolvedValue({ ok: false, reason: 'missing' })

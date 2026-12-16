@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import { once } from 'es-toolkit'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
@@ -620,7 +621,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       : effectiveResume) ?? undefined
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const promptModelName = resolvePromptModelName(uniqueModelId, agent)
-  const mcpInstructionSnapshots = captureMcpInstructionSnapshots(mcpServerSnapshots)
+  // Freeze at bridge construction after bounded warmup, then reuse the same snapshot for the baseline.
+  const captureMcpInstructions = once(() => captureMcpInstructionSnapshots(mcpServerSnapshots))
   const settings = mergeRuntimeSettings(
     await buildClaudeCodeSessionSettings(
       session,
@@ -631,7 +633,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         maxOutputTokens,
         lastAgentSessionId: resumeSessionId,
         mcpServerSnapshots,
-        mcpInstructionSnapshots,
+        captureMcpInstructions,
         linkedChannelSnapshot,
         notificationContext,
         knowledgeBaseIds: selectedKnowledgeBaseIds,
@@ -661,7 +663,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     {
       route: toConnectionRouteFacts(route),
       mcpServerSnapshots,
-      mcpInstructionSnapshots,
+      mcpInstructionSnapshots: captureMcpInstructions(),
       skills: settings.skills ?? [],
       // Agent data is the first additional directory; the remaining entries are the skill scope.
       skillRoots: settings.additionalDirectories?.slice(1) ?? [],
