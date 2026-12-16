@@ -274,6 +274,17 @@ describe('remote task queries', () => {
     taskMethods['agent.tasks.runs.list'].result.parse(page)
   })
 
+  // Catches a projection that reports every failure as final, though a provider outage is worth retrying.
+  it('reports handler failures and timeouts as retryable and other failures as final', () => {
+    const source = task('retryable')
+    record(source.id, 'threw', { status: 'failed', reasonCode: 'JOB_HANDLER_THREW', reason: '503 Service Unavailable' })
+    record(source.id, 'timed-out', { status: 'failed', reasonCode: 'timeout', reason: 'Timed out' })
+    record(source.id, 'lost', { status: 'interrupted', reasonCode: 'job-lost', reason: 'Task interrupted' })
+    expect(getTaskRun(source.id, 'threw')).toMatchObject({ status: 'failed', failure: { retryable: true } })
+    expect(getTaskRun(source.id, 'timed-out')).toMatchObject({ status: 'failed', failure: { retryable: true } })
+    expect(getTaskRun(source.id, 'lost')).toMatchObject({ status: 'failed', failure: { retryable: false } })
+  })
+
   it('projects actual run states and verifies saved and legacy result locations against the owning Agent', () => {
     const source = task('runs')
     const readable = agentSessionService.create({ agentId: 'owner', name: 'result', workspace: { type: 'system' } })
@@ -286,7 +297,6 @@ describe('remote task queries', () => {
       status: 'running',
       startedAt: 1500,
       finishedAt: null,
-      cancelRequested: true,
       metadata: { sessionId: readable.id }
     })
     run(source.id, 'delayed', { status: 'delayed', finishedAt: null, attempt: 2, cancelRequested: false })
@@ -305,6 +315,12 @@ describe('remote task queries', () => {
       }
     })
     reconcileRuns()
+    // A stop requested after startup reconciliation; one requested before it settles there as cancelled.
+    dbh.db
+      .update(jobTable)
+      .set({ cancelRequested: true, cancelRequestedAt: 1800 })
+      .where(eq(jobTable.id, 'running'))
+      .run()
     expect(getTaskRun(source.id, 'running')).toMatchObject({
       status: 'running',
       cancelRequested: true,

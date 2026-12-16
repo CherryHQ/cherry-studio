@@ -151,7 +151,7 @@ function toTaskRun(run: TaskRunRecord): TaskRun {
       return {
         ...terminal,
         status: 'failed',
-        failure: toExecutionFailure({ name: null, stack: null, message: run.reason, isRetryable: false })
+        failure: toExecutionFailure({ name: null, stack: null, message: run.reason, isRetryable: run.retryable })
       }
     case 'cancelled':
       return { ...terminal, status: 'cancelled' }
