@@ -3,6 +3,7 @@ import { application } from '@application'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { JobHandler } from '@main/core/job/types'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import { KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/knowledge'
 import type { KeyedMutex } from '@shared/utils/async'
 
@@ -56,7 +57,7 @@ export function createCheckFileProcessingResultJobHandler(
       if (task.status === 'failed' || task.status === 'cancelled') {
         markItemFailed(
           itemId,
-          task.status === 'failed' && task.errorCode === 'local_ocr_model_not_downloaded'
+          task.status === 'failed' && task.errorCode === FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
             ? KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
             : `File processing task ${fileProcessingTaskId} ${task.status}: ${task.error}`
         )

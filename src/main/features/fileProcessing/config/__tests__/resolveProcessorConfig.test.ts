@@ -229,12 +229,13 @@ describe('resolveProcessorConfig', () => {
     )
 
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'pt-PT')
-    expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
-      new Error(
-        'O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, ' +
+    expect(resolve).toThrowError(
+      expect.objectContaining({
+        message:
+          'O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, ' +
           'clique em «Descarregar» e, em seguida, selecione «Reindexar». ' +
           'As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
-      )
+      })
     )
     expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
   })

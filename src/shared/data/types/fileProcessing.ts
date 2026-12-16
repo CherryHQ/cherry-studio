@@ -36,6 +36,9 @@ export type FileProcessingTaskId = z.infer<typeof FileProcessingTaskIdSchema>
 
 export const FILE_PROCESSING_ERROR_CODES = ['local_ocr_model_not_downloaded'] as const
 export const FileProcessingErrorCodeSchema = z.enum(FILE_PROCESSING_ERROR_CODES)
+export type FileProcessingErrorCode = z.infer<typeof FileProcessingErrorCodeSchema>
+export const FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED: FileProcessingErrorCode =
+  'local_ocr_model_not_downloaded'
 
 const fileProcessingTaskFields = {
   id: FileProcessingTaskIdSchema,

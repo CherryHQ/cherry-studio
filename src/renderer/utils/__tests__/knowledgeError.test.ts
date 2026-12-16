@@ -73,11 +73,20 @@ describe('getKnowledgeItemFailureReason', () => {
         originalPortuguese,
         portuguese,
         'local_ocr_model_not_downloaded',
-        `Failed to schedule reindex after reset: ${english}`
+        `Failed to schedule reindex after reset: ${english}`,
+        `Failed to schedule knowledge child item job: ${english}`,
+        `Failed to schedule knowledge child item job: ${chinese}`,
+        `Failed to schedule knowledge item job: ${english}`,
+        `File processing task fp-task-1 failed: ${english}`
       ]) {
         expect.soft(getKnowledgeItemFailureReason({ error }, translate), `${locale}: ${error}`).toBe(expected)
       }
-      for (const error of [`Parser error: ${english}`, 'Failed to schedule reindex after reset: unknown']) {
+      for (const error of [
+        `Parser error: ${english}`,
+        'Failed to schedule reindex after reset: unknown',
+        'Failed to schedule knowledge child item job: unknown',
+        'File processing task fp-task-1 failed: unknown'
+      ]) {
         expect(getKnowledgeItemFailureReason({ error }, translate)).toBe(error)
       }
     }

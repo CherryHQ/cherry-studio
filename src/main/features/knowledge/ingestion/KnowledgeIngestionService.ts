@@ -3,16 +3,13 @@ import { application } from '@application'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
-import {
-  type FileProcessingTaskId,
-  isLocalOcrModelNotDownloadedError,
-  type StartedFileProcessingTask
-} from '@main/features/fileProcessing'
+import type { FileProcessingTaskId, StartedFileProcessingTask } from '@main/features/fileProcessing'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   type CreateKnowledgeItemDto,
   DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY,
@@ -476,7 +473,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           processorId
         })
       } catch (error) {
-        if (!isLocalOcrModelNotDownloadedError(error)) throw error
+        const isMissingLocalOcrModel =
+          error instanceof Error &&
+          'code' in error &&
+          error.code === FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        if (!isMissingLocalOcrModel) throw error
         knowledgeItemService.updateStatus(itemId, 'failed', {
           error: KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
         })

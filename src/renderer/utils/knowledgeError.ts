@@ -22,6 +22,9 @@ type KnowledgeErrorTranslator = (
 const LEGACY_EMPTY_INDEXABLE_TEXT_ERROR =
   'No indexable text was extracted. Check the source, OCR, or document processing settings, then reindex.'
 
+const LEGACY_LOCAL_OCR_ERROR_PREFIX =
+  /^(?:Failed to schedule (?:reindex after reset|knowledge child item job|knowledge item job)|File processing task [^\s:]+ failed): /
+
 // Keep the exact messages persisted by #27788, #27891 and #28004 even when the live translations change.
 const LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS: ReadonlySet<string> = new Set([
   'Lokální model OCR ještě není stažený. Stáhněte ho v části Nastavení → Lokální modely → Lokální model OCR a poté spusťte indexování znovu. Nastavení jazyka systémového OCR nemá vliv na lokální analýzu dokumentů, která používá model PaddleOCR.',
@@ -102,9 +105,7 @@ export const getKnowledgeItemFailureReason = (item: Pick<KnowledgeItem, 'error'>
 
   if (
     item.error &&
-    LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS.has(
-      item.error.replace(/^Failed to schedule reindex after reset: /, '')
-    )
+    LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS.has(item.error.replace(LEGACY_LOCAL_OCR_ERROR_PREFIX, ''))
   ) {
     return t('knowledge.error.local_ocr_model_not_downloaded')
   }
