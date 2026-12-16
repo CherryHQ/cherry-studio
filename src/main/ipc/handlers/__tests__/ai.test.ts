@@ -1099,11 +1099,19 @@ describe('aiHandlers — agent task commands', () => {
     expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND)
   })
 
-  it('delete resolves void on success and maps false to AI_AGENT_TASK_NOT_FOUND', async () => {
+  // Catches the handler dropping the choice to also delete the task's related conversations.
+  it.each([undefined, false, true])('delete forwards deleteConversations %s and resolves void', async (choice) => {
     agentJobsService.deleteTask.mockResolvedValueOnce(true)
-    expect(await aiHandlers['ai.agent.task.delete']({ agentId: 'agent-1', taskId: 'task-1' }, ctx)).toBeUndefined()
-    expect(agentJobsService.deleteTask).toHaveBeenCalledWith('agent-1', 'task-1')
+    const input = {
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      ...(choice === undefined ? {} : { deleteConversations: choice })
+    }
+    expect(await aiHandlers['ai.agent.task.delete'](input, ctx)).toBeUndefined()
+    expect(agentJobsService.deleteTask).toHaveBeenCalledWith('agent-1', 'task-1', { deleteConversations: choice })
+  })
 
+  it('delete maps false to AI_AGENT_TASK_NOT_FOUND', async () => {
     agentJobsService.deleteTask.mockResolvedValueOnce(false)
     const error = await aiHandlers['ai.agent.task.delete']({ agentId: 'agent-1', taskId: 'gone' }, ctx).catch((e) => e)
     expect(error).toBeInstanceOf(IpcError)
