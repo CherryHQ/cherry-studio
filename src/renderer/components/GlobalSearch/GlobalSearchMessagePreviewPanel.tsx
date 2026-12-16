@@ -1,4 +1,4 @@
-import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual'
+import { defaultRangeExtractor, type Range as VirtualRange } from '@tanstack/react-virtual'
 import { ExternalLink, MessageSquare, MousePointerClick, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -13,6 +13,7 @@ import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/compon
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import { useConversationHistoryQuery } from '@renderer/hooks/useConversationHistoryQuery'
 import { type Topic, TopicType } from '@renderer/types/topic'
+import { supportsCustomHighlights } from '@renderer/utils/contentSearch'
 import { sharedMessageToUIMessage, uiMessagesToPartsMap } from '@renderer/utils/message/messageProjection'
 import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -52,7 +53,7 @@ const PREVIEW_MESSAGE_OVERSCAN = 3
 // Distance (px) from the top of the scroll container at which scrolling up loads an older page.
 const LOAD_OLDER_SCROLL_THRESHOLD = 200
 const PREVIEW_MATCH_MODE = 'substring'
-const HIGHLIGHT_MARK_SELECTOR = 'mark[data-global-search-preview-highlight="true"]'
+const PREVIEW_HIGHLIGHT_NAME = 'global-search-preview-matches'
 const MESSAGE_BODY_SELECTOR = '[data-global-search-preview-message-body="true"]'
 const TEXT_NODE_PARENT_SKIP_SELECTOR = 'script, style, svg, mark'
 
@@ -100,53 +101,13 @@ function getMessageRoleLabelKey(role: string) {
   }
 }
 
-function unwrapPreviewHighlights(root: HTMLElement) {
-  const marks = Array.from(root.querySelectorAll(HIGHLIGHT_MARK_SELECTOR))
-  for (const mark of marks) {
-    const parent = mark.parentNode
-    if (!parent) continue
-
-    mark.replaceWith(document.createTextNode(mark.textContent ?? ''))
-    parent.normalize()
+function clearPreviewHighlights() {
+  if (supportsCustomHighlights()) {
+    CSS.highlights.delete(PREVIEW_HIGHLIGHT_NAME)
   }
 }
 
-function highlightTextNode(textNode: Text, regex: RegExp) {
-  const text = textNode.nodeValue ?? ''
-  regex.lastIndex = 0
-  if (!regex.test(text)) return
-
-  regex.lastIndex = 0
-  const fragment = document.createDocumentFragment()
-  let cursor = 0
-  let match: RegExpExecArray | null
-
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > cursor) {
-      fragment.append(document.createTextNode(text.slice(cursor, match.index)))
-    }
-
-    const mark = document.createElement('mark')
-    mark.dataset.globalSearchPreviewHighlight = 'true'
-    mark.className =
-      'rounded-[3px] [background-color:var(--highlight-accent)] px-0.5 [color:var(--highlight-foreground)]'
-    mark.textContent = match[0]
-    fragment.append(mark)
-    cursor = match.index + match[0].length
-
-    if (match[0].length === 0) {
-      regex.lastIndex += 1
-    }
-  }
-
-  if (cursor < text.length) {
-    fragment.append(document.createTextNode(text.slice(cursor)))
-  }
-
-  textNode.replaceWith(fragment)
-}
-
-function highlightPreviewMatches(root: HTMLElement, regex: RegExp) {
+function collectPreviewMatchRanges(root: HTMLElement, regex: RegExp, maxRanges = Number.POSITIVE_INFINITY): Range[] {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement
@@ -156,17 +117,28 @@ function highlightPreviewMatches(root: HTMLElement, regex: RegExp) {
       return NodeFilter.FILTER_ACCEPT
     }
   })
-  const textNodes: Text[] = []
-  let node = walker.nextNode()
+  const ranges: Range[] = []
 
-  while (node) {
-    textNodes.push(node as Text)
-    node = walker.nextNode()
+  for (let node = walker.nextNode(); node && ranges.length < maxRanges; node = walker.nextNode()) {
+    const text = node.nodeValue ?? ''
+    regex.lastIndex = 0
+    let match: RegExpExecArray | null
+
+    while ((match = regex.exec(text)) !== null) {
+      if (match[0].length === 0) {
+        regex.lastIndex += 1
+        continue
+      }
+
+      const range = new Range()
+      range.setStart(node, match.index)
+      range.setEnd(node, match.index + match[0].length)
+      ranges.push(range)
+      if (ranges.length >= maxRanges) return ranges
+    }
   }
 
-  for (const textNode of textNodes) {
-    highlightTextNode(textNode, regex)
-  }
+  return ranges
 }
 
 function buildPreviewHighlightRegex(searchQuery: string): RegExp | undefined {
@@ -181,23 +153,12 @@ function buildPreviewHighlightRegex(searchQuery: string): RegExp | undefined {
 
 interface PreviewMessageRowProps {
   message: MessageListItem
-  highlightRegex?: RegExp
   isActive: boolean
   roleLabel: string
   onOpen: (messageId: string) => void
 }
 
-function PreviewMessageRow({ message, highlightRegex, isActive, roleLabel, onOpen }: PreviewMessageRowProps) {
-  const bodyRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const body = bodyRef.current
-    if (!body) return
-
-    unwrapPreviewHighlights(body)
-    if (highlightRegex) highlightPreviewMatches(body, highlightRegex)
-  }, [highlightRegex, message])
-
+function PreviewMessageRow({ message, isActive, roleLabel, onOpen }: PreviewMessageRowProps) {
   return (
     <div className="pb-4">
       <div
@@ -216,7 +177,7 @@ function PreviewMessageRow({ message, highlightRegex, isActive, roleLabel, onOpe
           isActive && 'border-border-selected bg-accent/55'
         )}>
         <div className="mb-1 font-medium text-muted-foreground text-xs">{roleLabel}</div>
-        <div ref={bodyRef} data-global-search-preview-message-body="true">
+        <div data-global-search-preview-message-body="true">
           <MessageContent message={message} />
         </div>
       </div>
@@ -311,7 +272,7 @@ export function GlobalSearchMessagePreviewPanel({
     [activeMessageId, messageItems]
   )
   const extractPreviewRange = useCallback(
-    (range: Range) => {
+    (range: VirtualRange) => {
       const indexes = defaultRangeExtractor(range)
       if (activeMessageIndex < 0 || indexes.includes(activeMessageIndex)) return indexes
 
@@ -349,6 +310,46 @@ export function GlobalSearchMessagePreviewPanel({
     setActiveMessageId(target.messageId)
   }, [target.messageId])
 
+  useEffect(() => {
+    const container = scrollContainerRef.current
+    if (!container || !highlightRegex || !supportsCustomHighlights()) {
+      clearPreviewHighlights()
+      return
+    }
+
+    const syncHighlights = () => {
+      const ranges = collectPreviewMatchRanges(container, highlightRegex)
+      if (ranges.length === 0) {
+        clearPreviewHighlights()
+        return
+      }
+
+      const highlight = new Highlight()
+      for (const range of ranges) {
+        highlight.add(range)
+      }
+      CSS.highlights.set(PREVIEW_HIGHLIGHT_NAME, highlight)
+    }
+
+    syncHighlights()
+    let pendingFrame: number | null = null
+    const observer = new MutationObserver(() => {
+      if (pendingFrame !== null) return
+
+      pendingFrame = window.requestAnimationFrame(() => {
+        pendingFrame = null
+        syncHighlights()
+      })
+    })
+    observer.observe(container, { childList: true, subtree: true, characterData: true })
+
+    return () => {
+      observer.disconnect()
+      if (pendingFrame !== null) window.cancelAnimationFrame(pendingFrame)
+      clearPreviewHighlights()
+    }
+  }, [highlightRegex, messageItems])
+
   const openPreviewMessage = useCallback(
     (messageId: string) => {
       setActiveMessageId(messageId)
@@ -368,15 +369,33 @@ export function GlobalSearchMessagePreviewPanel({
     virtualListRef.current?.scrollToIndex(activeMessageIndex, { align: 'center' })
     const frame = window.requestAnimationFrame(() => {
       const element = document.getElementById(`global-search-preview-message-${activeMessageId}`)
-      const highlight = element?.querySelector(`${MESSAGE_BODY_SELECTOR} ${HIGHLIGHT_MARK_SELECTOR}`)
-      const scrollTarget = highlight ?? element
+      const firstMatch =
+        element && highlightRegex ? collectPreviewMatchRanges(element, highlightRegex, 1)[0] : undefined
+      const scrollTarget = firstMatch?.startContainer.parentElement ?? element
       if (typeof scrollTarget?.scrollIntoView !== 'function') return
 
       scrollTarget.scrollIntoView({ block: 'center' })
+
+      const scroller = scrollContainerRef.current
+      if (!scroller || !firstMatch) return
+
+      const rangeRect = firstMatch.getBoundingClientRect?.()
+      const scrollerRect = scroller.getBoundingClientRect()
+      if (!rangeRect || (rangeRect.height === 0 && (rangeRect.width === 0 || scrollerRect.height === 0))) return
+      if (rangeRect.top >= scrollerRect.top && rangeRect.bottom <= scrollerRect.bottom) return
+
+      const nextOffset =
+        scroller.scrollTop + rangeRect.top - scrollerRect.top - (scroller.clientHeight - rangeRect.height) / 2
+      const virtualList = virtualListRef.current
+      if (virtualList) {
+        virtualList.scrollToOffset(nextOffset)
+      } else {
+        scroller.scrollTop = nextOffset
+      }
     })
 
     return () => window.cancelAnimationFrame(frame)
-  }, [activeMessageId, activeMessageIndex])
+  }, [activeMessageId, activeMessageIndex, highlightRegex])
 
   return (
     <aside className={cn('relative flex min-h-0 flex-col bg-background', className)}>
@@ -453,7 +472,6 @@ export function GlobalSearchMessagePreviewPanel({
             {(message) => (
               <PreviewMessageRow
                 message={message}
-                highlightRegex={highlightRegex}
                 isActive={message.id === activeMessageId}
                 roleLabel={t(getMessageRoleLabelKey(message.role))}
                 onOpen={openPreviewMessage}
