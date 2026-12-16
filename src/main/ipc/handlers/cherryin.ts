@@ -14,5 +14,8 @@ export const cherryinHandlers: IpcHandlersFor<typeof cherryinRequestSchemas> = {
     return { apiKeys }
   },
   'cherryin.get_balance': ({ apiHost }) => cherryInOAuthService.getBalance(apiHost),
+  'cherryin.get_topup_options': ({ apiHost }) => cherryInOAuthService.getTopupOptions(apiHost),
+  'cherryin.get_topup_quote': ({ apiHost, creditAmount, paymentMethodType }) =>
+    cherryInOAuthService.getTopupQuote(apiHost, { creditAmount, paymentMethodType }),
   'cherryin.logout': ({ apiHost }) => cherryInOAuthService.logout(apiHost)
 }

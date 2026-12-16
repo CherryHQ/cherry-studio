@@ -3,7 +3,14 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import type { CherryInBalance, CherryInProfile } from '@shared/ipc/schemas/cherryin'
+import type {
+  CherryInBalance,
+  CherryInProfile,
+  CherryInTopupCurrency,
+  CherryInTopupMethod,
+  CherryInTopupOptions,
+  CherryInTopupQuote
+} from '@shared/ipc/schemas/cherryin'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -21,6 +28,78 @@ const BalanceResponseSchema = z.object({
   success: z.boolean(),
   data: BalanceDataSchema
 })
+
+/** Shapes mirrored from CherryIN's web top-up page (`/api/user/topup/info`). */
+const TopupPayMethodSchema = z
+  .object({
+    name: z.string().optional(),
+    type: z.string().optional(),
+    min_topup: z.number().optional()
+  })
+  .passthrough()
+
+const TopupInfoDataSchema = z
+  .object({
+    amount_options: z.array(z.number()).optional(),
+    discount: z.record(z.string(), z.number()).optional(),
+    pay_methods: z.union([z.string(), z.array(TopupPayMethodSchema)]).optional(),
+    enable_online_topup: z.boolean().optional(),
+    enable_stripe_topup: z.boolean().optional(),
+    min_topup: z.number().optional(),
+    stripe_min_topup: z.number().optional()
+  })
+  .passthrough()
+
+const TopupInfoResponseSchema = z
+  .object({
+    success: z.boolean().optional(),
+    message: z.string().optional(),
+    data: TopupInfoDataSchema.optional()
+  })
+  .passthrough()
+
+/** Public `/api/status` carries the per-credit unit prices the web page displays. */
+const StatusConfigSchema = z
+  .object({
+    data: z
+      .object({
+        price: z.number().optional(),
+        stripe_unit_price: z.number().optional()
+      })
+      .passthrough()
+      .optional()
+  })
+  .passthrough()
+
+const AmountResponseSchema = z
+  .object({
+    success: z.boolean().optional(),
+    message: z.string().optional(),
+    data: z
+      .union([
+        z.number(),
+        z.string(),
+        z
+          .object({
+            amount: z.union([z.number(), z.string()]).optional(),
+            pay_amount: z.union([z.number(), z.string()]).optional(),
+            price: z.union([z.number(), z.string()]).optional(),
+            total: z.union([z.number(), z.string()]).optional()
+          })
+          .passthrough()
+      ])
+      .optional()
+  })
+  .passthrough()
+
+type TopupInfoData = z.infer<typeof TopupInfoDataSchema>
+
+/** Settlement currency per CherryIN pay-method type; unknown types (Waffo, Creem) are excluded. */
+function topupCurrencyForMethodType(type: string): CherryInTopupCurrency | null {
+  if (type === 'alipay' || type === 'wxpay') return 'CNY'
+  if (type === 'stripe') return 'USD'
+  return null
+}
 
 const UserSelfProfileSchema = z.object({
   display_name: z.string().optional().nullable(),
@@ -243,6 +322,184 @@ export class CherryInOAuthService {
       logger.error('Failed to get balance:', error as Error)
       const detail = error instanceof Error && error.message ? `: ${error.message}` : ''
       throw new CherryInOAuthServiceError(`Failed to get balance${detail}`, error)
+    }
+  }
+
+  private getTopupInfo = async (apiHost: string): Promise<TopupInfoData> => {
+    const response = await this.authenticatedFetch(apiHost, '/api/user/topup/info')
+    if (!response.ok) {
+      throw new CherryInOAuthServiceError(`HTTP ${response.status} ${response.statusText} from /api/user/topup/info`)
+    }
+    const parsed = TopupInfoResponseSchema.parse(await response.json())
+    if (parsed.success === false) {
+      throw new CherryInOAuthServiceError(parsed.message || 'Failed to load CherryIN top-up options')
+    }
+    return parsed.data ?? {}
+  }
+
+  /** Parses the server amount endpoints, whose `message` is the literal status string. */
+  private parseAmountResponse = (json: unknown): number => {
+    const parsed = AmountResponseSchema.parse(json)
+    if (parsed.success === false) {
+      throw new CherryInOAuthServiceError(parsed.message || 'CherryIN rejected the top-up amount')
+    }
+    const data = parsed.data
+    const candidate =
+      typeof data === 'object' && data !== null ? (data.amount ?? data.pay_amount ?? data.price ?? data.total) : data
+    const amount = typeof candidate === 'string' ? Number.parseFloat(candidate) : candidate
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+      // The web page surfaces the server message when no numeric amount comes back.
+      throw new CherryInOAuthServiceError(parsed.message || 'Invalid response from CherryIN amount endpoint')
+    }
+    return amount
+  }
+
+  /** Published per-credit prices; nulls when the public status endpoint is unreachable. */
+  private getTopupUnitPrices = async (apiHost: string): Promise<{ cny: number | null; usd: number | null }> => {
+    try {
+      const response = await net.fetch(`${apiHost}/api/status`)
+      if (!response.ok) return { cny: null, usd: null }
+      const parsed = StatusConfigSchema.parse(await response.json())
+      return {
+        cny: parsed.data?.price ?? null,
+        usd: parsed.data?.stripe_unit_price ?? null
+      }
+    } catch (error) {
+      logger.debug('Failed to read CherryIN top-up unit prices:', error as Error)
+      return { cny: null, usd: null }
+    }
+  }
+
+  private buildTopupMethods = (info: TopupInfoData, unitPrices: { cny: number | null; usd: number | null }) => {
+    let rawMethods: z.infer<typeof TopupPayMethodSchema>[] = []
+    if (typeof info.pay_methods === 'string') {
+      try {
+        rawMethods = z.array(TopupPayMethodSchema).parse(JSON.parse(info.pay_methods))
+      } catch {
+        rawMethods = []
+      }
+    } else {
+      rawMethods = info.pay_methods ?? []
+    }
+
+    const methods: CherryInTopupMethod[] = []
+    for (const raw of rawMethods) {
+      const type = raw.type
+      if (!type) continue
+      const currency = topupCurrencyForMethodType(type)
+      if (!currency) continue
+      const fallbackMin = type === 'stripe' ? info.stripe_min_topup : info.min_topup
+      const minCredit = raw.min_topup && raw.min_topup > 0 ? raw.min_topup : (fallbackMin ?? 0)
+      methods.push({
+        name: raw.name || type,
+        type,
+        currency,
+        minCredit,
+        unitPrice: currency === 'CNY' ? unitPrices.cny : unitPrices.usd
+      })
+    }
+
+    // Mirror the web page: an enabled Stripe top-up is offered even when it is
+    // not listed among the epay pay methods.
+    if (info.enable_stripe_topup && !methods.some((method) => method.type === 'stripe')) {
+      methods.push({
+        name: 'Stripe',
+        type: 'stripe',
+        currency: 'USD',
+        minCredit: info.stripe_min_topup ?? info.min_topup ?? 0,
+        unitPrice: unitPrices.usd
+      })
+    }
+
+    return methods
+  }
+
+  public getTopupOptions = async (apiHost: string): Promise<CherryInTopupOptions> => {
+    this.validateApiHost(apiHost)
+    try {
+      const [info, unitPrices] = await Promise.all([this.getTopupInfo(apiHost), this.getTopupUnitPrices(apiHost)])
+      const methods = this.buildTopupMethods(info, unitPrices)
+      // Mirror the web page's default presets when the server publishes none.
+      const amountOptions =
+        info.amount_options && info.amount_options.length > 0
+          ? info.amount_options
+          : [1, 5, 10, 30, 50, 100, 300, 500].map((multiple) => multiple * (methods[0]?.minCredit || 1))
+      return { methods, amountOptions }
+    } catch (error) {
+      if (error instanceof CherryInOAuthServiceError) throw error
+      logger.error('Failed to get top-up options:', error as Error)
+      const detail = error instanceof Error && error.message ? `: ${error.message}` : ''
+      throw new CherryInOAuthServiceError(`Failed to get top-up options${detail}`, error)
+    }
+  }
+
+  public getTopupQuote = async (
+    apiHost: string,
+    input: { creditAmount: number; paymentMethodType: string }
+  ): Promise<CherryInTopupQuote> => {
+    this.validateApiHost(apiHost)
+    const { creditAmount, paymentMethodType } = input
+    const unsupported = (
+      reason: CherryInTopupQuote['unsupportedReason'],
+      extra: Partial<CherryInTopupQuote> = {}
+    ): CherryInTopupQuote => ({
+      supported: false,
+      unsupportedReason: reason,
+      paymentMethodType: null,
+      paymentMethodName: null,
+      payCurrency: null,
+      totalCharge: null,
+      creditAmount,
+      conversionRate: null,
+      minCredit: null,
+      discount: null,
+      ...extra
+    })
+
+    try {
+      const [info, unitPrices] = await Promise.all([this.getTopupInfo(apiHost), this.getTopupUnitPrices(apiHost)])
+      const method = this.buildTopupMethods(info, unitPrices).find((candidate) => candidate.type === paymentMethodType)
+      if (!method) {
+        return unsupported('payment_method_unavailable')
+      }
+      if (creditAmount < method.minCredit) {
+        return unsupported('amount_below_minimum', {
+          paymentMethodType: method.type,
+          paymentMethodName: method.name,
+          payCurrency: method.currency,
+          conversionRate: method.unitPrice,
+          minCredit: method.minCredit
+        })
+      }
+
+      const endpoint = method.type === 'stripe' ? '/api/user/stripe/amount' : '/api/user/amount'
+      const response = await this.authenticatedFetch(apiHost, endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ amount: creditAmount })
+      })
+      if (!response.ok) {
+        throw new CherryInOAuthServiceError(`HTTP ${response.status} ${response.statusText} from ${endpoint}`)
+      }
+      const totalCharge = this.parseAmountResponse(await response.json())
+      const discount = info.discount?.[String(creditAmount)] ?? null
+
+      return {
+        supported: true,
+        unsupportedReason: null,
+        paymentMethodType: method.type,
+        paymentMethodName: method.name,
+        payCurrency: method.currency,
+        totalCharge,
+        creditAmount,
+        conversionRate: method.unitPrice,
+        minCredit: method.minCredit,
+        discount
+      }
+    } catch (error) {
+      if (error instanceof CherryInOAuthServiceError) throw error
+      logger.error('Failed to get top-up quote:', error as Error)
+      const detail = error instanceof Error && error.message ? `: ${error.message}` : ''
+      throw new CherryInOAuthServiceError(`Failed to get top-up quote${detail}`, error)
     }
   }
 
