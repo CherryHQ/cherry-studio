@@ -57,6 +57,7 @@ import { application } from '@application'
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import {
+  hasSchemaResourceId,
   normalizeRootObjectSchema,
   resolveLocalPointer,
   resolveRefTarget,
@@ -371,7 +372,12 @@ function parseGeminiDefinitionReference(ref: string): { key: '$defs' | 'definiti
   }
 }
 
+function isEmptyGeminiObject(node: JSONSchema7): boolean {
+  return node.type === 'object' && Object.keys(node.properties ?? {}).length === 0 && !node.additionalProperties
+}
+
 function mapGeminiChildren(node: JSONSchema7, visit: (child: JSONSchema7Definition) => JSONSchema7Definition) {
+  if (node.$ref === undefined && isEmptyGeminiObject(node)) return node
   let mapped = node
   for (const key of ['properties', 'items', 'allOf', 'anyOf', 'oneOf'] as const) {
     const value = node[key]
@@ -405,6 +411,7 @@ function normalizeGeminiReferences(root: JSONSchema7): JSONSchema7 {
 
   function rewrite(schema: JSONSchema7Definition): JSONSchema7Definition {
     if (typeof schema !== 'object' || schema === null) return schema
+    if (schema !== root && hasSchemaResourceId(schema)) return schema
     const mapped = mapGeminiChildren(schema, rewrite)
     const ref = schema.$ref
     if (typeof ref !== 'string') return mapped
@@ -458,7 +465,7 @@ function hasUnsupportedGeminiReference(root: JSONSchema7): boolean {
         : 1
     if (remaining < 0 || depth > 100) return true
     if (typeof schema !== 'object' || schema === null) return false
-    const scoped = nested || (depth > 0 && schema.$id !== undefined)
+    const scoped = nested || (depth > 0 && hasSchemaResourceId(schema))
     if (typeof schema.$ref === 'string') {
       const { $ref, ...siblings } = schema
       const target = resolveLocalPointer(root, $ref)
@@ -468,10 +475,11 @@ function hasUnsupportedGeminiReference(root: JSONSchema7): boolean {
       const nextReferences = new Set(references).add(referenceKey)
       // The root identifier must not become a nested resource when the reference expands.
       delete siblings.$id
+      delete (siblings as JSONSchema7 & { id?: string }).id
       const resolved = typeof target === 'boolean' ? target && siblings : { ...(target as JSONSchema7), ...siblings }
       return visit(resolved, nextReferences, depth + 1, scoped)
     }
-    if (schema.type === 'object' && Object.keys(schema.properties ?? {}).length === 0 && !schema.additionalProperties) {
+    if (isEmptyGeminiObject(schema)) {
       return false
     }
     // Match the Google converter's schema paths, including its nullable-union filtering.
@@ -512,6 +520,7 @@ function normalizeReachableGeminiAnyOf(root: JSONSchema7, toolName: string): JSO
 
   function visit(schema: JSONSchema7Definition): JSONSchema7Definition {
     if (typeof schema !== 'object' || schema === null) return schema
+    if (schema.$ref === undefined && isEmptyGeminiObject(schema)) return schema
     if (typeof schema.$ref === 'string') visitDefinition(schema.$ref)
 
     const mapped = mapGeminiChildren(schema, visit)
@@ -701,7 +710,11 @@ function normalizeToolSchemas(
       continue
     }
     const source = isGeminiEndpoint ? normalizeGeminiReferences(tool.inputSchema) : tool.inputSchema
-    if (isGeminiEndpoint && source.$ref && hasUnsupportedGeminiReference(source)) {
+    if (
+      isGeminiEndpoint &&
+      source.$ref &&
+      hasUnsupportedGeminiReference(stripKeywords(source, GEMINI_UNSUPPORTED) as JSONSchema7)
+    ) {
       changed = true
       droppedReferenceTools.push(tool.name)
       continue

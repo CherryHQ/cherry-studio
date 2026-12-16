@@ -30,17 +30,17 @@ function decodePointerSegment(segment: string): string {
   return decoded.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
+export function hasSchemaResourceId(schema: { $id?: unknown; id?: unknown }): boolean {
+  const id = schema.$id || schema.id
+  return typeof id === 'string' && id.length > 0 && new URL(id, 'https://schema.invalid/').hash.length <= 1
+}
+
 export function resolveLocalPointer(root: unknown, ref: string, options?: { stopAtNestedResource?: boolean }): unknown {
   if (!ref.startsWith('#/')) return undefined
   const segments = ref.slice(2).split('/').map(decodePointerSegment)
   let current: unknown = root
   for (const segment of segments) {
-    if (
-      options?.stopAtNestedResource &&
-      current !== root &&
-      isPlainObject(current) &&
-      typeof current.$id === 'string'
-    ) {
+    if (options?.stopAtNestedResource && current !== root && isPlainObject(current) && hasSchemaResourceId(current)) {
       return undefined
     }
     if (Array.isArray(current)) {

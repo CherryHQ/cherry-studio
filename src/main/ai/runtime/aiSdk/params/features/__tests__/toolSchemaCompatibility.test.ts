@@ -2084,6 +2084,131 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(requests[0].tools[0].functionDeclarations?.[0]?.parameters?.properties).toEqual({ x: string })
     })
 
+    it('ignores invalid unions referenced only inside an empty object', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: { x: { type: 'object', allOf: [{ $ref: '#/$defs/a/$defs/b' }] } },
+        $defs: { a: { $defs: { b: { type: 'object', anyOf: [{ required: ['missing'] }] } } } }
+      }
+      await generateText({ model, prompt: 'Answer', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties).toEqual({
+        x: { type: 'object' }
+      })
+    })
+
+    it('does not expand a shared union graph hidden inside an empty object', async () => {
+      const definitions: Record<string, JSONSchema7> = {
+        N0: { type: 'object', properties: { y: string }, required: ['x'] }
+      }
+      for (let i = 1; i <= 30; i++) {
+        const child = { $ref: `#/$defs/box/$defs/N${i - 1}` }
+        const [declared, required] = i % 2 ? ['x', 'y'] : ['y', 'x']
+        definitions[`N${i}`] = {
+          type: 'object',
+          properties: { [declared]: string },
+          required: [required],
+          anyOf: [child, child]
+        }
+      }
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: { x: { type: 'object', allOf: [{ $ref: '#/$defs/box/$defs/N30' }] } },
+        $defs: { box: { $defs: definitions } }
+      }
+      await generateText({ model, prompt: 'Answer', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties).toEqual({
+        x: { type: 'object' }
+      })
+    })
+
+    it('preserves scoped pointers in the recursive JSON Schema fallback', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          recursive: { $ref: '#/$defs/Node' },
+          value: number,
+          nested: {
+            $id: 'https://example.test/inner',
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        },
+        $defs: { Node: { type: 'object', properties: { next: { $ref: '#/$defs/Node' } } } }
+      }
+      await generateText({ model, prompt: 'Answer', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      const advertised = requests[0].tools?.[0]?.functionDeclarations?.[0]?.parametersJsonSchema
+      expect(advertised).toEqual(schema)
+      const validator = createMcpInputSchema(advertised!)
+      expect(await validator.validate!({ nested: { selected: 'text' } })).toMatchObject({ success: true })
+      expect(await validator.validate!({ nested: { selected: 5 } })).toMatchObject({ success: false })
+    })
+
+    it('retains a root reference with an ignored external reference in an empty object', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        $ref: '#/$defs/Input',
+        $defs: {
+          Input: {
+            type: 'object',
+            properties: {
+              x: string,
+              y: { type: 'object', additionalProperties: true, allOf: [{ $ref: 'https://example.test/schema' }] }
+            }
+          }
+        }
+      }
+      await generateText({ model, prompt: 'Answer', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties).toEqual({
+        x: string,
+        y: { type: 'object' }
+      })
+    })
+
+    it('recognizes legacy resource ids used by the MCP validator', async () => {
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          value: number,
+          nested: {
+            ...{ id: 'https://example.test/inner' },
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        }
+      }
+      const validator = createMcpInputSchema(schema)
+      expect(await validator.validate!({ nested: { selected: 'text' } })).toMatchObject({ success: true })
+      expect(await validator.validate!({ nested: { selected: 5 } })).toMatchObject({ success: false })
+      const result = await transform(
+        { prompt: [], tools: [{ type: 'function', name: 'scoped', inputSchema: schema }] },
+        googleScope
+      )
+      expect(result.tools).toEqual([])
+    })
+
+    it.each(['', '#anchor'])('keeps document-relative references for the non-resource id %s', async (id) => {
+      const { model, requests } = await captureGoogleTools()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          value: number,
+          selected: { $ref: '#/properties/nested/properties/selected' },
+          nested: { $id: id, type: 'object', properties: { value: string, selected: { $ref: '#/properties/value' } } }
+        }
+      }
+      const validator = createMcpInputSchema(schema)
+      expect(await validator.validate!({ nested: { selected: 5 } })).toMatchObject({ success: true })
+      expect(await validator.validate!({ nested: { selected: 'text' } })).toMatchObject({ success: false })
+      await generateText({ model, prompt: 'Answer', tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) } })
+      const nested = requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.nested
+      expect(nested).toMatchObject({ properties: { selected: number } })
+      expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.selected).toEqual(number)
+    })
+
     it('preserves a pointer into an object before its nullable type array is expanded', async () => {
       const { model, requests } = await captureGoogleTools()
       const schema: JSONSchema7 = {
@@ -2138,24 +2263,27 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(result.tools).toEqual([])
     })
 
-    it('does not promote a reference out of its enclosing resource', async () => {
-      const schema: JSONSchema7 = {
-        type: 'object',
-        properties: { value: number, selected: { $ref: '#/$defs/inner/properties/selected' } },
-        $defs: {
-          inner: {
-            $id: 'https://example.test/inner',
-            type: 'object',
-            properties: { value: string, selected: { $ref: '#/properties/value' } }
+    it.each(['$id', 'id'])(
+      'does not promote a reference out of its enclosing resource declared by %s',
+      async (idKey) => {
+        const schema: JSONSchema7 = {
+          type: 'object',
+          properties: { value: number, selected: { $ref: '#/$defs/inner/properties/selected' } },
+          $defs: {
+            inner: {
+              [idKey]: 'https://example.test/inner',
+              type: 'object',
+              properties: { value: string, selected: { $ref: '#/properties/value' } }
+            }
           }
         }
+        const result = await transform(
+          { prompt: [], tools: [{ type: 'function', name: 'scoped', inputSchema: schema }] },
+          googleScope
+        )
+        expect(result.tools).toEqual([])
       }
-      const result = await transform(
-        { prompt: [], tools: [{ type: 'function', name: 'scoped', inputSchema: schema }] },
-        googleScope
-      )
-      expect(result.tools).toEqual([])
-    })
+    )
 
     it('keeps the root resource when resolving a root reference with an id', async () => {
       const { model, requests } = await captureGoogleTools()
@@ -2504,17 +2632,17 @@ describe('toolSchemaCompatibilityFeature', () => {
     it.each<{ name: string; nested: JSONSchema7; detail: string }>([
       {
         name: 'a property declared only on an outer object',
-        nested: { type: 'object', anyOf: [{ type: 'object', required: ['a'] }] },
+        nested: { type: 'object', properties: { b: string }, anyOf: [{ type: 'object', required: ['a'] }] },
         detail: 'property "a" is not declared'
       },
       {
         name: 'a malformed required list',
-        nested: { type: 'object', anyOf: [{ required: ['a', 1] as string[] }] },
+        nested: { type: 'object', properties: { b: string }, anyOf: [{ required: ['a', 1] as string[] }] },
         detail: 'expected an array of property names'
       },
       {
         name: 'a non-array required value',
-        nested: { type: 'object', anyOf: [{ required: 'a' as unknown as string[] }] },
+        nested: { type: 'object', properties: { b: string }, anyOf: [{ required: 'a' as unknown as string[] }] },
         detail: 'expected an array of property names'
       },
       {
