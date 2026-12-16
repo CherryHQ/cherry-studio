@@ -2864,11 +2864,13 @@ function hasRetainedPlugin(workbench: AgentWorkbenchContextValue, group: Workben
   })
 }
 
+const standalonePanelIds: readonly string[] = [RESOURCE_PANE_TAB, PROFILE_PANE_ID]
+
 const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
   const panel = useRightPanelState()
   const workbench = useAgentWorkbench()
   const renderCtx = use(AgentWorkbenchRenderContext)
-  const isNonWorkbench = panel.activePanelId === RESOURCE_PANE_TAB || panel.activePanelId === PROFILE_PANE_ID
+  const isNonWorkbench = standalonePanelIds.includes(panel.activePanelId ?? '')
   const rightOpen = workbench.dockState.openByGroup.right && !isNonWorkbench
   const [visitedFiles, setVisitedFiles] = useState(false)
   const filesReadiness = renderCtx?.filesReadiness ?? 'unavailable'
@@ -2921,7 +2923,11 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
         sizingPolicy={workbenchSizingPolicy}
         dockDragActive={workbench.dockDrag.active}
         onMainRegionSizeChange={workbench.setMainRegionSize}>
-        {isNonWorkbench ? <RightPanel activeOnly /> : rightOpen && !renderCtx ? <RightPanel hideHeader /> : null}
+        {isNonWorkbench ? (
+          <RightPanel panelIds={standalonePanelIds} />
+        ) : rightOpen && !renderCtx ? (
+          <RightPanel hideHeader />
+        ) : null}
         {(rightOpen || keepAliveFilesBrowser || hasRetainedPlugin(workbench, 'right')) && renderCtx && (
           <Activity mode={isNonWorkbench ? 'hidden' : 'visible'}>
             <AgentWorkbenchGroupPane

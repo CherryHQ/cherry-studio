@@ -271,7 +271,7 @@ vi.mock('@renderer/components/chat/shell/RightPaneHost', () => ({
 
 vi.mock('@renderer/components/chat/panes/profile', () => ({
   PROFILE_PANE_ID: 'profile',
-  AgentProfilePane: () => <div>Agent profile</div>
+  AgentProfilePane: () => <input aria-label="Profile selection" />
 }))
 
 vi.mock('@renderer/components/chat/shell/BottomPaneHost', () => ({
@@ -440,6 +440,7 @@ function TestWorkbenchHarness({
   routeActive = true,
   activeTabId = 'tab-agent',
   webviewFocused = false,
+  sessionList,
   extraChildren
 }: {
   sessionId?: string | null
@@ -448,6 +449,7 @@ function TestWorkbenchHarness({
   routeActive?: boolean
   activeTabId?: string
   webviewFocused?: boolean
+  sessionList?: ReactNode
   extraChildren?: ReactNode
 }) {
   return (
@@ -468,6 +470,7 @@ function TestWorkbenchHarness({
                   <FileEditSessionProvider>
                     <div data-chat-app-shell-main-region style={{ width: '1200px', height: '800px' }}>
                       <AgentRightPane.Scope
+                        resourcePane={sessionList ? { label: 'Sessions', node: sessionList } : null}
                         sessionId={sessionId ?? undefined}
                         agentId="agent-1"
                         workspacePath={workspacePath ?? undefined}
@@ -1029,6 +1032,42 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('preserves built-in profile and session state across switches and reopening', async () => {
+    function ClosePanel() {
+      const actions = useRightPanelActions()
+      return (
+        <button type="button" onClick={actions.close}>
+          Close profile
+        </button>
+      )
+    }
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        sessionList={<input aria-label="Session search" />}
+        extraChildren={
+          <>
+            <ExplicitPluginTrigger panelId="resources" />
+            <ExplicitPluginTrigger panelId="profile" />
+            <ClosePanel />
+          </>
+        }
+      />
+    )
+    const sessions = screen.getByTestId('open-explicit-resources')
+    await user.click(sessions)
+    await user.type(screen.getByRole('textbox', { name: 'Session search' }), 'alpha')
+    const open = screen.getByTestId('open-explicit-profile')
+    await user.click(open)
+    await user.type(screen.getByRole('textbox', { name: 'Profile selection' }), 'Outputs')
+    await user.click(screen.getByRole('button', { name: 'Close profile' }))
+    expect(screen.queryByRole('textbox', { name: 'Profile selection' })).toBeNull()
+    await user.click(open)
+    expect(screen.getByRole('textbox', { name: 'Profile selection' })).toHaveValue('Outputs')
+    await user.click(sessions)
+    expect(screen.getByRole('textbox', { name: 'Session search' })).toHaveValue('alpha')
   })
 
   it.each(['keep', 'close'] as const)(

@@ -592,12 +592,15 @@ function RightPanelEntry({
  * panel state and DOM while pausing its effects; unavailable or identity-replaced
  * instances are removed.
  */
-export function RightPanel({ hideHeader = false, activeOnly = false }: { hideHeader?: boolean; activeOnly?: boolean }) {
+export function RightPanel({ hideHeader = false, panelIds }: { hideHeader?: boolean; panelIds?: readonly string[] }) {
   const context = use(RightPanelRenderContext)
   if (!context) throw new Error('RightPanel must be used within <RightPanelProvider>')
   const state = useRightPanelState()
   const mountedEntries = context.entries.filter(
-    (entry) => context.mountedInstances.get(entry.id) === entry.instanceKey && entry.readiness !== 'unavailable'
+    (entry) =>
+      (!panelIds || panelIds.includes(entry.id)) &&
+      context.mountedInstances.get(entry.id) === entry.instanceKey &&
+      entry.readiness !== 'unavailable'
   )
   const activeEntry = findEntry(context.entries, state.activePanelId)
 
@@ -609,7 +612,7 @@ export function RightPanel({ hideHeader = false, activeOnly = false }: { hideHea
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {mountedEntries.map((entry) => {
           const active = state.isActive(entry.id)
-          if (!active && (activeOnly || entry.whenHidden === 'close')) return null
+          if (!active && entry.whenHidden === 'close') return null
           return (
             <TooltipSurface key={`${entry.id}:${entry.instanceKey}`} active={active}>
               {/* Switching panels hides the previous one via Activity (display:none): a tooltip
