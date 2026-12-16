@@ -1022,6 +1022,23 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(sessionRow('system')?.deletedAt).toBeNull()
       expect(sessionRow('run')?.deletedAt).toBeNull()
     })
+
+    it('purges root background sessions when permanently deleting an agent while retaining conversations', async () => {
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'run', type: 'background', agentId: 'agent', workspaceId: 'system', name: 'run', orderKey: 'a2' })
+        .run()
+
+      const result = await lifecycle.deleteActiveAgentPermanently('agent', false)
+
+      expect(result).toEqual({ deleted: true })
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.agentId).toBeNull()
+      await expectUnpacked()
+
+      await lifecycle.deleteActiveSessionsPermanently(['system'])
+      expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    })
   })
 
   it('keeps registration blocked through DB activation and final cleanup', async () => {

@@ -1179,7 +1179,18 @@ export class AgentService {
       targetState?: 'active' | 'trashed'
       onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
     } = {}
-  ) {
+  ): {
+    deleted: boolean
+    deletedSessionIds: string[] | undefined
+    purgedSessionIds?: string[]
+    retainedSessionIds?: string[]
+    affectedSessionIds: string[]
+    affectedChannelIds: string[]
+    taskScheduleIds: string[]
+    changeKind: 'membership' | 'projection'
+    deliveryResults: ReturnType<typeof agentSessionService.prepareForAgentDeletionTx>['deliveryResults']
+    purgedSystemWorkspacePaths: string[]
+  } {
     const permanent = options.permanent === true
     const deleteSessions = options.deleteSessions === true && (!permanent || options.targetState === 'active')
     const affectedChannelIds = permanent
@@ -1205,7 +1216,8 @@ export class AgentService {
 
       if (permanent) {
         const sessionImpact = agentSessionService.prepareForAgentDeletionTx(tx, id, {
-          deleteSessions
+          deleteSessions,
+          onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
         })
         return {
           ...this.deleteAgentTx(tx, id),
@@ -1258,6 +1270,14 @@ export class AgentService {
         deleteSessions && result.sessionImpact && 'deletedSessionIds' in result.sessionImpact
           ? result.sessionImpact.deletedSessionIds
           : undefined,
+      purgedSessionIds:
+        result.sessionImpact && 'purgedSessionIds' in result.sessionImpact ? result.sessionImpact.purgedSessionIds : [],
+      retainedSessionIds:
+        result.sessionImpact && 'retainedSessionIds' in result.sessionImpact
+          ? result.sessionImpact.retainedSessionIds
+          : deleteSessions
+            ? []
+            : (result.sessionImpact?.sessionIds ?? []),
       affectedSessionIds: result.sessionImpact?.sessionIds ?? [],
       affectedChannelIds,
       taskScheduleIds: result.sessionImpact?.taskScheduleIds ?? [],

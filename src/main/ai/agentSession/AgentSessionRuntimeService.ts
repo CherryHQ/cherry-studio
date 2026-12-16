@@ -17,7 +17,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
+import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -120,7 +120,6 @@ import {
   type UniqueModelId
 } from '@shared/data/types/model'
 import { type AgentTaskEventPartData, getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
-import type { AgentSessionForkTargetEnvironment } from '@shared/ipc/schemas/ai'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -587,16 +586,12 @@ export class AgentSessionRuntimeService extends BaseService {
     return editing.finally(() => this.syncRuntimeActivity())
   }
 
-  forkSession(
-    sourceSessionId: string,
-    messageId: string,
-    targetEnvironment?: AgentSessionForkTargetEnvironment,
-    operationId?: string
-  ): Promise<string> {
+  /** Fork a reply into a new conversation, or, for a task run, into the run's background session. */
+  forkSession(sourceSessionId: string, messageId: string, ...args: SessionForkArgs): Promise<string> {
     if (this.failedClosures.has(sourceSessionId)) throw new AgentSessionEditError('close_failed')
     this.assertSessionWritable(sourceSessionId)
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
-    const forking = this.forks.fork(sourceSessionId, messageId, targetEnvironment, operationId)
+    const forking = this.forks.fork(sourceSessionId, messageId, ...args)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
   }

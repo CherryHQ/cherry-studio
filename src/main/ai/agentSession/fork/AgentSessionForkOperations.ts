@@ -9,7 +9,11 @@ import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
-import { AgentSessionForkSourceError, agentSessionForkService } from '@data/services/AgentSessionForkService'
+import {
+  AgentSessionForkSourceError,
+  agentSessionForkService,
+  type AgentSessionTaskRunForkTarget
+} from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type AgentSessionMessageRecord, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -45,6 +49,10 @@ function assertArtifactSource(directory: string, source: string): void {
   if (!relative || isOutsidePath(relative)) throw new Error('Unowned SDK fork artifact')
 }
 
+export type SessionForkArgs =
+  | [target?: AgentSessionForkTargetEnvironment, requestId?: string]
+  | [taskRun: AgentSessionTaskRunForkTarget, signal?: AbortSignal]
+
 /** Owns native history publication for forks and in-place edits. */
 export class AgentSessionForkOperations {
   private readonly recoveryQueue = new Sequencer()
@@ -61,20 +69,24 @@ export class AgentSessionForkOperations {
     }
   >()
 
-  fork(
-    sourceSessionId: string,
-    messageId: string,
-    target: AgentSessionForkTargetEnvironment = { kind: 'inherit' },
-    requestId?: string
-  ): Promise<string> {
-    const key = JSON.stringify([sourceSessionId, messageId, target, requestId])
+  fork(sourceSessionId: string, messageId: string, ...args: SessionForkArgs): Promise<string> {
+    const [destination, cancellation] = args
+    const taskRun = destination && 'taskId' in destination ? destination : undefined
+    const target = destination && 'kind' in destination ? destination : ({ kind: 'inherit' } as const)
+    const requestId = typeof cancellation === 'string' ? cancellation : undefined
+    const signal = typeof cancellation === 'string' ? undefined : cancellation
+    const operationId = randomUUID()
+    // Every task fire owns a separate background session.
+    const key = taskRun ? operationId : JSON.stringify([sourceSessionId, messageId, target, requestId])
     const current = this.pending.get(key)
     if (current) return current.promise
     if (requestId && [...this.pending.values()].some((operation) => operation.requestId === requestId)) {
       return Promise.reject(new AgentSessionForkError('operation_failed'))
     }
     const controller = new AbortController()
-    const operationId = randomUUID()
+    const onAbort = () => controller.abort(signal?.reason ?? new AgentSessionForkError('cancelled'))
+    if (signal?.aborted) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
     // Register before any asynchronous work can escape the host's backup/shutdown drain.
     const promise = Promise.resolve()
       .then(() =>
@@ -82,12 +94,18 @@ export class AgentSessionForkOperations {
           ? workspaceEnvironmentService.withForkProvisioner(
               target,
               (operation) =>
-                this.run(sourceSessionId, messageId, operationId, operation.signal, target, requestId, operation),
+                this.run(sourceSessionId, messageId, operationId, operation.signal, target, {
+                  requestId,
+                  provisioning: operation
+                }),
               controller.signal
             )
-          : this.run(sourceSessionId, messageId, operationId, controller.signal, target)
+          : this.run(sourceSessionId, messageId, operationId, controller.signal, target, { taskRun })
       )
-      .finally(() => this.pending.delete(key))
+      .finally(() => {
+        signal?.removeEventListener('abort', onAbort)
+        this.pending.delete(key)
+      })
     this.pending.set(key, { sourceSessionId, operationId, requestId, promise, controller })
     return promise
   }
@@ -313,8 +331,11 @@ export class AgentSessionForkOperations {
     operationId: string,
     signal: AbortSignal,
     target: AgentSessionForkTargetEnvironment,
-    requestId?: string,
-    provisioning?: ForkProvisioning
+    {
+      taskRun,
+      requestId,
+      provisioning
+    }: { taskRun?: AgentSessionTaskRunForkTarget; requestId?: string; provisioning?: ForkProvisioning }
   ): Promise<string> {
     signal.throwIfAborted()
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
@@ -375,7 +396,8 @@ export class AgentSessionForkOperations {
         )
       }
       let targetCwd = targetEnvironment?.path ?? source.workspace.path
-      if (source.workspace.type === 'system') {
+      // A task run works in the source's workspace, so only a user fork copies a system workspace.
+      if (source.workspace.type === 'system' && !taskRun) {
         targetCwd = agentWorkspaceService.buildSystemWorkspacePath(
           application.getPath('feature.agents.system_workspaces'),
           resources.targetSessionId,
@@ -449,7 +471,8 @@ export class AgentSessionForkOperations {
           messages,
           contexts,
           checkpoints: cloned.checkpoints,
-          messageId
+          messageId,
+          taskRun
         })
       })
       if (resources.provisionedEnvironment) {
@@ -472,6 +495,7 @@ export class AgentSessionForkOperations {
           logger.warn('Fork rollback requires recovery', { operationId, error: cleanupError })
         }
       }
+      if (taskRun) signal.throwIfAborted()
       if (signal.aborted) throw new AgentSessionForkError('cancelled')
       throw error
     }

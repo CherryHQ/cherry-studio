@@ -70,6 +70,11 @@ The selected message limits conversation history. The provisioner chooses the
 code baseline using the source working directory, its own environment state
 when available, and the requested options.
 
+A scheduled task run forks with a task-run target. Its child is a background
+session of the task, named after the task, that references the source's workspace
+and environment instead of copying a system workspace. Each task-run fork is its
+own operation; only user forks of one reply share one.
+
 Pi Durable forks keep the source backend ID and use the SDK's ownerless same-storage fork. One Harness owns that backend, with separate root model, approval, extension and environment routing. A connection release cannot close a peer's owner. Checkpoints include backend identity because native conversation and entry IDs are local to a store. Prefix grouping delegates binding validation to the adapter, so equal conversation IDs across `/clear` contexts are not ambiguous.
 
 The operation journal records the intended native context before preparation. The native fork and its context marker share one commit, so an uncertain receipt can be reconciled. Product publication remains a separate atomic transaction. A failed or cancelled publication leaves no visible product fork; its prepared native conversation remains inert and identifiable. The SDK has no public conversation deletion API, so rollback retains it and never deletes or truncates the shared store. Source deletion also retains the ancestry required by surviving forks.

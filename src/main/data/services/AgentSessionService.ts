@@ -93,6 +93,10 @@ const ordinaryConversationFilter = isNull(sessionsTable.taskId)
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
 // agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
 type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
+/** Main-only: `shared` puts a task run session in a workspace another session owns, without a copy. */
+export type CreateAgentSessionInput = Omit<CreateAgentSessionDto, 'workspace'> & {
+  workspace: AgentSessionWorkspaceSource | { type: 'shared'; workspaceId: string }
+}
 export type SessionMetadataSearchMatch = {
   field: 'name' | 'description'
   snippet: string
@@ -416,7 +420,7 @@ export class AgentSessionService {
   }
 
   create(
-    dto: CreateAgentSessionDto,
+    dto: CreateAgentSessionInput,
     type: AgentSessionType = 'conversation',
     taskId: string | null = null
   ): AgentSessionEntity {
@@ -439,7 +443,7 @@ export class AgentSessionService {
   createTx(
     tx: DbOrTx,
     id: string,
-    dto: CreateAgentSessionDto,
+    dto: CreateAgentSessionInput,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
     taskId: string | null = null,
@@ -487,6 +491,10 @@ export class AgentSessionService {
       }
       case AGENT_WORKSPACE_TYPE.SYSTEM: {
         workspaceId = agentWorkspaceService.createSystemWorkspaceForSessionTx(tx, { sessionId: id, createdAt }).id
+        break
+      }
+      case 'shared': {
+        workspaceId = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true }).id
         break
       }
       default: {
@@ -773,9 +781,11 @@ export class AgentSessionService {
   prepareForAgentDeletionTx(
     tx: DbOrTx,
     agentId: string,
-    options: { deleteSessions: boolean }
+    options: { deleteSessions: boolean; onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook }
   ): {
     sessionIds: string[]
+    purgedSessionIds: string[]
+    retainedSessionIds: string[]
     taskScheduleIds: string[]
     changeKind: 'membership' | 'projection'
     deliveryResults: AgentSessionMessageEntity[]
@@ -791,12 +801,16 @@ export class AgentSessionService {
     if (options.deleteSessions) {
       const deliveryResults: AgentSessionMessageEntity[] = []
       const purgedSystemWorkspacePaths: string[] = []
+      const deletedIds = this.deleteByAgentIdTx(tx, agentId, {
+        validateAgent: false,
+        deliveryResults,
+        purgedSystemWorkspacePaths,
+        onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
+      })
       return {
-        sessionIds: this.deleteByAgentIdTx(tx, agentId, {
-          validateAgent: false,
-          deliveryResults,
-          purgedSystemWorkspacePaths
-        }),
+        sessionIds: deletedIds,
+        purgedSessionIds: deletedIds,
+        retainedSessionIds: [],
         taskScheduleIds,
         changeKind: 'membership',
         deliveryResults,
@@ -804,19 +818,55 @@ export class AgentSessionService {
       }
     }
 
-    if (taskScheduleIds.length > 0) {
+    // Retaining conversations never retains invisible root background sessions (e.g. task run sessions);
+    // deleting the agent clears their schedules/audits, so leaving them alive would leak workspaces.
+    const backgroundRows = tx
+      .select({
+        session: sessionsTable,
+        importMetadata: importedMetadataSql(sessionsTable.id),
+        workspace: agentWorkspaceTable
+      })
+      .from(sessionsTable)
+      .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .where(
+        and(
+          eq(sessionsTable.agentId, agentId),
+          eq(sessionsTable.type, 'background'),
+          isNull(sessionsTable.ownerSessionId)
+        )
+      )
+      .all()
+    const purgedBackground =
+      backgroundRows.length > 0
+        ? this.cascadeDeleteSessionRowsTx(tx, backgroundRows)
+        : {
+            deletedIds: [],
+            taskScheduleIds: [],
+            deliveryResults: [],
+            purgedSystemWorkspacePaths: [],
+            releasedArchivedSessionIds: []
+          }
+    if (purgedBackground.releasedArchivedSessionIds.length > 0) {
+      options.onArchivedSystemWorkspacesTx?.(tx, purgedBackground.releasedArchivedSessionIds)
+    }
+
+    const purgedSet = new Set(purgedBackground.deletedIds)
+    const retainedSessionIds = sessions.map((session) => session.id).filter((id) => !purgedSet.has(id))
+    if (sessions.some((session) => session.taskScheduleId !== null && !purgedSet.has(session.id))) {
       this.clearTaskReuseTx(tx, and(eq(sessionsTable.agentId, agentId), isNotNull(sessionsTable.taskId))!)
     }
-    const sessionIds = sessions.map((session) => session.id)
+    const retainedDeliveryResults =
+      retainedSessionIds.length > 0
+        ? getDataService('AgentSessionMessageService').prepareRetainedSessionAgentDeletionTx(tx, retainedSessionIds)
+        : []
     return {
-      sessionIds,
-      taskScheduleIds,
+      sessionIds: Array.from(new Set([...sessions.map((session) => session.id), ...purgedBackground.deletedIds])),
+      purgedSessionIds: purgedBackground.deletedIds,
+      retainedSessionIds,
+      taskScheduleIds: Array.from(new Set([...taskScheduleIds, ...purgedBackground.taskScheduleIds])),
       changeKind: 'projection',
-      purgedSystemWorkspacePaths: [],
-      deliveryResults: getDataService('AgentSessionMessageService').prepareRetainedSessionAgentDeletionTx(
-        tx,
-        sessionIds
-      )
+      purgedSystemWorkspacePaths: purgedBackground.purgedSystemWorkspacePaths,
+      deliveryResults: [...purgedBackground.deliveryResults, ...retainedDeliveryResults]
     }
   }
 
@@ -2024,6 +2074,7 @@ export class AgentSessionService {
       validateAgent?: boolean
       deliveryResults?: AgentSessionMessageEntity[]
       purgedSystemWorkspacePaths?: string[]
+      onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
     } = {}
   ): string[] {
     if (options.validateAgent ?? true) {
@@ -2048,6 +2099,9 @@ export class AgentSessionService {
       .all()
 
     const result = this.cascadeDeleteSessionRowsTx(tx, rows)
+    if (result.releasedArchivedSessionIds.length > 0) {
+      options.onArchivedSystemWorkspacesTx?.(tx, result.releasedArchivedSessionIds)
+    }
     options.deliveryResults?.push(...result.deliveryResults)
     options.purgedSystemWorkspacePaths?.push(...result.purgedSystemWorkspacePaths)
     return result.deletedIds
