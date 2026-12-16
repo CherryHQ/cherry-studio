@@ -20376,6 +20376,51 @@
     },
     {
       "capabilities": [
+        "reasoning",
+        "function-call",
+        "image-recognition"
+      ],
+      "contextWindow": 1000000,
+      "id": "minimax-deepseek-flash",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "maxOutputTokens": 393216,
+      "metadata": {},
+      "name": "DeepSeek-Flash",
+      "outputModalities": [
+        "text"
+      ],
+      "ownedBy": "minimax",
+      "reasoning": {
+        "controls": [
+          {
+            "default": "max",
+            "kind": "effort",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "defaultEffort": "max",
+        "supportedEfforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
+      "capabilities": [
         "image-recognition",
         "video-generation",
         "file-input"
@@ -20908,51 +20953,6 @@
         ],
         "defaultEffort": "max",
         "supportedEfforts": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ]
-      }
-    },
-    {
-      "capabilities": [
-        "reasoning",
-        "function-call",
-        "image-recognition"
-      ],
-      "contextWindow": 1000000,
-      "id": "minimax-deepseek-flash",
-      "inputModalities": [
-        "text",
-        "image"
-      ],
-      "maxOutputTokens": 393216,
-      "metadata": {},
-      "name": "DeepSeek-Flash",
-      "outputModalities": [
-        "text"
-      ],
-      "ownedBy": "minimax",
-      "reasoning": {
-        "controls": [
-          {
-            "default": "max",
-            "kind": "effort",
-            "values": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
-          }
-        ],
-        "defaultEffort": "max",
-        "supportedEfforts": [
-          "none",
           "low",
           "medium",
           "high",
@@ -23612,6 +23612,21 @@
     },
     {
       "capabilities": [
+        "embedding"
+      ],
+      "id": "embed-qa-4",
+      "inputModalities": [
+        "text"
+      ],
+      "metadata": {},
+      "name": "Embed QA 4",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "nvidia"
+    },
+    {
+      "capabilities": [
         "image-recognition",
         "file-input"
       ],
@@ -23696,6 +23711,37 @@
           "perMillionTokens": 0
         }
       }
+    },
+    {
+      "capabilities": [
+        "embedding"
+      ],
+      "id": "llama-3-2-nemoretriever-1b-vlm-embed-v1",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "metadata": {},
+      "name": "Llama 3.2 NeMo Retriever 1B VLM Embed v1",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "nvidia"
+    },
+    {
+      "capabilities": [
+        "embedding"
+      ],
+      "id": "llama-3-2-nv-embedqa-1b-v1",
+      "inputModalities": [
+        "text"
+      ],
+      "metadata": {},
+      "name": "Llama 3.2 NV-EmbedQA 1B v1",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "nvidia"
     },
     {
       "capabilities": [
@@ -23819,6 +23865,38 @@
           "perMillionTokens": 0
         }
       }
+    },
+    {
+      "capabilities": [
+        "embedding"
+      ],
+      "id": "nemotron-3-5-embed-1b",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "metadata": {},
+      "name": "Nemotron 3.5 Embed 1B",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "nvidia"
+    },
+    {
+      "capabilities": [
+        "embedding"
+      ],
+      "id": "nemotron-3-5-embed-8b",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "metadata": {},
+      "name": "Nemotron 3.5 Embed 8B",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "nvidia"
     },
     {
       "capabilities": [
@@ -24417,6 +24495,37 @@
           "perMillionTokens": 0
         }
       }
+    },
+    {
+      "capabilities": [
+        "embedding"
+      ],
+      "id": "nv-embedqa-mistral-7b-v2",
+      "inputModalities": [
+        "text"
+      ],
+      "metadata": {},
+      "name": "NV-EmbedQA Mistral 7B v2",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "nvidia"
+    },
+    {
+      "capabilities": [
+        "embedding"
+      ],
+      "id": "nvclip",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "metadata": {},
+      "name": "NVCLIP",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "nvidia"
     },
     {
       "capabilities": [
@@ -31258,6 +31367,21 @@
           "perMillionTokens": 0
         }
       }
+    },
+    {
+      "capabilities": [
+        "embedding"
+      ],
+      "id": "arctic-embed-l",
+      "inputModalities": [
+        "text"
+      ],
+      "metadata": {},
+      "name": "Arctic Embed L",
+      "outputModalities": [
+        "vector"
+      ],
+      "ownedBy": "snowflake"
     },
     {
       "capabilities": [
@@ -38221,5 +38345,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "0f5691d1334a9c0d"
+  "version": "041e864d3ba231d6"
 }
