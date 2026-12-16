@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-16-claude-code-tool-search-loader.md
-2026-12-16-claude-code-tool-search-loader.md: defcd3ec957ec33f3d5ecc5c7b1d8fec47be6e73
-2026-12-16-claude-code-tool-search-loader.zh.md: 5999a1b974e0dc76f2d67f009f49deab6efefef8
+2026-12-16-claude-code-tool-search-loader.md: a2a026ee37353ba9db5adc26f529deeb26f527d8
+2026-12-16-claude-code-tool-search-loader.zh.md: 089530a4acf2531fd372d41559ede7e38cf19b7d

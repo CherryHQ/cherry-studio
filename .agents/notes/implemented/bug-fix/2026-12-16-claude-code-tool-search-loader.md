@@ -14,7 +14,7 @@ Resolve `ENABLE_TOOL_SEARCH` as explicit agent `env_vars` > valid login-shell va
 
 Pre-approve the loader: `ToolSearch` is in `allowedTools` unless disallowed, and `canUseTool` allows it immediately after the disabled check. It only fetches tool schemas and performs no workspace, network, or side-effecting work.
 
-Honor an explicit `ToolSearch` disable in `disallowedTools`. The session warmup forces upfront tools by deleting `ENABLE_TOOL_SEARCH` when the connection model rejects dynamically-loaded declarations or when `disallowedTools` contains `ToolSearch`, preserving the loader-or-upfront invariant.
+Honor an explicit `ToolSearch` disable in `disallowedTools`. The session warmup forces upfront tools by setting `ENABLE_TOOL_SEARCH=false` (not deleting: CLI 2.1.311 defaults to enabled when absent) when the connection model rejects dynamically-loaded declarations or when `disallowedTools` contains `ToolSearch`, preserving the loader-or-upfront invariant and an explicit `false` through routing.
 
 ## Alternatives considered
 

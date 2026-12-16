@@ -14,7 +14,7 @@ Claude Code 智能体会话强制 `ENABLE_TOOL_SEARCH=auto` 并拦截所有覆�
 
 预先批准加载器：除非被禁用，`ToolSearch` 进入 `allowedTools`，且 `canUseTool` 在禁用检查后直接放行。它只拉取工具 schema，不做工作区、网络或副作用操作。
 
-尊重显式禁用：`disallowedTools` 中的 `ToolSearch` 生效。当连接模型不支持动态加载声明，或 `disallowedTools` 包含 `ToolSearch` 时，会话 warmup 删除 `ENABLE_TOOL_SEARCH`，强制一次性前置加载全部工具，保持“有加载器或前置加载”的不变式。
+尊重显式禁用：`disallowedTools` 中的 `ToolSearch` 生效。当连接模型不支持动态加载声明，或 `disallowedTools` 包含 `ToolSearch` 时，会话 warmup 将 `ENABLE_TOOL_SEARCH` 置为 `false`（而非删除：CLI 2.1.311 在变量缺失时默认启用），强制一次性前置加载全部工具，保持“有加载器或前置加载”的不变式，并让显式 `false` 穿透路由保持生效。
 
 ## Alternatives considered
 
