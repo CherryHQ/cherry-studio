@@ -122,6 +122,12 @@ describe('AgentTaskRunService', () => {
       outcome({ status: 'cancelled', cancelRequested: true, cancelRequestedAt: 5000, finishedAt: 9000 })
     ).toMatchObject({ status: 'cancelled', finishedAt: 5000 })
     expect(outcome({ status: 'cancelled', finishedAt: 9000 })).toMatchObject({ status: 'interrupted' })
+    // Runs from before session metadata linked their session only from the output.
+    expect(outcome({ output: { kind: 'executed', sessionId: 'old-session' } }).runSessionId).toBe('old-session')
+    expect(
+      outcome({ metadata: { sessionId: 'replacement' }, output: { kind: 'executed', sessionId: 'old-session' } })
+        .runSessionId
+    ).toBe('replacement')
   })
 
   // Catches a dangling session id failing the write through the run session FK.
