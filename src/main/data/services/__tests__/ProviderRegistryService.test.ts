@@ -551,6 +551,19 @@ describe('ProviderRegistryService', () => {
       ])
     })
 
+    it('derives the display name from the served ID for an unnamed override without a catalog model', () => {
+      setupRegistryData()
+      const apiModelId = 'Qwen3.8-Flash-Next'
+      mockReadProviderModels.mockReturnValue({
+        version: '1.0',
+        overrides: [{ providerId: 'openai', modelId: 'qwen3-8-flash-next', apiModelId }]
+      })
+
+      expect(providerRegistryService.resolveModels('openai', [apiModelId])).toMatchObject([
+        { apiModelId, presetModelId: 'qwen3-8-flash-next', name: 'Qwen3.8 Flash Next' }
+      ])
+    })
+
     it('should merge raw models with registry data including capabilities and limits', async () => {
       setupRegistryData()
 

@@ -469,7 +469,7 @@ export function synthesizePresetFromOverride(override: ProtoProviderModelOverrid
   const capabilities = override.capabilities?.force ?? override.capabilities?.add ?? []
   return {
     id: override.modelId,
-    name: override.name ?? override.modelId,
+    name: override.name ?? prettifyIdSegment(override.apiModelId ?? override.modelId),
     description: override.description,
     family: override.family,
     ownedBy: override.ownedBy,
