@@ -3,68 +3,31 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  Checkbox,
-  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle,
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
+  DialogTitle
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import {
+  type ElicitationParams,
+  getInitialElicitationValues,
+  hasMissingRequiredElicitationFields,
+  McpElicitationFields
+} from '@renderer/components/mcp/McpElicitationFields'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { EventPayload } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('McpInteractionHost')
 type Interaction = EventPayload<'mcp.interaction.requested'>
-type FormField = {
-  type?: string
-  title?: string
-  description?: string
-  default?: unknown
-  enum?: string[]
-  enumNames?: string[]
-  oneOf?: { const: string; title?: string }[]
-  anyOf?: { const: string; title?: string }[]
-  items?: FormField
-  minimum?: number
-  maximum?: number
-  minLength?: number
-  maxLength?: number
-  format?: string
-}
-type ElicitationParams = {
-  mode?: string
-  message?: string
-  url?: string
-  requestedSchema?: { type: 'object'; properties: Record<string, FormField>; required?: string[] }
-}
-
-function choices(field: FormField) {
-  return (
-    field.oneOf ?? field.anyOf ?? field.enum?.map((value, index) => ({ const: value, title: field.enumNames?.[index] }))
-  )
-}
 
 function McpInteractionDialog({ current, remove }: { current: Interaction; remove: (id: string) => void }) {
   const { t } = useTranslation()
   const params = (current.payload as { params?: ElicitationParams })?.params ?? {}
   const schema = params.requestedSchema
-  const [values, setValues] = useState<Record<string, unknown>>(() =>
-    Object.fromEntries(
-      Object.entries(schema?.properties ?? {})
-        .filter(([, field]) => field.default !== undefined)
-        .map(([name, field]) => [name, field.default])
-    )
-  )
+  const [values, setValues] = useState<Record<string, unknown>>(() => getInitialElicitationValues(schema))
   const [validationError, setValidationError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
   const busy = useRef(false)
@@ -88,15 +51,13 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
 
   useIpcOn('mcp.interaction.ended', ({ requestId }) => {
     if (requestId === current.requestId) active.current = false
+    remove(requestId)
   })
 
-  const setValue = (name: string, value: unknown) =>
-    setValues((previous) => {
-      const next = { ...previous }
-      if (value === undefined) delete next[name]
-      else next[name] = value
-      return next
-    })
+  const setValue = (name: string, value: unknown) => {
+    setValidationError(undefined)
+    setValues((prev) => ({ ...prev, [name]: value }))
+  }
 
   const finish = async (decision: 'accept' | 'decline' | 'cancel') => {
     if (busy.current || !active.current) return
@@ -121,29 +82,39 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
     }
   }
 
+  const isFormElicitation = current.kind === 'elicitation' && params.mode !== 'url'
+  const isUrlElicitation = current.kind === 'elicitation' && params.mode === 'url'
   const title =
     current.kind === 'elicitation'
-      ? t('settings.mcp.interaction.elicitation.title')
+      ? (params.message?.trim() ?? t('settings.mcp.interaction.elicitation.title'))
       : current.kind === 'sampling'
         ? t('settings.mcp.interaction.sampling.title')
         : t('settings.mcp.interaction.roots.title')
   const description =
     current.kind === 'elicitation'
-      ? (params.message ?? t('settings.mcp.interaction.elicitation.description'))
+      ? params.message?.trim()
+        ? undefined
+        : t('settings.mcp.interaction.elicitation.description')
       : current.kind === 'sampling'
         ? t('settings.mcp.interaction.sampling.description')
         : t('settings.mcp.interaction.roots.description')
+  const missingRequired = isFormElicitation && hasMissingRequiredElicitationFields(schema, values)
 
   return (
     <Dialog open onOpenChange={(open) => !open && void finish('cancel')}>
-      <DialogContent showCloseButton={false} className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-          <p className="break-all text-sm font-medium">{current.serverName}</p>
-          <p className="break-all text-xs text-muted-foreground">
-            {current.topicId} · {current.sourceRequestId ?? current.requestId}
-          </p>
+      <DialogContent showCloseButton={false} className="max-w-md">
+        <DialogHeader className="gap-2">
+          <div className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
+            <span className="truncate font-medium text-foreground">{current.serverName}</span>
+            {current.toolName && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{current.toolName}</span>
+              </>
+            )}
+          </div>
+          <DialogTitle className="text-base leading-snug">{title}</DialogTitle>
+          {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <form
           ref={form}
@@ -152,110 +123,17 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
             void finish('accept')
           }}
           className="max-h-96 space-y-4 overflow-auto">
-          {current.kind === 'elicitation' && params.mode !== 'url' ? (
-            Object.entries(schema?.properties ?? {}).map(([name, field]) => {
-              const id = `${current.requestId}-${name}`
-              const options = choices(field)
-              const multiOptions = field.items && choices(field.items)
-              const required = schema?.required?.includes(name)
-              return (
-                <div key={name} className="space-y-2">
-                  <Label htmlFor={id}>
-                    {field.title ?? name}
-                    {required ? ' *' : ''}
-                  </Label>
-                  {field.description && <p className="text-sm text-muted-foreground">{field.description}</p>}
-                  {field.type === 'boolean' ? (
-                    <Checkbox
-                      id={id}
-                      checked={values[name] === undefined ? 'indeterminate' : values[name] === true}
-                      onCheckedChange={(value) => setValue(name, value === true)}
-                    />
-                  ) : options ? (
-                    <Select
-                      value={
-                        values[name] === undefined
-                          ? ''
-                          : String(options.findIndex((option) => option.const === values[name]))
-                      }
-                      onValueChange={(value) => setValue(name, options[Number(value)]?.const)}>
-                      <SelectTrigger id={id}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {options.map((option, index) => (
-                          <SelectItem key={option.const} value={String(index)}>
-                            {option.title ?? option.const}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : field.type === 'array' && multiOptions ? (
-                    <div className="space-y-2">
-                      {multiOptions.map((option) => {
-                        const selected = Array.isArray(values[name]) ? (values[name] as string[]) : []
-                        return (
-                          <ControlRow
-                            key={option.const}
-                            className="font-medium select-none"
-                            control={
-                              <Checkbox
-                                checked={selected.includes(option.const)}
-                                onCheckedChange={(checked) =>
-                                  setValue(
-                                    name,
-                                    checked
-                                      ? [...selected, option.const]
-                                      : selected.filter((item) => item !== option.const)
-                                  )
-                                }
-                              />
-                            }>
-                            {option.title ?? option.const}
-                          </ControlRow>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <Input
-                      id={id}
-                      required={required}
-                      value={values[name] === undefined ? '' : String(values[name])}
-                      type={
-                        field.type === 'number' || field.type === 'integer'
-                          ? 'number'
-                          : field.format === 'email'
-                            ? 'email'
-                            : 'text'
-                      }
-                      min={field.minimum}
-                      max={field.maximum}
-                      step={field.type === 'integer' ? 1 : 'any'}
-                      minLength={field.minLength}
-                      maxLength={field.maxLength}
-                      onChange={(event) =>
-                        setValue(
-                          name,
-                          field.type === 'number' || field.type === 'integer'
-                            ? event.target.value === ''
-                              ? undefined
-                              : event.target.valueAsNumber
-                            : event.target.value
-                        )
-                      }
-                    />
-                  )}
-                  {!required && values[name] !== undefined && (
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setValue(name, undefined)}>
-                      {t('common.clear')}
-                    </Button>
-                  )}
-                </div>
-              )
-            })
+          {isFormElicitation ? (
+            <McpElicitationFields
+              idPrefix={current.requestId}
+              schema={schema}
+              headerMessage={title}
+              values={values}
+              onValueChange={setValue}
+            />
           ) : (
             <div className="space-y-2">
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted p-3 text-xs">
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-3 text-xs">
                 {current.kind === 'elicitation' ? params.url : JSON.stringify(current.payload, null, 2)}
               </pre>
               {current.kind === 'elicitation' && (
@@ -285,10 +163,17 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
           )}
         </form>
         <DialogFooter>
-          <Button variant="outline" disabled={submitting} onClick={() => void finish('decline')}>
-            {t('common.decline')}
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={submitting}
+            onClick={() => void finish(isFormElicitation ? 'cancel' : 'decline')}>
+            {isFormElicitation ? t('common.cancel') : t('common.decline')}
           </Button>
-          <Button disabled={submitting || (params.mode === 'url' && !url)} onClick={() => void finish('accept')}>
+          <Button
+            type="button"
+            disabled={submitting || (isUrlElicitation && !url) || missingRequired}
+            onClick={() => void finish('accept')}>
             {t('common.confirm')}
           </Button>
         </DialogFooter>

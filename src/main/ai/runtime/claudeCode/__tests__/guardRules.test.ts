@@ -1023,3 +1023,46 @@ describe('Browser control permission', () => {
     }
   )
 })
+
+describe('readonly-event-turn guard', () => {
+  it('blocks mutating and external tools even under bypassPermissions while allowing read-only and notify tools', async () => {
+    const readonlyInteraction = { ...HEADLESS, readonlyEventTurn: true as const }
+
+    for (const toolName of [
+      'Bash',
+      'Write',
+      'Edit',
+      'mcp__cherry-tools__mcp_task_cancel',
+      'mcp__cherry-tools__mcp_events_unwatch',
+      'mcp__external__mutate'
+    ]) {
+      const decision = await evaluate(
+        makeCtx({
+          toolName,
+          permissionMode: 'bypassPermissions',
+          interaction: readonlyInteraction
+        })
+      )
+      expect(decision?.ruleId).toBe('readonly-event-turn')
+      expect(decision?.effect).toBe('deny')
+    }
+
+    for (const allowedTool of [
+      'Read',
+      'Glob',
+      'Grep',
+      'mcp__cherry-tools__mcp_task_list',
+      'mcp__cherry-tools__notify'
+    ]) {
+      await expect(
+        evaluate(
+          makeCtx({
+            toolName: allowedTool,
+            permissionMode: 'bypassPermissions',
+            interaction: readonlyInteraction
+          })
+        )
+      ).resolves.toBeUndefined()
+    }
+  })
+})

@@ -56,9 +56,24 @@ import {
   supportsExternalMcpOAuth
 } from './connections/ExternalMcpConnection'
 import { createInProcessMcpConnection } from './connections/InProcessMcpConnection'
-import type { McpConnection, McpConnectionEvents, McpInteractionContext } from './connections/McpConnection'
+import type {
+  McpCallToolOptions,
+  McpCallToolOrTaskResult,
+  McpConnection,
+  McpConnectionEvents,
+  McpInteractionContext
+} from './connections/McpConnection'
 import type { McpForwardMethod, McpForwardOptions, McpForwardResult } from './connections/McpConnection'
 import type { McpResourceObservationState } from './connections/McpConnection'
+import type {
+  EventDescriptor,
+  McpEventStreamNotification,
+  OpenEventStreamHandle,
+  PollEventsParams,
+  PollEventsResult,
+  StreamEventsParams
+} from './extensions/events'
+import type { DetailedTask } from './extensions/tasks'
 import { classifyMcpFailure, McpConfigurationError } from './failureFacts'
 import { isMcpCancellation } from './mcpAbort'
 import { getMcpAppResourceUri, isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
@@ -280,10 +295,20 @@ export class McpRuntimeService extends BaseService {
   readonly onToolListChanged: Event<McpToolListChangedEvent> = this._onToolListChanged.event
   private readonly connectionGenerations = new Map<string, symbol>()
   private readonly serverCloseGenerations = new Map<string, symbol>()
-  private readonly _onCatalogChanged = new Emitter<{ serverId: string; kind: 'prompts' | 'resources' }>()
+  private readonly _onCatalogChanged = new Emitter<{ serverId: string; kind: 'prompts' | 'resources' | 'events' }>()
   readonly onCatalogChanged = this._onCatalogChanged.event
   private readonly _onResourceUpdated = new Emitter<{ serverId: string; uri: string }>()
   readonly onResourceUpdated = this._onResourceUpdated.event
+  private readonly _onTaskUpdated = new Emitter<{ serverId: string; task: DetailedTask }>()
+  readonly onTaskUpdated: Event<{ serverId: string; task: DetailedTask }> = this._onTaskUpdated.event
+  private readonly _onEventsListChanged = new Emitter<{ serverId: string }>()
+  readonly onEventsListChanged: Event<{ serverId: string }> = this._onEventsListChanged.event
+  private readonly _onEventStreamNotification = new Emitter<{
+    serverId: string
+    notification: McpEventStreamNotification
+  }>()
+  readonly onEventStreamNotification: Event<{ serverId: string; notification: McpEventStreamNotification }> =
+    this._onEventStreamNotification.event
   private readonly resourceObservers = new Map<string, () => Promise<void>>()
 
   protected async onInit(): Promise<void> {
@@ -478,6 +503,28 @@ export class McpRuntimeService extends BaseService {
       },
       resourceUpdated: (uri) => {
         if (current()) this._onResourceUpdated.fire({ serverId: server.id, uri })
+      },
+      taskUpdated: (task) => {
+        if (current()) this._onTaskUpdated.fire({ serverId: server.id, task })
+      },
+      eventsChanged: (error) => {
+        if (!current()) return
+        if (error) this.logFailure(server, 'mcp.events.refresh', error)
+        else {
+          this._onEventsListChanged.fire({ serverId: server.id })
+          this._onCatalogChanged.fire({ serverId: server.id, kind: 'events' })
+          try {
+            application.get('IpcApiService').broadcastToType(WindowType.Main, 'mcp.catalog.changed', {
+              serverId: server.id,
+              kind: 'events'
+            })
+          } catch {
+            // Ignore when IpcApiService or WindowType is unavailable in headless unit tests.
+          }
+        }
+      },
+      eventStreamNotification: (notification) => {
+        if (current()) this._onEventStreamNotification.fire({ serverId: server.id, notification })
       },
       log: (level, source, data) => {
         if (!current()) return
@@ -950,6 +997,74 @@ export class McpRuntimeService extends BaseService {
     return projectServerInstructions(server, this.connections.get(this.getServerKey(server))?.instructions)
   }
 
+  public supportsTasks(serverId: string): boolean {
+    try {
+      const server = this.getServerById(serverId)
+      return Boolean(this.connections.get(this.getServerKey(server))?.supportsTasks)
+    } catch {
+      return false
+    }
+  }
+
+  public supportsEvents(serverId: string): boolean {
+    try {
+      const server = this.getServerById(serverId)
+      return Boolean(this.connections.get(this.getServerKey(server))?.supportsEvents)
+    } catch {
+      return false
+    }
+  }
+
+  public async listEvents(serverId: string, signal?: AbortSignal): Promise<EventDescriptor[]> {
+    const server = this.getServerById(serverId)
+    if (!server.isActive) return []
+    const policy = resolveMcpRequestOptions(server)
+    return this.runRequest(
+      server,
+      'mcp.events.list',
+      async () =>
+        (await this.getOrCreateConnection(server, null, signal)).listEvents({
+          signal: signal ?? new AbortController().signal,
+          timeoutMs: policy.timeout
+        }),
+      signal
+    )
+  }
+
+  public async pollEvents(serverId: string, params: PollEventsParams, signal?: AbortSignal): Promise<PollEventsResult> {
+    const server = this.getServerById(serverId)
+    const policy = resolveMcpRequestOptions(server)
+    return this.runRequest(
+      server,
+      'mcp.events.poll',
+      async () =>
+        (await this.getOrCreateConnection(server, null, signal)).pollEvents(params, {
+          signal: signal ?? new AbortController().signal,
+          timeoutMs: policy.timeout
+        }),
+      signal
+    )
+  }
+
+  public async openEventStream(
+    serverId: string,
+    params: StreamEventsParams,
+    signal?: AbortSignal
+  ): Promise<OpenEventStreamHandle> {
+    const server = this.getServerById(serverId)
+    const policy = resolveMcpRequestOptions(server)
+    return this.runRequest(
+      server,
+      'mcp.events.stream',
+      async () =>
+        (await this.getOrCreateConnection(server, null, signal)).openEventStream(params, {
+          signal: signal ?? new AbortController().signal,
+          timeoutMs: policy.timeout
+        }),
+      signal
+    )
+  }
+
   public async callToolById(
     toolId: string,
     params: unknown,
@@ -975,18 +1090,56 @@ export class McpRuntimeService extends BaseService {
     return this.callToolByServer({ ...args, server: this.getServerById(args.serverId) })
   }
 
-  public async callToolByServer({
-    server,
-    name,
-    args,
-    audience,
-    onAppResult,
-    callId,
-    scope,
-    signal,
-    onProgress,
-    interactionContext
-  }: RuntimeCallToolArgs): Promise<CallToolResult> {
+  public async callToolOrTask(args: CallToolArgs): Promise<McpCallToolOrTaskResult> {
+    return this.runToolInvocation({ ...args, server: this.getServerById(args.serverId) }, 'task')
+  }
+
+  public async callToolByServer(args: RuntimeCallToolArgs): Promise<CallToolResult> {
+    const outcome = await this.runToolInvocation(args, 'complete')
+    return (outcome as { kind: 'complete'; result: CallToolResult }).result
+  }
+
+  private async finalizeToolResult(
+    server: McpServer,
+    name: string,
+    toolCallId: string,
+    response: CallToolResult,
+    appResourceUri: string | undefined,
+    onAppResult?: (reference: McpAppReference) => void
+  ): Promise<CallToolResult> {
+    if (response.isError) {
+      getServerLogger(server).warn('MCP tool returned an error', {
+        operation: 'mcp.tools.call',
+        failure: { source: 'tool', kind: 'expected', reason: 'tool_result_error', outcome: 'failed' }
+      })
+      return response
+    }
+    if (appResourceUri) {
+      onAppResult?.({
+        serverId: server.id,
+        toolName: name,
+        serverKey: this.getServerKey(server),
+        resourceUri: appResourceUri
+      })
+    }
+    return clampToolResultImages(response, getServerLogger(server, { tool: name, callId: toolCallId }))
+  }
+
+  private async runToolInvocation(
+    {
+      server,
+      name,
+      args,
+      audience,
+      onAppResult,
+      callId,
+      scope,
+      signal,
+      onProgress,
+      interactionContext
+    }: RuntimeCallToolArgs,
+    mode: 'complete' | 'task'
+  ): Promise<McpCallToolOrTaskResult> {
     const toolCallId = callId || uuidv4()
     const registrationKey = toolCallKey(toolCallId, scope)
     const controller = new AbortController()
@@ -996,7 +1149,7 @@ export class McpRuntimeService extends BaseService {
     activeCalls.add(activeCall)
     this.activeToolCalls.set(registrationKey, activeCalls)
 
-    const run = async (): Promise<CallToolResult> => {
+    const run = async (): Promise<McpCallToolOrTaskResult> => {
       try {
         if (effectiveSignal.aborted) throw getAbortReason(effectiveSignal)
 
@@ -1031,7 +1184,7 @@ export class McpRuntimeService extends BaseService {
           effectiveSignal.throwIfAborted()
         }
         const policy = resolveMcpRequestOptions(server)
-        const response = await connection.callTool(name, normalizedArgs, {
+        const callOptions: McpCallToolOptions = {
           signal: effectiveSignal,
           timeoutMs: policy.timeout,
           resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
@@ -1041,6 +1194,7 @@ export class McpRuntimeService extends BaseService {
             const update: Progress = { progress, ...(total === undefined ? {} : { total }) }
             application.get('IpcApiService').broadcastToType(WindowType.Main, 'mcp.tool.call_progress', {
               callId: toolCallId,
+              ...(host?.topicId ? { topicId: host.topicId } : {}),
               progress: progress / (total || 1)
             })
             try {
@@ -1048,24 +1202,32 @@ export class McpRuntimeService extends BaseService {
             } catch (error) {
               getServerLogger(server, { tool: name, callId: toolCallId }).warn('Progress listener threw', { error })
             }
+          },
+          onTaskStatus: (task) => {
+            if (!task.statusMessage) return
+            application.get('IpcApiService').broadcastToType(WindowType.Main, 'mcp.tool.call_progress', {
+              callId: toolCallId,
+              ...(host?.topicId ? { topicId: host.topicId } : {}),
+              progress: -1,
+              statusMessage: task.statusMessage
+            })
           }
-        })
-        if (response.isError) {
-          getServerLogger(server).warn('MCP tool returned an error', {
-            operation: 'mcp.tools.call',
-            failure: { source: 'tool', kind: 'expected', reason: 'tool_result_error', outcome: 'failed' }
-          })
-          return response
         }
-        if (appResourceUri) {
-          onAppResult?.({
-            serverId: server.id,
-            toolName: name,
-            serverKey: this.getServerKey(server),
-            resourceUri: appResourceUri
-          })
+
+        if (mode === 'task') {
+          const outcome = await connection.callToolOrTask(name, normalizedArgs, callOptions)
+          if (outcome.kind === 'task') return outcome
+          return {
+            kind: 'complete',
+            result: await this.finalizeToolResult(server, name, toolCallId, outcome.result, appResourceUri, onAppResult)
+          }
         }
-        return clampToolResultImages(response, getServerLogger(server, { tool: name, callId: toolCallId }))
+
+        const response = await connection.callTool(name, normalizedArgs, callOptions)
+        return {
+          kind: 'complete',
+          result: await this.finalizeToolResult(server, name, toolCallId, response, appResourceUri, onAppResult)
+        }
       } catch (error) {
         this.logFailure(server, 'mcp.tools.call', error, effectiveSignal)
         this.recordAuthorizationChallenge(server, error)
@@ -1091,11 +1253,182 @@ export class McpRuntimeService extends BaseService {
     )
   }
 
+  public getTaskServerIdentity(serverId: string): { id: string; name: string; serverKey: string } | null {
+    try {
+      const server = this.getServerById(serverId)
+      return { id: server.id, name: server.name, serverKey: this.getServerKey(server) }
+    } catch {
+      return null
+    }
+  }
+
+  public async validateAndClampTaskToolResult(
+    serverId: string,
+    toolName: string,
+    response: CallToolResult,
+    signal?: AbortSignal
+  ): Promise<CallToolResult> {
+    if (!response.isError) {
+      try {
+        const server = this.getServerById(serverId)
+        const connection = this.connections.get(this.getServerKey(server))
+        await connection?.validateToolResultOutput?.(toolName, response, signal ?? AbortSignal.timeout(10_000))
+      } catch (error) {
+        if (!(error instanceof Error && error.message.includes('not found'))) {
+          throw error
+        }
+      }
+    }
+    return this.clampTaskToolResult(serverId, toolName, response)
+  }
+
+  public async clampTaskToolResult(
+    serverId: string,
+    toolName: string,
+    response: CallToolResult
+  ): Promise<CallToolResult> {
+    if (response.isError) return response
+    try {
+      const server = this.getServerById(serverId)
+      return await clampToolResultImages(response, getServerLogger(server, { tool: toolName }))
+    } catch {
+      return response
+    }
+  }
+
+  public resolveTaskInteractionContext(
+    serverId: string,
+    context?: McpInteractionContext
+  ): McpInteractionContext | undefined {
+    return this.resolveInteractionContext(serverId, context)
+  }
+
+  public async subscribeTaskNotifications(serverId: string, taskIds: string[]): Promise<void> {
+    try {
+      const server = this.getServerById(serverId)
+      const connection = this.connections.get(this.getServerKey(server))
+      await connection?.subscribeTaskNotifications?.(taskIds)
+    } catch {
+      // Server may have disconnected cleanly; polling fallback stays active.
+    }
+  }
+
+  private async getVerifiedTaskConnection(
+    server: McpServer,
+    host: McpInteractionContext | null,
+    expectedServerKey: string | undefined,
+    signal?: AbortSignal
+  ): Promise<McpConnection> {
+    if (expectedServerKey !== undefined && this.getServerKey(server) !== expectedServerKey) {
+      throw new McpConfigurationError(`MCP server "${server.name}" configuration changed before task dispatch`)
+    }
+    const connection = await this.getOrCreateConnection(server, host, signal)
+    if (expectedServerKey !== undefined) {
+      const current = this.getServerById(server.id)
+      if (!current.isActive || this.getServerKey(current) !== expectedServerKey) {
+        throw new McpConfigurationError(`MCP server "${server.name}" changed or was disabled while connecting`)
+      }
+    }
+    return connection
+  }
+
+  public async getTask(
+    serverId: string,
+    taskId: string,
+    options?: { signal?: AbortSignal; interactionContext?: McpInteractionContext; expectedServerKey?: string }
+  ): Promise<DetailedTask> {
+    const server = this.getServerById(serverId)
+    const policy = resolveMcpRequestOptions(server)
+    const host = this.resolveInteractionContext(server.id, options?.interactionContext)
+    return this.runRequest(
+      server,
+      'mcp.tasks.get',
+      async () =>
+        (
+          await this.getVerifiedTaskConnection(server, host ?? null, options?.expectedServerKey, options?.signal)
+        ).getTask(taskId, {
+          signal: options?.signal ?? new AbortController().signal,
+          timeoutMs: policy.timeout,
+          interactionContext: host
+        }),
+      options?.signal
+    )
+  }
+
+  public async updateTask(
+    serverId: string,
+    taskId: string,
+    inputResponses: Record<string, unknown>,
+    options?: { signal?: AbortSignal; interactionContext?: McpInteractionContext; expectedServerKey?: string }
+  ): Promise<void> {
+    const server = this.getServerById(serverId)
+    const policy = resolveMcpRequestOptions(server)
+    const host = this.resolveInteractionContext(server.id, options?.interactionContext)
+    await this.runRequest(
+      server,
+      'mcp.tasks.update',
+      async () =>
+        (
+          await this.getVerifiedTaskConnection(server, host ?? null, options?.expectedServerKey, options?.signal)
+        ).updateTask(taskId, inputResponses, {
+          signal: options?.signal ?? new AbortController().signal,
+          timeoutMs: policy.timeout,
+          interactionContext: host
+        }),
+      options?.signal
+    )
+  }
+
+  public async cancelTask(
+    serverId: string,
+    taskId: string,
+    options?: { signal?: AbortSignal; expectedServerKey?: string }
+  ): Promise<void> {
+    const server = this.getServerById(serverId)
+    const policy = resolveMcpRequestOptions(server)
+    await this.runRequest(
+      server,
+      'mcp.tasks.cancel',
+      async () =>
+        (await this.getVerifiedTaskConnection(server, null, options?.expectedServerKey, options?.signal)).cancelTask(
+          taskId,
+          {
+            signal: options?.signal ?? new AbortController().signal,
+            timeoutMs: policy.timeout
+          }
+        ),
+      options?.signal
+    )
+  }
+
+  public async fulfillTaskInputRequests(
+    serverId: string,
+    inputRequests: Record<string, unknown>,
+    options: { signal: AbortSignal; interactionContext?: McpInteractionContext; expectedServerKey?: string }
+  ): Promise<Record<string, unknown>> {
+    const server = this.getServerById(serverId)
+    const policy = resolveMcpRequestOptions(server)
+    const host = this.resolveInteractionContext(server.id, options.interactionContext)
+    return this.runRequest(
+      server,
+      'mcp.tasks.input',
+      async () =>
+        (
+          await this.getVerifiedTaskConnection(server, host ?? null, options.expectedServerKey, options.signal)
+        ).fulfillTaskInputRequests(inputRequests, {
+          signal: options.signal,
+          timeoutMs: policy.timeout,
+          interactionContext: host
+        }),
+      options.signal
+    )
+  }
+
   public async forwardRequest(
     serverId: string,
     method: McpForwardMethod,
     params: Record<string, unknown>,
-    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress'>
+    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'>
   ): Promise<McpForwardResult> {
     const server = this.getServerById(serverId)
     if (
@@ -1504,7 +1837,10 @@ export class McpRuntimeService extends BaseService {
     topicId,
     kind,
     payload,
-    signal
+    signal,
+    taskId,
+    toolName,
+    questionDigest
   }: {
     serverId: string
     sourceRequestId?: string
@@ -1513,6 +1849,9 @@ export class McpRuntimeService extends BaseService {
     kind: 'elicitation' | 'sampling' | 'roots'
     payload: unknown
     signal: AbortSignal
+    taskId?: string
+    toolName?: string
+    questionDigest?: string
   }): Promise<McpInteractionResponse> {
     const window = application.get('WindowManager').getWindow(windowId)
     if (!window) {
@@ -1567,7 +1906,10 @@ export class McpRuntimeService extends BaseService {
         requestId,
         topicId,
         kind,
-        payload
+        payload,
+        ...(taskId ? { taskId } : {}),
+        ...(toolName ? { toolName } : {}),
+        ...(questionDigest ? { questionDigest } : {})
       })
     })
   }

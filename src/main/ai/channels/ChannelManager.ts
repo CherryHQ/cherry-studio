@@ -2,6 +2,7 @@ import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
+import { type CherryInternalEventPublisher, internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
@@ -20,6 +21,12 @@ import type { ChannelLogEntry, ChannelStatusEvent } from './types'
 
 const logger = loggerService.withContext('ChannelManager')
 
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'channel.connected': { channelId: string; agentId?: string; channelType?: string }
+  }
+}
+
 type QrLogin = { owner: WindowId; requestId: string; dispose: () => void }
 
 @Injectable('ChannelManager')
@@ -30,7 +37,24 @@ export class ChannelManager extends BaseService {
   private readonly runtimes = new Map<string, ChannelRuntime>()
   private readonly qrLogins = new Map<string, QrLogin>()
   private readonly channelLogs = new ChannelLogBuffer()
+  private channelConnectedPublisher?: CherryInternalEventPublisher<{
+    channelId: string
+    agentId?: string
+    channelType?: string
+  }>
   private acceptingConnections = false
+
+  protected override onInit(): void {
+    this.channelConnectedPublisher = internalEventRegistry.registerEvent({
+      name: 'channel.connected',
+      title: 'Agent Channel Connected',
+      description: 'Emitted when a configured external messaging channel enters a connected state.',
+      delivery: ['push', 'poll'],
+      defaultPollIntervalMs: 5_000,
+      heartbeatMs: 30_000
+    })
+    this.registerDisposable(this.channelConnectedPublisher)
+  }
 
   protected async onReady(): Promise<void> {
     this.registerDisposable(application.get('PowerService').onResume(() => this.handleSystemResume()))
@@ -325,6 +349,14 @@ export class ChannelManager extends BaseService {
 
   private publishStatus(status: ChannelStatusEvent): void {
     application.get('CacheService').setShared(`channel.status.${status.channelId}`, status)
+    if (status.connected) {
+      const runtime = this.runtimes.get(status.channelId)
+      this.channelConnectedPublisher?.emit({
+        channelId: status.channelId,
+        ...(runtime?.ownerAgentId ? { agentId: runtime.ownerAgentId } : {}),
+        ...(runtime?.adapter?.channelType ? { channelType: runtime.adapter.channelType } : {})
+      })
+    }
   }
 
   private sendToRenderer<E extends IpcEventName>(event: E, data: EventPayload<E>): void {

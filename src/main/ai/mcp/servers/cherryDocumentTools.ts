@@ -8,6 +8,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { resolveLocalFile, resolveWorkspaceFile } from '@main/ai/channels'
+import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
@@ -153,31 +154,57 @@ async function processScannedPdf(source: FileAttachment, bytes: Buffer, signal: 
   }
 }
 
-export function registerDocumentTools(server: McpServer, context: CherryDocumentContext): void {
+export function registerDocumentTools(
+  server: McpServer,
+  context: CherryDocumentContext,
+  tasks?: TasksServerExtension
+): void {
   server.registerTool(
     TO_MARKDOWN_TOOL_NAME,
     { description: TO_MARKDOWN_DESCRIPTION, inputSchema: toMarkdownInputSchema },
     async ({ path: sourcePath }, ctx) => {
+      const writeOutput = async (markdownText: string, signal: AbortSignal) => {
+        const markdown = markdownText.trim()
+        if (!markdown) throw new Error('Document conversion produced no text')
+        signal.throwIfAborted()
+
+        const outputDirectory = path.join(context.agentDataPath, 'tmp', 'to-markdown')
+        await mkdir(outputDirectory, { recursive: true })
+        await cleanupStaleOutputs(outputDirectory).catch((error) => {
+          logger.warn('Failed to clean stale document conversion outputs', error as Error)
+        })
+
+        const outputPath = path.join(outputDirectory, `${randomUUID()}.md`)
+        await writeFile(outputPath, markdown, { encoding: 'utf-8', flag: 'wx', signal })
+        const output = toMarkdownOutputSchema.parse({ path: outputPath, chars: markdown.length })
+        return { content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
+      }
+
       const signal = ctx.mcpReq.signal
       const source = await resolveDocumentSource(context, sourcePath)
       signal.throwIfAborted()
 
       const bytes = Buffer.from(source.data, 'base64')
       const converted = await convertWithAnydoc(bytes, path.extname(source.filename).toLowerCase())
-      const markdown = (converted ?? (await processScannedPdf(source, bytes, signal))).trim()
-      if (!markdown) throw new Error('Document conversion produced no text')
-      signal.throwIfAborted()
+      if (converted !== null) {
+        return writeOutput(converted, signal)
+      }
 
-      const outputDirectory = path.join(context.agentDataPath, 'tmp', 'to-markdown')
-      await mkdir(outputDirectory, { recursive: true })
-      await cleanupStaleOutputs(outputDirectory).catch((error) => {
-        logger.warn('Failed to clean stale document conversion outputs', error as Error)
-      })
+      // Scanned PDF requires OCR via FileProcessingService; elevate to an MCP Task when supported.
+      if (tasks) {
+        return tasks.runAsTaskIfSupported(
+          ctx,
+          { pollIntervalMs: 2_000, ttlMs: 15 * 60_000, statusMessage: 'Running OCR on scanned PDF...' },
+          async (handle) => {
+            const taskSignal = handle?.signal ?? signal
+            const markdown = await processScannedPdf(source, bytes, taskSignal)
+            return writeOutput(markdown, taskSignal)
+          }
+        )
+      }
 
-      const outputPath = path.join(outputDirectory, `${randomUUID()}.md`)
-      await writeFile(outputPath, markdown, { encoding: 'utf-8', flag: 'wx', signal })
-      const output = toMarkdownOutputSchema.parse({ path: outputPath, chars: markdown.length })
-      return { content: [{ type: 'text', text: JSON.stringify(output) }] }
+      const markdown = await processScannedPdf(source, bytes, signal)
+      return writeOutput(markdown, signal)
     }
   )
 }

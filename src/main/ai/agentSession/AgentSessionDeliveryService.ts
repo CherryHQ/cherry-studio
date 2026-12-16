@@ -1,10 +1,12 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -41,6 +43,12 @@ export type AcceptSessionDeliveryInput = {
   receiverSessionId: string
   content: string
   replyPolicy?: 'none' | 'completion'
+  wakeupKind?: 'mcp-task' | 'mcp-events'
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
+  permissionModeOverride?: AgentPermissionMode
+  beforePersist?: (tx: DbOrTx) => void
+  onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
 }
 
 export type CreateSessionDeliveryInput = {
