@@ -21,7 +21,8 @@ const state = vi.hoisted(() => ({
   navigate: vi.fn(),
   visible: true,
   notificationId: undefined as string | undefined,
-  runStatus: 'failed' as 'failed' | 'completed'
+  runStatus: 'failed' as 'failed' | 'completed',
+  runError: undefined as string | undefined
 }))
 vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
   ...(await importOriginal<typeof TabHooks>()),
@@ -35,7 +36,10 @@ vi.mock('@renderer/hooks/agent/useTasks', () => ({
   TASKS_PAGE_LIMIT: 50,
   useAllTasks: () => ({ tasks: [] }),
   useTask: () => ({
-    task: { id: 'task', runSummary: { status: state.runStatus, finishedAt: '2026-11-11T14:31:00Z' } }
+    task: {
+      id: 'task',
+      runSummary: { status: state.runStatus, finishedAt: '2026-11-11T14:31:00Z', error: state.runError }
+    }
   }),
   useCreateTask: () => ({ createTask: vi.fn() })
 }))
@@ -74,6 +78,7 @@ afterEach(() => {
   state.active = true
   state.notificationId = undefined
   state.runStatus = 'failed'
+  state.runError = undefined
   state.navigate.mockReset()
   MockUseDataApiUtils.resetMocks()
 })
@@ -155,6 +160,20 @@ it.each([
     }
   }
 )
+
+it('shows the failed task reason when opened without a run or notification link', async () => {
+  state.runError = 'Durable response ended: length'
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+
+  const label = i18next.t('agent.tasks.runSummary.failed', { time: '' }).trim()
+  const summary = screen.getByText((text) => text.startsWith(label)).parentElement!
+  act(() => summary.focus())
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Durable response ended: length')
+})
 
 function ToggleCommand() {
   const runtime = useCommandRuntime()

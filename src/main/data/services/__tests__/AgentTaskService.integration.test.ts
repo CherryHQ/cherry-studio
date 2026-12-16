@@ -309,6 +309,41 @@ describe('AgentTaskService active-Agent read contract', () => {
     }
   )
 
+  it('returns the reason for the displayed failed run in task detail', () => {
+    seedAgent('agent-active')
+    const taskId = seedTask('task-active', 'agent-active')
+    const now = Date.now()
+    const base = { type: 'agent.task', queue: 'agent:agent-active', scheduleId: taskId, input: {} } as const
+    dbh.db
+      .insert(jobTable)
+      .values([
+        {
+          ...base,
+          id: 'old-failure',
+          status: 'failed',
+          scheduledAt: now + 500,
+          finishedAt: now + 1000,
+          error: { code: 'execution_failed', message: 'Earlier failure', retryable: false }
+        },
+        {
+          ...base,
+          id: 'last-failure',
+          status: 'failed',
+          scheduledAt: now,
+          finishedAt: now + 2000,
+          error: { code: 'execution_failed', message: 'Durable response ended: length', retryable: false }
+        }
+      ])
+      .run()
+
+    expect(agentTaskService.getTaskDetail(taskId)?.runSummary).toEqual({
+      status: 'failed',
+      finishedAt: new Date(now + 2000).toISOString(),
+      error: 'Durable response ended: length'
+    })
+    expect(agentTaskService.listAllTasks().tasks[0]?.runSummary).not.toHaveProperty('error')
+  })
+
   it('keeps an active execution visible when a newer run is queued', () => {
     seedAgent('agent-active')
     const taskId = seedTask('task-active', 'agent-active')

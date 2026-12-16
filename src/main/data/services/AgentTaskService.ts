@@ -20,6 +20,7 @@ import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
   ListTasksQuery,
@@ -421,7 +422,7 @@ export class AgentTaskService {
   getTaskDetail(taskId: string): ScheduledTaskListItem | null {
     const task = this.getTaskById(taskId)
     if (!task) return null
-    return { ...task, runSummary: this.getRunSummariesByScheduleIds([taskId]).get(taskId) ?? null }
+    return { ...task, runSummary: this.getRunSummariesByScheduleIds([taskId], true).get(taskId) ?? null }
   }
 
   /**
@@ -520,7 +521,10 @@ export class AgentTaskService {
     return new Set(rows.map((row) => row.id))
   }
 
-  private getRunSummariesByScheduleIds(scheduleIds: readonly string[]): Map<string, TaskRunSummary> {
+  private getRunSummariesByScheduleIds(
+    scheduleIds: readonly string[],
+    includeFailureReason = false
+  ): Map<string, TaskRunSummary> {
     return new Map(
       [...jobService.getRunStatesByScheduleIds(AGENT_TASK_TYPE, scheduleIds)].map(
         ([scheduleId, runState]): [string, TaskRunSummary] => {
@@ -528,7 +532,12 @@ export class AgentTaskService {
           if (runState.kind === 'unfinished') return [scheduleId, { status: 'queued' }]
           const status =
             runState.status === 'completed' && runState.outputKind === 'skipped' ? 'skipped' : runState.status
-          return [scheduleId, { status, finishedAt: timestampToISO(runState.finishedAt) }]
+          const finishedAt = timestampToISO(runState.finishedAt)
+          if (status === 'failed' && includeFailureReason && runState.error) {
+            const error = getSafeProviderErrorMessage({ message: runState.error })
+            if (error) return [scheduleId, { status, finishedAt, error }]
+          }
+          return [scheduleId, { status, finishedAt }]
         }
       )
     )

@@ -40,7 +40,7 @@ export type JobScheduleRunState =
    * finishedAt may be much later when recovery settles it), otherwise the
    * terminal-transition time.
    */
-  | { kind: 'terminal'; status: TerminalJobStatus; finishedAt: number; outputKind?: string }
+  | { kind: 'terminal'; status: TerminalJobStatus; finishedAt: number; outputKind?: string; error?: string }
 
 type ActiveJobScheduleRow = {
   scheduleId: string
@@ -53,6 +53,7 @@ type TerminalJobScheduleRunStateRow = {
   status: JobStatus
   finishedAt: number
   outputKind: string | null
+  error: string | null
 }
 
 type CancellingJobScheduleRow = {
@@ -255,7 +256,10 @@ export class JobService {
           THEN terminal.cancel_requested_at
           ELSE terminal.finished_at
         END AS "finishedAt",
-        CASE WHEN json_valid(terminal.output) THEN json_extract(terminal.output, '$.kind') END AS "outputKind"
+        CASE WHEN json_valid(terminal.output) THEN json_extract(terminal.output, '$.kind') END AS "outputKind",
+        CASE WHEN terminal.status = 'failed' AND json_valid(terminal.error)
+          THEN json_extract(terminal.error, '$.message')
+        END AS "error"
       FROM requested_schedules AS requested
       JOIN job AS terminal ON terminal.id = (
         SELECT candidate.id
@@ -300,7 +304,8 @@ export class JobService {
               kind: 'terminal',
               status: terminal.status,
               finishedAt: terminal.finishedAt,
-              ...(typeof terminal.outputKind === 'string' ? { outputKind: terminal.outputKind } : {})
+              ...(typeof terminal.outputKind === 'string' ? { outputKind: terminal.outputKind } : {}),
+              ...(typeof terminal.error === 'string' ? { error: terminal.error } : {})
             }
           ]
         ]
