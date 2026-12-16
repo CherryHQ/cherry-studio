@@ -75,6 +75,10 @@ export function TerminalContextMenu({
   )
 }
 
+export function TerminalDropdownMenuItems({ actions }: Pick<TerminalMenuProps, 'actions'>) {
+  return <TerminalMenuItems kind="dropdown" actions={actions} />
+}
+
 export function TerminalDropdownMenu({ actions, onCloseAutoFocus }: TerminalMenuProps) {
   const { t } = useTranslation()
   return (

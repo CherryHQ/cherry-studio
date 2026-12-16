@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -76,7 +76,8 @@ import {
   type AgentFileNavigationRequest,
   AgentRightPane,
   AgentTaskProgressCapsule,
-  useAgentRightPaneActions
+  useAgentRightPaneActions,
+  useOptionalAgentWorkbench
 } from './components/AgentRightPane'
 import {
   getUserWorkspaceId,
@@ -183,6 +184,7 @@ interface AgentChatProps {
 
 interface AgentChatLayoutProps {
   activeAgent?: GetAgentResponse
+  browserEnabled?: boolean
   subscriptionUsageRevision?: string
   /** Active model — the right pane needs it for the context-usage denominator. */
   model?: Model
@@ -615,14 +617,13 @@ const AgentChat = ({
     runtimeUiMessages,
     sessionTopicId
   ])
+  const browserEnabled = !!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)
   const rightPaneTools =
     !centerSurface && (sessionSnapshot || resourcePane) ? (
       <>
         <AgentSessionHeaderSlots />
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
-        <AgentRightPane.Shortcuts
-          browserEnabled={!!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)}
-        />
+        <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
       </>
     ) : undefined
   let topBar: ReactNode
@@ -760,6 +761,7 @@ const AgentChat = ({
 
   const layoutProps: AgentChatLayoutProps = {
     activeAgent,
+    browserEnabled,
     subscriptionUsageRevision,
     model: activeModel,
     onModelChange: handleAgentModelChange,
@@ -1127,8 +1129,20 @@ const AgentChatSessionCenter = ({
   return <ConversationStageCenter placement="docked" main={main} composer={composer} />
 }
 
+function AgentConversationShell(props: ComponentProps<typeof ConversationShell>) {
+  const bottomMaximized = useOptionalAgentWorkbench()?.dockState.maximizedGroup === 'bottom'
+  return (
+    <ConversationShell
+      {...props}
+      bottomPane={<AgentRightPane.BottomViewport />}
+      bottomPaneMaximized={bottomMaximized}
+    />
+  )
+}
+
 function AgentChatLayout({
   activeAgent,
+  browserEnabled = true,
   subscriptionUsageRevision,
   model,
   onModelChange,
@@ -1162,6 +1176,7 @@ function AgentChatLayout({
 }: AgentChatLayoutProps) {
   return (
     <AgentRightPane.Scope
+      browserEnabled={browserEnabled}
       model={model}
       onModelChange={onModelChange}
       onSendAgentPrompt={onSendAgentPrompt}
@@ -1192,7 +1207,7 @@ function AgentChatLayout({
       }
       present={!centerSurface}
       revealRequest={resourcePaneRevealRequest}>
-      <ConversationShell
+      <AgentConversationShell
         className={className}
         pane={pane}
         paneOpen={paneOpen}

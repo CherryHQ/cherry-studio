@@ -79,6 +79,7 @@ export const toElectronMenuTemplate = (
         type: item.checked === undefined ? 'normal' : 'checkbox',
         checked: item.checked,
         accelerator: item.accelerator,
+        ...(item.accelerator ? registerAcceleratorOption(registerAccelerator) : {}),
         ...enabledOption(item.enabled),
         click: () => item.click()
       }

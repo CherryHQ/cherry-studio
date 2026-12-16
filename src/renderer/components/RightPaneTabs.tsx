@@ -1,6 +1,13 @@
 import type { TFunction } from 'i18next'
 import { ChevronDown, X } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 
 import {
   Button,
@@ -10,7 +17,8 @@ import {
   DropdownMenuTrigger,
   Tabs,
   TabsList,
-  TabsTrigger
+  TabsTrigger,
+  Tooltip
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type CommandContextMenuExtraItem, type MaybePromise } from '@renderer/components/command'
@@ -21,6 +29,7 @@ export interface RightPaneTab {
   path: string
   icon?: ReactNode
   status?: ReactNode
+  dirty?: boolean
 }
 
 export function buildTabCloseMenuItems({
@@ -75,10 +84,16 @@ interface RightPaneTabsProps {
   closeLabel: string | ((tab: RightPaneTab) => string)
   tabIdPrefix?: string
   panelId?: string
+  triggerClassName?: string
   italicActive?: boolean
   overflowLabel: string
+  dockGroup?: 'right' | 'bottom'
   onActivate: (key: string) => void
   onClose: (key: string, keyboard: boolean) => void
+  onTabPointerDown?: (key: string, event: ReactPointerEvent<HTMLElement>) => void
+  renderTab?: (tab: RightPaneTab, row: ReactNode) => ReactNode
+  tabTooltip?: (tab: RightPaneTab) => ReactNode
+  isTabTooltipDisabled?: (tab: RightPaneTab) => boolean
   getMenuItems?: (key: string) => MaybePromise<readonly CommandContextMenuExtraItem[]>
 }
 
@@ -109,10 +124,16 @@ export function RightPaneTabs({
   closeLabel,
   tabIdPrefix,
   panelId,
+  triggerClassName,
   italicActive = false,
   overflowLabel,
+  dockGroup,
   onActivate,
   onClose,
+  onTabPointerDown,
+  renderTab,
+  tabTooltip,
+  isTabTooltipDisabled,
   getMenuItems
 }: RightPaneTabsProps) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -137,34 +158,60 @@ export function RightPaneTabs({
       <TabsList aria-label={label} className="min-w-0 flex-1 gap-1">
         {visible.map((tab) => {
           const active = tab.key === activeKey
+          const tooltipContent = tabTooltip?.(tab)
+          const showDirty = Boolean(tab.dirty || (active && activeDirty))
+          const trigger = (
+            <TabsTrigger
+              id={tabIdPrefix ? `${tabIdPrefix}-${tab.key}` : undefined}
+              aria-controls={tab.key === activeKey ? panelId : undefined}
+              value={tab.key}
+              title={tooltipContent ? undefined : tab.path}
+              onKeyDown={(event) => {
+                if (event.key === 'Delete' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  onClose(tab.key, true)
+                }
+              }}
+              // Start-aligned with a truncating span: the shared trigger centres flex content, which clips both ends.
+              className={cn(
+                'min-w-0 flex-1 justify-start p-0 text-inherit data-[state=active]:text-inherit data-[state=active]:after:bg-transparent',
+                triggerClassName
+              )}>
+              {tab.icon}
+              <span className={cn('truncate', active && italicActive && 'pr-0.5 italic')}>{tab.title}</span>
+              {tab.status}
+            </TabsTrigger>
+          )
           const row = (
             // The close button cannot nest inside the trigger button, so the row carries the tab surface.
             <div
               key={tab.key}
+              data-workbench-tab-key={tab.key}
+              data-workbench-dock-group={dockGroup}
+              data-workbench-tab-active={active ? 'true' : 'false'}
+              onPointerDown={(event) => {
+                if (event.target instanceof Element && event.target.closest('[data-tab-close]')) return
+                onTabPointerDown?.(tab.key, event)
+              }}
               className={cn(
-                'flex h-7 max-w-48 min-w-0 flex-1 basis-28 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color]',
+                'flex h-7 max-w-48 min-w-0 flex-1 basis-28 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color]',
                 active
                   ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
                   : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'
               )}>
-              <TabsTrigger
-                id={tabIdPrefix ? `${tabIdPrefix}-${tab.key}` : undefined}
-                aria-controls={tab.key === activeKey ? panelId : undefined}
-                value={tab.key}
-                title={tab.path}
-                onKeyDown={(event) => {
-                  if (event.key === 'Delete' && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    onClose(tab.key, true)
-                  }
-                }}
-                // Start-aligned with a truncating span: the shared trigger centres flex content, which clips both ends.
-                className="min-w-0 flex-1 justify-start p-0 text-inherit data-[state=active]:text-inherit data-[state=active]:after:bg-transparent">
-                {tab.icon}
-                <span className={cn('truncate', active && italicActive && 'pr-0.5 italic')}>{tab.title}</span>
-                {tab.status}
-              </TabsTrigger>
-              {active && activeDirty ? (
+              {tooltipContent ? (
+                <Tooltip
+                  content={tooltipContent}
+                  placement="bottom"
+                  delay={400}
+                  isDisabled={isTabTooltipDisabled?.(tab)}
+                  asChild>
+                  {trigger}
+                </Tooltip>
+              ) : (
+                trigger
+              )}
+              {showDirty ? (
                 <span
                   className="size-1.5 shrink-0 rounded-full bg-warning"
                   aria-label={dirtyLabel}
@@ -173,6 +220,7 @@ export function RightPaneTabs({
               ) : null}
               <button
                 type="button"
+                data-tab-close="true"
                 aria-label={typeof closeLabel === 'function' ? closeLabel(tab) : `${closeLabel} ${tab.title}`}
                 className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                 onClick={(event) => onClose(tab.key, event.detail === 0)}>
@@ -180,13 +228,14 @@ export function RightPaneTabs({
               </button>
             </div>
           )
-          return getMenuItems ? (
+          const withMenu = getMenuItems ? (
             <CommandContextMenu key={tab.key} location="resource.context" getExtraItems={() => getMenuItems(tab.key)}>
               {row}
             </CommandContextMenu>
           ) : (
             row
           )
+          return renderTab ? <Fragment key={tab.key}>{renderTab(tab, withMenu)}</Fragment> : withMenu
         })}
       </TabsList>
       {hidden.length ? (

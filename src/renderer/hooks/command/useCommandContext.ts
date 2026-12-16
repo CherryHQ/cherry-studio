@@ -19,6 +19,7 @@ export type RendererCommandContextKey =
   | 'topic.exists'
   | 'input.composing'
   | 'webview.focused'
+  | 'agent.workbench.active'
   | PluginCommandContextKey
 
 export type RegisterContextKey = (key: RendererCommandContextKey, value: ContextValue) => () => void

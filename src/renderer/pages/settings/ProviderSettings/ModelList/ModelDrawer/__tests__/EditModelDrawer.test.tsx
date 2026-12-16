@@ -830,6 +830,30 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock).not.toHaveBeenCalled()
   })
 
+  it('stops token price stepping at zero without reporting an invalid rate on blur', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...modelWithFullPricing,
+      pricing: {
+        input: { perMillionTokens: 0, currency: CURRENCY.USD },
+        output: { perMillionTokens: 2, currency: CURRENCY.USD }
+      }
+    }
+    render(<EditModelDrawer providerId="openai" model={model} open onClose={vi.fn()} />)
+    const input = screen.getByRole('spinbutton', { name: 'models.price.input' })
+
+    await user.click(input)
+    await user.keyboard('{ArrowUp}')
+    expect(input).toHaveValue('1')
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    await user.tab()
+
+    expect(input).toHaveValue('0')
+    expect(input).toHaveAttribute('aria-valuemin', '0')
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('rejects a negative unknown input price but saves explicit zero and clearing', async () => {
     const user = userEvent.setup()
     const model = {

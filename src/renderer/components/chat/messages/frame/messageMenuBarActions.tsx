@@ -51,6 +51,7 @@ import {
   type ResolvedAction
 } from '../../actions/menuPresentation'
 import { messageExportTargets } from '../messageExportTargets'
+import { isGenUiResultPart, projectGenUiPartForCopy } from '../tools/genUi/genUiToolParts'
 import type { MessageListActions, MessageListItem, MessageListSelectionState } from '../types'
 import type { MessageMenuConfig } from '../types'
 import { getMessageListItemModelName } from '../utils/messageListItem'
@@ -261,7 +262,8 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
 
 const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
   'message.copy': async ({ actions, messageParts, setCopied, t }) => {
-    const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(messageParts) : null
+    const copyParts = messageParts.map(projectGenUiPartForCopy)
+    const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(copyParts) : null
     if (richContent) {
       // Match the plain copy path's text/plain normalization; the private fragment
       // keeps the original text so paste restoration stays lossless.
@@ -273,7 +275,9 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
         }
       )
     } else {
-      await actions.copyText?.(removeTrailingDoubleSpaces(getComposerTextFromParts(messageParts).trimStart()), {
+      const plainText = removeTrailingDoubleSpaces(getComposerTextFromParts(copyParts).trimStart())
+      if (!plainText && messageParts.some(isGenUiResultPart)) return
+      await actions.copyText?.(plainText, {
         successMessage: t('message.copied')
       })
     }

@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { cn } from '@renderer/utils/style'
 
 import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSessionDetails'
 
@@ -55,7 +56,13 @@ export function AgentSessionDetailsProvider({
   )
 }
 
-export function AgentSessionDetailsToggle({ children }: { children: ReactNode }) {
+export function AgentSessionDetailsToggle({
+  children,
+  buttonClassName
+}: {
+  children: ReactNode
+  buttonClassName?: string
+}) {
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
   if (!state.available) return null
@@ -66,7 +73,7 @@ export function AgentSessionDetailsToggle({ children }: { children: ReactNode })
       size="icon-sm"
       variant="ghost"
       aria-label={label}
-      className="text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground">
+      className={cn('text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground', buttonClassName)}>
       <ListCollapse className="size-3.5" />
     </Button>
   )
