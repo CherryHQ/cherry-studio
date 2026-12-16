@@ -61,6 +61,7 @@ const LOCK_INITIAL_DELAY_MS = 20
 const LOCK_MAX_DELAY_MS = 200
 
 const MANAGED_CREDENTIAL_REF_RE = /^CHERRY_STUDIO_CODEMATE_(?:[A-F0-9]{12}|GATEWAY)_API_KEY$/i
+const CREDENTIAL_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const DIRECT_ENDPOINTS = [
   ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
@@ -466,36 +467,82 @@ function renderHeadlessProfile(snapshot: FileSnapshot): string {
   return document.toString()
 }
 
+/**
+ * Repairs a `version: 1` credentials document in place so DSH 0.1.1 accepts it:
+ * ensures `refs` is a mapping, drops stale managed top-level keys Cherry used
+ * to write there, and nests any other valid top-level string entry under
+ * `refs:` (mirroring DSH's own flat-layout migration). Returns whether the
+ * document was mutated.
+ */
+function healVersionedCredentialsDocument(document: Document): boolean {
+  let mutated = false
+  const refsNode = document.getIn(['refs'], true)
+  if (refsNode == null || !isMap(refsNode)) {
+    document.setIn(['refs'], document.createNode({}))
+    mutated = true
+  }
+  if (!isMap(document.contents)) return mutated
+  for (const pair of [...document.contents.items]) {
+    const rawKey = (pair.key as { value?: unknown })?.value
+    const key = typeof rawKey === 'string' ? rawKey : String(pair.key)
+    if (key === 'version' || key === 'refs' || key === 'records') continue
+    if (MANAGED_CREDENTIAL_REF_RE.test(key)) {
+      document.delete(key)
+      mutated = true
+      continue
+    }
+    const value = document.get(key)
+    if (typeof value === 'string' && value.length > 0 && CREDENTIAL_REF_RE.test(key)) {
+      if (document.getIn(['refs', key]) !== value) document.setIn(['refs', key], value)
+      document.delete(key)
+      mutated = true
+    }
+    // Anything else (non-strings, empty values, invalid names) cannot live in
+    // `refs:` either; leave it for DSH to report rather than destroying data.
+  }
+  return mutated
+}
+
 function renderCredentials(snapshot: FileSnapshot, credentialRef: string, credentialValue: string): string {
   const document = parseMappingDocument(snapshot)
-  if (snapshot.content === undefined) {
+  if (!CREDENTIAL_REF_RE.test(credentialRef)) {
+    throw new Error(`DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`)
+  }
+  if (snapshot.content === undefined || (isMap(document.contents) && document.contents.items.length === 0)) {
+    // Fresh, emptied, or comments-only file: start the versioned layout DSH
+    // 0.1.1 reads instead of a flat entry it must migrate under lock.
     document.set('version', 1)
     document.set('refs', document.createNode({}))
   }
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(credentialRef)) {
-    throw new Error(`DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`)
-  }
   // DSH 0.1.1 nests entries under `version: 1` + `refs:` and rejects unknown
-  // top-level keys, including the one Cherry used to write there. Any other
-  // document stays flat: pre-0.1.1 builds read it, and 0.1.1 migrates it itself.
+  // top-level keys. Any other document stays flat: pre-0.1.1 builds read it,
+  // and 0.1.1 migrates it itself.
   if (document.get('version') === 1) {
-    if (document.getIn(['refs']) == null) document.setIn(['refs'], document.createNode({}))
-    // Heal files polluted by older Cherry builds that wrote managed keys at
-    // top-level: DSH 0.1.1 rejects any unknown top-level key, so every stale
-    // CHERRY_STUDIO_CODEMATE_*_API_KEY entry must be removed, not just the
-    // one for the current provider.
-    if (isMap(document.contents)) {
-      for (const pair of [...document.contents.items]) {
-        const rawKey = (pair.key as { value?: unknown })?.value
-        const key = typeof rawKey === 'string' ? rawKey : String(pair.key)
-        if (MANAGED_CREDENTIAL_REF_RE.test(key)) document.delete(key)
-      }
-    }
+    healVersionedCredentialsDocument(document)
     document.setIn(['refs', credentialRef], credentialValue)
   } else {
     document.setIn([credentialRef], credentialValue)
   }
   return document.toString()
+}
+
+/**
+ * Removes crash-causing top-level entries from an existing `.credentials.yaml`
+ * without writing a new secret. Gateway launches otherwise never touch the
+ * file, so stale pollution from older Cherry builds would linger there
+ * forever. Missing, flat, and already-healthy files are left untouched.
+ */
+export async function healDeepSeekHarnessCredentials(configDir: AbsoluteFilePath): Promise<boolean> {
+  const { credentials: credentialsPath } = configFiles(configDir)
+  return withDeepSeekHarnessConfigLock(configDir, async () => {
+    const snapshot = await readSnapshot(credentialsPath)
+    if (snapshot.content === undefined) return false
+    const document = parseMappingDocument(snapshot)
+    if (document.get('version') !== 1) return false
+    if (!healVersionedCredentialsDocument(document)) return false
+    await atomicWriteFile(credentialsPath, document.toString(), { mode: FILE_MODE })
+    return true
+  })
 }
 
 async function restoreSnapshot(snapshot: FileSnapshot): Promise<void> {

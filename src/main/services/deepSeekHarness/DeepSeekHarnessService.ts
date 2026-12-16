@@ -38,6 +38,7 @@ import {
   type DeepSeekHarnessConfigReceipt,
   type DeepSeekHarnessMode,
   type DeepSeekHarnessProjection,
+  healDeepSeekHarnessCredentials,
   renderDeepSeekHarnessGatewayPatch,
   resolveDeepSeekHarnessEndpoint,
   rollbackDeepSeekHarnessConfig,
@@ -238,10 +239,12 @@ export class DeepSeekHarnessService extends BaseService {
   /** Validates a gateway selection and records only the user's chosen agent preset in the DSH home. */
   private async applyGatewaySelection(input: Pick<DeepSeekHarnessStartInput, 'uniqueModelId' | 'agentPreset'>) {
     const target = this.resolveGatewayTarget(input.uniqueModelId)
-    await writeDeepSeekHarnessAgentPreset(
-      AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config')),
-      input.agentPreset
-    )
+    const configDir = AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config'))
+    await writeDeepSeekHarnessAgentPreset(configDir, input.agentPreset)
+    // Gateway launches never write a secret to the file, so without this a
+    // stale top-level entry from an older Cherry build would crash DSH 0.1.1
+    // on every launch. Healing never creates the file when it is absent.
+    await healDeepSeekHarnessCredentials(configDir)
     return target
   }
 

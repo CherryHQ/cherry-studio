@@ -51,6 +51,7 @@ vi.mock('@main/utils/file', async () => {
 
 const {
   createDeepSeekHarnessDirectIdentity,
+  healDeepSeekHarnessCredentials,
   resolveDeepSeekHarnessEndpoint,
   rollbackDeepSeekHarnessConfig,
   writeDeepSeekHarnessConfig,
@@ -278,7 +279,7 @@ describe('DeepSeek Harness config transaction', () => {
     })
   })
 
-  it('heals every stale managed key at top-level of a version: 1 document while preserving user keys', async () => {
+  it('heals every stale managed key at top-level of a version: 1 document while nesting user keys under refs', async () => {
     const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
     const staleHex = 'CHERRY_STUDIO_CODEMATE_AAAAAAAAAAAA_API_KEY'
     const staleGateway = 'CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY'
@@ -292,9 +293,76 @@ describe('DeepSeek Harness config transaction', () => {
 
     expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
       version: 1,
-      refs: { OTHER_KEY: 'keep', [identity.credentialRef]: 'sk-sensitive' },
-      DEEPSEEK_API_KEY: 'sk-user'
+      refs: { OTHER_KEY: 'keep', DEEPSEEK_API_KEY: 'sk-user', [identity.credentialRef]: 'sk-sensitive' }
     })
+  })
+
+  it('starts the versioned layout for an emptied credentials file instead of relying on the DSH migration', async () => {
+    await writeFile(path.join(dir, '.credentials.yaml'), '', { mode: 0o600 })
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { [projection().credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it('repairs a scalar refs section and nests stray user keys so DSH 0.1.1 accepts the file', async () => {
+    await writeFile(path.join(dir, '.credentials.yaml'), 'version: 1\nrefs: oops\nUSER_KEY: sk-user\n', {
+      mode: 0o600
+    })
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { USER_KEY: 'sk-user', [projection().credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it('drops managed pollution with non-string values but leaves foreign entries for DSH to report', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: 123\ncount: 5\n',
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { [projection().credentialRef]: 'sk-sensitive' },
+      count: 5
+    })
+  })
+
+  it('heals stale top-level entries without writing a new secret', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  OTHER: keep\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: sk-stale\nUSER_KEY: sk-user\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { OTHER: 'keep', USER_KEY: 'sk-user' }
+    })
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+  })
+
+  it('leaves a missing, flat, or empty credentials file untouched when healing', async () => {
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    await expect(readFile(path.join(dir, '.credentials.yaml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+    await writeFile(path.join(dir, '.credentials.yaml'), 'FLAT_KEY: flat\n', { mode: 0o600 })
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe('FLAT_KEY: flat\n')
+
+    await writeFile(path.join(dir, '.credentials.yaml'), '', { mode: 0o600 })
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe('')
   })
 
   it('keeps the flat layout pre-0.1.1 DSH reads, including a credential named version', async () => {

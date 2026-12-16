@@ -481,6 +481,29 @@ describe('DeepSeekHarnessService', () => {
     })
   })
 
+  it('heals a stale managed top-level key when saving a gateway selection, without writing a secret', async () => {
+    await withGatewayHome(async ({ home, preferences }) => {
+      await writeFile(
+        path.join(home, '.credentials.yaml'),
+        'version: 1\nrefs:\n  OTHER: keep\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: sk-stale\nUSER_KEY: sk-user\n',
+        { mode: 0o600 }
+      )
+      const settings = { agentPreset: 'code', permissionMode: 'read-only' }
+      await preferences.set('feature.code_cli.configs', {
+        [CodeCli.DEEPSEEK_HARNESS]: {
+          current: null,
+          providers: { [CLI_API_GATEWAY_PROVIDER_ID]: { modelId: null, config: settings } }
+        }
+      })
+      await new DeepSeekHarnessService().selectGatewayModel(startInput.uniqueModelId)
+
+      expect(parse(await readFile(path.join(home, '.credentials.yaml'), 'utf8'))).toEqual({
+        version: 1,
+        refs: { OTHER: 'keep', USER_KEY: 'sk-user' }
+      })
+    })
+  })
+
   it('gives concurrent ACP sessions their own gateway credential and patch, leaving the DSH home unchanged', async () => {
     await withGatewayHome(async ({ home }) => {
       const service = new DeepSeekHarnessService()
