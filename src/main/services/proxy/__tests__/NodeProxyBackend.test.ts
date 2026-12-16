@@ -6,7 +6,7 @@ import { HeadBucketCommand, S3Client } from '@aws-sdk/client-s3'
 import { startTestHttpServer, startTestHttpsServer, unusedPort } from '@test-helpers/http/server'
 import { HttpProxyAgent } from 'http-proxy-agent'
 import { HttpsProxyAgent } from 'https-proxy-agent'
-import { fetch as undiciFetch } from 'undici'
+import { fetch as undiciFetch, getGlobalDispatcher } from 'undici'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ProxyBypassRuleMatcher } from '../bypassRules'
@@ -259,5 +259,164 @@ describe('NodeProxyBackend request binding', () => {
     bound(options)
 
     expect(originalMethod.mock.calls[0][0]).toEqual(options)
+  })
+})
+
+async function startRejectingProxyServer() {
+  let hits = 0
+  const server = http.createServer((_request, response) => {
+    hits++
+    response.writeHead(502).end()
+  })
+  server.on('connect', (_request, socket) => {
+    hits++
+    socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  return {
+    url: `http://127.0.0.1:${port}`,
+    getHits: () => hits,
+    close: async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+}
+
+function captureProxyEnv() {
+  const keys = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy'] as const
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]])) as Record<string, string | undefined>
+  return {
+    setHttpProxy(proxyUrl: string | undefined) {
+      for (const key of keys) delete process.env[key]
+      if (proxyUrl) {
+        process.env.HTTP_PROXY = proxyUrl
+        process.env.http_proxy = proxyUrl
+      }
+    },
+    restore() {
+      for (const key of keys) {
+        const value = saved[key]
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
+}
+
+describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
+  it('closes the replaced fetch dispatcher when reconfiguring directly between HTTP proxies', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    const local = await startTestHttpServer((_request, response) => response.end('ok'))
+    const proxy1 = await startRejectingProxyServer()
+    const proxy2 = await startRejectingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(
+        proxy1.url,
+        { kind: 'http', url: proxy1.url, displayOrigin: proxy1.url },
+        ['127.0.0.1'],
+        () => env.setHttpProxy(proxy1.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+
+      await backend.configure(
+        proxy2.url,
+        { kind: 'http', url: proxy2.url, displayOrigin: proxy2.url },
+        ['127.0.0.1'],
+        () => env.setHttpProxy(proxy2.url)
+      )
+      const secondDispatcher = getGlobalDispatcher()
+
+      expect(secondDispatcher).not.toBe(firstDispatcher)
+      expect(firstCloseSpy).toHaveBeenCalledTimes(1)
+      await firstCloseSpy.mock.results[0].value
+
+      await expect(undiciFetch('http://closed-check.invalid/', { dispatcher: firstDispatcher })).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+      })
+      expect(proxy1.getHits()).toBe(0)
+
+      await expect(undiciFetch('http://active-check.invalid/')).rejects.toThrow()
+      expect(proxy2.getHits()).toBeGreaterThan(0)
+      expect(proxy1.getHits()).toBe(0)
+
+      const bypassed = await undiciFetch(local.url)
+      expect(bypassed.status).toBe(200)
+    } finally {
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([local.close(), proxy1.close(), proxy2.close()])
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    }
+  })
+
+  it('closes each replaced fetch dispatcher across HTTP -> SOCKS -> HTTP -> disabled transitions', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    const proxy1 = await startRejectingProxyServer()
+    const proxy2 = await startRejectingProxyServer()
+    const socksPort = await unusedPort()
+    const socksUrl = `socks5://127.0.0.1:${socksPort}`
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(proxy1.url, { kind: 'http', url: proxy1.url, displayOrigin: proxy1.url }, [], () =>
+        env.setHttpProxy(proxy1.url)
+      )
+      const httpDispatcher1 = getGlobalDispatcher()
+      const http1CloseSpy = vi.spyOn(httpDispatcher1, 'close')
+
+      await backend.configure(
+        socksUrl,
+        { kind: 'socks', version: 5, host: '127.0.0.1', port: socksPort, displayOrigin: socksUrl },
+        [],
+        () => env.setHttpProxy(undefined)
+      )
+      const socksDispatcher1 = getGlobalDispatcher()
+      const socks1CloseSpy = vi.spyOn(socksDispatcher1, 'close')
+
+      expect(http1CloseSpy).toHaveBeenCalledTimes(1)
+      await http1CloseSpy.mock.results[0].value
+      await expect(undiciFetch('http://after-http1.invalid/', { dispatcher: httpDispatcher1 })).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+      })
+      expect(proxy1.getHits()).toBe(0)
+
+      await backend.configure(proxy2.url, { kind: 'http', url: proxy2.url, displayOrigin: proxy2.url }, [], () =>
+        env.setHttpProxy(proxy2.url)
+      )
+      const httpDispatcher2 = getGlobalDispatcher()
+      const http2CloseSpy = vi.spyOn(httpDispatcher2, 'close')
+
+      expect(socks1CloseSpy).toHaveBeenCalledTimes(1)
+      await socks1CloseSpy.mock.results[0].value
+      await expect(undiciFetch('http://after-socks1.invalid/', { dispatcher: socksDispatcher1 })).rejects.toMatchObject(
+        {
+          cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+        }
+      )
+      expect(getGlobalDispatcher()).toBe(httpDispatcher2)
+      expect((globalThis as Record<symbol, unknown>)[Symbol.for('undici.globalDispatcher.1')]).toBe(httpDispatcher2)
+
+      await expect(undiciFetch('http://active-after-socks.invalid/')).rejects.toThrow()
+      expect(proxy2.getHits()).toBeGreaterThan(0)
+
+      await backend.configure(undefined, null, [], () => env.restore())
+      expect(http2CloseSpy).toHaveBeenCalledTimes(1)
+      await http2CloseSpy.mock.results[0].value
+      await expect(undiciFetch('http://after-disable.invalid/', { dispatcher: httpDispatcher2 })).rejects.toMatchObject(
+        {
+          cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+        }
+      )
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    } finally {
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([proxy1.close(), proxy2.close()])
+    }
   })
 })

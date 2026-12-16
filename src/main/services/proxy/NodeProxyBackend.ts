@@ -175,43 +175,51 @@ export class NodeProxyBackend {
   }
 
   private setGlobalFetchProxy(endpoint: ProxyEndpoint | null): void {
+    const previousDispatcher = this.proxyDispatcher
+
     if (!endpoint) {
+      this.proxyDispatcher = null
       setGlobalDispatcher(this.originalGlobalDispatcher)
       globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = this.originalSocksDispatcher
-      void this.proxyDispatcher?.close()
-      this.proxyDispatcher = null
       axios.defaults.adapter = this.originalAxiosAdapter
+      void previousDispatcher?.close()
       return
     }
 
+    const nextDispatcher =
+      endpoint.kind === 'http'
+        ? // NO_PROXY is disabled for the in-process agent: undici's NO_PROXY matching is flat, so it
+          // would outvote the ordered `<-loopback>` semantics. SelectiveDispatcher's matcher is the
+          // single bypass decision here; child processes still get NO_PROXY through the environment.
+          new SelectiveDispatcher(
+            new EnvHttpProxyAgent({ noProxy: '' }),
+            this.originalGlobalDispatcher,
+            (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
+            this.logger
+          )
+        : new SelectiveDispatcher(
+            socksDispatcher({
+              port: endpoint.port,
+              type: endpoint.version,
+              host: endpoint.host,
+              userId: endpoint.userId,
+              password: endpoint.password
+            }),
+            this.originalSocksDispatcher,
+            (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
+            this.logger
+          )
+
+    this.proxyDispatcher = nextDispatcher
     axios.defaults.adapter = 'fetch'
     if (endpoint.kind === 'http') {
-      // NO_PROXY is disabled for the in-process agent: undici's NO_PROXY matching is flat, so it
-      // would outvote the ordered `<-loopback>` semantics. SelectiveDispatcher's matcher is the
-      // single bypass decision here; child processes still get NO_PROXY through the environment.
-      this.proxyDispatcher = new SelectiveDispatcher(
-        new EnvHttpProxyAgent({ noProxy: '' }),
-        this.originalGlobalDispatcher,
-        (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
-        this.logger
-      )
-      setGlobalDispatcher(this.proxyDispatcher)
-      return
+      // Clear any previous SOCKS override before installing the HTTP dispatcher.
+      globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = this.originalSocksDispatcher
+      setGlobalDispatcher(nextDispatcher)
+    } else {
+      setGlobalDispatcher(nextDispatcher)
+      globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = nextDispatcher
     }
-
-    this.proxyDispatcher = new SelectiveDispatcher(
-      socksDispatcher({
-        port: endpoint.port,
-        type: endpoint.version,
-        host: endpoint.host,
-        userId: endpoint.userId,
-        password: endpoint.password
-      }),
-      this.originalSocksDispatcher,
-      (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
-      this.logger
-    )
-    setGlobalDispatcher(this.proxyDispatcher)
-    globalDispatcherRegistry[SOCKS_DISPATCHER_SYMBOL] = this.proxyDispatcher
+    void previousDispatcher?.close()
   }
 }
