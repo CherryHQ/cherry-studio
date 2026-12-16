@@ -105,7 +105,7 @@ export function StreamWait({ label }: { label?: string }) {
       <canvas aria-hidden="true" width={60} height={60} style={{ width: '1.5em', height: '1.5em' }} />
       <span
         data-testid="message-status-text"
-        className="animation-shimmer motion-reduce:animate-none! motion-reduce:text-foreground!"
+        className="animation-shimmer font-medium motion-reduce:animate-none! motion-reduce:text-foreground!"
         style={{ animationDuration: '1.6s' }}>
         {label ?? t('stream.thinking')}
       </span>

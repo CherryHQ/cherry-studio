@@ -244,7 +244,7 @@
 
 .animation-shimmer {
   --animation-shimmer-mid: var(--foreground);
-  --animation-shimmer-end: color-mix(in srgb, var(--foreground) 25%, transparent);
+  --animation-shimmer-end: color-mix(in srgb, var(--foreground) 66%, transparent);
   background: linear-gradient(
     to left,
     var(--animation-shimmer-end),
@@ -257,6 +257,16 @@
   color: transparent;
   animation: animation-shimmer 3s linear infinite;
   will-change: background-position;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animation-shimmer {
+    animation: none;
+    background: none;
+    background-clip: border-box;
+    -webkit-background-clip: border-box;
+    color: var(--animation-shimmer-mid);
+  }
 }
 
 /* 呼吸动画：轻微放大缩小，表示正在处理 */
