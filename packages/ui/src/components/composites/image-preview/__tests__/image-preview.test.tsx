@@ -258,6 +258,26 @@ describe('ImagePreviewDialog', () => {
     getBoundingClientRect.mockRestore()
   })
 
+  it.each([
+    ['diagram.SVG?version=1#chart', 732, 600],
+    ['data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E', 732, 600],
+    ['thumbnail.png?source=diagram.svg', 183, 150]
+  ] as const)('fits a small vector preview without enlarging raster thumbnails (%s)', (src, width, height) => {
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600))
+    try {
+      render(<ImagePreviewDialog open items={[{ id: 'chart', src, alt: 'Chart' }]} onOpenChange={vi.fn()} />)
+      const image = screen.getByAltText('Chart')
+      Object.defineProperties(image, { naturalWidth: { value: 183 }, naturalHeight: { value: 150 } })
+      fireEvent.load(image)
+
+      const scale = Number(image.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+      expect(parseFloat(image.style.width) * scale).toBeCloseTo(width, 0)
+      expect(parseFloat(image.style.height) * scale).toBeCloseTo(height, 0)
+    } finally {
+      bounds.mockRestore()
+    }
+  })
+
   it('runs injected toolbar actions with the active item', async () => {
     const onSelect = vi.fn()
 
