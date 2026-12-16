@@ -91,20 +91,29 @@ describe('gateway provider slugs (#27432)', () => {
     expect(slug).toBe('my-provider-home')
   })
 
-  it('keeps stable registry ids verbatim and slugifies UUID ids from the provider name', () => {
+  it('keeps stable registry ids verbatim and binds UUID slugs to their owner', () => {
     expect(getGatewayProviderSlug({ id: 'openai', name: 'OpenAI' })).toBe('openai')
     expect(getGatewayProviderSlug({ id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work Provider' })).toBe(
-      'work-provider'
+      'work-provider-fae1d752'
     )
   })
 
-  it('reserves stable ids first so a custom "OpenAI" becomes "openai-2"', () => {
+  it('never shadows a raw id: a custom "OpenAI" keeps its owner suffix', () => {
     const map = buildGatewayProviderSlugMap([
       { id: 'openai', name: 'OpenAI' },
       { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'OpenAI' }
     ])
     expect(map.get('openai')).toBe('openai')
-    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).toBe('openai-2')
+    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).toBe('openai-fae1d752')
+  })
+
+  it('reserves UUID-form raw ids before assigning readable aliases', () => {
+    const otherId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    const map = buildGatewayProviderSlugMap([
+      { id: otherId, name: 'Other', presetProviderId: null },
+      { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: otherId }
+    ])
+    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).not.toBe(otherId)
   })
 
   it('parses a gateway address on the first colon', () => {

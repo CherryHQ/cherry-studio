@@ -78,6 +78,22 @@ function getAvailableProviders(): Provider[] {
   }
 }
 
+/**
+ * Every stored provider for slug allocation (including disabled ones). The
+ * catalog lists only enabled providers, but the slug map must be built from
+ * the same population the resolver uses — otherwise a disabled provider still
+ * occupies its slug at resolve time and the advertised address points at the
+ * wrong owner.
+ */
+function getAllProvidersForSlugMap(fallback: Provider[]): Provider[] {
+  try {
+    return providerService.list({})
+  } catch (error) {
+    logger.error('Failed to list providers for slug allocation', error as Error)
+    return fallback
+  }
+}
+
 /** All enabled models across enabled providers, via `ModelService`. */
 async function listAllAvailableModels(providers?: Provider[]): Promise<Model[]> {
   try {
@@ -223,7 +239,7 @@ export async function getGatewayModelCatalog(): Promise<
       ? await getEntitledCherryCloudModelIds()
       : null
     const models = await listAllAvailableModels(providers)
-    const slugMap = buildGatewayProviderSlugMap(providers)
+    const slugMap = buildGatewayProviderSlugMap(getAllProvidersForSlugMap(providers))
 
     // Deduplicate by the human-readable gateway id ("providerSlug:apiModelId").
     // The legacy opaque address ("providerId:apiModelId") stays routable as an

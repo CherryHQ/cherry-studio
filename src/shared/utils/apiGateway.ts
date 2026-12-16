@@ -46,8 +46,11 @@ export function slugifyGatewayProviderSegment(input: string): string {
  * Human-readable gateway provider segment for a provider record. Stable
  * registry ids (non-UUID, e.g. `openai`, `anthropic`) are returned verbatim so
  * built-in addresses never churn. Opaque UUID ids (manually added providers)
- * resolve to the slugified provider name (falling back to preset id, then id),
- * e.g. `Work Provider` → `work-provider`.
+ * resolve to the slugified provider name plus a short id suffix
+ * (e.g. `Work Provider` → `work-provider-fae1d752`), so the address stays
+ * bound to its owner: adding, renaming, or disabling a sibling never reassigns
+ * it. The suffix also keeps a UUID-named provider distinct from the raw UUID
+ * address the resolver matches first.
  */
 export function getGatewayProviderSlug(provider: {
   id: string
@@ -56,14 +59,17 @@ export function getGatewayProviderSlug(provider: {
 }): string {
   if (!isUuidLikeProviderId(provider.id)) return provider.id
   const base = provider.name?.trim() || provider.presetProviderId?.trim() || provider.id
-  return slugifyGatewayProviderSegment(base)
+  const slugBase = slugifyGatewayProviderSegment(base).slice(0, 55).replace(/-+$/g, '') || 'provider'
+  const short = provider.id.replace(/-/g, '').slice(0, 8).toLowerCase()
+  if (slugBase.endsWith(`-${short}`)) return slugBase
+  return `${slugBase}-${short}`
 }
 
 /**
  * Deterministic `providerId → slug` map for a provider list. Sorted by id so
- * renames and additions resolve collisions the same way in every process.
- * All stable (non-UUID) raw ids are reserved first, so a custom provider named
- * e.g. `OpenAI` becomes `openai-2` instead of stealing `openai`.
+ * every process allocates the same way. Every addressable raw id (stable and
+ * UUID, case-insensitively) is reserved first, so a readable alias never
+ * shadows a raw `providerId:apiModelId` address the resolver matches first.
  */
 export function buildGatewayProviderSlugMap(
   providers: Array<{ id: string; name?: string | null; presetProviderId?: string | null }>
@@ -71,7 +77,8 @@ export function buildGatewayProviderSlugMap(
   const sorted = [...providers].sort((a, b) => a.id.localeCompare(b.id))
   const used = new Set<string>()
   for (const provider of sorted) {
-    if (!isUuidLikeProviderId(provider.id)) used.add(provider.id)
+    used.add(provider.id)
+    used.add(provider.id.toLowerCase())
   }
   const map = new Map<string, string>()
   for (const provider of sorted) {

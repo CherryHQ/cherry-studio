@@ -386,11 +386,16 @@ describe('api gateway model listing', () => {
       capabilities: []
     }
 
+    const allProviders = [
+      { id: uuidProviderId, name: 'mlx-serve', isEnabled: true },
+      { id: 'openai', name: 'OpenAI', isEnabled: true }
+    ]
+
     beforeEach(() => {
-      mocks.listProviders.mockReturnValue([
-        { id: uuidProviderId, name: 'mlx-serve', isEnabled: true },
-        { id: 'openai', name: 'OpenAI', isEnabled: true }
-      ])
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...allProviders]
+        return allProviders.filter((provider) => provider.isEnabled === query.enabled)
+      })
       mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
         if (providerId === uuidProviderId) return [uuidModel]
         return [
@@ -400,23 +405,25 @@ describe('api gateway model listing', () => {
       mocks.getProvider.mockImplementation((providerId: string) => {
         if (providerId === uuidProviderId) return { id: uuidProviderId, name: 'mlx-serve', isEnabled: true }
         if (providerId === 'openai') return { id: 'openai', name: 'OpenAI', isEnabled: true }
-        if (providerId === 'mlx-serve') return { id: uuidProviderId, name: 'mlx-serve', isEnabled: true }
         throw new Error(`Unknown provider ${providerId}`)
       })
     })
 
-    it('lists a UUID provider under its slugified name with the opaque id as legacyId', async () => {
+    it('lists a UUID provider under an owner-stable slug with the opaque id as legacyId', async () => {
       const catalog = await getGatewayModelCatalog()
       const entry = catalog.find(({ model }) => model.providerId === uuidProviderId)
-      expect(entry?.apiModel.id).toBe('mlx-serve:Qwen3-32B')
+      expect(entry?.apiModel.id).toBe('mlx-serve-fae1d752:Qwen3-32B')
       expect(entry?.legacyId).toBe(`${uuidProviderId}:Qwen3-32B`)
       expect(entry?.apiModel.owned_by).toBe('mlx-serve')
-      expect((await getModels()).data.map((model) => model.id)).toContain('mlx-serve:Qwen3-32B')
+      expect((await getModels()).data.map((model) => model.id)).toContain('mlx-serve-fae1d752:Qwen3-32B')
       expect((await getModels()).data.map((model) => model.id)).not.toContain(`${uuidProviderId}:Qwen3-32B`)
     })
 
     it('resolves both the readable slug and the legacy UUID address to the same model', async () => {
-      await expect(resolveGatewayModelAddress('mlx-serve:Qwen3-32B')).resolves.toMatchObject({
+      const catalog = await getGatewayModelCatalog()
+      const readableId = catalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id
+      expect(readableId).toBe('mlx-serve-fae1d752:Qwen3-32B')
+      await expect(resolveGatewayModelAddress(readableId as string)).resolves.toMatchObject({
         providerId: uuidProviderId,
         uniqueModelId: uuidModel.id
       })

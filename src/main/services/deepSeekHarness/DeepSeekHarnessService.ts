@@ -28,7 +28,7 @@ import {
 } from '@shared/types/codeCli'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { ManagedToolStatus, ManagedToolStatusState } from '@shared/types/managedTool'
-import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { buildGatewayProviderSlugMap, formatGatewayModelId, getGatewayProviderSlug } from '@shared/utils/apiGateway'
 import { isNonChatModel } from '@shared/utils/model'
 import { isLoginBasedProvider } from '@shared/utils/provider'
 import { redactLiteral, redactSecretText } from '@shared/utils/redaction'
@@ -493,8 +493,27 @@ export class DeepSeekHarnessService extends BaseService {
   }
 
   private resolveGatewayTarget(uniqueModelId: UniqueModelId): GatewayTarget {
-    const { providerId, modelId, model } = this.resolveModel(uniqueModelId)
-    return { model, modelId: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
+    const { providerId, modelId, provider, model } = this.resolveModel(uniqueModelId)
+    // The gateway patch catalog (`getGatewayModelCatalog`) advertises the readable
+    // slug address, so the launch target must use the same slug — otherwise the live
+    // model-switch exact match misses and the idle connection rebuilds.
+    let slug: string
+    try {
+      slug =
+        buildGatewayProviderSlugMap(providerService.list({})).get(providerId) ??
+        getGatewayProviderSlug({
+          id: provider.id,
+          name: provider.name,
+          presetProviderId: provider.presetProviderId
+        })
+    } catch {
+      slug = getGatewayProviderSlug({
+        id: provider.id,
+        name: provider.name,
+        presetProviderId: provider.presetProviderId
+      })
+    }
+    return { model, modelId: formatGatewayModelId(slug, model.apiModelId ?? modelId) }
   }
 
   private async resolveProjection(input: DeepSeekHarnessStartInput): Promise<DeepSeekHarnessProjection> {

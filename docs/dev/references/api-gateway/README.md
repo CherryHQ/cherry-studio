@@ -251,10 +251,12 @@ guard, described below.
 The model in every chat/messages/responses body is `"<provider>:<modelId>"`
 (split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`. The provider
 segment is the human-readable gateway slug: stable registry ids verbatim
-(`openai`, `anthropic`), and the slugified provider name for manually added
-(UUID) providers (e.g. `work-provider:claude-sonnet` instead of
-`12345678-…:claude-sonnet`). The legacy opaque `providerId:apiModelId` address
-remains routable as an alias, so existing clients keep working. Segments never
+(`openai`, `anthropic`), and the slugified provider name plus a short owner
+suffix for manually added (UUID) providers (e.g. `work-provider-fae1d752:model`
+instead of `12345678-…:model`). The suffix keeps the address bound to its
+owner: adding, renaming, or disabling a sibling never reassigns it. The legacy
+opaque `providerId:apiModelId` address remains routable as an alias and stays
+stable for persistence, so existing clients keep working. Segments never
 contain `:` or `@`, and the machine hostname never appears in the id.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
