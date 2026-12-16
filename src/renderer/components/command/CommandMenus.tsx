@@ -36,7 +36,7 @@ import {
 } from '@renderer/hooks/command'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { ipcApi } from '@renderer/ipc'
-import { getCommandShortcutLabel, hasStaticMenuContributions } from '@renderer/utils/command'
+import { hasStaticMenuContributions, resolveCommandPresentationKeybinding } from '@renderer/utils/command'
 import { isMac, platform } from '@renderer/utils/platform'
 import type {
   MenuLocation,
@@ -47,6 +47,7 @@ import type {
   SupportedPlatform
 } from '@shared/types/command'
 import { type CommandId, findKeybindingRule, resolveMenuPresentationMode } from '@shared/utils/command'
+import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 type CommandIconRenderer = (iconKey: string | undefined) => React.ReactNode
 
@@ -379,16 +380,21 @@ type CommandContextMenuProps = {
 function useResolveExtraItemShortcutLabels() {
   const context = useCommandContextReader()
   const shortcutPreferences = useCommandShortcutPreferences()
-  const resolveShortcutLabel = useCallback(
-    (command: CommandId) => {
+  const resolveShortcutPresentation = useCallback(
+    (command: CommandId): { shortcutLabel?: string; accelerator?: string } => {
       const rule = findKeybindingRule(command)
       const preference = rule ? shortcutPreferences[command] : undefined
-
-      return getCommandShortcutLabel(command, preference, {
+      const resolved = resolveCommandPresentationKeybinding(command, preference, {
         context,
-        isMac,
         platform: platform as SupportedPlatform
       })
+      if (!resolved?.enabled || !resolved.binding.length) {
+        return {}
+      }
+      return {
+        shortcutLabel: formatShortcutDisplay(resolved.binding, isMac) || undefined,
+        accelerator: resolved.accelerator || undefined
+      }
     },
     [context, shortcutPreferences]
   )
@@ -409,15 +415,17 @@ function useResolveExtraItemShortcutLabels() {
             return item
           }
 
+          const resolvedShortcut = resolveShortcutPresentation(item.shortcutCommand)
           return {
             ...item,
-            shortcutLabel: item.shortcutLabel || resolveShortcutLabel(item.shortcutCommand) || undefined
+            shortcutLabel: item.shortcutLabel || resolvedShortcut.shortcutLabel,
+            accelerator: item.accelerator || resolvedShortcut.accelerator
           }
         })
 
       return resolve(items)
     },
-    [resolveShortcutLabel]
+    [resolveShortcutPresentation]
   )
 }
 

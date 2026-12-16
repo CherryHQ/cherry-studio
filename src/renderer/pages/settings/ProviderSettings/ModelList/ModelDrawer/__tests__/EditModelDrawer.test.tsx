@@ -47,7 +47,7 @@ vi.mock('react-i18next', async (importOriginal) => {
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const actual = await importOriginal<object>()
   const React = await import('react')
-  const SelectContext = React.createContext<{ onValueChange?: (value: string) => void }>({})
+  const SelectContext = React.createContext<{ value?: string; onValueChange?: (value: string) => void }>({})
 
   return {
     ...actual,
@@ -65,9 +65,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     WarnTooltip: () => <span>warn</span>,
     // Radix's select cannot be opened in jsdom, so the option list is flattened
     // into buttons to make the currency switch clickable.
-    Select: ({ children, onValueChange }: any) => <SelectContext value={{ onValueChange }}>{children}</SelectContext>,
+    Select: ({ children, value, onValueChange }: any) => (
+      <SelectContext value={{ value, onValueChange }}>{children}</SelectContext>
+    ),
     SelectTrigger: ({ children, ...props }: any) => <div {...props}>{children}</div>,
-    SelectValue: () => null,
+    SelectValue: () => React.use(SelectContext).value,
     SelectContent: ({ children }: any) => <div>{children}</div>,
     SelectItem: ({ children, value }: any) => {
       const { onValueChange } = React.use(SelectContext)
@@ -267,7 +269,7 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
   })
 
-  it('keeps unentered token rates unknown and saves an explicit zero', async () => {
+  it('keeps an unset token rate unknown on underflow and saves an explicit zero', async () => {
     const user = userEvent.setup()
     render(
       <EditModelDrawer
@@ -283,6 +285,11 @@ describe('EditModelDrawer', () => {
     await user.click(input)
     await user.tab()
     expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.type(input, '-1e-324')
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveValue('')
 
     await user.type(input, '2')
     await user.tab()
@@ -823,6 +830,30 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock).not.toHaveBeenCalled()
   })
 
+  it('stops token price stepping at zero without reporting an invalid rate on blur', async () => {
+    const user = userEvent.setup()
+    const model = {
+      ...modelWithFullPricing,
+      pricing: {
+        input: { perMillionTokens: 0, currency: CURRENCY.USD },
+        output: { perMillionTokens: 2, currency: CURRENCY.USD }
+      }
+    }
+    render(<EditModelDrawer providerId="openai" model={model} open onClose={vi.fn()} />)
+    const input = screen.getByRole('spinbutton', { name: 'models.price.input' })
+
+    await user.click(input)
+    await user.keyboard('{ArrowUp}')
+    expect(input).toHaveValue('1')
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    await user.tab()
+
+    expect(input).toHaveValue('0')
+    expect(input).toHaveAttribute('aria-valuemin', '0')
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('rejects a negative unknown input price but saves explicit zero and clearing', async () => {
     const user = userEvent.setup()
     const model = {
@@ -1018,17 +1049,26 @@ describe('EditModelDrawer', () => {
     })
   })
 
-  it('rejects a negative price before a new tier has a boundary and saves the corrected tier', async () => {
+  it('keeps the saved currency until an invalid new tier is corrected and the currency is selected again', async () => {
     const user = userEvent.setup()
     const model = { ...modelWithFullPricing, pricing: undefined }
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
     await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
     const price = screen.getByLabelText('models.price.input, tier 2')
-    await user.type(price, '-0.1')
+    await user.type(price, '-0.25')
     await user.tab()
 
     expect.soft(updateModelMock).not.toHaveBeenCalled()
     expect(price).toHaveAttribute('aria-invalid', 'true')
+    expect(price).toHaveAccessibleDescription('models.price.validation_price')
+
+    await user.click(screen.getByLabelText('currency-¥'))
+    const currency = screen.getByLabelText('models.price.currency')
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect.soft(currency).toHaveTextContent('$')
+    expect.soft(screen.queryAllByText('$ / models.price.million_tokens')).toHaveLength(8)
+    expect.soft(currency).toHaveAttribute('aria-invalid', 'true')
+    expect(currency).toHaveAccessibleDescription('models.price.currency_save_blocked')
     expect(price).toHaveAccessibleDescription('models.price.validation_price')
 
     await user.clear(price)
@@ -1037,8 +1077,47 @@ describe('EditModelDrawer', () => {
     await user.tab()
 
     expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers).toMatchObject([
-      { minInputTokens: 100_000, input: { perMillionTokens: 1.5 } }
+      { minInputTokens: 100_000, input: { perMillionTokens: 1.5, currency: CURRENCY.USD } }
     ])
+    expect(currency).toHaveAttribute('aria-invalid', 'false')
+    expect(currency).not.toHaveAccessibleDescription()
+    await user.click(screen.getByLabelText('currency-¥'))
+    expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers[0].input.currency).toBe(CURRENCY.CNY)
+    expect(currency).toHaveTextContent('¥')
+    expect(screen.getAllByText('¥ / models.price.million_tokens')).toHaveLength(8)
+  })
+
+  it('keeps a negative price error on its own tier when an earlier tier is removed', async () => {
+    const user = userEvent.setup()
+    render(
+      <EditModelDrawer
+        providerId="openai"
+        open
+        onClose={vi.fn()}
+        model={{ ...makePricingModel(), pricing: basePricing }}
+      />
+    )
+    const add = screen.getByRole('button', { name: 'models.price.add_tier' })
+    await user.click(add)
+    await user.click(add)
+    await user.click(add)
+    const input = (index: number) => screen.getByLabelText(`models.price.input, tier ${index}`)
+    await user.clear(input(3))
+    await user.type(input(3), '-0.25')
+    await user.tab()
+
+    expect(input(2)).toHaveAttribute('aria-invalid', 'false')
+    expect(input(3)).toHaveAttribute('aria-invalid', 'true')
+    expect(input(3)).toHaveAccessibleDescription('models.price.validation_price')
+    expect(input(4)).toHaveAttribute('aria-invalid', 'false')
+
+    await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
+    expect(screen.getByLabelText('models.price.input')).toHaveAttribute('aria-invalid', 'false')
+    expect(input(2)).toHaveValue('-0.25')
+    expect(input(2)).toHaveAttribute('aria-invalid', 'true')
+    expect(input(2)).toHaveAccessibleDescription('models.price.validation_price')
+    expect(input(3)).toHaveAttribute('aria-invalid', 'false')
+    expect(updateModelMock).not.toHaveBeenCalled()
   })
 
   it('keeps a saved unknown-rate tier when its threshold is cleared, blocks currency commits, reloads it, and preserves unestimable usage pricing', async () => {
@@ -1065,7 +1144,10 @@ describe('EditModelDrawer', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
 
     await user.click(screen.getByLabelText('currency-¥'))
-    expect(screen.getByRole('alert')).toHaveTextContent('models.price.validation_min_input_tokens')
+    expect(threshold).toHaveAccessibleDescription('models.price.validation_min_input_tokens')
+    expect(screen.getByLabelText('models.price.currency')).toHaveAccessibleDescription(
+      'models.price.currency_save_blocked'
+    )
     expect(updateModelMock).toHaveBeenCalledTimes(1)
 
     view.unmount()
@@ -1089,6 +1171,8 @@ describe('EditModelDrawer', () => {
     await user.tab()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(updateModelMock).toHaveBeenCalledTimes(2)
+    expect(updateModelMock.mock.lastCall?.[2].pricing.input.currency).toBe(CURRENCY.USD)
+    await user.click(screen.getByLabelText('currency-¥'))
     expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers).toEqual([
       {
         minInputTokens: 2000,
@@ -1098,7 +1182,7 @@ describe('EditModelDrawer', () => {
     ])
 
     await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
-    expect(updateModelMock).toHaveBeenCalledTimes(3)
+    expect(updateModelMock).toHaveBeenCalledTimes(4)
     expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
       input: { perMillionTokens: 2, currency: CURRENCY.CNY },
       output: { perMillionTokens: 5, currency: CURRENCY.CNY }

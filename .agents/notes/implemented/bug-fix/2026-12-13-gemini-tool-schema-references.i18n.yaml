@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-gemini-tool-schema-references.md
+2026-12-13-gemini-tool-schema-references.md: 6a1893a26878b2f2f4f3bcb40efc49667ef015f3
+2026-12-13-gemini-tool-schema-references.zh.md: 7349c7dd1ec0613edfd58a351d8803576375cfab

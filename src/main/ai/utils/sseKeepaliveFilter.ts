@@ -5,96 +5,135 @@ const KEEPALIVE_COMPACT = 'data:: keepalive'
 const MAX_HELD_CHARS = 256
 const OMITTED_KEEPALIVE_COMMENT = ': <omitted keepalive>\n'
 
-function keepaliveTransform() {
+const SSE_KEEPALIVE_RESPONSE_META = Symbol('sseKeepaliveResponseMeta')
+
+export interface SseKeepaliveResponseMeta {
+  readonly originalHeaders: Headers
+  readonly wasBodyRewritten: () => boolean
+  readonly isCompleted: () => boolean
+}
+
+export function getSseKeepaliveResponseMeta(response: Response): SseKeepaliveResponseMeta | undefined {
+  return (response as Response & { [SSE_KEEPALIVE_RESPONSE_META]?: SseKeepaliveResponseMeta })[
+    SSE_KEEPALIVE_RESPONSE_META
+  ]
+}
+
+function trackResponse(originalHeaders: Headers) {
+  const progress = { inputBytes: 0, outputBytes: 0, keepaliveOmitted: false, completed: false }
+  const meta: SseKeepaliveResponseMeta = {
+    originalHeaders,
+    wasBodyRewritten: () => progress.keepaliveOmitted || progress.inputBytes !== progress.outputBytes,
+    isCompleted: () => progress.completed
+  }
+  return { progress, meta }
+}
+
+function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progress']) {
+  const decoder = new TextDecoder()
+  const encoder = new TextEncoder()
   let state: 'event-start' | 'leading-comment' | 'matching-line' | 'after-keepalive' | 'passthrough' = 'event-start'
   let held = ''
   let atLineStart = true
   let previousCr: 'forward' | 'hold' | 'omit' | undefined
 
-  const transformer: Transformer<string, string> & { cancel(): void } = {
-    transform(chunk, controller) {
-      if (!chunk) return
-      if ((state === 'passthrough' || state === 'leading-comment') && !chunk.includes('\n') && !chunk.includes('\r')) {
-        previousCr = undefined
-        atLineStart = false
-        controller.enqueue(chunk)
-        return
+  function filter(chunk: string) {
+    if (!chunk) return ''
+    if ((state === 'passthrough' || state === 'leading-comment') && !chunk.includes('\n') && !chunk.includes('\r')) {
+      previousCr = undefined
+      atLineStart = false
+      return chunk
+    }
+
+    let out = ''
+    for (let i = 0; i < chunk.length; i++) {
+      const ch = chunk[i]
+      // A split CRLF belongs to the same line, including a replaced blank delimiter.
+      const cr = previousCr
+      previousCr = undefined
+      if (cr && ch === '\n') {
+        if (cr === 'hold') held += ch
+        if (cr === 'forward') out += ch
+        continue
       }
 
-      let out = ''
-      for (let i = 0; i < chunk.length; i++) {
-        const ch = chunk[i]
-        // A split CRLF belongs to the same line, including a replaced blank delimiter.
-        const cr = previousCr
-        previousCr = undefined
-        if (cr && ch === '\n') {
-          if (cr === 'hold') held += ch
-          if (cr === 'forward') out += ch
+      const eol = ch === '\r' || ch === '\n'
+      if (ch === '\r') previousCr = 'forward'
+      if (state === 'event-start') {
+        if (ch === 'd') state = 'matching-line'
+        else if (ch === ':') state = 'leading-comment'
+        else if (!eol) state = 'passthrough'
+      }
+
+      if (state === 'matching-line') {
+        if (eol && (held === KEEPALIVE_SPACED || held === KEEPALIVE_COMPACT)) {
+          state = 'after-keepalive'
+          atLineStart = true
+          held += ch
+          if (ch === '\r') previousCr = 'hold'
           continue
         }
-
-        const eol = ch === '\r' || ch === '\n'
-        if (ch === '\r') previousCr = 'forward'
-        if (state === 'event-start') {
-          if (ch === 'd') state = 'matching-line'
-          else if (ch === ':') state = 'leading-comment'
-          else if (!eol) state = 'passthrough'
+        const candidate = held + ch
+        if (KEEPALIVE_SPACED.startsWith(candidate) || KEEPALIVE_COMPACT.startsWith(candidate)) {
+          held = candidate
+          continue
         }
-
-        if (state === 'matching-line') {
-          if (eol && (held === KEEPALIVE_SPACED || held === KEEPALIVE_COMPACT)) {
-            state = 'after-keepalive'
-            atLineStart = true
-            held += ch
-            if (ch === '\r') previousCr = 'hold'
-            continue
-          }
-          const candidate = held + ch
-          if (KEEPALIVE_SPACED.startsWith(candidate) || KEEPALIVE_COMPACT.startsWith(candidate)) {
-            held = candidate
-            continue
-          }
-          out += held
+        out += held
+        held = ''
+        state = 'passthrough'
+        atLineStart = false
+      } else if (state === 'after-keepalive') {
+        if (atLineStart && eol) {
+          // The colon dispatches a preceding CR-only event and identifies the omission in HTTP traces.
+          out += OMITTED_KEEPALIVE_COMMENT
+          if (progress) progress.keepaliveOmitted = true
           held = ''
-          state = 'passthrough'
-          atLineStart = false
-        } else if (state === 'after-keepalive') {
-          if (atLineStart && eol) {
-            // The colon dispatches a preceding CR-only event and identifies the omission in HTTP traces.
-            out += OMITTED_KEEPALIVE_COMMENT
-            held = ''
-            state = 'event-start'
-            if (ch === '\r') previousCr = 'omit'
-            continue
-          }
-          if ((!atLineStart || ch === ':') && (held.length < MAX_HELD_CHARS || eol)) {
-            held += ch
-            atLineStart = eol
-            if (ch === '\r') previousCr = 'hold'
-            continue
-          }
-          // Preserve ambiguous events intact if another field appears or trailing comments overflow.
-          out += held
-          held = ''
-          state = 'passthrough'
+          state = 'event-start'
+          if (ch === '\r') previousCr = 'omit'
+          continue
         }
-
-        if (eol) {
-          out += ch
-          if (state === 'leading-comment' || atLineStart) state = 'event-start'
-          atLineStart = true
-        } else {
-          atLineStart = false
-          const start = i
-          while (i + 1 < chunk.length && chunk[i + 1] !== '\r' && chunk[i + 1] !== '\n') i++
-          out += chunk.slice(start, i + 1)
+        if ((!atLineStart || ch === ':') && (held.length < MAX_HELD_CHARS || eol)) {
+          held += ch
+          atLineStart = eol
+          if (ch === '\r') previousCr = 'hold'
+          continue
         }
+        // Preserve ambiguous events intact if another field appears or trailing comments overflow.
+        out += held
+        held = ''
+        state = 'passthrough'
       }
-      if (out) controller.enqueue(out)
+
+      if (eol) {
+        out += ch
+        if (state === 'leading-comment' || atLineStart) state = 'event-start'
+        atLineStart = true
+      } else {
+        atLineStart = false
+        const start = i
+        while (i + 1 < chunk.length && chunk[i + 1] !== '\r' && chunk[i + 1] !== '\n') i++
+        out += chunk.slice(start, i + 1)
+      }
+    }
+    return out
+  }
+
+  function emit(text: string, controller: TransformStreamDefaultController<Uint8Array>) {
+    if (!text) return
+    const bytes = encoder.encode(text)
+    if (progress) progress.outputBytes += bytes.byteLength
+    controller.enqueue(bytes)
+  }
+
+  const transformer: Transformer<Uint8Array, Uint8Array> & { cancel(): void } = {
+    transform(chunk, controller) {
+      if (progress) progress.inputBytes += chunk.byteLength
+      emit(filter(decoder.decode(chunk, { stream: true })), controller)
     },
     flush(controller) {
-      if (held) controller.enqueue(held)
+      emit(filter(decoder.decode()) + held, controller)
       held = ''
+      if (progress) progress.completed = true
     },
     cancel() {
       held = ''
@@ -110,12 +149,13 @@ export function withSseKeepaliveFilter(baseFetch: FetchFunction): FetchFunction 
     if (!response.ok || !response.body || mediaType !== 'text/event-stream') return response
 
     const headers = new Headers(response.headers)
+    const tracking =
+      headers.has('content-length') || headers.has('content-encoding') ? trackResponse(new Headers(headers)) : undefined
     headers.delete('content-length')
     headers.delete('content-encoding')
-    const body = response.body
-      .pipeThrough(new TextDecoderStream())
-      .pipeThrough(keepaliveTransform())
-      .pipeThrough(new TextEncoderStream())
-    return new Response(body, { status: response.status, statusText: response.statusText, headers })
+    const body = response.body.pipeThrough(keepaliveTransform(tracking?.progress))
+    const filtered = new Response(body, { status: response.status, statusText: response.statusText, headers })
+    if (tracking) Object.defineProperty(filtered, SSE_KEEPALIVE_RESPONSE_META, { value: tracking.meta })
+    return filtered
   }
 }

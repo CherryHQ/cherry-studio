@@ -1106,11 +1106,12 @@ export class TerminalHost {
     const resource = this.queryResource(input)
     const query = resource.searches.get(input.viewId)
     const revision = resource.searchRevisions.get(input.viewId) ?? -1
-    if (query?.queryRevision === input.queryRevision) {
-      query.close()
-      if (input.queryRevision < revision) resource.searches.delete(input.viewId)
-    }
+    const nextRevision = Math.max(revision, input.queryRevision)
     if (input.queryRevision > revision) resource.searchRevisions.set(input.viewId, input.queryRevision)
+    if (query && query.queryRevision <= input.queryRevision) {
+      query.close()
+      if (query.queryRevision < nextRevision) resource.searches.delete(input.viewId)
+    }
   }
 
   detachView(host: TerminalHostIdentity, id: TerminalResourceId, viewId: string): void {

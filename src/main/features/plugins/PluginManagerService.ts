@@ -1090,26 +1090,37 @@ export class PluginManagerService extends BaseService {
       return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata, projectedIndex))
     }
 
+    const lock = this.getPluginLock(row.id)
+    const waitedForLock = lock.isLocked()
     // Serialize cold disk reads per plugin so in-flight swaps/rollbacks cannot poison metadataCache.
-    return this.getPluginLock(row.id).runExclusive(async () => {
+    return lock.runExclusive(async () => {
       const current = pluginInstallationService.getById(row.id)
       if (!current) return null
 
+      // Discard the pre-lock snapshot if a concurrent mutation may have updated projected DB rows.
+      const effectiveProjectedIndex =
+        waitedForLock || current.digest !== row.digest || current.updatedAt !== row.updatedAt
+          ? undefined
+          : projectedIndex
+
       const cachedAfterLock = this.metadataCache.get(current.id)
       if (cachedAfterLock && cachedAfterLock.digest === current.digest) {
-        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, cachedAfterLock.metadata, projectedIndex))
+        return buildCatalogItem(
+          current,
+          this.hydrateProjectedIds(current.id, cachedAfterLock.metadata, effectiveProjectedIndex)
+        )
       }
 
       const packageDir = application.getPath('feature.plugins.packages', current.id)
       const dataDir = application.getPath('feature.plugins.data', current.id)
-      const hasProjectedSkillsOverride = projectedIndex
-        ? (projectedIndex.get(current.id)?.hasProjectedSkills ?? false)
+      const hasProjectedSkillsOverride = effectiveProjectedIndex
+        ? (effectiveProjectedIndex.get(current.id)?.hasProjectedSkills ?? false)
         : undefined
       try {
         const parsed = await this.parseInstalledPackage(current.id, packageDir, dataDir, hasProjectedSkillsOverride)
         const metadata = toCatalogMetadata(parsed)
         this.metadataCache.set(current.id, { digest: current.digest, metadata })
-        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata, projectedIndex))
+        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata, effectiveProjectedIndex))
       } catch (error) {
         logger.warn('Failed to parse installed plugin package metadata from disk', {
           pluginId: current.id,

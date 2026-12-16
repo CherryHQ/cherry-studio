@@ -308,7 +308,10 @@ function applyTaskLedgerPart(
     state.planMessageId ??= messageId
     const existing = taskMap.get(id)
     const status = normalizeTaskStatus(inputRecord.status)
-    const content = getTaskTitle(inputRecord, existing?.content ?? id) ?? existing?.content ?? id
+    // Description and spinner text can supply a missing title, but they do not rename a task.
+    const titleSource =
+      existing && existing.content !== id ? { subject: inputRecord.subject, task: inputRecord.task } : inputRecord
+    const content = getTaskTitle(titleSource) ?? existing?.content ?? id
     const activeForm = getTaskActiveText(inputRecord) ?? existing?.activeForm
     taskMap.set(id, {
       id,

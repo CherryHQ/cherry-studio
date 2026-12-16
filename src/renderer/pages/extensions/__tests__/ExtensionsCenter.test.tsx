@@ -467,6 +467,47 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it.each([
+    { manifestSource: 'SKILL.md', hasServer: false, title: 'Review skill' },
+    { manifestSource: 'plugin.json', hasServer: false, title: 'Review Plugin' },
+    { manifestSource: 'SKILL.md', hasServer: true, title: 'Review Plugin' }
+  ])(
+    'reviews $manifestSource with server=$hasServer as $title in Skills',
+    async ({ manifestSource, hasServer, title }) => {
+      const user = userEvent.setup()
+      mocks.ipcRequest.mockResolvedValueOnce({
+        previewId: 'local-preview',
+        pluginId: 'weather',
+        name: 'weather',
+        version: '1.0.0',
+        digest: 'sha256:weather',
+        source: 'local',
+        sourceUrl: null,
+        manifestSource,
+        isUpgrade: false,
+        existingVersion: null,
+        display: { displayName: 'Weather' },
+        skills: [{ id: 'weather', name: 'Weather', relativeDir: '.' }],
+        mcpServers: hasServer ? [{ key: 'forecast', name: 'Forecast', type: 'stdio', command: 'forecast' }] : [],
+        diagnostics: []
+      })
+      render(<InstallExtensionDialog open scope="skill" onOpenChange={vi.fn()} />)
+      await user.click(screen.getByRole('tab', { name: 'Local Folder' }))
+      await user.type(screen.getByRole('textbox', { name: 'Local Folder' }), '/tmp/weather')
+      await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+      const dialog = await screen.findByRole('dialog', { name: title })
+      expect(dialog).toHaveAccessibleDescription(
+        title === 'Review skill'
+          ? 'Review this skill before installing it.'
+          : 'Review the components this plugin package will add before installing.'
+      )
+      if (hasServer) expect(within(dialog).getByText('Forecast')).toBeVisible()
+      await user.click(within(dialog).getByRole('button', { name: 'Back' }))
+      expect(screen.getByRole('dialog', { name: 'Install skill' })).toBeVisible()
+    }
+  )
+
   it('rejects mcp.json and omits MCP formats when InstallExtensionDialog is scoped to skill', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()

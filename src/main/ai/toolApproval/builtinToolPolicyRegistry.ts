@@ -45,25 +45,15 @@ import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { listBrowserToolPolicies } from './browserToolPolicy'
 
 export type BuiltinToolApproval = 'auto' | 'required' | 'delegation'
 export type BuiltinToolBypassApproval = 'lift' | 'enforce'
 
-/** The Cherry-owned MCP servers. Which of them a session mounts is the runtime's call. */
-export const CHERRY_MCP_SERVER = {
-  CHERRY_TOOLS: 'cherry-tools',
-  BROWSER: 'browser',
-  COMPUTER: 'computer',
-  AUTOMATION: 'automation',
-  AGENT_MEMORY: 'agent-memory',
-  SKILLS: 'skills',
-  MCP_MANAGER: 'mcp-manager',
-  ASSISTANT: 'assistant',
-  ASSISTANT_FILES: 'assistant-files',
-  DOCTOR: 'doctor'
-} as const
+/** Re-export shared Cherry MCP server identifiers for approval-layer consumers. */
+export { CHERRY_MCP_SERVER }
 
 export interface BuiltinToolPolicyEntry {
   readonly serverName: string

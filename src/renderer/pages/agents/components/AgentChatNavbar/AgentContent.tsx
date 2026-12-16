@@ -28,7 +28,7 @@ const AgentContent = ({
   const showSidebar = sidebarOpen ?? preferredShowSidebar
 
   return (
-    <div className="flex w-full justify-between">
+    <div className="flex w-full min-w-0 justify-between">
       <div data-navbar-left-occupant className="flex min-w-0 flex-1 items-center">
         {showSidebarControls && (
           <ConversationSidebarToggleButton
