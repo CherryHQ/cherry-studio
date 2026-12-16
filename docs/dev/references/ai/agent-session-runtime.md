@@ -200,9 +200,11 @@ complete. The receiving Agent relays the report in one turn. The renderer shows 
 delivery as a one-line marker linked to the run record, never the report text.
 
 The run's audit row links the delivery in the transaction that accepts it
-(`report: 'pending'`) and settles with the relay turn: `relayed` after a successful
-turn, otherwise `relay-failed`, which also covers a relay that failed admission and a
-conversation deleted before the relay. A report whose delivery is not accepted is
+(`report: 'pending'`) and settles with the relay turn: `relayed` when the turn succeeds
+or is stopped or interrupted, because the report already reached the conversation,
+and `relay-failed` when the turn fails, when the relay failed admission, or when the
+conversation or its Agent is deleted before the relay. A report whose delivery is not
+accepted is
 `undelivered` and stays only in the run session. Channels
 the task subscribes for its Agent receive the relay reply; the run's own stream
 reaches no channel. A run failure still sends the `[Task failed]` notice.

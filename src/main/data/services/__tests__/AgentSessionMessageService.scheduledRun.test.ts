@@ -153,10 +153,11 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     return report
   }
 
+  // A stopped relay leaves the report in the conversation, so only a failed turn records a failure.
   it.each([
     ['a relay turn that succeeds', 'success', 'relayed'],
     ['a relay turn that fails', 'failed', 'relay-failed'],
-    ['a stopped relay turn', 'interrupted', 'relay-failed']
+    ['a stopped relay turn', 'interrupted', 'relayed']
   ] as const)('settles the report state with %s', (_case, outcome, expected) => {
     const report = relay(outcome === 'success' ? 'success' : 'error')
 
@@ -178,10 +179,13 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     expect(auditRow()?.report).toBe('relay-failed')
   })
 
-  it('records a report whose conversation is deleted before its relay as failed', () => {
+  it.each([
+    ['conversation', 'prepareSessionDeletionTx'],
+    ['Agent', 'prepareRetainedSessionAgentDeletionTx']
+  ] as const)('records a report whose %s is deleted before its relay as failed', (_case, prepare) => {
     acceptReport()
 
-    application.get('DbService').withWriteTx((tx) => agentSessionMessageService.prepareSessionDeletionTx(tx, ['bound']))
+    application.get('DbService').withWriteTx((tx) => agentSessionMessageService[prepare](tx, ['bound']))
 
     expect(auditRow()?.report).toBe('relay-failed')
   })

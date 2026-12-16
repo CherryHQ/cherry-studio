@@ -3990,7 +3990,10 @@ export class AgentSessionMessageService {
     return saved
   }
 
-  /** A delivery that carries a task run's report settles the run's report state with it. */
+  /**
+   * A delivery that carries a task run's report settles the run's report state with it. A relay the
+   * user stopped or the app interrupted counts as relayed, because the report reached the conversation.
+   */
   private settleScheduledRunReportTx(
     tx: DbOrTx,
     delivery: AgentSessionDeliveryEnvelope,
@@ -4000,7 +4003,7 @@ export class AgentSessionMessageService {
       agentTaskRunService.recordReportOutcomeTx(
         tx,
         delivery.scheduledRun.runId,
-        outcome === 'success' ? 'relayed' : 'relay-failed'
+        outcome === 'failed' ? 'relay-failed' : 'relayed'
       )
   }
 
@@ -4418,7 +4421,8 @@ export class AgentSessionMessageService {
     const error = { code: 'TARGET_SESSION_DELETED', message: 'Target Session was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
-      this.settleScheduledRunReportTx(tx, request.delivery, 'interrupted')
+      // The report's conversation is going away, so its relay can never finish.
+      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       tx.update(sessionMessagesTable)
         .set({
           deliveryStatus: 'failed',
@@ -4501,7 +4505,8 @@ export class AgentSessionMessageService {
     const error = { code: AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_AGENT_DELETED, message: 'Target Agent was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
-      this.settleScheduledRunReportTx(tx, request.delivery, 'interrupted')
+      // Without its Agent the report's relay can never finish.
+      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       const failedRequest = tx
         .update(sessionMessagesTable)
         .set({
