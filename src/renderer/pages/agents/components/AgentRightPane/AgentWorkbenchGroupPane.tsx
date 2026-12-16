@@ -30,7 +30,7 @@ import { getFileIconName } from '@renderer/utils/fileIconName'
 import { cn } from '@renderer/utils/style'
 
 import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceHeaderSlot'
-import { useAgentWorkbench, type WorkbenchOpenTab } from './AgentWorkbenchContext'
+import { useAgentWorkbench, WorkbenchToolIcon, type WorkbenchOpenTab } from './AgentWorkbenchContext'
 import { WorkbenchHeaderTrailing } from './AgentWorkbenchHeader'
 import { AgentWorkbenchLauncher } from './AgentWorkbenchLauncher'
 import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
@@ -156,7 +156,7 @@ function getTabIconAndStatus(
       return {
         title: tab.label,
         path: tab.label,
-        icon: <PluginIcon className="size-3.5 shrink-0" />
+        icon: <WorkbenchToolIcon icon={PluginIcon} pluginId={tab.pluginId} className="size-3.5 shrink-0" />
       }
     }
   }

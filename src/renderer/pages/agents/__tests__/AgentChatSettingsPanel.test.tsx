@@ -9,6 +9,7 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as TabHooks from '@renderer/hooks/tab'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import AgentChat from '../AgentChat'
@@ -433,6 +434,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
@@ -872,6 +874,7 @@ describe('AgentChat workspace environment', () => {
   })
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false

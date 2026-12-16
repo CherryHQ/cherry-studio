@@ -141,6 +141,8 @@ UI 容器声明每个 slot 的 ID、接受的贡献形状、作用域、顺序�
 
 第一个完整例子是工具预览：运行时事实 → 客户端工具模型 → 按 `(kind, version, schema)` 选择预览 → 内置或隔离插件视图。未知类型、schema 不匹配、插件停用和渲染失败时，保留宿主拥有的基础输入/输出/状态视图。预览代码不能判定执行完成或批准工具。
 
+关于渲染层如何将 `CommandService`、`MenuRegistryService` + `ContextKeyStore` 与通用 `ExtensionPoint<T>` 统一收口（退役 `ActionRegistry` 并把 `agentDiffSourcePoint` 等纯数据源移出 `Slot` 语义）、`@cherrystudio/protocol` / `plugin-sdk` / `src/renderer` 依赖边界，以及执行分级 / Hook / HostBridge 护栏的具体设计，参见[统一渲染层 Contribution 内核](2026-12-16-renderer-contribution-architecture.md)。
+
 ### 4. 页面、MiniApp 与 MCP Apps
 
 视图包含来源和位置。来源是打包 HTML/资源或 MCP App 资源；位置包括内联结果、面板、完整页面和文件预览。两种来源共享视图生命周期和授权上下文，协议适配保留各自加载与消息语义。打包页面不需要仅为渲染而启动 MCP server。

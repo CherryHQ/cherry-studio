@@ -401,9 +401,11 @@ export class McpRuntimeService extends BaseService {
     )
       return
 
+    const now = Date.now()
+    const lastCheckedAt = current && now <= current.lastCheckedAt ? current.lastCheckedAt + 1 : now
     cacheService.setShared(key, {
       state,
-      lastCheckedAt: Date.now(),
+      lastCheckedAt,
       ...(lastError !== undefined ? { lastError } : {}),
       ...(authorizing ? { authorizing } : {}),
       ...(authRequired ? { authRequired } : {})
@@ -1695,6 +1697,14 @@ export class McpRuntimeService extends BaseService {
     try {
       await this.getOrCreateConnection(server, requestContext ?? null)
       await catalog.refreshTools(server.id)
+      if (
+        !this.stopping &&
+        !this.removedServerIds.has(server.id) &&
+        this.serverCloseGenerations.get(server.id) === closeGeneration
+      ) {
+        this._onCatalogChanged.fire({ serverId: server.id, kind: 'prompts' })
+        this._onCatalogChanged.fire({ serverId: server.id, kind: 'resources' })
+      }
     } catch (error) {
       if (
         !this.stopping &&

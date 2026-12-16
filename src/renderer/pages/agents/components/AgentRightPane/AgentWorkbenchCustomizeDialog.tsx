@@ -14,7 +14,7 @@ import {
 } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
-import { useAgentWorkbench, type WorkbenchToolItem } from './AgentWorkbenchContext'
+import { useAgentWorkbench, WorkbenchToolIcon, type WorkbenchToolItem } from './AgentWorkbenchContext'
 
 export function AgentWorkbenchCustomizeDialog() {
   const { t } = useTranslation()
@@ -54,70 +54,71 @@ export function AgentWorkbenchCustomizeDialog() {
                 direction="vertical"
                 gap={6}
                 onReorder={(nextItems: WorkbenchToolItem[]) => reorderGridTools(nextItems.map((item) => item.id))}
-                renderItem={(tool, index, { dragHandleProps }) => {
-                  const Icon = tool.icon
-                  return (
-                    <div
-                      data-testid={`workbench-customize-row-${tool.id}`}
-                      className="flex items-center gap-2 rounded-lg border border-border/75 bg-background/60 px-2.5 py-2">
-                      <span
-                        ref={dragHandleProps?.ref}
-                        aria-hidden="true"
-                        className="cursor-grab text-muted-foreground active:cursor-grabbing">
-                        <GripVertical className="size-3.5" />
-                      </span>
-                      <Icon className="size-4 shrink-0 text-foreground" />
-                      <span
-                        className={cn(
-                          'min-w-0 flex-1 truncate text-sm font-medium',
-                          tool.hidden ? 'text-muted-foreground line-through' : 'text-foreground'
-                        )}>
-                        {tool.label}
-                      </span>
+                renderItem={(tool, index, { dragHandleProps }) => (
+                  <div
+                    data-testid={`workbench-customize-row-${tool.id}`}
+                    className="flex items-center gap-2 rounded-lg border border-border/75 bg-background/60 px-2.5 py-2">
+                    <span
+                      ref={dragHandleProps?.ref}
+                      aria-hidden="true"
+                      className="cursor-grab text-muted-foreground active:cursor-grabbing">
+                      <GripVertical className="size-3.5" />
+                    </span>
+                    <WorkbenchToolIcon
+                      icon={tool.icon}
+                      pluginId={tool.descriptor.pluginId}
+                      className="size-4 shrink-0 text-foreground"
+                    />
+                    <span
+                      className={cn(
+                        'min-w-0 flex-1 truncate text-sm font-medium',
+                        tool.hidden ? 'text-muted-foreground line-through' : 'text-foreground'
+                      )}>
+                      {tool.label}
+                    </span>
 
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={index === 0}
-                          aria-label={t('agent.workbench.customize.move_up', { name: tool.label })}
-                          data-testid={`workbench-customize-up-${tool.id}`}
-                          onClick={() => moveTool(tool.id, -1, allToolIds)}>
-                          <ArrowUp className="size-3.5" />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={index === orderedTools.length - 1}
-                          aria-label={t('agent.workbench.customize.move_down', { name: tool.label })}
-                          data-testid={`workbench-customize-down-${tool.id}`}
-                          onClick={() => moveTool(tool.id, 1, allToolIds)}>
-                          <ArrowDown className="size-3.5" />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant={tool.pinned ? 'secondary' : 'ghost'}
-                          aria-label={
-                            tool.pinned
-                              ? t('agent.workbench.unpin_tool_name', { name: tool.label })
-                              : t('agent.workbench.pin_tool_name', { name: tool.label })
-                          }
-                          aria-pressed={tool.pinned}
-                          data-testid={`workbench-customize-pin-${tool.id}`}
-                          onClick={() => togglePin(tool.id)}>
-                          {tool.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-                        </Button>
-                        <Switch
-                          size="sm"
-                          checked={!tool.hidden}
-                          aria-label={t('agent.workbench.customize.toggle_visibility', { name: tool.label })}
-                          data-testid={`workbench-customize-visible-${tool.id}`}
-                          onCheckedChange={(checked) => setToolHidden(tool.id, !checked)}
-                        />
-                      </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        disabled={index === 0}
+                        aria-label={t('agent.workbench.customize.move_up', { name: tool.label })}
+                        data-testid={`workbench-customize-up-${tool.id}`}
+                        onClick={() => moveTool(tool.id, -1, allToolIds)}>
+                        <ArrowUp className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        disabled={index === orderedTools.length - 1}
+                        aria-label={t('agent.workbench.customize.move_down', { name: tool.label })}
+                        data-testid={`workbench-customize-down-${tool.id}`}
+                        onClick={() => moveTool(tool.id, 1, allToolIds)}>
+                        <ArrowDown className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant={tool.pinned ? 'secondary' : 'ghost'}
+                        aria-label={
+                          tool.pinned
+                            ? t('agent.workbench.unpin_tool_name', { name: tool.label })
+                            : t('agent.workbench.pin_tool_name', { name: tool.label })
+                        }
+                        aria-pressed={tool.pinned}
+                        data-testid={`workbench-customize-pin-${tool.id}`}
+                        onClick={() => togglePin(tool.id)}>
+                        {tool.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+                      </Button>
+                      <Switch
+                        size="sm"
+                        checked={!tool.hidden}
+                        aria-label={t('agent.workbench.customize.toggle_visibility', { name: tool.label })}
+                        data-testid={`workbench-customize-visible-${tool.id}`}
+                        onCheckedChange={(checked) => setToolHidden(tool.id, !checked)}
+                      />
                     </div>
-                  )
-                }}
+                  </div>
+                )}
               />
             </section>
 
@@ -133,45 +134,44 @@ export function AgentWorkbenchCustomizeDialog() {
                   direction="vertical"
                   gap={6}
                   onReorder={(nextItems: WorkbenchToolItem[]) => reorderPins(nextItems.map((item) => item.id))}
-                  renderItem={(tool, index, { dragHandleProps }) => {
-                    const Icon = tool.icon
-                    return (
-                      <div
-                        data-testid={`workbench-customize-pin-row-${tool.id}`}
-                        className="flex items-center gap-2 rounded-lg border border-border/75 bg-background/60 px-2.5 py-1.5">
-                        <span
-                          ref={dragHandleProps?.ref}
-                          aria-hidden="true"
-                          className="cursor-grab text-muted-foreground active:cursor-grabbing">
-                          <GripVertical className="size-3.5" />
-                        </span>
-                        <Icon className="size-3.5 shrink-0 text-foreground" />
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                          {tool.label}
-                        </span>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            disabled={index === 0}
-                            aria-label={t('agent.workbench.customize.move_pin_up', { name: tool.label })}
-                            data-testid={`workbench-customize-pin-up-${tool.id}`}
-                            onClick={() => movePin(tool.id, -1)}>
-                            <ArrowUp className="size-3.5" />
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            disabled={index === pinnedTools.length - 1}
-                            aria-label={t('agent.workbench.customize.move_pin_down', { name: tool.label })}
-                            data-testid={`workbench-customize-pin-down-${tool.id}`}
-                            onClick={() => movePin(tool.id, 1)}>
-                            <ArrowDown className="size-3.5" />
-                          </Button>
-                        </div>
+                  renderItem={(tool, index, { dragHandleProps }) => (
+                    <div
+                      data-testid={`workbench-customize-pin-row-${tool.id}`}
+                      className="flex items-center gap-2 rounded-lg border border-border/75 bg-background/60 px-2.5 py-1.5">
+                      <span
+                        ref={dragHandleProps?.ref}
+                        aria-hidden="true"
+                        className="cursor-grab text-muted-foreground active:cursor-grabbing">
+                        <GripVertical className="size-3.5" />
+                      </span>
+                      <WorkbenchToolIcon
+                        icon={tool.icon}
+                        pluginId={tool.descriptor.pluginId}
+                        className="size-3.5 shrink-0 text-foreground"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{tool.label}</span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={index === 0}
+                          aria-label={t('agent.workbench.customize.move_pin_up', { name: tool.label })}
+                          data-testid={`workbench-customize-pin-up-${tool.id}`}
+                          onClick={() => movePin(tool.id, -1)}>
+                          <ArrowUp className="size-3.5" />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={index === pinnedTools.length - 1}
+                          aria-label={t('agent.workbench.customize.move_pin_down', { name: tool.label })}
+                          data-testid={`workbench-customize-pin-down-${tool.id}`}
+                          onClick={() => movePin(tool.id, 1)}>
+                          <ArrowDown className="size-3.5" />
+                        </Button>
                       </div>
-                    )
-                  }}
+                    </div>
+                  )}
                 />
               </section>
             )}

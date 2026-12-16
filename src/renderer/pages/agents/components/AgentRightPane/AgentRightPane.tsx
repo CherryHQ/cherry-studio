@@ -455,6 +455,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
   isStreaming?: boolean
@@ -541,6 +542,7 @@ interface AgentRightPaneActionsProviderProps {
   workspaceCurrent: boolean
   pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
+  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
 }
 
 function AgentRightPaneActionsProvider({
@@ -565,7 +567,8 @@ function AgentRightPaneActionsProvider({
   setFileTreeSearchKeyword,
   workspaceCurrent,
   pluginSessionScope,
-  requestDiffReviewTarget
+  requestDiffReviewTarget,
+  onSendAgentPrompt
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
@@ -839,14 +842,24 @@ function AgentRightPaneActionsProvider({
     ]
   )
 
+  const onSendPromptRef = useRef(onSendAgentPrompt)
+  useLayoutEffect(() => {
+    onSendPromptRef.current = onSendAgentPrompt
+  })
+
   const pluginSessionActions = useMemo<AgentSessionActions>(
     () => ({
-      openRightPanel: (panelId: string) => panelActions.requestOpen(panelId, { userInitiated: true }),
+      openRightPanel: (panelId: string) => {
+        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
+          panelActions.requestOpen(panelId, { userInitiated: true })
+        }
+      },
       openDiffReview,
       openFileInEditor: (filePath: string, line?: number) => {
-        openArtifactFile(filePath, line ? { line } : undefined)
+        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
       },
-      sendAgentPrompt: async () => {}
+      sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) =>
+        (await onSendPromptRef.current?.(prompt, opts)) ?? false
     }),
     [openArtifactFile, openDiffReview, panelActions]
   )
@@ -885,6 +898,7 @@ function AgentRightPaneStateProvider({
   defaultOpen = false,
   onOpenChange,
   onFileNavigationRequestChange,
+  onSendAgentPrompt,
   userOpenIntentSeq,
   revealRequest,
   isStreaming = false,
@@ -1524,6 +1538,8 @@ function AgentRightPaneStateProvider({
         return [
           {
             id: resolved.id,
+            pluginId: cap.pluginId,
+            titleKey: cap.titleKey,
             instanceKey: resolved.instanceKey,
             readiness: resolved.readiness,
             canMaximize: resolved.canMaximize,
@@ -1580,7 +1596,8 @@ function AgentRightPaneStateProvider({
                   setFileTreeSearchKeyword={setFileTreeSearchKeyword}
                   workspaceCurrent={fileWorkspace.key === workspaceKey}
                   pluginSessionScope={pluginSessionScope}
-                  requestDiffReviewTarget={requestDiffReviewTarget}>
+                  requestDiffReviewTarget={requestDiffReviewTarget}
+                  onSendAgentPrompt={onSendAgentPrompt}>
                   <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
                     {editableFileTabs.map((item) => (
                       <FileTabEditSessionBridge

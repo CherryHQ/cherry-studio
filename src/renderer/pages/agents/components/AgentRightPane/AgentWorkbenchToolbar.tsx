@@ -20,7 +20,12 @@ import {
 import { cn } from '@renderer/utils/style'
 
 import { AgentSessionDetailsToggle } from './AgentSessionDetails'
-import { computeToolbarPinOverflow, useAgentWorkbench, type WorkbenchToolItem } from './AgentWorkbenchContext'
+import {
+  computeToolbarPinOverflow,
+  useAgentWorkbench,
+  WorkbenchToolIcon,
+  type WorkbenchToolItem
+} from './AgentWorkbenchContext'
 
 const TOPBAR_LEFT_RESERVED_WIDTH = 260
 const TOPBAR_FIXED_RIGHT_RESERVE = 96
@@ -37,7 +42,6 @@ function ToolbarPinButton({
   onCustomize: () => void
 }) {
   const { t } = useTranslation()
-  const Icon = tool.icon
   const ariaLabel = tool.warningLabel ?? tool.label
 
   return (
@@ -59,7 +63,7 @@ function ToolbarPinButton({
               tool.hasWarning && !tool.isActive && 'text-warning'
             )}
             onClick={() => onSelect(tool)}>
-            <Icon className="size-3.5" />
+            <WorkbenchToolIcon icon={tool.icon} pluginId={tool.descriptor.pluginId} className="size-3.5" />
             {tool.hasWarning && (
               <span
                 aria-hidden="true"
@@ -197,18 +201,19 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
             </DropdownMenuTrigger>
           </Tooltip>
           <DropdownMenuContent align="end" data-testid="workbench-pin-overflow-menu" className="min-w-44">
-            {overflowPins.map((tool) => {
-              const Icon = tool.icon
-              return (
-                <DropdownMenuItem
-                  key={tool.id}
-                  data-testid={`workbench-pin-overflow-item-${tool.id}`}
-                  onSelect={() => handlePinSelect(tool)}>
-                  <Icon className={cn('size-3.5', tool.hasWarning && 'text-warning')} />
-                  <span className="min-w-0 flex-1 truncate">{tool.label}</span>
-                </DropdownMenuItem>
-              )
-            })}
+            {overflowPins.map((tool) => (
+              <DropdownMenuItem
+                key={tool.id}
+                data-testid={`workbench-pin-overflow-item-${tool.id}`}
+                onSelect={() => handlePinSelect(tool)}>
+                <WorkbenchToolIcon
+                  icon={tool.icon}
+                  pluginId={tool.descriptor.pluginId}
+                  className={cn('size-3.5', tool.hasWarning && 'text-warning')}
+                />
+                <span className="min-w-0 flex-1 truncate">{tool.label}</span>
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       )}

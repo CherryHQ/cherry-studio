@@ -8,7 +8,15 @@ import type { McpServerInstructions } from '@shared/types/mcp'
 
 const logger = loggerService.withContext('McpInstructions')
 
-export default function McpInstructions({ serverId, connectionState }: { serverId: string; connectionState: string }) {
+export default function McpInstructions({
+  serverId,
+  connectionState,
+  connectionRevision
+}: {
+  serverId: string
+  connectionState: string
+  connectionRevision?: number
+}) {
   const { t } = useTranslation()
   const [instructions, setInstructions] = useState<McpServerInstructions>()
   const [loading, setLoading] = useState(true)
@@ -38,7 +46,7 @@ export default function McpInstructions({ serverId, connectionState }: { serverI
     return () => {
       current = false
     }
-  }, [serverId, connectionState, revision])
+  }, [serverId, connectionState, connectionRevision, revision])
 
   return (
     <section className="flex flex-col gap-3 py-3" aria-label={t('settings.mcp.instructions.title')}>

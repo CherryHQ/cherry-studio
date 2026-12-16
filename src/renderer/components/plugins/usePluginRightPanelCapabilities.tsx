@@ -14,15 +14,19 @@ import {
 import { loggerService } from '@logger'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { uiPluginRegistry, usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
+
+function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; readonly titleKey: string }) {
+  const { t } = usePluginNamespaceTranslation(pluginId)
+  return <>{t(titleKey)}</>
+}
 
 const logger = loggerService.withContext('PluginRightPanel')
 
 export interface PluginRightPanelLauncherMeta {
   readonly id: string
   readonly pluginId: string
-  readonly labelKey?: string
-  readonly label?: string
+  readonly titleKey?: string
   readonly icon: ComponentType<{ readonly className?: string }>
   readonly defaultOrder: number
 }
@@ -30,6 +34,7 @@ export interface PluginRightPanelLauncherMeta {
 export interface PluginRightPanelCapability<TScope> extends RightPanelCapability<TScope> {
   readonly pluginId: string
   readonly contributionId: string
+  readonly titleKey?: string
   readonly launcher?: PluginRightPanelLauncherMeta
 }
 
@@ -51,20 +56,20 @@ function createPluginRightPanelCapability<TScope>(
     )
   }
 
-  const launcher = entry.contribution.launcher
+  const launcher = entry.contribution.icon
     ? {
         id: entry.contribution.id,
         pluginId: entry.pluginId,
-        labelKey: entry.contribution.launcher.labelKey,
-        label: entry.contribution.launcher.label,
-        icon: entry.contribution.launcher.icon,
-        defaultOrder: entry.contribution.launcher.defaultOrder ?? entry.contribution.order ?? 100
+        titleKey: entry.contribution.titleKey,
+        icon: entry.contribution.icon,
+        defaultOrder: entry.contribution.order ?? 100
       }
     : undefined
 
   return {
     pluginId: entry.pluginId,
     contributionId: entry.contribution.id,
+    titleKey: entry.contribution.titleKey,
     launcher,
     component: PluginRightPanelSlotWrapper,
     widthPreset: entry.contribution.widthPreset,
@@ -84,7 +89,13 @@ function createPluginRightPanelCapability<TScope>(
       return {
         id: entry.contribution.id,
         instanceKey: resolved.instanceKey,
-        title: resolved.title,
+        title:
+          resolved.title ??
+          (entry.contribution.titleKey ? (
+            <PluginPanelTitle pluginId={entry.pluginId} titleKey={entry.contribution.titleKey} />
+          ) : (
+            entry.contribution.id
+          )),
         readiness: resolved.readiness,
         headerMode: resolved.headerMode,
         canMaximize: resolved.canMaximize

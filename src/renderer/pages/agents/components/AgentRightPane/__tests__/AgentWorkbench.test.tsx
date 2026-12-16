@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Puzzle } from 'lucide-react'
-import { type PropsWithChildren, type ReactNode, useEffect, useSyncExternalStore } from 'react'
+import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncExternalStore } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -986,14 +986,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
         setup(ctx) {
           ctx.slots.register(agentRightPanelSlot, {
             id: 'initial-opted-panel',
-            launcher: {
-              labelKey: 'plugin.localized_tool',
-              icon: Puzzle,
-              defaultOrder: 50
-            },
+            titleKey: 'plugin.localized_tool',
+            icon: Puzzle,
+            order: 50,
             resolve: (scope) => ({
               instanceKey: `initial:${scope.sessionId}`,
-              title: 'Initial Inspector',
               readiness: 'ready'
             }),
             component: () => <div data-testid="initial-plugin-body">Initial Body</div>
@@ -1037,11 +1034,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
           setup(ctx) {
             ctx.slots.register(agentRightPanelSlot, {
               id: 'opted-panel',
-              launcher: {
-                label: 'Custom Metrics',
-                icon: Puzzle,
-                defaultOrder: 25
-              },
+              icon: Puzzle,
+              order: 25,
               resolve: (scope) => ({
                 instanceKey: `opted:${scope.sessionId}`,
                 title: 'Custom Metrics',
@@ -1281,7 +1275,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
         setup(ctx) {
           ctx.slots.register(agentRightPanelSlot, {
             id: 'custom-slot',
-            launcher: { label: 'Plugin Slot', icon: Puzzle, defaultOrder: 50 },
+            icon: Puzzle,
+            order: 50,
             resolve: (scope) => ({
               instanceKey: `custom:${scope.sessionId}`,
               title: 'Plugin Slot',
@@ -1730,5 +1725,134 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       'dark:[--muted-foreground:color-mix(in_oklab,var(--sidebar-foreground)_76%,var(--sidebar))]'
     )
     expect(screen.getByTestId('agent-bottom-resource-header').className).not.toContain('bg-card')
+  })
+
+  it('reuses upstream plugin icon/titleKey contract: respects resolve availability, hide/order/custom pin, and optional resolved.title fallback', async () => {
+    const user = userEvent.setup()
+
+    registerCustomPlugin(
+      defineUiPlugin({
+        id: 'plugin.upstream-contract',
+        i18n: {
+          resources: {
+            'en-us': {
+              'contract.fallback_title': 'Namespace Title',
+              'contract.explicit_title': 'Configured Explicit Label'
+            }
+          }
+        },
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fallback-plugin',
+            titleKey: 'contract.fallback_title',
+            icon: Puzzle,
+            order: 5,
+            resolve: (scope) => ({
+              instanceKey: `fallback:${scope.sessionId}`,
+              readiness: 'ready'
+            }),
+            component: () => <div data-testid="fallback-plugin-body">Fallback Body</div>
+          })
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'override-plugin',
+            titleKey: 'contract.explicit_title',
+            icon: Puzzle,
+            order: 6,
+            resolve: (scope) => ({
+              instanceKey: `override:${scope.sessionId}`,
+              title: 'Resolved Instance Title',
+              readiness: 'ready'
+            }),
+            component: () => <div data-testid="override-plugin-body">Override Body</div>
+          })
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'unavailable-plugin',
+            titleKey: 'contract.explicit_title',
+            icon: Puzzle,
+            order: 7,
+            resolve: () => null,
+            component: () => <div>Unavailable</div>
+          })
+        }
+      })
+    )
+
+    prefStore.setPref('agent.workbench.config', {
+      order: ['override-plugin', 'fallback-plugin', 'files', 'changes', 'browser', 'terminal', 'trace'],
+      pinnedIds: ['override-plugin'],
+      hiddenIds: ['fallback-plugin'],
+      dockPosition: 'right'
+    })
+
+    render(<TestWorkbenchHarness />)
+
+    // Default capsule only shows pinned plugins (never unpinned fallback-plugin or null-resolved unavailable-plugin)
+    expect(screen.getByTestId('workbench-pin-override-plugin')).toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-pin-fallback-plugin')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-pin-unavailable-plugin')).not.toBeInTheDocument()
+
+    // Open override-plugin -> open tab prefers explicit resolved.title
+    await user.click(screen.getByTestId('workbench-pin-override-plugin'))
+    expect(screen.getByTestId('override-plugin-body')).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Resolved Instance Title' })).toBeInTheDocument()
+
+    // Hidden & unavailable plugins are absent from Launcher grid
+    await openLauncherViaPlus(user, 'right')
+    expect(screen.queryByTestId('workbench-tool-tile-fallback-plugin')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-tool-tile-unavailable-plugin')).not.toBeInTheDocument()
+
+    // Unhide fallback-plugin via Customize -> appears in saved grid order and opens with translated titleKey fallback
+    await user.click(screen.getByTestId('workbench-more-button'))
+    await user.click(screen.getByTestId('workbench-customize-action'))
+    await user.click(screen.getByTestId('workbench-customize-visible-fallback-plugin'))
+    await user.click(
+      within(screen.getByTestId('workbench-customize-dialog')).getAllByRole('button', { name: enUs['common.close'] })[0]
+    )
+
+    const tiles = Array.from(document.querySelectorAll('[data-testid^="workbench-tool-tile-"]')).map((el) =>
+      el.getAttribute('data-testid')
+    )
+    expect(tiles.indexOf('workbench-tool-tile-override-plugin')).toBeLessThan(
+      tiles.indexOf('workbench-tool-tile-fallback-plugin')
+    )
+    await user.click(screen.getByTestId('workbench-tool-tile-fallback-plugin'))
+    expect(screen.getByTestId('fallback-plugin-body')).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Namespace Title' })).toBeInTheDocument()
+  })
+
+  it('does not emit React setState-in-render warnings when persisting workbench dock mutations', async () => {
+    const user = userEvent.setup()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    terminalState.resources = []
+
+    try {
+      render(
+        <StrictMode>
+          <TestWorkbenchHarness />
+        </StrictMode>
+      )
+
+      // Open workbench -> open terminal from empty state (placeholder retirement inside useLayoutEffect) -> open files & reactivate terminal -> move & close groups
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+      await waitFor(() => expect(screen.getByTestId('probe-right-keys').textContent).toContain('terminal:term-1'))
+
+      await openLauncherViaPlus(user, 'right')
+      await user.click(screen.getByTestId('workbench-tool-tile-files'))
+      await user.click(document.querySelector<HTMLElement>('[data-workbench-tab-key="terminal:term-1"] [role="tab"]')!)
+
+      await user.click(screen.getByTestId('workbench-more-button'))
+      await user.click(screen.getByTestId('workbench-move-tab-bottom'))
+      await user.click(screen.getByTestId('workbench-bottom-close-button'))
+      await user.click(screen.getByTestId('workbench-close-button'))
+
+      const reactSetStateWarnings = errorSpy.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === 'string' && arg.includes('Cannot update a component'))
+      )
+      expect(reactSetStateWarnings).toEqual([])
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 })

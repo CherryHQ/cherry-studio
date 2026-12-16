@@ -16,7 +16,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace, PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -33,6 +33,7 @@ import {
   ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH,
   getRightPaneWindowCacheKey
 } from '@renderer/components/chat/shell/paneLayout'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import type { PluginRightPanelLauncherMeta } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
@@ -107,10 +108,47 @@ export type WorkbenchActiveHint = 'launcher' | 'terminal-dock' | null
 
 export interface WorkbenchPluginCapabilityMeta {
   readonly id: string
+  readonly pluginId: string
+  readonly titleKey?: string
   readonly instanceKey: string
   readonly readiness: RightPanelReadiness
   readonly canMaximize?: boolean
   readonly title: ReactNode
+}
+
+function PluginIconErrorFallback() {
+  return <Puzzle className="size-3.5 shrink-0" aria-hidden="true" />
+}
+
+export function WorkbenchToolIcon({
+  icon: Icon,
+  pluginId,
+  className
+}: {
+  readonly icon: ComponentType<{ readonly className?: string }>
+  readonly pluginId?: string
+  readonly className?: string
+}) {
+  if (!pluginId) {
+    return <Icon className={className} />
+  }
+  return (
+    <ErrorBoundary fallbackComponent={PluginIconErrorFallback}>
+      <PluginScopeProvider pluginId={pluginId}>
+        <Icon className={className} />
+      </PluginScopeProvider>
+    </ErrorBoundary>
+  )
+}
+
+function translatePluginTitleKey(
+  pluginId: string,
+  titleKey: string,
+  i18n: ReturnType<typeof useTranslation>['i18n'],
+  t: ReturnType<typeof useTranslation>['t']
+): string {
+  const namespaces = [getPluginI18nNamespace(pluginId), 'translation']
+  return String(i18n?.t ? i18n.t(titleKey, { ns: namespaces }) : t(titleKey, { ns: namespaces }))
 }
 
 export interface WorkbenchFlowTabMeta {
@@ -157,6 +195,7 @@ export type WorkbenchOpenTab =
       readonly kind: 'plugin'
       readonly key: string
       readonly id: string
+      readonly pluginId: string
       readonly label: string
       readonly canMaximize: boolean
     }
@@ -766,23 +805,21 @@ export function AgentWorkbenchProvider({
   useLayoutEffect(() => {
     if (browserPlaceholderActive && pages.length > 0) {
       const firstPageKey = `browser:${pages[0].pageId}`
-      const owner = getTabGroup(dockStateRef.current, 'browser') ?? 'right'
+      const current = dockStateRef.current
+      const targetGroup = getTabGroup(current, 'browser') ?? 'right'
+      const next = moveWorkbenchTabToGroup(closeWorkbenchTab(current, 'browser'), firstPageKey, targetGroup)
+      const finalState: WorkbenchDockState = {
+        ...next,
+        openByGroup: {
+          ...current.openByGroup,
+          [targetGroup]: current.openByGroup[targetGroup] || next.openByGroup[targetGroup]
+        },
+        activeKeyByGroup: { ...next.activeKeyByGroup, [targetGroup]: firstPageKey }
+      }
       setBrowserPlaceholderActive(false)
-      setDockState((current) => {
-        const targetGroup = getTabGroup(current, 'browser') ?? owner
-        const next = moveWorkbenchTabToGroup(closeWorkbenchTab(current, 'browser'), firstPageKey, targetGroup)
-        const finalState: WorkbenchDockState = {
-          ...next,
-          openByGroup: {
-            ...current.openByGroup,
-            [targetGroup]: current.openByGroup[targetGroup] || next.openByGroup[targetGroup]
-          },
-          activeKeyByGroup: { ...next.activeKeyByGroup, [targetGroup]: firstPageKey }
-        }
-        dockStateRef.current = finalState
-        persistDockState(finalState)
-        return finalState
-      })
+      dockStateRef.current = finalState
+      setDockState(finalState)
+      persistDockState(finalState)
     }
   }, [browserPlaceholderActive, pages, persistDockState])
 
@@ -795,30 +832,29 @@ export function AgentWorkbenchProvider({
   useLayoutEffect(() => {
     if (!terminalPlaceholderActive || visibleTerminalTabs.length === 0) return
     const firstNewTerminalKey = `terminal:${visibleTerminalTabs[0].id}`
-    const placeholderGroup = getTabGroup(dockStateRef.current, 'terminal') ?? 'right'
+    const current = dockStateRef.current
+    const targetGroup = getTabGroup(current, 'terminal') ?? 'right'
+    const next = moveWorkbenchTabToGroup(closeWorkbenchTab(current, 'terminal'), firstNewTerminalKey, targetGroup)
+    // Preserve whether that group was open even if 'terminal' was the only tab before swapping.
+    const finalState: WorkbenchDockState = {
+      ...next,
+      openByGroup: {
+        ...current.openByGroup,
+        [targetGroup]: current.openByGroup[targetGroup] || next.openByGroup[targetGroup]
+      },
+      activeKeyByGroup: { ...next.activeKeyByGroup, [targetGroup]: firstNewTerminalKey }
+    }
     setTerminalPlaceholderActive(false)
-    setDockState((current) => {
-      const targetGroup = getTabGroup(current, 'terminal') ?? placeholderGroup
-      const next = moveWorkbenchTabToGroup(closeWorkbenchTab(current, 'terminal'), firstNewTerminalKey, targetGroup)
-      // Preserve whether that group was open even if 'terminal' was the only tab before swapping.
-      const finalState: WorkbenchDockState = {
-        ...next,
-        openByGroup: {
-          ...current.openByGroup,
-          [targetGroup]: current.openByGroup[targetGroup] || next.openByGroup[targetGroup]
-        },
-        activeKeyByGroup: { ...next.activeKeyByGroup, [targetGroup]: firstNewTerminalKey }
-      }
-      dockStateRef.current = finalState
-      persistDockState(finalState)
-      return finalState
-    })
+    dockStateRef.current = finalState
+    setDockState(finalState)
+    persistDockState(finalState)
     if (hintAnchorTabKey === 'terminal' || manualTerminalPendingRef.current) {
       setHintAnchorTabKey(firstNewTerminalKey)
     }
   }, [hintAnchorTabKey, persistDockState, terminalPlaceholderActive, visibleTerminalTabs])
 
   const availableTabs = useMemo<WorkbenchOpenTab[]>(() => {
+    void pluginBundleVersion
     const result: WorkbenchOpenTab[] = []
     if (
       fileTabs.length === 0 &&
@@ -885,11 +921,17 @@ export function AgentWorkbenchProvider({
       }
       const cap = pluginCapById.get(toolId)
       if (!cap || cap.readiness !== 'ready') continue
-      const label = typeof cap.title === 'string' && cap.title.length > 0 ? cap.title : cap.id
+      const label =
+        typeof cap.title === 'string' && cap.title.length > 0
+          ? cap.title
+          : cap.titleKey
+            ? translatePluginTitleKey(cap.pluginId, cap.titleKey, i18n, t)
+            : cap.id
       result.push({
         kind: 'plugin',
         key: cap.id,
         id: cap.id,
+        pluginId: cap.pluginId,
         label,
         canMaximize: cap.canMaximize ?? true
       })
@@ -917,9 +959,11 @@ export function AgentWorkbenchProvider({
     fileTabs,
     filesPlaceholderActive,
     flowTab,
+    i18n,
     openToolTabIds,
     pages,
     panelActions,
+    pluginBundleVersion,
     pluginCapById,
     t,
     terminal?.cleanupTabs,
@@ -1364,12 +1408,11 @@ export function AgentWorkbenchProvider({
     if (!maxGroup) return
     const activeKey = dockState.activeKeyByGroup[maxGroup]
     if (!dockState.openByGroup[maxGroup] || !canTabMaximize(activeKey)) {
-      setDockState((current) => {
-        if (!current.maximizedGroup) return current
-        const next: WorkbenchDockState = { ...current, maximizedGroup: null }
-        dockStateRef.current = next
-        return next
-      })
+      const current = dockStateRef.current
+      if (!current.maximizedGroup) return
+      const next: WorkbenchDockState = { ...current, maximizedGroup: null }
+      dockStateRef.current = next
+      setDockState(next)
     }
   }, [canTabMaximize, dockState.activeKeyByGroup, dockState.maximizedGroup, dockState.openByGroup])
 
@@ -1403,22 +1446,15 @@ export function AgentWorkbenchProvider({
         }
       } else {
         const pluginMeta = pluginMetaById.get(entry.id)
-        const fallbackLabel = pluginMeta?.label ?? entry.id
-        if (pluginMeta?.labelKey) {
-          const ns = getPluginI18nNamespace(pluginMeta.pluginId)
-          label = String(
-            i18n?.t
-              ? i18n.t(pluginMeta.labelKey, {
-                  ns: [ns, 'translation'],
-                  defaultValue: fallbackLabel
-                })
-              : t(pluginMeta.labelKey, {
-                  ns: [ns, 'translation'],
-                  defaultValue: fallbackLabel
-                })
-          )
+        const cap = pluginCapById.get(entry.id)
+        if (pluginMeta?.titleKey) {
+          label = translatePluginTitleKey(pluginMeta.pluginId, pluginMeta.titleKey, i18n, t)
+        } else if (typeof cap?.title === 'string' && cap.title.length > 0) {
+          label = cap.title
+        } else if (cap?.titleKey) {
+          label = translatePluginTitleKey(cap.pluginId, cap.titleKey, i18n, t)
         } else {
-          label = fallbackLabel
+          label = entry.id
         }
         icon = pluginMeta?.icon ?? Puzzle
       }
@@ -1456,6 +1492,7 @@ export function AgentWorkbenchProvider({
       i18n,
       pendingNewToolSet,
       pluginBundleVersion,
+      pluginCapById,
       pluginMetaById,
       t
     ]
@@ -1594,14 +1631,12 @@ export function AgentWorkbenchProvider({
       })
 
     if (!rightShouldCollapse && !bottomShouldCollapse) return
-    setDockState((current) => {
-      let next = current
-      if (rightShouldCollapse) next = closeWorkbenchGroup(next, 'right')
-      if (bottomShouldCollapse) next = closeWorkbenchGroup(next, 'bottom')
-      dockStateRef.current = next
-      persistDockState(next)
-      return next
-    })
+    let next = dockStateRef.current
+    if (rightShouldCollapse) next = closeWorkbenchGroup(next, 'right')
+    if (bottomShouldCollapse) next = closeWorkbenchGroup(next, 'bottom')
+    dockStateRef.current = next
+    setDockState(next)
+    persistDockState(next)
   }, [
     bottomWorkbenchOpen,
     dockState.maximizedGroup,
@@ -1625,13 +1660,12 @@ export function AgentWorkbenchProvider({
   const closeGroup = useCallback(
     (group: WorkbenchDockGroup) => {
       if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current[group] = false
-      setDockState((current) => {
-        if (!current.openByGroup[group]) return current
-        const next = closeWorkbenchGroup(current, group)
-        dockStateRef.current = next
-        persistDockState(next)
-        return next
-      })
+      const current = dockStateRef.current
+      if (!current.openByGroup[group]) return
+      const next = closeWorkbenchGroup(current, group)
+      dockStateRef.current = next
+      setDockState(next)
+      persistDockState(next)
     },
     [persistDockState]
   )
@@ -1639,14 +1673,11 @@ export function AgentWorkbenchProvider({
   const closeGroupAndRestoreFocus = useCallback(
     (group: WorkbenchDockGroup) => {
       if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current[group] = false
-      let anyRemaining = false
-      setDockState((current) => {
-        const next = closeWorkbenchGroup(current, group)
-        anyRemaining = next.openByGroup.right || next.openByGroup.bottom
-        dockStateRef.current = next
-        persistDockState(next)
-        return next
-      })
+      const next = closeWorkbenchGroup(dockStateRef.current, group)
+      const anyRemaining = next.openByGroup.right || next.openByGroup.bottom
+      dockStateRef.current = next
+      setDockState(next)
+      persistDockState(next)
       if (!anyRemaining) {
         restoreFocusToToggle()
       }
@@ -1667,12 +1698,10 @@ export function AgentWorkbenchProvider({
       } else if (tab?.kind === 'cleanup') {
         terminal?.openCleanup(tab.record, { openPanel: false })
       }
-      setDockState((current) => {
-        const next = activateWorkbenchTabInGroup(current, group, tabKey)
-        dockStateRef.current = next
-        persistDockState(next)
-        return next
-      })
+      const next = activateWorkbenchTabInGroup(dockStateRef.current, group, tabKey)
+      dockStateRef.current = next
+      setDockState(next)
+      persistDockState(next)
       if (isNewTabKey(tabKey)) {
         requestLauncherFocus(group)
       }
@@ -1681,9 +1710,11 @@ export function AgentWorkbenchProvider({
   )
 
   const focusGroup = useCallback((group: WorkbenchDockGroup) => {
-    if (dockStateRef.current.lastFocusedGroup === group) return
-    dockStateRef.current = { ...dockStateRef.current, lastFocusedGroup: group }
-    setDockState((current) => (current.lastFocusedGroup === group ? current : { ...current, lastFocusedGroup: group }))
+    const current = dockStateRef.current
+    if (current.lastFocusedGroup === group) return
+    const next: WorkbenchDockState = { ...current, lastFocusedGroup: group }
+    dockStateRef.current = next
+    setDockState(next)
   }, [])
 
   const moveTabToGroup = useCallback(
@@ -1808,6 +1839,7 @@ export function AgentWorkbenchProvider({
   const openNewTerminalInGroup = useCallback(
     (group: WorkbenchDockGroup = 'right', options?: { manual?: boolean; replaceTabKey?: string | null }) => {
       if (!terminal || terminal.creating) return
+      const targetSessionId = currentSessionIdRef.current
       notifyToolActivated('terminal', { manual: options?.manual ?? true, group })
       pendingNewTabGroupRef.current = group
       const replaceTabKey = options?.replaceTabKey ?? null
@@ -1824,17 +1856,16 @@ export function AgentWorkbenchProvider({
         .then((createdId) => {
           pendingNewTabGroupRef.current = null
           setTerminalPlaceholderActive(false)
-          if (!createdId) return
+          if (!createdId || currentSessionIdRef.current !== targetSessionId) return
           const createdKey = `terminal:${createdId}`
           manualTerminalPendingRef.current = { group, targetKey: createdKey }
-          setDockState((current) => {
-            const oldKey =
-              replaceTabKey && current.orderByGroup[group].includes(replaceTabKey) ? replaceTabKey : 'terminal'
-            const updated = replaceWorkbenchTabInGroup(current, group, oldKey, createdKey, { forceTargetGroup: true })
-            dockStateRef.current = updated
-            persistDockState(updated)
-            return updated
-          })
+          const current = dockStateRef.current
+          const oldKey =
+            replaceTabKey && current.orderByGroup[group].includes(replaceTabKey) ? replaceTabKey : 'terminal'
+          const updated = replaceWorkbenchTabInGroup(current, group, oldKey, createdKey, { forceTargetGroup: true })
+          dockStateRef.current = updated
+          setDockState(updated)
+          persistDockState(updated)
         })
         .catch(() => {
           pendingNewTabGroupRef.current = null

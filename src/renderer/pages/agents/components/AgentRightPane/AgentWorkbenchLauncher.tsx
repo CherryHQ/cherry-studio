@@ -19,7 +19,7 @@ import {
 import { TooltipLabelWithShortcut } from '@renderer/components/command'
 import { cn } from '@renderer/utils/style'
 
-import { useAgentWorkbench, type WorkbenchToolItem } from './AgentWorkbenchContext'
+import { useAgentWorkbench, WorkbenchToolIcon, type WorkbenchToolItem } from './AgentWorkbenchContext'
 import { getWorkbenchLauncherQuickKey, getWorkbenchToolCommandId } from './agentWorkbenchModel'
 import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
 import type { WorkbenchDockGroup } from './agentWorkbenchTabLayout'
@@ -55,7 +55,6 @@ function LauncherToolTile({
   onCustomize: () => void
 }) {
   const { t } = useTranslation()
-  const Icon = tool.icon
   const quickKey = getWorkbenchLauncherQuickKey(tool.id)
   const globalShortcut = useWorkbenchShortcutLabel(getWorkbenchToolCommandId(tool.id))
   const accessibleLabel = tool.warningLabel ? `${tool.label} — ${tool.warningLabel}` : tool.label
@@ -105,7 +104,11 @@ function LauncherToolTile({
               />
             )}
             <div className="flex size-10 items-center justify-center rounded-xl bg-muted/65 text-foreground transition-colors group-hover:bg-accent">
-              <Icon className={cn('size-5', tool.hasWarning && 'text-warning')} />
+              <WorkbenchToolIcon
+                icon={tool.icon}
+                pluginId={tool.descriptor.pluginId}
+                className={cn('size-5', tool.hasWarning && 'text-warning')}
+              />
             </div>
             <span className="w-full truncate text-xs leading-4 font-normal text-foreground">{tool.label}</span>
             {quickKey && (

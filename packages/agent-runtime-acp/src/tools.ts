@@ -470,10 +470,12 @@ export function projectAcpSameFileDiffFallback(
   filePath: string | undefined,
   resolvedOutput: unknown
 ): CanonicalToolCall | undefined {
-  const diffBlocks = mapAcpContentBlocks(tool, tool.content).filter(
-    (b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff'
-  )
+  const diffBlocks = mapAcpContentBlocks(
+    tool,
+    Array.isArray(resolvedOutput) && tool.rawOutput == null ? (resolvedOutput as ToolCallContent[]) : tool.content
+  ).filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
   if (diffBlocks.length === 0) return undefined
+  if (filePath && !diffBlocks.every((block) => block.path === filePath)) return undefined
   if (diffBlocks.length > 1) {
     const firstPath = diffBlocks[0].path
     if (!diffBlocks.every((block) => block.path === firstPath)) return undefined
@@ -540,6 +542,12 @@ export function resolveAcpShellFields(tool: AcpToolCallState, output?: unknown) 
   }
 }
 
+function isTextContentToolBlock(block: ToolContentBlock): boolean {
+  return (
+    block.type === 'markdown' || (block.type === 'media' && isPlainRecord(block.block) && block.block.type === 'text')
+  )
+}
+
 export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
   const resolvedOutput = output ?? tool.rawOutput ?? tool.content
   const rawArgs = isPlainRecord(tool.rawInput) ? tool.rawInput : undefined
@@ -560,6 +568,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     Array.isArray(resolvedOutput) && tool.rawOutput == null ? (resolvedOutput as ToolCallContent[]) : tool.content
   )
   const diffBlocks = blocks.filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
+  const nonTextBlocks = blocks.filter((b) => !isTextContentToolBlock(b))
   const terminalBlocks = blocks.filter(
     (b): b is Extract<ToolContentBlock, { type: 'terminal' }> => b.type === 'terminal'
   )
@@ -601,55 +610,83 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     }
   }
 
-  if (tool.kind === 'edit' && blocks.length === diffBlocks.length && diffBlocks.length === 1) {
-    const only = diffBlocks[0]
-    if (only.oldText == null) {
+  const specPath = nonEmptyString(tool.locations?.[0]?.path)
+  if (tool.kind === 'edit') {
+    if (nonTextBlocks.length === diffBlocks.length && diffBlocks.length === 1) {
+      const only = diffBlocks[0]
+      if (only.oldText == null) {
+        return {
+          kind: 'write',
+          ...common,
+          filePath: only.path,
+          content: only.newText,
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
       return {
-        kind: 'write',
+        kind: 'edit',
         ...common,
         filePath: only.path,
-        content: only.newText,
+        oldString: only.oldText,
+        newString: only.newText,
+        ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+        ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }
-    return {
-      kind: 'edit',
-      ...common,
-      filePath: only.path,
-      oldString: only.oldText,
-      newString: only.newText,
-      ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
-      ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
-      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    if (
+      diffBlocks.length > 1 &&
+      nonTextBlocks.length === diffBlocks.length &&
+      diffBlocks.every((block) => block.path === diffBlocks[0].path)
+    ) {
+      return {
+        kind: 'multi_edit',
+        ...common,
+        filePath: diffBlocks[0].path,
+        edits: diffBlocks.map((block) => ({
+          oldString: block.oldText ?? '',
+          newString: block.newText,
+          ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+          ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+        })),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    if (diffBlocks.length === 0 && nonTextBlocks.length === 0 && rawArgs) {
+      const editPath = specPath ?? extractAcpFirstString(rawArgs, ['path', 'file_path', 'filePath'])
+      const oldText = asString(rawArgs.old_string ?? rawArgs.oldText ?? rawArgs.oldString)
+      const newText = asString(rawArgs.new_string ?? rawArgs.newText ?? rawArgs.newString)
+      if (editPath && (oldText !== undefined || newText !== undefined)) {
+        return {
+          kind: 'edit',
+          ...common,
+          filePath: editPath,
+          ...(oldText !== undefined && { oldString: oldText }),
+          ...(newText !== undefined && { newString: newText }),
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
     }
   }
 
-  if (
-    tool.kind === 'edit' &&
-    blocks.length === diffBlocks.length &&
-    diffBlocks.length > 1 &&
-    diffBlocks.every((block) => block.path === diffBlocks[0].path)
-  ) {
-    return {
-      kind: 'multi_edit',
-      ...common,
-      filePath: diffBlocks[0].path,
-      edits: diffBlocks.map((block) => ({
-        oldString: block.oldText ?? '',
-        newString: block.newText,
-        ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
-        ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
-      })),
-      ...(resolvedOutput !== undefined && { output: resolvedOutput })
-    }
-  }
-
-  const specPath = nonEmptyString(tool.locations?.[0]?.path)
-  if (tool.kind === 'read' && specPath && blocks.length === 0) {
+  const readPath = specPath ?? (rawArgs ? extractAcpFirstString(rawArgs, ['path', 'file_path', 'filePath']) : undefined)
+  if (tool.kind === 'read' && readPath && blocks.every(isTextContentToolBlock)) {
     return {
       kind: 'read',
       ...common,
-      filePath: specPath,
+      filePath: readPath,
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+
+  const fetchUrl = rawArgs ? nonEmptyString(rawArgs.url) : undefined
+  if (tool.kind === 'fetch' && fetchUrl) {
+    const prompt = rawArgs ? asString(rawArgs.prompt) : undefined
+    return {
+      kind: 'web_fetch',
+      ...common,
+      url: fetchUrl,
+      ...(prompt !== undefined && { prompt }),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }
