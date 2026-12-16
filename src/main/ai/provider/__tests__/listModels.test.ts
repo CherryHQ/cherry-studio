@@ -20,7 +20,7 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema } from '../listModelsSchemas'
+import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -1081,6 +1081,22 @@ describe('listModels — openRouterFetcher image models', () => {
     expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(apiKey)
   })
 
+  it('excludes newly declared decision-only models alongside known Jev models', async () => {
+    const data = [
+      { id: 'vendor/new', architecture: { output_modalities: ['decision'] } },
+      { id: 'typesafe/jev-1.13' },
+      { id: '~typesafe/jev-latest' },
+      { id: 'typesafe/jev-router', architecture: { output_modalities: ['text'] } }
+    ]
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: OpenAIModelsResponseSchema.parse({ data }) })
+      .mockResolvedValue({ value: { data: [] } })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['typesafe/jev-router'])
+  })
+
   it('preserves chat-capable Jev Router without filtering unrelated model names', async () => {
     const provider = makeOpenRouterProvider()
     const chatIds = ['typesafe/jev-router', 'other/jev-chat', 'vendor/jevil', 'TYPESAFE/JEV-ROUTER']
@@ -1325,6 +1341,82 @@ describe('listModels — openRouterFetcher image models', () => {
         isHidden: false
       }
     ])
+  })
+})
+
+describe('listModels — OpenAI-compatible output modalities', () => {
+  async function listCatalog(data: unknown[], id = 'custom-compatible') {
+    const value = OpenAIModelsResponseSchema.parse({ data })
+    expect(value.skippedModelCount).toBe(0)
+    aiSdkGetFromApiMock.mockResolvedValue({ value })
+    return listModels(
+      makeProvider({
+        id,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.com/v1' } }
+      })
+    )
+  }
+
+  it('keeps Radeon Cloud text, vision and embedding models without reporting decision models as skipped', async () => {
+    const supported = [
+      { id: 'DeepSeek-V4-Flash', name: 'DeepSeek V4 Flash', architecture: { output_modalities: ['text'] } },
+      {
+        id: 'Gemma-4-31B-IT',
+        name: 'Gemma 4',
+        architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] }
+      },
+      { id: 'embedding-model', name: 'Embedding', architecture: { output_modalities: ['embeddings'] } }
+    ]
+    const decisions = ['Clef', 'd3', 'd3-flash'].map((id) => ({
+      id,
+      output: ['decision'],
+      architecture: { input_modalities: ['text', 'image'], output_modalities: ['decision'] },
+      providers: [{ streaming: false, vision: true, tools: false, reasoning: false }],
+      context_length: 0
+    }))
+
+    const { models, skippedModels } = await listCatalog([...supported, ...decisions], 'radeon-cloud')
+
+    expect(models).toMatchObject(supported.map(({ id, name }) => ({ apiModelId: id, name, isEnabled: true })))
+    expect(skippedModels).toBeUndefined()
+  })
+
+  it('prefers declared architecture outputs and falls back to non-empty output strings', async () => {
+    const { models } = await listCatalog([
+      { id: 'top', output: ['decision'] },
+      { id: 'plural', output: [' Decisions '] },
+      { id: 'empty', architecture: { output_modalities: [null, ' '] }, output: ['Decision'] },
+      { id: 'nested', architecture: { output_modalities: [' Decision ', 'decisions'] }, output: ['text'] },
+      { id: 'chat', architecture: { output_modalities: ['text'] }, output: ['decision'] }
+    ])
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['chat'])
+  })
+
+  it('retains mixed and non-decision outputs and tolerates unrelated metadata shapes', async () => {
+    const data = [
+      ...[
+        ['text', 'decision'],
+        ['text', 'image'],
+        ['image'],
+        ['audio'],
+        ['vector'],
+        ['embeddings'],
+        ['rerank'],
+        []
+      ].map((outputs) => ({ id: outputs.join('-') || 'empty', architecture: { output_modalities: outputs } })),
+      { id: 'numeric', architecture: { output_modalities: ['text'] }, output: 4096 },
+      { id: 'price', architecture: { output_modalities: ['text'] }, output: { price: 1 } },
+      { id: 'string', architecture: 'llama', output: 'decision' },
+      { id: 'null', architecture: null, output: null },
+      { id: 'missing', architecture: { output_modalities: null }, output: [] },
+      { id: 'unknown', output: [null, 42, ' '] }
+    ]
+
+    const { models } = await listCatalog(data)
+
+    expect(models.map((model) => model.apiModelId)).toEqual(data.map((model) => model.id))
   })
 })
 
