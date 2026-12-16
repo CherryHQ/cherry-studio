@@ -2,8 +2,6 @@ import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import {
-  AGENT_TASK_RUN_CONTEXT_SOURCES,
-  AGENT_TASK_RUN_FRESH_REASONS,
   AGENT_TASK_RUN_REPORT_STATES,
   AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_TRIGGERS
@@ -13,6 +11,17 @@ import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentSessionTable } from './agentSession'
 import { agentSessionMessageTable } from './agentSessionMessage'
 import { jobScheduleTable } from './job'
+
+/** Where an existing-session run's context came from. */
+export const AGENT_TASK_RUN_CONTEXT_SOURCES = ['fork', 'fresh'] as const
+export type AgentTaskRunContextSource = (typeof AGENT_TASK_RUN_CONTEXT_SOURCES)[number]
+
+/** Why an existing-session run started from empty context instead of a fork of its conversation. */
+export const AGENT_TASK_RUN_FRESH_REASONS = ['runtime-unsupported', 'no-forkable-reply', 'fork-failed'] as const
+export type AgentTaskRunFreshReason = (typeof AGENT_TASK_RUN_FRESH_REASONS)[number]
+
+/** Where an existing-session run's context came from; a new-session run has none. */
+export type AgentTaskRunContext = { source: 'fork' } | { source: 'fresh'; reason: AgentTaskRunFreshReason }
 
 const sqlEnumValues = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ')
 

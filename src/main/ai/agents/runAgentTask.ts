@@ -15,6 +15,7 @@
  */
 
 import { application } from '@application'
+import type { AgentTaskRunContext } from '@data/db/schemas/agentTaskRun'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
@@ -37,7 +38,7 @@ import type { JobContext } from '@main/core/job/types'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import type { AGENT_TASK_RUN_COALESCED_REASON, AgentTaskRunContext } from '@shared/data/api/schemas/agentTaskRuns'
+import type { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('runAgentTask')
