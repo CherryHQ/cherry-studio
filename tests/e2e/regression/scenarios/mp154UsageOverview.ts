@@ -5,15 +5,18 @@ import type { AddressInfo } from 'node:net'
 
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 
-import type {
-  AiUsageRecordGroupBy,
-  AiUsageRecordListResponse,
-  AiUsageRecordStatsBucket,
-  AiUsageRecordStatsResponse,
-  AiUsageRecordTimelineBucket,
-  AiUsageRecordTimelineResponse
+import {
+  AI_USAGE_RECORD_MAX_LIMIT,
+  type AiUsageRecordGroupBy,
+  type AiUsageRecordListResponse,
+  type AiUsageRecordStatsBucket,
+  type AiUsageRecordStatsResponse,
+  type AiUsageRecordTimelineBucket,
+  type AiUsageRecordTimelineResponse
 } from '@shared/data/api/schemas/aiUsageRecords'
+import type { ProviderSchemas } from '@shared/data/api/schemas/providers'
 import type { DataResponse } from '@shared/data/api/types'
+import { type AiUsageRecordEntry, getAiUsageRecordTotalTokens } from '@shared/data/types/aiUsageRecord'
 import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
@@ -21,6 +24,7 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
+import { getBucketKey } from '../../../../src/renderer/pages/settings/UsageSettings/usageAnalytics'
 import { selectChatModel, sendChatMarker } from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
@@ -29,6 +33,7 @@ import type { RegressionApp } from '../RegressionApp'
 const ANSWER_PREFIX = 'MP154 reply: '
 // ENTRY_PAGE_SIZE in useUsageData.ts; the UI Top control defaults to 10.
 const ENTRY_PAGE_SIZE = 25
+const MAX_ENTRY_PAGES = 100
 const TOP_COUNT = 10
 // Mirrors WINDOW_KEYS / GROUP_BY_KEYS / METRIC_KEYS / ROLLUP_KEYS / CHART_TYPE_KEYS in usageAnalytics.ts.
 const WINDOW_DAYS = { '30d': 30, '90d': 90, '365d': 365 } as const
@@ -53,6 +58,7 @@ const USAGE_CACHE_KEYS = [
 type WindowKey = keyof typeof WINDOW_DAYS
 type MetricKey = keyof typeof METRIC_LABEL
 type GroupByKey = keyof typeof GROUP_BY_LABEL
+type TimeRollup = Exclude<keyof typeof ROLLUP_LABEL, 'total'>
 
 interface MockModelPlan {
   readonly id: string
@@ -103,14 +109,31 @@ const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/g, 
 const displayModelId = (modelId: string | null | undefined) =>
   modelId ? (modelId.includes('::') ? modelId.slice(modelId.indexOf('::') + 2) : modelId) : ''
 
-function windowRange(key: WindowKey): { from: number; to: number } {
-  const now = new Date()
+function windowRange(key: WindowKey, now: Date): { from: number; to: number } {
   const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const from = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() - WINDOW_DAYS[key] + 1)
   return {
     from: from.getTime(),
     to: new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate(), 23, 59, 59, 999).getTime()
   }
+}
+
+function periodKey(dateKey: string, rollup: TimeRollup): string {
+  if (rollup === 'monthly') return `${dateKey.slice(0, 7)}-01`
+  if (rollup === 'daily') return dateKey
+  const date = parseKey(dateKey)
+  // The scenario runs in en-US, where weeks start on Sunday.
+  date.setDate(date.getDate() - date.getDay())
+  return toKey(date)
+}
+
+function periodLabel(key: string, rollup: TimeRollup, range: { from: number; to: number }): string {
+  const start = parseKey(key)
+  if (rollup === 'monthly') return monthLabel(start)
+  if (rollup === 'daily') return dayLabel(start)
+  const end = parseKey(key)
+  end.setDate(end.getDate() + 6)
+  return `${dayLabel(new Date(Math.max(start.getTime(), range.from)))} – ${dayLabel(new Date(Math.min(end.getTime(), range.to)))}`
 }
 
 function formatMetric(value: number, metric: MetricKey): string {
@@ -136,9 +159,16 @@ function metricValue(
 }
 
 // Mirrors getBucketLabel in UsageSettings.tsx so labels come from the same DataApi identity fields.
-function bucketLabel(bucket: AiUsageRecordTimelineBucket, groupBy: GroupByKey): string {
+function bucketLabel(
+  bucket: AiUsageRecordTimelineBucket,
+  groupBy: GroupByKey,
+  providerNames: ReadonlyMap<string, string>
+): string {
   if (bucket.isOther) return 'Other'
-  if (groupBy === 'provider') return bucket.providerName ?? bucket.providerId ?? ''
+  if (groupBy === 'provider') {
+    const id = bucket.providerId ?? ''
+    return bucket.providerName ?? providerNames.get(id) ?? id
+  }
   if (groupBy === 'model') return displayModelId(bucket.modelId) || 'N/A'
   if (groupBy === 'source') {
     return bucket.sourceType && bucket.sourceId ? bucket.sourceName || bucket.sourceId : 'Unattributed source'
@@ -169,6 +199,49 @@ function makeUniqueNames(labels: string[]): string[] {
     usedNames.add(name)
     return name
   })
+}
+
+function tooltipRowsByPeriod(
+  buckets: AiUsageRecordTimelineBucket[],
+  groupBy: GroupByKey,
+  metric: MetricKey,
+  rollup: TimeRollup,
+  providerNames: ReadonlyMap<string, string>
+) {
+  const groups = new Map<string, { label: string; total: number; periods: Map<string, number> }>()
+  for (const bucket of buckets) {
+    const value = metricValue(bucket, metric)
+    if (value <= 0) continue
+    const key = getBucketKey(bucket)
+    const group = groups.get(key) ?? {
+      label: bucketLabel(bucket, groupBy, providerNames),
+      total: 0,
+      periods: new Map<string, number>()
+    }
+    const period = periodKey(bucket.date, rollup)
+    group.periods.set(period, (group.periods.get(period) ?? 0) + value)
+    group.total += value
+    groups.set(key, group)
+  }
+
+  // Series names are assigned in whole-window rank order, with the server's Other series last.
+  const ranked = [...groups.entries()].filter(([key]) => key !== 'other').sort((a, b) => b[1].total - a[1].total)
+  const other = groups.get('other')
+  const series = [...ranked.map(([, group]) => group), ...(other ? [other] : [])]
+  const names = makeUniqueNames(series.map((group) => group.label))
+  return (period: string): TooltipRow[] =>
+    series.map((group, index) => ({ name: names[index], value: formatMetric(group.periods.get(period) ?? 0, metric) }))
+}
+
+function entryRowContent(entry: AiUsageRecordEntry) {
+  const modality = { language: 'Language', embedding: 'Embedding', image: 'Image', rerank: 'Reranker' }
+  const tokens = getAiUsageRecordTotalTokens(entry)
+  return [
+    entry.createdAt,
+    entry.modelName || displayModelId(entry.modelId) || '-',
+    (entry.sourceId ? entry.sourceName || entry.sourceId : modality[entry.modality]).trim(),
+    tokens === null ? '-' : compact(tokens)
+  ]
 }
 
 function startUsageMockServer(modelUsage: Record<string, MockModelPlan['usage']>) {
@@ -284,19 +357,19 @@ async function readChartTooltip(chart: Locator): Promise<TooltipView | null> {
   })
 }
 
-// The latest period is the rightmost band; sweep inward from the right edge and collect every tooltip.
-async function sweepChartTooltips(page: Page, chart: Locator): Promise<Map<string, TooltipView>> {
+// Adjacent weeks or months can span most of the chart when a fixture crosses a period boundary.
+async function sweepChartTooltips(page: Page, chart: Locator, headers: Set<string>): Promise<Map<string, TooltipView>> {
   await chart.scrollIntoViewIfNeeded()
   const box = await chart.boundingBox()
   if (!box) throw new Error('Usage chart has no bounding box')
   const seen = new Map<string, TooltipView>()
   const y = box.y + box.height * 0.45
-  for (let offset = 14; offset <= Math.min(200, box.width / 2); offset += 6) {
+  for (let offset = 14; offset < box.width; offset += 6) {
     await page.mouse.move(box.x + box.width - offset, y)
     await page.waitForTimeout(50)
     const tip = await readChartTooltip(chart)
-    if (tip && tip.header && !seen.has(tip.header)) seen.set(tip.header, tip)
-    if (seen.size >= 4) break
+    if (tip && headers.has(tip.header) && !seen.has(tip.header)) seen.set(tip.header, tip)
+    if (seen.size === headers.size) break
   }
   return seen
 }
@@ -485,31 +558,8 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     expect(topic.status).toBe(201)
     expect(TopicSchema.parse(topic.data).assistantId).toBe(assistantId)
 
-    // Keep the baseline's start so that midnight cannot drop older records from the comparison.
-    const { from } = windowRange('30d')
-    const readRange = () => ({ from, to: windowRange('30d').to })
-    const readWindowList = () =>
-      readUsage<AiUsageRecordListResponse>(page, '/ai-usage-records', { limit: 1, ...readRange() })
-    const readStats = (groupBy: AiUsageRecordGroupBy, metric: MetricKey, limit: number) =>
-      readUsage<AiUsageRecordStatsResponse>(page, '/ai-usage-records/stats', {
-        groupBy,
-        metric,
-        currency: 'USD',
-        limit,
-        ...readRange()
-      })
-    // Ungrouped mirrors the overview query; grouped queries mirror the explore query (currency scoped).
-    const readTimeline = (groupBy?: AiUsageRecordGroupBy, metric: MetricKey = 'tokens', limit = 1) =>
-      readUsage<AiUsageRecordTimelineResponse>(page, '/ai-usage-records/timeline', {
-        ...(groupBy ? { groupBy, currency: 'USD' } : {}),
-        metric,
-        limit,
-        ...readRange()
-      })
-    const baselineListTotal = (await readWindowList()).total
-    const baselineStats = await readStats('model', 'tokens', 1)
-
     // Real chat traffic: every send goes through the composer, billing middleware and usage persistence.
+    const fixtureStartedAt = Date.now()
     await page.reload()
     await selectSidebarApp(page, 'Chat')
     const chat = page.locator('[data-ui~="chat.view"]:visible')
@@ -536,11 +586,39 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     for (const request of server.received) receivedPerModel[request.model] = (receivedPerModel[request.model] ?? 0) + 1
     expect(receivedPerModel).toEqual(Object.fromEntries(plan.map((model) => [model.id, model.sends])))
 
-    // The request count must equal what was actually sent: baseline + sends, with no silent retries.
-    const list = await readWindowList()
-    const stats = await readStats('model', 'tokens', TOP_COUNT)
-    const timeline = await readTimeline()
-    expect(list.total).toBe(baselineListTotal + totalSends)
+    await openSettingsSection(page, 'Usage')
+    const range = windowRange('30d', new Date())
+    // Compare against pre-send records within the same window the UI opens after the sends.
+    const baselineRange = { from: range.from, to: fixtureStartedAt - 1 }
+    const fixtureRange = { from: fixtureStartedAt, to: range.to }
+    const readList = (params: Record<string, string | number> = {}) =>
+      readUsage<AiUsageRecordListResponse>(page, '/ai-usage-records', { ...range, limit: 1, ...params })
+    const readStats = (groupBy: AiUsageRecordGroupBy, metric: MetricKey, limit: number, bounds = range) =>
+      readUsage<AiUsageRecordStatsResponse>(page, '/ai-usage-records/stats', {
+        groupBy,
+        metric,
+        currency: 'USD',
+        limit,
+        ...bounds
+      })
+    // Ungrouped mirrors the overview query; grouped queries mirror the explore query (currency scoped).
+    const readTimeline = (groupBy?: AiUsageRecordGroupBy, metric: MetricKey = 'tokens', limit = 1, bounds = range) =>
+      readUsage<AiUsageRecordTimelineResponse>(page, '/ai-usage-records/timeline', {
+        ...(groupBy ? { groupBy, currency: 'USD' } : {}),
+        metric,
+        limit,
+        ...bounds
+      })
+    const [baselineList, baselineStats, list, stats, timeline, fixtureTimeline, ...fixtureLists] = await Promise.all([
+      readList(baselineRange),
+      readStats('model', 'tokens', 1, baselineRange),
+      readList(),
+      readStats('model', 'tokens', TOP_COUNT),
+      readTimeline(),
+      readTimeline('model', 'tokens', TOP_COUNT, fixtureRange),
+      ...[providerA, providerB].map(({ id: providerId }) => readList({ providerId, limit: totalSends }))
+    ] as const)
+    expect(list.total).toBe(baselineList.total + totalSends)
     expect(stats.totals.requestCount).toBe(baselineStats.totals.requestCount + totalSends)
     expect(stats.totals.totalTokens).toBe(
       baselineStats.totals.totalTokens + plan.reduce((sum, model) => sum + tokensOf(model), 0)
@@ -548,26 +626,54 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     const expectedCost = (costOf(pricedA) ?? 0) + (costOf(pricedB) ?? 0)
     expect(stats.totals.totalCost).toBeCloseTo(baselineStats.totals.totalCost + expectedCost, 6)
     expect(stats.totals.unpricedRequestCount).toBe(baselineStats.totals.unpricedRequestCount + unpriced.sends)
-    const byModel = new Map(modelBuckets(stats).map((bucket) => [displayModelId(bucket.modelId), bucket]))
+    const fixtureRecords = fixtureLists.flatMap(({ items, total }) => {
+      expect(items).toHaveLength(total)
+      return items
+    })
+    expect(fixtureRecords).toHaveLength(totalSends)
+    const fixtureDates = [...new Set(fixtureRecords.map((record) => toKey(new Date(record.createdAt))))].sort()
+    const fixtureStats = await readStats('model', 'tokens', TOP_COUNT, fixtureRange)
+    const byModel = new Map(modelBuckets(fixtureStats).map((bucket) => [displayModelId(bucket.modelId), bucket]))
     for (const model of plan) {
       const bucket = byModel.get(model.id)
       expect(bucket, `stats bucket for ${model.id}`).toBeDefined()
+      expect(bucket?.providerId).toBe(model.providerId)
       expect(bucket?.requestCount).toBe(model.sends)
       expect(bucket?.totalTokens).toBe(tokensOf(model))
-      const cost = costOf(model)
-      if (cost === null) expect(bucket?.totalCost).toBe(0)
-      else expect(bucket?.totalCost).toBeCloseTo(cost, 6)
+      const cost = costOf(model) ?? 0
+      if (model.pricing) expect(bucket?.totalCost).toBeCloseTo(cost, 6)
+      else expect(bucket?.totalCost).toBe(0)
+
+      const requestsByDate = new Map<string, number>()
+      for (const record of fixtureRecords.filter((record) => displayModelId(record.modelId) === model.id)) {
+        const date = toKey(new Date(record.createdAt))
+        requestsByDate.set(date, (requestsByDate.get(date) ?? 0) + 1)
+      }
+      const dailyBuckets = fixtureTimeline.buckets.filter((bucket) => displayModelId(bucket.modelId) === model.id)
+      expect(dailyBuckets.map((bucket) => bucket.date).sort(), `local completion dates for ${model.id}`).toEqual(
+        [...requestsByDate.keys()].sort()
+      )
+      for (const dailyBucket of dailyBuckets) {
+        const requests = requestsByDate.get(dailyBucket.date) ?? 0
+        expect(dailyBucket.requestCount).toBe(requests)
+        expect(dailyBucket.totalTokens).toBe((tokensOf(model) / model.sends) * requests)
+        expect(dailyBucket.totalCost).toBeCloseTo((cost / model.sends) * requests, 6)
+      }
+      expect(dailyBuckets.reduce((sum, day) => sum + day.requestCount, 0)).toBe(model.sends)
+      expect(dailyBuckets.reduce((sum, day) => sum + day.totalTokens, 0)).toBe(tokensOf(model))
+      expect(dailyBuckets.reduce((sum, day) => sum + day.totalCost, 0)).toBeCloseTo(cost, 6)
     }
 
     // Step 1: Overview cards reflect the same stats pipeline.
-    await openSettingsSection(page, 'Usage')
     const overview = page.locator('#setting-usage-overview')
     const card = (label: string) => page.locator('div.min-h-24').filter({ has: page.getByText(label, { exact: true }) })
     const cardValue = (label: string) => card(label).locator('div.font-semibold').first()
     const cardHelper = (label: string) => card(label).locator('div.text-foreground-tertiary').last()
     await page.getByRole('radio', { name: WINDOW_LABEL['30d'], exact: true }).click()
     await expect(page.getByRole('radio', { name: WINDOW_LABEL['30d'], exact: true })).toBeChecked()
-    const todayKey = toKey(new Date())
+    if (timeline.costTotals.length > 1) {
+      await overview.getByRole('radio', { name: 'USD', exact: true }).click()
+    }
     const activeBuckets = timeline.buckets.filter((bucket) => bucket.requestCount > 0)
     const activeDays = activeBuckets.length
     const peak = activeBuckets.reduce<(typeof activeBuckets)[number] | undefined>(
@@ -576,6 +682,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     )
     const topModel = modelBuckets(stats)[0]
     expect(topModel, 'top model bucket').toBeDefined()
+    if (!peak) throw new Error('Expected at least one day of usage in the 30-day window')
     const observable =
       stats.totals.totalNoCacheTokens + stats.totals.totalCacheReadTokens + stats.totals.totalCacheWriteTokens
     await expect(overview).toContainText(
@@ -590,13 +697,12 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     )
     await expect(cardValue('Active days')).toHaveText(String(activeDays))
     await expect(cardValue('Daily average')).toHaveText(compact(stats.totals.totalTokens / activeDays))
-    await expect(cardValue('Peak day')).toHaveText(compact(peak?.totalTokens ?? 0))
-    await expect(cardHelper('Peak day')).toHaveText(dayLabel(parseKey(peak?.date ?? todayKey)))
-    await expect(card('Top model').getByText(displayModelId(topModel?.modelId), { exact: true })).toBeVisible()
+    await expect(cardValue('Peak day')).toHaveText(compact(peak.totalTokens))
+    await expect(cardHelper('Peak day')).toHaveText(dayLabel(parseKey(peak.date)))
+    await expect(card('Top model').getByText(displayModelId(topModel?.modelId) || 'N/A', { exact: true })).toBeVisible()
     await expect(cardHelper('Top model')).toHaveText(compact(topModel?.totalTokens ?? 0))
     await expect(cardValue('Cache hit rate')).toHaveText(hitRatePercent(stats.totals.totalCacheReadTokens / observable))
     await expect(cardHelper('Cache hit rate')).toHaveText(`Observable input: ${compact(observable)}`)
-    expect(parseMetric(await cardValue('Requests').innerText())).toBe(baselineStats.totals.requestCount + totalSends)
     const cardSnapshot = {
       requests: await cardValue('Requests').innerText(),
       tokens: await cardValue('Total tokens').innerText(),
@@ -645,37 +751,57 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
       await analysisSection.getByRole('radio', { name: ROLLUP_LABEL[key], exact: true }).click()
       await expect(analysisSection.getByRole('radio', { name: ROLLUP_LABEL[key], exact: true })).toBeChecked()
     }
-    const expectedRows = async (groupBy: GroupByKey, metric: MetricKey) => {
-      const grouped = await readTimeline(groupBy, metric, TOP_COUNT)
-      const buckets = grouped.buckets.filter((bucket) => bucket.date === todayKey && metricValue(bucket, metric) > 0)
-      const names = makeUniqueNames(buckets.map((bucket) => bucketLabel(bucket, groupBy)))
-      return buckets.map((bucket, index) => ({
-        name: names[index],
-        value: formatMetric(metricValue(bucket, metric), metric)
+    const providers = await page.evaluate(async () => {
+      const response = (await window.api.dataApi.request({
+        id: 'mp154-provider-labels',
+        method: 'GET',
+        path: '/providers'
+      })) as DataResponse<ProviderSchemas['/providers']['GET']['response']>
+      return { status: response.status, names: response.data?.map(({ id, name }) => [id, name] as const) }
+    })
+    expect(providers.status).toBe(200)
+    const providerNames = new Map(providers.names)
+    const expectTooltipRows = async (
+      buckets: AiUsageRecordTimelineBucket[],
+      groupBy: GroupByKey,
+      metric: MetricKey,
+      rollup: TimeRollup
+    ) => {
+      await expect(chart).toHaveAttribute('aria-busy', 'false')
+      const periods = new Set(fixtureDates.map((date) => periodKey(date, rollup)))
+      const rowsForPeriod = tooltipRowsByPeriod(buckets, groupBy, metric, rollup, providerNames)
+      const expected = [...periods].map((key) => ({
+        header: periodLabel(key, rollup, range),
+        rows: sortedRows(rowsForPeriod(key))
       }))
-    }
-    const expectTooltipRows = async (header: string, expected: TooltipRow[], message: string) => {
-      const tip = (await sweepChartTooltips(page, chart)).get(header)
-      expect(tip, `${message}: tooltip for "${header}"`).toBeDefined()
-      expect(tip ? sortedRows(tip.rows) : [], `${message}: tooltip rows`).toEqual(sortedRows(expected))
-      return tip ?? { header, rows: [] }
+      const headers = new Set(expected.map(({ header }) => header))
+      await expect
+        .poll(
+          async () => {
+            const tips = await sweepChartTooltips(page, chart, headers)
+            return [...headers].map((header) => {
+              const tip = tips.get(header)
+              return tip && { header, rows: sortedRows(tip.rows) }
+            })
+          },
+          { timeout: 30_000, message: `${rollup} ${groupBy} ${metric} tooltips` }
+        )
+        .toEqual(expected)
+      return expected.flatMap(({ rows }) => rows)
     }
     await selectOption('Group by', GROUP_BY_LABEL.provider)
+    await selectOption('Metric', METRIC_LABEL.tokens)
     await selectOption('Top', String(TOP_COUNT))
-    const providerRows = await expectedRows('provider', 'tokens')
+    const providerTimeline = await readTimeline('provider', 'tokens', TOP_COUNT)
     await selectRollup('daily')
+    await analysisSection.getByRole('button', { name: CHART_LABEL.bar, exact: true }).click()
     await expect(chart).toBeVisible()
     await expect(chart).toHaveAttribute('aria-label', CHART_LABEL.bar)
-    await expect(chart).toHaveAttribute('aria-busy', 'false')
-    const dailyTip = await expectTooltipRows(dayLabel(new Date()), providerRows, 'daily')
-    await selectRollup('weekly')
-    const weekTip = [...(await sweepChartTooltips(page, chart)).entries()].find(([header]) =>
-      header.endsWith(` – ${dayLabel(new Date())}`)
-    )?.[1]
-    expect(weekTip, 'weekly tooltip ending today').toBeDefined()
-    expect(weekTip ? sortedRows(weekTip.rows) : []).toEqual(sortedRows(providerRows))
-    await selectRollup('monthly')
-    await expectTooltipRows(monthLabel(new Date()), providerRows, 'monthly')
+    const dailyRows = await expectTooltipRows(providerTimeline.buckets, 'provider', 'tokens', 'daily')
+    for (const rollup of ['weekly', 'monthly'] as const) {
+      await selectRollup(rollup)
+      await expectTooltipRows(providerTimeline.buckets, 'provider', 'tokens', rollup)
+    }
     await selectRollup('total')
     const totalOutput = analysisSection.locator('output')
     await expect(totalOutput).toHaveAttribute('aria-label', `${ROLLUP_LABEL.total} · ${METRIC_LABEL.tokens}`)
@@ -685,7 +811,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     await expect(chart).toBeVisible()
     await expect(chart).toHaveAttribute('aria-label', CHART_LABEL.bar)
     expect(parseMetric(await totalOutput.innerText())).toBeGreaterThanOrEqual(
-      Math.max(...dailyTip.rows.map((row) => parseMetric(row.value)))
+      Math.max(...dailyRows.map((row) => parseMetric(row.value)))
     )
     await chart.scrollIntoViewIfNeeded()
     await attachScreenshot('MP-154 total rollup')
@@ -694,57 +820,51 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     await selectRollup('daily')
     for (const key of ['model', 'apiKey', 'source', 'provider'] as const) {
       await selectOption('Group by', GROUP_BY_LABEL[key])
-      await expect(chart).toHaveAttribute('aria-busy', 'false')
-      const expected = await expectedRows(key, 'tokens')
-      await expect
-        .poll(async () => sortedRows((await sweepChartTooltips(page, chart)).get(dayLabel(new Date()))?.rows ?? []), {
-          timeout: 30_000
-        })
-        .toEqual(sortedRows(expected))
-      if (key === 'model') {
-        const names = new Map(expected.map((row) => [row.name, row.value]))
-        expect(names.get(pricedA.id)).toBe(compact(tokensOf(pricedA)))
-        expect(names.get(unpriced.id)).toBe(compact(tokensOf(unpriced)))
-        expect(names.get(pricedB.id)).toBe(compact(tokensOf(pricedB)))
-      }
-      if (key === 'source') expect(expected.map((row) => row.name)).toContain(assistantName)
+      const grouped = key === 'provider' ? providerTimeline : await readTimeline(key, 'tokens', TOP_COUNT)
+      await expectTooltipRows(grouped.buckets, key, 'tokens', 'daily')
     }
+    const fixtureSources = await readTimeline('source', 'tokens', TOP_COUNT, fixtureRange)
+    expect(
+      fixtureSources.buckets
+        .filter((bucket) => bucket.sourceId === assistantId && bucket.sourceName === assistantName)
+        .map((bucket) => bucket.date)
+    ).toEqual(fixtureDates)
 
     // Step 5: metric units stay consistent; unpriced models never render as a zero cost.
     await selectOption('Metric', METRIC_LABEL.requests)
-    const requestRows = await expectedRows('provider', 'requests')
-    await expect
-      .poll(async () => sortedRows((await sweepChartTooltips(page, chart)).get(dayLabel(new Date()))?.rows ?? []), {
-        timeout: 30_000
-      })
-      .toEqual(sortedRows(requestRows))
-    expect(requestRows.every((row) => /^\d+$/.test(row.value))).toBe(true)
-    expect(requestRows.reduce((sum, row) => sum + parseMetric(row.value), 0)).toBe(
-      timeline.buckets.find((bucket) => bucket.date === todayKey)?.requestCount ?? 0
-    )
+    const requestTimeline = await readTimeline('provider', 'requests', TOP_COUNT)
+    const requestRows = await expectTooltipRows(requestTimeline.buckets, 'provider', 'requests', 'daily')
+    expect(requestRows.every((row) => /^\d+(?:\.\d+)?[KMBT]?$/.test(row.value))).toBe(true)
+    for (const date of fixtureDates) {
+      const requests = requestTimeline.buckets.filter((bucket) => bucket.date === date)
+      expect(requests.reduce((sum, bucket) => sum + bucket.requestCount, 0)).toBe(
+        timeline.buckets.find((bucket) => bucket.date === date)?.requestCount
+      )
+    }
     const entriesPanel = analysisSection
       .locator('div.rounded-lg.border')
       .filter({ has: page.getByRole('heading', { name: 'Requests', exact: true }) })
     await expect(entriesPanel.getByText(`${list.total} entries`, { exact: true })).toBeVisible()
-    expect(parseMetric(cardSnapshot.requests)).toBe(list.total)
+    expect(timeline.buckets.reduce((sum, bucket) => sum + bucket.recordCount, 0)).toBe(list.total)
     await selectOption('Metric', METRIC_LABEL.cost)
-    const costRows = await expectedRows('provider', 'cost')
-    await expect
-      .poll(async () => sortedRows((await sweepChartTooltips(page, chart)).get(dayLabel(new Date()))?.rows ?? []), {
-        timeout: 30_000
-      })
-      .toEqual(sortedRows(costRows))
-    expect(costRows.every((row) => row.value.startsWith('$'))).toBe(true)
-    // Tooltip values carry display precision only (4 digits below $1, cents above; usageDisplay.ts formatCost),
-    // so the mock-derived cost goes through the same formatter instead of a fixed-precision numeric compare.
-    const costByProvider = new Map(costRows.map((row) => [row.name, row.value]))
-    expect(costByProvider.get(providerA.name)).toBe(formatCost(costOf(pricedA) ?? 0))
-    expect(costByProvider.get(providerB.name)).toBe(formatCost(costOf(pricedB) ?? 0))
-    const costStats = await readStats('model', 'cost', TOP_COUNT)
+    const costTimeline = await readTimeline('provider', 'cost', TOP_COUNT)
+    const costRows = await expectTooltipRows(costTimeline.buckets, 'provider', 'cost', 'daily')
+    expect(costRows.every((row) => /^<?\$/.test(row.value))).toBe(true)
+    const fixtureProviderCosts = await readTimeline('provider', 'cost', TOP_COUNT, fixtureRange)
+    for (const model of [pricedA, pricedB]) {
+      const providerBuckets = fixtureProviderCosts.buckets.filter((bucket) => bucket.providerId === model.providerId)
+      expect(providerBuckets.reduce((sum, bucket) => sum + bucket.totalCost, 0)).toBeCloseTo(costOf(model) ?? 0, 6)
+    }
+    const costStats = await readStats('model', 'cost', TOP_COUNT, fixtureRange)
     const unpricedBucket = modelBuckets(costStats).find((bucket) => displayModelId(bucket.modelId) === unpriced.id)
     expect(unpricedBucket?.unpricedRequestCount).toBe(unpriced.sends)
     expect(unpricedBucket?.totalCost).toBe(0)
     const tableWrapper = entriesPanel.locator('div[aria-busy]')
+    const dateHeader = entriesPanel.getByRole('columnheader', { name: 'Date', exact: true })
+    if ((await dateHeader.getAttribute('aria-sort')) !== 'descending') {
+      await dateHeader.getByRole('button', { name: 'Date', exact: true }).click()
+    }
+    await expect(dateHeader).toHaveAttribute('aria-sort', 'descending')
     await expect(tableWrapper).toHaveAttribute('aria-busy', 'false')
     const rowsFor = (model: MockModelPlan) =>
       entriesPanel.locator('tbody tr').filter({ has: page.locator(`[title="${model.id}"]`) })
@@ -763,26 +883,43 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
 
     // Step 6: pagination without duplicates and all three chart types render.
     await selectOption('Metric', METRIC_LABEL.tokens)
-    const rowTimes = () =>
-      entriesPanel.locator('tbody tr time').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('datetime')))
-    expect((await rowTimes()).length).toBe(Math.min(ENTRY_PAGE_SIZE, list.total))
-    const loadMore = entriesPanel.getByRole('button', { name: 'Load more', exact: true })
-    if (list.total > ENTRY_PAGE_SIZE) await expect(loadMore).toBeVisible()
-    for (let click = 0; click < 5 && (await loadMore.isVisible().catch(() => false)); click += 1) {
-      const before = (await rowTimes()).length
-      await loadMore.click()
-      await expect
-        .poll(
-          async () => ((await rowTimes()).length > before ? await tableWrapper.getAttribute('aria-busy') : 'true'),
-          {
-            timeout: 30_000
-          }
-        )
-        .toBe('false')
+    const pageCount = Math.ceil(list.total / ENTRY_PAGE_SIZE)
+    expect(pageCount, `MP-154 pagination exceeds ${MAX_ENTRY_PAGES} pages (${list.total} entries)`).toBeLessThanOrEqual(
+      MAX_ENTRY_PAGES
+    )
+    const referenceEntries: AiUsageRecordEntry[] = []
+    let cursor: string | undefined
+    while (referenceEntries.length < list.total) {
+      const batch = await readList({ limit: AI_USAGE_RECORD_MAX_LIMIT, ...(cursor ? { cursor } : {}) })
+      expect(batch.total).toBe(list.total)
+      expect(batch.items).toHaveLength(Math.min(AI_USAGE_RECORD_MAX_LIMIT, list.total - referenceEntries.length))
+      referenceEntries.push(...batch.items)
+      cursor = batch.nextCursor
+      expect(Boolean(cursor)).toBe(referenceEntries.length < list.total)
     }
-    const loadedTimes = await rowTimes()
-    expect(loadedTimes.length).toBe(list.total)
-    expect(new Set(loadedTimes).size).toBe(loadedTimes.length)
+    expect(new Set(referenceEntries.map((entry) => entry.id)).size).toBe(list.total)
+
+    const entryRows = entriesPanel.locator('tbody tr')
+    await expect(entryRows).toHaveCount(Math.min(ENTRY_PAGE_SIZE, list.total))
+    const loadMore = entriesPanel.getByRole('button', { name: 'Load more', exact: true })
+    for (let loaded = ENTRY_PAGE_SIZE; loaded < list.total; loaded += ENTRY_PAGE_SIZE) {
+      await expect(loadMore).toBeVisible()
+      await loadMore.click()
+      await expect(entryRows).toHaveCount(Math.min(loaded + ENTRY_PAGE_SIZE, list.total), { timeout: 30_000 })
+      await expect(tableWrapper).toHaveAttribute('aria-busy', 'false')
+    }
+    await expect(entryRows).toHaveCount(list.total)
+    await expect(loadMore).toBeHidden()
+    const loadedRows = await entryRows.evaluateAll((rows) =>
+      (rows as HTMLTableRowElement[]).map(({ cells }) => [
+        cells[2].querySelector('time')?.getAttribute('datetime'),
+        cells[0].querySelector(':scope > div > div:last-child > [title]')?.getAttribute('title'),
+        (cells[1].querySelector(':scope > div > span > span:last-child') ?? cells[1]).textContent?.trim(),
+        cells[3].textContent?.trim()
+      ])
+    )
+    // Match ordered row content and its multiplicity against the independently paged records.
+    expect(loadedRows).toEqual(referenceEntries.map(entryRowContent))
     const inkRatios: Record<string, number> = {}
     for (const key of ['pie', 'bar', 'line'] as const) {
       await analysisSection.getByRole('button', { name: CHART_LABEL[key], exact: true }).click()
@@ -801,45 +938,48 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
     }
 
     // Step 7: heatmap cells follow the per-day timeline and expose a tooltip on hover.
-    const todayCell = heatmapPanel.getByRole('img', { name: new RegExp(`^${escapeRegExp(dayLabel(new Date()))} ·`) })
-    const todayBucket = timeline.buckets.find((bucket) => bucket.date === todayKey)
-    const todayRequests = todayBucket?.requestCount ?? 0
-    await expect(todayCell).toHaveAttribute(
-      'aria-label',
-      `${dayLabel(new Date())} · ${compact(todayBucket?.totalTokens ?? 0)} tokens · ${requestLabel(todayRequests)}`
-    )
-    await expect(todayCell).toHaveClass(/bg-primary/)
-    const dataDays = new Set(activeBuckets.map((bucket) => bucket.date))
-    const emptyDay = Array.from({ length: WINDOW_DAYS['30d'] }, (_, index) => {
-      const date = new Date()
-      date.setDate(date.getDate() - index)
+    const heatmapMetric = heatmapPanel.getByRole('group', { name: 'Metric', exact: true })
+    const heatmapDay = (label: string) =>
+      heatmapPanel.getByRole('img', { name: new RegExp(`^${escapeRegExp(label)} ·`) })
+    const byDay = new Map(timeline.buckets.map((bucket) => [bucket.date, bucket]))
+    const fixtureCells = fixtureDates.map((date) => {
+      const bucket = byDay.get(date)
+      if (!bucket) throw new Error(`Missing overview timeline bucket for fixture completion date ${date}`)
+      const label = dayLabel(parseKey(date))
+      const usd = timeline.dailyCosts.find((item) => item.date === date && item.currency === 'USD')?.total ?? 0
+      const requests = requestLabel(bucket.requestCount)
+      const tokens = `${compact(bucket.totalTokens)} tokens`
+      return { cell: heatmapDay(label), label, requests, tokens, cost: `Cost ${formatCost(usd)}` }
+    })
+    await heatmapMetric.getByRole('button', { name: 'Tokens', exact: true }).click()
+    for (const { cell, label, tokens, requests } of fixtureCells) {
+      await expect(cell).toHaveAttribute('aria-label', `${label} · ${tokens} · ${requests}`)
+      await expect(cell).toHaveClass(/bg-primary/)
+      await cell.hover()
+      const tip = page.getByRole('tooltip').filter({ hasText: label })
+      await expect(tip).toContainText(tokens)
+      await expect(tip).toContainText(requests)
+    }
+    const emptyDays = Array.from({ length: WINDOW_DAYS['30d'] }, (_, index) => {
+      const date = new Date(range.from)
+      date.setDate(date.getDate() + index)
       return date
-    }).find((date) => !dataDays.has(toKey(date)))
-    if (!emptyDay) throw new Error('Expected a day without usage inside the 30-day window')
-    const emptyCell = heatmapPanel.getByRole('img', { name: new RegExp(`^${escapeRegExp(dayLabel(emptyDay))} ·`) })
-    await expect(emptyCell).toHaveAttribute('aria-label', `${dayLabel(emptyDay)} · 0 tokens · 0 requests`)
-    await expect(emptyCell).not.toHaveClass(/bg-primary/)
-    await todayCell.hover()
-    const heatmapTooltip = page.getByRole('tooltip').filter({ hasText: dayLabel(new Date()) })
-    await expect(heatmapTooltip).toContainText(`${compact(todayBucket?.totalTokens ?? 0)} tokens`)
-    await expect(heatmapTooltip).toContainText(requestLabel(todayRequests))
-    await heatmapPanel
-      .getByRole('group', { name: 'Metric', exact: true })
-      .getByRole('button', { name: 'Cost', exact: true })
-      .click()
-    const heatmapUsd = timeline.dailyCosts.find((item) => item.date === todayKey && item.currency === 'USD')?.total ?? 0
-    await expect(todayCell).toHaveAttribute(
-      'aria-label',
-      `${dayLabel(new Date())} · Cost ${formatCost(heatmapUsd)} · ${requestLabel(todayRequests)}`
-    )
-    await heatmapPanel
-      .getByRole('group', { name: 'Metric', exact: true })
-      .getByRole('button', { name: 'Tokens', exact: true })
-      .click()
-    await expect(todayCell).toHaveAttribute(
-      'aria-label',
-      `${dayLabel(new Date())} · ${compact(todayBucket?.totalTokens ?? 0)} tokens · ${requestLabel(todayRequests)}`
-    )
+    }).filter((date) => !byDay.has(toKey(date)))
+    await expect(heatmapPanel.getByRole('img', { name: / · 0 tokens · 0 requests$/ })).toHaveCount(emptyDays.length)
+    for (const date of emptyDays) {
+      const label = dayLabel(date)
+      const cell = heatmapDay(label)
+      await expect(cell).toHaveAttribute('aria-label', `${label} · 0 tokens · 0 requests`)
+      await expect(cell).not.toHaveClass(/bg-primary/)
+    }
+    await heatmapMetric.getByRole('button', { name: 'Cost', exact: true }).click()
+    for (const { cell, label, cost, requests } of fixtureCells) {
+      await expect(cell).toHaveAttribute('aria-label', `${label} · ${cost} · ${requests}`)
+    }
+    await heatmapMetric.getByRole('button', { name: 'Tokens', exact: true }).click()
+    for (const { cell, label, tokens, requests } of fixtureCells) {
+      await expect(cell).toHaveAttribute('aria-label', `${label} · ${tokens} · ${requests}`)
+    }
     await heatmapPanel.scrollIntoViewIfNeeded()
     await attachScreenshot('MP-154 daily activity heatmap')
 
@@ -847,6 +987,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
       body: JSON.stringify({
         source: 'loopback mock provider usage payloads',
         sends: Object.fromEntries(plan.map((model) => [model.id, model.sends])),
+        fixtureDates,
         baselineRequests: baselineStats.totals.requestCount,
         windowRequests: stats.totals.requestCount,
         windowTokens: stats.totals.totalTokens,
@@ -876,7 +1017,7 @@ export async function mp154UsageOverview(app: RegressionApp, page: Page, testInf
       .locator('div.rounded-lg.border')
       .filter({ has: page.getByRole('heading', { name: 'Requests', exact: true }) })
     await expect(restartedEntries.getByText(`${list.total} entries`, { exact: true })).toBeVisible()
-    expect((await readWindowList()).total).toBe(list.total)
+    expect((await readList()).total).toBe(list.total)
     await attachScreenshot('MP-154 usage after restart')
   } finally {
     await server.close()
