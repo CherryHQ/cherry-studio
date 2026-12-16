@@ -187,6 +187,7 @@ const normalizePath = (value: string | null | undefined): string =>
 const FIRST_SENTENCE = 'MP149 orchard lanterns glow at dusk'
 const SECOND_SENTENCE = 'MP149 irrigation channels wind between the trees'
 const CLOSING_SENTENCE = 'MP149 closing paragraph about the harvest'
+const COMPOSER_DRAFT = 'MP149 draft inside the composer input'
 const SECOND_MODEL_ID = 'mock-chat-2'
 const GRID_REPLY_END = 'meadow gates open at noon'
 
@@ -440,22 +441,25 @@ export async function mp149SelectionToolbar(app: RegressionApp, page: Page, test
     for (const token of storedPromptParts.quoteTokens) expect(token.sourceMessageId).toBe(selectionReplyId)
 
     // 4. Selections that start or end inside the editable composer never show the toolbar.
-    await composer.fill('MP149 draft inside the composer input')
+    await composer.fill(COMPOSER_DRAFT)
+    // Drag over the word rather than double-click it: Blink appends the trailing space to a double-clicked
+    // word on Windows (selectTrailingWhitespaceEnabled), so the exact-word precondition only holds for a drag.
     const word = await textPoints(composer, 'composer')
-    await page.mouse.dblclick((word.left + word.right) / 2, word.start.y)
+    await page.mouse.move(word.start.x, word.start.y)
+    await page.mouse.down()
+    await page.mouse.move(word.end.x, word.end.y, { steps: 12 })
+    await page.mouse.up()
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('composer')
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(toolbar).toHaveCount(0)
     await paragraph(FIRST_SENTENCE).scrollIntoViewIfNeeded()
     const fromReply = await textPoints(paragraph(FIRST_SENTENCE), FIRST_SENTENCE)
-    const composerBox = await composer.boundingBox()
-    expect(composerBox).not.toBeNull()
+    const draft = await textPoints(composer, COMPOSER_DRAFT)
     await page.mouse.move(fromReply.start.x, fromReply.start.y)
     await page.mouse.down()
-    // Drop past the end of the draft text so the selection reaches into the editable region.
-    await page.mouse.move(composerBox!.x + composerBox!.width - 4, composerBox!.y + composerBox!.height / 2, {
-      steps: 12
-    })
+    // Drop on the draft's last glyph: Blink ignores a drag point over `user-select: none` chrome (the expand
+    // corner covers the editor's top-right), which left the selection ending at the message list, not the draft.
+    await page.mouse.move(draft.end.x, draft.end.y, { steps: 12 })
     await page.mouse.up()
     const spanning = await page.evaluate(() => window.getSelection()?.toString() ?? '')
     expect(spanning).toContain(FIRST_SENTENCE)
