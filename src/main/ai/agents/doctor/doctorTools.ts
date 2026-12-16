@@ -276,7 +276,7 @@ const SESSION_TOOL: DoctorTool = {
     const action = requireString(args, 'action')
     if (action === 'overview') return json(incidentOverview(incident))
     if (action === 'messages') return json(incidentMessages(incident, clampInt(args.before, 5, 0, 20)))
-    if (action === 'logs') return json(incidentLogs(incident, clampInt(args.limit, 100, 1, 300)))
+    if (action === 'logs') return json(await incidentLogs(incident, clampInt(args.limit, 100, 1, 300)))
     if (action === 'request') return json(incidentRequest(incident))
     if (action === 'transcript') return json(await incidentTranscript(incident, clampInt(args.limit, 60, 1, 200)))
     throw new ToolError(`Unknown action: ${action}`, ToolErrorCode.InvalidParams)
@@ -423,5 +423,3 @@ export const DOCTOR_TOOLS: readonly DoctorTool[] = [
   PROBE_ENDPOINT_TOOL,
   DOCTOR_FIX_TOOL
 ]
-
-export const DOCTOR_TOOL_NAMES = DOCTOR_TOOLS.map((tool) => tool.name)

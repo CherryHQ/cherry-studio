@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <style>
+    @media (prefers-color-scheme: dark) { .icon-background { fill: #1d2740; } }
+  </style>
+  <defs>
+    <linearGradient id="card" x1="12" y1="13" x2="44" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e4edff"/>
+      <stop offset="1" stop-color="#c6d8ff"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="18" y1="21" x2="38" y2="39" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6a9bff"/>
+      <stop offset="1" stop-color="#2f6be6"/>
+    </linearGradient>
+  </defs>
+  <path class="icon-background" fill="#e9f0ff" d="M0 0h56v56H0z"/>
+  <rect x="12" y="13" width="32" height="30" rx="6" fill="url(#card)"/>
+  <g fill="url(#bar)">
+    <rect x="17" y="31" width="5" height="8" rx="1.6"/>
+    <rect x="25.5" y="26" width="5" height="13" rx="1.6"/>
+    <rect x="34" y="21" width="5" height="18" rx="1.6"/>
+  </g>
+  <path d="M17 39.5h22" fill="none" stroke="#2f6be6" stroke-opacity=".35" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

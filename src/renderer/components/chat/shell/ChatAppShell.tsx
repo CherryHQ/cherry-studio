@@ -27,11 +27,14 @@ interface ChatAppShellBaseProps {
   pane?: ReactNode
   paneOpen?: boolean
   panePosition?: ChatPanePosition
+  hideLeftPane?: boolean
   sidePanel?: ReactNode
   centerOverlay?: ReactNode
   /** Overlay scoped to the center area but rendered above the center's transform/stacking layer. */
   centerTopOverlay?: ReactNode
   rightPane?: ReactNode
+  bottomPane?: ReactNode
+  bottomPaneMaximized?: boolean
   overlay?: ReactNode
   rootId?: string
   rootClassName?: string
@@ -275,6 +278,7 @@ export function ChatAppShell({
   pane,
   paneOpen,
   panePosition = 'left',
+  hideLeftPane,
   main,
   centerContent,
   bottomComposer,
@@ -282,6 +286,8 @@ export function ChatAppShell({
   centerOverlay,
   centerTopOverlay,
   rightPane,
+  bottomPane,
+  bottomPaneMaximized = false,
   overlay,
   rootId,
   rootClassName,
@@ -295,14 +301,26 @@ export function ChatAppShell({
 }: ChatAppShellProps) {
   const hasCenterContent = centerContent !== undefined
   const leftPaneOpen = Boolean(paneOpen && panePosition === 'left')
+  const rightPaneOpen = Boolean(paneOpen && panePosition === 'right')
   const rightPanelState = useOptionalRightPanelState()
-  const composerElevated = useRightPanelComposerElevated()
+  const composerElevated = useRightPanelComposerElevated() || bottomPaneMaximized
   // While the right pane maximizes/minimizes, its docked spacer snaps under the
   // covering surface; a FLIP layout animation would smear that snap across the
   // wipe as visible scale distortion, so the center reflows instantly instead.
   const centerTransition = rightPanelState?.layoutAnimationPending ? { duration: 0 } : CHAT_SHELL_TRANSITION
   const rootRef = useRef<HTMLDivElement>(null)
   const [listResizing, setListResizing] = useState(false)
+  const centerLayoutDependency = [
+    leftPaneOpen,
+    rightPaneOpen,
+    listResizing,
+    bottomPaneMaximized,
+    rightPanelState?.presentationOpen,
+    rightPanelState?.presentationMaximized,
+    rightPanelState?.layoutAnimationPending,
+    rightPanelState?.fullWidthActive,
+    rightPanelState?.activePaneWidth?.cacheKey
+  ].join(':')
 
   useResourceListAutoCollapse({
     leftPaneOpen,
@@ -319,21 +337,27 @@ export function ChatAppShell({
       id={rootId}
       className={cn('relative flex min-w-0 flex-1 flex-col overflow-hidden', rootClassName)}>
       <div id={contentId} className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
-        <PageSidebar open={leftPaneOpen} onPaneCollapse={onPaneCollapse} onResizingChange={setListResizing}>
+        <PageSidebar
+          open={leftPaneOpen}
+          hidden={hideLeftPane}
+          onPaneCollapse={onPaneCollapse}
+          onResizingChange={setListResizing}>
           {panePosition === 'left' ? pane : undefined}
         </PageSidebar>
 
-        <div data-chat-app-shell-main-region className="relative flex min-w-0 flex-1 overflow-hidden">
-          <div className="relative flex min-w-0 flex-1 flex-col">
+        <div data-chat-app-shell-main-region className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
+          <div className={cn(!bottomPaneMaximized && 'relative', 'flex min-h-0 min-w-0 flex-1 flex-col')}>
             <motion.div
               ref={centerRef}
               data-ui="part:conversation-main"
               data-chat-app-shell-center
               id={centerId}
-              layout
+              // Live splitter movement must reflow content without scaling its text and icons.
+              layout={!listResizing && !hideLeftPane && !bottomPaneMaximized}
+              layoutDependency={centerLayoutDependency}
               transition={centerTransition}
               className={cn(
-                'relative flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
+                'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
                 centerClassName,
                 // Let the elevated composer escape the center stacking context and paint
                 // above the full-height maximized panel without replacing its editor DOM.
@@ -357,12 +381,13 @@ export function ChatAppShell({
               {centerOverlay && <ErrorBoundary>{centerOverlay}</ErrorBoundary>}
             </motion.div>
             {centerTopOverlay && <OverlayHost>{centerTopOverlay}</OverlayHost>}
+            {bottomPane && <ErrorBoundary>{bottomPane}</ErrorBoundary>}
           </div>
 
           {rightPane}
         </div>
 
-        <RightPaneHost open={Boolean(paneOpen && panePosition === 'right')}>{pane}</RightPaneHost>
+        <RightPaneHost open={rightPaneOpen}>{pane}</RightPaneHost>
       </div>
 
       {sidePanel && (

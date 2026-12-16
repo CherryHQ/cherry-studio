@@ -20,7 +20,7 @@ import {
 import { restoreFromLocal } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
+import { getLocalizedBackupErrorMessage, retainListedBackupKeys } from '@renderer/utils/backup'
 import { formatFileSize } from '@renderer/utils/file'
 
 interface BackupFile {
@@ -56,6 +56,7 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
     try {
       const files = await window.api.backup.listLocalBackupFiles(localBackupDir)
       setBackupFiles(files)
+      setSelectedRowKeys((keys) => retainListedBackupKeys(keys, files))
     } catch {
       toast.error(t('settings.data.local.backup.manager.fetch.error'))
     } finally {
@@ -126,10 +127,10 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
       }
       toast.success(t('settings.data.local.backup.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
-      await fetchBackupFiles()
     } catch {
       toast.error(t('settings.data.local.backup.manager.delete.error'))
     } finally {
+      await fetchBackupFiles()
       setDeleting(false)
     }
   }
@@ -182,7 +183,12 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
       toast.success(t('settings.data.local.backup.manager.restore.success'))
       onClose() // Close the modal
     } catch (error) {
-      toast.error(getLocalizedBackupErrorMessage(error, 'settings.data.local.backup.manager.restore.error'))
+      void popup.error({
+        title: t('settings.data.local.backup.manager.restore.error'),
+        content: getLocalizedBackupErrorMessage(error, 'settings.data.local.backup.manager.restore.error'),
+        centered: true,
+        maskClosable: false
+      })
     } finally {
       setRestoring(false)
     }

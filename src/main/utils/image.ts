@@ -46,15 +46,26 @@ export async function transcodeToPng(bytes: Uint8Array): Promise<Uint8Array> {
  * header is read to decide, so in-bounds input is never decoded or re-encoded.
  * @returns resized bytes, or `null` when the image already fits. Throws on undecodable input.
  */
-export async function clampImageForModel(bytes: Uint8Array): Promise<Uint8Array | null> {
+export async function clampImageForModel(
+  bytes: Uint8Array,
+  maxEdge: number = MODEL_IMAGE_MAX_EDGE
+): Promise<Uint8Array | null> {
   const sharp = (await import('sharp')).default
   const image = sharp(bytes, { failOn: 'none' })
   const { width, height } = await image.metadata()
   if (!width || !height) throw new Error('could not read image dimensions')
-  if (width <= MODEL_IMAGE_MAX_EDGE && height <= MODEL_IMAGE_MAX_EDGE) return null
-  return image
-    .resize(MODEL_IMAGE_MAX_EDGE, MODEL_IMAGE_MAX_EDGE, { fit: 'inside', withoutEnlargement: true })
-    .toBuffer()
+  if (width <= maxEdge && height <= maxEdge) return null
+  return image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).toBuffer()
+}
+
+/**
+ * Re-encode image bytes as JPEG at the same displayed dimensions, flattening any alpha onto white.
+ * Keeping the geometry leaves coordinates read off a screenshot valid. EXIF orientation is applied to
+ * the pixels, because the output carries no metadata. Throws on undecodable input.
+ */
+export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<Buffer> {
+  const sharp = (await import('sharp')).default
+  return sharp(bytes, { failOn: 'none' }).rotate().flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
 }
 
 /**

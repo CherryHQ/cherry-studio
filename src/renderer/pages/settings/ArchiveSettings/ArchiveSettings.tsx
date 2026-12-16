@@ -1,35 +1,45 @@
-import { Check, MoreHorizontal, Trash2 } from 'lucide-react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Trash2 } from 'lucide-react'
+import type { FC, PropsWithChildren } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  Alert,
   Button,
   ConfirmDialog,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  SelectDropdown,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger
+  ScrollArea,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  ToggleGroup,
+  ToggleGroupItem
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
+  SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
+import { ARCHIVE_DOMAINS, type ArchiveDomain } from '@shared/data/api/schemas/archives'
 import { type FileEntryRefCount, REF_COUNTS_MAX_ENTRY_IDS } from '@shared/data/api/schemas/files'
+import type { FileRef } from '@shared/data/types/file'
 
 import AllArchiveSection from './AllArchiveSection'
 import {
@@ -47,15 +57,51 @@ const logger = loggerService.withContext('ArchiveSettings')
 
 type ArchiveCategory = 'all' | 'topics' | 'agents' | 'sessions' | 'assistants' | 'paintings' | 'files'
 
-const CATEGORIES: { id: ArchiveCategory; labelKey: string }[] = [
-  { id: 'all', labelKey: 'common.all' },
-  { id: 'assistants', labelKey: 'settings.data.trash.domain.assistants' },
-  { id: 'agents', labelKey: 'settings.data.trash.domain.agents' },
-  { id: 'topics', labelKey: 'settings.data.trash.domain.topics' },
-  { id: 'sessions', labelKey: 'settings.data.trash.domain.sessions' },
-  { id: 'paintings', labelKey: 'settings.data.trash.domain.paintings' },
-  { id: 'files', labelKey: 'settings.data.trash.domain.files' }
-]
+const categoryLabelKeys: Record<ArchiveCategory, string> = {
+  all: 'common.all',
+  assistants: 'settings.data.trash.domain.assistants',
+  agents: 'settings.data.trash.domain.agents',
+  topics: 'settings.data.trash.domain.topics',
+  sessions: 'settings.data.trash.domain.sessions',
+  paintings: 'settings.data.trash.domain.paintings',
+  files: 'settings.data.trash.domain.files'
+}
+
+const CATEGORIES: ArchiveCategory[] = ['all', 'assistants', 'agents', 'topics', 'sessions', 'paintings', 'files']
+
+const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
+  topics: 'settings.data.trash.permanent_delete.scope.topics',
+  sessions: 'settings.data.trash.permanent_delete.scope.sessions',
+  assistants: 'settings.data.trash.permanent_delete.scope.assistants',
+  agents: 'settings.data.trash.permanent_delete.scope.agents',
+  paintings: 'settings.data.trash.permanent_delete.scope.paintings',
+  files: 'settings.data.trash.permanent_delete.scope.files'
+}
+
+const archiveConfirmContentClassName = 'max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto]'
+
+const ArchiveDeleteWarning: FC<PropsWithChildren> = ({ children }) => (
+  <Alert type="warning" className="min-h-0 items-stretch border-warning-border/40 bg-warning-subtle/20 shadow-none">
+    <ScrollArea type="auto" className="h-full" contentProps={{ className: 'space-y-2 pr-3' }}>
+      {children}
+    </ScrollArea>
+  </Alert>
+)
+
+const DeleteScope: FC<{ domains: readonly ArchiveDomain[] }> = ({ domains }) => {
+  const { t } = useTranslation()
+  if (domains.length === 0) return null
+  return (
+    <ul className="list-none space-y-1.5 text-xs leading-5 text-muted-foreground">
+      {domains.map((domain) => (
+        <li key={domain}>
+          <span className="font-medium text-foreground">{t(categoryLabelKeys[domain])}</span>{' '}
+          {t(DELETE_SCOPE_KEYS[domain])}
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 const SECTION_BY_CATEGORY: Record<ArchiveCategory, FC<ArchiveDomainSectionProps>> = {
   all: AllArchiveSection,
@@ -86,7 +132,13 @@ const PURGE_INVALIDATE_PATHS = [
 type FileReferencePreview =
   | { status: 'idle' | 'loading' }
   | { status: 'error' }
-  | { status: 'ready'; referencedFiles: number; totalReferences: number }
+  | {
+      status: 'ready'
+      referencedFiles: number
+      totalReferences: number
+      refsByEntryId: Map<string, FileRef[]>
+      jobTypesById: Map<string, string | null>
+    }
 
 function getFileReferenceBlockedKey(fileCount: number, referenceCount: number) {
   if (fileCount === 1) {
@@ -106,23 +158,14 @@ const ArchiveSettings: FC = () => {
   const { t } = useTranslation()
   const invalidate = useInvalidateCache()
   const [retentionDays, setRetentionDays] = usePreference('data.trash.retention_days')
-  const retentionOptions = useMemo(
-    () =>
-      RETENTION_DAY_OPTIONS.map((days) => ({
-        id: String(days),
-        label:
-          days === 0
-            ? t('settings.data.trash.retention.forever')
-            : t('settings.data.trash.retention.days', { count: days })
-      })),
-    [t]
-  )
+  const retentionLabel = t('settings.data.trash.retention.label')
 
   const [category, setCategory] = useState<ArchiveCategory>('all')
   const [isBatchMode, setIsBatchMode] = useState(false)
   const [batchToolbarContainer, setBatchToolbarContainer] = useState<HTMLDivElement | null>(null)
   const [canBatchManage, setCanBatchManage] = useState(false)
   const ActiveSection = SECTION_BY_CATEGORY[category]
+  const activeCategoryItem = categoryLabelKeys[category]
 
   const [pendingDelete, setPendingDelete] = useState<PendingPermanentDelete | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -151,8 +194,47 @@ const ArchiveSettings: FC = () => {
       }
       const counts = (await Promise.all(requests)).flat()
       if (referenceRequestToken.current !== token) return
+      const referencedIds = new Set(counts.filter(({ refCount }) => refCount > 0).map(({ entryId }) => entryId))
+      const referencedEntryIds = entryIds.filter((entryId) => referencedIds.has(entryId))
+      const refsByEntryId = new Map<string, FileRef[]>()
+      for (let index = 0; index < referencedEntryIds.length; index += 8) {
+        if (referenceRequestToken.current !== token) return
+        const wave = referencedEntryIds.slice(index, index + 8)
+        const results = await Promise.allSettled(
+          wave.map((entryId) => dataApiService.get(`/files/entries/${entryId}/refs`) as Promise<FileRef[]>)
+        )
+        if (referenceRequestToken.current !== token) return
+        for (const [offset, result] of results.entries()) {
+          if (result.status === 'rejected') throw result.reason
+          if (result.value.length === 0) throw new Error('Referenced file no longer has reference details')
+          refsByEntryId.set(wave[offset], result.value)
+        }
+      }
+      const jobIds = [
+        ...new Set(
+          [...refsByEntryId.values()]
+            .flat()
+            .filter((ref) => ref.sourceType === 'job')
+            .map((ref) => ref.sourceId)
+        )
+      ]
+      const jobTypesById = new Map<string, string | null>()
+      for (let index = 0; index < jobIds.length; index += 8) {
+        if (referenceRequestToken.current !== token) return
+        const wave = jobIds.slice(index, index + 8)
+        const results = await Promise.allSettled(
+          wave.map((jobId) => dataApiService.get(`/jobs/${jobId}`).then(({ type }) => type))
+        )
+        if (referenceRequestToken.current !== token) return
+        for (const [offset, result] of results.entries()) {
+          jobTypesById.set(wave[offset], result.status === 'fulfilled' ? result.value : null)
+        }
+      }
+      if (referenceRequestToken.current !== token) return
       setFileReferencePreview({
         status: 'ready',
+        refsByEntryId,
+        jobTypesById,
         referencedFiles: counts.filter(({ refCount }) => refCount > 0).length,
         totalReferences: counts.reduce((total, { refCount }) => total + refCount, 0)
       })
@@ -231,17 +313,18 @@ const ArchiveSettings: FC = () => {
     onRequestDelete: handleRequestDelete
   }
   const isFilePreview = pendingDelete?.fileEntryIds !== undefined
-  const fileReferenceBlocksDelete =
-    isFilePreview && (fileReferencePreview.status !== 'ready' || fileReferencePreview.referencedFiles > 0)
+  const hasReferencedFiles =
+    isFilePreview && fileReferencePreview.status === 'ready' && fileReferencePreview.referencedFiles > 0
+  const fileReferenceBlocksDelete = isFilePreview && (fileReferencePreview.status !== 'ready' || hasReferencedFiles)
 
   const fileReferenceContent = isFilePreview ? (
-    <div className="text-sm">
+    <>
       {fileReferencePreview.status === 'loading' && (
-        <span className="text-muted-foreground">{t('settings.data.trash.file_refs.loading')}</span>
+        <p className="text-xs text-muted-foreground">{t('settings.data.trash.file_refs.loading')}</p>
       )}
       {fileReferencePreview.status === 'error' && (
-        <div className="flex items-center gap-2">
-          <span className="text-error-subtle-foreground">{t('settings.data.trash.file_refs.error')}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-error-subtle-foreground">{t('settings.data.trash.file_refs.error')}</span>
           <Button
             variant="outline"
             size="sm"
@@ -250,90 +333,124 @@ const ArchiveSettings: FC = () => {
           </Button>
         </div>
       )}
-      {fileReferencePreview.status === 'ready' && fileReferencePreview.referencedFiles > 0 && (
-        <span className="text-error-subtle-foreground">
-          {t(getFileReferenceBlockedKey(fileReferencePreview.referencedFiles, fileReferencePreview.totalReferences), {
-            count: fileReferencePreview.referencedFiles,
-            records: fileReferencePreview.totalReferences
+      {hasReferencedFiles && (
+        <div className="space-y-3 break-words text-xs leading-5">
+          {pendingDelete.items.map((item) => {
+            const entryId = category === 'all' ? (item.id.startsWith('files:') ? item.id.slice(6) : undefined) : item.id
+            const refs = entryId ? fileReferencePreview.refsByEntryId.get(entryId) : undefined
+            if (!refs) return null
+            return (
+              <section key={item.id} aria-label={item.name} className="space-y-1">
+                <p className="font-medium text-foreground">{item.name}</p>
+                <ul className="space-y-1 text-muted-foreground">
+                  {refs.map((ref) => {
+                    const type = fileReferencePreview.jobTypesById.get(ref.sourceId)
+                    const role = 'role' in ref ? ref.role : '—'
+                    const key =
+                      ref.sourceType !== 'job'
+                        ? 'settings.data.trash.file_refs.holder_other'
+                        : type == null
+                          ? 'settings.data.trash.file_refs.holder_job_unresolved'
+                          : type === 'image-generation.generate' && role === 'input'
+                            ? 'settings.data.trash.file_refs.holder_image_input'
+                            : type === 'image-generation.generate' && role === 'mask'
+                              ? 'settings.data.trash.file_refs.holder_image_mask'
+                              : 'settings.data.trash.file_refs.holder_job'
+                    return <li key={ref.id}>{t(key, { id: ref.sourceId, type, role, sourceType: ref.sourceType })}</li>
+                  })}
+                </ul>
+              </section>
+            )
           })}
-        </span>
+          {[...fileReferencePreview.jobTypesById.values()].includes('image-generation.generate') && (
+            <p className="text-muted-foreground">{t('settings.data.trash.file_refs.job_release')}</p>
+          )}
+        </div>
       )}
-    </div>
+    </>
   ) : undefined
 
   return (
     <SettingsContentColumn>
-      <SettingGroup>
-        <SettingTitle className="flex-wrap gap-3">
-          <span>{t('settings.data.trash.title')}</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t('common.more')} title={t('common.more')}>
-                <MoreHorizontal size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem variant="destructive" onSelect={() => setEmptyArchiveOpen(true)}>
-                <Trash2 />
-                {t('settings.data.trash.empty_trash.button')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </SettingTitle>
-        <Tabs
-          className="mt-2"
-          variant="underline"
-          value={category}
-          onValueChange={(value) => {
-            closePendingDelete()
-            setCanBatchManage(false)
-            setCategory(value as ArchiveCategory)
-          }}>
-          <div className="flex items-center justify-between gap-4 border-border border-b">
-            <div
-              hidden={isBatchMode}
-              className={isBatchMode ? 'hidden' : '-mb-px flex min-w-0 items-center overflow-x-auto'}>
-              <TabsList aria-label={t('settings.data.trash.title')}>
-                {CATEGORIES.map(({ id, labelKey }) => (
-                  <TabsTrigger key={id} value={id} className="py-3">
-                    {t(labelKey)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </div>
-            <div ref={setBatchToolbarContainer} className={isBatchMode ? 'min-w-0 flex-1' : 'hidden'} />
-            <Button
-              variant="outline"
+      <SettingsPageHeader
+        title={t('settings.data.trash.title')}
+        description={t('settings.data.trash.description')}
+        className="mb-5 flex-nowrap"
+        action={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 text-muted-foreground hover:text-destructive focus-visible:text-destructive"
+            onClick={() => setEmptyArchiveOpen(true)}>
+            <Trash2 aria-hidden="true" />
+            {t('settings.data.trash.empty_trash.button')}
+          </Button>
+        }
+      />
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow role="group" aria-label={retentionLabel}>
+          <SettingRowTitle>{retentionLabel}</SettingRowTitle>
+          <Select value={String(retentionDays)} onValueChange={(value) => setRetentionDays(Number(value))}>
+            <SelectTrigger
               size="sm"
-              className="shrink-0"
-              disabled={!isBatchMode && !canBatchManage}
-              aria-pressed={isBatchMode}
-              onClick={() => setIsBatchMode((current) => !current)}>
-              {t(isBatchMode ? 'settings.data.trash.selection.done' : 'settings.data.trash.selection.manage')}
-            </Button>
-          </div>
-          <TabsContent key={category} value={category}>
-            <ActiveSection {...sectionProps} />
-          </TabsContent>
-        </Tabs>
-      </SettingGroup>
-      <SettingGroup>
-        <SettingRow role="group" aria-label={t('settings.data.trash.retention.label')}>
-          <SettingRowTitle>{t('settings.data.trash.retention.label')}</SettingRowTitle>
-          <SelectDropdown
-            items={retentionOptions}
-            selectedId={String(retentionDays)}
-            onSelect={(id) => setRetentionDays(Number(id))}
-            triggerClassName="h-8 w-28 max-w-full gap-2 px-2"
-            renderSelected={({ label }) => <span className="truncate">{label}</span>}
-            renderItem={({ label }, isSelected) => (
-              <div className="flex w-full items-center gap-2">
-                <span className="flex-1 truncate">{label}</span>
-                {isSelected && <Check size={16} className="shrink-0 text-primary" />}
-              </div>
-            )}
-          />
+              className={cn(settingsControlClasses.compact, 'ml-auto')}
+              aria-label={retentionLabel}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className={settingsSelectContentClassName}>
+              {RETENTION_DAY_OPTIONS.map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  {days === 0
+                    ? t('settings.data.trash.retention.forever')
+                    : t('settings.data.trash.retention.days', { count: days })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingRow className="gap-x-3">
+          {!isBatchMode && (
+            <ToggleGroup
+              type="single"
+              size="sm"
+              className="min-w-0 flex-wrap"
+              aria-label={t('settings.data.trash.filter.label')}
+              value={category}
+              onValueChange={(value) => {
+                if (!value) return
+                closePendingDelete()
+                setCanBatchManage(false)
+                setCategory(value as ArchiveCategory)
+              }}>
+              {CATEGORIES.map((id) => (
+                <ToggleGroupItem key={id} value={id} className="h-8">
+                  {t(categoryLabelKeys[id])}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
+          <div ref={setBatchToolbarContainer} className={isBatchMode ? 'min-w-0 flex-1' : 'hidden'} />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="ml-auto h-8"
+            disabled={!isBatchMode && !canBatchManage}
+            aria-pressed={isBatchMode}
+            onClick={() => setIsBatchMode((current) => !current)}>
+            {t(isBatchMode ? 'settings.data.trash.selection.done' : 'settings.data.trash.selection.manage')}
+          </Button>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <div role="region" aria-label={t(activeCategoryItem)}>
+          <ActiveSection key={category} {...sectionProps} />
+        </div>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <ConfirmDialog
         open={pendingDelete !== null}
@@ -344,10 +461,31 @@ const ArchiveSettings: FC = () => {
         title={
           pendingDelete && pendingDelete.items.length > 1
             ? t('settings.data.trash.permanent_delete.batch_confirm_title', { count: pendingDelete.items.length })
-            : t('settings.data.trash.permanent_delete.confirm_title')
+            : t('settings.data.trash.permanent_delete.confirm_title', {
+                name: pendingDelete?.items[0]?.name.trim() || t('common.unnamed')
+              })
         }
         description={t('settings.data.trash.permanent_delete.confirm_content')}
-        content={fileReferenceContent}
+        contentClassName={archiveConfirmContentClassName}
+        content={
+          pendingDelete && (
+            <ArchiveDeleteWarning>
+              <DeleteScope domains={pendingDelete.domains} />
+              {hasReferencedFiles && (
+                <p className="text-xs leading-5 font-medium text-foreground">
+                  {t(
+                    getFileReferenceBlockedKey(
+                      fileReferencePreview.referencedFiles,
+                      fileReferencePreview.totalReferences
+                    ),
+                    { count: fileReferencePreview.referencedFiles, records: fileReferencePreview.totalReferences }
+                  )}
+                </p>
+              )}
+              {fileReferenceContent}
+            </ArchiveDeleteWarning>
+          )
+        }
         confirmText={t('settings.data.trash.permanent_delete.label')}
         cancelText={t('common.cancel')}
         confirmLoading={isDeleting}
@@ -362,6 +500,12 @@ const ArchiveSettings: FC = () => {
         destructive
         title={t('settings.data.trash.empty_trash.confirm_title')}
         description={t('settings.data.trash.empty_trash.confirm_content')}
+        contentClassName={archiveConfirmContentClassName}
+        content={
+          <ArchiveDeleteWarning>
+            <DeleteScope domains={ARCHIVE_DOMAINS} />
+          </ArchiveDeleteWarning>
+        }
         confirmText={t('settings.data.trash.empty_trash.button')}
         cancelText={t('common.cancel')}
         confirmLoading={isEmptying}

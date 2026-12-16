@@ -1,5 +1,59 @@
 # @cherrystudio/ai-sdk-provider
 
+## Unreleased
+
+### Patch Changes
+
+- Include a package-local MIT license file.
+
+## 0.1.16
+
+### Patch Changes
+
+- [#27171](https://github.com/CherryHQ/cherry-studio/pull/27171) [`d0ed2b2`](https://github.com/CherryHQ/cherry-studio/commit/d0ed2b2418f02e1d570ca23458a204e9e2591de8) Thanks [@VIOLETee0](https://github.com/VIOLETee0)! - Generate unique Gemini parallel `toolCallId` values in `createCherryIn` instead of using a same-millisecond `Date.now()` fallback.
+
+- [#24571](https://github.com/CherryHQ/cherry-studio/pull/24571) [`1fa4611`](https://github.com/CherryHQ/cherry-studio/commit/1fa4611dbb5ad63a71de45b3086f9963d8ec29a0) Thanks [@kangfenmao](https://github.com/kangfenmao)! - Keep exact paid and free provider offers separate and refresh the verified Qwen4 Max and Nemotron 3.5 Lightning catalog entries.
+  
+  Add verified CherryIN prices, model endpoints, and limits, including exact free routes and per-image billing.
+  
+  Use the published CherryIN fixed and context-tier prices for their exact routes. Preserve image usage metadata per provider call and include Gemini tool prompt tokens in the input count. Route Gemini chat and image generation with their exact CherryIN IDs.
+
+## 0.1.15
+
+### Patch Changes
+
+- [#26944](https://github.com/CherryHQ/cherry-studio/pull/26944) [`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6) Thanks [@DeJeune](https://github.com/DeJeune)! - Support Nano Banana 3 image options on CherryIN Gemini image models: 8K resolution, transparent or opaque backgrounds, upscale and SVG layering tasks.
+
+## 0.1.14
+
+### Patch Changes
+
+- [#26701](https://github.com/CherryHQ/cherry-studio/pull/26701) [`7b8ddea`](https://github.com/CherryHQ/cherry-studio/commit/7b8ddea46be0ae4a2ab5a7b2f6e2731e1fe18b9f) Thanks [@kangfenmao](https://github.com/kangfenmao)! - Route Gemini Nano Banana image requests through `generateContent` and preserve the full model ID when CherryIN uses its default chat endpoint.
+
+## 0.1.13
+
+### Patch Changes
+
+- [#25726](https://github.com/CherryHQ/cherry-studio/pull/25726) [`740b341`](https://github.com/CherryHQ/cherry-studio/commit/740b341497b48fc0ce400ea812cbd7fad3ba1550) Thanks [@DeJeune](https://github.com/DeJeune)! - Recognize OpenAI-prefixed reasoning model aliases when serializing Chat Completions output limits on compatible gateways.
+
+## 0.1.12
+
+### Patch Changes
+
+- [#24234](https://github.com/CherryHQ/cherry-studio/pull/24234) [`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658) Thanks [@DeJeune](https://github.com/DeJeune)! - Standardize public libraries on MIT and include package-local license files.
+
+## 0.1.11
+
+### Patch Changes
+
+- [#23678](https://github.com/CherryHQ/cherry-studio/pull/23678) [`b027c45`](https://github.com/CherryHQ/cherry-studio/commit/b027c45369c18d6775b907ea8100c3868a652e73) Thanks [@ousugo](https://github.com/ousugo)! - Require the AI SDK 6-compatible OpenAI adapter with GPT Image 2.6 complexity and animated GIF generation options.
+
+## 0.1.10
+
+### Patch Changes
+
+- [#23382](https://github.com/CherryHQ/cherry-studio/pull/23382) [`1ad6b7f`](https://github.com/CherryHQ/cherry-studio/commit/1ad6b7f56a8735111641a05005f234b44d8bfcae) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Omit the unsupported `strict` tool field on CherryIN's Anthropic endpoint, whose Bedrock-backed upstream rejects it as an extra input.
+
 ## 0.1.9
 
 ### Patch Changes

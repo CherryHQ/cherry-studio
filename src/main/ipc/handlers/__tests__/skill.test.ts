@@ -3,14 +3,17 @@ import { shell } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { loggerService } from '@logger'
-import { SkillImportError } from '@main/ai/skills/SkillImportError'
 import en from '@main/i18n/locales/en-us.json'
 import zh from '@main/i18n/locales/zh-cn.json'
 import { PluginError } from '@main/utils/markdownParser'
+import { SkillImportError, SkillRemoteUpdateError } from '@main/utils/skillErrors'
 
 const {
   installMock,
+  installMarketplaceSkillMock,
+  setMirrorEnabledMock,
   uninstallMock,
+  legacySkillUninstallMock,
   installFromZipMock,
   installFromDirectoryMock,
   listLocalMock,
@@ -18,13 +21,17 @@ const {
   getByIdMock,
   getInstalledSkillDirectoryMock,
   importSystemMock,
+  syncExternalExportsMock,
   reconcileMock,
   reconcileSkillMock,
   checkRemoteUpdateMock,
   applyRemoteUpdateMock
 } = vi.hoisted(() => ({
   installMock: vi.fn(),
+  installMarketplaceSkillMock: vi.fn(),
+  setMirrorEnabledMock: vi.fn(),
   uninstallMock: vi.fn(),
+  legacySkillUninstallMock: vi.fn(),
   installFromZipMock: vi.fn(),
   installFromDirectoryMock: vi.fn(),
   listLocalMock: vi.fn(),
@@ -32,35 +39,46 @@ const {
   getByIdMock: vi.fn(),
   getInstalledSkillDirectoryMock: vi.fn(),
   importSystemMock: vi.fn(),
+  syncExternalExportsMock: vi.fn(),
   reconcileMock: vi.fn(),
   reconcileSkillMock: vi.fn(),
   checkRemoteUpdateMock: vi.fn(),
   applyRemoteUpdateMock: vi.fn()
 }))
 
-vi.mock('@main/ai/skills/SkillService', () => ({
-  SkillRemoteUpdateError: class SkillRemoteUpdateError extends Error {
-    constructor(
-      readonly code: string,
-      message: string
-    ) {
-      super(message)
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  const originalGet = result.application.get.getMockImplementation()!
+  result.application.get.mockImplementation((name: string) => {
+    if (name === 'PluginManagerService') {
+      return {
+        installRemoteSkill: installMock,
+        installMarketplaceSkill: installMarketplaceSkillMock,
+        uninstallSkill: uninstallMock,
+        installSkillFromZip: installFromZipMock,
+        installSkillFromDirectory: installFromDirectoryMock,
+        importSystemSkill: importSystemMock,
+        checkLegacySkillRemoteUpdate: checkRemoteUpdateMock,
+        applyLegacySkillRemoteUpdate: applyRemoteUpdateMock
+      }
     }
-  },
+    return originalGet(name)
+  })
+  return result
+})
+
+vi.mock('@main/ai/skills/SkillService', () => ({
   skillService: {
-    install: installMock,
-    uninstall: uninstallMock,
-    installFromZip: installFromZipMock,
-    installFromDirectory: installFromDirectoryMock,
+    setMirrorEnabled: setMirrorEnabledMock,
+    uninstall: legacySkillUninstallMock,
     listLocal: listLocalMock,
     discoverSystem: discoverSystemMock,
     getById: getByIdMock,
     getInstalledSkillDirectory: getInstalledSkillDirectoryMock,
-    importSystem: importSystemMock,
+    syncExternalExports: syncExternalExportsMock,
     reconcileSkills: reconcileMock,
-    reconcileSkill: reconcileSkillMock,
-    checkRemoteUpdate: checkRemoteUpdateMock,
-    applyRemoteUpdate: applyRemoteUpdateMock
+    reconcileSkill: reconcileSkillMock
   }
 }))
 
@@ -78,6 +96,31 @@ beforeEach(() => {
 })
 
 describe('skillHandlers', () => {
+  it('routes export-only reconciliation without running full reconciliation', async () => {
+    syncExternalExportsMock.mockResolvedValueOnce(undefined)
+    await skillHandlers['skill.reconcile']({ externalExportsOnly: true }, ctx)
+    expect(syncExternalExportsMock).toHaveBeenCalledOnce()
+    expect(reconcileMock).not.toHaveBeenCalled()
+    expect(reconcileSkillMock).not.toHaveBeenCalled()
+  })
+
+  it('returns mirror mutation data directly and propagates failures to IpcApi', async () => {
+    const skill = { id: 's1', mirrorEnabled: false }
+    setMirrorEnabledMock.mockResolvedValueOnce(skill)
+    await expect(
+      skillHandlers['skill.set_mirror_enabled']({ skillId: 's1', mirrorEnabled: false }, ctx)
+    ).resolves.toEqual(skill)
+    const error = new Error('export denied')
+    setMirrorEnabledMock.mockRejectedValueOnce(error)
+    await expect(skillHandlers['skill.set_mirror_enabled']({ skillId: 's1', mirrorEnabled: true }, ctx)).rejects.toBe(
+      error
+    )
+    setMirrorEnabledMock.mockResolvedValueOnce(null)
+    await expect(
+      skillHandlers['skill.set_mirror_enabled']({ skillId: 'missing', mirrorEnabled: true }, ctx)
+    ).rejects.toThrow('Skill not found')
+  })
+
   it('install wraps the installed skill in a success envelope', async () => {
     installMock.mockResolvedValue({ id: 's1' })
     expect(await skillHandlers['skill.install']({ installSource: 'src' }, ctx)).toEqual({
@@ -95,10 +138,27 @@ describe('skillHandlers', () => {
     })
   })
 
-  it('uninstall forwards the skillId and returns a void success envelope', async () => {
+  it('uninstall forwards the skillId to PluginManagerService.uninstallSkill and returns a void success envelope', async () => {
     uninstallMock.mockResolvedValue(undefined)
     expect(await skillHandlers['skill.uninstall']({ skillId: 's1' }, ctx)).toEqual({ success: true, data: undefined })
     expect(uninstallMock).toHaveBeenCalledWith('s1')
+    expect(legacySkillUninstallMock).not.toHaveBeenCalled()
+  })
+
+  it('uninstall returns a failure envelope when PluginManagerService.uninstallSkill rejects a managed plugin skill', async () => {
+    const { IpcError, IpcErrorCode } = await import('@shared/ipc/errors/IpcError')
+    uninstallMock.mockRejectedValueOnce(
+      new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        'Skill "lint" is managed by plugin "acme-tools" and must be uninstalled from Plugins settings'
+      )
+    )
+    expect(await skillHandlers['skill.uninstall']({ skillId: 'managed-s1' }, ctx)).toEqual({
+      success: false,
+      error: 'Skill "lint" is managed by plugin "acme-tools" and must be uninstalled from Plugins settings'
+    })
+    expect(uninstallMock).toHaveBeenCalledWith('managed-s1')
+    expect(legacySkillUninstallMock).not.toHaveBeenCalled()
   })
 
   it('install_from_zip / install_from_directory forward their path options', async () => {
@@ -214,24 +274,6 @@ describe('skillHandlers', () => {
     expect(discoverSystemMock).toHaveBeenCalledWith()
   })
 
-  it('system skill routes keep discovery and import separate from agent association', async () => {
-    discoverSystemMock.mockResolvedValue([])
-    importSystemMock.mockResolvedValue({ id: 'system-skill' })
-
-    await skillHandlers['skill.discover_system']({}, ctx)
-    await skillHandlers['skill.import_system']({ directoryPath: '/skill' }, ctx)
-
-    expect(discoverSystemMock).toHaveBeenCalledWith()
-    expect(importSystemMock).toHaveBeenCalledWith({ directoryPath: '/skill' })
-  })
-
-  it('reconcile delegates to SkillService.reconcileSkills with the native IpcApi contract', async () => {
-    reconcileMock.mockResolvedValue(undefined)
-
-    await expect(skillHandlers['skill.reconcile']({}, ctx)).resolves.toBeUndefined()
-    expect(reconcileMock).toHaveBeenCalledWith()
-  })
-
   it('scopes reconcile to one Skill when skillId is present', async () => {
     reconcileSkillMock.mockResolvedValue(undefined)
 
@@ -248,7 +290,6 @@ describe('skillHandlers', () => {
       remoteVersion: '1.0.0'
     })
 
-    const { SkillRemoteUpdateError } = await import('@main/ai/skills/SkillService')
     applyRemoteUpdateMock.mockRejectedValue(new SkillRemoteUpdateError('SKILL_REMOTE_STALE', 'stale'))
     await expect(
       skillHandlers['skill.remote.apply']({ skillId: 's1', revision: 'revision', overwriteLocalChanges: false }, ctx)
@@ -272,9 +313,16 @@ describe('skillHandlers', () => {
     getByIdMock
       .mockResolvedValueOnce({ id: 'local', folderName: 'local-skill', source: 'local' })
       .mockResolvedValueOnce({ id: 'builtin', folderName: 'builtin-skill', source: 'builtin' })
+      .mockResolvedValueOnce({
+        id: 'plugin-skill',
+        folderName: 'plugin-acme-skill',
+        source: 'plugin',
+        sourcePluginId: 'acme-tools'
+      })
     getInstalledSkillDirectoryMock
       .mockReturnValueOnce('/managed/skills/local-skill')
       .mockReturnValueOnce('/managed/skills/builtin-skill')
+      .mockReturnValueOnce('/managed/skills/plugin-acme-skill')
 
     await expect(skillHandlers['skill.folder.resolve']({ skillId: 'local' }, ctx)).resolves.toEqual({
       rootPath: '/managed/skills/local-skill',
@@ -284,6 +332,11 @@ describe('skillHandlers', () => {
       rootPath: '/managed/skills/builtin-skill',
       access: 'read_only',
       readOnlyReason: 'builtin'
+    })
+    await expect(skillHandlers['skill.folder.resolve']({ skillId: 'plugin-skill' }, ctx)).resolves.toEqual({
+      rootPath: '/managed/skills/plugin-acme-skill',
+      access: 'read_only',
+      readOnlyReason: 'plugin'
     })
   })
 

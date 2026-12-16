@@ -14,7 +14,7 @@
  *   and cache invalidation are orchestrated by FileManager — this service
  *   is strictly query/insert/update/delete.
  *
- * See [architecture.md](../../../docs/references/file/architecture.md) for the
+ * See [architecture.md](../../../docs/dev/references/file/architecture.md) for the
  * module-level layering rules.
  */
 
@@ -29,6 +29,7 @@ import {
   isNull,
   lt,
   notInArray,
+  not,
   or,
   type SQL,
   sql,
@@ -298,6 +299,9 @@ export interface FileEntryService {
   /** Hard-delete trashed entries older than the retention cutoff. */
   purgeExpiredTx(tx: DbOrTx, cutoffMs: number, limit: number): FileEntryId[]
 
+  /** Count reference-protected trash within the confirmed purge scope. */
+  countReferencedTrashBefore(cutoffMs: number): number
+
   /** Tx-scoped variant of `delete` for composing write flows. */
   deleteTx(tx: DbOrTx, id: FileEntryId): void
 }
@@ -322,7 +326,7 @@ type FileEntryRow = typeof fileEntryTable.$inferSelect
  * ms-epoch for timestamps, so the helpers' translations would actively
  * misshape the row. The dispatch-then-parse pattern here is the
  * discriminated-union counterpart and is documented in
- * `docs/references/data/data-api-in-main.md` (§"When `nullsToUndefined +
+ * `docs/dev/references/data/data-api-in-main.md` (§"When `nullsToUndefined +
  * spread` is NOT a fit") as an accepted alternative.
  */
 function rowToFileEntry(row: FileEntryRow): FileEntry {
@@ -724,6 +728,22 @@ class FileEntryServiceImpl implements FileEntryService {
       trashTotal: trashTotalRows[0]?.count ?? 0,
       extCounts: extRows.map((row) => ({ ext: row.ext, count: row.count }))
     }
+  }
+
+  countReferencedTrashBefore(cutoffMs: number): number {
+    return (
+      this.getDb()
+        .select({ value: count() })
+        .from(fileEntryTable)
+        .where(
+          and(
+            isNotNull(fileEntryTable.deletedAt),
+            lt(fileEntryTable.deletedAt, cutoffMs),
+            or(...persistentRefAbsenceConditions().map((condition) => not(condition)))
+          )
+        )
+        .get()?.value ?? 0
+    )
   }
 
   findManualUnreferenced(query: { origin?: FileEntryOrigin } = {}): FileEntry[] {

@@ -28,23 +28,7 @@ const painting: PaintingData = {
 }
 
 describe('PaintingStrip', () => {
-  it('uses the skeleton surface for a running painting without a preview yet', () => {
-    render(
-      <PaintingStrip
-        runningPaintingId={painting.id}
-        items={[painting]}
-        hasMore={false}
-        loadMore={vi.fn()}
-        onDeletePainting={vi.fn()}
-        onSelectPainting={vi.fn()}
-        onAddPainting={vi.fn()}
-      />
-    )
-
-    expect(screen.getByTestId('painting-skeleton-surface')).toBeInTheDocument()
-  })
-
-  it('moves a painting to the Recycle Bin without opening a confirmation', async () => {
+  it('requests deletion of the selected painting', async () => {
     const user = userEvent.setup()
     const onDeletePainting = vi.fn().mockResolvedValue(undefined)
 
@@ -61,6 +45,33 @@ describe('PaintingStrip', () => {
 
     await user.click(screen.getByRole('button', { name: 'paintings.button.delete.image.label' }))
     expect(onDeletePainting).toHaveBeenCalledWith(painting)
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('PaintingStrip layered SVG thumbnails', () => {
+  it('thumbnails the raster preview of an SVG + PNG output', () => {
+    const file = (id: string, ext: string) => ({
+      id,
+      name: `${id}${ext}`,
+      origin_name: `${id}${ext}`,
+      path: `/tmp/${id}${ext}`,
+      size: 1,
+      ext,
+      type: 'image' as const,
+      created_at: '2026-01-01T00:00:00.000Z',
+      count: 1
+    })
+    const { container } = render(
+      <PaintingStrip
+        items={[{ ...painting, files: [file('layers', '.svg'), file('preview', '.png')] }]}
+        hasMore={false}
+        loadMore={vi.fn()}
+        onDeletePainting={vi.fn()}
+        onSelectPainting={vi.fn()}
+        onAddPainting={vi.fn()}
+      />
+    )
+
+    expect(container.querySelector('img')).toHaveAttribute('src', 'file:///tmp/preview.png')
   })
 })

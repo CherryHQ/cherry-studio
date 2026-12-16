@@ -2,16 +2,14 @@ import type { ReactNode } from 'react'
 
 import { Button, MenuItem, Tooltip } from '@cherrystudio/ui'
 import { CommandContextMenu } from '@renderer/components/command'
-import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
+import { SIDEBAR_ICON_PRESENTATION } from './constants'
 import type { SidebarClickGuard } from './SidebarSortableList'
 import { SidebarSortableList } from './SidebarSortableList'
 import { SidebarTooltip } from './Tooltip'
 import type { ResolvedSidebarEntry, SidebarIconPresentation, SidebarVisibleLayout } from './types'
-
-const FULL_ICON_PRESENTATION = { slotSize: 18, glyphSize: 16 } as const
-const ICON_ICON_PRESENTATION = { slotSize: 24, glyphSize: 18 } as const
 
 export interface SidebarListProps {
   layout: SidebarVisibleLayout
@@ -26,16 +24,11 @@ export interface SidebarListProps {
  * drag can move an item to any position regardless of its resource provider.
  */
 export function SidebarList({ layout, ...props }: SidebarListProps) {
-  const isMacTransparentWindow = useMacTransparentWindow()
-  const activeBackgroundClassName = isMacTransparentWindow
-    ? 'data-[active=true]:bg-white/78! dark:data-[active=true]:bg-white/10!'
-    : 'data-[active=true]:bg-black/8! dark:data-[active=true]:bg-sidebar-accent!'
-
-  if (layout === 'icon') return <IconList {...props} activeBackgroundClassName={activeBackgroundClassName} />
-  return <FullList {...props} activeBackgroundClassName={activeBackgroundClassName} />
+  if (layout === 'icon') return <IconList {...props} />
+  return <FullList {...props} />
 }
 
-type ListProps = Omit<SidebarListProps, 'layout'> & { activeBackgroundClassName: string }
+type ListProps = Omit<SidebarListProps, 'layout'>
 
 function EntryContextMenu({
   children,
@@ -65,7 +58,8 @@ function createAuxClickHandler(entry: ResolvedSidebarEntry, guardClick: SidebarC
   })
 }
 
-function preventMiddleClickAutoscroll(e: React.MouseEvent) {
+// Cancel middle-button autoscroll on press and Linux primary-selection paste on release.
+function preventMiddleClickDefault(e: React.MouseEvent) {
   if (e.button === 1) e.preventDefault()
 }
 
@@ -87,7 +81,7 @@ function SidebarEntryIcon({
   )
 }
 
-function IconList({ entries, onReorder, onContextMenuOpenChange, activeBackgroundClassName }: ListProps) {
+function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
   return (
     <SidebarSortableList
       items={entries}
@@ -110,15 +104,23 @@ function IconList({ entries, onReorder, onContextMenuOpenChange, activeBackgroun
                 aria-description={entry.statusLabel}
                 aria-disabled={entry.disabled || undefined}
                 aria-current={isActive ? 'page' : undefined}
+                data-ui={entry.dataUi}
                 data-active={isActive || undefined}
+                data-dnd-row-control
                 onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
-                onMouseDown={preventMiddleClickAutoscroll}
+                onMouseDown={preventMiddleClickDefault}
+                onMouseUp={preventMiddleClickDefault}
                 onAuxClick={createAuxClickHandler(entry, guardClick)}
                 className={cn(
-                  "sidebar-action relative flex h-9 w-9 items-center justify-center rounded-full border-[0.5px] border-transparent aria-disabled:cursor-not-allowed [&_svg:not([class*='size-'])]:size-4.5",
-                  activeBackgroundClassName
+                  'shell-navigation-item relative flex items-center justify-center rounded-full border-[0.5px] border-transparent [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed',
+                  isMac
+                    ? "size-9 [&_svg:not([class*='size-'])]:size-4.5"
+                    : "size-8.5 [&_svg:not([class*='size-'])]:size-4.25"
                 )}>
-                <SidebarEntryIcon entry={entry} presentation={ICON_ICON_PRESENTATION} />
+                <SidebarEntryIcon
+                  entry={entry}
+                  presentation={isMac ? SIDEBAR_ICON_PRESENTATION.icon : SIDEBAR_ICON_PRESENTATION.compact}
+                />
               </Button>
             </EntryContextMenu>
           </SidebarTooltip>
@@ -128,7 +130,7 @@ function IconList({ entries, onReorder, onContextMenuOpenChange, activeBackgroun
   )
 }
 
-function FullList({ entries, onReorder, onContextMenuOpenChange, activeBackgroundClassName }: ListProps) {
+function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
   return (
     <SidebarSortableList
       items={entries}
@@ -148,7 +150,7 @@ function FullList({ entries, onReorder, onContextMenuOpenChange, activeBackgroun
               <EntryContextMenu items={entry.contextMenuItems} onOpenChange={onContextMenuOpenChange}>
                 <MenuItem
                   variant="ghost"
-                  icon={<SidebarEntryIcon entry={entry} presentation={FULL_ICON_PRESENTATION} />}
+                  icon={<SidebarEntryIcon entry={entry} presentation={SIDEBAR_ICON_PRESENTATION.full} />}
                   label={entry.label}
                   aria-label={entry.label}
                   aria-description={entry.statusLabel}
@@ -156,13 +158,13 @@ function FullList({ entries, onReorder, onContextMenuOpenChange, activeBackgroun
                   active={isActive}
                   aria-current={isActive ? 'page' : undefined}
                   aria-disabled={entry.disabled || undefined}
+                  data-ui={entry.dataUi}
+                  data-dnd-row-control
                   onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
-                  onMouseDown={preventMiddleClickAutoscroll}
+                  onMouseDown={preventMiddleClickDefault}
+                  onMouseUp={preventMiddleClickDefault}
                   onAuxClick={createAuxClickHandler(entry, guardClick)}
-                  className={cn(
-                    'sidebar-action rounded-full border-[0.5px] aria-disabled:cursor-not-allowed',
-                    activeBackgroundClassName
-                  )}
+                  className="shell-navigation-item rounded-full border-[0.5px] [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed"
                 />
               </EntryContextMenu>
             </Tooltip>

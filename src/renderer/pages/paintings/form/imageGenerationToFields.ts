@@ -30,6 +30,9 @@ const KEY_LABELS: Record<CanonicalParamKey, { title: string; tooltip?: string }>
   addWatermark: { title: 'paintings.watermark' },
   outputFormat: { title: 'paintings.ppio.output_format' },
   outputCompression: { title: 'paintings.output_compression' },
+  complexity: { title: 'paintings.complexity' },
+  frameCount: { title: 'paintings.frame_count', tooltip: 'paintings.gif_size_tip' },
+  frameDurationMs: { title: 'paintings.frame_duration_ms' },
   quality: { title: 'paintings.quality' },
   resolution: { title: 'paintings.image.size' },
   moderation: { title: 'paintings.moderation' },
@@ -69,19 +72,23 @@ const KEY_LABELS: Record<CanonicalParamKey, { title: string; tooltip?: string }>
  * Canonical key → per-option-value i18n label key. The parallel of
  * `KEY_LABELS`, but for the *options* of enum/chip controls. Values not listed
  * here fall back to the raw option value — correct for literal enums (`size`,
- * `aspectRatio`, `imageResolution`, `outputFormat`, language codes) whose
+ * `aspectRatio`, `imageResolution`, `resolution`, `outputFormat`, language codes) whose
  * options are already human-readable, apart from their shared `auto` value
  * (below), which localizes so chips and the artboard prompt bar read e.g.
  * `自动` instead of the raw enum.
  */
-// The one size-series option value that isn't already human-readable. Shared by
-// the three size-bearing keys so a `size`/`aspectRatio`/`imageResolution` field
-// that offers `auto` localizes it consistently across chips and the prompt bar.
+// Localize auto consistently across all size fields in chips and the prompt bar.
 const SIZE_AUTO_OPTION = { auto: 'paintings.image_size_options.auto' }
 const OPTION_LABELS: Partial<Record<CanonicalParamKey, Record<string, string>>> = {
   size: SIZE_AUTO_OPTION,
   aspectRatio: SIZE_AUTO_OPTION,
   imageResolution: SIZE_AUTO_OPTION,
+  resolution: SIZE_AUTO_OPTION,
+  complexity: {
+    low: 'paintings.quality_options.low',
+    medium: 'paintings.quality_options.medium',
+    high: 'paintings.quality_options.high'
+  },
   quality: {
     auto: 'paintings.quality_options.auto',
     low: 'paintings.quality_options.low',
@@ -104,6 +111,11 @@ const OPTION_LABELS: Partial<Record<CanonicalParamKey, Record<string, string>>> 
     auto: 'paintings.background_options.auto',
     transparent: 'paintings.background_options.transparent',
     opaque: 'paintings.background_options.opaque'
+  },
+  // Literal file formats (`png`, `webp`, ...) stay raw; only these values need words.
+  outputFormat: {
+    auto: 'paintings.output_format_options.auto',
+    svg: 'paintings.output_format_options.svg'
   },
   moderation: {
     auto: 'paintings.moderation_options.auto',
@@ -187,6 +199,7 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
     }
     case 'enum': {
       const renderAsChips = spec.render === 'chips'
+      const initialValue = key === 'size' && spec.options.includes('auto') ? 'auto' : spec.default
       // A sibling `size`-type spec lets the user pick arbitrary width × height.
       // Append the `'custom'` chip to whichever enum that widget gates on —
       // its `pairedEnumKey` (default `'size'`), the same key the size arm reads.
@@ -206,11 +219,11 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
           key,
           ...labels,
           options,
-          initialValue: spec.default,
+          initialValue,
           columns: spec.columns ?? 3
         }
       }
-      return { type: 'select', key, ...labels, options, initialValue: spec.default }
+      return { type: 'select', key, ...labels, options, initialValue }
     }
     case 'size': {
       const pairedKey = spec.pairedEnumKey
@@ -240,8 +253,8 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
 /**
  * Generic registry → form-fields dispatcher. Iterates the
  * `modes[mode].supports` map and turns each entry into the matching
- * `BaseConfigItem`. No per-vendor knowledge; no per-key handlers; no
- * hardcoded canonical-key list. Adding a new param: declare it on the
+ * `BaseConfigItem`. No per-vendor knowledge; canonical dependencies such as
+ * custom sizes and animated output are projected here. Adding a new param: declare it on the
  * model in registry data with the right `SupportSpec`, optionally add an
  * i18n label entry to `KEY_LABELS` above.
  *
@@ -267,7 +280,15 @@ export function imageGenerationToFields(
   const items: BaseConfigItem[] = []
   for (const [key, spec] of Object.entries(supports)) {
     const item = specToField(key, spec, supports)
-    if (item) items.push(item)
+    if (item) {
+      if (key === 'size' && supports.frameCount) {
+        item.condition = (params) => params.outputFormat !== 'gif'
+      }
+      if (key === 'frameCount' || key === 'frameDurationMs') {
+        item.condition = (params) => params.outputFormat === 'gif'
+      }
+      items.push(item)
+    }
   }
   return items
 }

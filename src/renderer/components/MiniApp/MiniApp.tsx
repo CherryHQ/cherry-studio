@@ -1,16 +1,19 @@
+import { Download, EyeOff, Grid2X2Plus, Grid2X2X, Info, LoaderCircle, Pencil, ShieldCheck, Trash2 } from 'lucide-react'
 import type { FC, KeyboardEvent } from 'react'
 import { memo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog, Tooltip } from '@cherrystudio/ui'
+import { ConfirmDialog, IndicatorLight, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import MiniAppIcon from '@renderer/components/icons/MiniAppIcon'
-import IndicatorLight from '@renderer/components/IndicatorLight'
+import { getMiniAppsLogoRef } from '@renderer/components/icons/miniAppsLogo'
+import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import MarqueeText from '@renderer/components/MarqueeText'
 import { PendingPermissionsDialog } from '@renderer/components/MiniApp/PendingPermissionsDialog'
 import { UpdateReviewDialog } from '@renderer/components/MiniApp/UpdateReviewDialog'
+import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppAttentionFor } from '@renderer/hooks/useMiniAppAttention'
 import { useMiniAppUpdate } from '@renderer/hooks/useMiniAppUpdate'
 import { ipcApi } from '@renderer/ipc'
@@ -29,6 +32,7 @@ interface Props {
   onHide: (appId: string) => Promise<unknown>
   onRemoveCustom: (appId: string) => Promise<unknown>
   onToggleSidebarFavorite: (appId: string) => void
+  extraMenuItems?: readonly CommandContextMenuExtraItem[]
   isPinned: boolean
   isSidebarFavorite: boolean
   isOpened: boolean
@@ -51,6 +55,7 @@ const MiniApp: FC<Props> = ({
   onHide,
   onRemoveCustom,
   onToggleSidebarFavorite,
+  extraMenuItems,
   isPinned,
   isSidebarFavorite,
   isOpened,
@@ -92,6 +97,11 @@ const MiniApp: FC<Props> = ({
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [removingCustom, setRemovingCustom] = useState(false)
+  const { isPresent: detailPresent } = useExitPresence(detailOpen ? true : null)
+  const { value: updateOffer } = useExitPresence(update.offer)
+  const currentPendingLeaves =
+    pendingOpen && attention && attention.pendingPermissions.length > 0 ? attention.pendingPermissions : null
+  const { value: pendingLeaves } = useExitPresence(currentPendingLeaves)
   // Calculate display name
   const displayName = isLast ? t('settings.miniApps.custom.title') : app.nameKey ? t(app.nameKey) : app.name
 
@@ -163,6 +173,7 @@ const MiniApp: FC<Props> = ({
   }
 
   const isLaunchpad = variant === 'launchpad'
+  const hasBuiltinIcon = getMiniAppsLogoRef(app.logo || undefined) !== undefined
 
   const answerPending = async (route: 'mini_app.grant.approve_pending' | 'mini_app.grant.snooze_pending') => {
     setPendingBusy(true)
@@ -185,16 +196,30 @@ const MiniApp: FC<Props> = ({
   )
 
   const contextMenuItems: CommandContextMenuExtraItem[] = [
-    { type: 'item', id: 'mini-app.toggle-pin', label: togglePinLabel, onSelect: handleTogglePin },
+    ...(extraMenuItems ?? []),
+    {
+      type: 'item',
+      id: 'mini-app.toggle-pin',
+      label: togglePinLabel,
+      icon: isPinned ? <Grid2X2X size={14} /> : <Grid2X2Plus size={14} />,
+      onSelect: handleTogglePin
+    },
     {
       type: 'item',
       id: 'mini-app.toggle-sidebar-favorite',
       label: t(isSidebarFavorite ? 'miniApp.remove_from_sidebar' : 'miniApp.add_to_sidebar'),
+      icon: <SidebarShortcutIcon size={14} pinned={isSidebarFavorite} />,
       onSelect: handleToggleSidebarFavorite
     },
     ...(!isPinned
       ? ([
-          { type: 'item', id: 'mini-app.hide', label: t('miniApp.sidebar.hide.title'), onSelect: handleHide }
+          {
+            type: 'item',
+            id: 'mini-app.hide',
+            label: t('miniApp.sidebar.hide.title'),
+            icon: <EyeOff size={14} />,
+            onSelect: handleHide
+          }
         ] satisfies CommandContextMenuExtraItem[])
       : []),
     ...(updating
@@ -203,6 +228,7 @@ const MiniApp: FC<Props> = ({
             type: 'item',
             id: 'mini-app.updating',
             label: t('miniApp.menu.updating'),
+            icon: <LoaderCircle size={14} className="motion-safe:animate-spin" />,
             enabled: false,
             onSelect: () => undefined
           }
@@ -213,6 +239,7 @@ const MiniApp: FC<Props> = ({
               type: 'item',
               id: 'mini-app.update',
               label: t('miniApp.menu.update', { version: attention.updateVersion }),
+              icon: <Download size={14} />,
               // A fresh check, never the dot's token: the dot may be hours old and its token expired.
               onSelect: () => void update.check()
             }
@@ -224,13 +251,20 @@ const MiniApp: FC<Props> = ({
             type: 'item',
             id: 'mini-app.grant-pending',
             label: t('miniApp.menu.grant_pending'),
+            icon: <ShieldCheck size={14} />,
             onSelect: () => setPendingOpen(true)
           }
         ] satisfies CommandContextMenuExtraItem[])
       : []),
     ...(app.kind === 'app'
       ? ([
-          { type: 'item', id: 'mini-app.detail', label: t('miniApp.detail.open'), onSelect: () => setDetailOpen(true) }
+          {
+            type: 'item',
+            id: 'mini-app.detail',
+            label: t('miniApp.detail.open'),
+            icon: <Info size={14} />,
+            onSelect: () => setDetailOpen(true)
+          }
         ] satisfies CommandContextMenuExtraItem[])
       : []),
     // Installed apps also have a null `presetMiniAppId`, but the service refuses to edit
@@ -243,6 +277,7 @@ const MiniApp: FC<Props> = ({
                   type: 'item',
                   id: 'mini-app.edit-custom',
                   label: t('common.edit'),
+                  icon: <Pencil size={14} />,
                   onSelect: () => onEditCustom(app.appId)
                 }
               ] satisfies CommandContextMenuExtraItem[])
@@ -251,6 +286,7 @@ const MiniApp: FC<Props> = ({
             type: 'item',
             id: 'mini-app.remove-custom',
             label: t('common.delete'),
+            icon: <Trash2 size={14} />,
             destructive: true,
             onSelect: () => setRemoveConfirmOpen(true)
           }
@@ -266,7 +302,7 @@ const MiniApp: FC<Props> = ({
             'flex flex-col items-center justify-center overflow-hidden outline-none',
             disabled ? 'cursor-default' : 'cursor-pointer',
             isLaunchpad
-              ? 'min-h-[104px] w-[92px] bg-transparent pt-1 hover:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:border-ring focus-visible:[&_.mini-app-icon-frame]:bg-accent'
+              ? 'min-h-[104px] w-[92px] bg-transparent pt-1 hover:[&_.mini-app-icon-frame]:border-border hover:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:border-ring focus-visible:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:outline-3'
               : 'min-h-[85px]'
           )}
           onClick={handleClick}
@@ -286,7 +322,8 @@ const MiniApp: FC<Props> = ({
               className={cn(
                 'mini-app-icon-frame relative flex items-center justify-center',
                 isLaunchpad &&
-                  'size-[58px] rounded-[14px] border border-border-subtle bg-transparent transition-[border-color,background-color] duration-[160ms] ease-in-out motion-reduce:transition-none'
+                  'size-14 rounded-2xl bg-transparent after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit transition-[border-color,background-color] duration-[160ms] ease-in-out motion-reduce:transition-none',
+                isLaunchpad && (hasBuiltinIcon ? 'border-transparent' : 'border-border-subtle')
               )}>
               {icon}
               {updating && (
@@ -342,7 +379,7 @@ const MiniApp: FC<Props> = ({
             className={cn(
               'w-full select-none text-center text-muted-foreground',
               isLaunchpad
-                ? 'mt-2 min-h-9 max-w-[92px] overflow-hidden whitespace-normal text-[13px] leading-[18px] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] [display:-webkit-box] [overflow-wrap:anywhere]'
+                ? 'mt-2 line-clamp-2 min-h-9 max-w-[92px] text-[13px] leading-[18px] break-words whitespace-normal'
                 : 'mt-[5px] max-w-20 text-xs leading-normal'
             )}>
             {isLaunchpad ? displayName : <MarqueeText>{displayName}</MarqueeText>}
@@ -360,21 +397,23 @@ const MiniApp: FC<Props> = ({
         confirmLoading={removingCustom}
         onConfirm={handleRemoveCustom}
       />
-      {/* Mounted only while open: the panel fetches on mount and owns its own dialogs. */}
-      {detailOpen && <MiniAppDetailPanel appId={app.appId} onClose={() => setDetailOpen(false)} />}
-      {update.offer && (
+      {detailPresent && <MiniAppDetailPanel appId={app.appId} open={detailOpen} onClose={() => setDetailOpen(false)} />}
+      {updateOffer && (
         <UpdateReviewDialog
+          key={updateOffer.updateToken}
           name={app.name}
-          update={update.offer}
+          update={updateOffer}
+          open={update.offer !== null}
           busy={update.busy}
           onCancel={update.dismiss}
           onApply={update.apply}
         />
       )}
-      {pendingOpen && attention && attention.pendingPermissions.length > 0 && (
+      {pendingLeaves && (
         <PendingPermissionsDialog
           name={app.name}
-          leaves={attention.pendingPermissions}
+          leaves={pendingLeaves}
+          open={currentPendingLeaves !== null}
           busy={pendingBusy}
           onCancel={() => setPendingOpen(false)}
           onGrant={() => void answerPending('mini_app.grant.approve_pending')}
@@ -401,6 +440,7 @@ const arePropsEqual = (previous: Props, next: Props) =>
   previous.onHide === next.onHide &&
   previous.onRemoveCustom === next.onRemoveCustom &&
   previous.onToggleSidebarFavorite === next.onToggleSidebarFavorite &&
+  previous.extraMenuItems === next.extraMenuItems &&
   previous.isPinned === next.isPinned &&
   previous.isSidebarFavorite === next.isSidebarFavorite &&
   previous.isOpened === next.isOpened &&

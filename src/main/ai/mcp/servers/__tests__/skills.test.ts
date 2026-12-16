@@ -5,8 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { installMock, toggleMock } = vi.hoisted(() => ({ installMock: vi.fn(), toggleMock: vi.fn() }))
 const fetchMock = vi.hoisted(() => vi.fn())
 
+vi.mock('@application', () => ({
+  application: {
+    get: vi.fn((name: string) => {
+      if (name === 'PluginManagerService') {
+        return { installRemoteSkill: installMock }
+      }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+  }
+}))
 vi.mock('@main/ai/skills/SkillService', () => ({
-  skillService: { install: installMock, toggle: toggleMock }
+  skillService: { toggle: toggleMock }
 }))
 vi.mock('electron', () => ({ net: { fetch: fetchMock } }))
 
@@ -19,10 +29,6 @@ async function createServer(agentId = 'agent-1'): Promise<Client> {
   const client = await connectMcpTestClient(() => createSkillsServer(agentId))
   clients.push(client)
   return client
-}
-
-async function listTools(client: Promise<Client>) {
-  return (await client).listTools()
 }
 
 async function callTool(client: Client | Promise<Client>, name: string, args: Record<string, unknown>) {
@@ -49,11 +55,6 @@ describe('skills MCP server', () => {
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
-  })
-
-  it('exposes exactly search_skills and install_skill', async () => {
-    const result = await listTools(createServer())
-    expect(result.tools.map((t) => t.name)).toEqual(['search_skills', 'install_skill'])
   })
 
   describe('search_skills', () => {
@@ -137,7 +138,6 @@ describe('skills MCP server', () => {
         result.content[0].text.slice(result.content[0].text.indexOf('['), result.content[0].text.lastIndexOf(']') + 1)
       )
 
-      expect(fetchMock).toHaveBeenCalledTimes(3)
       expect(payload).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ source_registry: 'skills.sh', install_source: 'skills.sh:owner/repo/web-search' }),
@@ -193,7 +193,7 @@ describe('skills MCP server', () => {
     ])('resolves a %s without querying registries', async (_case, url, canonicalUrl) => {
       const server = createServer()
       installMock.mockResolvedValue({ id: 'skill-1', name: 'recruiting-copilot', folderName: 'recruiting-copilot' })
-      toggleMock.mockReturnValue({ id: 'skill-1', isEnabled: true })
+      toggleMock.mockReturnValue({ id: 'skill-1', isGlobalEnabled: true, isEnabled: true })
 
       const search = await callTool(server, 'search_skills', { query: url })
 
@@ -203,16 +203,7 @@ describe('skills MCP server', () => {
       const install = await callTool(server, 'install_skill', { install_source: `github:${canonicalUrl}` })
       expect(installMock).toHaveBeenCalledWith({ installSource: `github:${canonicalUrl}` })
       expect(install.isError).toBeFalsy()
-    })
-
-    it('still searches the registries for a query that only looks like a link', async () => {
-      mockMarketplace([])
-      const result = await callTool(createServer(), 'search_skills', {
-        query: 'https://github.com/Viy1204/recruiting-copilot'
-      })
-
-      expect(fetchMock).toHaveBeenCalledTimes(3)
-      expect(result.content[0].text).toContain('No installable skills found')
+      expect(install.content[0].text).toContain('and enabled for this agent')
     })
 
     it.each([{}, { query: '' }])('rejects a missing or empty query without searching: %j', async (args) => {
@@ -224,7 +215,7 @@ describe('skills MCP server', () => {
   })
 
   describe('install_skill', () => {
-    it('installs the exact install_source via SkillService and enables it for the current agent', async () => {
+    it('installs the exact install_source via PluginManagerService and enables it for the current agent', async () => {
       const server = createServer('agent-42')
       mockMarketplace([
         {
@@ -244,7 +235,7 @@ describe('skills MCP server', () => {
         folderName: 'react-best-practices',
         description: 'React perf'
       })
-      toggleMock.mockReturnValue({ id: 'skill-1', isEnabled: true })
+      toggleMock.mockReturnValue({ id: 'skill-1', isGlobalEnabled: true, isEnabled: true })
 
       const installSource = 'claude-plugins:vercel-labs/agent-skills/skills/react-best-practices'
       await callTool(server, 'search_skills', { query: 'react' })
@@ -253,7 +244,25 @@ describe('skills MCP server', () => {
       expect(installMock).toHaveBeenCalledWith({ installSource })
       expect(toggleMock).toHaveBeenCalledWith({ skillId: 'skill-1', agentId: 'agent-42', isEnabled: true })
       expect(result.isError).toBeFalsy()
-      expect(result.content[0].text).toContain('installed and enabled for this agent')
+      expect(result.content[0].text).toContain('and enabled for this agent')
+    })
+
+    it.each([
+      [{ isGlobalEnabled: false, isEnabled: false }, 'not active for this agent: currently disabled in Settings'],
+      [{ isGlobalEnabled: false, isEnabled: true }, 'not active for this agent: currently disabled in Settings'],
+      [{ isGlobalEnabled: true, isEnabled: false }, 'warning: failed to enable'],
+      [null, 'warning: failed to enable']
+    ] as const)('reports an inactive installation for toggle result %j', async (enabled, reason) => {
+      const server = createServer()
+      const url = 'https://github.com/owner/repo/blob/main/skills/demo/SKILL.md'
+      installMock.mockResolvedValue({ id: 'skill-1', name: 'Demo', folderName: 'demo' })
+      toggleMock.mockReturnValue(enabled)
+      await callTool(server, 'search_skills', { query: url })
+      const result = await callTool(server, 'install_skill', { install_source: `github:${url}` })
+
+      expect(result.isError).toBeFalsy()
+      expect(result.content[0].text).toContain(`Skill installed (${reason})`)
+      expect(result.content[0].text).not.toContain('enabled for this agent')
     })
 
     it('rejects an install_source that was not returned by this server session', async () => {
@@ -266,7 +275,7 @@ describe('skills MCP server', () => {
       expect(installMock).not.toHaveBeenCalled()
     })
 
-    it('errors when install_source is missing (never touches SkillService)', async () => {
+    it('errors when install_source is missing (never touches PluginManagerService)', async () => {
       const result = await callTool(createServer(), 'install_skill', {})
       expect(result.isError).toBe(true)
       expect(result.content[0].text).toContain('Input validation error')

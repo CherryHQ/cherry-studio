@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest'
+
+import { lintSources } from './lint-fixture'
+
+describe('plugin isolation import boundaries', () => {
+  it('allows concrete plugins in bootstrap entries without dropping existing main or renderer restrictions', () => {
+    const files: Record<string, string> = {
+      'src/main/services/plugins/registerBuiltinPlugins.ts': [
+        "import { demoServer } from '@cherrystudio/plugin-demo/server'",
+        "import { unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'",
+        "import { internalServer } from '@cherrystudio/plugin-sdk/src/server'",
+        'export const probes = [demoServer, unlinkVerifiedStorage, internalServer]'
+      ].join('\n'),
+      'src/renderer/services/plugins/registerBuiltinUiPlugins.ts': [
+        "import { demoUi } from '@cherrystudio/plugin-demo/ui'",
+        "import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'",
+        "import { schema } from '@shared/ipc/schemas'",
+        "import { serverHelper } from '@cherrystudio/plugin-sdk/server'",
+        'export const probes = [demoUi, agentSessionContextCheckpointTable, schema, serverHelper]'
+      ].join('\n'),
+      'src/main/data/services/AgentSessionService.ts': [
+        "import { demoServer } from '@cherrystudio/plugin-demo/server'",
+        "import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'",
+        "import { unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'",
+        'export const probes = [demoServer, agentSessionContextCheckpointTable, unlinkVerifiedStorage]'
+      ].join('\n'),
+      'src/renderer/pages/agents/PluginBoundaryProbe.tsx': [
+        "import { demoUi } from '@cherrystudio/plugin-demo/ui'",
+        "import { serverHelper } from '@cherrystudio/plugin-sdk/server'",
+        "import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'",
+        "import { schema } from '@shared/ipc/schemas'",
+        'export const probes = [demoUi, serverHelper, agentSessionContextCheckpointTable, schema]'
+      ].join('\n')
+    }
+
+    const { diagnostics, status } = lintSources(files, { denyWarnings: true })
+    const restricted = diagnostics.filter((d) => d.code === 'eslint(no-restricted-imports)')
+
+    expect(restricted.filter((d) => d.filename === 'src/main/services/plugins/registerBuiltinPlugins.ts')).toHaveLength(
+      2
+    )
+    expect(
+      restricted.filter((d) => d.filename === 'src/renderer/services/plugins/registerBuiltinUiPlugins.ts')
+    ).toHaveLength(3)
+    expect(restricted.filter((d) => d.filename === 'src/main/data/services/AgentSessionService.ts')).toHaveLength(3)
+    expect(restricted.filter((d) => d.filename === 'src/renderer/pages/agents/PluginBoundaryProbe.tsx')).toHaveLength(4)
+    expect(status).toBe(1)
+  })
+
+  it('keeps concrete plugin and shared/server/ui subtrees isolated from host internals, sibling code, and window.api', () => {
+    const files: Record<string, string> = {
+      'plugins/demo/src/contract/probe.ts': [
+        "import { PluginError } from '@cherrystudio/plugin-sdk'",
+        "import { otherToken } from '@cherrystudio/plugin-other/contract'",
+        "import { hostMain } from '@main/foo'",
+        "import { directProto } from '@cherrystudio/protocol/domain/foo'",
+        "import { siblingServer } from '@cherrystudio/plugin-other/server'",
+        "import { readFile } from 'node:fs'",
+        'export const probes = [PluginError, otherToken, hostMain, directProto, siblingServer, readFile]'
+      ].join('\n'),
+      'plugins/demo/src/shared/probe.ts': [
+        "import { PluginError } from '@cherrystudio/plugin-sdk'",
+        "import { otherToken } from '@cherrystudio/plugin-other/contract'",
+        "import { hostMain } from '@main/foo'",
+        "import { directProto } from '@cherrystudio/protocol/domain/foo'",
+        "import { siblingUi } from '@cherrystudio/plugin-other/ui'",
+        "import { useState } from 'react'",
+        'export const probes = [PluginError, otherToken, hostMain, directProto, siblingUi, useState]'
+      ].join('\n'),
+      'plugins/demo/src/server/probe.ts': [
+        "import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'",
+        "import { otherToken } from '@cherrystudio/plugin-other/contract'",
+        "import { hostMain } from '@main/foo'",
+        "import { directProto } from '@cherrystudio/protocol/domain/foo'",
+        "import { siblingServer } from '@cherrystudio/plugin-other/server'",
+        "import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'",
+        'export const probes = [defineServerPlugin, otherToken, hostMain, directProto, siblingServer, defineUiPlugin]'
+      ].join('\n'),
+      'plugins/demo/src/ui/probe.tsx': [
+        "import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'",
+        "import { otherToken } from '@cherrystudio/plugin-other/contract'",
+        "import { useState } from 'react'",
+        "import { hostRenderer } from '@renderer/foo'",
+        "import { directProto } from '@cherrystudio/protocol/ui/foo'",
+        "import { siblingUi } from '@cherrystudio/plugin-other/ui'",
+        "import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'",
+        'export function Probe() {',
+        '  const [v] = useState(0)',
+        '  return [defineUiPlugin, otherToken, v, hostRenderer, directProto, siblingUi, defineServerPlugin, window.api]',
+        '}'
+      ].join('\n')
+    }
+
+    const { diagnostics, status } = lintSources(files, { denyWarnings: true })
+    const restrictedImports = diagnostics.filter((d) => d.code === 'eslint(no-restricted-imports)')
+    const restrictedProps = diagnostics.filter((d) => d.code === 'eslint(no-restricted-properties)')
+
+    expect(restrictedImports.filter((d) => d.filename === 'plugins/demo/src/contract/probe.ts')).toHaveLength(4)
+    expect(restrictedImports.filter((d) => d.filename === 'plugins/demo/src/shared/probe.ts')).toHaveLength(4)
+    expect(restrictedImports.filter((d) => d.filename === 'plugins/demo/src/server/probe.ts')).toHaveLength(4)
+    expect(restrictedImports.filter((d) => d.filename === 'plugins/demo/src/ui/probe.tsx')).toHaveLength(4)
+    expect(restrictedProps.filter((d) => d.filename === 'plugins/demo/src/ui/probe.tsx')).toHaveLength(1)
+    expect(status).toBe(1)
+  })
+})

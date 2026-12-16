@@ -3,6 +3,7 @@ import i18n from '@renderer/i18n/resolver'
 import type { DynamicToolUIPart, ModelSnapshot, ReasoningUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 
+import { importTimestamp } from '../importTimestamp'
 import type { ConversationImporter, ImportConversation, ImportMessageNode, ImportResult } from '../types'
 
 const logger = loggerService.withContext('AnthropicImporter')
@@ -62,6 +63,8 @@ type AnthropicContentBlock =
 
 interface AnthropicMessage {
   uuid: string
+  created_at?: string
+  updated_at?: string
   parent_message_uuid?: string | null
   text?: string
   content?: AnthropicContentBlock[]
@@ -73,6 +76,7 @@ interface AnthropicConversation {
   name: string
   summary: string
   created_at: string
+  updated_at?: string
   model?: string | null
   current_leaf_message_uuid?: string | null
   chat_messages: AnthropicMessage[]
@@ -263,8 +267,8 @@ export class AnthropicImporter implements ConversationImporter {
     for (const contentBlock of contentBlocks) {
       switch (contentBlock.type) {
         case 'text': {
-          const content = (contentBlock.text ?? '').trim()
-          if (!content) break
+          const content = contentBlock.text
+          if (!content?.trim()) break
 
           parts.push({ type: 'text', text: content })
           hasTextBlock = true
@@ -315,13 +319,15 @@ export class AnthropicImporter implements ConversationImporter {
       }
     }
 
-    const messageText = (anthropicMessage.text ?? '').trim()
-    if (!hasTextBlock && messageText) {
+    const messageText = anthropicMessage.text
+    if (!hasTextBlock && messageText?.trim()) {
       parts.push({ type: 'text', text: messageText })
     }
 
     return {
       sourceId: anthropicMessage.uuid,
+      createdAt: importTimestamp(anthropicMessage.created_at),
+      updatedAt: importTimestamp(anthropicMessage.updated_at),
       ...(parentSourceId ? { parentSourceId } : {}),
       role,
       parts,
@@ -368,13 +374,22 @@ export class AnthropicImporter implements ConversationImporter {
     const modelId = typeof conversation.model === 'string' ? conversation.model.trim() : ''
     const model = modelId ? this.toModelSnapshot(modelId) : DEFAULT_MODEL
 
-    const messages = usableMessages.map((message) =>
-      this.createMessage(message, model, resolveUsableSourceId(message.parent_message_uuid))
+    // Only flat exports imply ordering; explicit roots and branches remain authoritative,
+    // including parent metadata on messages filtered out of the import.
+    const hasParentPointers = conversation.chat_messages.some((message) => 'parent_message_uuid' in message)
+    const messages = usableMessages.map((message, index) =>
+      this.createMessage(
+        message,
+        model,
+        hasParentPointers ? resolveUsableSourceId(message.parent_message_uuid) : usableMessages[index - 1]?.uuid
+      )
     )
 
     return {
       name,
       messages,
+      createdAt: importTimestamp(conversation.created_at),
+      lastActivityAt: importTimestamp(conversation.updated_at),
       // API-style exports name the active branch leaf, which is not always the last
       // exported message; fall back to export order when it is missing or unusable.
       activeSourceId: resolveUsableSourceId(conversation.current_leaf_message_uuid) ?? messages.at(-1)?.sourceId

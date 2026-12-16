@@ -1,7 +1,7 @@
 /**
  * Single dispatch path for stream requests: pick provider, prepare,
  * `manager.send`, shape the response. See
- * `docs/references/ai/stream-manager.md`.
+ * `docs/dev/references/ai/stream-manager.md`.
  */
 
 import { loggerService } from '@logger'
@@ -204,6 +204,7 @@ export async function dispatchStreamRequest(
   const result = manager.send({
     topicId: prepared.topicId,
     models: prepared.models,
+    ...(req.trigger === 'continue-conversation' && { resumeApproval: true }),
     listeners: prepared.listeners,
     siblingsGroupId: prepared.siblingsGroupId,
     liveExecutionChange,

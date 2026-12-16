@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md
+2026-11-08-cherry-cloud-ownership-convergence.md: 246bd9cb39d66f5f8b5ccaa72ec39322dba28591
+2026-11-08-cherry-cloud-ownership-convergence.zh.md: 3371cbd58944306a7cede24982521ff78cba54d0

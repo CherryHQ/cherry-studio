@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { mockUseInfiniteFlatItems, mockUseInfiniteQuery, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode, StrictMode } from 'react'
 import { SWRConfig } from 'swr'
@@ -39,7 +39,15 @@ const recycleBinFeedbackMocks = vi.hoisted(() => ({
 vi.mock('@renderer/services/recycleBinFeedback', () => recycleBinFeedbackMocks)
 
 vi.mock('@renderer/components/FilePreview', () => ({
-  FilePreview: ({ header, ...props }: { filePath: string; header?: ReactNode; refreshKey?: number }) => {
+  FilePreview: ({
+    header,
+    ...props
+  }: {
+    filePath: string
+    header?: ReactNode
+    origin?: string
+    refreshKey?: number
+  }) => {
     filePreviewMocks.render(props)
     return <div>{header}</div>
   }
@@ -140,6 +148,14 @@ const externalEntry = {
   updatedAt: 1_719_216_000_000
 } as unknown as FileEntry
 
+const externalImageEntry = {
+  ...externalEntry,
+  id: 'file-external-image',
+  name: 'external-photo',
+  ext: 'png',
+  externalPath: '/tmp/external-photo.png'
+} as unknown as FileEntry
+
 function bulkEntry(origin: 'internal' | 'external', index: number): FileEntry {
   const base = {
     id: `bulk-${origin}-${index}`,
@@ -218,7 +234,7 @@ function renderFilesPage(entries: FileEntry[] = [entry]) {
 }
 
 function selectFileAt(index: number) {
-  fireEvent.click(screen.getAllByRole('checkbox', { name: 'files.select_file' })[index])
+  fireEvent.click(screen.getAllByRole('checkbox', { name: /files\.select_file(?:_with_path)?/ })[index])
 }
 
 function deferred<T>() {
@@ -281,7 +297,7 @@ describe('FilesPage keyboard rename', () => {
     selectFileAt(0)
     fireEvent.keyDown(document, { key: 'Enter' })
 
-    const input = screen.getByDisplayValue('report.md') as HTMLInputElement
+    const input = screen.getByDisplayValue<HTMLInputElement>('report.md')
 
     act(() => {
       vi.runOnlyPendingTimers()
@@ -366,14 +382,6 @@ describe('FilesPage keyboard rename', () => {
     })
   })
 
-  it('hides the contextual selection toolbar when nothing is selected', () => {
-    mockFileStats({ activeTotal: 0, trashTotal: 0, extCounts: [] })
-    mockFiles([])
-    render(<FilesPage />)
-
-    expect(screen.queryByRole('button', { name: 'files.actions' })).not.toBeInTheDocument()
-  })
-
   it('shows the unified empty state once the file list loads empty', () => {
     mockFileStats({ activeTotal: 0, trashTotal: 0, extCounts: [] })
     mockFiles([])
@@ -381,16 +389,6 @@ describe('FilesPage keyboard rename', () => {
 
     expect(screen.getByText('files.empty.title')).toBeInTheDocument()
     expect(screen.queryByText('files.empty.no_match_title')).toBeNull()
-  })
-
-  it('shows a single message when the current file filter has no matches', () => {
-    mockFiles([entry])
-    render(<FilesPage />)
-
-    fireEvent.click(screen.getByText('files.image'))
-
-    expect(screen.getByText('files.empty.no_match_title')).toBeInTheDocument()
-    expect(screen.queryByText('files.empty.no_match_description')).not.toBeInTheDocument()
   })
 
   it('shows loading feedback instead of an empty state while the file list is loading', () => {
@@ -506,7 +504,7 @@ describe('FilesPage keyboard rename', () => {
     ipcMocks.request.mockResolvedValue({})
     const view = render(<FilesPage />)
 
-    await waitFor(() => expect(ipcMocks.request).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(ipcMocks.request).toHaveBeenCalledTimes(3))
     ipcMocks.request.mockClear()
 
     fireEvent.click(screen.getByText('files.image'))
@@ -1049,6 +1047,60 @@ describe('FilesPage file operations', () => {
     })
   })
 
+  it('exposes distinct source paths for same-name files from different directories', async () => {
+    const first = {
+      ...entry,
+      id: 'file-migrated-a',
+      origin: 'internal',
+      name: 'migrated-note',
+      ext: 'md'
+    } as unknown as FileEntry
+    const second = {
+      id: 'file-migrated-b',
+      origin: 'external',
+      name: 'migrated-note',
+      ext: 'md',
+      size: null,
+      externalPath: '/Users/b/Downloads/migrated-note.md',
+      createdAt: 1_719_216_000_000,
+      updatedAt: 1_719_216_000_000
+    } as unknown as FileEntry
+    ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'file.batch_get_metadata') return Promise.resolve({})
+      if (route === 'file.batch_get_physical_paths') {
+        return Promise.resolve({
+          'file-migrated-a': '/Users/a/Documents/migrated-note.md'
+        })
+      }
+      if (route === 'file.batch_get_dangling_states') return Promise.resolve({})
+      return Promise.resolve(input)
+    })
+    renderFilesPage([first, second])
+
+    await waitFor(() => {
+      const names = screen.getAllByText('migrated-note.md')
+      expect(names).toHaveLength(2)
+      expect(names[0]).toHaveAttribute('title', '/Users/a/Documents/migrated-note.md')
+      expect(names[1]).toHaveAttribute('title', '/Users/b/Downloads/migrated-note.md')
+    })
+    expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: ['file-migrated-a'] })
+  })
+
+  it('renders external image thumbnails without hydrating their physical paths', async () => {
+    ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'file.batch_get_metadata' || route === 'file.batch_get_dangling_states') {
+        return Promise.resolve({})
+      }
+      return Promise.resolve(input)
+    })
+    renderFilesPage([externalImageEntry])
+
+    fireEvent.click(screen.getByText('files.image'))
+
+    expect(await screen.findByAltText('external-photo.png')).toHaveAttribute('src', 'file:///tmp/external-photo.png')
+    expect(ipcMocks.request).not.toHaveBeenCalledWith('file.batch_get_physical_paths', expect.anything())
+  })
+
   it('embeds the file preview across the Files page after resolving the physical path', async () => {
     ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})
@@ -1062,7 +1114,11 @@ describe('FilesPage file operations', () => {
 
     await waitFor(() => {
       expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: [entry.id] })
-      expect(filePreviewMocks.render).toHaveBeenCalledWith({ filePath: '/tmp/report.md', refreshKey: 0 })
+      expect(filePreviewMocks.render).toHaveBeenCalledWith({
+        filePath: '/tmp/report.md',
+        origin: 'internal',
+        refreshKey: 0
+      })
     })
     expect(screen.getByRole('region', { name: 'report.md' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
@@ -1088,9 +1144,26 @@ describe('FilesPage file operations', () => {
 
     await waitFor(() => expect(screen.getByRole('region', { name: 'report.md' })).toBeInTheDocument())
     expect(dataApiMocks.get).toHaveBeenCalledWith(`/files/entries/${entry.id}`)
+    expect(filePreviewMocks.render).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: '/tmp/report.md', origin: 'internal' })
+    )
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     expect(onEntryIdChange).toHaveBeenCalledWith()
+  })
+
+  it('passes the origin of a route-targeted external entry to its preview', async () => {
+    dataApiMocks.get.mockResolvedValue(externalEntry)
+    ipcMocks.request.mockImplementation((route: string) =>
+      Promise.resolve(route === 'file.batch_get_physical_paths' ? { [externalEntry.id]: '/tmp/external.txt' } : {})
+    )
+
+    render(<FilesPage entryId={externalEntry.id} />)
+
+    expect(await screen.findByRole('region', { name: 'external.txt' })).toBeInTheDocument()
+    expect(filePreviewMocks.render).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: '/tmp/external.txt', origin: 'external' })
+    )
   })
 
   it('does not cancel a pending document reveal when opening an image', async () => {
@@ -1476,24 +1549,13 @@ describe('FilesPage file operations', () => {
     expect(checkboxes[1]).not.toBeChecked()
   })
 
-  it('shows contextual actions for a single selected file', () => {
-    renderFilesPage()
-
-    selectFileAt(0)
-
-    const actionsButton = screen.getByRole('button', { name: 'files.actions' })
-
-    expect(actionsButton).toBeInTheDocument()
-    expect(screen.getByText(/files.delete.label/)).toBeInTheDocument()
-  })
-
   it('starts rename from the visible row action button', () => {
     vi.useFakeTimers()
     renderFilesPage()
 
     fireEvent.click(screen.getByLabelText('files.rename'))
 
-    const input = screen.getByDisplayValue('report.md') as HTMLInputElement
+    const input = screen.getByDisplayValue<HTMLInputElement>('report.md')
     act(() => {
       vi.runOnlyPendingTimers()
     })
@@ -1883,6 +1945,45 @@ describe('FilesPage file operations', () => {
     })
   })
 
+  it('shows a missing internal file and removes it from the active list after Delete', async () => {
+    ipcMocks.request.mockImplementation((route: string) => {
+      if (route === 'file.batch_get_physical_paths') return Promise.resolve({ [entry.id]: '/tmp/report.md' })
+      if (route === 'file.batch_get_dangling_states') return Promise.resolve({ [entry.id]: 'missing' })
+      if (route === 'file.batch_trash') return Promise.resolve({ succeeded: [entry.id], failed: [] })
+      return Promise.resolve({})
+    })
+    const user = userEvent.setup()
+    const { refresh, rerender } = renderFilesPage()
+    refresh.mockImplementation(async () => {
+      mockFiles([])
+      rerender(<FilesPage />)
+    })
+
+    expect(await screen.findByText('files.missing')).toHaveAttribute(
+      'title',
+      'file_preview.unavailable.internal_description'
+    )
+    const name = screen.getByText('report.md')
+    await user.click(name)
+    expect(screen.queryByRole('region', { name: 'report.md' })).not.toBeInTheDocument()
+    const unavailableActions = ['files.open', 'files.rename', 'files.show_in_folder']
+    for (const action of unavailableActions) {
+      expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument()
+    }
+
+    fireEvent.contextMenu(name)
+    const menu = within(screen.getByTestId('context-menu-content'))
+    const deleteItem = menu.getByRole('button', { name: 'files.delete.label' })
+    for (const action of ['files.rename', 'files.show_in_folder']) {
+      expect(menu.queryByRole('button', { name: action })).not.toBeInTheDocument()
+    }
+    await user.click(deleteItem)
+
+    await waitFor(() => expect(screen.queryByText('report.md')).not.toBeInTheDocument())
+    expect(ipcMocks.request).toHaveBeenCalledWith('file.batch_trash', { ids: [entry.id] })
+    expect(popup.confirm).not.toHaveBeenCalled()
+  })
+
   it('keeps missing external files visible so they can be removed from the library', async () => {
     ipcMocks.request.mockImplementation((route: string) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})
@@ -1897,6 +1998,7 @@ describe('FilesPage file operations', () => {
 
     expect(await screen.findByText('external.txt')).toBeInTheDocument()
     expect(screen.getByText('files.missing')).toBeInTheDocument()
+    expect(screen.getByText('files.missing')).not.toHaveAttribute('title')
     expect(screen.queryByLabelText('files.open')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('files.rename')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('files.show_in_folder')).not.toBeInTheDocument()
@@ -1955,7 +2057,7 @@ describe('FilesPage file operations', () => {
     expect(screen.queryByText('files.empty.no_match_title')).toBeNull()
   })
 
-  it('shows image files in the image grid without view switch or selection controls', async () => {
+  it('renames an image through its context menu', async () => {
     ipcMocks.request.mockImplementation((route: string, input?: unknown) => {
       if (route === 'file.batch_get_metadata') return Promise.resolve({})
       if (route === 'file.batch_get_physical_paths') return Promise.resolve({ [imageEntry.id]: '/tmp/photo.png' })
@@ -1966,12 +2068,7 @@ describe('FilesPage file operations', () => {
 
     fireEvent.click(screen.getByText('files.image'))
 
-    expect(screen.queryByLabelText('files.view_list')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('files.view_grid')).not.toBeInTheDocument()
     expect(await screen.findByAltText('photo.png')).toBeInTheDocument()
-    expect(screen.queryByLabelText('files.select_all_short')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('files.select_file')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('files.actions')).not.toBeInTheDocument()
 
     fireEvent.contextMenu(screen.getByAltText('photo.png'))
     fireEvent.click(screen.getByText('files.rename'))

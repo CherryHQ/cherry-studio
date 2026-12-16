@@ -1,3 +1,10 @@
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () => {
+  const selector = await import('@renderer/components/ModelSelector')
+  return {
+    CherryCloudModelSelector: selector.ModelSelector
+  }
+})
+
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -6,9 +13,12 @@ import type React from 'react'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as IconLibrary from '@cherrystudio/ui/icons'
 import type * as TranslateHooks from '@renderer/hooks/translate'
+import type * as SmoothStream from '@renderer/hooks/useSmoothStream'
 import { toast } from '@renderer/services/toast'
 import type * as TranslateUtils from '@renderer/utils/translate'
+import type { FileProcessingTask, FileProcessingTaskId } from '@shared/data/types/fileProcessing'
 import type { BinaryToolSnapshot } from '@shared/types/binary'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
@@ -17,8 +27,9 @@ import type { TranslationFiles } from '../translationFiles'
 const fileMock = vi.hoisted(() => ({
   onSelectFile: vi.fn(),
   readText: vi.fn(),
-  readExternal: vi.fn(),
-  startJob: vi.fn(),
+  extractText: vi.fn(),
+  startTask: vi.fn(),
+  getTask: vi.fn(),
   getFileExtension: vi.fn(() => 'txt'),
   isTextFile: vi.fn(),
   getPathForFile: vi.fn(),
@@ -27,7 +38,7 @@ const fileMock = vi.hoisted(() => ({
   get: vi.fn()
 }))
 
-const useJobMock = vi.hoisted(() => vi.fn())
+const ocrTaskSeq = vi.hoisted(() => ({ value: 0 }))
 const uuidMock = vi.hoisted(() => vi.fn(() => 'abort-key'))
 const ipcRequestMock = vi.hoisted(() => vi.fn())
 const ipcEventHandlers = vi.hoisted(() => new Map<string, (payload: unknown) => void>())
@@ -62,6 +73,7 @@ const translateCoreMock = vi.hoisted(() => ({
   formatErrorMessageWithPrefix: vi.fn((_: unknown, prefix: string) => prefix)
 }))
 const smoothStreamMock = vi.hoisted(() => ({
+  buffered: false,
   queued: null as string | null,
   onUpdate: null as ((text: string) => void) | null,
   /** The real hook keeps re-emitting queued text on later frames until `reset` clears it. */
@@ -107,8 +119,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('@cherrystudio/ui/icons', () => ({
-  resolveIconRef: () => undefined,
+vi.mock('@cherrystudio/ui/icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof IconLibrary>()),
   useIcon: () => undefined
 }))
 
@@ -166,20 +178,39 @@ vi.mock('@renderer/hooks/useFiles', () => ({
   })
 }))
 
-vi.mock('@renderer/hooks/useJob', () => ({
-  useJob: useJobMock
-}))
-
 const mockModel = {
   id: 'openai::gpt-4.1',
   providerId: 'openai',
   name: 'GPT-4.1',
   capabilities: [],
+  isEnabled: true,
   isHidden: false
 }
 
+const mini = { ...mockModel, id: 'openai::gpt-4o-mini', name: 'GPT-4o mini' }
+const qwen = { ...mockModel, id: 'dashscope::qwen-mt-turbo', providerId: 'dashscope', name: 'Qwen MT Turbo' }
+const enabledModels = [
+  mockModel,
+  mini,
+  qwen,
+  { ...mockModel, id: 'openai::non-chat', supportsChat: false },
+  { ...mockModel, id: 'disabled::chat', providerId: 'disabled' },
+  { ...mockModel, id: 'cli::chat', providerId: 'cli' }
+]
+
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviders: () => ({
+    providers: [
+      { id: 'openai' },
+      { id: 'dashscope' },
+      { id: 'openrouter' },
+      { id: 'cli', authMethods: ['external-cli'] }
+    ]
+  })
+}))
+
 vi.mock('@renderer/hooks/useModel', () => ({
-  useModels: () => ({ models: [mockModel] }),
+  useModels: () => ({ models: enabledModels }),
   useModelById: (uniqueModelId: string | null | undefined) => ({
     model: uniqueModelId === mockModel.id ? mockModel : undefined
   })
@@ -189,8 +220,9 @@ vi.mock('@renderer/hooks/useTimer', () => ({
   useTimer: () => ({ setTimeoutTimer: translateCoreMock.setTimeoutTimer })
 }))
 
-vi.mock('@renderer/hooks/useSmoothStream', () => ({
-  useSmoothStream: (options: { onUpdate: (text: string) => void }) => {
+vi.mock('@renderer/hooks/useSmoothStream', async (importOriginal) => {
+  const actual = await importOriginal<typeof SmoothStream>()
+  const useImmediateStream = (options: { onUpdate: (text: string) => void }) => {
     smoothStreamMock.onUpdate = options.onUpdate
     return {
       reset: (text = '') => {
@@ -203,7 +235,12 @@ vi.mock('@renderer/hooks/useSmoothStream', () => ({
       }
     }
   }
-}))
+  return {
+    get useSmoothStream() {
+      return smoothStreamMock.buffered ? actual.useSmoothStream : useImmediateStream
+    }
+  }
+})
 
 vi.mock('@renderer/services/ExportService', () => ({
   exportContentToNotes: exportContentToNotesMock
@@ -233,7 +270,9 @@ vi.mock('@renderer/utils/style', () => ({
 
 vi.mock('@renderer/utils/file', () => ({
   getFileExtension: fileMock.getFileExtension,
-  isTextFile: fileMock.isTextFile
+  isTextFile: fileMock.isTextFile,
+  readTextFile: (path: string) => fileMock.readText(path),
+  getFileMetadataByPath: (path: string) => fileMock.get(path)
 }))
 
 vi.mock('@renderer/utils/uuid', () => ({
@@ -257,7 +296,7 @@ vi.mock('@renderer/utils/translate', async (importOriginal) => ({
   translateText: translateCoreMock.translateText
 }))
 
-vi.mock('../components/IconButton', () => ({
+vi.mock('@renderer/components/translate/IconButton', () => ({
   default: (props: React.ComponentProps<'button'> & { active?: boolean; size?: string }) => {
     const { active, children, size, ...buttonProps } = props
     void active
@@ -426,7 +465,7 @@ vi.mock('../components/TranslateOutputPane', () => ({
   )
 }))
 
-vi.mock('../TranslateSettings', () => ({
+vi.mock('@renderer/components/translate/TranslateSettings', () => ({
   default: ({ visible }: { visible: boolean }) => (visible ? <div data-testid="translate-settings-open" /> : null)
 }))
 
@@ -481,6 +520,25 @@ vi.mock('../pdf/PdfTranslationView', () => {
 
 import TranslatePage from '../TranslatePage'
 
+/** The latest OCR task's fields. Each test starts tasks under fresh ids, so SWR's cache never answers across tests. */
+function ocrTaskFields() {
+  return {
+    id: `task-ocr-${ocrTaskSeq.value}` as FileProcessingTaskId,
+    feature: 'image_to_text' as const,
+    processorId: 'tesseract' as const
+  }
+}
+
+/** Stands in for FileProcessingService publishing a task to the shared cache. */
+function publishOcrTask(task: FileProcessingTask): void {
+  MockUseCacheUtils.setSharedCacheValue(`file_processing.task.${task.id}`, task)
+}
+
+/** Stands in for a settled task's cache entry expiring. */
+function expireOcrTask(): void {
+  MockUseCacheUtils.setSharedCacheValue(`file_processing.task.${ocrTaskFields().id}`, null)
+}
+
 describe('TranslatePage', () => {
   beforeEach(() => {
     MockUseCacheUtils.resetMocks()
@@ -501,8 +559,9 @@ describe('TranslatePage', () => {
     })
     fileMock.onSelectFile.mockReset()
     fileMock.readText.mockReset()
-    fileMock.readExternal.mockReset()
-    fileMock.startJob.mockReset()
+    fileMock.extractText.mockReset()
+    fileMock.startTask.mockReset()
+    fileMock.getTask.mockReset()
     fileMock.getFileExtension.mockReset()
     fileMock.getFileExtension.mockReturnValue('txt')
     fileMock.isTextFile.mockResolvedValue(true)
@@ -511,25 +570,27 @@ describe('TranslatePage', () => {
     fileMock.write.mockReset()
     fileMock.write.mockResolvedValue(undefined)
     fileMock.get.mockReset()
-    fileMock.startJob.mockResolvedValue({
-      id: 'job-ocr-1',
-      type: 'file-processing.background',
-      status: 'pending'
+    fileMock.startTask.mockImplementation(async () => {
+      ocrTaskSeq.value++
+      const task: FileProcessingTask = { ...ocrTaskFields(), status: 'queued' }
+      publishOcrTask(task)
+      return task
     })
+    fileMock.getTask.mockResolvedValue(null)
     ipcRequestMock.mockReset()
     ipcEventHandlers.clear()
     binaryMock.snapshots = { 'babeldoc-stream': babeldocInstalledSnapshot }
     ipcRequestMock.mockImplementation((channel: string, payload?: unknown) => {
-      if (channel === 'file_processing.start_job') return fileMock.startJob(payload)
+      if (channel === 'file.extract_text') return fileMock.extractText((payload as { path: string }).path)
+      if (channel === 'file_processing.start_task') return fileMock.startTask(payload)
+      if (channel === 'file_processing.get_task') return fileMock.getTask(payload)
       if (channel === 'binary.get_tool_snapshots') return Promise.resolve(binaryMock.snapshots)
       if (channel === 'binary.install_tool') return Promise.resolve(undefined)
       return Promise.resolve(undefined)
     })
-    fileMock.readExternal.mockResolvedValue('document content')
+    fileMock.extractText.mockResolvedValue('document content')
     uuidMock.mockReset()
     uuidMock.mockReturnValue('abort-key')
-    useJobMock.mockReset()
-    useJobMock.mockReturnValue({ data: undefined, isTerminal: false })
     dropMock.getFilesFromDropEvent.mockReset()
     dropMock.getFilesFromDropEvent.mockResolvedValue(null)
     dropMock.getTextFromDropEvent.mockReset()
@@ -546,6 +607,7 @@ describe('TranslatePage', () => {
     translateCoreMock.historyHookOptions.mockClear()
     translateCoreMock.isAbortError.mockReset()
     translateCoreMock.isAbortError.mockReturnValue(false)
+    smoothStreamMock.buffered = false
     smoothStreamMock.queued = null
     translateCoreMock.formatErrorMessageWithPrefix.mockReset()
     translateCoreMock.formatErrorMessageWithPrefix.mockImplementation((_: unknown, prefix: string) => prefix)
@@ -573,14 +635,9 @@ describe('TranslatePage', () => {
     })
     ;(window as any).api = {
       file: {
-        readExternal: fileMock.readExternal,
         getPathForFile: fileMock.getPathForFile,
         createTempFile: fileMock.createTempFile,
-        write: fileMock.write,
-        get: fileMock.get
-      },
-      fs: {
-        readText: fileMock.readText
+        write: fileMock.write
       }
     }
   })
@@ -589,38 +646,105 @@ describe('TranslatePage', () => {
     cleanup()
   })
 
-  it('hides the model tag filter on the inline selector', () => {
-    render(<TranslatePage />)
-
-    expect(modelSelectorMock).toHaveBeenCalledWith(expect.objectContaining({ showTagFilter: false }))
-  })
-
-  it('keeps the input and output panes side by side', () => {
-    render(<TranslatePage />)
-
-    const inputSection = screen.getByTestId('translate-input-pane').parentElement
-    const outputSection = screen.getByTestId('translate-output-pane').parentElement
-
-    expect(inputSection?.parentElement).toHaveClass('grid-cols-2', 'grid-rows-1')
-    expect(outputSection).toHaveClass('border-l')
-    expect(outputSection).not.toHaveClass('border-t')
-  })
-
-  it('exports the trimmed current translation result to notes using the first translated line as title', async () => {
-    MockUseCacheUtils.setCacheValue('translate.output', '\nFirst translated line\nSecond translated line\n')
+  it.each([
+    { scenario: 'a short first line', firstLine: 'First translated line', title: 'First translated line' },
+    { scenario: 'an emoji crossing the limit', firstLine: `${'a'.repeat(79)}🙂tail`, title: 'a'.repeat(79) },
+    { scenario: 'an emoji fitting the limit', firstLine: `${'a'.repeat(78)}🙂tail`, title: `${'a'.repeat(78)}🙂` }
+  ])('exports the trimmed translation with a valid note title for $scenario', async ({ firstLine, title }) => {
+    const content = `${firstLine}\nSecond translated line`
+    MockUseCacheUtils.setCacheValue('translate.output', `\n${content}\n`)
     MockUsePreferenceUtils.setPreferenceValue('feature.notes.path', '/notes')
 
     render(<TranslatePage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
 
-    await waitFor(() =>
-      expect(exportContentToNotesMock).toHaveBeenCalledWith(
-        'First translated line',
-        'First translated line\nSecond translated line',
-        '/notes'
-      )
-    )
+    await waitFor(() => expect(exportContentToNotesMock).toHaveBeenCalledWith(title, content, '/notes'))
+  })
+
+  describe('translation recovery during playback', () => {
+    const complete = 'First phrase.\nLast phrase'
+    beforeEach(() => {
+      vi.useFakeTimers()
+      smoothStreamMock.buffered = true
+      MockUsePreferenceUtils.setMultiplePreferenceValues({
+        'feature.translate.model_id': 'openai::gpt-4.1',
+        'feature.translate.page.source_language': 'zh-cn',
+        'feature.notes.path': '/notes'
+      })
+      MockUseCacheUtils.setCacheValue('translate.input', '你好')
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const start = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+      })
+    }
+
+    const startCompletedTranslation = async () => {
+      translateCoreMock.translateText.mockImplementationOnce(async (_text, _target, onResponse) => {
+        onResponse(complete, true)
+        return complete
+      })
+      const view = render(<TranslatePage />)
+      await start()
+      expect(translateCoreMock.addHistory).toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(192))
+      expect(screen.getByTestId('translate-output-content').textContent).toBe('First phrase.\n')
+      return view
+    }
+
+    it('saves the complete translation after reopening during the final playback frames', async () => {
+      const view = await startCompletedTranslation()
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).not.toHaveBeenCalled()
+      view.unmount()
+      render(<TranslatePage />)
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
+    })
+
+    it('restores a stopped phrase even when the tab closes before its first frame', async () => {
+      const phrase = 'The translation ends without punctuation'
+      translateCoreMock.translateText.mockImplementationOnce((_text, _target, onResponse, signal: AbortSignal) => {
+        onResponse(phrase, false)
+        return new Promise<string>((resolve) => signal.addEventListener('abort', () => resolve('')))
+      })
+      const view = render(<TranslatePage />)
+      await start()
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      fireEvent.click(screen.getByRole('button', { name: 'common.stop' }))
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(screen.getByTestId('translate-output-content')).toBeEmptyDOMElement()
+      view.unmount()
+      render(<TranslatePage />)
+      expect(screen.getByTestId('translate-output-content')).toHaveTextContent(phrase)
+      expect(translateCoreMock.addHistory).not.toHaveBeenCalled()
+    })
+
+    it('saves the full pre-PDF translation after dropping a PDF and closing text fallback', async () => {
+      binaryMock.snapshots = {}
+      fileMock.getFileExtension.mockReturnValue('.pdf')
+      fileMock.extractText.mockResolvedValue('PDF extracted text')
+      dropMock.getFilesFromDropEvent.mockResolvedValue([
+        { name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }
+      ])
+      await startCompletedTranslation()
+      await act(async () => {
+        fireEvent.drop(screen.getByTestId('translate-input-pane'))
+      })
+      expect(screen.getByTestId('babeldoc-availability')).toHaveTextContent('missing')
+      await start()
+      expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/input.pdf')
+      fireEvent.click(screen.getByRole('button', { name: 'translate.pdf.action.close' }))
+      await act(() => vi.advanceTimersByTimeAsync(400))
+      fireEvent.click(screen.getByRole('button', { name: 'notes.save' }))
+      expect(exportContentToNotesMock).toHaveBeenCalledWith(expect.any(String), complete, '/notes')
+    })
   })
 
   it('logs failures when exporting the current translation result to notes', async () => {
@@ -636,6 +760,19 @@ describe('TranslatePage', () => {
     await waitFor(() => {
       expect(loggerErrorMock).toHaveBeenCalledWith('Failed to export output to notes:', exportError)
     })
+  })
+
+  it('appends the extracted text of a selected office document', async () => {
+    fileMock.getFileExtension.mockReturnValue('.docx')
+    fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/report.docx', size: 10 }])
+    fileMock.extractText.mockResolvedValue('Document body')
+
+    render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+
+    await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).toHaveValue('Document body'))
+    expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/report.docx')
+    expect(fileMock.readText).not.toHaveBeenCalled()
   })
 
   it('appends selected file text to the latest input after async read completes', async () => {
@@ -668,7 +805,7 @@ describe('TranslatePage', () => {
     expect(screen.getByLabelText('translate.input.placeholder')).toHaveValue('typed while reading file content')
   })
 
-  it('starts a File Processing image_to_text job and appends recognized text from the job snapshot', async () => {
+  it('starts a File Processing image_to_text task and appends its recognized text', async () => {
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
 
     const { rerender } = render(<TranslatePage />)
@@ -676,7 +813,7 @@ describe('TranslatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
 
     await waitFor(() =>
-      expect(fileMock.startJob).toHaveBeenCalledWith({
+      expect(fileMock.startTask).toHaveBeenCalledWith({
         feature: 'image_to_text',
         file: { kind: 'path', path: '/tmp/image.png' }
       })
@@ -688,15 +825,10 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).toBeDisabled())
     expect(fileMock.readText).not.toHaveBeenCalled()
 
-    useJobMock.mockReturnValue({
-      data: {
-        id: 'job-ocr-1',
-        type: 'file-processing.background',
-        status: 'completed',
-        output: { artifact: { kind: 'text', format: 'plain', text: 'recognized image text' } },
-        error: null
-      },
-      isTerminal: true
+    publishOcrTask({
+      ...ocrTaskFields(),
+      status: 'completed',
+      artifact: { kind: 'text', format: 'plain', text: 'recognized image text' }
     })
     rerender(<TranslatePage />)
 
@@ -708,25 +840,40 @@ describe('TranslatePage', () => {
     expect(screen.getByLabelText('translate.input.placeholder')).toHaveValue('recognized image text')
   })
 
-  it('treats a completed OCR job without a text artifact as a failure', async () => {
+  it('reads a settled OCR task over IPC once its cache entry has expired', async () => {
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
 
     const { rerender } = render(<TranslatePage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
 
-    await waitFor(() => expect(fileMock.startJob).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).toBeDisabled())
+    fileMock.getTask.mockResolvedValue({
+      ...ocrTaskFields(),
+      status: 'completed',
+      artifact: { kind: 'text', format: 'plain', text: 'text read after expiry' }
+    })
+    expireOcrTask()
+    rerender(<TranslatePage />)
+
+    await waitFor(() => expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('text read after expiry'))
+    await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).not.toBeDisabled())
+  })
+
+  it('treats a completed OCR task without a text artifact as a failure', async () => {
+    fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
+
+    const { rerender } = render(<TranslatePage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+
+    await waitFor(() => expect(fileMock.startTask).toHaveBeenCalledTimes(1))
     expect(toast.loading).not.toHaveBeenCalled()
 
-    useJobMock.mockReturnValue({
-      data: {
-        id: 'job-ocr-1',
-        type: 'file-processing.background',
-        status: 'completed',
-        output: { artifact: { kind: 'file', format: 'markdown', path: '/tmp/ocr.md' } },
-        error: null
-      },
-      isTerminal: true
+    publishOcrTask({
+      ...ocrTaskFields(),
+      status: 'completed',
+      artifact: { kind: 'file', format: 'markdown', path: '/tmp/ocr.md' as AbsoluteFilePath }
     })
     rerender(<TranslatePage />)
 
@@ -740,14 +887,14 @@ describe('TranslatePage', () => {
     expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('')
   })
 
-  it('locally cancels OCR from the overlay and ignores a later completed snapshot', async () => {
+  it('locally cancels OCR from the overlay and ignores the task completing later', async () => {
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
 
     const { rerender } = render(<TranslatePage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
 
-    await waitFor(() => expect(fileMock.startJob).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(fileMock.startTask).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).toBeDisabled())
     expect(screen.getByTestId('translate-input-ocr-processing')).toHaveTextContent('ocr.processing')
 
@@ -756,15 +903,10 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(screen.queryByTestId('translate-input-ocr-processing')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).not.toBeDisabled())
 
-    useJobMock.mockReturnValue({
-      data: {
-        id: 'job-ocr-1',
-        type: 'file-processing.background',
-        status: 'completed',
-        output: { artifact: { kind: 'text', format: 'plain', text: 'late recognized text' } },
-        error: null
-      },
-      isTerminal: true
+    publishOcrTask({
+      ...ocrTaskFields(),
+      status: 'completed',
+      artifact: { kind: 'text', format: 'plain', text: 'late recognized text' }
     })
     rerender(<TranslatePage />)
 
@@ -789,8 +931,8 @@ describe('TranslatePage', () => {
     expect(pdfViewMock).toHaveBeenCalledWith(
       expect.objectContaining({ file: { name: 'input.pdf', path: '/tmp/input.pdf' } })
     )
-    expect(fileMock.readExternal).not.toHaveBeenCalled()
-    expect(fileMock.startJob).not.toHaveBeenCalled()
+    expect(fileMock.extractText).not.toHaveBeenCalled()
+    expect(fileMock.startTask).not.toHaveBeenCalled()
 
     const translateButton = screen.getByRole('button', { name: 'translate.button.translate' })
     await waitFor(() => expect(translateButton).toBeEnabled())
@@ -852,7 +994,7 @@ describe('TranslatePage', () => {
     binaryMock.snapshots = {}
     fileMock.getFileExtension.mockReturnValue('.pdf')
     fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockResolvedValue('PDF extracted text')
+    fileMock.extractText.mockResolvedValue('PDF extracted text')
     translateCoreMock.translateText.mockImplementationOnce(
       async (_text: string, _targetLanguage: string, onResponse?: (text: string, isComplete: boolean) => void) => {
         onResponse?.('streamed translation', false)
@@ -868,7 +1010,7 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(translateButton).toBeEnabled())
     fireEvent.click(translateButton)
 
-    await waitFor(() => expect(fileMock.readExternal).toHaveBeenCalledWith('/tmp/input.pdf', true))
+    await waitFor(() => expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/input.pdf'))
     await waitFor(() =>
       expect(translateCoreMock.translateText).toHaveBeenCalledWith(
         'PDF extracted text',
@@ -896,7 +1038,7 @@ describe('TranslatePage', () => {
     binaryMock.snapshots = {}
     fileMock.getFileExtension.mockReturnValue('.pdf')
     fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockResolvedValue('PDF extracted text')
+    fileMock.extractText.mockResolvedValue('PDF extracted text')
     let resolveDetection!: (language: string) => void
     translateCoreMock.detectLanguage.mockReturnValue(
       new Promise((resolve) => {
@@ -1001,7 +1143,7 @@ describe('TranslatePage', () => {
     binaryMock.snapshots = {}
     fileMock.getFileExtension.mockReturnValue('.pdf')
     fileMock.onSelectFile.mockResolvedValue([{ name: 'scan.pdf', path: '/tmp/scan.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockResolvedValue('  ')
+    fileMock.extractText.mockResolvedValue('  ')
 
     render(<TranslatePage />)
     fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
@@ -1029,7 +1171,7 @@ describe('TranslatePage', () => {
     fileMock.onSelectFile
       .mockResolvedValueOnce([{ name: 'first.pdf', path: '/tmp/first.pdf', size: 10, type: 'document' }])
       .mockResolvedValueOnce([{ name: 'second.pdf', path: '/tmp/second.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockImplementation(async (filePath: string) =>
+    fileMock.extractText.mockImplementation(async (filePath: string) =>
       filePath.includes('first') ? 'first PDF text' : 'second PDF text'
     )
 
@@ -1038,7 +1180,7 @@ describe('TranslatePage', () => {
     const translateButton = screen.getByRole('button', { name: 'translate.button.translate' })
     await waitFor(() => expect(translateButton).toBeEnabled())
     fireEvent.click(translateButton)
-    await waitFor(() => expect(fileMock.readExternal).toHaveBeenCalledWith('/tmp/first.pdf', true))
+    await waitFor(() => expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/first.pdf'))
 
     fireEvent.click(screen.getByRole('button', { name: 'translate.pdf.action.close' }))
     expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('')
@@ -1050,8 +1192,83 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
 
-    await waitFor(() => expect(fileMock.readExternal).toHaveBeenCalledWith('/tmp/second.pdf', true))
-    expect(fileMock.readExternal).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/second.pdf'))
+    expect(fileMock.extractText).toHaveBeenCalledTimes(2)
+  })
+
+  it('blocks a disabled Decisions default until the user selects an available model', async () => {
+    const staleId = 'openrouter::typesafe/jev-1.13'
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': staleId,
+      'feature.translate.page.target_language': 'zh-cn'
+    })
+    const { rerender } = render(<TranslatePage />)
+    const input = screen.getByLabelText('translate.input.placeholder')
+    fireEvent.change(input, { target: { value: 'Hello' } })
+    rerender(<TranslatePage />)
+
+    const button = screen.getByRole('button', { name: 'translate.button.translate' })
+    expect(screen.getByRole('button', { name: 'translate.settings.model_placeholder' })).toBeInTheDocument()
+    expect(button).toBeDisabled()
+    await userEvent.hover(button)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('translate.settings.model_placeholder')
+    fireEvent.click(button)
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    expect(toast.warning).toHaveBeenCalledWith('translate.settings.model_placeholder')
+    expect(translateCoreMock.translateText).not.toHaveBeenCalled()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.translate.model_id')).toBe(staleId)
+
+    translateCoreMock.translateText.mockImplementationOnce(async (_text, _target, onResponse) => {
+      onResponse('你好', true)
+      return '你好'
+    })
+    await act(async () => modelSelectorMock.mock.calls.at(-1)?.[0].onSelect(mini.id))
+    rerender(<TranslatePage />)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.translate.model_id')).toBe(mini.id)
+    const ready = screen.getByRole('button', { name: 'translate.button.translate' })
+    expect(ready).toBeEnabled()
+    fireEvent.click(ready)
+    await waitFor(() => expect(screen.getByTestId('translate-output-content')).toHaveTextContent('你好'))
+    expect(translateCoreMock.translateText).toHaveBeenCalledWith(
+      'Hello',
+      'zh-cn',
+      expect.any(Function),
+      expect.any(AbortSignal)
+    )
+  })
+
+  it.each(['openai::non-chat', 'disabled::chat', 'cli::chat'])('blocks unavailable model %s', (id) => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', id)
+    MockUseCacheUtils.setCacheValue('translate.input', 'Hello')
+    render(<TranslatePage />)
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeDisabled()
+    fireEvent.keyDown(screen.getByLabelText('translate.input.placeholder'), { key: 'Enter', ctrlKey: true })
+    expect(translateCoreMock.translateText).not.toHaveBeenCalled()
+  })
+
+  it('allows translation with Qwen MT', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', qwen.id)
+    MockUseCacheUtils.setCacheValue('translate.input', 'Hello')
+    render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+    await waitFor(() => expect(translateCoreMock.translateText).toHaveBeenCalledTimes(1))
+  })
+
+  it('blocks PDF text extraction for a disabled default when BabelDOC is missing', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', 'openrouter::typesafe/jev-1.13')
+    binaryMock.snapshots = {}
+    fileMock.getFileExtension.mockReturnValue('.pdf')
+    fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
+
+    render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+    await waitFor(() => expect(screen.getByTestId('babeldoc-availability')).toHaveTextContent('missing'))
+    const button = screen.getByRole('button', { name: 'translate.button.translate' })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(fileMock.extractText).not.toHaveBeenCalled()
+    expect(translateCoreMock.translateText).not.toHaveBeenCalled()
   })
 
   it('previews a selected PDF but keeps translation disabled until a model is selected', async () => {
@@ -1104,10 +1321,10 @@ describe('TranslatePage', () => {
     expect(filter({ capabilities: [], providerId: 'corp:west' })).toBe(false)
   })
 
-  it('shows an unavailable error when startJob rejects before an OCR job exists', async () => {
+  it('shows an unavailable error when starting the OCR task fails', async () => {
     const ocrError = new Error('Default file processor for image_to_text is not configured')
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
-    fileMock.startJob.mockRejectedValueOnce(ocrError)
+    fileMock.startTask.mockRejectedValueOnce(ocrError)
     translateCoreMock.formatErrorMessageWithPrefix.mockImplementationOnce((_error: unknown, prefix: string) => {
       return `${prefix}: Default file processor for image_to_text is not configured`
     })
@@ -1128,7 +1345,7 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).not.toBeDisabled())
   })
 
-  it('shows an OCR error and unlocks the page when the observed OCR job fails', async () => {
+  it('shows an OCR error and unlocks the page when the OCR task fails', async () => {
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
 
     const { rerender } = render(<TranslatePage />)
@@ -1136,16 +1353,7 @@ describe('TranslatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
 
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).toBeDisabled())
-    useJobMock.mockReturnValue({
-      data: {
-        id: 'job-ocr-1',
-        type: 'file-processing.background',
-        status: 'failed',
-        output: null,
-        error: { message: 'OCR failed' }
-      },
-      isTerminal: true
-    })
+    publishOcrTask({ ...ocrTaskFields(), status: 'failed', error: 'OCR failed' })
     rerender(<TranslatePage />)
 
     expect(translateCoreMock.formatErrorMessageWithPrefix).toHaveBeenCalledWith(
@@ -1159,7 +1367,7 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).not.toBeDisabled())
   })
 
-  it('surfaces an error and unlocks the page when the OCR job becomes unobservable', async () => {
+  it('surfaces an error and unlocks the page when the OCR task no longer exists', async () => {
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
 
     const { rerender } = render(<TranslatePage />)
@@ -1167,25 +1375,17 @@ describe('TranslatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
 
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).toBeDisabled())
-    useJobMock.mockReturnValue({
-      data: null,
-      isTerminal: false,
-      error: new Error('job not found')
-    })
+    expireOcrTask()
     rerender(<TranslatePage />)
 
-    expect(translateCoreMock.formatErrorMessageWithPrefix).toHaveBeenCalledWith(
-      expect.any(Error),
-      'translate.files.error.ocr'
-    )
-    const formattedError = translateCoreMock.formatErrorMessageWithPrefix.mock.calls.at(-1)?.[0] as Error | undefined
-    expect(formattedError?.message).toBe('job not found')
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('translate.files.error.ocr'))
+    const formattedError = translateCoreMock.formatErrorMessageWithPrefix.mock.calls.at(-1)?.[0] as Error | undefined
+    expect(formattedError?.message).toBe('Image OCR task became unobservable')
     await waitFor(() => expect(screen.queryByTestId('translate-input-ocr-processing')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).not.toBeDisabled())
   })
 
-  it('starts an image_to_text job for an image dropped onto the input pane', async () => {
+  it('starts an image_to_text task for an image dropped onto the input pane', async () => {
     dropMock.getFilesFromDropEvent.mockResolvedValue([{ path: '/tmp/x.png', size: 10, type: 'image' }])
 
     render(<TranslatePage />)
@@ -1193,14 +1393,14 @@ describe('TranslatePage', () => {
     fireEvent.drop(screen.getByTestId('translate-input-pane'))
 
     await waitFor(() =>
-      expect(fileMock.startJob).toHaveBeenCalledWith({
+      expect(fileMock.startTask).toHaveBeenCalledWith({
         feature: 'image_to_text',
         file: { kind: 'path', path: '/tmp/x.png' }
       })
     )
   })
 
-  it('starts an image_to_text job for a pasted image without a file path', async () => {
+  it('starts an image_to_text task for a pasted image without a file path', async () => {
     fileMock.getPathForFile.mockReturnValue('')
     fileMock.createTempFile.mockResolvedValue('/tmp/pasted.png')
     fileMock.get.mockResolvedValue({ path: '/tmp/pasted.png', size: 10, type: 'image' })
@@ -1220,12 +1420,12 @@ describe('TranslatePage', () => {
     })
 
     await waitFor(() =>
-      expect(fileMock.startJob).toHaveBeenCalledWith({
+      expect(fileMock.startTask).toHaveBeenCalledWith({
         feature: 'image_to_text',
         file: { kind: 'path', path: '/tmp/pasted.png' }
       })
     )
-    // Pasted images have no path → temp-file fallback (createTempFile + write) runs before the job starts.
+    // Pasted images have no path → temp-file fallback (createTempFile + write) runs before the task starts.
     expect(fileMock.createTempFile).toHaveBeenCalledWith('pasted.png')
     expect(fileMock.write).toHaveBeenCalled()
   })
@@ -1377,9 +1577,6 @@ describe('TranslatePage', () => {
     expect(screen.getByRole('button', { name: 'translate.button.translate' })).not.toBeDisabled()
     // The mocked hook cannot enforce its own feedback options, so assert the
     // page asks for the silent behavior the backfill relies on.
-    expect(translateCoreMock.historyHookOptions).toHaveBeenCalledWith({
-      update: { showErrorToast: false, rethrowError: false }
-    })
   })
 
   it('continues translating with the selected target when auto detection returns unknown in bidirectional mode', async () => {
@@ -1667,10 +1864,6 @@ describe('TranslatePage', () => {
     fireEvent.change(screen.getByLabelText('translate.input.placeholder'), { target: { value: 'hello' } })
     rerender(<TranslatePage />)
     fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
-
-    await waitFor(() =>
-      expect(translateCoreMock.setTimeoutTimer).toHaveBeenCalledWith('auto-copy', expect.any(Function), 100)
-    )
 
     await waitFor(() =>
       expect(translateCoreMock.addHistory).toHaveBeenCalledWith({

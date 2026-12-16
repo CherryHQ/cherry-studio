@@ -7,7 +7,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
-import { DEFAULT_KNOWLEDGE_GROUP_LABEL_KEY } from '@renderer/pages/knowledge/utils/group'
+import { DEFAULT_KNOWLEDGE_GROUP_LABEL_KEY } from '@renderer/utils/knowledgeGroup'
 
 import type { KnowledgeBaseRowProps } from './types'
 
@@ -146,8 +146,10 @@ const KnowledgeBaseRow = ({
       <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
         <div
           className={cn(
-            'group/row flex h-8 w-full items-center gap-1 rounded-md px-2.5 transition-colors',
-            selected ? 'bg-muted text-foreground' : 'hover:bg-muted'
+            'group/row flex h-8 w-full items-center gap-1 rounded-lg px-2.5 transition-colors',
+            selected
+              ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+              : 'hover:bg-resource-list-row-hover has-[:focus-visible]:bg-resource-list-row-hover'
           )}>
           <Button
             type="button"
@@ -155,7 +157,7 @@ const KnowledgeBaseRow = ({
             {...dragProps}
             onClick={() => onSelectBase(base.id)}
             className="flex min-h-0 min-w-0 flex-1 items-center justify-start rounded-md p-0 text-left shadow-none hover:bg-transparent">
-            <div className="min-w-0 truncate text-sm leading-5 font-normal text-foreground">{base.name}</div>
+            <span className={cn('min-w-0 truncate text-[13px] leading-5', selected && 'font-medium')}>{base.name}</span>
           </Button>
           <KnowledgeRowActionsMenu items={contextMenuItems} />
         </div>

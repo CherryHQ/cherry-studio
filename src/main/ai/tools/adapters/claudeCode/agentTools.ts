@@ -4,13 +4,11 @@ import { loggerService } from '@logger'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { claudeRegistrySdkDescriptors } from '@shared/ai/claudecode/toolRegistry'
 import {
-  buildClaudeMcpToolName,
   type ClaudeToolDecision,
   type ClaudeToolDescriptor,
   type ClaudeToolPolicy,
   normalizeClaudeBuiltinName,
-  resolveClaudeToolAccess,
-  resolveClaudeToolInvocationAccess
+  resolveClaudeToolAccess
 } from '@shared/ai/claudecode/toolRules'
 import type { Tool } from '@shared/ai/tool'
 import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
@@ -31,6 +29,13 @@ function sanitizeDescription(value: string): string {
 }
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
+
+// Claude Code keys an SDK MCP tool by its `mcpServers` record key (the `agent.mcps` entry, not the
+// display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
+function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
+  const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
+  return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
+}
 
 export function descriptorToTool(descriptor: ClaudeToolDescriptor, policy: ClaudeToolPolicy): Tool {
   const access = resolveClaudeToolAccess(descriptor, policy)
@@ -71,13 +76,13 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
     const server = mcpServerService.findByIdOrName(id)
     if (!server) continue
     try {
-      const tools = application.get('McpCatalogService').listTools(server.id)
+      const tools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
 
       for (const tool of tools) {
         const sourceAccess = resolveMcpSourceToolAccess(server, tool)
         if (!sourceAccess.enabled) continue
         descriptors.push({
-          id: buildClaudeMcpToolName(server.name, tool.name),
+          id: buildClaudeMcpRuntimeToolName(id, tool.name),
           name: tool.name,
           description: sanitizeDescription(tool.description || ''),
           origin: 'mcp',
@@ -108,12 +113,6 @@ export async function listClaudeAgentToolDescriptors(agent: Pick<AgentEntity, 'm
     descriptors: [...claudeRegistrySdkDescriptors(), ...mcpCatalog.descriptors],
     failedMcpIds: mcpCatalog.failedMcpIds
   }
-}
-
-export async function listClaudeAgentTools(agent: AgentEntity): Promise<Tool[]> {
-  const { descriptors } = await listClaudeAgentToolDescriptors(agent)
-  const policy = buildClaudeToolPolicy(agent)
-  return descriptors.map((descriptor) => descriptorToTool(descriptor, policy))
 }
 
 function findRuntimeDescriptor(
@@ -150,11 +149,11 @@ function injectedRuntimeToolRequiringApproval(runtimeName: string): Tool {
 }
 
 export interface ClaudeAgentToolPolicySnapshot {
-  resolve(runtimeName: string, input?: unknown): Tool | undefined
+  resolve(runtimeName: string): Tool | undefined
   isDisabled(runtimeName: string): boolean
   getPermissionMode(): AgentPermissionMode | undefined
   setPermissionMode(permissionMode: AgentPermissionMode | undefined): void
-  update(agent: Pick<AgentEntity, 'mcps' | 'disabledTools' | 'configuration'>): Promise<void>
+  update(agent: Pick<AgentEntity, 'mcps' | 'disabledTools'>): Promise<void>
 }
 
 export async function createClaudeAgentToolPolicySnapshot(
@@ -169,11 +168,11 @@ export async function createClaudeAgentToolPolicySnapshot(
   } = {}
 ): Promise<ClaudeAgentToolPolicySnapshot> {
   let descriptors: ClaudeToolDescriptor[] = []
-  let policy: ClaudeToolPolicy = {}
+  let policy = buildClaudeToolPolicy(agent)
   let disallowed = new Set<string>()
   let rebuildSequence = 0
 
-  const rebuild = async (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools' | 'configuration'>) => {
+  const rebuild = async (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>) => {
     // `update()` is fire-and-forget and unserialized, so two rebuilds can overlap. Guard with a
     // sequence so an older slow rebuild that resolves AFTER a newer one can't clobber the newer
     // policy's `disallowed`/`descriptors` (which would re-enable a just-disabled tool).
@@ -194,7 +193,6 @@ export async function createClaudeAgentToolPolicySnapshot(
       }
     }
     descriptors = nextDescriptors
-    policy = buildClaudeToolPolicy(nextAgent)
     // Same derivation as the build-time SDK `disallowedTools`, recomputed on every live update so a
     // mid-session disable is honored by `canUseTool` on the warm connection (registry exposure +
     // user opt-out + dependency cascade).
@@ -204,7 +202,7 @@ export async function createClaudeAgentToolPolicySnapshot(
   await rebuild(agent)
 
   return {
-    resolve(runtimeName, input) {
+    resolve(runtimeName) {
       if (options.autoAllowRuntimeNameExceptions?.includes(runtimeName)) {
         return injectedRuntimeToolRequiringApproval(runtimeName)
       }
@@ -216,7 +214,7 @@ export async function createClaudeAgentToolPolicySnapshot(
       }
       const descriptor = findRuntimeDescriptor(descriptors, runtimeName)
       if (!descriptor) return undefined
-      const access = resolveClaudeToolInvocationAccess(descriptor, policy, { toolName: runtimeName, input })
+      const access = resolveClaudeToolAccess(descriptor, policy)
       return descriptorToToolWithAccess(descriptor, access)
     },
 

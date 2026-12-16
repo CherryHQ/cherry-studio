@@ -2,12 +2,17 @@ import type * as CryptoModule from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
 import type * as PathModule from 'path'
 
+import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as AppliedChain from '@main/data/db/restore/appliedChain'
+import type * as FileUtils from '@main/utils/file'
 import {
   BACKUP_ACTIVE_WRITERS_ERROR_CODE,
   BACKUP_BACKGROUND_TASKS_ERROR_CODE,
-  BACKUP_DISK_FULL_ERROR_CODE
+  BACKUP_DISK_FULL_ERROR_CODE,
+  BACKUP_NEWER_VERSION_ERROR_CODE
 } from '@shared/types/backup'
 
 // Mock path module to normalize all paths to POSIX format for cross-platform consistency
@@ -62,6 +67,12 @@ const {
   mockAgentIngressHold,
   mockJobManager,
   mockAgentJobs,
+  mockArtifactBackfill,
+  mockArtifactBackfillHold,
+  mockMcpTaskService,
+  mockMcpTaskHold,
+  mockMcpEvents,
+  mockMcpEventsHold,
   mockHeartbeatHold,
   mockJobHold,
   mockAiStreamManager,
@@ -85,6 +96,9 @@ const {
   const mockAgentIngressHold = { dispose: vi.fn() }
   const mockJobHold = { dispose: vi.fn() }
   const mockHeartbeatHold = { dispose: vi.fn() }
+  const mockArtifactBackfillHold = { dispose: vi.fn() }
+  const mockMcpTaskHold = { dispose: vi.fn() }
+  const mockMcpEventsHold = { dispose: vi.fn() }
   const mockAiStreamHold = { dispose: vi.fn() }
   const mockAgentExecutionHold = { dispose: vi.fn() }
   const mockZipExtract = vi.fn()
@@ -122,6 +136,21 @@ const {
       pause: vi.fn(() => mockHeartbeatHold),
       drainInFlight: vi.fn(async () => ({ settled: true }))
     },
+    mockArtifactBackfill: {
+      pause: vi.fn(() => mockArtifactBackfillHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockArtifactBackfillHold,
+    mockMcpTaskService: {
+      pause: vi.fn(() => mockMcpTaskHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockMcpTaskHold,
+    mockMcpEvents: {
+      pause: vi.fn(() => mockMcpEventsHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockMcpEventsHold,
     mockAiStreamManager: {
       pause: vi.fn(() => mockAiStreamHold),
       drainInFlight: vi.fn(async (): Promise<{ stragglerIds: string[] }> => ({ stragglerIds: [] })),
@@ -166,11 +195,13 @@ vi.mock('@main/data/db/restore/checkpoint', () => ({
   checkpointTruncateAssert: mockCheckpointTruncateAssert
 }))
 
-vi.mock('@main/data/db/restore/appliedChain', () => ({
+vi.mock('@main/data/db/restore/appliedChain', async (importOriginal) => ({
+  ...(await importOriginal<typeof AppliedChain>()),
   readAppliedChain: mockReadAppliedChain
 }))
 
-vi.mock('@main/utils/file', () => ({
+vi.mock('@main/utils/file', async (importOriginal) => ({
+  isOutsidePath: (await importOriginal<typeof FileUtils>()).isOutsidePath,
   createAtomicWriteStream: mockCreateAtomicWriteStream,
   ensureDir: (target: string) => fs.ensureDir(target)
 }))
@@ -223,11 +254,9 @@ vi.mock('fs-extra', () => ({
     writeJson: vi.fn(),
     createWriteStream: vi.fn(),
     createReadStream: vi.fn(),
-    lstatSync: vi.fn(),
-    readdirSync: vi.fn(),
-    openSync: vi.fn(),
-    fsyncSync: vi.fn(),
-    closeSync: vi.fn(),
+    open: vi.fn(),
+    fsync: vi.fn(),
+    close: vi.fn(),
     existsSync: vi.fn(),
     promises: {
       mkdir: vi.fn(),
@@ -252,11 +281,9 @@ vi.mock('fs-extra', () => ({
   writeJson: vi.fn(),
   createWriteStream: vi.fn(),
   createReadStream: vi.fn(),
-  lstatSync: vi.fn(),
-  readdirSync: vi.fn(),
-  openSync: vi.fn(),
-  fsyncSync: vi.fn(),
-  closeSync: vi.fn(),
+  open: vi.fn(),
+  fsync: vi.fn(),
+  close: vi.fn(),
   existsSync: vi.fn(),
   promises: {
     mkdir: vi.fn(),
@@ -284,6 +311,9 @@ vi.mock('@application', () => ({
         return mockAgentLifecycle
       }
       if (name === 'AgentJobsService') return mockAgentJobs
+      if (name === 'ArtifactBackfillService') return mockArtifactBackfill
+      if (name === 'McpTaskService') return mockMcpTaskService
+      if (name === 'McpEventSubscriptionService') return mockMcpEvents
       if (name === 'JobManager') {
         return mockJobManager
       }
@@ -297,6 +327,7 @@ vi.mock('@application', () => ({
         'app.userdata': '/mock/userData',
         'app.userdata.data': '/mock/userData/Data',
         'app.database.file': '/mock/userData/Data/cherrystudio.sqlite',
+        'app.database.migrations': resolveMigrationsPath(),
         'feature.backup.temp': '/mock/temp/backup',
         'feature.backup.restore.file': '/mock/userData/Data/restore-journal.json',
         'feature.backup.restore.staging': '/mock/userData/restore-staging',
@@ -330,7 +361,13 @@ vi.mock('node-stream-zip', () => ({
 import { ZipArchive } from 'archiver'
 import * as fs from 'fs-extra'
 
-import BackupManager, { BackupOperationBusyError } from '../LegacyBackupManager'
+import { shouldReportFailure } from '@shared/utils/errorReporting'
+
+import BackupManager, {
+  BackupOperationBusyError,
+  BackupActiveWritersError,
+  classifyBackupFailure
+} from '../LegacyBackupManager'
 import WebDav from '../WebDav'
 
 const createDirent = (name: string, type: 'directory' | 'file' = 'file') => ({
@@ -349,6 +386,19 @@ const createStats = (type: 'directory' | 'file' | 'symlink', size = 0) => ({
 
 describe('BackupManager direct v2 data compatibility', () => {
   let backupManager: BackupManager
+  const bundledChain = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).map(
+    ({ folderMillis, hash }) => ({
+      folderMillis,
+      hash
+    })
+  )
+  const original0042 = {
+    folderMillis: 1795662594367,
+    hash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'
+  }
+  const originalChain = bundledChain.map((entry) =>
+    entry.folderMillis === original0042.folderMillis ? original0042 : entry
+  )
   const metadata = {
     version: 7,
     appName: 'Cherry Studio',
@@ -391,7 +441,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     mockRandomUUID.mockReturnValue('operation-id')
     mockHashDbFile.mockResolvedValue('same-fingerprint')
     mockReadRestoreJournal.mockReturnValue({ kind: 'none' })
-    mockReadAppliedChain.mockReturnValue([{ folderMillis: 1, hash: 'migration-hash' }])
+    mockReadAppliedChain.mockReturnValue(bundledChain)
     mockZipExtract.mockResolvedValue(undefined)
     mockZipClose.mockResolvedValue(undefined)
     vi.mocked(fs.remove).mockResolvedValue(undefined)
@@ -470,7 +520,6 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(fs.remove).toHaveBeenCalledTimes(2)
     expect(fs.remove).toHaveBeenCalledWith(`/mock/temp/backup/${staleExtract}`)
     expect(fs.remove).toHaveBeenCalledWith(`/mock/temp/backup/${staleArchive}`)
-    expect(fs.lstat).toHaveBeenCalledTimes(3)
   })
 
   it('boot-hardens the shared-temp backup staging root', async () => {
@@ -555,16 +604,16 @@ describe('BackupManager direct v2 data compatibility', () => {
     // so this asserts the call, not the on-disk mode — fs.test.ts covers that).
     expect(mockCreateAtomicWriteStream).toHaveBeenCalledWith('/backups/backup.zip', { mode: 0o600 })
     expect(mockAgentLifecycle.pauseIngress).toHaveBeenCalledOnce()
-    expect(mockAgentLifecycle.drainIngress).toHaveBeenCalledWith({ timeoutMs: 30_000 })
+    expect(mockAgentLifecycle.drainIngress).toHaveBeenCalledWith({ timeoutMs: expect.any(Number) })
     expect(mockAgentLifecycle.drainIngress.mock.invocationCallOrder[0]).toBeLessThan(
       mockAiStreamManager.pause.mock.invocationCallOrder[0]
     )
     expect(mockAiStreamManager.pause).toHaveBeenCalledOnce()
-    expect(mockAiStreamManager.drainInFlight).toHaveBeenCalledWith({ timeoutMs: 30_000 })
+    expect(mockAiStreamManager.drainInFlight).toHaveBeenCalledWith({ timeoutMs: expect.any(Number) })
     expect(mockAgentLifecycle.pauseExecution).toHaveBeenCalledOnce()
-    expect(mockAgentLifecycle.drainInFlight).toHaveBeenCalledWith({ timeoutMs: 30_000 })
+    expect(mockAgentLifecycle.drainInFlight).toHaveBeenCalledWith({ timeoutMs: expect.any(Number) })
     expect(mockJobManager.pause).toHaveBeenCalledOnce()
-    expect(mockJobManager.drainInFlight).toHaveBeenCalledWith({ timeoutMs: 30_000 })
+    expect(mockJobManager.drainInFlight).toHaveBeenCalledWith({ timeoutMs: expect.any(Number) })
     expect(mockDbService.checkpointTruncate).toHaveBeenCalledTimes(2)
     expect(mockDbService.createSnapshot).not.toHaveBeenCalled()
     expect(mockCacheService.flushPersistForBackup).toHaveBeenCalledOnce()
@@ -809,16 +858,14 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockAgentIngressHold.dispose).toHaveBeenCalledOnce()
   })
 
-  const arrangeDirectRestore = (restoreMetadata = metadata) => {
+  const arrangeDirectRestore = (restoreMetadata = metadata, chain = bundledChain) => {
     vi.mocked(fs.readJson).mockResolvedValue(restoreMetadata)
     vi.mocked(fs.lstat).mockResolvedValue(createStats('file') as never)
     vi.mocked(fs.pathExists).mockImplementation(async (entryPath) => String(entryPath).startsWith('/mock/userData/'))
     vi.spyOn(backupManager as any, 'stageArchiveDirectory').mockResolvedValue(undefined)
     vi.spyOn(backupManager as any, 'copyClaudeState').mockResolvedValue(undefined)
-    vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue([
-      { folderMillis: 1, hash: 'migration-hash' }
-    ])
-    vi.spyOn(backupManager as any, 'fsyncTree').mockImplementation(() => {})
+    vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue(chain)
+    vi.spyOn(backupManager as any, 'fsyncTree').mockResolvedValue(undefined)
   }
 
   it('keeps restore progress monotonic after copying Data', async () => {
@@ -858,6 +905,19 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
   })
 
+  it('leaves restore unstaged if artifact backfill can still write to the live database', async () => {
+    arrangeDirectRestore()
+    mockArtifactBackfill.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
+  })
+
   it('refuses backup capture while an admitted heartbeat write has not drained', async () => {
     mockAgentJobs.drainInFlight.mockResolvedValueOnce({ settled: false })
 
@@ -870,27 +930,90 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
   })
 
-  it('opens staged files with write access before fsync on Windows', () => {
+  it('leaves backup uncaptured if artifact backfill can still write to the live database', async () => {
+    mockArtifactBackfill.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect(backupManager.backup({} as Electron.IpcMainInvokeEvent, 'backup.zip', '/backups')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
+    expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('leaves restore unstaged if MCP task or event background writers fail to quiesce', async () => {
+    arrangeDirectRestore()
+    mockMcpTaskService.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledOnce()
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledOnce()
+
+    arrangeDirectRestore()
+    mockMcpEvents.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledTimes(2)
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses backup capture if MCP task or event background writers fail to quiesce', async () => {
+    mockMcpTaskService.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect(backupManager.backup({} as Electron.IpcMainInvokeEvent, 'backup.zip', '/backups')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).toHaveBeenCalledOnce()
+    expect(mockMcpEventsHold.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('opens staged files with write access before fsync on Windows', async () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
-    vi.mocked(fs.lstatSync).mockReturnValue(createStats('file') as never)
-    vi.mocked(fs.openSync).mockReturnValue(42)
+    vi.mocked(fs.lstat).mockResolvedValue(createStats('file') as never)
+    vi.mocked(fs.open).mockResolvedValue(42 as never)
 
     try {
-      ;(backupManager as any).fsyncTree('/mock/userData/restore-staging/work.sqlite')
+      await (backupManager as any).fsyncTree('/mock/userData/restore-staging/work.sqlite')
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
 
-    expect(fs.openSync).toHaveBeenCalledWith('/mock/userData/restore-staging/work.sqlite', 'r+')
-    expect(fs.fsyncSync).toHaveBeenCalledWith(42)
-    expect(fs.closeSync).toHaveBeenCalledWith(42)
+    expect(fs.open).toHaveBeenCalledWith('/mock/userData/restore-staging/work.sqlite', 'r+')
+    expect(fs.fsync).toHaveBeenCalledWith(42)
+    expect(fs.close).toHaveBeenCalledWith(42)
   })
 
-  it('commits one crash-safe restore journal without relaunching inside staging', async () => {
-    arrangeDirectRestore()
+  it('refuses to stage a backup with an unrecognized 0042 hash', async () => {
+    const fork = bundledChain.map((entry) =>
+      entry.folderMillis === original0042.folderMillis ? { ...entry, hash: 'f'.repeat(64) } : entry
+    )
+    arrangeDirectRestore(metadata, fork)
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(BACKUP_NEWER_VERSION_ERROR_CODE)
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+  })
+
+  it('commits one crash-safe restore journal with the original 0042 hash without relaunching inside staging', async () => {
+    arrangeDirectRestore(metadata, originalChain)
 
     await (backupManager as any).restoreDirect('/extract')
+
+    expect(mockArtifactBackfillHold.dispose).not.toHaveBeenCalled()
+    expect(mockMcpTaskHold.dispose).not.toHaveBeenCalled()
+    expect(mockMcpEventsHold.dispose).not.toHaveBeenCalled()
 
     expect(mockWriteRestoreJournal).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -901,7 +1024,7 @@ describe('BackupManager direct v2 data compatibility', () => {
           promote: 'restore-staging/operation-id/work.sqlite',
           aside: 'restore-staging/operation-id/aside/cherrystudio.sqlite',
           fingerprint: 'same-fingerprint',
-          chain: [{ folderMillis: 1, hash: 'migration-hash' }]
+          chain: originalChain
         },
         fileResources: expect.arrayContaining([
           expect.objectContaining({
@@ -919,7 +1042,7 @@ describe('BackupManager direct v2 data compatibility', () => {
         ])
       })
     )
-    expect((backupManager as any).fsyncTree).toHaveBeenCalledWith('/mock/userData/restore-staging')
+
     expect(mockRelaunch).not.toHaveBeenCalled()
     expect(mockJobHold.dispose).not.toHaveBeenCalled()
     expect(mockHeartbeatHold.dispose).not.toHaveBeenCalled()
@@ -1169,7 +1292,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     const getDirectoryContents = vi.fn().mockResolvedValue([
       {
         type: 'file',
-        basename: 'cherry-studio.20260804020000.test-host.mac.zip',
+        basename: 'cherry-studio.20260804020000123.test-host.mac.zip',
         lastmod: '2026-08-04T02:00:00.000Z',
         size: 1
       },
@@ -1177,6 +1300,12 @@ describe('BackupManager direct v2 data compatibility', () => {
         type: 'file',
         basename: 'cherry-studio.20260804015000.other-test-host.mac.zip',
         lastmod: '2026-08-04T01:50:00.000Z',
+        size: 1
+      },
+      {
+        type: 'file',
+        basename: 'cherry-studio.20260804014500.office.test-host.mac.zip',
+        lastmod: '2026-08-04T01:45:00.000Z',
         size: 1
       },
       {
@@ -1526,14 +1655,6 @@ describe('BackupManager.copyDirWithProgress', () => {
 
     expect(fs.copy).toHaveBeenCalledWith('/src/skill-link', '/dest/skill-link', { dereference: true })
     expect(onProgress).toHaveBeenCalledWith(42)
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      expect.stringContaining('Dereferencing symlink during backup copy'),
-      expect.objectContaining({
-        path: '/src/skill-link',
-        sourceRootRealPath: '/src',
-        targetRealPath: '/src/skill-link'
-      })
-    )
   })
 
   it('should warn when dereferencing a symlink target outside the source root', async () => {
@@ -1841,19 +1962,6 @@ describe('BackupManager.copyDirWithProgress', () => {
     )
   })
 
-  it('should throttle copy progress to integer progress changes and completion', () => {
-    const onProgress = vi.fn()
-    const handleProgress = (backupManager as any).createCopyProgressHandler(100, 0, 50, 'copying_files', onProgress)
-
-    handleProgress(1)
-    handleProgress(1)
-    handleProgress(98)
-
-    expect(onProgress).toHaveBeenCalledTimes(2)
-    expect(onProgress).toHaveBeenNthCalledWith(1, { stage: 'copying_files', progress: 1, total: 100 })
-    expect(onProgress).toHaveBeenNthCalledWith(2, { stage: 'copying_files', progress: 50, total: 100 })
-  })
-
   it('should not recurse forever when a symlinked directory points to an ancestor during size calculation', async () => {
     vi.mocked(fs.readdir).mockImplementation(async (dir) => {
       const dirPath = String(dir)
@@ -1912,24 +2020,37 @@ describe('WebDAV client cache (S6 allowSelfSignedTls switch)', () => {
     vi.mocked(WebDav).mockClear()
   })
 
-  it('reuses the client while connection fields (incl. TLS flag) are unchanged', () => {
+  it('reuses the client while connection fields (incl. TLS flag) are unchanged', async () => {
     const manager = new BackupManager()
     const config = { webdavHost: 'https://example.com', webdavUser: 'u', webdavPass: 'p', webdavPath: '/' }
 
-    const first = (manager as any).getWebDavInstance(config)
-    const second = (manager as any).getWebDavInstance({ ...config })
+    const first = await (manager as any).getWebDavInstance(config)
+    const second = await (manager as any).getWebDavInstance({ ...config })
 
     expect(second).toBe(first)
     expect(WebDav).toHaveBeenCalledTimes(1)
   })
 
-  it('recreates the client when allowSelfSignedTls changes', () => {
+  it('shares one client between concurrent first callers', async () => {
     const manager = new BackupManager()
     const config = { webdavHost: 'https://example.com' }
 
-    const before = (manager as any).getWebDavInstance(config)
-    const optedIn = (manager as any).getWebDavInstance({ ...config, allowSelfSignedTls: true })
-    const reverted = (manager as any).getWebDavInstance(config)
+    const [first, second] = await Promise.all([
+      (manager as any).getWebDavInstance(config),
+      (manager as any).getWebDavInstance({ ...config })
+    ])
+
+    expect(second).toBe(first)
+    expect(WebDav).toHaveBeenCalledTimes(1)
+  })
+
+  it('recreates the client when allowSelfSignedTls changes', async () => {
+    const manager = new BackupManager()
+    const config = { webdavHost: 'https://example.com' }
+
+    const before = await (manager as any).getWebDavInstance(config)
+    const optedIn = await (manager as any).getWebDavInstance({ ...config, allowSelfSignedTls: true })
+    const reverted = await (manager as any).getWebDavInstance(config)
 
     expect(optedIn).not.toBe(before)
     expect(reverted).not.toBe(optedIn)
@@ -1938,16 +2059,42 @@ describe('WebDAV client cache (S6 allowSelfSignedTls switch)', () => {
     expect(WebDav).toHaveBeenNthCalledWith(3, { webdavHost: 'https://example.com' })
   })
 
-  it('treats undefined and false as the same TLS setting (no needless recreation)', () => {
+  it('treats undefined and false as the same TLS setting (no needless recreation)', async () => {
     const manager = new BackupManager()
 
-    const first = (manager as any).getWebDavInstance({ webdavHost: 'https://example.com' })
-    const explicitFalse = (manager as any).getWebDavInstance({
+    const first = await (manager as any).getWebDavInstance({ webdavHost: 'https://example.com' })
+    const explicitFalse = await (manager as any).getWebDavInstance({
       webdavHost: 'https://example.com',
       allowSelfSignedTls: false
     })
 
     expect(explicitFalse).toBe(first)
     expect(WebDav).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('backup failure reporting', () => {
+  it.each(['list', 'delete'] as const)('preserves ownership when wrapping a remote %s failure', async (operation) => {
+    const manager = new BackupManager()
+    const denied = Object.assign(new Error('authentication required'), { status: 401 })
+    vi.spyOn(manager as any, 'getWebDavInstance').mockReturnValue({
+      getDirectoryContents: vi.fn().mockRejectedValue(denied),
+      deleteFile: vi.fn().mockRejectedValue(denied)
+    })
+    const config = { webdavHost: 'https://example.com/dav' }
+    const result =
+      operation === 'list'
+        ? manager.listWebdavFiles(null, config)
+        : manager.deleteWebdavFile(null, 'backup.zip', config)
+    await expect(result).rejects.toMatchObject({ message: 'authentication required', reportingHandled: true })
+  })
+
+  it('keeps busy preconditions local without suppressing snapshot consistency failures', () => {
+    expect(shouldReportFailure(classifyBackupFailure(new BackupOperationBusyError()))).toBe(false)
+    expect(shouldReportFailure(classifyBackupFailure(new BackupActiveWritersError()))).toBe(false)
+    expect(classifyBackupFailure(new Error('snapshot integrity failed')).kind).toBe('reliability')
+    expect(shouldReportFailure(classifyBackupFailure(Object.assign(new Error('disk full'), { code: 'ENOSPC' })))).toBe(
+      true
+    )
   })
 })

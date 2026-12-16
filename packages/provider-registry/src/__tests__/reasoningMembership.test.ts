@@ -14,6 +14,7 @@ import { inferReasoningMembership } from '../patterns/reasoning-heuristics'
  */
 describe('inferReasoningMembership', () => {
   it.each([
+    'step-5',
     'step-5-preview',
     'stepfun/step-5-preview',
     'STEP-5-PREVIEW',
@@ -50,8 +51,8 @@ describe('inferReasoningMembership', () => {
     'mimo-v2-6-flash',
     'mimo-v2-6-pro-ultraspeed',
     'llama-3-1-nemotron-ultra-253b-v1',
-    // Gemini image SKUs ship thinking budgets (catalog: gemini-2-5-flash-image, 3-1-flash-image).
     'gemini-3-flash-image',
+    'mistralai/mistral-large-4-0',
     // Xunfei MaaS (讯飞星辰) ids omit hyphens/dots (iflytek creator): deepseek-v3.2,
     // deepseek-v4-pro, kimi-k2.6, qwen3.5-397b / qwen3.6-v35b, glm-4.7-flash,
     // glm-5.2, spark-x2 / spark-x2-flash.
@@ -70,9 +71,10 @@ describe('inferReasoningMembership', () => {
 
   it.each([
     'step-5-preview-non-reasoning',
-    'step-5',
     'step-router-v1',
     'gpt-5.1-chat',
+    'gemini-2-5-flash-image',
+    'google/gemini-2.5-flash-image',
     'text-embedding-3-small',
     'bge-reranker-v2',
     'qwen2.5-72b-instruct',

@@ -1,6 +1,6 @@
-import { ArrowRight, ChevronDown, CircleHelp, Globe2, Loader2, Settings2 } from 'lucide-react'
+import { ArrowRight, ChevronDown, CircleHelp, Globe2, Settings2 } from 'lucide-react'
 import type { FC } from 'react'
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
@@ -11,9 +11,12 @@ import { toMessageListItem } from '@renderer/components/chat/messages/utils/mess
 import { CodeBlockWrapLinesContext } from '@renderer/components/CodeBlockView/wrapLinesContext'
 import CopyButton from '@renderer/components/CopyButton'
 import LanguageSelect from '@renderer/components/LanguageSelect'
+import { translation, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import { detectLanguageOrUnknown, useDetectLang, useLanguages, useTranslate } from '@renderer/hooks/translate'
+import { useDefaultModel } from '@renderer/hooks/useModel'
 import { cn } from '@renderer/utils/style'
 import { pickBidirectionalTarget, UNKNOWN_LANG_CODE } from '@renderer/utils/translate'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type { SelectionActionItem, TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -21,6 +24,7 @@ import type { TranslateLanguage } from '@shared/data/types/translate'
 
 import { getSelectionActionErrorMessage } from '../errorMessage'
 import { ResultReadAloudButton } from './ResultReadAloudButton'
+import { ResultSaveToNotesButton } from './ResultSaveToNotesButton'
 import WindowFooter from './WindowFooter'
 
 // Lazy boundary (S6b): keeps the heavy message-content chain out of the action
@@ -33,20 +37,23 @@ const ActionResultContent = React.lazy(importActionResultContent)
 interface Props {
   action: SelectionActionItem
   sourceEntityId: string
-  scrollToBottom: () => void
 }
 
 const logger = loggerService.withContext('ActionTranslate')
+const logSaveLanguageError = (error: unknown) => logger.warn('Failed to save the translate language', error as Error)
 const TRANSLATION_MESSAGE_ID = 'selection-translation-result'
 const TRANSLATION_TOPIC_ID = 'selection-translation'
-const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) => {
+const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
   const { t } = useTranslation()
   const selectedText = action.selectedText
 
   const [language] = usePreference('app.language')
+  const [autoDetectionMethod] = usePreference('feature.translate.auto_detection_method')
   const { languages, getLanguage } = useLanguages()
   const isLanguagesLoaded = languages !== undefined
   const detectLanguage = useDetectLang()
+  const { quickModel } = useDefaultModel()
+  const detectionModelId = autoDetectionMethod === 'franc' ? undefined : quickModel?.id
   // Read once, not subscribed: the pair is session-local, so saves from other windows must not retarget it.
   const [savedLangCodes, setSavedLangCodes] = useState<{
     preferred: TranslateLangCode
@@ -60,6 +67,13 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
         alter: 'feature.translate.action.alter_lang'
       })
       .then(setSavedLangCodes)
+      .catch((error) => {
+        logger.error('Failed to read the saved translate language pair; using defaults', error as Error)
+        setSavedLangCodes({
+          preferred: DefaultPreferences.default['feature.translate.action.preferred_lang'],
+          alter: DefaultPreferences.default['feature.translate.action.alter_lang']
+        })
+      })
   }, [])
 
   const [targetLanguage, setTargetLanguage] = useState<TranslateLanguage>(
@@ -158,13 +172,12 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
     onResponse: (text) => {
       setIsPreparing(false)
       setContent(text)
-      scrollToBottom?.()
     }
   })
 
   const translationParts = useMemo<CherryMessagePart[]>(
-    () => (content ? [{ type: 'text', text: content }] : []),
-    [content]
+    () => (content ? [{ type: 'text', text: content, state: isTranslating ? 'streaming' : 'done' }] : []),
+    [content, isTranslating]
   )
 
   const partsMap = useMemo<Record<string, CherryMessagePart[]>>(
@@ -241,9 +254,12 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
     })
   }, [])
 
-  useEffect(() => {
+  const translateSelection = useEffectEvent(() => {
     void fetchResult()
-  }, [fetchResult])
+  })
+  useEffect(() => {
+    translateSelection()
+  }, [selectedText, initialized, targetLanguage.langCode, alterLanguage.langCode, detectionModelId])
 
   const handleChangeLanguage = useCallback(
     (newTargetLanguage: TranslateLanguage, newAlterLanguage: TranslateLanguage) => {
@@ -254,8 +270,12 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
       targetLangRef.current = newTargetLanguage
       setAlterLanguage(newAlterLanguage)
 
-      void preferenceService.set('feature.translate.action.preferred_lang', newTargetLanguage.langCode)
-      void preferenceService.set('feature.translate.action.alter_lang', newAlterLanguage.langCode)
+      preferenceService
+        .set('feature.translate.action.preferred_lang', newTargetLanguage.langCode)
+        .catch(logSaveLanguageError)
+      preferenceService
+        .set('feature.translate.action.alter_lang', newAlterLanguage.langCode)
+        .catch(logSaveLanguageError)
     },
     [initialized]
   )
@@ -274,7 +294,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
         // New language is different from both, update target
         setTargetLanguage(newLang)
         targetLangRef.current = newLang
-        void preferenceService.set('feature.translate.action.preferred_lang', newLang.langCode)
+        preferenceService.set('feature.translate.action.preferred_lang', newLang.langCode).catch(logSaveLanguageError)
       }
     },
     [initialized, getLanguage, targetLanguage.langCode, alterLanguage.langCode]
@@ -420,15 +440,17 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
           </div>
         )}
         <div className="mt-4 w-full min-w-0 max-w-full whitespace-pre-wrap break-words">
-          {(isDetecting || isPreparing) && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+          {(isDetecting || isPreparing) && <StreamWait />}
           {content && (
-            <Suspense fallback={<Loader2 className="size-4 animate-spin text-muted-foreground" />}>
+            <Suspense fallback={<StreamWait />}>
               <CodeBlockWrapLinesContext value={true}>
-                <ActionResultContent
-                  key={latestAssistantMessage.id}
-                  message={latestAssistantMessage}
-                  partsByMessageId={partsMap}
-                />
+                <StreamStyleContext value={translation}>
+                  <ActionResultContent
+                    key={latestAssistantMessage.id}
+                    message={latestAssistantMessage}
+                    partsByMessageId={partsMap}
+                  />
+                </StreamStyleContext>
               </CodeBlockWrapLinesContext>
             </Suspense>
           )}
@@ -442,7 +464,10 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
       <div className="min-h-3" />
       <WindowFooter loading={isStreaming} onPause={handlePause} onRegenerate={handleRegenerate} content={content}>
         {!isStreaming && !error && content.trim() && (
-          <ResultReadAloudButton text={content} sourceEntityId={sourceEntityId} />
+          <>
+            <ResultReadAloudButton text={content} sourceEntityId={sourceEntityId} />
+            <ResultSaveToNotesButton selectedText={selectedText} resultText={content} />
+          </>
         )}
       </WindowFooter>
     </>

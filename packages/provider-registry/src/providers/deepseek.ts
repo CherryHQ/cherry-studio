@@ -83,11 +83,13 @@ export default defineProvider({
       reasoningFormat: { type: 'openai-responses', wire: v4ResponsesEffortWire }
     }
   },
+  // Responses `web_search` is served for V4 Pro only; Flash silently ignores it.
+  // https://api-docs.deepseek.com/guides/responses_api
   serverTools: [
     {
       id: 'web-search',
       modelScope: 'model-dependent',
-      modelIdPrefixes: ['deepseek-flash', 'deepseek-v4-pro'],
+      modelIdPrefixes: ['deepseek-v4-pro'],
       endpointTypes: ['openai-responses']
     }
   ],
@@ -102,7 +104,7 @@ export default defineProvider({
   },
   overrides: [
     {
-      modelId: 'deepseek-flash',
+      apiModelId: 'deepseek-flash',
       endpointTypes: ['openai-responses', 'openai-chat-completions', 'anthropic-messages'],
       pricing: v4FlashPeakPricing,
       reasoningContracts: {
@@ -111,7 +113,8 @@ export default defineProvider({
       }
     },
     {
-      modelId: 'deepseek-v4-flash',
+      apiModelId: 'deepseek-v4-flash',
+      pricing: v4FlashPeakPricing,
       endpointTypes: ['openai-responses', 'openai-chat-completions'],
       reasoningContracts: {
         'openai-chat-completions': { wire: v4ChatEffortWire },
@@ -119,7 +122,11 @@ export default defineProvider({
       }
     },
     {
-      modelId: 'deepseek-v4-pro',
+      apiModelId: 'deepseek-v4-flash-vision-exp',
+      pricing: v4FlashPeakPricing
+    },
+    {
+      apiModelId: 'deepseek-v4-pro',
       endpointTypes: ['openai-responses', 'openai-chat-completions', 'anthropic-messages'],
       limits: { maxOutputTokens: 384000 },
       pricing: v4ProPeakPricing,

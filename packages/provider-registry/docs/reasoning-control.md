@@ -285,7 +285,7 @@ request scope. Later builders consume that scope rather than repeating adapter o
 Without active user reasoning overrides, the merge order is:
 
 ```text
-profile-generated parameters < assistant customParameters < request callOverrides
+profile-generated parameters < model customParameters < request callOverrides
 ```
 
 With active overrides, the resolved invocation owns reasoning fields. Conflicting raw assistant or call parameters

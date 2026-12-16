@@ -6,6 +6,7 @@ import { createWebSearchClient } from '../createWebSearchClient'
 import { bocha } from '../providers/bocha'
 import { crawl4ai } from '../providers/crawl4ai'
 import { deepseek } from '../providers/deepseek'
+import { desearch } from '../providers/desearch'
 import { exa } from '../providers/exa'
 import { exaMcp } from '../providers/exaMcp'
 import { firecrawl } from '../providers/firecrawl'
@@ -14,11 +15,18 @@ import { parallel } from '../providers/parallel'
 import { querit } from '../providers/querit'
 import { searchapi } from '../providers/searchapi'
 import { discoverSearxngEngines, searxng } from '../providers/searxng'
+import { serpkite } from '../providers/serpkite'
 import { serply } from '../providers/serply'
 import { tavily } from '../providers/tavily'
 import { yuanbao } from '../providers/yuanbao'
 import { zhipu } from '../providers/zhipu'
-import type { WebSearchCall, WebSearchHttpRequest, WebSearchProviderModule, WebSearchTransport } from '../types'
+import type {
+  WebSearchCall,
+  WebSearchHttpRequest,
+  WebSearchKeywordsCall,
+  WebSearchProviderModule,
+  WebSearchTransport
+} from '../types'
 import { WebSearchTransportError } from '../WebSearchError'
 
 function fixture(name: string): string {
@@ -43,7 +51,7 @@ function setup(provider: WebSearchProviderModule, body: string, status = 200) {
   }
 }
 
-function search(providerId: WebSearchCall['providerId']): WebSearchCall {
+function search(providerId: WebSearchCall['providerId']): WebSearchKeywordsCall {
   return {
     providerId,
     capability: 'searchKeywords',
@@ -98,10 +106,12 @@ describe('portable provider contracts', () => {
     expect(result.results[0]).toMatchObject({ url: 'https://zhipu.example/result', content: 'Zhipu Content' })
   })
 
-  it('encodes Serply search terms in the path exactly once', async () => {
+  it.each(['C# tutorial', 'why 50%?', 'a&b/c + 中文'])('sends %j as a Serply query parameter', async (input) => {
     const { client, requests } = setup(serply, fixture('serply-response.json'))
-    const result = await client.execute({ ...search('serply'), input: 'a&b/c' })
-    expect(requests[0].url).toBe('https://service.example/proxy/v1/search/q=a%26b%2Fc&num=4')
+    const result = await client.execute({ ...search('serply'), input })
+    const url = new URL(requests[0].url)
+    expect(url.pathname).toBe('/proxy/v1/search/')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: input, num: '4' })
     expect(requests[0].body).toBeUndefined()
     expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
     expect(result.results[0].content).toBe('Serply Description')
@@ -123,6 +133,23 @@ describe('portable provider contracts', () => {
         content: 'SearchApi Snippet',
         url: 'https://searchapi.example/result',
         sourceInput: 'a&b'
+      }
+    ])
+  })
+
+  it('sends SerpKite searches as a Bearer GET and trims results', async () => {
+    const { client, requests } = setup(serpkite, fixture('serpkite-response.json'))
+    const result = await client.execute({ ...search('serpkite'), input: 'a&b/c' })
+    expect(requests[0].url).toBe('https://service.example/proxy/v1/search?q=a%26b%2Fc&num=4')
+    expect(requests[0].method).toBe('GET')
+    expect(requests[0].body).toBeUndefined()
+    expect(new Headers(requests[0].headers).get('authorization')).toBe('Bearer test-key')
+    expect(result.results).toEqual([
+      {
+        title: 'SerpKite Title',
+        content: 'SerpKite Snippet',
+        url: 'https://serpkite.example/result',
+        sourceInput: 'a&b/c'
       }
     ])
   })
@@ -202,6 +229,43 @@ describe('portable provider contracts', () => {
     expect(untitledResult.results[0].title).toBe('https://example.com/article')
   })
 
+  it('sends the raw Desearch key and encodes the query exactly once', async () => {
+    const { client, requests } = setup(desearch, fixture('desearch-response.json'))
+    const result = await client.execute({ ...search('desearch'), input: 'a&b c' })
+    expect(requests[0].url).toBe('https://service.example/proxy/web?query=a%26b%20c')
+    expect(requests[0].method).toBe('GET')
+    expect(requests[0].body).toBeUndefined()
+    expect(new Headers(requests[0].headers).get('authorization')).toBe('test-key')
+    expect(result.results).toEqual([
+      {
+        title: 'Desearch Title',
+        content: 'Desearch Snippet',
+        url: 'https://desearch.example/result',
+        sourceInput: 'a&b c'
+      },
+      { title: '', content: '', url: 'https://desearch.example/second', sourceInput: 'a&b c' }
+    ])
+  })
+
+  it('caps Desearch results at maxResults', async () => {
+    const { client } = setup(desearch, fixture('desearch-response.json'))
+    const result = await client.execute({
+      providerId: 'desearch',
+      capability: 'searchKeywords',
+      input: 'hello',
+      config: { apiHost: 'https://service.example/proxy', maxResults: 1 },
+      credentials: { apiKey: 'test-key' }
+    })
+    expect(result.results.map((item) => item.url)).toEqual(['https://desearch.example/result'])
+  })
+
+  it('reports a rejected Desearch key as an HTTP error without echoing the key', async () => {
+    const { client } = setup(desearch, JSON.stringify({ detail: 'Forbidden' }), 403)
+    const error = await client.execute(search('desearch')).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ kind: 'http', status: 403 })
+    expect(JSON.stringify(error)).not.toContain('test-key')
+  })
+
   it('keeps SearXNG search separate from discovery and retains hits needing host enrichment', async () => {
     const { client, requests } = setup(
       searxng,
@@ -259,6 +323,7 @@ describe('portable provider contracts', () => {
   })
 
   it.each([
+    [exa, 'exa-contents-response.json', '/contents', { urls: ['https://example.com'], text: true }, 'Exa Article'],
     [
       querit,
       'querit-contents-response.json',
@@ -290,6 +355,49 @@ describe('portable provider contracts', () => {
     expect(JSON.parse(requests[0].body!)).toEqual(body)
     expect(result.results[0].title).toBe(title)
     expect(result.results[0].content.length).toBeGreaterThan(0)
+  })
+
+  it('sends the Exa API key on contents requests and falls back to the URL as title', async () => {
+    const { client, requests } = setup(
+      exa,
+      JSON.stringify({ results: [{ url: 'https://example.com', text: 'Page body' }] })
+    )
+    const result = await client.execute({
+      providerId: 'exa',
+      capability: 'fetchUrls',
+      input: 'https://example.com',
+      config: { apiHost: 'https://service.example/proxy' },
+      credentials: { apiKey: 'test-key' }
+    })
+    expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
+    expect(result.results[0]).toMatchObject({
+      title: 'https://example.com',
+      content: 'Page body',
+      url: 'https://example.com',
+      sourceInput: 'https://example.com'
+    })
+  })
+
+  it.each([
+    ['no results', { results: [] }],
+    ['blank text', { results: [{ title: 'Exa Article', url: 'https://example.com', text: '  \n ' }] }]
+  ])('requires usable Exa Contents content: %s', async (_reason, payload) => {
+    const { client } = setup(exa, JSON.stringify(payload))
+    await expect(
+      client.execute({
+        providerId: 'exa',
+        capability: 'fetchUrls',
+        input: 'https://example.com',
+        config: { apiHost: 'https://service.example/proxy' },
+        credentials: { apiKey: 'test-key' }
+      })
+    ).rejects.toMatchObject({
+      kind: 'invalid_response',
+      code: 'empty_content',
+      message: 'Exa Contents returned empty content',
+      providerId: 'exa',
+      capability: 'fetchUrls'
+    })
   })
 })
 

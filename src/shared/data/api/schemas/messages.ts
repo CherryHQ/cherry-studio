@@ -41,6 +41,9 @@ export const CreateMessageSchema = z.strictObject({
    *   parent doesn't exist, or INVALID_OPERATION if parent belongs to a different topic.
    */
   parentId: z.string().nullable().optional(),
+  /** Source timestamps when importing existing messages. */
+  createdAt: z.iso.datetime().optional(),
+  updatedAt: z.iso.datetime().optional(),
   /** Message role — content roles only; the virtual root is created internally, not via this DTO */
   role: ContentMessageRoleSchema,
   /** Message content */
@@ -144,6 +147,11 @@ export const DeleteMessageQuerySchema = z.strictObject({
 })
 export type DeleteMessageQuery = z.infer<typeof DeleteMessageQuerySchema>
 
+export const DeleteBranchQuerySchema = z.strictObject({
+  topicId: z.string().min(1)
+})
+export type DeleteBranchQuery = z.infer<typeof DeleteBranchQuerySchema>
+
 /**
  * Query parameters for GET /topics/:topicId/path
  */
@@ -167,6 +175,14 @@ export type PathThroughQueryParams = z.infer<typeof PathThroughQuerySchema>
  * - /messages/:id - Individual message operations
  */
 export type MessageSchemas = {
+  '/messages/:id/branch': {
+    DELETE: {
+      params: { id: string }
+      query: DeleteBranchQuery
+      response: DeleteMessageResponse
+    }
+  }
+
   /**
    * Delete the complete assistant reply group containing one representative.
    *

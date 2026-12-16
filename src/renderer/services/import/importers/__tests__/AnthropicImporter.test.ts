@@ -73,13 +73,6 @@ describe('AnthropicImporter', () => {
     importer = new AnthropicImporter()
   })
 
-  describe('metadata', () => {
-    it('identifies itself as the Claude importer', () => {
-      expect(importer.name).toBe('Claude')
-      expect(importer.emoji).toBeTruthy()
-    })
-  })
-
   describe('validate', () => {
     it('accepts a valid Claude export array', () => {
       expect(importer.validate(JSON.stringify([conversation()]))).toBe(true)
@@ -125,6 +118,30 @@ describe('AnthropicImporter', () => {
   })
 
   describe('parse', () => {
+    it('links flat multi-turn exports into one conversation path', async () => {
+      const result = await importer.parse(
+        JSON.stringify([
+          conversation({
+            chat_messages: [
+              textMessage('human', 'Q1', { uuid: 'q1' }),
+              textMessage('assistant', 'A1', { uuid: 'a1' }),
+              textMessage('human', 'Q2', { uuid: 'q2' }),
+              textMessage('assistant', 'A2', { uuid: 'a2' })
+            ]
+          })
+        ])
+      )
+
+      const imported = result.conversations[0]
+      expect(imported.messages.map(({ sourceId, parentSourceId }) => ({ sourceId, parentSourceId }))).toEqual([
+        { sourceId: 'q1', parentSourceId: undefined },
+        { sourceId: 'a1', parentSourceId: 'q1' },
+        { sourceId: 'q2', parentSourceId: 'a1' },
+        { sourceId: 'a2', parentSourceId: 'q2' }
+      ])
+      expect(imported.activeSourceId).toBe('a2')
+    })
+
     it('converts a basic text conversation into v2 message parts', async () => {
       const result = await importer.parse(JSON.stringify([conversation()]))
 
@@ -136,6 +153,8 @@ describe('AnthropicImporter', () => {
       const [userMessage, assistantMessage] = importedConversation.messages
       expect(userMessage).toEqual({
         sourceId: 'msg-human-Hello',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:01.000Z',
         role: 'user',
         parts: [{ type: 'text', text: 'Hello' }]
       })
@@ -144,7 +163,80 @@ describe('AnthropicImporter', () => {
       expect(assistantMessage.model).toMatchObject({ provider: 'anthropic', id: 'claude-sonnet-4-6' })
     })
 
-    it('keeps text content blocks separate and ignores the flat text field', async () => {
+    it('links flat messages across filtered empty turns without crossing conversations', async () => {
+      const result = await importer.parse(
+        JSON.stringify([
+          conversation({
+            chat_messages: [
+              textMessage('human', '   ', { uuid: 'empty-root' }),
+              textMessage('human', 'question', { uuid: 'q1' }),
+              textMessage('assistant', '   ', { uuid: 'empty-middle' }),
+              textMessage('assistant', 'answer', { uuid: 'a1' }),
+              textMessage('human', '   ', { uuid: 'empty-leaf' })
+            ]
+          }),
+          conversation({ uuid: 'conv-2' })
+        ])
+      )
+
+      expect(
+        result.conversations[0].messages.map(({ sourceId, parentSourceId }) => ({ sourceId, parentSourceId }))
+      ).toEqual([
+        { sourceId: 'q1', parentSourceId: undefined },
+        { sourceId: 'a1', parentSourceId: 'q1' }
+      ])
+      expect(result.conversations[0].activeSourceId).toBe('a1')
+      expect(result.conversations[1].messages[0].parentSourceId).toBeUndefined()
+      expect(result.conversations[1].messages[1].parentSourceId).toBe('msg-human-Hello')
+    })
+
+    it('preserves explicit null roots and missing parents in partially linked trees', async () => {
+      const result = await importer.parse(
+        JSON.stringify([
+          conversation({
+            chat_messages: [
+              textMessage('human', 'first root', { uuid: 'q1', parent_message_uuid: null }),
+              textMessage('assistant', 'first reply', { uuid: 'a1', parent_message_uuid: 'q1' }),
+              textMessage('human', 'another root', { uuid: 'q2', parent_message_uuid: null }),
+              textMessage('human', 'missing parent', { uuid: 'q3' })
+            ]
+          })
+        ])
+      )
+
+      expect(
+        result.conversations[0].messages.map(({ sourceId, parentSourceId }) => ({ sourceId, parentSourceId }))
+      ).toEqual([
+        { sourceId: 'q1', parentSourceId: undefined },
+        { sourceId: 'a1', parentSourceId: 'q1' },
+        { sourceId: 'q2', parentSourceId: undefined },
+        { sourceId: 'q3', parentSourceId: undefined }
+      ])
+    })
+
+    it('does not infer a flat chain when only filtered messages carry parent metadata', async () => {
+      const result = await importer.parse(
+        JSON.stringify([
+          conversation({
+            chat_messages: [
+              textMessage('human', '   ', { uuid: 'empty-root', parent_message_uuid: null }),
+              textMessage('human', 'first root', { uuid: 'q1' }),
+              textMessage('human', 'second root', { uuid: 'q2' })
+            ]
+          })
+        ])
+      )
+
+      expect(
+        result.conversations[0].messages.map(({ sourceId, parentSourceId }) => ({ sourceId, parentSourceId }))
+      ).toEqual([
+        { sourceId: 'q1', parentSourceId: undefined },
+        { sourceId: 'q2', parentSourceId: undefined }
+      ])
+    })
+
+    it('keeps text blocks verbatim and separate and ignores the flat text field', async () => {
+      const recipe = '\tpython -m unittest\n\tpython -m compileall -q src\n'
       const result = await importer.parse(
         JSON.stringify([
           conversation({
@@ -153,8 +245,9 @@ describe('AnthropicImporter', () => {
                 uuid: 'm1',
                 text: 'flat fallback',
                 content: [
-                  { type: 'text', text: 'block one' },
-                  { type: 'text', text: 'block two' }
+                  { type: 'text', text: recipe },
+                  { type: 'text', text: '  \n' },
+                  { type: 'text', text: 'Done.\n' }
                 ],
                 sender: 'human',
                 created_at: '2026-01-01T00:00:00.000Z',
@@ -166,20 +259,21 @@ describe('AnthropicImporter', () => {
       )
 
       expect(result.conversations[0].messages[0].parts).toEqual([
-        { type: 'text', text: 'block one' },
-        { type: 'text', text: 'block two' }
+        { type: 'text', text: recipe },
+        { type: 'text', text: 'Done.\n' }
       ])
     })
 
-    it('falls back to the flat text field when there are no text content blocks', async () => {
+    it('keeps the flat text verbatim when the content blocks are blank', async () => {
+      const code = '    def double(value):\n        return value * 2\n'
       const result = await importer.parse(
         JSON.stringify([
           conversation({
             chat_messages: [
               {
                 uuid: 'm1',
-                text: 'flat fallback',
-                content: [],
+                text: code,
+                content: [{ type: 'text', text: ' \t' }],
                 sender: 'human',
                 created_at: '2026-01-01T00:00:00.000Z',
                 updated_at: '2026-01-01T00:00:00.000Z'
@@ -189,7 +283,7 @@ describe('AnthropicImporter', () => {
         ])
       )
 
-      expect(result.conversations[0].messages[0].parts).toEqual([{ type: 'text', text: 'flat fallback' }])
+      expect(result.conversations[0].messages[0].parts).toEqual([{ type: 'text', text: code }])
     })
 
     it('builds ordered reasoning, text, and tool parts', async () => {

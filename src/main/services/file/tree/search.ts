@@ -8,10 +8,9 @@
  *   - List mode (`searchPattern === '.'`, the default): enumerate the
  *     directory tree. No result cap by default — set `maxEntries` only when
  *     truncation is desired (e.g. autocomplete dropdowns).
- *   - Search mode (`searchPattern` is a user query): ripgrep glob pre-filter
- *     plus JS-side fuzzy scoring. Caller controls `maxEntries` for the
- *     dropdown size; the fuzzy branch can scan all files before JS-side
- *     fuzzy matching when the glob misses everything.
+ *   - Search mode (`searchPattern` is a user query): ripgrep enumerates
+ *     eligible files before JS-side fuzzy matching and scoring. Caller
+ *     controls `maxEntries` for the dropdown size.
  */
 
 import { spawn } from 'node:child_process'
@@ -32,6 +31,7 @@ const logger = loggerService.withContext('Utils:File:Search')
 // stay literal-faithful to the legacy `FileStorage` implementation.
 interface DirectoryListOptionsInternal extends DirectoryListOptions {
   fuzzy?: boolean
+  respectGitignore?: boolean
 }
 
 type ResolvedOptions = Required<DirectoryListOptionsInternal>
@@ -42,6 +42,7 @@ const DEFAULT_DIRECTORY_LIST_OPTIONS: ResolvedOptions = {
   includeHidden: false,
   includeFiles: true,
   includeDirectories: true,
+  respectGitignore: true,
   // Was `20` in the legacy FileStorage impl — that turned list-mode calls
   // (ArtifactPane workspace tree) into silently-truncated 20-entry stubs.
   // Truncation is a search-mode concern; callers that want a cap pass
@@ -95,7 +96,7 @@ interface RipgrepResult {
   stderr: string
 }
 
-async function executeRipgrep(args: string[]): Promise<RipgrepResult> {
+async function executeRipgrep(args: string[], rootPath: string): Promise<RipgrepResult> {
   const ripgrepBinaryPath = await resolveRipgrepBinary()
   if (!ripgrepBinaryPath) {
     throw new Error('Ripgrep binary not available')
@@ -103,6 +104,7 @@ async function executeRipgrep(args: string[]): Promise<RipgrepResult> {
 
   return new Promise((resolve, reject) => {
     const child = spawn(ripgrepBinaryPath, ['--no-config', '--ignore-case', ...args], {
+      cwd: rootPath,
       env: { ...process.env, ...getBinaryExecutionEnv() },
       stdio: ['pipe', 'pipe', 'pipe']
     })
@@ -110,12 +112,12 @@ async function executeRipgrep(args: string[]): Promise<RipgrepResult> {
     let stdout = ''
     let stderr = ''
 
-    child.stdout.on('data', (data: Buffer) => {
-      stdout += data.toString()
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk
     })
 
-    child.stderr.on('data', (data: Buffer) => {
-      stderr += data.toString()
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk
     })
 
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
@@ -157,8 +159,10 @@ function getUsableRipgrepOutput(result: RipgrepResult): string {
   return result.stdout
 }
 
-function buildRipgrepBaseArgs(options: ResolvedOptions, resolvedPath: string): string[] {
+function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string): string[] {
   const args: string[] = ['--files']
+
+  if (!options.respectGitignore) args.push('--no-ignore')
 
   if (options.includeHidden) {
     // ripgrep skips dotfiles by default; opt-in to surface them.
@@ -167,6 +171,7 @@ function buildRipgrepBaseArgs(options: ResolvedOptions, resolvedPath: string): s
     args.push('--glob', '!.*')
   }
 
+  if (filenamePattern && filenamePattern !== '.') args.push('--iglob', `*${filenamePattern}*`)
   args.push(...defaultRipgrepGlobArgs())
 
   if (!options.recursive) {
@@ -175,7 +180,7 @@ function buildRipgrepBaseArgs(options: ResolvedOptions, resolvedPath: string): s
     args.push('--max-depth', options.maxDepth.toString())
   }
 
-  args.push(resolvedPath)
+  args.push('.')
 
   return args
 }
@@ -226,37 +231,10 @@ async function searchByFilename(resolvedPath: string, options: ResolvedOptions):
   const directories: string[] = []
 
   if (options.includeFiles) {
-    const args: string[] = ['--files']
+    const args = buildRipgrepBaseArgs(options, options.searchPattern)
+    const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
 
-    if (options.includeHidden) {
-      args.push('--hidden')
-    } else {
-      args.push('--glob', '!.*')
-    }
-
-    // ripgrep filters by filename (case-insensitive)
-    if (options.searchPattern && options.searchPattern !== '.') {
-      args.push('--iglob', `*${options.searchPattern}*`)
-    }
-
-    args.push(...defaultRipgrepGlobArgs())
-
-    if (!options.recursive) {
-      args.push('--max-depth', '1')
-    } else if (options.maxDepth > 0) {
-      args.push('--max-depth', options.maxDepth.toString())
-    }
-
-    args.push(resolvedPath)
-
-    const output = getUsableRipgrepOutput(await executeRipgrep(args))
-
-    files.push(
-      ...output
-        .split('\n')
-        .filter((line) => line.trim())
-        .map((line) => line.replace(/\\/g, '/'))
-    )
+    files.push(...parseRipgrepPaths(output, resolvedPath))
   }
 
   if (options.includeDirectories) {
@@ -346,23 +324,17 @@ function getFuzzyMatchScore(filePath: string, query: string): number {
   return score
 }
 
-function queryToGlobPattern(query: string): string {
-  // Escape special glob chars (including ! for negation), then interleave with *.
-  const escaped = query.replace(/[[\]{}()*+?.,\\^$|#!]/g, '\\$&')
-  return '*' + escaped.split('').join('*') + '*'
-}
-
 interface ScoredSearchEntry {
   path: string
   isDirectory: boolean
   score: number
 }
 
-function parseRipgrepPaths(output: string): string[] {
+function parseRipgrepPaths(output: string, rootPath: string): string[] {
   return output
     .split('\n')
     .filter((line) => line.trim())
-    .map((line) => line.replace(/\\/g, '/'))
+    .map((line) => path.resolve(rootPath, line).replace(/\\/g, '/'))
 }
 
 function scoreFuzzyPaths(
@@ -389,15 +361,9 @@ function compareScoredSearchEntries(a: ScoredSearchEntry, b: ScoredSearchEntry):
 
 async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
   if (!options.includeFiles) return []
-  const args = buildRipgrepBaseArgs(options, resolvedPath)
-  const globPattern = queryToGlobPattern(options.searchPattern)
-  args.splice(args.length - 1, 0, '--iglob', globPattern)
-  const firstOutput = getUsableRipgrepOutput(await executeRipgrep(args))
-  const firstCandidates = scoreFuzzyPaths(parseRipgrepPaths(firstOutput), resolvedPath, options.searchPattern, false)
-  if (firstCandidates.length > 0) return firstCandidates
-  logger.debug('Fuzzy glob returned no results, scanning all files before JS fuzzy matching')
-  const fallbackOutput = getUsableRipgrepOutput(await executeRipgrep(buildRipgrepBaseArgs(options, resolvedPath)))
-  return scoreFuzzyPaths(parseRipgrepPaths(fallbackOutput), resolvedPath, options.searchPattern, false)
+  const args = ['--no-require-git', ...buildRipgrepBaseArgs(options)]
+  const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
+  return scoreFuzzyPaths(parseRipgrepPaths(output, resolvedPath), resolvedPath, options.searchPattern, false)
 }
 
 async function searchFuzzyDirectories(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
@@ -437,7 +403,7 @@ async function listDirectoryWithRipgrep(resolvedPath: string, options: ResolvedO
  */
 export async function listDirectory(
   dirPath: AbsoluteFilePath | string,
-  options?: DirectoryListOptions
+  options?: Omit<DirectoryListOptionsInternal, 'fuzzy'>
 ): Promise<string[]> {
   const mergedOptions: ResolvedOptions = {
     ...DEFAULT_DIRECTORY_LIST_OPTIONS,

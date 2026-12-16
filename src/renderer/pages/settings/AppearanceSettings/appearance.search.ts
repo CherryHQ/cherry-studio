@@ -22,31 +22,25 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: 'settings.theme.title'
   },
   {
-    anchorId: 'display-language',
-    titleKey: 'common.language',
-    groupKey: 'settings.general.common.sections.display_language',
-    aliases: ['language', '语言']
-  },
-  {
     anchorId: 'zoom',
     titleKey: 'settings.zoom.title',
-    groupKey: 'settings.general.common.sections.display_language'
+    groupKey: 'settings.general.common.sections.display'
   },
   {
     anchorId: 'menu-presentation-mode',
     titleKey: 'settings.general.common.menu.presentation_mode.title',
-    groupKey: 'settings.general.common.sections.display_language'
+    groupKey: 'settings.general.common.sections.display'
   },
   {
     anchorId: 'chat-list-position',
     titleKey: 'settings.display.list_position.chat',
-    groupKey: 'settings.general.common.sections.display_language',
+    groupKey: 'settings.general.common.sections.display',
     aliases: ['sidebar', '侧边栏']
   },
   {
     anchorId: 'work-list-position',
     titleKey: 'settings.display.list_position.work',
-    groupKey: 'settings.general.common.sections.display_language'
+    groupKey: 'settings.general.common.sections.display'
   },
   {
     anchorId: 'font-global',
@@ -100,6 +94,11 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: inputGroup
   },
   {
+    anchorId: 'context-usage-format',
+    titleKey: 'settings.messages.input.context_usage_format.label',
+    groupKey: inputGroup
+  },
+  {
     anchorId: 'markdown-rendering-input-message',
     titleKey: 'settings.messages.markdown_rendering_input_message',
     groupKey: inputGroup
@@ -113,6 +112,12 @@ export const entries: SettingsSearchEntry[] = [
     anchorId: 'wide-mode',
     titleKey: 'settings.messages.wide_mode',
     groupKey: messagesGroup
+  },
+  {
+    anchorId: 'narrow-mode-resizable',
+    titleKey: 'settings.messages.narrow_mode_resizable.label',
+    groupKey: messagesGroup,
+    aliases: ['narrow width', 'resize width', 'drag width', '拖拽宽度', '对话宽度', '窄模式宽度']
   },
   {
     anchorId: 'use-serif-font',
@@ -130,6 +135,12 @@ export const entries: SettingsSearchEntry[] = [
     anchorId: 'user-message-default-expanded',
     titleKey: 'settings.messages.user_content.default_expanded.label',
     descriptionKey: 'settings.messages.user_content.default_expanded.hint',
+    groupKey: messagesGroup
+  },
+  {
+    anchorId: 'scroll-to-bottom-on-send',
+    titleKey: 'settings.messages.scroll_to_bottom_on_send.label',
+    descriptionKey: 'settings.messages.scroll_to_bottom_on_send.hint',
     groupKey: messagesGroup
   },
   {

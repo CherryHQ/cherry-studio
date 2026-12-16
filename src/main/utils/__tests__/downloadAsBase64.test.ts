@@ -1,23 +1,72 @@
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fetchRemoteBytesWithUrl } from '../remoteFetch'
+
+vi.mock('../remoteFetch', () => ({ fetchRemoteBytesWithUrl: vi.fn() }))
+
 const mockNetFetch = vi.mocked(net.fetch)
 
-const { downloadImageAsBase64 } = await import('../downloadAsBase64')
+const { downloadImageAsBase64, downloadPublicImageAsBase64, MAX_FILE_SIZE_BYTES, readResponseBytes } =
+  await import('../downloadAsBase64')
 
-function binaryResponse(bytes: Uint8Array, headers: Record<string, string> = {}): Response {
-  return {
-    ok: true,
-    status: 200,
-    headers: new Headers(headers),
-    arrayBuffer: () => Promise.resolve(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
-  } as unknown as Response
+function binaryResponse(bytes: Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}): Response {
+  return new Response(bytes, { status: 200, headers })
+}
+
+function endlessChunkStream(chunk: Uint8Array) {
+  const stats = { pulls: 0, cancelled: false }
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      stats.pulls++
+      controller.enqueue(chunk)
+    },
+    cancel() {
+      stats.cancelled = true
+    }
+  })
+  return { stream, stats }
 }
 
 const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
 const JPEG_XL_BYTES = new Uint8Array([0xff, 0x0a])
 const PDF_BYTES = new Uint8Array(Buffer.from('%PDF-', 'ascii'))
 const UNKNOWN_BYTES = new Uint8Array([0x01, 0x02, 0x03, 0x04])
+
+describe('readResponseBytes', () => {
+  it('returns every chunk of a body within the limit, including one exactly at the limit', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2]))
+        controller.enqueue(new Uint8Array([3, 4]))
+        controller.close()
+      }
+    })
+
+    const bytes = await readResponseBytes(new Response(stream), 4)
+
+    expect(bytes && [...bytes]).toEqual([1, 2, 3, 4])
+  })
+
+  it('stops reading and cancels an undeclared-length body once it exceeds the limit', async () => {
+    const { stream, stats } = endlessChunkStream(new Uint8Array(1024))
+
+    await expect(readResponseBytes(new Response(stream), 4096)).resolves.toBeNull()
+
+    expect(stats.cancelled).toBe(true)
+    expect(stats.pulls).toBeLessThanOrEqual(6)
+  })
+
+  it('cancels without reading when the declared length exceeds the limit', async () => {
+    const { stream, stats } = endlessChunkStream(new Uint8Array(1024))
+
+    await expect(
+      readResponseBytes(new Response(stream, { headers: { 'content-length': '5000' } }), 4096)
+    ).resolves.toBeNull()
+
+    expect(stats.cancelled).toBe(true)
+  })
+})
 
 describe('downloadImageAsBase64', () => {
   beforeEach(() => {
@@ -99,5 +148,34 @@ describe('downloadImageAsBase64', () => {
     mockNetFetch.mockResolvedValue(binaryResponse(PDF_BYTES, { 'content-type': 'image/png' }))
 
     await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
+  })
+})
+
+describe('downloadPublicImageAsBase64', () => {
+  it('uses bounded public fetching and returns validated image bytes', async () => {
+    const url = 'https://example.com/generated'
+    const signal = new AbortController().signal
+    vi.mocked(fetchRemoteBytesWithUrl).mockResolvedValueOnce({
+      body: Buffer.from(WEBP_BYTES),
+      headers: { 'content-type': 'application/octet-stream' },
+      url: 'https://example.com/generated.webp'
+    })
+
+    await expect(downloadPublicImageAsBase64(url, signal)).resolves.toEqual({
+      data: Buffer.from(WEBP_BYTES).toString('base64'),
+      media_type: 'image/webp'
+    })
+    expect(fetchRemoteBytesWithUrl).toHaveBeenCalledWith(url, {
+      allowPrivateNetwork: false,
+      maxRedirects: 3,
+      maxBytes: MAX_FILE_SIZE_BYTES,
+      signal
+    })
+  })
+
+  it('returns no image when the public download fails', async () => {
+    vi.mocked(fetchRemoteBytesWithUrl).mockRejectedValueOnce(new Error('HTTP error: 403'))
+
+    await expect(downloadPublicImageAsBase64('https://example.com/generated')).resolves.toBeNull()
   })
 })

@@ -6,47 +6,45 @@
  * transaction primitives used by workspace deletion.
  */
 
-import { and, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderBindingTable } from '@data/db/schemas/agentProvider'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
+  ListTasksQuery,
   ScheduledTaskEntity,
   ScheduledTaskListItem,
   TaskRunLogEntity,
   TaskRunSummary
 } from '@shared/data/api/schemas/agents'
+import type { AgentSessionEntity, ListAgentSessionsQuery } from '@shared/data/api/schemas/agentSessions'
+import type { AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import {
   AGENT_WORKSPACE_TYPE,
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema,
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
-import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
-import type { DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
+import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
+import type { CursorPaginationResponse, DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
 
-import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '../../ai/agents/agentTaskDefaults'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES, HEARTBEAT_PROMPT_SENTINEL } from './agentTaskDefaults'
 
 const AGENT_TASK_TYPE = 'agent.task' as const
 
-/**
- * Reserved prompt marking a schedule as an agent heartbeat rather than a
- * user-authored task. It is the only heartbeat marker that survives the v1→v2
- * migration intact — the schedule name does not, because `job_schedule` is
- * UNIQUE on (type, name) while v1 gave every agent its own `heartbeat` row, so
- * all but the first are renamed to `task_<v1Id>`.
- */
-export const HEARTBEAT_PROMPT_SENTINEL = '__heartbeat__'
+export { HEARTBEAT_PROMPT_SENTINEL }
 
 type AgentTaskJobInputTemplate = {
   agentId: string
@@ -59,6 +57,33 @@ type TaskOwnerStateChange = {
   scheduleIds: string[]
   deletedSchedules: JobScheduleSnapshot[]
 }
+
+/** A run as the remote Task API projects it. Missed fires never ran, so they are not runs there. */
+export type TaskRunRecord = {
+  id: string
+  taskId: string
+  status: Exclude<AgentTaskRunStatus, 'missed'>
+  createdAt: string
+  scheduledAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  cancelRequested: boolean
+  summary: string | null
+  /** Why the run was skipped, coalesced or did not complete. */
+  reason: string | null
+  /** Whether the failure is worth retrying, as the job system judged it. */
+  retryable: boolean
+  resultLocation: { kind: 'none' } | { kind: 'session'; sessionId: string } | { kind: 'unavailable' }
+}
+
+const REMOTE_EXCLUDED_RUN_STATUSES = ['missed'] as const satisfies readonly AgentTaskRunStatus[]
+
+// JobManager marks a handler throw or timeout retryable and a cancellation final; the audit keeps only the code.
+const RETRYABLE_RUN_REASON_CODES = new Set<string>([
+  JOB_ERROR_CODES.HANDLER_THREW,
+  JOB_ERROR_CODES.HANDLER_TIMEOUT,
+  'timeout'
+])
 
 function normalizeAgentTaskTemplate(value: unknown): AgentTaskJobInputTemplate | null {
   if (typeof value !== 'object' || value === null) return null
@@ -205,7 +230,8 @@ export class AgentTaskService {
     }
   }
 
-  completeMissedRunTx(tx: DbOrTx, taskId: string, jobId: string, finishedAt: number): boolean {
+  completeMissedRunTx(tx: DbOrTx, taskId: string, jobId: string, finishedAt: number, output: unknown): boolean {
+    if (isPlainRecord(output) && output.kind === 'skipped') return false
     const schedule = jobScheduleService.getByIdTx(tx, taskId)
     if (
       !schedule ||
@@ -218,6 +244,11 @@ export class AgentTaskService {
     jobScheduleService.updateTx(tx, taskId, { metadata: clearMissedTask(schedule.metadata) })
     jobScheduleService.markFiredTx(tx, taskId, finishedAt, null)
     return true
+  }
+
+  deleteScheduleTx(tx: DbOrTx, taskId: string): boolean {
+    agentSessionService.clearTaskScheduleTx(tx, taskId)
+    return jobScheduleService.deleteTx(tx, taskId)
   }
 
   setOwnerStateTx(
@@ -246,7 +277,12 @@ export class AgentTaskService {
       missedJobs.length === 0
         ? []
         : tx
-            .select({ id: jobTable.id, status: jobTable.status, finishedAt: jobTable.finishedAt })
+            .select({
+              id: jobTable.id,
+              status: jobTable.status,
+              finishedAt: jobTable.finishedAt,
+              output: jobTable.output
+            })
             .from(jobTable)
             .where(inArray(jobTable.id, missedJobs))
             .all()
@@ -263,8 +299,14 @@ export class AgentTaskService {
     if (ids.length === 0) return { scheduleIds: [], deletedSchedules: [] }
     const owners = new Map(
       tx
-        .select({ id: agentTable.id, deletedAt: agentTable.deletedAt })
+        .select({
+          id: agentTable.id,
+          deletedAt: agentTable.deletedAt,
+          type: agentTable.type,
+          localEnabled: agentProviderBindingTable.enabled
+        })
         .from(agentTable)
+        .leftJoin(agentProviderBindingTable, eq(agentTable.id, agentProviderBindingTable.agentId))
         .where(inArray(agentTable.id, ids))
         .all()
         .map((row) => [row.id, row])
@@ -275,7 +317,8 @@ export class AgentTaskService {
       const template = schedule.jobInputTemplate
       if (!isPlainRecord(template) || typeof template.agentId !== 'string') continue
       const owner = owners.get(template.agentId)
-      const state = !owner ? 'missing' : owner.deletedAt == null ? 'active' : 'trashed'
+      const localDisabled = owner?.type === 'local' && owner.localEnabled !== true
+      const state = !owner ? 'missing' : owner.deletedAt !== null || localDisabled ? 'trashed' : 'active'
       if (this.transitionOwnerTx(tx, schedule, state, now)) changedIds.push(schedule.id)
       if (state === 'missing') orphanedSchedules.push(schedule)
       const missed = schedule.metadata.missed
@@ -283,7 +326,7 @@ export class AgentTaskService {
       if (
         job?.status === 'completed' &&
         job.finishedAt !== null &&
-        this.completeMissedRunTx(tx, schedule.id, job.id, job.finishedAt)
+        this.completeMissedRunTx(tx, schedule.id, job.id, job.finishedAt, job.output)
       ) {
         changedIds.push(schedule.id)
       }
@@ -297,7 +340,7 @@ export class AgentTaskService {
     state: 'active' | 'trashed' | 'missing',
     now: number
   ): boolean {
-    if (state === 'missing') return jobScheduleService.deleteTx(tx, schedule.id)
+    if (state === 'missing') return this.deleteScheduleTx(tx, schedule.id)
     if (state === 'trashed') {
       if (!schedule.enabled) return false
       jobScheduleService.updateTx(tx, schedule.id, {
@@ -402,12 +445,12 @@ export class AgentTaskService {
   listTasks(
     agentId: string,
     options: ListOptions & { includeHeartbeat?: boolean } = {}
-  ): { tasks: ScheduledTaskEntity[]; total: number } {
+  ): { tasks: ScheduledTaskEntity[]; total: number; activeTotal: number } {
     return this.queryTasks({ ...options, agentId })
   }
 
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
-  listAllTasks(options: ListOptions & { includeHeartbeat?: boolean } = {}): {
+  listAllTasks(options: ListOptions & { includeHeartbeat?: boolean; status?: ListTasksQuery['status'] } = {}): {
     tasks: ScheduledTaskListItem[]
     total: number
   } {
@@ -419,9 +462,12 @@ export class AgentTaskService {
     }
   }
 
-  private queryTasks(options: ListOptions & { includeHeartbeat?: boolean; agentId?: string }): {
+  queryTasks(
+    options: ListOptions & { includeHeartbeat?: boolean; agentId?: string; status?: ListTasksQuery['status'] }
+  ): {
     tasks: ScheduledTaskEntity[]
     total: number
+    activeTotal: number
   } {
     const { agentId, includeHeartbeat = false, limit, offset } = options
     const all = jobScheduleService.listAll({ type: AGENT_TASK_TYPE })
@@ -439,12 +485,19 @@ export class AgentTaskService {
         return template ? [template.agentId] : []
       })
     )
+    const statuses = options.status && (Array.isArray(options.status) ? options.status : [options.status])
     const filtered = candidates.filter((schedule) => {
       const template = normalizeAgentTaskTemplate(schedule.jobInputTemplate)
-      return template !== null && activeAgentIds.has(template.agentId)
+      return (
+        template !== null &&
+        activeAgentIds.has(template.agentId) &&
+        (!statuses || statuses.includes(deriveStatus(schedule)))
+      )
     })
 
-    const sorted = [...filtered].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    const sorted = [...filtered].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+    )
     const sliced =
       limit !== undefined
         ? offset !== undefined
@@ -455,7 +508,8 @@ export class AgentTaskService {
     const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(sliced.map((task) => task.id))
     return {
       tasks: sliced.map((s) => this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null)),
-      total: filtered.length
+      total: filtered.length,
+      activeTotal: filtered.filter((schedule) => deriveStatus(schedule) === 'active').length
     }
   }
 
@@ -478,26 +532,81 @@ export class AgentTaskService {
         ([scheduleId, runState]): [string, TaskRunSummary] => {
           if (runState.kind === 'running') return [scheduleId, { status: 'running' }]
           if (runState.kind === 'unfinished') return [scheduleId, { status: 'queued' }]
-          return [scheduleId, { status: runState.status, finishedAt: timestampToISO(runState.finishedAt) }]
+          const status =
+            runState.status === 'completed' && runState.outputKind === 'skipped' ? 'skipped' : runState.status
+          return [scheduleId, { status, finishedAt: timestampToISO(runState.finishedAt) }]
         }
       )
     )
   }
 
   getTaskLogs(taskId: string, options: ListOptions = {}): { logs: TaskRunLogEntity[]; total: number } {
-    const jobs = jobService.list({ scheduleId: taskId })
-    const total = jobs.length
-    const sliced =
-      options.limit !== undefined
-        ? options.offset !== undefined
-          ? jobs.slice(options.offset, options.offset + options.limit)
-          : jobs.slice(0, options.limit)
-        : jobs
+    const { runs, total } = agentTaskRunService.listByTask(taskId, options)
+    return { logs: runs.map((run) => this.toTaskRunLogEntity(run)), total }
+  }
 
-    return {
-      logs: sliced.map((j) => this.toTaskRunLogEntity(j)),
-      total
-    }
+  listTaskSessions(
+    taskId: string,
+    query: Pick<ListAgentSessionsQuery, 'agentId' | 'workspaceId' | 'cursor' | 'limit'>
+  ): CursorPaginationResponse<AgentSessionEntity> {
+    const task = this.getTaskById(taskId)
+    if (!task || (query.agentId !== undefined && query.agentId !== task.agentId)) return { items: [] }
+    return agentSessionService.listByCursor({ ...query, scope: 'all-conversations', agentId: task.agentId, taskId })
+  }
+
+  listTaskRuns(taskId: string, options: { limit: number; offset?: number }): { runs: TaskRunRecord[]; total: number } {
+    const task = this.getTaskById(taskId)
+    if (!task) throw DataApiErrorFactory.notFound('Task', taskId)
+    const { runs, total } = agentTaskRunService.listByTask(taskId, {
+      limit: Math.min(options.limit, 100),
+      offset: options.offset,
+      excludeStatuses: REMOTE_EXCLUDED_RUN_STATUSES
+    })
+    return { runs: this.toTaskRunRecords(task, runs), total }
+  }
+
+  getTaskRun(taskId: string, runId: string): TaskRunRecord {
+    const task = this.getTaskById(taskId)
+    if (!task) throw DataApiErrorFactory.notFound('Task', taskId)
+    const run = agentTaskRunService.getByTask(taskId, runId)
+    const [record] = run ? this.toTaskRunRecords(task, [run]) : []
+    if (!record) throw DataApiErrorFactory.notFound('Task run', runId)
+    return record
+  }
+
+  private toTaskRunRecords(task: ScheduledTaskEntity, runs: AgentTaskRunRecord[]): TaskRunRecord[] {
+    const ids = [...new Set(runs.flatMap((run) => run.runSessionId ?? []))]
+    const readable = new Set(
+      ids.length === 0
+        ? []
+        : agentSessionService
+            .listByCursor({ scope: 'all-conversations', agentId: task.agentId, ids, limit: 100 })
+            .items.map((session) => session.id)
+    )
+    return runs.flatMap((run): TaskRunRecord[] => {
+      if (run.status === 'missed') return []
+      const sessionId = run.runSessionId
+      return [
+        {
+          id: run.id,
+          taskId: task.id,
+          status: run.status,
+          createdAt: timestampToISO(run.createdAt),
+          scheduledAt: timestampToISO(run.scheduledAt),
+          startedAt: run.startedAt === null ? null : timestampToISO(run.startedAt),
+          finishedAt: run.finishedAt === null ? null : timestampToISO(run.finishedAt),
+          cancelRequested: run.cancelRequested,
+          summary: run.summary,
+          reason: run.reason,
+          retryable: run.reasonCode !== null && RETRYABLE_RUN_REASON_CODES.has(run.reasonCode),
+          resultLocation: !sessionId
+            ? { kind: 'none' }
+            : readable.has(sessionId)
+              ? { kind: 'session', sessionId }
+              : { kind: 'unavailable' }
+        }
+      ]
+    })
   }
 
   // ------------------------------------------------------------------
@@ -508,6 +617,9 @@ export class AgentTaskService {
     const tmpl = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!tmpl) {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task template')
+    }
+    if (snapshot.trigger.kind === 'external') {
+      throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task trigger')
     }
     const channelRows = agentChannelService.getSubscribedChannels(snapshot.id)
     const reuse = readTaskSessionReuse(snapshot.metadata)
@@ -534,42 +646,31 @@ export class AgentTaskService {
     }
   }
 
-  private toTaskRunLogEntity(job: JobSnapshot): TaskRunLogEntity {
-    const output = job.output as { result?: string; sessionId?: string } | null
-    // New runs persist the link before execution; older v2 job rows only have it in output.
-    const sessionId = job.metadata.sessionId ?? output?.sessionId
-    const startedAt = job.startedAt ?? job.scheduledAt
-    // A cancel-requested row's fate is sealed (live cancel and startup recovery
-    // both end it as cancelled) — show the outcome before the row settles.
-    const provisionalCancel = job.cancelRequested && !job.finishedAt
-
-    // jobTable has 6 states; the renderer's run log model only shows running
-    // + 3 terminal states. Collapse pending/delayed to 'running' so queued
-    // jobs are visible (matches the user's mental model of "task is in flight").
-    const status: TaskRunLogEntity['status'] = provisionalCancel
+  private toTaskRunLogEntity(run: AgentTaskRunRecord): TaskRunLogEntity {
+    // Live cancel and startup recovery both end a cancel-requested run as cancelled, so show that early.
+    // Queued runs are already in flight and show as running.
+    const status: TaskRunLogEntity['status'] = run.cancelRequested
       ? 'cancelled'
-      : job.status === 'pending' || job.status === 'delayed'
+      : run.status === 'queued'
         ? 'running'
-        : job.status
-
-    // Cancelled runs end at the cancel-request time — recovery stamps finishedAt
-    // at sweep time, up to a process lifetime after the run actually stopped.
-    const endIso = status === 'cancelled' ? (job.cancelRequestedAt ?? job.finishedAt) : job.finishedAt
-    // NaN (never started / unfinished / corrupt row) flows through the
-    // isFinite check as durationMs = null — no duration, not queue-wait time.
-    const startedMs = job.startedAt ? Date.parse(job.startedAt) : NaN
-    const endMs = endIso ? Date.parse(endIso) : NaN
-    const durationMs = Number.isFinite(endMs - startedMs) ? Math.max(0, endMs - startedMs) : null
+        : run.status
+    const endMs = run.cancelRequested ? run.cancelRequestedAt : run.finishedAt
+    const durationMs = run.startedAt !== null && endMs !== null ? Math.max(0, endMs - run.startedAt) : null
+    const settledWithoutResult = status === 'failed' || status === 'interrupted' || status === 'cancelled'
 
     return {
-      id: job.id,
-      scheduleId: job.scheduleId ?? '',
-      sessionId: typeof sessionId === 'string' ? sessionId : null,
-      startedAt,
+      id: run.id,
+      scheduleId: run.taskId,
+      sessionId: run.runSessionId,
+      // A missed record has no start; it is placed when the miss was detected, not at the last run before it.
+      startedAt: timestampToISO(run.startedAt ?? run.scheduledAt),
       durationMs,
       status,
-      result: typeof output?.result === 'string' ? output.result : output != null ? JSON.stringify(output) : null,
-      error: job.error?.message ?? null
+      trigger: run.trigger,
+      reasonCode: run.reasonCode,
+      missedCount: run.missedCount,
+      result: run.summary ?? (status === 'skipped' || status === 'coalesced' ? run.reason : null),
+      error: settledWithoutResult ? run.reason : null
     }
   }
 }

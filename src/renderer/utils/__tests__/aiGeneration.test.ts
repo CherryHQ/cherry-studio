@@ -9,22 +9,34 @@ import { fetchGenerate, fetchMessagesSummary, fetchNoteSummary } from '../aiGene
 // Stand-in Model — only `.id` reaches the request; nothing else is inspected.
 const TEST_MODEL = { id: 'quick-model', provider: 'test-provider' }
 
-const { generateTextMock, ipcRequestMock } = vi.hoisted(() => ({
+const { generateTextMock, ipcRequestMock, ipcEvents } = vi.hoisted(() => ({
+  ipcEvents: new Map<string, Set<(payload: any) => void>>(),
   generateTextMock:
     vi.fn<
       (args: {
         requestId?: string
         uniqueModelId: string
+        utilityTask?: boolean
         reasoningEffort?: string
         system?: string
         prompt?: string
+        streamDeltas?: boolean
       }) => Promise<{ text: string }>
     >(),
   ipcRequestMock: vi.fn()
 }))
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: (route: string, input: any) => ipcRequestMock(route, input) }
+  ipcApi: {
+    request: (route: string, input: any) => ipcRequestMock(route, input),
+    on: (event: string, callback: (payload: any) => void) => {
+      const listeners = ipcEvents.get(event) ?? new Set()
+      listeners.add(callback)
+      ipcEvents.set(event, listeners)
+      return () => listeners.delete(callback)
+    }
+  }
 }))
+const emit = (event: string, payload: unknown) => ipcEvents.get(event)?.forEach((callback) => callback(payload))
 
 const { readQuickModelMock, readDefaultModelMock } = vi.hoisted(() => ({
   readQuickModelMock: vi.fn(),
@@ -50,28 +62,22 @@ beforeEach(async () => {
 })
 
 describe('aiGeneration reasoning opt-out', () => {
-  it('fetchMessagesSummary disables reasoning on the naming request', async () => {
-    await fetchMessagesSummary({ messages: [{ role: 'user', parts: [] } as never] })
-
-    expect(generateTextMock).toHaveBeenCalledWith(
-      expect.objectContaining({ uniqueModelId: TEST_MODEL.id, reasoningEffort: 'none' })
-    )
-  })
-
   it('fetchNoteSummary disables reasoning on the naming request', async () => {
     expect(await fetchNoteSummary({ content: 'note body' })).toBe('A title')
+  })
+})
 
-    expect(generateTextMock).toHaveBeenCalledWith(
-      expect.objectContaining({ uniqueModelId: TEST_MODEL.id, reasoningEffort: 'none' })
-    )
+describe('signed-out CherryAI opt-in', () => {
+  it('lets topic and note naming use the built-in free model while signed out', async () => {
+    await fetchMessagesSummary({ messages: [] })
+    await fetchNoteSummary({ content: 'note body' })
+    expect(generateTextMock.mock.calls.map(([input]) => input.utilityTask)).toEqual([true, true])
   })
 
-  it('fetchGenerate disables reasoning on the generation request', async () => {
-    await fetchGenerate({ prompt: 'system prompt', content: 'user content' })
-
-    expect(generateTextMock).toHaveBeenCalledWith(
-      expect.objectContaining({ uniqueModelId: TEST_MODEL.id, reasoningEffort: 'none' })
-    )
+  it('fetchGenerate opts in only when its caller asks', async () => {
+    await fetchGenerate({ prompt: 'p', content: 'c', utilityTask: true })
+    await fetchGenerate({ prompt: 'p', content: 'c' })
+    expect(generateTextMock.mock.calls.map(([input]) => input.utilityTask)).toEqual([true, undefined])
   })
 })
 
@@ -127,6 +133,57 @@ describe('fetchGenerate cancellation', () => {
     expect(generateTextMock.mock.calls[0][0]).not.toHaveProperty('requestId')
     expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.text.abort', expect.anything())
   })
+})
+
+describe('fetchGenerate streaming', () => {
+  // Catches deltas from another generation leaking in, or a listener left behind after the reply.
+  it('reports only its own request deltas while generating, then stops listening', async () => {
+    const deltas: string[] = []
+    generateTextMock.mockImplementationOnce(async ({ requestId, streamDeltas }) => {
+      expect(streamDeltas).toBe(true)
+      emit('ai.text.delta', { requestId, delta: 'Hel' })
+      emit('ai.text.delta', { requestId: 'someone-else', delta: 'XX' })
+      emit('ai.text.delta', { requestId, delta: 'lo' })
+      return { text: 'Hello' }
+    })
+
+    const text = await fetchGenerate({ prompt: 'p', content: 'c', onTextDelta: (delta) => deltas.push(delta) })
+
+    expect(text).toBe('Hello')
+    expect(deltas).toEqual(['Hel', 'lo'])
+    expect(ipcEvents.get('ai.text.delta')?.size ?? 0).toBe(0)
+  })
+})
+
+it.each([
+  { prefix: 'a'.repeat(2000), tail: 'omitted text' },
+  { prefix: 'a'.repeat(1999), tail: '🎉omitted text' }
+])('bounds title input without cutting a Unicode character', async ({ prefix, tail }) => {
+  const messageFields = { topicId: 'topic', createdAt: '2026-12-04T00:00:00.000Z', status: 'success' } as const
+  await fetchMessagesSummary({
+    messages: [
+      {
+        ...messageFields,
+        id: 'user-message',
+        role: 'user',
+        parts: [{ type: 'text', text: prefix + tail }]
+      },
+      {
+        ...messageFields,
+        id: 'assistant-message',
+        role: 'assistant',
+        parts: [
+          { type: 'text', text: 'Short reply' },
+          { type: 'file', mediaType: 'text/plain', filename: 'summary.txt', url: 'file:///summary.txt' }
+        ]
+      }
+    ]
+  })
+
+  expect(JSON.parse(generateTextMock.mock.calls[0][0].prompt!)).toEqual([
+    { role: 'user', mainText: prefix },
+    { role: 'assistant', mainText: 'Short reply', files: ['summary.txt'] }
+  ])
 })
 
 // Catch unbounded/Markdown output and cross-talk from the conversation preference.

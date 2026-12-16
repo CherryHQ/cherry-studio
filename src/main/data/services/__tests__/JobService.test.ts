@@ -21,6 +21,19 @@ const baseRow = (overrides: Partial<InsertJobRow> = {}): InsertJobRow => ({
   ...overrides
 })
 
+describe('JobService.list', () => {
+  setupTestDatabase()
+
+  it('skips matching jobs when only an offset is given', () => {
+    const first = jobService.create(baseRow({ createdAt: 1000 }))
+    const second = jobService.create(baseRow({ createdAt: 2000 }))
+    jobService.create(baseRow({ createdAt: 3000 }))
+    jobService.create(baseRow({ createdAt: 4000, queue: 'other' }))
+
+    expect(jobService.list({ queue: 'default', offset: 1 }).map((job) => job.id)).toEqual([second.id, first.id])
+  })
+})
+
 describe('JobService.count', () => {
   setupTestDatabase()
 

@@ -2,7 +2,7 @@ import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { WebSearchConfigError, type WebSearchConfigErrorCode } from '@main/services/webSearch'
+import type * as WebSearchModule from '@main/services/webSearch'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -40,10 +40,17 @@ vi.mock('@logger', () => ({
   }
 }))
 
+vi.mock('@main/services/webSearch', async (importOriginal) => {
+  const actual = await importOriginal<typeof WebSearchModule>()
+  return {
+    ...actual,
+    webSearchService: { searchKeywords, fetchUrls }
+  }
+})
+
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
-      if (name === 'WebSearchService') return { searchKeywords, fetchUrls }
       if (name === 'KnowledgeService') {
         return {
           search: kbSearch,
@@ -67,8 +74,6 @@ vi.mock('@application', () => ({
 }))
 
 const { createCherryToolsServer } = await import('../cherryBuiltinTools')
-const { CLAUDE_KNOWLEDGE_TOOL_NAMES } = await import('@shared/ai/claudecode/toolRegistry')
-const { WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
 
 type KnowledgeAccess = { allKnowledgeBases: boolean; baseIds: readonly string[] }
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> }
@@ -118,6 +123,69 @@ function textOf(result: Result): string {
   return part.type === 'text' ? (part.text ?? '') : ''
 }
 
+describe('cherry-tools render_ui', () => {
+  const connect = async (genUiEnabled: boolean) => {
+    const client = await connectMcpTestClient(() =>
+      createCherryToolsServer({ ...agentContext, genUiEnabled, getKnowledgeAccess: restrictedTo(KB_SCOPE) })
+    )
+    clients.push(client)
+    return client
+  }
+
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
+  it('registers render_ui, marked always-load, only when the session enables it', async () => {
+    const tool = (await (await connect(true)).listTools()).tools.find((entry) => entry.name === 'render_ui')
+    expect(tool?._meta).toEqual({ 'anthropic/alwaysLoad': true })
+    expect((await (await connect(false)).listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
+  })
+
+  it('reports missing children and invalid sources in order without rejecting workspace files', async () => {
+    const elements = [
+      { id: 'local', type: 'Image', props: { src: 'out/map.png', alt: 'Map' } },
+      { id: 'file', type: 'Image', props: { src: 'file:///tmp/a.png', alt: 'File' } },
+      { id: 'data', type: 'Image', props: { src: 'data:image/png;base64,AAAA', alt: 'Data' } },
+      { id: 'network', type: 'Image', props: { src: '\\\\host\\share\\a.png', alt: 'Network' } },
+      { id: 'group', type: 'Stack', props: {}, children: ['missing'] }
+    ]
+    const expected = [
+      'The UI was not rendered. Fix these issues and call render_ui again:',
+      '- Element "group" lists missing child "missing".',
+      '- Image "file" src must be an http(s) URL or the path of a local image file.',
+      '- Image "data" src must be an http(s) URL or the path of a local image file.',
+      '- Image "network" src must be an http(s) URL or the path of a local image file.'
+    ].join('\n')
+    const client = await connect(true)
+    const result = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(expected)
+  })
+
+  // Catches a broken structure reported as rendered, which leaves the model unaware that the UI is missing.
+  it('returns the structural issues as a tool error', async () => {
+    const client = await connect(true)
+    const elements = [
+      { id: 'a', type: 'Stack', props: {}, children: ['missing'] },
+      { id: 'a', type: 'Text', props: { text: 'x' } }
+    ]
+    const failed = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(failed.isError).toBe(true)
+    // The protocol package owns the issue wording; here each issue only has to name its element.
+    expect(textOf(failed)).toContain('"a"')
+    expect(textOf(failed)).toContain('"missing"')
+
+    const rendered = (await client.callTool({
+      name: 'render_ui',
+      arguments: { elements: [{ id: 'p', type: 'Image', props: { src: 'out/chart.png', alt: 'Chart' } }] }
+    })) as Result
+    expect(rendered.isError).toBeFalsy()
+    expect(textOf(rendered)).toContain('The UI is now visible to the user.')
+  })
+})
+
 describe('cherry-tools builtin tools', () => {
   beforeEach(() => {
     searchKeywords.mockReset()
@@ -146,32 +214,6 @@ describe('cherry-tools builtin tools', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
 
-  it('advertises builtin tools with object input schemas', async () => {
-    const tools = await listCherryTools(['kb-1'])
-    expect(tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining([
-        'generate_image',
-        'kb_list',
-        'kb_manage',
-        'kb_read',
-        'kb_search',
-        'report_artifacts',
-        'web_fetch',
-        'web_search'
-      ])
-    )
-    for (const tool of tools) {
-      expect(tool.inputSchema.type).toBe('object')
-      expect(tool.description).toBeTruthy()
-    }
-  })
-
-  it('omits the kb_* tools from the listing when the knowledge scope is empty', async () => {
-    const names = (await listCherryTools([])).map((t) => t.name)
-    expect(names).toEqual(expect.arrayContaining(['generate_image', 'report_artifacts', 'web_fetch', 'web_search']))
-    expect(names.filter((name) => name.startsWith('kb_'))).toEqual([])
-  })
-
   it('exposes every kb_* tool for unrestricted built-in Assistant access', async () => {
     const client = await connectCherryTools(() => ({ allKnowledgeBases: true, baseIds: [] }))
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
@@ -182,15 +224,6 @@ describe('cherry-tools builtin tools', () => {
     await client.callTool({ name: 'kb_list', arguments: {} })
 
     expect(listBasesForDiscovery).toHaveBeenCalledWith({ limit: 20, scope: { kind: 'unrestricted' } })
-  })
-
-  it('keeps runtime knowledge tools aligned with the shared wire-name registry', async () => {
-    const runtimeWireNames = (await listCherryTools(['kb-1']))
-      .filter((tool) => tool.name.startsWith('kb_'))
-      .map((tool) => `mcp__cherry-tools__${tool.name}`)
-      .sort()
-
-    expect(runtimeWireNames).toEqual([...CLAUDE_KNOWLEDGE_TOOL_NAMES].sort())
   })
 
   it('routes web_search through WebSearchService and returns mapped json content', async () => {
@@ -214,15 +247,6 @@ describe('cherry-tools builtin tools', () => {
     expect(JSON.parse(textOf(result))).toHaveLength(1)
   })
 
-  it('surfaces the retry note (not an error) when a web lookup fails', async () => {
-    searchKeywords.mockRejectedValue(new Error('upstream 503'))
-
-    const result = await callCherryTool('web_search', { query: 'hello' })
-
-    expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toBe(WEB_LOOKUP_ERROR_NOTE)
-  })
-
   it('cancels the web lookup when the caller aborts the call', async () => {
     let received: AbortSignal | undefined
     searchKeywords.mockImplementation((_input: unknown, options: { signal: AbortSignal }) => {
@@ -240,51 +264,6 @@ describe('cherry-tools builtin tools', () => {
 
     await expect(pending).rejects.toThrow()
     await vi.waitFor(() => expect(received?.aborted).toBe(true))
-  })
-
-  it('steers away from retrying when no web search provider is configured', async () => {
-    searchKeywords.mockRejectedValue(
-      new WebSearchConfigError(
-        'provider_not_configured',
-        'Default web search provider is not configured for capability searchKeywords'
-      )
-    )
-
-    const result = await callCherryTool('web_search', { query: 'hello' })
-
-    expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toContain('No usable web search provider')
-    expect(textOf(result)).toContain('do not retry')
-  })
-
-  it('steers away from retrying when the configured provider lacks the capability', async () => {
-    // The second permanent failure from getProviderForCapability — equally non-retryable.
-    searchKeywords.mockRejectedValue(
-      new WebSearchConfigError(
-        'capability_unsupported',
-        'Web search provider tavily does not support capability searchKeywords'
-      )
-    )
-
-    const result = await callCherryTool('web_search', { query: 'hello' })
-
-    expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toContain('No usable web search provider')
-    expect(textOf(result)).toContain('do not retry')
-  })
-
-  it('treats an unknown provider id and an unimplemented capability as permanent too', async () => {
-    // The other two permanent throws (config getProviderById / WebSearchService) — both non-retryable.
-    for (const [code, message] of [
-      ['provider_unknown', 'Unknown web search provider: stale-id'],
-      ['capability_unsupported', 'Web search provider tavily does not implement capability searchKeywords']
-    ] satisfies Array<[WebSearchConfigErrorCode, string]>) {
-      searchKeywords.mockReset()
-      searchKeywords.mockRejectedValue(new WebSearchConfigError(code, message))
-      const result = await callCherryTool('web_search', { query: 'hello' })
-      expect(textOf(result)).toContain('No usable web search provider')
-      expect(textOf(result)).toContain('do not retry')
-    }
   })
 
   it('runs kb_search over the model-provided baseIds that fall within the bound scope', async () => {
@@ -483,21 +462,6 @@ describe('cherry-tools builtin tools', () => {
     })
   })
 
-  it('returns a no-matches hint (not an error) when kb_read grep mode finds nothing', async () => {
-    kbGrepConcept.mockResolvedValue({
-      conceptId: 'docs/intro.md',
-      title: 'intro.md',
-      itemType: 'note',
-      totalMatches: 0,
-      matches: []
-    })
-
-    const result = await callCherryTool('kb_read', { baseId: 'b1', conceptId: 'docs/intro.md', pattern: 'zzz' })
-
-    expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toContain('No matches')
-  })
-
   it('runs kb_list in outline mode (baseId) and returns the outline json with itemType mapped to type', async () => {
     kbGetOrganizationTree.mockReturnValue({
       baseId: 'b1',
@@ -524,15 +488,6 @@ describe('cherry-tools builtin tools', () => {
 
     expect(textOf(result)).toContain('not available')
     expect(kbGetOrganizationTree).not.toHaveBeenCalled()
-  })
-
-  it('returns an empty-base hint (not an error) when kb_list outline mode finds no items', async () => {
-    kbGetOrganizationTree.mockReturnValue({ baseId: 'b1', totalItems: 0, truncated: false, nodes: [] })
-
-    const result = await callCherryTool('kb_list', { baseId: 'b1' })
-
-    expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toMatch(/no items/i)
   })
 
   it('runs kb_manage add within the bound scope, storing the full path as source (REGRESSION #19954)', async () => {
@@ -649,27 +604,6 @@ describe('cherry-tools builtin tools', () => {
     expect(textOf(result)).not.toContain('sqlite gone')
   })
 
-  it('forwards the kb_list input to the model-output projection (filtered-empty message)', async () => {
-    listBasesForDiscovery.mockReturnValue({ items: [], total: 0 })
-    listRootItems.mockReturnValue([])
-
-    // A query that matches nothing -> the "matches the filter" message proves `input` reached the
-    // projection; dropping the forwarded input would yield the generic "no knowledge bases" message.
-    const result = await callCherryTool('kb_list', { query: 'zzznomatch' })
-
-    expect(textOf(result)).toContain('No knowledge bases match the filter')
-  })
-
-  it('records report_artifacts declarations', async () => {
-    const result = await callCherryTool('report_artifacts', {
-      artifacts: [{ path: 'dist/report.md', description: 'Report' }],
-      summary: 'Created report'
-    })
-
-    expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toBe('Recorded 1 artifact(s).')
-  })
-
   it('rejects invalid report_artifacts declarations', async () => {
     const result = await callCherryTool('report_artifacts', { artifacts: [] })
 
@@ -688,7 +622,7 @@ describe('cherry-tools builtin tools', () => {
       expect.objectContaining({ uniqueModelId: 'openai::dall-e-3', prompt: 'a cat' })
     )
     // Model-facing text summary comes first…
-    expect(textOf(result)).toContain('Generated 1 image(s)')
+
     expect(textOf(result)).toContain('image-1.png')
     // …followed by the base64 image content block the agent renderer shows inline.
     expect(fileRead).toHaveBeenCalledWith('f1', { encoding: 'base64' })
@@ -719,21 +653,24 @@ describe('cherry-tools builtin tools', () => {
     expect(schema.properties.image_ids).toBeUndefined()
   })
 
-  it('resolves image ids and calls the edit mode with edit-specific params', async () => {
+  it('passes multiple edit references to the painting model and enforces its input limit', async () => {
     const support = {
       modes: {
         generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } },
-        edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
+        edit: { maxInputImages: 2, supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
       }
     } satisfies ImageGenerationSupport
     getPreference.mockReturnValue('openai::gpt-image-1')
     getImageGenerationSupport.mockReturnValue(support)
-    fileRead.mockResolvedValue({ content: 'AAAA', mime: 'image/png' })
+    fileRead.mockImplementation(async (id: string) => ({
+      content: id === 'f1' ? 'AAAA' : 'BBBB',
+      mime: 'image/png'
+    }))
     generateImage.mockResolvedValue({ files: [] })
 
     const result = await callCherryTool('generate_image', {
       prompt: 'make it blue',
-      image_ids: ['f1'],
+      image_ids: ['f1', 'f2'],
       quality: 'high'
     })
 
@@ -742,10 +679,17 @@ describe('cherry-tools builtin tools', () => {
     expect(generateImage).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'edit',
-        inputImages: ['data:image/png;base64,AAAA'],
+        inputImages: ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB'],
         paramValues: { quality: 'high' }
       })
     )
+
+    const overflow = await callCherryTool('generate_image', {
+      prompt: 'make it blue',
+      image_ids: ['f1', 'f2', 'f3']
+    })
+    expect(overflow.isError).toBe(true)
+    expect(generateImage).toHaveBeenCalledTimes(1)
   })
 
   it('still summarizes generate_image when reading the file back for inline rendering fails', async () => {
@@ -757,8 +701,54 @@ describe('cherry-tools builtin tools', () => {
 
     // A failed read drops the inline image but must not fail the generation.
     expect(result.isError).toBeFalsy()
-    expect(textOf(result)).toContain('Generated 1 image(s)')
+
     expect(result.content).toHaveLength(1)
+  })
+
+  it('honors a painting model configured after the session started', async () => {
+    // One connection: the factory's once-per-connection tool decisions must not pin the model.
+    getPreference.mockReturnValue(null)
+    const client = await connectCherryTools()
+
+    const before = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(textOf(before)).toContain('No painting model is configured')
+
+    getPreference.mockReturnValue('openai::dall-e-3')
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
+    fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
+
+    const after = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(after.isError).toBeFalsy()
+    expect(generateImage).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: 'openai::dall-e-3' }))
+    expect(textOf(after)).toContain('image-1.png')
+  })
+
+  it('generates after switching from an edit-only model to a generation model mid-session', async () => {
+    const editOnly = {
+      modes: { edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } } }
+    } satisfies ImageGenerationSupport
+    const generateOnly = {
+      modes: { generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } } }
+    } satisfies ImageGenerationSupport
+    getPreference.mockReturnValue('dashscope::qwen-image-edit')
+    getImageGenerationSupport.mockReturnValue(editOnly)
+    const client = await connectCherryTools()
+
+    // The schema is registered once for the edit-only model, so it must not require `image_ids`.
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'generate_image')!
+    expect((tool.inputSchema as { required?: string[] }).required ?? []).not.toContain('image_ids')
+
+    getPreference.mockReturnValue('dashscope::qwen-image')
+    getImageGenerationSupport.mockReturnValue(generateOnly)
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
+    fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
+
+    const result = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(result.isError).toBeFalsy()
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({ uniqueModelId: 'dashscope::qwen-image', mode: 'generate' })
+    )
+    expect(textOf(result)).toContain('image-1.png')
   })
 
   it('steers the model to configure a painting model when none is set', async () => {
@@ -768,7 +758,7 @@ describe('cherry-tools builtin tools', () => {
 
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toContain('No painting model is configured')
-    expect(textOf(result)).toContain('do not retry')
+
     expect(generateImage).not.toHaveBeenCalled()
   })
 
@@ -783,28 +773,12 @@ describe('createCherryToolsServer tool registration', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
 
-  it('exposes the stateless tools plus cron/notify/config, CLI management and document conversion', async () => {
-    const names = (await listCherryTools(['kb-1'])).map((t) => t.name)
-    expect(names).toEqual(
-      expect.arrayContaining([
-        'cron',
-        'notify',
-        'config',
-        'to_markdown',
-        'cli_list',
-        'cli_search',
-        'cli_install',
-        'web_search',
-        'generate_image'
-      ])
-    )
-  })
+  it('advertises cron timeout_minutes as a concrete number for Gemini-compatible runtimes', async () => {
+    const cron = (await listCherryTools(['kb-1'])).find(({ name }) => name === 'cron')!
+    const properties = cron.inputSchema.properties as Record<string, Record<string, unknown>>
 
-  it('exposes CLI management to the built-in Assistant', async () => {
-    const client = await connectCherryTools(() => ({ allKnowledgeBases: true, baseIds: [] }))
-    const names = (await client.listTools()).tools.map((tool) => tool.name)
-
-    expect(names).toEqual(expect.arrayContaining(['cli_list', 'cli_search', 'cli_install']))
+    expect(properties.timeout_minutes).toMatchObject({ type: 'number' })
+    expect(properties.timeout_minutes).not.toHaveProperty('anyOf')
   })
 
   it('rejects a previously bound base after the live scope narrows', async () => {

@@ -12,6 +12,7 @@ import HtmlPreviewFrame, {
   HTML_PREVIEW_RESTRICTED_SANDBOX
 } from '@renderer/components/CodeBlockView/HtmlPreviewFrame'
 import { WebviewBrowser } from '@renderer/components/WebviewBrowser'
+import { readTextFile } from '@renderer/utils/file'
 import { getFilePreviewExtension } from '@renderer/utils/filePreview'
 import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 import { WEBVIEW_ANNOTATION_LIMITS } from '@shared/types/webviewAnnotation'
@@ -85,13 +86,14 @@ function HtmlPreviewEmpty() {
 }
 
 interface HtmlPreviewContentProps {
+  location?: FilePreviewPluginProps['location']
   loadState: HtmlFileLoadState
   fileName: string
   baseUrl: string
   mode: HtmlFilePreviewMode
 }
 
-function HtmlPreviewContent({ loadState, fileName, baseUrl, mode }: HtmlPreviewContentProps): ReactNode {
+function HtmlPreviewContent({ loadState, fileName, baseUrl, mode, location }: HtmlPreviewContentProps): ReactNode {
   if (loadState.status === 'loading') return <HtmlPreviewLoading />
   if (loadState.status === 'error') return <HtmlPreviewError />
   if (loadState.status === 'too_large') return <HtmlPreviewTooLarge />
@@ -101,6 +103,7 @@ function HtmlPreviewContent({ loadState, fileName, baseUrl, mode }: HtmlPreviewC
       <div className="flex min-h-full w-full">
         <Suspense fallback={<HtmlPreviewLoading />}>
           <FileEditor
+            location={location}
             value={loadState.content}
             fileName={fileName}
             wrapLines
@@ -135,13 +138,20 @@ export default function HtmlFilePreview({
   metadata,
   metadataRequest,
   refreshKey,
-  type = 'file'
+  type = 'file',
+  location
 }: FilePreviewPluginProps) {
-  const [mode, setMode] = useState<HtmlFilePreviewMode>('preview')
+  const [mode, setMode] = useState<HtmlFilePreviewMode>(location ? 'source' : 'preview')
   const [loadState, setLoadState] = useState<HtmlFileLoadState>({ status: 'loading' })
   const sourceMetadata = metadataRequest ?? metadata.size
   const baseUrl = useMemo(() => toSafeFileUrl(filePath, getFilePreviewExtension(filePath)), [filePath])
-  const effectiveMode = type === 'artifact' ? 'preview' : mode
+  const [previousLocation, setPreviousLocation] = useState(location)
+  if (previousLocation !== location) {
+    setPreviousLocation(location)
+    setMode(location ? 'source' : 'preview')
+  }
+  const effectiveMode = type === 'artifact' ? (location ? 'source' : 'preview') : mode
+  const renderArtifact = type === 'artifact' && !location
   const artifactTarget = useMemo(() => {
     const prefix = 'artifact-file:'
     const pathSuffix = filePath.slice(-(WEBVIEW_ANNOTATION_LIMITS.targetId - prefix.length))
@@ -154,7 +164,7 @@ export default function HtmlFilePreview({
   // Layout cleanup invalidates reads before promise callbacks can beat passive cleanup.
   // Read metadata after ancestor layout setup, including Activity reconnections.
   useLayoutEffect(() => {
-    if (type === 'artifact') return
+    if (renderArtifact) return
     let cancelled = false
     setLoadState((current) => (current.status === 'ready' ? current : { status: 'loading' }))
 
@@ -170,7 +180,7 @@ export default function HtmlFilePreview({
           return
         }
 
-        const content = await window.api.fs.readText(filePath)
+        const content = await readTextFile(filePath, { detectEncoding: true })
         // Reload the restricted document even when only its referenced resources changed.
         if (!cancelled) setLoadState({ status: 'ready', content, refreshKey })
       } catch (error) {
@@ -184,9 +194,9 @@ export default function HtmlFilePreview({
     return () => {
       cancelled = true
     }
-  }, [filePath, sourceMetadata, refreshKey, type])
+  }, [filePath, sourceMetadata, refreshKey, renderArtifact])
 
-  if (type === 'artifact') {
+  if (renderArtifact) {
     return (
       <FilePreviewLayout.Frame>
         <div className="min-h-0 flex-1">
@@ -208,7 +218,13 @@ export default function HtmlFilePreview({
         <HtmlFilePreviewToolbar disabled={loadState.status !== 'ready'} mode={mode} onModeChange={setMode} />
       ) : null}
       <FilePreviewLayout.Content>
-        <HtmlPreviewContent loadState={loadState} fileName={fileName} baseUrl={baseUrl} mode={effectiveMode} />
+        <HtmlPreviewContent
+          location={location}
+          loadState={loadState}
+          fileName={fileName}
+          baseUrl={baseUrl}
+          mode={effectiveMode}
+        />
       </FilePreviewLayout.Content>
     </FilePreviewLayout.Frame>
   )

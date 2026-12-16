@@ -124,7 +124,7 @@ const MESSAGE_SEARCH_CURSOR_CONFIG = {
  *
  * Expects camelCase keys — only ORM-channel results match.
  * Raw SQL via `db.all(sql\`...\`)` returns snake_case columns and CANNOT be
- * passed here directly. See docs/references/data/database-patterns.md →
+ * passed here directly. See docs/dev/references/data/database-patterns.md →
  * "Raw SQL Queries & Recursive CTEs" for the recommended CTE-for-IDs +
  * ORM-for-rows pattern used by getBranchMessages, getPathToNode.
  *
@@ -221,7 +221,7 @@ function getObjectField(value: unknown, key: string): Record<string, unknown> | 
   return field && typeof field === 'object' ? (field as Record<string, unknown>) : undefined
 }
 
-function extractPreview(message: Message): string {
+function extractPreview(message: Pick<Message, 'data'>): string {
   const parts = message.data?.parts || []
   for (const part of parts) {
     const data = getObjectField(part, 'data')
@@ -245,9 +245,17 @@ function extractPreview(message: Message): string {
   return ''
 }
 
+type TreeMessage = Pick<
+  Message,
+  'id' | 'parentId' | 'role' | 'status' | 'siblingsGroupId' | 'modelId' | 'createdAt' | 'data'
+>
+
 type ChatMessageFileRefEntry = { fileEntryId: string; role: (typeof chatMessageRoles)[number] }
 
-function extractChatMessageFileRefs(data: MessageData | null | undefined): ChatMessageFileRefEntry[] {
+function extractChatMessageFileRefs(
+  data: MessageData | null | undefined,
+  snapshot: Message['messageSnapshot']
+): ChatMessageFileRefEntry[] {
   const refs: ChatMessageFileRefEntry[] = []
   const seen = new Set<string>()
   const add = (fileEntryId: string | undefined, role: ChatMessageFileRefEntry['role']) => {
@@ -264,6 +272,7 @@ function extractChatMessageFileRefs(data: MessageData | null | undefined): ChatM
       for (const blob of blobRefsOf(part.output.$persistedToolOutput)) add(blob.fileEntryId, 'tool_output')
     }
   }
+  add(snapshot?.avatarFileId, 'author_avatar')
   return refs
 }
 
@@ -281,10 +290,15 @@ function selectExistingFileEntryIdsTx(tx: DbOrTx, ids: readonly string[]): Set<s
   return existing
 }
 
-function replaceChatMessageFileRefsTx(tx: DbOrTx, messageId: string, data: MessageData): void {
+function replaceChatMessageFileRefsTx(
+  tx: DbOrTx,
+  messageId: string,
+  data: MessageData,
+  snapshot: Message['messageSnapshot']
+): void {
   tx.delete(chatMessageFileRefTable).where(eq(chatMessageFileRefTable.sourceId, messageId)).run()
 
-  const refs = extractChatMessageFileRefs(data)
+  const refs = extractChatMessageFileRefs(data, snapshot)
   if (refs.length === 0) return
 
   const existingIds = selectExistingFileEntryIdsTx(
@@ -316,7 +330,7 @@ function replaceChatMessageFileRefsTx(tx: DbOrTx, messageId: string, data: Messa
 /**
  * Convert Message to TreeNode
  */
-function messageToTreeNode(message: Message, hasChildren: boolean): TreeNode {
+function messageToTreeNode(message: TreeMessage, hasChildren: boolean): TreeNode {
   if (message.parentId === null) {
     // The virtual root is the only parentId-null row and is never a tree node — tree
     // queries descend from its children — so a content tree node always has a parent.
@@ -428,13 +442,22 @@ export class MessageService {
     const activeNodeId = topic.activeNodeId
 
     const rows = db
-      .select()
+      .select({
+        id: messageTable.id,
+        parentId: messageTable.parentId,
+        role: messageTable.role,
+        status: messageTable.status,
+        siblingsGroupId: messageTable.siblingsGroupId,
+        modelId: messageTable.modelId,
+        createdAt: messageTable.createdAt,
+        data: messageTable.data
+      })
       .from(messageTable)
       .where(and(eq(messageTable.topicId, topicId), isNull(messageTable.deletedAt)))
       .orderBy(asc(messageTable.createdAt), asc(messageTable.id))
       .all()
 
-    const messagesById = new Map<string, Message>()
+    const messagesById = new Map<string, TreeMessage>()
     const childrenMap = new Map<string, string[]>()
     let virtualRootId: string | null = null
 
@@ -445,7 +468,16 @@ export class MessageService {
         virtualRootId = row.id
         continue
       }
-      const message = rowToMessage(row)
+      const message: TreeMessage = {
+        id: row.id,
+        parentId: row.parentId,
+        role: row.role as Message['role'],
+        status: row.status as Message['status'],
+        siblingsGroupId: row.siblingsGroupId,
+        modelId: row.modelId ?? null,
+        createdAt: timestampToISO(row.createdAt),
+        data: row.data
+      }
       messagesById.set(message.id, message)
 
       const siblings = childrenMap.get(row.parentId)
@@ -586,27 +618,26 @@ export class MessageService {
       return { items: [], nextCursor: undefined, activeNodeId: null, assistantId: topic.assistantId, rootId }
     }
 
-    const pathIds = this.getPathIdsToNodeTx(db, nodeId, { topicId })
-
-    // Apply pagination on ids; only the returned page loads full rows.
-    let startIndex = 0
-    let endIndex = pathIds.length
-
+    // Paginate on ids; only the returned page loads full rows.
+    let pageIds: string[]
+    let nextCursor: string | undefined
     if (cursor) {
+      const pathIds = this.getPathIdsToNodeTx(db, nodeId, { topicId })
       const cursorIndex = pathIds.indexOf(cursor)
       if (cursorIndex === -1) {
         throw DataApiErrorFactory.notFound('Message (cursor)', cursor)
       }
-      startIndex = Math.max(0, cursorIndex - limit)
-      endIndex = cursorIndex
+      const startIndex = Math.max(0, cursorIndex - limit)
+      pageIds = pathIds.slice(startIndex, cursorIndex)
+      nextCursor = startIndex > 0 ? pathIds[startIndex] : undefined
     } else {
-      startIndex = Math.max(0, pathIds.length - limit)
+      // Every refresh reads the newest page, so it walks only `limit + 1` levels, not the whole path.
+      const tail = this.getPathTailIdsTx(db, nodeId, topicId, limit)
+      pageIds = tail.ids
+      nextCursor = tail.hasMore ? tail.ids[0] : undefined
     }
 
-    const paginatedPath = this.getRowsInOrderTx(db, pathIds.slice(startIndex, endIndex))
-
-    // Calculate nextCursor: if there are more historical messages
-    const nextCursor = startIndex > 0 ? pathIds[startIndex] : undefined
+    const paginatedPath = this.getRowsInOrderTx(db, pageIds)
 
     // Build result with optional siblings
     const result: BranchMessage[] = []
@@ -712,11 +743,13 @@ export class MessageService {
   listLiveCreatedInRangeMetadataPage({
     fromMs,
     toMs,
+    topicId,
     cursor: rawCursor,
     limit
   }: {
     fromMs: number
     toMs: number
+    topicId?: string
     cursor?: string
     limit: number
   }): CursorPaginationResponse<LiveMessageRangeMetadata> {
@@ -739,6 +772,7 @@ export class MessageService {
           isNull(messageTable.deletedAt),
           isNull(topicTable.deletedAt),
           ne(messageTable.role, 'root'),
+          topicId === undefined ? undefined : eq(messageTable.topicId, topicId),
           cursor ? ordering.where(cursor) : undefined
         )
       )
@@ -861,6 +895,11 @@ export class MessageService {
     })
   }
 
+  insertPromotedMessageTx(tx: DbOrTx, row: typeof messageTable.$inferInsert & { id: string }): void {
+    tx.insert(messageTable).values(row).run()
+    replaceChatMessageFileRefsTx(tx, row.id, row.data, row.messageSnapshot ?? null)
+  }
+
   /**
    * Create a new sibling of an existing message.
    *
@@ -914,7 +953,7 @@ export class MessageService {
         })
         .returning()
         .all()
-      replaceChatMessageFileRefsTx(tx, row.id, data)
+      replaceChatMessageFileRefsTx(tx, row.id, data, row.messageSnapshot)
 
       const topicService = getDataService('TopicService')
       topicService.setActiveNodeTx(tx, source.topicId, row.id, { assumeValid: true })
@@ -1017,7 +1056,7 @@ export class MessageService {
       }
 
       // Step 3: Insert the message using the resolved parentId.
-      const createdAt = Date.now()
+      const createdAt = dto.createdAt ? Date.parse(dto.createdAt) : Date.now()
       const [row] = tx
         .insert(messageTable)
         .values({
@@ -1030,11 +1069,11 @@ export class MessageService {
           modelId: dto.modelId ?? null,
           messageSnapshot: dto.messageSnapshot,
           createdAt,
-          updatedAt: createdAt
+          updatedAt: dto.updatedAt ? Math.max(createdAt, Date.parse(dto.updatedAt)) : createdAt
         })
         .returning()
         .all()
-      replaceChatMessageFileRefsTx(tx, row.id, dto.data)
+      replaceChatMessageFileRefsTx(tx, row.id, dto.data, row.messageSnapshot)
 
       const topicService = getDataService('TopicService')
 
@@ -1177,7 +1216,7 @@ export class MessageService {
           })
           .returning()
           .all()
-        replaceChatMessageFileRefsTx(tx, row.id, dto.data)
+        replaceChatMessageFileRefsTx(tx, row.id, dto.data, row.messageSnapshot)
         userMessage = rowToMessage(row)
         if (isConversationActivityRole(dto.role)) latestActivityAt = createdAt
       } else if (input.userMessage.mode === 'existing') {
@@ -1213,7 +1252,7 @@ export class MessageService {
           .where(eq(messageTable.id, row.id))
           .returning()
           .all()
-        replaceChatMessageFileRefsTx(tx, row.id, input.userMessage.data)
+        replaceChatMessageFileRefsTx(tx, row.id, input.userMessage.data, row.messageSnapshot)
         userMessage = rowToMessage(updatedRow)
         latestActivityAt = activityTimestamp
       }
@@ -1248,7 +1287,7 @@ export class MessageService {
           })
           .returning()
           .all()
-        replaceChatMessageFileRefsTx(tx, row.id, p.data)
+        replaceChatMessageFileRefsTx(tx, row.id, p.data, row.messageSnapshot)
         placeholders.push(rowToMessage(row))
         if (isConversationActivityRole(p.role)) {
           latestActivityAt = latestActivityAt === null ? createdAt : Math.max(latestActivityAt, createdAt)
@@ -1383,7 +1422,7 @@ export class MessageService {
 
       const [row] = tx.update(messageTable).set(updates).where(eq(messageTable.id, id)).returning().all()
       if (updates.data !== undefined) {
-        replaceChatMessageFileRefsTx(tx, id, updates.data)
+        replaceChatMessageFileRefsTx(tx, id, updates.data, row.messageSnapshot)
       }
       if (activityTransitionAt !== null) {
         getDataService('TopicService').advanceLastActivityAtTx(tx, existingRow.topicId, activityTransitionAt)
@@ -1435,17 +1474,28 @@ export class MessageService {
         })
         .where(eq(messageTable.id, id))
         .run()
-      replaceChatMessageFileRefsTx(tx, id, input.data)
+      replaceChatMessageFileRefsTx(tx, id, input.data, row.messageSnapshot)
       if (activityTimestamp !== null) {
         getDataService('TopicService').advanceLastActivityAtTx(tx, row.topicId, activityTimestamp)
         activityTopicId = row.topicId
       }
     })
     if (activityTopicId) getDataService('TopicService').notifyReadModelChange([activityTopicId], 'projection')
-    aiUsageRecordService.refreshMessageProjection({ kind: 'chat', id })
+    aiUsageRecordService.refreshMessageProjection({ kind: 'chat', id }, { publishDataChange: false })
     const finalized = this.getById(id)
-    if (!finalized) throw DataApiErrorFactory.notFound('Message', id)
+    this.notifyAssistantRow(finalized)
     return finalized
+  }
+
+  markAssistantMessageTerminalError(id: string): void {
+    this.notifyAssistantRow(this.update(id, { status: 'error' }))
+  }
+
+  private notifyAssistantRow({ topicId, id }: Pick<Message, 'topicId' | 'id'>): void {
+    notifyDataApiDataChange([
+      { endpoint: '/topics/:topicId/messages', kind: 'projection', routeParams: { topicId }, entityIds: [id] },
+      { endpoint: '/messages/:id', entityIds: [id] }
+    ])
   }
 
   /**
@@ -1489,7 +1539,7 @@ export class MessageService {
         .where(eq(messageTable.id, id))
         .returning()
         .all()
-      replaceChatMessageFileRefsTx(tx, id, data)
+      replaceChatMessageFileRefsTx(tx, id, data, row.messageSnapshot)
 
       logger.info('Reset assistant message for retry', { id, topicId: row.topicId })
       return {
@@ -1888,6 +1938,112 @@ export class MessageService {
     return response
   }
 
+  /**
+   * Delete one complete path's exclusive suffix, keeping the shared prefix and other paths.
+   * Empty reservations go through `delete(id, false, 'parent', true)` instead.
+   */
+  deleteBranch(selectedId: string, expectedTopicId: string): DeleteMessageResponse {
+    const result = application.get('DbService').withWriteTx((tx) => {
+      const message = this.getAddressableMessageRowTx(tx, selectedId)
+      if (message.topicId !== expectedTopicId) throw DataApiErrorFactory.notFound('Message', selectedId)
+      if (message.role === 'root' || message.parentId === null) {
+        throw DataApiErrorFactory.invalidOperation('delete root message', 'the virtual root cannot be deleted')
+      }
+
+      const leaves = tx.all<{ id: string }>(sql`
+        WITH RECURSIVE subtree AS (
+          SELECT id FROM message WHERE id = ${selectedId} AND deleted_at IS NULL
+          UNION ALL
+          SELECT m.id FROM message m INNER JOIN subtree s ON m.parent_id = s.id
+          WHERE m.deleted_at IS NULL
+        )
+        SELECT s.id FROM subtree s
+        WHERE NOT EXISTS (
+          SELECT 1 FROM message c WHERE c.parent_id = s.id AND c.deleted_at IS NULL
+        )
+        LIMIT 2
+      `)
+      if (leaves.length !== 1) {
+        throw DataApiErrorFactory.invalidOperation('delete branch', 'select a branch that leads to a single path')
+      }
+
+      let candidate = this.getRowsInOrderTx(tx, [leaves[0].id])[0]
+      while (candidate.parentId !== null) {
+        const parent = this.getRowsInOrderTx(tx, [candidate.parentId])[0]
+        const children = tx
+          .select({ id: messageTable.id })
+          .from(messageTable)
+          .where(and(eq(messageTable.parentId, parent.id), isNull(messageTable.deletedAt)))
+          .limit(2)
+          .all()
+        if (children.length > 1) break
+        if (parent.parentId === null) {
+          throw DataApiErrorFactory.invalidOperation(
+            'delete branch',
+            'the only conversation path cannot be deleted as a branch'
+          )
+        }
+        candidate = parent
+      }
+
+      const descendantIds = this.getDescendantIdsTx(tx, candidate.id)
+      for (const row of this.getRowsInOrderTx(tx, [candidate.id, ...descendantIds])) {
+        if (
+          row.status === 'pending' ||
+          row.data.parts?.some((part) => isToolUIPart(part) && part.state === 'approval-requested')
+        ) {
+          throw DataApiErrorFactory.invalidOperation('delete branch', 'a message in this branch is still running')
+        }
+        if (row.topicId !== expectedTopicId) {
+          throw DataApiErrorFactory.invalidOperation('delete branch', 'the branch crosses topic boundaries')
+        }
+      }
+
+      const topic = this.getActiveTopicTx(tx, expectedTopicId)
+      const deletedIds = [candidate.id, ...descendantIds]
+      for (let i = 0; i < descendantIds.length; i += SQLITE_INARRAY_CHUNK) {
+        const chunk = descendantIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+        this.flattenUnderTx(tx, candidate.id, inArray(messageTable.id, chunk))
+      }
+      tx.delete(messageTable).where(eq(messageTable.id, candidate.id)).run()
+
+      let newActiveNodeId: string | null | undefined
+      if (topic.activeNodeId && deletedIds.includes(topic.activeNodeId)) {
+        newActiveNodeId = this.resolveActiveNodeFallbackTx(tx, expectedTopicId, candidate.parentId)
+        const topicService = getDataService('TopicService')
+        if (newActiveNodeId === null) {
+          topicService.clearActiveNodeTx(tx, expectedTopicId)
+        } else {
+          topicService.setActiveNodeTx(tx, expectedTopicId, newActiveNodeId, { assumeValid: true })
+        }
+      }
+      return { deletedIds, newActiveNodeId }
+    })
+
+    notifyDataApiDataChange([
+      {
+        endpoint: '/topics/:topicId/messages',
+        kind: 'membership',
+        routeParams: { topicId: expectedTopicId },
+        entityIds: result.deletedIds
+      },
+      { endpoint: '/topics/:topicId/tree', routeParams: { topicId: expectedTopicId }, entityIds: result.deletedIds },
+      { endpoint: '/messages/:id', entityIds: result.deletedIds },
+      ...(result.newActiveNodeId !== undefined
+        ? ([
+            { endpoint: '/topics', kind: 'projection', entityIds: [expectedTopicId] },
+            { endpoint: '/topics/:id', routeParams: { id: expectedTopicId }, entityIds: [expectedTopicId] }
+          ] as const)
+        : [])
+    ])
+    logger.info('Deleted conversation branch', {
+      selectedId,
+      topicId: expectedTopicId,
+      count: result.deletedIds.length
+    })
+    return result
+  }
+
   /** Clear derived context after changing message ancestry or content. */
   private clearContextAnchorsTx(tx: DbOrTx, messageIds: string[]): void {
     for (let offset = 0; offset < messageIds.length; offset += SQLITE_INARRAY_CHUNK) {
@@ -2068,11 +2224,12 @@ export class MessageService {
    * Uses recursive CTE to fetch all ancestors in a single query,
    * avoiding N+1 query problem for deep message trees.
    */
-  getPathToNode(nodeId: string): Message[] {
+  getPathToNode(nodeId: string, options: { last?: number } = {}): Message[] {
     const db = application.get('DbService').getDb()
     this.getAddressableMessageRowTx(db, nodeId)
-    const pathRows = this.getPathRowsToNodeTx(db, nodeId)
-    return pathRows.map(rowToMessage)
+    const ids = this.getPathIdsToNodeTx(db, nodeId)
+    const tail = options.last === undefined ? ids : ids.slice(Math.max(0, ids.length - options.last))
+    return this.getRowsInOrderTx(db, tail).map(rowToMessage)
   }
 
   /**
@@ -2123,6 +2280,34 @@ export class MessageService {
       if (ancestorRows[i].parent_id !== null) ids.push(ancestorRows[i].id)
     }
     return ids
+  }
+
+  /** The newest `count` content ids of the topic-scoped root -> node path, oldest first. */
+  private getPathTailIdsTx(
+    tx: DbOrTx,
+    nodeId: string,
+    topicId: string,
+    count: number
+  ): { ids: string[]; hasMore: boolean } {
+    // Rows come back in node → root order; one level past `count` tells whether older history exists.
+    const ancestorRows = tx.all<{ id: string; parent_id: string | null }>(sql`
+      WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+        SELECT id, parent_id, 1 FROM message
+        WHERE id = ${nodeId} AND topic_id = ${topicId} AND deleted_at IS NULL
+        UNION ALL
+        SELECT m.id, m.parent_id, a.depth + 1 FROM message m
+        INNER JOIN ancestors a ON m.id = a.parent_id
+        WHERE m.topic_id = ${topicId} AND m.deleted_at IS NULL AND a.depth <= ${count}
+      )
+      SELECT id, parent_id FROM ancestors
+    `)
+
+    if (ancestorRows.length === 0) {
+      throw DataApiErrorFactory.notFound('Message', nodeId)
+    }
+
+    const contentIds = ancestorRows.filter((row) => row.parent_id !== null).map((row) => row.id)
+    return { ids: contentIds.slice(0, count).reverse(), hasMore: contentIds.length > count }
   }
 
   /** Full rows for `ids`, returned in `ids` order. */

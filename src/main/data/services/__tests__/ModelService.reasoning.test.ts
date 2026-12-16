@@ -88,7 +88,7 @@ describe('persisted model reasoning intent', () => {
   })
   it('appends the migration without changing populated models and initializes intent to null', () => {
     dbh.sqlite.exec('ALTER TABLE user_model DROP COLUMN reasoning_overrides')
-    replayMigration(dbh, '0030_rapid_ironclad')
+    replayMigration(dbh, '0060_dazzling_quasimodo')
     const row = modelService.getByKey('relay', 'gpt-6.1-sol')
     expect(row.name).toBe('Luna')
     expect(row.reasoningOverrides).toBeNull()

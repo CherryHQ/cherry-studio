@@ -1,4 +1,5 @@
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 import type { FileMetadata } from '@renderer/types/file'
 import { createPaintingGenerateError, normalizePaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { aiErrorDetail } from '@shared/ipc/errors/ai'
@@ -32,7 +33,7 @@ export async function resolvePaintingFiles(result: GenerationResult): Promise<Fi
   } else if ('base64s' in result) {
     const entries = await Promise.all(
       result.base64s.map((b64) =>
-        window.api.file.createInternalEntry({
+        ipcApi.request('file.create_internal_entry', {
           source: 'base64',
           data: `data:image/png;base64,${b64}`,
           cleanupPolicy: 'delete_when_unreferenced'
@@ -74,6 +75,9 @@ export async function runPainting(
       // instead of collapsing to an empty `REMOTE_ERROR`.
       const detail = aiErrorDetail(error)
       logger.error('Image generation failed:', detail ?? error)
+      if (detail?.statusCode === 401 || detail?.providerErrorCategory === 'auth') {
+        throw createPaintingGenerateError('REQ_ERROR_TOKEN')
+      }
       if (detail) {
         throw createPaintingGenerateError('REMOTE_ERROR', { message: aiDetailMessage(detail) })
       }

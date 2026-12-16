@@ -3,15 +3,18 @@ import { application } from '@application'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
+import type { FileProcessingTaskId, StartedFileProcessingTask } from '@main/features/fileProcessing'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   type CreateKnowledgeItemDto,
   DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
+  KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED,
   type KnowledgeAddConflictStrategy,
   type KnowledgeAddItemInput,
   type KnowledgeAddItemsResult,
@@ -38,6 +41,7 @@ import {
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
+import { assertReindexDirectorySafe, DirectoryRebuildBlockedError } from '../tasks/utils/directoryRebuildSafety'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -283,10 +287,27 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // Re-check statuses under the base lock: a backfill may have activated these items during the
     // source check, and it looks for this reindex's jobs under the same lock.
     await this.knowledgeLockManager.runExclusive(baseId, () => {
-      this.assertSubtreesSettled(knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true }))
+      const subtreeItems = knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
+      this.assertSubtreesSettled(subtreeItems)
+      const roots = new Set(rootItemIds)
+      let firstBlocked: DirectoryRebuildBlockedError | undefined
+      for (const item of subtreeItems) {
+        if (item.type !== 'directory' || !roots.has(item.id)) continue
+        try {
+          assertReindexDirectorySafe(item, knowledgeItemService.getSubtreeItems(baseId, [item.id]))
+        } catch (error) {
+          if (!(error instanceof DirectoryRebuildBlockedError)) throw error
+          // Let every protected root publish its reason before rejecting the whole batch.
+          firstBlocked ??= error
+        }
+      }
+      if (firstBlocked) throw firstBlocked
+
       // One job per root: a delete or replace cancels every job touching its subtree, so roots
       // sharing a job would all be interrupted with it.
+      const cacheService = application.get('CacheService')
       for (const rootItemId of toKnowledgeItemIds(rootItemIds)) {
+        cacheService.deleteShared(`knowledge.item.reindex_blocked.${rootItemId}`)
         jobManager.enqueue(
           'knowledge.reindex-subtree',
           { baseId, rootItemIds: [rootItemId] },
@@ -442,36 +463,38 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         await assertKnowledgeFileTargetAvailable(baseId, processedRelativePath)
       }
       const processedPath = getKnowledgeBaseFilePath(baseId, processedRelativePath)
-      const fileProcessingJob = await fileProcessing.startJob(
-        {
+      let started: StartedFileProcessingTask
+      try {
+        started = await fileProcessing.startTask({
           feature: 'document_to_markdown',
           file: { kind: 'path', path: sourcePath },
           output: { kind: 'path', path: processedPath },
           context: { dataId: item.id },
           processorId
-        },
-        {
-          parentId: parentJobId ?? undefined,
-          // Boot recovery fails an interrupted item, so a conversion resumed after a restart would
-          // only spend processor quota on a result nothing reads.
-          recovery: 'abandon'
-        }
-      )
-      this.fileProcessingWaits.add(baseId, itemId, fileProcessingJob.id)
-      fileProcessingJob.finished
+        })
+      } catch (error) {
+        const isMissingLocalOcrModel =
+          error instanceof Error &&
+          'code' in error &&
+          error.code === FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        if (!isMissingLocalOcrModel) throw error
+        knowledgeItemService.updateStatus(itemId, 'failed', {
+          error: KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+        })
+        return
+      }
+      const { task, done } = started
+      this.fileProcessingWaits.add(baseId, itemId, task.id)
+      done
         .then(() => {
           this.fileProcessingWaits.delete(itemId)
-          this.scheduleFileProcessingCheck(baseId, itemId, fileProcessingJob.id, {
-            // A direct add has no parent; the file-processing job then scopes the index idempotency key.
-            parentJobId: parentJobId ?? fileProcessingJob.id,
-            processedRelativePath
-          })
+          this.scheduleFileProcessingCheck(baseId, itemId, task.id, { parentJobId, processedRelativePath })
         })
         .catch((error: unknown) => {
           logger.error('Failed to schedule the file-processing result check', error as Error, {
             baseId,
             itemId,
-            fileProcessingJobId: fileProcessingJob.id
+            fileProcessingTaskId: task.id
           })
         })
       return
@@ -480,21 +503,21 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     await this.scheduleIndexing(baseId, itemId, parentJobId)
   }
 
-  /** Enqueue the job that reads a settled file-processing job's result and hands the item on. */
+  /** Enqueue the job that reads a settled file-processing task's result and hands the item on. */
   private scheduleFileProcessingCheck(
     baseId: KnowledgeBaseId,
     itemId: KnowledgeItemId,
-    fileProcessingJobId: string,
-    options: { parentJobId: string; processedRelativePath: string }
+    fileProcessingTaskId: FileProcessingTaskId,
+    options: { parentJobId: string | null; processedRelativePath: string }
   ): void {
     const { parentJobId, processedRelativePath } = options
     application.get('JobManager').enqueue(
       'knowledge.check-file-processing-result',
-      { baseId, itemId, fileProcessingJobId, processedRelativePath },
+      { baseId, itemId, fileProcessingTaskId, processedRelativePath },
       {
-        idempotencyKey: knowledgeFileProcessingCheckIdempotencyKey(baseId, itemId, fileProcessingJobId),
+        idempotencyKey: knowledgeFileProcessingCheckIdempotencyKey(baseId, itemId, fileProcessingTaskId),
         queue: knowledgeQueueName(baseId),
-        parentId: parentJobId
+        parentId: parentJobId ?? undefined
       }
     )
   }

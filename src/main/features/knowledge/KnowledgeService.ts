@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import type {
@@ -36,7 +37,11 @@ import { createPrepareRootJobHandler } from './tasks/prepareRootJobHandler'
 import { createReindexSubtreeJobHandler } from './tasks/reindexSubtreeJobHandler'
 import type { KnowledgeBaseDiscoveryOptions, KnowledgeBaseDiscoveryPage } from './types'
 
-const FILE_PROCESSING_PROGRESS_MIRROR_INTERVAL_MS = 5_000
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'knowledge.index_ready': { baseId: string; itemId: string; name?: string }
+  }
+}
 
 /**
  * Facade of the knowledge feature: registers the job handlers, runs boot-time
@@ -46,7 +51,7 @@ const FILE_PROCESSING_PROGRESS_MIRROR_INTERVAL_MS = 5_000
  */
 @Injectable('KnowledgeService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['KnowledgeVectorStoreService', 'JobManager', 'FileProcessingService', 'WebSearchService'])
+@DependsOn(['KnowledgeVectorStoreService', 'JobManager', 'FileProcessingService'])
 export class KnowledgeService extends BaseService {
   private readonly knowledgeLockManager = new KeyedMutex()
   private readonly fileProcessingWaits = new FileProcessingWaitManager()
@@ -61,6 +66,15 @@ export class KnowledgeService extends BaseService {
 
   protected onInit(): void {
     const jobManager = application.get('JobManager')
+    const indexReadyPublisher = internalEventRegistry.registerEvent({
+      name: 'knowledge.index_ready',
+      title: 'Knowledge Base Item Indexed',
+      description: 'Emitted when a knowledge base document finishes processing and is ready to query.',
+      delivery: ['push', 'poll'],
+      defaultPollIntervalMs: 2_000,
+      heartbeatMs: 30_000
+    })
+    this.registerDisposable(indexReadyPublisher)
     jobManager.registerHandler(
       'knowledge.copy-sources',
       createCopySourcesJobHandler(this.knowledgeLockManager, this.ingestionService)
@@ -69,7 +83,10 @@ export class KnowledgeService extends BaseService {
       'knowledge.prepare-root',
       createPrepareRootJobHandler(this.knowledgeLockManager, this.ingestionService)
     )
-    jobManager.registerHandler('knowledge.index-documents', createIndexDocumentsJobHandler(this.knowledgeLockManager))
+    jobManager.registerHandler(
+      'knowledge.index-documents',
+      createIndexDocumentsJobHandler(this.knowledgeLockManager, (payload) => indexReadyPublisher.emit(payload))
+    )
     jobManager.registerHandler(
       'knowledge.check-file-processing-result',
       createCheckFileProcessingResultJobHandler(this.knowledgeLockManager, this.ingestionService)
@@ -82,7 +99,9 @@ export class KnowledgeService extends BaseService {
       'knowledge.reindex-subtree',
       createReindexSubtreeJobHandler(this.knowledgeLockManager, this.ingestionService, this.fileProcessingWaits)
     )
-    this.registerInterval(() => this.fileProcessingWaits.mirrorProgress(), FILE_PROCESSING_PROGRESS_MIRROR_INTERVAL_MS)
+    this.registerDisposable(
+      application.get('FileProcessingService').onDidChangeTask((task) => this.fileProcessingWaits.mirrorProgress(task))
+    )
   }
 
   protected async onAllReady(): Promise<void> {

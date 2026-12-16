@@ -126,8 +126,17 @@ export function isSystemProvider(provider: Provider): boolean {
   return provider.presetProviderId != null
 }
 
-export function matchesPreset(provider: Pick<Provider, 'id' | 'presetProviderId'>, presetId: string): boolean {
+type ProviderIdentity = { id: string; presetProviderId?: string | null }
+
+export function matchesPreset(provider: ProviderIdentity, presetId: string): boolean {
   return provider.id === presetId || provider.presetProviderId === presetId
+}
+
+// Jev Router supports chat, but these IDs require the Decisions API (#20806).
+const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
+
+export function isSupportedOpenRouterChatModel(provider: ProviderIdentity, modelId: string): boolean {
+  return !matchesPreset(provider, 'openrouter') || !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
 }
 
 /**
@@ -144,7 +153,7 @@ export function canManageProvider(provider: Provider): boolean {
  * supplies one handler per id (a missing handler is a compile error there), and
  * `isProviderSupportAuth` gates whether the button renders.
  */
-export const API_KEY_OAUTH_PROVIDER_IDS = ['302ai', 'silicon', 'aihubmix', 'ppio', 'aionly', 'tokendance'] as const
+export const API_KEY_OAUTH_PROVIDER_IDS = ['302ai', 'aihubmix', 'ppio', 'aionly', 'tokendance'] as const
 
 export function isProviderSupportAuth(provider: Pick<Provider, 'id'>): boolean {
   return (API_KEY_OAUTH_PROVIDER_IDS as readonly string[]).includes(provider.id)

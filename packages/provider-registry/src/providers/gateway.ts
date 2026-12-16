@@ -26,7 +26,12 @@ export default defineProvider({
     }
   },
   modelsDevProvider: 'vercel',
-  overrides: [
+  modelTemplates: [
+    {
+      modelId: 'gpt-6-3-astra',
+      capabilities: { remove: ['audio-recognition', 'video-recognition'] },
+      inputModalities: ['text', 'image']
+    },
     {
       modelId: 'minimax-m3-1-flash',
       pricing: {

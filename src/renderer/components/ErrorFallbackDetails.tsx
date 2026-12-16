@@ -1,17 +1,16 @@
 import { Copy } from 'lucide-react'
 import type { FC } from 'react'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, ErrorDetails, formatErrorDetails } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
-import { formatErrorDetails } from '@renderer/utils/errorDetails'
 
 interface ErrorFallbackDetailsProps {
   error: unknown
 }
 
 const ErrorFallbackDetails: FC<ErrorFallbackDetailsProps> = ({ error }) => (
-  <pre className="selectable whitespace-pre-wrap break-words font-sans">{formatErrorDetails(error)}</pre>
+  <ErrorDetails error={error} label={i18n.t('error.boundary.details')} />
 )
 
 const ErrorFallbackCopyButton: FC<ErrorFallbackDetailsProps> = ({ error }) => {

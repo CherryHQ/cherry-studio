@@ -77,9 +77,22 @@ describe('MarkdownFilePreview links', () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
-        fs: { readText: mocks.readText }
+        ipcApi: {
+          request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+            if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mocks.readText(input.path) }
+          }
+        }
       }
     })
+  })
+
+  it('preserves encoded filename punctuation and source locations through preview navigation', async () => {
+    mocks.readText.mockResolvedValue('[Source](./src/report%3A42.ts#L7-L9)')
+    const openFile = vi.fn()
+    renderArtifactPreview(openFile)
+    await userEvent.click(await screen.findByRole('link', { name: 'Source' }))
+    expect(openFile).toHaveBeenCalledWith('/tmp/workspace/src/report:42.ts', { line: 7, endLine: 9 })
   })
 
   it('opens a relative Markdown link from the workspace root through the host', async () => {

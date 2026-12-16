@@ -7,18 +7,11 @@ import { inferReasoningControls } from '../patterns/reasoning-heuristics'
 import { REASONING_EFFORT, REASONING_EFFORT_ORDER } from '../schemas/enums'
 import type { ReasoningControl } from '../schemas/model'
 import { ReasoningSupportSchema } from '../schemas/model'
-import { REASONING_FORMAT_TYPES } from '../schemas/provider'
 import { deriveLegacyReasoningFields } from '../utils/reasoningControls'
 
 describe('REASONING_EFFORT_ORDER', () => {
   it('is a permutation of REASONING_EFFORT (exhaustiveness lock)', () => {
     expect([...REASONING_EFFORT_ORDER].sort()).toEqual(Object.values(REASONING_EFFORT).sort())
-  })
-})
-
-describe('REASONING_FORMAT_TYPES', () => {
-  it('derives every discriminator from the format union', () => {
-    expect(REASONING_FORMAT_TYPES).toEqual(['openai-chat', 'openai-responses', 'anthropic', 'gemini', 'ollama', 'none'])
   })
 })
 
@@ -72,6 +65,10 @@ describe('deriveLegacyReasoningFields', () => {
 })
 
 describe('inferReasoningControls (ingest-time heuristics)', () => {
+  it.each(['alibaba/qwen3.8-flash-next', 'qwen3-8-flash-next'])('infers selectable effort tiers for %s', (id) => {
+    expect(inferReasoningControls(id)).toContainEqual({ kind: 'effort', values: ['low', 'medium', 'xhigh'] })
+  })
+
   it.each(['step-5-preview', 'stepfun/step-5-preview', 'STEP-5-PREVIEW', 'StepFun/StEp-5-PrEvIeW'])(
     'infers only the documented effort control for %s',
     (id) => {
@@ -79,10 +76,13 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
     }
   )
 
+  it.each(['step-5', 'stepfun/step-5', 'STEP-5'])('infers five effort tiers for %s', (id) => {
+    expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }])
+  })
+
   // Membership alone does not imply an inferred effort vocabulary.
   it.each([
     'step-router-v1',
-    'step-5',
     'step-5-pro',
     'step-50',
     'other-step-5-preview',
@@ -97,6 +97,12 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
 
   it.each([
     // [id, expected controls]
+    ['swe-2-flash', [{ kind: 'effort', values: ['medium', 'high', 'max'] }]],
+    ['swe-2.1-ultrafast', [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }]],
+    ['recursive/flint-v1.0', [{ kind: 'effort', values: ['low', 'medium', 'high'] }]],
+    ['beam', [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }]],
+    ['sakana/fugu-ultra-v2', [{ kind: 'effort', values: ['high', 'xhigh', 'max'] }]],
+    ['sakana/namazu', [{ kind: 'effort', values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }]],
     ['gpt-5.1', [{ kind: 'effort', values: ['none', 'low', 'medium', 'high'] }]],
     ['gpt-5.2-pro', [{ kind: 'effort', values: ['medium', 'high', 'xhigh'] }]],
     ['o3', [{ kind: 'effort', values: ['low', 'medium', 'high'] }]],
@@ -136,6 +142,11 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
       ]
     ],
     ['glm-4.6', [{ kind: 'toggle' }]],
+    ['glm-5.3', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['glm-5.4', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['glm-5-4', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['z-ai/glm-5.4', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
+    ['glm-5.4-flash', [{ kind: 'effort', values: ['low', 'high', 'max'] }]],
     // MiMo V2.6 UltraSpeed documents the thinking switch; the V2.5 UltraSpeed SKU does not.
     ['mimo-v2.6-pro-ultraspeed', [{ kind: 'toggle' }]],
     ['mimo-v2-6-pro-ultraspeed', [{ kind: 'toggle' }]],
@@ -150,6 +161,10 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
     ['xsparkx2flash', [{ kind: 'toggle' }]],
     ['gemma4:31b', [{ kind: 'toggle' }]],
     ['gemma-4-31b-it', [{ kind: 'toggle' }]],
+    ['mistral-large-4', [{ kind: 'effort', values: ['low', 'medium', 'high'] }]],
+    ['mistral-large-4-0', [{ kind: 'effort', values: ['low', 'medium', 'high'] }]],
+    ['mistral-large-4-0-8', [{ kind: 'effort', values: ['low', 'medium', 'high'] }]],
+    ['mistralai/mistral-large-4-0', [{ kind: 'effort', values: ['low', 'medium', 'high'] }]],
     ['mistral-small-2603', [{ kind: 'effort', values: ['none', 'high'] }]],
     // provider-namespaced ids are normalized before matching
     ['deepseek/deepseek-v4', [{ kind: 'effort', values: ['none', 'low', 'high', 'max'] }]],

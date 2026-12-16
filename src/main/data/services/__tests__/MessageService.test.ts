@@ -1,7 +1,6 @@
 // Load the sibling so it self-registers in the data-service registry (prod loads it via its DataApi handler).
 import '@data/services/TopicService'
 import { rootRow, setupTestDatabase, withRoot } from '@test-helpers/db'
-import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -414,6 +413,23 @@ describe('MessageService', () => {
     })
   })
 
+  it('finds imported messages by their original dates and preserves topic activity', () => {
+    const createdAt = '2025-02-03T09:00:00.125Z'
+    const updatedAt = '2025-02-04T11:30:00.750Z'
+    const topic = topicService.create({ createdAt, lastActivityAt: updatedAt })
+    const message = messageService.create(topic.id, { role: 'user', data: mainText('Hello'), createdAt, updatedAt })
+
+    expect(message).toMatchObject({ createdAt, updatedAt })
+    expect(topicService.getById(topic.id)).toMatchObject({ createdAt, lastActivityAt: updatedAt })
+    const { items } = messageService.listLiveCreatedInRangeMetadataPage({
+      topicId: topic.id,
+      fromMs: Date.parse(createdAt),
+      toMs: Date.parse(updatedAt),
+      limit: 10
+    })
+    expect(items.map((item) => item.id)).toEqual([message.id])
+  })
+
   it('tracks conversation activity independently from metadata and later assistant rewrites', async () => {
     await dbh.db.insert(topicTable).values({
       id: 'topic-activity',
@@ -443,9 +459,16 @@ describe('MessageService', () => {
       expect(topicService.getById('topic-activity').lastActivityAt).toBe('1970-01-01T00:00:02.000Z')
 
       now.mockReturnValue(3_000)
+      notifyDataApiDataChangeMock.mockClear()
       messageService.finalizeAssistantMessage(assistant.id, {
         data: mainText('projection rewrite'),
         status: 'success'
+      })
+      expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toContainEqual({
+        endpoint: '/topics/:topicId/messages',
+        kind: 'projection',
+        routeParams: { topicId: 'topic-activity' },
+        entityIds: [assistant.id]
       })
       topicService.update('topic-activity', { name: 'Renamed' })
 
@@ -806,6 +829,13 @@ describe('MessageService', () => {
         '1970-01-01T00:00:00.200Z',
         '1970-01-01T00:00:00.100Z'
       ])
+      const scopedPage = messageService.listLiveCreatedInRangeMetadataPage({
+        fromMs: 100,
+        toMs: 300,
+        topicId: 'topic-range-a',
+        limit: 10
+      })
+      expect(scopedPage.items.map((message) => message.id)).toEqual(['range-tie-a', 'range-start'])
       for (const metadata of [...firstPage.items, ...secondPage.items]) {
         const entity = messageService.getById(metadata.id)
         expect(metadata).not.toHaveProperty('data')
@@ -1207,9 +1237,44 @@ describe('MessageService', () => {
       expect(page('c2')).toEqual({ ids: ['c1'], nextCursor: undefined })
       expect(() => page('side')).toThrowError(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
     })
+
+    it('returns no nextCursor when the newest page already reaches the first turn', async () => {
+      await dbh.db.insert(topicTable).values({ id: 'topic-full', activeNodeId: 'f2', orderKey: 'full' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-full', [
+          { id: 'f1', parentId: null, topicId: 'topic-full', role: 'user', data: mainText('f1'), status: 'success' },
+          {
+            id: 'f2',
+            parentId: 'f1',
+            topicId: 'topic-full',
+            role: 'assistant',
+            data: mainText('f2'),
+            status: 'success'
+          }
+        ])
+      )
+
+      const result = messageService.getBranchMessages('topic-full', { limit: 2, includeSiblings: false })
+
+      expect(result.items.map((item) => item.message.id)).toEqual(['f1', 'f2'])
+      expect(result.nextCursor).toBeUndefined()
+    })
   })
 
   describe('search', () => {
+    it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
+      const topicId = 'topic-unicode'
+      const text = 'Москва — столица России.'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
@@ -1343,7 +1408,7 @@ describe('MessageService', () => {
             parentId: null,
             topicId: 'topic-search-literal',
             role: 'assistant',
-            data: partsText('Save 50% off today.'),
+            data: partsText('Save 50`%` off today.'),
             status: 'success',
             siblingsGroupId: 0,
             createdAt: 100,
@@ -2314,7 +2379,6 @@ describe('MessageService', () => {
         ])
       )
       const virtualRootId = 'vroot-topic-root-sibling'
-      const beforeWriteTx = MockMainDbServiceUtils.getMockCallCounts().withWriteTx
 
       const sibling = messageService.createSibling('u-root', mainText('edited root prompt'))
 
@@ -2333,7 +2397,6 @@ describe('MessageService', () => {
 
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-root-sibling')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
-      expect(MockMainDbServiceUtils.getMockCallCounts().withWriteTx).toBe(beforeWriteTx + 1)
 
       const branch = messageService.getBranchMessages('topic-root-sibling', { includeSiblings: true })
       expect(branch.items).toHaveLength(1)
@@ -2448,14 +2511,11 @@ describe('MessageService', () => {
         ])
       )
 
-      const beforeWriteTx = MockMainDbServiceUtils.getMockCallCounts().withWriteTx
-
       const sibling = messageService.createSibling('u-follow', mainText('edited follow up'))
 
       expect(sibling.role).toBe('user')
       expect(sibling.parentId).toBe('a-root')
       expect(sibling.status).toBe('success')
-      expect(MockMainDbServiceUtils.getMockCallCounts().withWriteTx).toBe(beforeWriteTx + 1)
 
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-sibling-status')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
@@ -2476,6 +2536,13 @@ describe('MessageService', () => {
       expect(path[1].siblingsGroupId).toBe(1)
       expect(path[1].modelId).toBe(createUniqueModelId('provider-b', 'model-B'))
       expect(path[2].parentId).toBe('m-a2')
+    })
+
+    it('returns only the last messages of the path when asked for a tail', async () => {
+      await seedMultiModelTree()
+
+      expect(messageService.getPathToNode('m-follow', { last: 2 }).map((m) => m.id)).toEqual(['m-a2', 'm-follow'])
+      expect(messageService.getPathToNode('m-follow', { last: 0 })).toEqual([])
     })
 
     it('loads a path longer than the SQLite bound-variable limit', async () => {
@@ -2694,6 +2761,323 @@ describe('MessageService', () => {
 
       expect(message.parentId).toBe(rootId)
     })
+  })
+
+  describe('deleteBranch', () => {
+    const topicId = 'topic-delete-branch'
+
+    async function seedBranch(activeNodeId = 'L') {
+      const rootId = await seedTopicWithRoot(topicId)
+      dbh.db
+        .insert(messageTable)
+        .values([
+          treeRow(topicId, 'P', rootId, 0),
+          treeRow(topicId, 'F', 'P', 1),
+          treeRow(topicId, 'A', 'F', 2),
+          treeRow(topicId, 'B', 'A', 3),
+          treeRow(topicId, 'L', 'B', 4),
+          treeRow(topicId, 'O', 'F', 5)
+        ])
+        .run()
+      dbh.db
+        .update(messageTable)
+        .set({
+          stats: { contextTokens: 42 },
+          compactionSummary: 'retained summary'
+        })
+        .where(inArray(messageTable.id, ['P', 'F', 'O']))
+        .run()
+      topicService.setActiveNode(topicId, activeNodeId)
+      notifyDataApiDataChangeMock.mockClear()
+      return rootId
+    }
+
+    function expectRejected(id: string, expectedTopicId: string, reason?: string, awaitingInputOnly = false) {
+      const before = dbh.sqlite.serialize()
+      notifyDataApiDataChangeMock.mockClear()
+      const run = () =>
+        awaitingInputOnly
+          ? messageService.delete(id, false, 'parent', true)
+          : messageService.deleteBranch(id, expectedTopicId)
+      expect(run).toThrowError(
+        expect.objectContaining({
+          code: reason ? ErrorCode.INVALID_OPERATION : ErrorCode.NOT_FOUND,
+          ...(reason ? { message: expect.stringContaining(reason) } : {})
+        })
+      )
+      expect(dbh.sqlite.serialize().equals(before)).toBe(true)
+      expect(notifyDataApiDataChangeMock.mock.calls).toEqual([])
+    }
+
+    // Catches suffix truncation, ancestor over-deletion, and unintended survivor rewrites.
+    it.each(['L', 'A'])('deletes exactly A, B, L when selecting %s', async (selectedId) => {
+      const rootId = await seedBranch()
+      const retainedIds = [rootId, 'P', 'F', 'O']
+      const before = retainedIds.map((id) => messageService.getById(id))
+      const result = messageService.deleteBranch(selectedId, topicId)
+      expect(result.deletedIds.slice().sort()).toEqual(['A', 'B', 'L'])
+      expect(result.reparentedIds ?? []).toEqual([])
+      for (const id of ['A', 'B', 'L']) {
+        expect(() => messageService.getById(id)).toThrowError(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
+      }
+      expect(retainedIds.map((id) => messageService.getById(id))).toEqual(before)
+      expect(topicService.getById(topicId).activeNodeId).toBe('O')
+      expect(result.newActiveNodeId).toBe('O')
+      expect(messageService.getPathToNode('O').map((row) => row.id)).toEqual(['P', 'F', 'O'])
+    })
+
+    it('rejects a selected subtree with two live leaves without changing any database byte', async () => {
+      await seedBranch()
+      expectRejected('F', topicId, 'select a branch that leads to a single path')
+    })
+
+    it('rejects the only path and keeps its active pointer', async () => {
+      await seedBranch()
+      dbh.db.delete(messageTable).where(eq(messageTable.id, 'O')).run()
+      expectRejected('L', topicId, 'the only conversation path cannot be deleted as a branch')
+      expect(topicService.getById(topicId).activeNodeId).toBe('L')
+    })
+
+    it('rejects the virtual root before reservation validation', async () => {
+      const rootId = await seedBranch()
+      expectRejected(rootId, topicId, 'the virtual root cannot be deleted', true)
+    })
+
+    it('keeps an active node on a retained path unchanged', async () => {
+      await seedBranch('O')
+      const before = topicService.getById(topicId)
+      expect(messageService.deleteBranch('L', topicId).newActiveNodeId).toBeUndefined()
+      expect(topicService.getById(topicId)).toEqual(before)
+      expect(messageService.getById('O').parentId).toBe('F')
+    })
+
+    it('preserves regeneration membership, parents and content down to a single surviving member', async () => {
+      await seedBranch()
+      dbh.db
+        .update(messageTable)
+        .set({ role: 'assistant', siblingsGroupId: 7 })
+        .where(inArray(messageTable.id, ['A', 'O']))
+        .run()
+      dbh.db
+        .insert(messageTable)
+        .values([
+          { ...treeRow(topicId, 'R', 'F', 6), role: 'assistant', siblingsGroupId: 7 },
+          treeRow(topicId, 'R-leaf', 'R', 7),
+          treeRow(topicId, 'O-leaf', 'O', 8)
+        ])
+        .run()
+      const survivors = ['O', 'O-leaf', 'R', 'R-leaf'].map((id) => messageService.getById(id))
+      expect(messageService.deleteBranch('L', topicId).deletedIds.slice().sort()).toEqual(['A', 'B', 'L'])
+      expect(['O', 'O-leaf', 'R', 'R-leaf'].map((id) => messageService.getById(id))).toEqual(survivors)
+      expect(messageService.deleteBranch('R-leaf', topicId).deletedIds.slice().sort()).toEqual(['R', 'R-leaf'])
+      expect(['O', 'O-leaf'].map((id) => messageService.getById(id))).toEqual(survivors.slice(0, 2))
+      expect(messageService.getById('O').siblingsGroupId).toBe(7)
+    })
+
+    it('rejects a pending ancestor even when the selected descendant is complete', async () => {
+      await seedBranch()
+      dbh.db.update(messageTable).set({ status: 'pending' }).where(eq(messageTable.id, 'A')).run()
+      expectRejected('L', topicId, 'a message in this branch is still running')
+    })
+
+    it('rejects an approval-requested tool part on an ancestor', async () => {
+      await seedBranch()
+      const data: MessageData = {
+        parts: [
+          {
+            type: 'tool-fetch_url',
+            toolCallId: 'branch-call',
+            state: 'approval-requested',
+            input: {},
+            approval: { id: 'branch-approval' }
+          }
+        ]
+      }
+      dbh.db.update(messageTable).set({ data }).where(eq(messageTable.id, 'B')).run()
+      expectRejected('L', topicId, 'a message in this branch is still running')
+    })
+
+    it('allows deletion while a retained path is pending', async () => {
+      await seedBranch()
+      dbh.db.update(messageTable).set({ status: 'pending' }).where(eq(messageTable.id, 'O')).run()
+      expect(messageService.deleteBranch('L', topicId).deletedIds.slice().sort()).toEqual(['A', 'B', 'L'])
+      expect(messageService.getById('O')).toMatchObject({ status: 'pending', parentId: 'F' })
+    })
+
+    it('deletes only a reservation and keeps its assistant anchor and other reservation', async () => {
+      const { anchor, awaitingInput } = await seedAwaitingInputBranch(topicId)
+      const reservation = messageService.reserveBranch(anchor.id)
+      const before = [anchor.id, awaitingInput.id].map((id) => messageService.getById(id))
+      const result = messageService.delete(reservation.id, false, 'parent', true)
+      expect(result.deletedIds).toEqual([reservation.id])
+      expect([anchor.id, awaitingInput.id].map((id) => messageService.getById(id))).toEqual(before)
+      expect(() => messageService.getById(reservation.id)).toThrowError(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(topicService.getById(topicId).activeNodeId).toBe(awaitingInput.id)
+    })
+
+    it.each(['content', 'child'])('rejects a reservation that gained %s', async (change) => {
+      const { anchor } = await seedAwaitingInputBranch(topicId)
+      const reservation = messageService.reserveBranch(anchor.id)
+      if (change === 'content') {
+        messageService.update(reservation.id, { data: mainText('filled') })
+      } else {
+        dbh.db
+          .insert(messageTable)
+          .values(treeRow(topicId, 'reservation-child', reservation.id, 0))
+          .run()
+      }
+      expectRejected(reservation.id, topicId, 'the message is no longer an empty user leaf', true)
+    })
+
+    it('deletes an empty reservation on the only path while preserving its ancestors', async () => {
+      const { anchor, awaitingInput } = await seedAwaitingInputBranch(topicId)
+      const before = messageService.getById(anchor.id)
+      expect(messageService.delete(awaitingInput.id, false, 'parent', true)).toMatchObject({
+        deletedIds: [awaitingInput.id],
+        newActiveNodeId: anchor.id
+      })
+      expect(messageService.getById(anchor.id)).toEqual(before)
+      expect(topicService.getById(topicId).activeNodeId).toBe(anchor.id)
+    })
+
+    it('clears the pointer when deleting the only first-turn reservation', async () => {
+      const rootId = await seedTopicWithRoot(topicId)
+      const reservation = messageService.create(topicId, {
+        parentId: rootId,
+        role: 'user',
+        data: { parts: [] },
+        status: 'success'
+      })
+      expect(messageService.delete(reservation.id, false, 'parent', true)).toMatchObject({
+        deletedIds: [reservation.id],
+        newActiveNodeId: null
+      })
+      expect(dbh.db.select().from(topicTable).where(eq(topicTable.id, topicId)).get()?.activeNodeId).toBeNull()
+      expect(messageService.getById(rootId).role).toBe('root')
+    })
+
+    it('rejects wrong-topic, missing and repeated requests without touching either topic', async () => {
+      await seedBranch()
+      const otherRoot = await seedTopicWithRoot('other-topic')
+      const otherTopic = topicService.getById('other-topic')
+      expectRejected('L', 'other-topic')
+      expectRejected('missing', topicId)
+      messageService.deleteBranch('L', topicId)
+      expectRejected('L', topicId)
+      expect(messageService.getById(otherRoot).topicId).toBe('other-topic')
+      expect(topicService.getById('other-topic')).toEqual(otherTopic)
+    })
+
+    it.each(['message', 'topic'])('rejects a trashed %s', async (target) => {
+      await seedBranch()
+      if (target === 'message') {
+        dbh.db.update(messageTable).set({ deletedAt: 999 }).where(eq(messageTable.id, 'L')).run()
+      } else {
+        topicService.delete(topicId)
+      }
+      expectRejected('L', topicId)
+    })
+
+    it.each([false, true])(
+      'rejects cross-topic descendants before mutation (other topic trashed=%s)',
+      async (trashed) => {
+        await seedBranch()
+        await seedTopicWithRoot('other-topic')
+        dbh.db.update(messageTable).set({ topicId: 'other-topic' }).where(eq(messageTable.id, 'B')).run()
+        if (trashed) topicService.delete('other-topic')
+        expectRejected('L', topicId, 'the branch crosses topic boundaries')
+      }
+    )
+
+    it('allows a fork directly under the virtual root without deleting the root', async () => {
+      const rootId = await seedTopicWithRoot(topicId)
+      dbh.db
+        .insert(messageTable)
+        .values([treeRow(topicId, 'first', rootId, 0), treeRow(topicId, 'other', rootId, 1)])
+        .run()
+      expect(messageService.deleteBranch('first', topicId).deletedIds).toEqual(['first'])
+      expect(messageService.getById(rootId).role).toBe('root')
+      expect(messageService.getById('other').parentId).toBe(rootId)
+    })
+
+    it('ignores soft-deleted children when counting leaves and finding the fork', async () => {
+      await seedBranch()
+      dbh.db
+        .insert(messageTable)
+        .values({ ...treeRow(topicId, 'trashed-child', 'A', 6), deletedAt: 999 })
+        .run()
+      expect(messageService.deleteBranch('A', topicId).deletedIds.slice().sort()).toEqual(['A', 'B', 'L'])
+      expect(messageService.getById('O').parentId).toBe('F')
+    })
+
+    // Catches SQLite FK cascade depth and parameter-limit failures across 500-ID chunks.
+    it.each([502, 1101])('deletes a %i-message exclusive chain and keeps the other path', async (length) => {
+      const rootId = await seedTopicWithRoot(topicId)
+      dbh.db
+        .insert(messageTable)
+        .values([treeRow(topicId, 'F', rootId, 0), treeRow(topicId, 'O', 'F', 1)])
+        .run()
+      for (let offset = 0; offset < length; offset += 100) {
+        dbh.db
+          .insert(messageTable)
+          .values(
+            Array.from({ length: Math.min(100, length - offset) }, (_, index) => {
+              const i = offset + index
+              return treeRow(topicId, `deep-${i}`, i === 0 ? 'F' : `deep-${i - 1}`, i + 2)
+            })
+          )
+          .run()
+      }
+      topicService.setActiveNode(topicId, `deep-${length - 1}`)
+      const result = messageService.deleteBranch(`deep-${length - 1}`, topicId)
+      expect(result.deletedIds.slice().sort()).toEqual(Array.from({ length }, (_, i) => `deep-${i}`).sort())
+      expect(
+        dbh.db
+          .select({ id: messageTable.id })
+          .from(messageTable)
+          .all()
+          .map((row) => row.id)
+          .sort()
+      ).toEqual(['F', 'O', rootId].sort())
+      expect(messageService.getById('O').parentId).toBe('F')
+      expect(topicService.getById(topicId).activeNodeId).toBe('O')
+    })
+
+    it.each(['L', 'O'])(
+      'publishes the committed deleted IDs and conditional topic effects (active=%s)',
+      async (activeId) => {
+        await seedBranch(activeId)
+        notifyDataApiDataChangeMock.mockImplementationOnce(() => {
+          expect(dbh.sqlite.inTransaction).toBe(false)
+          expect(() => messageService.getById('A')).toThrowError(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
+          expect(messageService.getById('O').parentId).toBe('F')
+          expect(topicService.getById(topicId).activeNodeId).toBe('O')
+        })
+        const result = messageService.deleteBranch('L', topicId)
+        expect(notifyDataApiDataChangeMock.mock.calls).toEqual([
+          [
+            [
+              {
+                endpoint: '/topics/:topicId/messages',
+                kind: 'membership',
+                routeParams: { topicId },
+                entityIds: result.deletedIds
+              },
+              { endpoint: '/topics/:topicId/tree', routeParams: { topicId }, entityIds: result.deletedIds },
+              { endpoint: '/messages/:id', entityIds: result.deletedIds },
+              ...(activeId === 'L'
+                ? [
+                    { endpoint: '/topics', kind: 'projection', entityIds: [topicId] },
+                    { endpoint: '/topics/:id', routeParams: { id: topicId }, entityIds: [topicId] }
+                  ]
+                : [])
+            ]
+          ]
+        ])
+      }
+    )
   })
 
   describe('delete — chain longer than the SQLite trigger-recursion limit', () => {
@@ -4092,5 +4476,48 @@ describe('MessageService', () => {
       expect(duplicate?.alreadySettledApprovalIds).toEqual(['ap-a'])
       expect(stateOf(duplicate?.parts, 'ap-a')).toBe('approval-responded')
     })
+  })
+
+  it('keeps frozen author refs through placeholder, edit, finalization and retry, then cascades on delete', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000aa02'
+    const topicId = 'avatar-history'
+    await seedFileEntry(fileId)
+    await seedTopicWithRoot(topicId)
+    const snapshot = {
+      id: 'author',
+      name: 'Author',
+      emoji: '🌟',
+      avatarFileId: fileId,
+      model: { id: 'm', name: 'M', provider: 'p' }
+    }
+    const readRefs = (id: string) =>
+      dbh.db
+        .select({ fileEntryId: chatMessageFileRefTable.fileEntryId, role: chatMessageFileRefTable.role })
+        .from(chatMessageFileRefTable)
+        .where(eq(chatMessageFileRefTable.sourceId, id))
+        .all()
+    const expected = [{ fileEntryId: fileId, role: 'author_avatar' }]
+    const created = messageService.create(topicId, {
+      role: 'assistant',
+      data: mainText('initial'),
+      messageSnapshot: snapshot
+    })
+    expect(readRefs(created.id)).toEqual(expected)
+    const { placeholders } = messageService.createUserMessageWithPlaceholders({
+      topicId,
+      userMessage: { mode: 'create', dto: { role: 'user', data: mainText('Q') } },
+      placeholders: [{ role: 'assistant', data: mainText(''), messageSnapshot: snapshot }]
+    })
+    const id = placeholders[0].id
+    expect(readRefs(id)).toEqual(expected)
+    messageService.update(id, { data: mainText('edited') })
+    expect(readRefs(id)).toEqual(expected)
+    messageService.finalizeAssistantMessage(id, { data: mainText('failed'), status: 'error' })
+    expect(readRefs(id)).toEqual(expected)
+    messageService.resetAssistantForRetry(id)
+    expect(readRefs(id)).toEqual(expected)
+    expect(messageService.getById(id).messageSnapshot).toEqual(snapshot)
+    messageService.delete(id)
+    expect(readRefs(id)).toEqual([])
   })
 })

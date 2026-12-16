@@ -1,3 +1,5 @@
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -10,8 +12,15 @@ import type {
   ReactNode
 } from 'react'
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  defineUiPlugin,
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
+import { agentRightPanelSlot, type DiffReviewTarget, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -19,20 +28,30 @@ import {
   HoverCardTrigger as RealHoverCardTrigger
 } from '@cherrystudio/ui/components'
 import type * as ArtifactPanePath from '@renderer/components/chat/panes/artifactPanePath'
-import { useRightPanelState } from '@renderer/components/chat/panes/Shell'
+import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
+import type * as CommandComponents from '@renderer/components/command'
+import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
+import type { StyledDiffViewProps } from '@renderer/components/diff/StyledDiffView'
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
+import type * as CommandHooks from '@renderer/hooks/command'
+import type * as RendererIpc from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import type { FileLocation } from '@renderer/types/fileLocation'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { EventPayload } from '@shared/ipc/types'
 import type { AbsoluteFilePath, PhysicalFileMetadata } from '@shared/types/file'
-import { TreeDir, TreeDirRoot } from '@shared/utils/file'
+import { TreeDirRoot } from '@shared/utils/file'
 
 import type * as AgentRightPaneProjection from '../agentRightPaneProjection'
 
 const {
+  desktopState,
   backgroundTasksState,
   buildAgentToolFlowProjectionMock,
   fileSessionDiscardMock,
@@ -52,6 +71,11 @@ const {
   uiMockState,
   useAgentMessageListProviderValueMock
 } = vi.hoisted(() => ({
+  desktopState: {
+    controls: [] as ComputerUseControl[],
+    pending: new Set<string>(),
+    stopApp: vi.fn()
+  },
   backgroundTasksState: { value: [] as AgentSessionBackgroundTask[] },
   buildAgentToolFlowProjectionMock: vi.fn(),
   fileSessionDiscardMock: vi.fn(),
@@ -84,6 +108,10 @@ const {
   webviewBrowserMock: vi.fn(),
   uiMockState: { useRealHoverCard: false },
   useAgentMessageListProviderValueMock: vi.fn()
+}))
+
+vi.mock('@renderer/hooks/agent/useAgentDesktopControls', () => ({
+  useAgentDesktopControls: () => ({ ...desktopState, loading: false, failed: false })
 }))
 
 vi.mock('../agentRightPaneProjection', async (importActual) => {
@@ -205,10 +233,6 @@ vi.mock('@renderer/components/chat/primitives', async (importActual) => ({
   EmptyState: () => <div data-testid="empty-state" />
 }))
 
-vi.mock('@renderer/components/chat/agent/AgentContextUsageSummary', () => ({
-  AgentContextUsageSummary: () => <div data-testid="context-usage" />
-}))
-
 vi.mock('@renderer/components/chat/messages/MessageList', () => ({
   default: () => <div data-testid="message-list" />
 }))
@@ -234,61 +258,162 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   )
 }))
 
-vi.mock('@renderer/ipc', async (importOriginal) => ({
-  ...(await importOriginal()),
-  ipcApi: { request: ipcRequestMock }
+vi.mock('@renderer/ipc', async (importActual) => ({
+  ...(await importActual<typeof RendererIpc>()),
+  ipcApi: {
+    ...(await importActual<typeof RendererIpc>()).ipcApi,
+    request: (route: string, ...args: unknown[]) => {
+      if (route === 'terminal.list') return Promise.resolve({ resources: [], truncated: false })
+      if (route === 'terminal.cleanup.status') return Promise.resolve({ count: 0 })
+      return ipcRequestMock(route, ...args)
+    }
+  }
+}))
+
+vi.mock('@renderer/components/diff/StyledDiffView', () => ({
+  StyledDiffView: ({ source, onLineComment }: StyledDiffViewProps) => {
+    const filePath = source.kind === 'file-diff' ? source.fileDiff.name : source.filePath
+    const body =
+      source.kind === 'hunks'
+        ? source.hunks.map((h) => `${h.oldString ?? ''}->${h.newString ?? ''}`).join('|')
+        : source.kind === 'patch'
+          ? source.patch
+          : source.kind === 'contents'
+            ? `${source.oldContents}=>${source.newContents}`
+            : source.fileDiff.name
+    return (
+      <div data-testid="mock-styled-diff-view" data-file-path={filePath}>
+        <span>{body}</span>
+        {onLineComment ? (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'file',
+                  side: 'additions',
+                  startLine: 2,
+                  endLine: 3,
+                  lines: 'const a = 2',
+                  comment: 'Check edge case'
+                })
+              }>
+              Submit diff comment
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'excerpt',
+                  side: 'additions',
+                  lines: 'const x = newExpr()',
+                  comment: 'Check offset-less snippet'
+                })
+              }>
+              Submit excerpt comment
+            </button>
+          </>
+        ) : null}
+      </div>
+    )
+  }
 }))
 
 vi.mock('@renderer/services/toast', () => ({
-  toast: { error: toastErrorMock }
+  toast: { error: toastErrorMock, closeToast: vi.fn() }
 }))
 
 vi.mock('@renderer/utils/filePath', () => ({
-  resolveInlineFilePath: (path: string) => path
+  expandHomeRelativePath: (path: string) => path
 }))
 
 vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
   ArtifactPaneView: ({
     editMode,
+    fileTabs,
+    onActivateFileTab,
+    onCloseFileTab,
+    onRetainFileTab,
     onEditModeChange,
-    headerVariant,
     onPreviewClose,
+    onSearchKeywordChange,
     onSelectedFileChange,
     paneActions,
     paneTitle,
     previewFileSelection,
+    searchKeyword,
     selectedFile
   }: {
     editMode?: 'preview' | 'edit'
+    fileTabs?: Array<{ workspacePath: string; filePath: string }>
+    onActivateFileTab?: (tab: { workspacePath: string; filePath: string }) => void
+    onCloseFileTab?: (tab: { workspacePath: string; filePath: string }) => Promise<boolean>
+    onRetainFileTab?: (tab: { workspacePath: string; filePath: string } | null) => void
     onEditModeChange?: (mode: 'preview' | 'edit') => void
-    headerVariant?: 'overlay' | 'pane'
     onPreviewClose?: () => void
+    onSearchKeywordChange?: (keyword: string) => void
     onSelectedFileChange: (file: string | null) => void
     paneActions?: ReactNode
     paneTitle?: ReactNode
-    previewFileSelection?: { workspacePath: string; filePath: string } | null
+    previewFileSelection?: { workspacePath: string; filePath: string; location?: FileLocation } | null
+    searchKeyword?: string
     selectedFile: string | null
   }) => {
     const navigation = useOptionalFilePreviewNavigation()
 
     return (
-      <div data-testid="artifact-pane" data-edit-mode={editMode} data-selected-file={selectedFile ?? ''}>
-        {headerVariant === 'pane' ? (
-          <div data-testid="artifact-pane-header">
-            {previewFileSelection ? (
-              <button type="button" aria-label="common.back" onClick={onPreviewClose}>
-                back
-              </button>
-            ) : null}
-            <span data-testid="artifact-pane-header-title">{previewFileSelection?.filePath ?? paneTitle}</span>
-            {paneActions}
+      <div
+        data-testid="artifact-pane"
+        data-edit-mode={editMode}
+        data-source-location={JSON.stringify(previewFileSelection?.location ?? null)}
+        data-search-keyword={searchKeyword}
+        data-selected-file={selectedFile ?? ''}>
+        <div data-testid="artifact-pane-header">
+          {previewFileSelection ? (
+            <button type="button" aria-label="common.back" onClick={onPreviewClose}>
+              back
+            </button>
+          ) : null}
+          <span data-testid="artifact-pane-header-title">{previewFileSelection?.filePath ?? paneTitle}</span>
+          <div role="tablist">
+            {fileTabs?.map((tab) => (
+              <span key={tab.filePath} role="tab" aria-selected={tab.filePath === previewFileSelection?.filePath}>
+                <button type="button" onClick={() => onActivateFileTab?.(tab)}>
+                  {tab.filePath}
+                </button>
+                <button type="button" aria-label={`close ${tab.filePath}`} onClick={() => onCloseFileTab?.(tab)}>
+                  x
+                </button>
+                <button
+                  type="button"
+                  aria-label={`close others ${tab.filePath}`}
+                  onClick={() => onRetainFileTab?.(tab)}>
+                  o
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              aria-label="close sequentially"
+              onClick={async () => {
+                for (const tab of fileTabs ?? []) await onCloseFileTab?.(tab)
+              }}>
+              batch
+            </button>
+            <button type="button" aria-label="close all" onClick={() => onRetainFileTab?.(null)}>
+              a
+            </button>
           </div>
-        ) : null}
+          {paneActions}
+        </div>
         <button type="button" onClick={() => onSelectedFileChange('README.md')}>
           select README.md
         </button>
         <button type="button" onClick={() => onSelectedFileChange('src/deep.ts')}>
           select src/deep.ts
+        </button>
+        <button type="button" onClick={() => onSearchKeywordChange?.('deep')}>
+          search deep
         </button>
         <button type="button" onClick={() => onEditModeChange?.('edit')}>
           edit
@@ -302,11 +427,6 @@ vi.mock('@renderer/components/chat/panes/ArtifactPane', async () => ({
             <button type="button" onClick={() => navigation?.openFile('/workspace/DESIGN.md' as AbsoluteFilePath)}>
               open Markdown file link
             </button>
-            {headerVariant === 'pane' ? null : (
-              <button type="button" onClick={onPreviewClose}>
-                close
-              </button>
-            )}
           </div>
         )}
       </div>
@@ -394,12 +514,10 @@ vi.mock('../AgentBrowserView', () => ({
   }
 }))
 
-vi.mock('@renderer/components/command', () => ({
+vi.mock('@renderer/components/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof CommandComponents>()),
+  CommandShortcut: () => null,
   CommandTooltip: ({ children }: PropsWithChildren) => <>{children}</>
-}))
-
-vi.mock('@renderer/components/Scrollbar', () => ({
-  default: ({ children, ...props }: ComponentProps<'div'>) => <div {...props}>{children}</div>
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', async () => ({
@@ -408,10 +526,6 @@ vi.mock('@renderer/data/hooks/usePreference', async () => ({
 
 vi.mock('@renderer/hooks/agent/useAgentSessionCompaction', () => ({
   useAgentSessionCompaction: () => ({ status: 'idle' })
-}))
-
-vi.mock('@renderer/hooks/agent/useAgentSessionContextUsage', () => ({
-  useAgentSessionContextUsage: () => ({ percentage: null, usage: null })
 }))
 
 vi.mock('@renderer/hooks/agent/useAgentSessionBackgroundTasks', () => ({
@@ -425,13 +539,15 @@ vi.mock('@renderer/hooks/agent/useAgentSessionStreamStatuses', () => ({
     new Map(sessionIds.map((sessionId) => [sessionId, { isPending: true, status: 'streaming' }]))
 }))
 
-vi.mock('@renderer/hooks/command', () => ({
+vi.mock('@renderer/hooks/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof CommandHooks>()),
   useCommandHandler: useCommandHandlerMock
 }))
 
 vi.mock('@renderer/hooks/tab', () => ({
   useCurrentTabId: () => null,
-  useIsActiveTab: () => true
+  useIsActiveTab: () => true,
+  useOptionalTabsContext: () => null
 }))
 
 vi.mock('@renderer/hooks/useFileSize', () => ({
@@ -470,7 +586,7 @@ vi.mock('motion/react', () => ({
 const stableT = (key: string, values?: Record<string, unknown>) =>
   key === 'agent.right_pane.status.task_progress_compact' ? `Step ${values?.current}/${values?.total}` : key
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: stableT })
+  useTranslation: () => ({ t: stableT, i18n: { resolvedLanguage: 'en-US' } })
 }))
 
 import { AgentRightPane, AgentTaskProgressCapsule, useAgentRightPaneActions } from '../AgentRightPane'
@@ -480,29 +596,20 @@ let browserOpenListener: (payload: EventPayload<'browser.pane.open_requested'>) 
 
 type TestAgentRightPaneProps = ComponentProps<typeof AgentRightPane.Scope>
 
-function createTaskPart(sequence: number, subject: string, activeForm?: string): CherryMessagePart {
-  return {
-    type: 'dynamic-tool',
-    toolCallId: `task-create-${sequence}`,
-    toolName: 'TaskCreate',
-    state: 'input-available',
-    input: { subject, activeForm }
-  } as unknown as CherryMessagePart
-}
-
-function updateTaskPart(
-  sequence: number,
-  taskId: string,
-  status: 'completed' | 'in_progress',
-  activeForm?: string
+function planPart(
+  entries: Array<{
+    id?: string
+    content: string
+    status: 'pending' | 'in_progress' | 'completed' | 'error'
+    activeForm?: string
+  }>,
+  id = 'task-plan'
 ): CherryMessagePart {
   return {
-    type: 'dynamic-tool',
-    toolCallId: `task-update-${sequence}`,
-    toolName: 'TaskUpdate',
-    state: 'input-available',
-    input: { taskId, status, activeForm }
-  } as unknown as CherryMessagePart
+    type: 'data-agent-plan',
+    id,
+    data: { entries }
+  }
 }
 
 function createTaskMessages(parts: CherryMessagePart[], status: 'pending' | 'success'): CherryUIMessage[] {
@@ -525,6 +632,41 @@ function TestAgentRightPane({
       {children}
     </AgentRightPane.Scope>
   )
+}
+
+function openWorkbenchToolSync(toolId: 'files' | 'changes' | 'browser' | 'terminal' | 'trace') {
+  const pin = screen.queryByTestId(`workbench-pin-${toolId}`)
+  if (pin) {
+    fireEvent.click(pin)
+    return
+  }
+  if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+    const toggle = screen.getByTestId('agent-workbench-toggle')
+    if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle)
+    if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+      fireEvent.click(screen.getByTestId('agent-resources-plus'))
+    }
+  }
+  fireEvent.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))
+}
+
+async function openWorkbenchTool(
+  user: ReturnType<typeof userEvent.setup>,
+  toolId: 'files' | 'changes' | 'browser' | 'terminal' | 'trace'
+) {
+  const pin = screen.queryByTestId(`workbench-pin-${toolId}`)
+  if (pin) {
+    await user.click(pin)
+    return
+  }
+  if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+    const toggle = screen.getByTestId('agent-workbench-toggle')
+    if (toggle.getAttribute('aria-pressed') !== 'true') await user.click(toggle)
+    if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+      await user.click(screen.getByTestId('agent-resources-plus'))
+    }
+  }
+  await user.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))
 }
 
 function OpenFlowButton({
@@ -552,11 +694,19 @@ function ArtifactCapabilityProbe() {
   return <output data-testid="can-open-artifact-file">{String(canOpenArtifactFile)}</output>
 }
 
-function OpenArtifactButton({ path = 'report.md' }: { path?: string }) {
+function OpenArtifactButton({
+  path = 'report.md',
+  location,
+  label = 'open artifact'
+}: {
+  path?: string
+  location?: FileLocation
+  label?: string
+}) {
   const { openArtifactFile } = useAgentRightPaneActions()
   return (
-    <button type="button" onClick={() => openArtifactFile(path)}>
-      open artifact
+    <button type="button" onClick={() => openArtifactFile(path, location)}>
+      {label}
     </button>
   )
 }
@@ -614,7 +764,7 @@ function renderStatusTasks(tasks: StatusTaskFixture[], { openPanel = true }: { o
           taskId: task.id,
           status: task.status,
           title: task.title,
-          taskType: task.taskType,
+          taskType: task.taskType ?? 'subagent',
           toolUseId: task.toolUseId
         }
       }) as unknown as CherryMessagePart
@@ -629,7 +779,8 @@ function renderStatusTasks(tasks: StatusTaskFixture[], { openPanel = true }: { o
   )
 
   if (openPanel) {
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
   }
 }
 
@@ -681,8 +832,15 @@ describe('AgentRightPane', () => {
     handler?.()
   }
 
+  beforeAll(() => {
+    installDndDomStubs()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUseCacheUtils.resetMocks()
+    desktopState.controls = []
+    desktopState.pending = new Set()
     mockUsePreference.mockImplementation(defaultPreferenceImplementation)
     MockUsePreferenceUtils.setPreferenceValue('app.browser.auto_open_panel', true)
     vi.spyOn(window.api.ipcApi, 'on').mockImplementation((event, listener) => {
@@ -690,16 +848,21 @@ describe('AgentRightPane', () => {
       return vi.fn()
     })
     // Leaving a dirty file saves first; the leave-dialog flows below need that save to fail, synchronously.
-    fileSessionFlushMock.mockImplementation(
-      () =>
-        ({ then: (_: unknown, onRejected: (error: Error) => void) => onRejected(new Error('save failed')) }) as never
-    )
+    fileSessionFlushMock.mockImplementation(() => {
+      const failed = {
+        then: (_: unknown, onRejected?: (error: Error) => void) => onRejected?.(new Error('save failed')),
+        catch: (onRejected: (error: Error) => void) => failed.then(undefined, onRejected)
+      }
+      return failed as never
+    })
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', true)
     MockUsePreferenceUtils.setPreferenceValue('app.browser.open_links_in_browser', false)
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', true)
     uiMockState.useRealHoverCard = false
     ipcRequestMock.mockImplementation(async (route: string) => {
-      if (route === 'ai.tool.get_result') return { found: true, output: 'Loaded flow result' }
+      if (route === 'ai.tool.get_result') return { status: 'ready', purpose: 'preview', output: 'Loaded flow result' }
+      if (route === 'ai.projection.attach') return null
       return {
         kind: 'file',
         type: 'text',
@@ -727,10 +890,170 @@ describe('AgentRightPane', () => {
     }))
   })
 
+  it('requests a missing context reading without showing a context row', async () => {
+    const user = userEvent.setup()
+    render(
+      <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
+      </TestAgentRightPane>
+    )
+
+    expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.agent.session.refresh_context_usage', expect.anything())
+
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+
+    expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.refresh_context_usage', { sessionId: 'session-a' })
+    expect(screen.queryByRole('button', { name: 'agent.right_pane.info.context' })).not.toBeInTheDocument()
+  })
+
+  it.each([{ tokens: 0, precision: 'reported' } as const, undefined])(
+    'shows context in session details only when used tokens are known (%j)',
+    async (used) => {
+      MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('session-a'), {
+        sessionId: 'session-a',
+        result: {
+          status: 'confirmed',
+          value: { model: 'test-model', revision: 'r1', basis: 'current-context', contextWindow: 100_000, used }
+        }
+      })
+      const user = userEvent.setup()
+      render(
+        <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
+          <AgentRightPane.Shortcuts />
+        </TestAgentRightPane>
+      )
+
+      await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+
+      const context = screen.queryByRole('button', { name: 'agent.right_pane.info.context' })
+      if (used) expect(context).toHaveTextContent('0%')
+      else expect(context).not.toBeInTheDocument()
+    }
+  )
+
+  it('navigates repeatedly within one file and clears locations for a plain open', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <OpenArtifactButton path="source.ts" location={{ line: 42 }} label="line 42" />
+        <OpenArtifactButton path="source.ts" location={{ line: 7, endLine: 9 }} label="lines 7-9" />
+        <OpenArtifactButton path="source.ts" label="plain" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    for (const [label, location] of [
+      ['line 42', { line: 42 }],
+      ['lines 7-9', { line: 7, endLine: 9 }],
+      ['line 42', { line: 42 }],
+      ['plain', null]
+    ] as const) {
+      await userEvent.click(screen.getByRole('button', { name: label }))
+      await waitFor(() =>
+        expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-source-location', JSON.stringify(location))
+      )
+    }
+    expect(screen.getAllByRole('tab')).toHaveLength(1)
+  })
+
+  it('opens located HTML in the file pane instead of the browser', async () => {
+    resolveArtifactPaneFileSelectionMock.mockReturnValue({ workspacePath: '/workspace', filePath: 'artifact.html' })
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <OpenArtifactButton path="artifact.html" location={{ line: 42 }} />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'open artifact' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-source-location', JSON.stringify({ line: 42 }))
+    )
+    expect(screen.queryByTestId('webview-browser')).not.toBeInTheDocument()
+  })
+
+  it('keeps the current source location and draft when a dirty-file transition is canceled', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', false)
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    const pane = () => (
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <OpenArtifactButton path="current.ts" location={{ line: 42 }} label="current" />
+        <OpenArtifactButton path="next.ts" location={{ line: 7 }} label="next" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const view = render(pane())
+    await userEvent.click(screen.getByRole('button', { name: 'current' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-source-location', JSON.stringify({ line: 42 }))
+    )
+    fileSessionState.isDirty = true
+    view.rerender(pane())
+    await userEvent.click(screen.getByRole('button', { name: 'next' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.edit.leave.keep_editing' }))
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', 'current.ts')
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-source-location', JSON.stringify({ line: 42 }))
+    expect(fileSessionDiscardMock).not.toHaveBeenCalled()
+  })
+
+  it('ignores obsolete file metadata when a newer located link has opened', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    const old = Promise.withResolvers<PhysicalFileMetadata>()
+    ipcRequestMock.mockImplementation((route: string, handle: { path?: string }) =>
+      route === 'file.get_metadata' && handle?.path?.endsWith('old.ts')
+        ? old.promise
+        : Promise.resolve({ kind: 'file', type: 'text', size: 1 })
+    )
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <OpenArtifactButton path="old.ts" location={{ line: 42 }} label="old" />
+        <OpenArtifactButton path="new.ts" location={{ line: 7 }} label="new" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'old' }))
+    await userEvent.click(screen.getByRole('button', { name: 'new' }))
+    await waitFor(() => expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', 'new.ts'))
+    await act(async () => old.resolve({ kind: 'file', type: 'text', size: 1 } as PhysicalFileMetadata))
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', 'new.ts')
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-source-location', JSON.stringify({ line: 7 }))
+  })
+
   it('activates the first attachment preview after metadata resolves in an empty system workspace', async () => {
     const user = userEvent.setup()
     const metadata = Promise.withResolvers<PhysicalFileMetadata>()
-    ipcRequestMock.mockReturnValueOnce(metadata.promise)
+    const request = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation((route: string, ...args: unknown[]) =>
+      route === 'file.get_metadata' ? metadata.promise : request?.(route, ...args)
+    )
     render(
       <TestAgentRightPane
         sessionId="session-a"
@@ -804,18 +1127,21 @@ describe('AgentRightPane', () => {
     const pane = (browserEnabled: boolean) => (
       <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
         <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
+        <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
     const view = render(pane(true))
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeVisible()
+    fireEvent.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.getByTestId('workbench-tool-tile-browser')).toBeVisible()
     view.rerender(pane(false))
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.browser' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-tool-tile-browser')).not.toBeInTheDocument()
     view.rerender(pane(true))
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeVisible()
+    expect(screen.getByTestId('workbench-tool-tile-browser')).toBeVisible()
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
     view.unmount()
     render(pane(true))
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.browser' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.queryByTestId('workbench-tool-tile-browser')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -851,14 +1177,52 @@ describe('AgentRightPane', () => {
     }
   })
 
+  it.each(['missing-completion', 'completed-update', 'empty-list', 'no-tools'] as const)(
+    'hides a settled task plan without inventing completion (%s)',
+    (scenario) => {
+      uiMockState.useRealHoverCard = true
+      const initial =
+        scenario === 'no-tools'
+          ? []
+          : [planPart([{ id: '1', content: 'Inspect setup', status: 'in_progress', activeForm: 'Inspecting setup' }])]
+      const pane = (parts: CherryMessagePart[], status: 'pending' | 'success') => (
+        <TestAgentRightPane
+          sessionId="diagnostic-24240"
+          messages={createTaskMessages(parts, status)}
+          partsByMessageId={{ m1: parts }}>
+          <AgentTaskProgressCapsule />
+        </TestAgentRightPane>
+      )
+      const view = render(pane(initial, 'pending'))
+      if (scenario !== 'no-tools') expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0')
+      const settled =
+        scenario === 'completed-update'
+          ? [planPart([{ id: '1', content: 'Inspect setup', status: 'completed', activeForm: 'Inspecting setup' }])]
+          : scenario === 'empty-list'
+            ? [...initial, planPart([])]
+            : initial
+      const parts: CherryMessagePart[] = [...settled, { type: 'text', text: 'All done.', state: 'done' }]
+      view.rerender(pane(parts, 'success'))
+      expect(screen.queryByRole('progressbar')).toBeNull()
+      view.unmount()
+      render(pane(parts, 'success'))
+      expect(screen.queryByRole('progressbar')).toBeNull()
+    }
+  )
+
   it('opens the current task plan from hover and keyboard focus, then hides it after completion', async () => {
     uiMockState.useRealHoverCard = true
     const user = userEvent.setup()
     const parts = [
-      createTaskPart(1, 'Collect context'),
-      createTaskPart(2, 'Build a capsule with a long wrapping task title'),
-      updateTaskPart(1, '1', 'completed'),
-      updateTaskPart(2, '2', 'in_progress', 'Building capsule')
+      planPart([
+        { id: '1', content: 'Collect context', status: 'completed' },
+        {
+          id: '2',
+          content: 'Build a capsule with a long wrapping task title',
+          status: 'in_progress',
+          activeForm: 'Building capsule'
+        }
+      ])
     ]
     const messages = createTaskMessages(parts, 'pending')
 
@@ -876,7 +1240,7 @@ describe('AgentRightPane', () => {
 
     expect(progress).toHaveAttribute('aria-valuenow', '1')
     expect(progress).toHaveAttribute('aria-valuemax', '2')
-    expect(screen.getByTestId('circular-progress')).toHaveAttribute('data-value', '50')
+
     expect(screen.queryByTestId('agent-task-progress-details')).toBeNull()
 
     await user.hover(progressLabel)
@@ -889,7 +1253,12 @@ describe('AgentRightPane', () => {
     expect(document.activeElement).toHaveTextContent('Step 2/2')
     expect(within(await screen.findByTestId('agent-task-progress-details')).getByText('Building capsule')).toBeVisible()
 
-    const completedParts = [...parts, updateTaskPart(3, '2', 'completed')]
+    const completedParts = [
+      planPart([
+        { id: '1', content: 'Collect context', status: 'completed' },
+        { id: '2', content: 'Build a capsule with a long wrapping task title', status: 'completed' }
+      ])
+    ]
     const completedMessages = createTaskMessages(completedParts, 'success')
 
     view.rerender(
@@ -902,13 +1271,18 @@ describe('AgentRightPane', () => {
 
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    expect(within(screen.getByTestId('right-pane')).queryByText('Collect context')).toBeNull()
+    expect(screen.queryByText('Collect context')).toBeNull()
   })
 
   it('infers the first pending task as active only while the assistant turn is running', () => {
-    const parts = [createTaskPart(1, 'Collect context', 'Collecting context'), createTaskPart(2, 'Build capsule')]
+    const parts = [
+      planPart([
+        { id: '1', content: 'Collect context', status: 'pending', activeForm: 'Collecting context' },
+        { id: '2', content: 'Build capsule', status: 'pending' }
+      ])
+    ]
     const messages = createTaskMessages(parts, 'pending')
 
     const view = render(
@@ -930,48 +1304,60 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    expect(within(screen.getByTestId('agent-task-progress-details')).getByText('Collect context')).toBeInTheDocument()
-    expect(screen.queryByText('Collecting context')).toBeNull()
+    expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
-  it('uses a title header and keeps stable shortcuts available while the pane is open', () => {
+  it('opens details without claiming the work panel and preserves the files shortcut', () => {
+    render(
+      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const toggle = screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+    fireEvent.click(toggle)
+    expect(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeInTheDocument()
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    fireEvent.click(toggle)
+    openWorkbenchToolSync('files')
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
+    expect(screen.getByTestId('artifact-pane')).toBeInTheDocument()
+  })
+
+  it('keeps the profile pane and the session details card mutually exclusive', () => {
+    function OpenProfileButton() {
+      const actions = useRightPanelActions()
+      return (
+        <button type="button" onClick={() => actions.tryOpen('profile')}>
+          open profile
+        </button>
+      )
+    }
     render(
       <TestAgentRightPane
-        resourcePane={{ node: <div data-testid="resource-list">Resources</div>, label: 'agent.session.list.title' }}
+        agentId="agent-a"
         sessionId="session-a"
         workspacePath="/workspace"
         messages={[]}
         partsByMessageId={{}}>
         <AgentRightPane.Shortcuts />
         <AgentRightPane.Viewport />
+        <OpenProfileButton />
+        <ActivePanelProbe />
       </TestAgentRightPane>
     )
+    const detailsToggle = screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
 
-    expect(screen.queryByRole('button', { name: 'agent.session.list.title' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'trace.label' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeInTheDocument()
-    expect(screen.getByTestId('status-shortcut-preview')).toBeInTheDocument()
+    fireEvent.click(detailsToggle)
+    expect(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeInTheDocument()
 
-    const statusShortcut = document.querySelector('[data-shell-tab-shortcut="status"]')
-    expect(statusShortcut).toBeInTheDocument()
-    expect(statusShortcut).toHaveAttribute('data-hover-card-trigger', 'true')
-
-    fireEvent.click(statusShortcut as HTMLElement)
-
+    fireEvent.click(screen.getByRole('button', { name: 'open profile' }))
+    expect(screen.getByTestId('active-panel')).toHaveTextContent('profile')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('agent.right_pane.tabs.status')
-    expect(document.querySelector('button[data-state="open"]')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'common.close' })).toBeNull()
-    expect(screen.queryByTestId('status-shortcut-preview')).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeNull()
 
-    const activeStatusShortcut = document.querySelector('[data-shell-tab-shortcut="status"]')
-    expect(activeStatusShortcut).toBeInTheDocument()
-    expect(activeStatusShortcut).toHaveAttribute('aria-pressed', 'true')
-
-    fireEvent.click(activeStatusShortcut as HTMLElement)
-
+    fireEvent.click(detailsToggle)
+    expect(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeInTheDocument()
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
   })
 
@@ -984,7 +1370,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-security-profile', 'agent-browser')
@@ -1003,7 +1389,7 @@ describe('AgentRightPane', () => {
           <AgentRightPane.Viewport />
         </TestAgentRightPane>
       )
-      fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+      openWorkbenchToolSync('browser')
       const onAnnotationSaved = webviewBrowserMock.mock.calls.at(-1)?.[0]?.onAnnotationSaved as
         | ((payload: WebviewAnnotationSavedPayload) => void)
         | undefined
@@ -1110,7 +1496,7 @@ describe('AgentRightPane', () => {
       $deferredToolResult: deferredToolResult
     })
     const message = createPreviewMessage('m-existing-deferred', [part])
-    const result = createDeferredPromise<{ found: true; output: string }>()
+    const result = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
     ipcRequestMock.mockReturnValue(result.promise)
     resolveArtifactPaneFileSelectionMock.mockReturnValue({
       workspacePath: '/workspace',
@@ -1129,8 +1515,12 @@ describe('AgentRightPane', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredToolResult))
-    await act(async () => result.resolve({ found: true, output: 'Ready at http://localhost:6750/' }))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
+    )
+    await act(async () =>
+      result.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:6750/' })
+    )
 
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
   })
@@ -1144,7 +1534,7 @@ describe('AgentRightPane', () => {
         messageId: `m-${kind}-initial-history`,
         toolCallId: `bash-${kind}-initial-history`
       }
-      const result = createDeferredPromise<{ found: true; output: string }>()
+      const result = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
       if (kind === 'deferred') ipcRequestMock.mockReturnValue(result.promise)
       resolveArtifactPaneFileSelectionMock.mockReturnValue({
         workspacePath: '/workspace',
@@ -1176,8 +1566,15 @@ describe('AgentRightPane', () => {
       const hydratedMessage = createPreviewMessage(deferredToolResult.messageId, [hydratedPart])
       rerender(renderPane([hydratedMessage], { [hydratedMessage.id]: [hydratedPart] }, false))
       if (kind === 'deferred') {
-        await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredToolResult))
-        await act(async () => result.resolve({ found: true, output: 'Ready at http://localhost:6775/' }))
+        await waitFor(() =>
+          expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', {
+            ...deferredToolResult,
+            purpose: 'preview'
+          })
+        )
+        await act(async () =>
+          result.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:6775/' })
+        )
       }
 
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
@@ -1314,7 +1711,7 @@ describe('AgentRightPane', () => {
         messageId: `m-older-${kind}`,
         toolCallId: `bash-older-${kind}`
       }
-      const result = createDeferredPromise<{ found: true; output: string }>()
+      const result = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
       if (kind === 'deferred') ipcRequestMock.mockReturnValue(result.promise)
       resolveArtifactPaneFileSelectionMock.mockReturnValue({
         workspacePath: '/workspace',
@@ -1346,8 +1743,15 @@ describe('AgentRightPane', () => {
         })
       )
       if (kind === 'deferred') {
-        await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredToolResult))
-        await act(async () => result.resolve({ found: true, output: 'Ready at http://localhost:6925/' }))
+        await waitFor(() =>
+          expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', {
+            ...deferredToolResult,
+            purpose: 'preview'
+          })
+        )
+        await act(async () =>
+          result.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:6925/' })
+        )
       }
 
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
@@ -1429,7 +1833,7 @@ describe('AgentRightPane', () => {
         messageId: '00000000-0000-7000-8000-000000000001',
         toolCallId: `bash-after-delete-${kind}`
       }
-      const deferredResult = createDeferredPromise<{ found: true; output: string }>()
+      const deferredResult = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
       if (kind === 'deferred') ipcRequestMock.mockReturnValue(deferredResult.promise)
       resolveArtifactPaneFileSelectionMock.mockReturnValue({
         workspacePath: '/workspace',
@@ -1457,8 +1861,12 @@ describe('AgentRightPane', () => {
       const olderMessage = createPreviewMessage(deferredRef.messageId, [olderPart], '2026-01-01T00:00:00.000Z')
       rerender(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
       if (kind === 'deferred') {
-        await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredRef))
-        await act(async () => deferredResult.resolve({ found: true, output: 'Ready at http://localhost:7220/' }))
+        await waitFor(() =>
+          expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredRef, purpose: 'preview' })
+        )
+        await act(async () =>
+          deferredResult.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:7220/' })
+        )
       }
 
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
@@ -1481,6 +1889,7 @@ describe('AgentRightPane', () => {
         messages={[message]}
         partsByMessageId={{ [message.id]: [part] }}>
         <OpenArtifactButton path="artifact.html" />
+        <AgentRightPane.Shortcuts />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
@@ -1489,11 +1898,15 @@ describe('AgentRightPane', () => {
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
 
     rerender(renderPane('session-baseline-b', sessionBMessage, sessionBPart))
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    openWorkbenchToolSync('browser')
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6975/')
     )
 
     rerender(renderPane('session-baseline-a', sessionAMessage, sessionAPart))
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    openWorkbenchToolSync('browser')
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6950/')
     )
@@ -1525,7 +1938,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     const browser = screen.getByTestId('webview-browser')
     expect(browser).toHaveAttribute('data-url', 'http://localhost:5173/')
@@ -1558,7 +1971,6 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeInTheDocument()
     expect(screen.getByTestId('webview-browser')).toBe(browser)
   })
 
@@ -1578,7 +1990,11 @@ describe('AgentRightPane', () => {
       }
     })
     const messages = [createPreviewMessage('m1', [part])]
-    ipcRequestMock.mockResolvedValue({ found: true, output: 'Ready at http://localhost:6100/app' })
+    ipcRequestMock.mockResolvedValue({
+      status: 'ready',
+      purpose: 'preview',
+      output: 'Ready at http://localhost:6100/app'
+    })
 
     render(
       <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [part] }}>
@@ -1586,9 +2002,11 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredToolResult))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
+    )
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6100/app')
     )
@@ -1602,7 +2020,7 @@ describe('AgentRightPane', () => {
     }
     const part = createPreviewToolPart('bash-lazy', 'Bash', { $deferredToolResult: deferredToolResult })
     const messages = [createPreviewMessage('m-lazy', [part])]
-    const result = createDeferredPromise<{ found: true; output: string }>()
+    const result = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
     ipcRequestMock.mockReturnValue(result.promise)
 
     render(
@@ -1615,9 +2033,13 @@ describe('AgentRightPane', () => {
 
     expect(ipcRequestMock).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredToolResult))
-    await act(async () => result.resolve({ found: true, output: 'Ready at http://localhost:6125/' }))
+    openWorkbenchToolSync('browser')
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
+    )
+    await act(async () =>
+      result.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:6125/' })
+    )
 
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6125/')
   })
@@ -1645,10 +2067,10 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6150/')
-    expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.tool.get_result', deferredToolResult)
+    expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
   })
 
   it('waits for a newer deferred result before falling back to an older preview URL', async () => {
@@ -1662,7 +2084,7 @@ describe('AgentRightPane', () => {
       $deferredToolResult: newerRef,
       excerpt: { head: 'Still compiling', tail: 'No address yet', totalChars: 40_000, totalLines: 2 }
     })
-    const result = createDeferredPromise<{ found: true; output: string }>()
+    const result = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
     ipcRequestMock.mockReturnValue(result.promise)
 
     render(
@@ -1674,11 +2096,13 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
 
-    await act(async () => result.resolve({ found: true, output: 'Build completed without a preview address' }))
+    await act(async () =>
+      result.resolve({ status: 'ready', purpose: 'preview', output: 'Build completed without a preview address' })
+    )
 
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6200/')
@@ -1686,7 +2110,7 @@ describe('AgentRightPane', () => {
   })
 
   it.each([
-    { caseName: 'is unavailable', reply: () => Promise.resolve({ found: false }), suffix: 'missing' },
+    { caseName: 'is unavailable', reply: () => Promise.resolve({ status: 'unavailable' }), suffix: 'missing' },
     { caseName: 'request fails', reply: () => Promise.reject(new Error('result lookup failed')), suffix: 'error' }
   ])('falls back to an older preview URL when the deferred result $caseName', async ({ reply, suffix }) => {
     const olderPart = createPreviewToolPart(`bash-old-${suffix}`, 'Bash', 'Ready at http://localhost:6300/')
@@ -1709,17 +2133,19 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', newerRef))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...newerRef, purpose: 'preview' })
+    )
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6300/')
     )
   })
 
   it('does not let a stale deferred result replace the current session preview URL', async () => {
-    const resultA = createDeferredPromise<{ found: true; output: string }>()
-    const resultB = createDeferredPromise<{ found: true; output: string }>()
+    const resultA = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
+    const resultB = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
     ipcRequestMock.mockImplementation((_route: string, ref: { topicId: string }) =>
       ref.topicId === 'agent-session:session-a' ? resultA.promise : resultB.promise
     )
@@ -1737,17 +2163,27 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
     const { rerender } = render(renderPane('session-a', 'm-a', partA))
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', refA))
+    openWorkbenchToolSync('browser')
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...refA, purpose: 'preview' })
+    )
 
     rerender(renderPane('session-b', 'm-b', partB))
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', refB))
-    await act(async () => resultB.resolve({ found: true, output: 'Ready at http://localhost:6400/' }))
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    openWorkbenchToolSync('browser')
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...refB, purpose: 'preview' })
+    )
+    await act(async () =>
+      resultB.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:6400/' })
+    )
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6400/')
     )
 
-    await act(async () => resultA.resolve({ found: true, output: 'Ready at http://localhost:6500/' }))
+    await act(async () =>
+      resultA.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:6500/' })
+    )
 
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6400/')
   })
@@ -1775,7 +2211,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
     const { rerender } = render(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6600/')
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
@@ -1790,18 +2226,20 @@ describe('AgentRightPane', () => {
       $deferredToolResult: deferredRef
     })
     const newerMessage = createPreviewMessage(deferredRef.messageId, [newerPart])
-    const result = createDeferredPromise<{ found: true; output: string }>()
+    const result = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
     ipcRequestMock.mockReturnValue(result.promise)
 
     rerender(
       renderPane([olderMessage, newerMessage], { [olderMessage.id]: [olderPart], [newerMessage.id]: [newerPart] })
     )
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredRef))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredRef, purpose: 'preview' })
+    )
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
 
     await act(async () => {
       if (rejectResult) result.reject(new Error('result lookup failed'))
-      else result.resolve({ found: true, output: 'Build completed without a preview address' })
+      else result.resolve({ status: 'ready', purpose: 'preview', output: 'Build completed without a preview address' })
     })
 
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
@@ -1823,8 +2261,8 @@ describe('AgentRightPane', () => {
       messageId: `m-source-new-${suffix}`,
       toolCallId: `bash-source-new-${suffix}`
     }
-    const olderResult = createDeferredPromise<{ found: true; output: string }>()
-    const newerResult = createDeferredPromise<{ found: true; output: string }>()
+    const olderResult = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
+    const newerResult = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
     ipcRequestMock.mockImplementation((_route: string, ref: { toolCallId: string }) =>
       ref.toolCallId === olderRef.toolCallId ? olderResult.promise : newerResult.promise
     )
@@ -1849,7 +2287,9 @@ describe('AgentRightPane', () => {
     const { rerender } = render(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', olderRef))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...olderRef, purpose: 'preview' })
+    )
 
     const newerPart = createPreviewToolPart(newerRef.toolCallId, 'TaskOutput', {
       $deferredToolResult: newerRef
@@ -1861,13 +2301,16 @@ describe('AgentRightPane', () => {
         [newerMessage.id]: [newerPart]
       })
     )
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', newerRef))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...newerRef, purpose: 'preview' })
+    )
 
     await act(async () => {
       if (outcome === 'request rejects') newerResult.reject(new Error('newer result lookup failed'))
       else {
         newerResult.resolve({
-          found: true,
+          status: 'ready',
+          purpose: 'preview',
           output: outcome === 'contains a URL' ? 'Ready at http://localhost:7050/' : 'Build completed'
         })
       }
@@ -1880,7 +2323,9 @@ describe('AgentRightPane', () => {
       return
     }
 
-    await act(async () => olderResult.resolve({ found: true, output: 'Ready at http://localhost:7000/' }))
+    await act(async () =>
+      olderResult.resolve({ status: 'ready', purpose: 'preview', output: 'Ready at http://localhost:7000/' })
+    )
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'file:///workspace/artifact.html')
   })
 
@@ -1894,7 +2339,7 @@ describe('AgentRightPane', () => {
       messageId: 'm-repeated-new',
       toolCallId: 'bash-repeated-new'
     }
-    const newerResult = createDeferredPromise<{ found: true; output: string }>()
+    const newerResult = createDeferredPromise<{ status: 'ready'; purpose: 'preview'; output: string }>()
     resolveArtifactPaneFileSelectionMock.mockReturnValue({
       workspacePath: '/workspace',
       filePath: 'artifact.html'
@@ -1912,7 +2357,7 @@ describe('AgentRightPane', () => {
     )
     const { rerender } = render(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', previewUrl)
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
@@ -1929,8 +2374,12 @@ describe('AgentRightPane', () => {
         [newerMessage.id]: [newerPart]
       })
     )
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', newerRef))
-    await act(async () => newerResult.resolve({ found: true, output: `Ready at ${previewUrl}` }))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...newerRef, purpose: 'preview' })
+    )
+    await act(async () =>
+      newerResult.resolve({ status: 'ready', purpose: 'preview', output: `Ready at ${previewUrl}` })
+    )
 
     await waitFor(() => expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', previewUrl))
   })
@@ -1945,12 +2394,6 @@ describe('AgentRightPane', () => {
         partsByMessageId={{}}>
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
-    )
-
-    expect(useCommandHandlerMock).toHaveBeenCalledWith(
-      'topic.sidebar.toggle',
-      expect.any(Function),
-      expect.objectContaining({ enabled: true })
     )
 
     act(triggerRightSidebarShortcut)
@@ -1973,8 +2416,7 @@ describe('AgentRightPane', () => {
     act(triggerRightSidebarShortcut)
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.queryByTestId('shell-tab-title')).toBeNull()
-    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('agent.right_pane.tabs.files')
+
     expect(screen.getByTestId('artifact-pane')).toBeInTheDocument()
   })
 
@@ -1990,19 +2432,13 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    expect(screen.getAllByTestId('artifact-pane-header')).toHaveLength(1)
-    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('agent.right_pane.tabs.files')
-
     fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
 
-    expect(screen.getAllByTestId('artifact-pane-header')).toHaveLength(1)
     expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('README.md')
-    expect(screen.getByRole('button', { name: 'common.back' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
 
     expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
-    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('agent.right_pane.tabs.files')
   })
 
   it('routes Markdown preview file links through the files pane opener', async () => {
@@ -2034,16 +2470,141 @@ describe('AgentRightPane', () => {
     await waitFor(() => expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('DESIGN.md'))
   })
 
+  it('opens each new file in a tab after the active one and reactivates an open file', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.firstElementChild?.textContent)
+
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    expect(tabNames()).toEqual(['README.md', 'src/deep.ts'])
+
+    // A new file lands right after the active tab, wherever that is.
+    fireEvent.click(within(screen.getByTestId('artifact-pane')).getByRole('button', { name: 'README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(tabNames()).toEqual(['README.md', 'DESIGN.md', 'src/deep.ts']))
+    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('DESIGN.md')
+
+    fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('src/deep.ts')
+    expect(tabNames()).toEqual(['README.md', 'DESIGN.md', 'src/deep.ts'])
+  })
+
+  it('does not restore inactive files when a close batch reaches the active file before React commits', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'close sequentially' }))
+    })
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', '')
+  })
+
+  it('closes the other tabs or all tabs from the tab menu', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const tabNames = () => screen.queryAllByRole('tab').map((tab) => tab.firstElementChild?.textContent)
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    expect(tabNames()).toEqual(['README.md', 'src/deep.ts'])
+
+    // Keeping an inactive tab also makes it the open file.
+    fireEvent.click(screen.getByRole('button', { name: 'close others README.md' }))
+    expect(tabNames()).toEqual(['README.md'])
+    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('README.md')
+
+    fireEvent.click(screen.getByRole('button', { name: 'close all' }))
+    expect(tabNames()).toEqual([])
+    expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', '')
+  })
+
+  it('activates the neighbouring tab when the active tab closes and shows no file after the last one', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('DESIGN.md'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'close README.md' }))
+    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('DESIGN.md')
+    expect(screen.getAllByRole('tab')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: 'close DESIGN.md' }))
+    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('README.md')
+
+    fireEvent.click(screen.getByRole('button', { name: 'close README.md' }))
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
+    expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
+  })
+
   it('does not expose artifact opening without a workspace path', () => {
     const { rerender } = render(
       <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
         <ArtifactCapabilityProbe />
         <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
 
     expect(screen.getByTestId('can-open-artifact-file')).toHaveTextContent('false')
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeNull()
+    fireEvent.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.queryByTestId('workbench-tool-tile-files')).toBeNull()
 
     rerender(
       <TestAgentRightPane
@@ -2054,119 +2615,48 @@ describe('AgentRightPane', () => {
         partsByMessageId={{}}>
         <ArtifactCapabilityProbe />
         <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
 
     expect(screen.getByTestId('can-open-artifact-file')).toHaveTextContent('true')
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeInTheDocument()
+    expect(screen.getByTestId('workbench-tool-tile-files')).toBeInTheDocument()
   })
 
-  it('shows the files shortcut once a system workspace contains an entry', () => {
-    const { rerender } = render(
-      <TestAgentRightPane
-        sessionId="session-a"
-        workspacePath="/system-workspace"
-        workspaceType="system"
-        messages={[]}
-        partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
+  it('opens the common child projection for Claude and displays its availability diagnostic', async () => {
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'child-archive',
+            contextId: 'child-context',
+            revision: 1,
+            messages: [],
+            active: false,
+            available: true,
+            canSubmit: false,
+            diagnostic: 'Native child transcript is unavailable'
+          }
+        : undefined
     )
-
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeNull()
-    expect(useDirectoryTreeMock).toHaveBeenLastCalledWith('/system-workspace', { maxDepth: 1, watchMissingRoot: true })
-
-    const systemWorkspaceRoot = systemFileTreeState.root
-    if (!systemWorkspaceRoot) throw new Error('Expected the system workspace tree root')
-    systemWorkspaceRoot.attachChild(new TreeDir({ path: '/system-workspace/output' }))
-    systemFileTreeState.version += 1
-    rerender(
-      <TestAgentRightPane
-        sessionId="session-a"
-        workspacePath="/system-workspace"
-        workspaceType="system"
-        messages={[]}
-        partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
-    expect(useArtifactFileTreeModelMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ watchMissingRoot: true, workspacePath: '/system-workspace' })
-    )
-  })
-
-  it('does not request a system workspace tree for a relative path', () => {
+    const user = userEvent.setup()
     render(
-      <TestAgentRightPane
-        sessionId="session-a"
-        workspacePath="relative/workspace"
-        workspaceType="system"
-        messages={[]}
-        partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
+      <TestAgentRightPane sessionId="claude-owner" runtimeType="claude-code" messages={[]} partsByMessageId={{}}>
+        <OpenFlowButton toolCallId="native-agent-tool" />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
 
-    expect(useDirectoryTreeMock).toHaveBeenLastCalledWith(undefined, { maxDepth: 1, watchMissingRoot: true })
-  })
+    await user.click(screen.getByRole('button', { name: 'open flow' }))
 
-  it('hides conversation shortcuts when the conversation is unavailable', () => {
-    render(
-      <TestAgentRightPane
-        resourcePane={{ node: <div data-testid="resource-list">Resources</div>, label: 'agent.session.list.title' }}
-        conversationState="unavailable"
-        sessionId="session-a"
-        workspacePath="/workspace"
-        messages={[]}
-        partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    expect(screen.queryByRole('button', { name: 'agent.session.list.title' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.status' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'trace.label' })).toBeNull()
-  })
-
-  it('resolves a dynamic flow panel from the declared flow capability', () => {
-    render(
-      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
-        <OpenFlowButton />
-        <UserOpenSeqProbe />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    expect(screen.getByTestId('user-open-seq')).toHaveTextContent('0')
-    fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
-
-    expect(screen.getByTestId('user-open-seq')).toHaveTextContent('1')
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect flow')
-    expect(screen.getByTestId('empty-state')).toBeInTheDocument()
-    expect(useArtifactFileTreeModelMock).not.toHaveBeenCalled()
-  })
-
-  it('keeps the full flow title for the panel header to truncate by available width', () => {
-    const title = 'Review shared layer and IPC session boundaries without pre-truncating the title'
-
-    render(
-      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
-        <OpenFlowButton title={title} />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
-
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent(title)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Native child transcript is unavailable')
+    expect(screen.getByRole('heading', { name: 'agent.right_pane.info.context_usage' })).toBeInTheDocument()
+    expect(screen.queryByRole('meter')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'chat.input.send' })).toBeNull()
+    expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
+      target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'native-agent-tool' },
+      subscriptionId: expect.any(String)
+    })
   })
 
   it('resolves a deferred selected flow output by its stored address', async () => {
@@ -2194,43 +2684,9 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
 
-    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', deferredToolResult))
     await waitFor(() =>
-      expect(buildAgentToolFlowProjectionMock).toHaveBeenLastCalledWith(
-        messages,
-        { m1: [flowPart] },
-        'flow-1',
-        'Loaded flow result'
-      )
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
     )
-  })
-
-  it('presents flow prompts as bubbles and keeps completed process history collapsed', () => {
-    const flowPart = {
-      type: 'dynamic-tool',
-      toolCallId: 'flow-1',
-      toolName: 'Agent',
-      state: 'output-available',
-      input: { prompt: 'Inspect the workspace' },
-      output: 'Inspection complete'
-    } as unknown as CherryMessagePart
-    const messages = [{ id: 'm1', role: 'assistant', parts: [flowPart], metadata: {} }] as CherryUIMessage[]
-
-    render(
-      <TestAgentRightPane
-        sessionId="session-a"
-        workspacePath="/workspace"
-        messages={messages}
-        partsByMessageId={{ m1: [flowPart] }}>
-        <OpenFlowButton />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
-
-    expect(screen.getByTestId('message-list-provider')).toHaveAttribute('data-collapse-completed-tool-history', 'true')
-    expect(screen.getByTestId('message-list-provider')).toHaveAttribute('data-message-style', 'bubble')
   })
 
   it('identifies the parent task when opening a nested subtask', () => {
@@ -2304,7 +2760,7 @@ describe('AgentRightPane', () => {
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-target-id', 'agent-browser:session-a')
   })
 
-  it('omits artifact opening from tool-flow messages when the files capability is unavailable', () => {
+  it('omits artifact opening from tool-flow messages without a workspace path', () => {
     const flowPart = {
       type: 'dynamic-tool',
       toolCallId: 'flow-1',
@@ -2316,12 +2772,7 @@ describe('AgentRightPane', () => {
     const messages = [{ id: 'm1', role: 'assistant', parts: [flowPart], metadata: {} }] as CherryUIMessage[]
 
     render(
-      <TestAgentRightPane
-        sessionId="session-a"
-        workspacePath="/system-workspace"
-        workspaceType="system"
-        messages={messages}
-        partsByMessageId={{ m1: [flowPart] }}>
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [flowPart] }}>
         <OpenFlowButton />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
@@ -2348,10 +2799,8 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    expect(screen.getByTestId('user-open-seq')).toHaveTextContent('0')
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
 
-    expect(screen.getByTestId('user-open-seq')).toHaveTextContent('1')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     await waitFor(() => {
       expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('report.md')
@@ -2378,7 +2827,7 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(ipcRequestMock).not.toHaveBeenCalled()
+    expect(ipcRequestMock).not.toHaveBeenCalledWith('file.get_metadata', expect.anything())
     expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
   })
 
@@ -2415,7 +2864,7 @@ describe('AgentRightPane', () => {
     })
 
     expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
-    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('agent.right_pane.tabs.files')
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
   })
 
   it('ignores a stale artifact metadata resolution after the user selects another file', async () => {
@@ -2454,7 +2903,7 @@ describe('AgentRightPane', () => {
     expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('src/deep.ts')
   })
 
-  it('opens Markdown preview directory links in the system file manager and clears the current preview', async () => {
+  it('opens Markdown preview directory links in the system file manager and keeps the current file open', async () => {
     const user = userEvent.setup()
     ipcRequestMock.mockResolvedValue({
       kind: 'directory',
@@ -2482,8 +2931,8 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'open Markdown file link' }))
 
     await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('system.shell.open_path', '/workspace/DESIGN.md'))
-    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('agent.right_pane.tabs.files')
-    expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
+    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('README.md')
+    expect(screen.getAllByRole('tab').map((tab) => tab.firstElementChild?.textContent)).toEqual(['README.md'])
   })
 
   it('replaces the retained flow when another flow is opened', () => {
@@ -2496,54 +2945,47 @@ describe('AgentRightPane', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
-    const firstFlow = screen.getByTestId('empty-state')
 
     fireEvent.click(screen.getByRole('button', { name: 'open second flow' }))
 
     expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect second flow')
-    expect(screen.getByTestId('empty-state')).not.toBe(firstFlow)
   })
 
-  it('retains an inactive flow without re-projecting every runtime update', () => {
-    const flowPart = {
-      type: 'dynamic-tool',
-      toolCallId: 'flow-1',
-      toolName: 'task',
-      state: 'input-available',
-      input: { prompt: 'Inspect the workspace' }
-    } as unknown as CherryMessagePart
-    const messages = [{ id: 'm1', role: 'assistant', parts: [flowPart], metadata: {} }] as CherryUIMessage[]
-    const { rerender } = render(
-      <TestAgentRightPane
-        sessionId="session-a"
-        workspacePath="/workspace"
-        messages={messages}
-        partsByMessageId={{ m1: [flowPart] }}>
-        <OpenFlowButton />
+  it('scopes desktop control to the session and keeps a stop bound to its original app', async () => {
+    const user = userEvent.setup()
+    const first = {
+      ownerId: 'agent:session-a:agent',
+      label: 'Agent',
+      appId: 'a',
+      appName: 'First app',
+      status: 'active' as const
+    }
+    const second = {
+      ownerId: 'agent:session-b:agent',
+      label: 'Agent',
+      appId: 'b',
+      appName: 'Second app',
+      status: 'active' as const
+    }
+    desktopState.controls = [first, second]
+    desktopState.stopApp.mockImplementation(() => new Promise(() => {}))
+    const content = (sessionId: string) => (
+      <TestAgentRightPane sessionId={sessionId} agentId="agent" messages={[]} partsByMessageId={{}}>
         <AgentRightPane.Shortcuts />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-
-    fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
-    expect(screen.getByTestId('message-list')).toBeInTheDocument()
-    const callsWhileActive = buildAgentToolFlowProjectionMock.mock.calls.length
-
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
-    rerender(
-      <TestAgentRightPane
-        sessionId="session-a"
-        workspacePath="/workspace"
-        messages={[...messages]}
-        partsByMessageId={{ m1: [flowPart] }}>
-        <OpenFlowButton />
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    expect(buildAgentToolFlowProjectionMock).toHaveBeenCalledTimes(callsWhileActive)
-    expect(screen.getByTestId('message-list')).toBeInTheDocument()
+    const view = render(content('session-a'))
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    await user.click(screen.getByRole('button', { name: /agent.right_pane.info.desktop_control.title/ }))
+    expect(screen.getByText('First app')).toBeVisible()
+    expect(screen.queryByText('Second app')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.info.desktop_control.stop' }))
+    expect(desktopState.stopApp).toHaveBeenCalledWith(first)
+    desktopState.pending.add(JSON.stringify([first.ownerId, first.appId]))
+    view.rerender(content('session-b'))
+    expect(screen.queryByText('First app')).toBeNull()
+    expect(desktopState.stopApp).toHaveBeenCalledWith(first)
   })
 
   it('opens a subagent flow from the shortcut environment context', () => {
@@ -2560,43 +3002,13 @@ describe('AgentRightPane', () => {
       { openPanel: false }
     )
 
-    const preview = screen.getByTestId('status-shortcut-preview')
-    const taskButton = within(preview).getByRole('button', { name: /Inspect task state/ })
-    expect(taskButton).toHaveClass('focus-visible:bg-accent', 'focus-visible:outline-none')
-    expect(taskButton).not.toHaveClass('focus-visible:ring-2', 'focus-visible:ring-ring')
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+    const taskButton = screen.getByRole('button', { name: /Inspect task state/ })
     fireEvent.click(taskButton)
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
-  })
-
-  it('keeps a detached subagent spinning while it remains in the background task snapshot', () => {
-    const taskEvent = {
-      event: 'started' as const,
-      taskId: 'subagent-1',
-      toolUseId: 'tool-use-1',
-      status: 'in_progress' as const,
-      title: 'Run a detached subagent',
-      taskType: 'subagent'
-    }
-    const taskPart = { type: 'data-agent-task-event', data: taskEvent } as unknown as CherryMessagePart
-    const messages = [
-      { id: 'm1', role: 'assistant', parts: [taskPart], metadata: { status: 'success' } }
-    ] as CherryUIMessage[]
-    backgroundTasksState.value = [
-      { id: 'subagent-1', type: 'subagent', description: 'Run a detached subagent', toolCallId: 'tool-use-1' }
-    ]
-    render(
-      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [taskPart] }}>
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
-
-    const taskButton = screen.getByRole('button', { name: /Run a detached subagent/ })
-    expect(taskButton.querySelector('.animate-spin')).not.toBeNull()
   })
 
   it('returns through nested tasks in order and resets the path for a new root task', () => {
@@ -2621,10 +3033,10 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'open child' }))
     fireEvent.click(screen.getByRole('button', { name: 'open other root' }))
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('agent.right_pane.tabs.status')
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
   })
 
-  it('returns from a subagent flow to the status panel', async () => {
+  it('returns from a subagent flow to the details card', async () => {
     const user = userEvent.setup()
 
     renderStatusTasks([
@@ -2637,49 +3049,82 @@ describe('AgentRightPane', () => {
       }
     ])
 
-    const rightPane = screen.getByTestId('right-pane')
-    await user.click(within(rightPane).getByRole('button', { name: /Inspect task state/ }))
+    await user.click(screen.getByRole('button', { name: /Inspect task state/ }))
 
     expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
 
     await user.click(screen.getByRole('button', { name: 'common.back' }))
 
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('agent.right_pane.tabs.status')
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.getByText('agent.right_pane.info.subagents')).toBeInTheDocument()
   })
 
-  it('shows a dsh todo_write snapshot in the floating task capsule', () => {
-    const todoPart = {
-      type: 'dynamic-tool',
-      toolCallId: 'dsh-todos-1',
-      toolName: 'todo_write',
-      state: 'output-available',
-      input: {
-        todos: [
-          { content: 'Connect the task list', status: 'completed' },
-          { content: 'Verify the right pane', status: 'in_progress' }
-        ]
-      },
-      callProviderMetadata: {
-        cherry: { transport: 'dsh-agent', tool: { type: 'builtin', name: 'todo_write' } }
-      }
-    } as unknown as CherryMessagePart
+  it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
+    const initialPlan = planPart(
+      [
+        { id: '1', content: 'Collect diagnostics', status: 'completed' },
+        { id: '2', content: 'Patch scheduler', status: 'in_progress', activeForm: 'Patching scheduler' }
+      ],
+      'codex-turn-1'
+    )
     const messages = [
-      { id: 'm1', role: 'assistant', parts: [todoPart], metadata: { status: 'success' } }
+      { id: 'm1', role: 'assistant', parts: [initialPlan], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    const { rerender } = render(
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [initialPlan] }}>
+        <AgentTaskProgressCapsule />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    expect(
+      within(screen.getByTestId('agent-task-progress-details')).getByText('Patching scheduler')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.plan/ }))
+    expect(screen.getByText('Patch scheduler')).toBeInTheDocument()
+
+    const synthesizedPlan = planPart([
+      { id: 'todo:0:Verify canonical steps', content: 'Verify canonical steps', status: 'in_progress' }
+    ])
+    const updatedMessages = [
+      { id: 'm1', role: 'assistant', parts: [synthesizedPlan], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    rerender(
+      <TestAgentRightPane sessionId="session-a" messages={updatedMessages} partsByMessageId={{ m1: [synthesizedPlan] }}>
+        <AgentTaskProgressCapsule />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    expect(
+      within(screen.getByTestId('agent-task-progress-details')).getByText('Verify canonical steps')
+    ).toBeInTheDocument()
+  })
+
+  it('hides the floating task capsule when all remaining tasks have terminated with completed or error status', () => {
+    const terminalPlan = planPart([
+      { id: '1', content: 'Collect diagnostics', status: 'completed' },
+      { id: '2', content: 'Deploy preview', status: 'error' }
+    ])
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [terminalPlan], metadata: { status: 'pending' } }
     ] as CherryUIMessage[]
 
     render(
-      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [todoPart] }}>
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: [terminalPlan] }}>
         <AgentTaskProgressCapsule />
       </TestAgentRightPane>
     )
 
-    const details = screen.getByTestId('agent-task-progress-details')
-    expect(within(details).getByText('Connect the task list')).toHaveClass('text-muted-foreground')
-    expect(within(details).getByText('Verify the right pane')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
-  it('renders local Workflow progress separately without offering a root FlowTab fallback', () => {
+  it('renders local Workflow progress separately without offering a root FlowTab fallback', async () => {
     const parts = [
       {
         type: 'data-agent-task-event',
@@ -2716,19 +3161,15 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    expect(screen.getByText('agent.right_pane.info.workflows')).toBeInTheDocument()
-    expect(screen.queryByText('agent.right_pane.info.subagents')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.workflows/ }))
     expect(screen.getByText('review-pr')).toBeInTheDocument()
     expect(screen.getByText('Reviewing renderer files')).toBeInTheDocument()
-    expect(screen.getByText('Checking citation rendering')).toBeInTheDocument()
-    expect(screen.getByText(/Read · 1.2k · agent.right_pane.status.tool_uses · 9s/)).toBeInTheDocument()
-    expect(screen.getByText('review-pr').closest('button')).toBeNull()
-    expect(screen.queryByTestId('workflow-dag-panel')).toBeNull()
+    expect(await screen.findByText('Checking citation rendering', {}, { timeout: 2500 })).toBeInTheDocument()
   })
 
-  it('keeps declared artifacts ahead of run sections', () => {
+  it('opens declared artifacts from task details', () => {
     const parts = [
       {
         type: 'dynamic-tool',
@@ -2760,41 +3201,10 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    const sectionOrder = [
-      screen.getByText('agent.right_pane.info.artifacts'),
-      screen.getByTestId('context-usage'),
-      screen.getByText('agent.right_pane.info.shell_tasks')
-    ]
-
-    for (const [index, node] of sectionOrder.slice(0, -1).entries()) {
-      expect(node.compareDocumentPosition(sectionOrder[index + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    }
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.artifacts/ }))
     expect(screen.getByText('index.html')).toBeInTheDocument()
-  })
-
-  it('hides the artifacts section when the workspace cannot open files', () => {
-    const parts = [
-      {
-        type: 'dynamic-tool',
-        toolCallId: 'artifacts-1',
-        toolName: 'report_artifacts',
-        state: 'output-available',
-        input: { artifacts: [{ path: 'docs/index.html' }] }
-      }
-    ] as unknown as CherryMessagePart[]
-    const messages = [{ id: 'm1', role: 'assistant', parts, metadata: { status: 'pending' } }] as CherryUIMessage[]
-
-    render(
-      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: parts }}>
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
-
-    expect(screen.queryByText('agent.right_pane.info.artifacts')).toBeNull()
   })
 
   it('restores the stop button and reports an error when the runtime cannot stop the task', async () => {
@@ -2806,50 +3216,6 @@ describe('AgentRightPane', () => {
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('agent.right_pane.status.stop_run_task_failed'))
     expect(stopButton).toBeEnabled()
-  })
-
-  it('does not mount the files capability while the shell is closed', () => {
-    render(
-      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    expect(useArtifactFileTreeModelMock).not.toHaveBeenCalled()
-  })
-
-  it('does not mount the files capability when opening a status panel', () => {
-    render(
-      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
-
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(useArtifactFileTreeModelMock).not.toHaveBeenCalled()
-  })
-
-  it('loads trace on demand and unmounts it while inactive to release its retained tree', async () => {
-    render(
-      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    expect(tracePaneModuleLoadMock).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'trace.label' }))
-    const tracePane = await screen.findByTestId('trace-pane')
-    expect(tracePaneModuleLoadMock).toHaveBeenCalledOnce()
-
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
-    expect(screen.queryByTestId('trace-pane')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'trace.label' }))
-    expect(await screen.findByTestId('trace-pane')).not.toBe(tracePane)
   })
 
   it('keeps a visited files instance through pending and removes it when unavailable', () => {
@@ -2897,34 +3263,6 @@ describe('AgentRightPane', () => {
     expect(screen.queryByTestId('artifact-pane')).toBeNull()
   })
 
-  it('does not re-render the active files capability when only runtime messages change', () => {
-    const { rerender } = render(
-      <TestAgentRightPane
-        defaultOpen
-        sessionId="session-a"
-        workspacePath="/workspace"
-        messages={[]}
-        partsByMessageId={{}}>
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-    const callsAfterMount = useArtifactFileTreeModelMock.mock.calls.length
-    const messages = [{ id: 'm1', role: 'user', parts: [], metadata: {} }] as CherryUIMessage[]
-
-    rerender(
-      <TestAgentRightPane
-        defaultOpen
-        sessionId="session-a"
-        workspacePath="/workspace"
-        messages={messages}
-        partsByMessageId={{ m1: [] }}>
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
-    )
-
-    expect(useArtifactFileTreeModelMock).toHaveBeenCalledTimes(callsAfterMount)
-  })
-
   it('clears the overlay preview when the selected file disappears from the tree model', () => {
     fileTreeModelState.hasLoaded = true
     fileTreeModelState.nodeById = new Map([['README.md', { kind: 'file' }]])
@@ -2952,6 +3290,57 @@ describe('AgentRightPane', () => {
 
     expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
     expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-selected-file', '')
+  })
+
+  it.each([
+    { changed: 'path', workspaceId: 'workspace-a', workspacePath: '/workspace-b' },
+    { changed: 'id', workspaceId: 'workspace-b', workspacePath: '/workspace-a' }
+  ])('clears open files, edit mode, and tree filters when the workspace $changed changes', (next) => {
+    const renderPane = (workspaceId: string, workspacePath: string) => (
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspaceId={workspaceId}
+        workspacePath={workspacePath}
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const latestModelOptions = () =>
+      useArtifactFileTreeModelMock.mock.lastCall?.[0] as {
+        expandedIds: ReadonlySet<string>
+        onExpandedIdsChange: (ids: ReadonlySet<string>) => void
+        searchKeyword: string
+        workspacePath: string
+      }
+    const { rerender } = render(renderPane('workspace-a', '/workspace-a'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'select README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'search deep' }))
+    act(() => latestModelOptions().onExpandedIdsChange(new Set(['src'])))
+
+    const pane = () => screen.getByTestId('artifact-pane')
+    expect(pane()).toHaveAttribute('data-selected-file', 'README.md')
+    expect(pane()).toHaveAttribute('data-edit-mode', 'edit')
+    expect(pane()).toHaveAttribute('data-search-keyword', 'deep')
+    expect(screen.getByRole('tab')).toHaveAttribute('aria-selected', 'true')
+    expect([...latestModelOptions().expandedIds]).toEqual(['src'])
+
+    rerender(renderPane(next.workspaceId, next.workspacePath))
+    // The files capability is keyed by workspace, so the old instance closes with the old workspace.
+    expect(screen.queryByTestId('artifact-pane')).toBeNull()
+    act(triggerRightSidebarShortcut)
+
+    expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(pane()).toHaveAttribute('data-selected-file', '')
+    expect(pane()).toHaveAttribute('data-edit-mode', 'preview')
+    expect(pane()).toHaveAttribute('data-search-keyword', '')
+    expect(latestModelOptions()).toMatchObject({ searchKeyword: '', workspacePath: next.workspacePath })
+    expect(latestModelOptions().expandedIds.size).toBe(0)
   })
 
   it('keeps an unindexed selection after a previously indexed file was selectable', () => {
@@ -3019,8 +3408,12 @@ describe('AgentRightPane', () => {
         return (
           <>
             <output aria-label="active session">{session}</output>
-            <button onClick={() => requestNavigation?.(() => setSession('B'))}>Session B</button>
-            <button onClick={() => setSession('C')}>Session C</button>
+            <button type="button" onClick={() => requestNavigation?.(() => setSession('B'))}>
+              Session B
+            </button>
+            <button type="button" onClick={() => setSession('C')}>
+              Session C
+            </button>
             <TestAgentRightPane
               defaultOpen
               sessionId={session}
@@ -3069,6 +3462,7 @@ describe('AgentRightPane', () => {
         workspacePath={workspacePath}
         messages={[]}
         partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
@@ -3086,11 +3480,79 @@ describe('AgentRightPane', () => {
 
     await user.click(screen.getByRole('button', { name: 'edit' }))
     rerender(pane('/other-workspace'))
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await openWorkbenchTool(user, 'files')
     await user.click(screen.getByRole('button', { name: 'select README.md' }))
     expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md')
     expect(fileSessionDiscardMock).not.toHaveBeenCalled()
+  })
+
+  it('asks before leaving a dirty file when autosave is off, then keeps editing or discards', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', false)
+    fileTreeModelState.hasLoaded = true
+    fileTreeModelState.nodeById = new Map([
+      ['README.md', { kind: 'file' }],
+      ['src/deep.ts', { kind: 'file' }]
+    ])
+    fileSessionDiscardMock.mockResolvedValue(undefined)
+    const pane = () => (
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const { rerender } = render(pane())
+    await user.click(screen.getByRole('button', { name: 'select README.md' }))
+    await user.click(screen.getByRole('button', { name: 'edit' }))
+    fileSessionState.isDirty = true
+    rerender(pane())
+
+    await user.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('agent.preview_pane.edit.leave.title')
+    await user.click(screen.getByRole('button', { name: 'agent.preview_pane.edit.leave.keep_editing' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md')
+    expect(fileSessionDiscardMock).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'select src/deep.ts' }))
+    await user.click(screen.getByRole('button', { name: 'agent.preview_pane.edit.leave.discard' }))
+    expect(fileSessionDiscardMock).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('src/deep.ts'))
+  })
+
+  it('saves pending edits when the pane closes, even with autosave off', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', false)
+    fileTreeModelState.hasLoaded = true
+    fileTreeModelState.nodeById = new Map([['README.md', { kind: 'file' }]])
+    fileSessionFlushMock.mockResolvedValue(undefined)
+    const pane = () => (
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const { rerender } = render(pane())
+    await user.click(screen.getByRole('button', { name: 'select README.md' }))
+    await user.click(screen.getByRole('button', { name: 'edit' }))
+    fileSessionState.isDirty = true
+    rerender(pane())
+    expect(fileSessionFlushMock).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
+
+    expect(fileSessionFlushMock).toHaveBeenCalledTimes(1)
   })
 
   it('closes a clean preview directly without a leave prompt', () => {
@@ -3233,6 +3695,165 @@ describe('AgentRightPane', () => {
     expect(fileSessionDiscardMock).not.toHaveBeenCalled()
   })
 
+  it('drops a closed attachment tab while returning to the file it was opened from', async () => {
+    const user = userEvent.setup()
+    fileTreeModelState.hasLoaded = true
+    fileTreeModelState.nodeById = new Map([['README.md', { kind: 'file' }]])
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <PreviewInputButton path="/workspace/notes.md" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const tabNames = () => screen.queryAllByRole('tab').map((tab) => tab.firstElementChild?.textContent)
+
+    await user.click(screen.getByRole('button', { name: 'select README.md' }))
+    await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
+    expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
+    expect(tabNames()).toHaveLength(2)
+
+    await user.click(screen.getByRole('button', { name: 'common.back' }))
+
+    expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md')
+    expect(tabNames()).toEqual(['README.md'])
+  })
+
+  it('closes a file opened from an attachment link to its neighbour, not to the attachment history', async () => {
+    const user = userEvent.setup()
+    fileTreeModelState.hasLoaded = true
+    fileTreeModelState.nodeById = new Map([['README.md', { kind: 'file' }]])
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path.replace(/^\/workspace\//, '')
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <PreviewInputButton path="/workspace/notes.md" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const tabNames = () => screen.queryAllByRole('tab').map((tab) => tab.firstElementChild?.textContent)
+
+    await user.click(screen.getByRole('button', { name: 'select README.md' }))
+    await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
+    expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
+    await user.click(screen.getByRole('button', { name: 'open Markdown file link' }))
+    await waitFor(() => expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('DESIGN.md'))
+
+    await user.click(screen.getByRole('button', { name: 'close DESIGN.md' }))
+
+    expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
+    expect(tabNames()).toEqual(['README.md', 'notes.md'])
+
+    // Closing the attachment itself still returns to the file it was opened from.
+    await user.click(screen.getByRole('button', { name: 'close notes.md' }))
+    expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md')
+  })
+
+  it.each([false, true])('clears source navigation on session changes (attachment tab=%s)', async (attachment) => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    const user = userEvent.setup()
+    const pane = (sessionId: string) => (
+      <TestAgentRightPane
+        defaultOpen
+        sessionId={sessionId}
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <OpenArtifactButton path="source.ts" location={{ line: 42 }} label="located source" />
+        <PreviewInputButton path="/workspace/notes.md" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const { rerender } = render(pane('session-a'))
+    if (attachment) {
+      await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
+      await screen.findByTestId('artifact-file-preview-overlay')
+    }
+    await user.click(screen.getByRole('button', { name: 'located source' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-source-location', JSON.stringify({ line: 42 }))
+    )
+
+    rerender(pane('session-b'))
+
+    expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-source-location', 'null')
+    expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('source.ts')
+  })
+
+  it('drops every attachment tab when the session changes and keeps workspace files open', async () => {
+    const user = userEvent.setup()
+    fileTreeModelState.hasLoaded = true
+    fileTreeModelState.nodeById = new Map([['README.md', { kind: 'file' }]])
+    const pane = (sessionId: string) => (
+      <TestAgentRightPane
+        defaultOpen
+        sessionId={sessionId}
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <PreviewInputButton path="/workspace/notes.md" />
+        <PreviewInputButton path="/workspace/report.md" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+    const tabNames = () => screen.queryAllByRole('tab').map((tab) => tab.firstElementChild?.textContent)
+    const { rerender } = render(pane('session-a'))
+
+    await user.click(screen.getByRole('button', { name: 'select README.md' }))
+    const [previewNotes, previewReport] = screen.getAllByRole('button', { name: 'Preview attachment' })
+    await user.click(previewNotes)
+    expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
+    await user.click(previewReport)
+    await waitFor(() => expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('report.md'))
+    expect(tabNames()).toHaveLength(3)
+
+    rerender(pane('session-b'))
+
+    expect(tabNames()).toEqual(['README.md'])
+    expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md')
+  })
+
+  it('does not reopen a tab the user closed when the attachment it led to closes', async () => {
+    const user = userEvent.setup()
+    fileTreeModelState.hasLoaded = true
+    fileTreeModelState.nodeById = new Map([['README.md', { kind: 'file' }]])
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <PreviewInputButton path="/workspace/notes.md" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'select README.md' }))
+    await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
+    expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
+    await user.click(screen.getByRole('button', { name: 'close README.md' }))
+
+    await user.click(screen.getByRole('button', { name: 'common.back' }))
+
+    expect(screen.queryAllByRole('tab')).toEqual([])
+    expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
+  })
+
   it('shows the prior file after one Back when the same attachment is previewed again', async () => {
     // Bug: previewing the attachment already on screen consumes the first Back and leaves that attachment visible.
     const user = userEvent.setup()
@@ -3265,7 +3886,7 @@ describe('AgentRightPane', () => {
     expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('README.md')
   })
 
-  it('returns to the status pane after one Back when the same attachment is previewed again', async () => {
+  it('returns to the trace pane after one Back when the same attachment is previewed again', async () => {
     // Bug: repeating an attachment from another pane makes the first Back stay on the file instead of restoring that pane.
     const user = userEvent.setup()
     render(
@@ -3277,9 +3898,13 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('agent.right_pane.tabs.status')
-    expect(screen.getByTestId('active-panel')).toHaveTextContent('status')
+    await openWorkbenchTool(user, 'trace')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
+    expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
 
     await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
     expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
@@ -3290,13 +3915,17 @@ describe('AgentRightPane', () => {
 
     await user.click(screen.getByRole('button', { name: 'common.back' }))
 
-    expect(screen.getByTestId('active-panel')).toHaveTextContent('status')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('agent.right_pane.tabs.status')
+    expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
     expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
   })
 
-  it('restores the status pane with one Back after the already selected attachment is opened again', async () => {
-    // Bug: skipping return-target refresh sends Back to the old files pane after the same attachment is opened from status.
+  it('restores the trace pane with one Back after the already selected attachment is opened again', async () => {
+    // Bug: skipping return-target refresh sends Back to the old files pane after the same attachment is opened from trace.
     const user = userEvent.setup()
     render(
       <TestAgentRightPane
@@ -3315,9 +3944,13 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
     expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
 
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.status' }))
-    expect(screen.getByTestId('active-panel')).toHaveTextContent('status')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('agent.right_pane.tabs.status')
+    await openWorkbenchTool(user, 'trace')
+    expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
 
     await previewSameAttachmentAgain(user)
@@ -3326,8 +3959,12 @@ describe('AgentRightPane', () => {
 
     await user.click(screen.getByRole('button', { name: 'common.back' }))
 
-    expect(screen.getByTestId('active-panel')).toHaveTextContent('status')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('agent.right_pane.tabs.status')
+    expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
   })
 
@@ -3351,7 +3988,7 @@ describe('AgentRightPane', () => {
     expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
 
-    await user.click(document.querySelector('[data-shell-tab-shortcut="files"]') as HTMLElement)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
 
     await previewSameAttachmentAgain(user)
@@ -3386,7 +4023,7 @@ describe('AgentRightPane', () => {
     )
     act(() => browserOpenListener({ sessionId: 'session-b', url: 'https://other.example/' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    await openWorkbenchTool(user, 'browser')
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
   })
 
@@ -3401,7 +4038,7 @@ describe('AgentRightPane', () => {
     )
     act(() => browserOpenListener({ sessionId: 'session-a', url: 'https://example.com/browsed' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    await openWorkbenchTool(user, 'browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'https://example.com/browsed')
   })
 
@@ -3414,10 +4051,10 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    await openWorkbenchTool(user, 'files')
     act(() => browserOpenListener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('artifact-pane')).toBeVisible()
   })
 
@@ -3436,7 +4073,7 @@ describe('AgentRightPane', () => {
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
     view.rerender(pane())
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
     act(() => listener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', true)
@@ -3445,5 +4082,243 @@ describe('AgentRightPane', () => {
     act(() => listener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('webview-browser')).toBeVisible()
+  })
+
+  it('opens the Changes diff pane from shortcut and openDiffReview with tool-call/turn targets and emits line comments', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    const user = userEvent.setup()
+    const commentListener = vi.fn()
+    const offComment = EventEmitter.on(EVENT_NAMES.INSERT_COMPOSER_SELECTION_REFERENCE, commentListener)
+
+    function DiffTriggerControls({ target }: { target: DiffReviewTarget }) {
+      const { openDiffReview } = useAgentRightPaneActions()
+      const pluginActions = useAgentSessionActions()
+      return (
+        <div>
+          <button type="button" onClick={() => openDiffReview(target)}>
+            Open host diff review
+          </button>
+          <button type="button" onClick={() => pluginActions.openDiffReview({ kind: 'scope', scopeId: 'session:all' })}>
+            Open plugin diff review
+          </button>
+        </div>
+      )
+    }
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/workspace/src/main.ts',
+        old_string: 'const a = 1',
+        new_string: 'const a = 2'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ 'turn-1': [editPart] }}>
+        <DiffTriggerControls target={{ kind: 'tool-call', toolCallId: 'tc-edit-1', filePath: 'src/main.ts' }} />
+        <ActivePanelProbe />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+        <AgentRightPane.BottomViewport />
+      </TestAgentRightPane>
+    )
+
+    try {
+      await openWorkbenchTool(user, 'changes')
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+      expect(await screen.findByTestId('mock-styled-diff-view')).toHaveTextContent('const a = 1->const a = 2')
+
+      await user.click(screen.getByRole('button', { name: 'Submit diff comment' }))
+      expect(commentListener).toHaveBeenCalledWith({
+        topicId: 'agent-session:session-a',
+        reference: {
+          path: '/workspace/src/main.ts',
+          startLine: 2,
+          endLine: 3,
+          excerpt: 'const a = 2',
+          comment: 'Check edge case'
+        }
+      })
+
+      await user.click(screen.getByRole('button', { name: 'Submit excerpt comment' }))
+      const lastCall = commentListener.mock.calls.at(-1)?.[0]
+      expect(lastCall).toEqual({
+        topicId: 'agent-session:session-a',
+        reference: {
+          path: '/workspace/src/main.ts',
+          kind: 'excerpt',
+          excerpt: 'const x = newExpr()',
+          comment: 'Check offset-less snippet'
+        }
+      })
+      const token = createSelectionReferenceToken(lastCall.reference, (key) => key)
+      expect(token.label).toBe('main.ts · chat.input.selection_reference.excerpt')
+      expect(token.promptText).not.toContain('main.ts:1')
+
+      await openWorkbenchTool(user, 'files')
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('files')
+
+      await user.click(screen.getByRole('button', { name: 'Open host diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+      expect(await screen.findByTestId('mock-styled-diff-view')).toHaveAttribute('data-file-path', 'src/main.ts')
+
+      await openWorkbenchTool(user, 'files')
+      await user.click(screen.getByRole('button', { name: 'Open plugin diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+
+      // Dock Changes tab independently to Bottom alongside Right Files tab, then verify openDiffReview routes there
+      await openWorkbenchTool(user, 'files')
+      await openWorkbenchTool(user, 'changes')
+      await user.click(screen.getByTestId('workbench-more-button'))
+      await user.click(await screen.findByTestId('workbench-move-tab-bottom'))
+      const bottomPane = screen.getByTestId('agent-workbench-bottom-group')
+      expect(document.querySelector('[data-bottom-pane]')).toHaveAttribute('data-open', 'true')
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('files')
+      expect(await within(bottomPane).findByTestId('mock-styled-diff-view')).toHaveAttribute(
+        'data-file-path',
+        'src/main.ts'
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Open host diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('files')
+      expect(within(bottomPane).getByTestId('mock-styled-diff-view')).toHaveAttribute('data-file-path', 'src/main.ts')
+    } finally {
+      offComment()
+    }
+  })
+
+  it('scopes plugin right-panel shortcut icons to their pluginId and isolates throwing shortcut icons', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const user = userEvent.setup()
+
+    function ScopedIcon() {
+      const { t } = usePluginTranslation()
+      return <span data-testid="scoped-icon-text">{t('icon.label')}</span>
+    }
+
+    function ThrowingIcon(): ReactNode {
+      throw new Error('shortcut icon boom')
+    }
+
+    const hostBridge: PluginUiHostBridge = {
+      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
+    }
+
+    const scopedDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.scoped-shortcut',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'scoped-panel',
+            titleKey: 'panel.title',
+            icon: ScopedIcon,
+            resolve: () => ({ instanceKey: 'scoped', readiness: 'ready' }),
+            component: () => <div data-testid="scoped-panel-body">Scoped panel</div>
+          })
+        }
+      })
+    )
+
+    const throwingDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.throwing-shortcut',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'throwing-panel',
+            titleKey: 'throwing.title',
+            icon: ThrowingIcon,
+            resolve: () => ({ instanceKey: 'throwing', readiness: 'ready' }),
+            component: () => <div>Never shown</div>
+          })
+        }
+      })
+    )
+
+    try {
+      const view = render(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane
+            sessionId="session-plugin-shortcuts"
+            workspacePath="/workspace"
+            messages={[]}
+            partsByMessageId={{}}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
+
+      // Upstream plugin shortcuts do not flood the horizontal capsule by default; they live in Workbench Launcher and can be pinned.
+      expect(screen.queryByTestId('workbench-pin-scoped-panel')).not.toBeInTheDocument()
+      expect(screen.queryByText('shortcut icon boom')).not.toBeInTheDocument()
+
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      expect(screen.getByTestId('workbench-tool-tile-scoped-panel')).toBeInTheDocument()
+      expect(screen.getByTestId('scoped-icon-text')).toHaveTextContent('fixture.scoped-shortcut:icon.label')
+      expect(screen.getByTestId('workbench-tool-tile-files')).toBeInTheDocument()
+      expect(screen.getByTestId('workbench-tool-tile-changes')).toBeInTheDocument()
+      expect(screen.queryByText('shortcut icon boom')).not.toBeInTheDocument()
+
+      await user.click(screen.getByTestId('workbench-tool-tile-scoped-panel'))
+      expect(await screen.findByTestId('scoped-panel-body')).toBeInTheDocument()
+      const scopedTab = document.querySelector('[data-workbench-tab-key="scoped-panel"]')
+      expect(scopedTab).not.toBeNull()
+      expect(scopedTab).toHaveTextContent('panel.title')
+
+      MockUsePreferenceUtils.setPreferenceValue('agent.workbench.config', {
+        order: ['files', 'changes', 'browser', 'terminal', 'trace'],
+        pinnedIds: ['scoped-panel'],
+        hiddenIds: [],
+        dockPosition: 'right'
+      })
+      view.rerender(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane
+            sessionId="session-plugin-shortcuts"
+            workspacePath="/workspace"
+            messages={[]}
+            partsByMessageId={{}}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
+      const pinnedShortcut = screen.getByTestId('workbench-pin-scoped-panel')
+      expect(within(pinnedShortcut).getByTestId('scoped-icon-text')).toHaveTextContent(
+        'fixture.scoped-shortcut:icon.label'
+      )
+    } finally {
+      MockUsePreferenceUtils.setPreferenceValue('agent.workbench.config', {
+        order: ['files', 'changes', 'browser', 'terminal', 'trace'],
+        pinnedIds: [],
+        hiddenIds: [],
+        dockPosition: 'right'
+      })
+      scopedDisposable.dispose()
+      throwingDisposable.dispose()
+      errorSpy.mockRestore()
+    }
   })
 })

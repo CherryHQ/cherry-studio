@@ -5,7 +5,7 @@ import { AgentSessionMessageEntitySchema } from '../../../src/shared/data/api/sc
 import { AgentSessionEntitySchema } from '../../../src/shared/data/api/schemas/agentSessions'
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { startMockChatServer } from '../../helpers/http/mockChatServer'
-import { selectSidebarApp } from '../regression/navigation'
+import { selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
@@ -76,7 +76,7 @@ test('replayed Claude Agent navigate result stays visible and opens the selected
     const created = await page.evaluate(
       ({ name, model }) =>
         window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name,
           model,
           instructions: 'Answer briefly without using tools.'

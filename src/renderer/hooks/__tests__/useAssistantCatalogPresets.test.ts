@@ -1,4 +1,6 @@
 import { renderHook, waitFor } from '@testing-library/react'
+import { createElement, type PropsWithChildren } from 'react'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const assistantCatalogMocks = vi.hoisted(() => ({
@@ -20,12 +22,17 @@ vi.mock('react-i18next', () => ({
 
 import {
   ASSISTANT_CATALOG_MY_TAB,
-  buildAssistantCatalogTabs,
   filterAssistantCatalogPresets,
-  getAssistantPresetCatalogKey,
   toCreateAssistantDtoFromCatalogPreset,
   useAssistantCatalogPresets
 } from '../useAssistantCatalogPresets'
+
+function createSwrWrapper() {
+  const cache = new Map()
+  return function SwrWrapper({ children }: PropsWithChildren) {
+    return createElement(SWRConfig, { value: { provider: () => cache, dedupingInterval: 0 } }, children)
+  }
+}
 
 describe('assistant catalog presets', () => {
   beforeEach(() => {
@@ -35,9 +42,12 @@ describe('assistant catalog presets', () => {
     Object.assign(window, {
       api: {
         ...window.api,
-        fs: {
-          ...window.api.fs,
-          read: assistantCatalogMocks.read
+        ipcApi: {
+          ...window.api.ipcApi,
+          request: async (route: string, input: { path: string }) => {
+            if (route !== 'file.read_text') throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await assistantCatalogMocks.read(input.path) }
+          }
         }
       }
     })
@@ -52,34 +62,26 @@ describe('assistant catalog presets', () => {
       ])
     )
 
-    const { result } = renderHook(() => useAssistantCatalogPresets())
+    const { result } = renderHook(() => useAssistantCatalogPresets(), { wrapper: createSwrWrapper() })
 
     await waitFor(() => expect(result.current.presets).toHaveLength(2))
-    expect(assistantCatalogMocks.read).toHaveBeenCalledWith('/resources/data/agents-en.json', 'utf-8')
+    expect(assistantCatalogMocks.read).toHaveBeenCalledWith('/resources/data/agents-en.json')
     expect(result.current.presets.map((preset) => preset.id)).toEqual(['preset-product', 'preset-business'])
     expect(result.current.isLoading).toBe(false)
+    expect(result.current.isLoaded).toBe(true)
   })
 
   it('does not load assistant presets while disabled', () => {
-    const { result } = renderHook(() => useAssistantCatalogPresets({ enabled: false }))
+    const { result } = renderHook(() => useAssistantCatalogPresets({ enabled: false }), { wrapper: createSwrWrapper() })
 
     expect(assistantCatalogMocks.read).not.toHaveBeenCalled()
-    expect(result.current).toEqual({ isLoading: false, presets: [] })
-  })
-
-  it('keeps my assistants first and orders known system groups before custom groups', () => {
-    const tabs = buildAssistantCatalogTabs(
-      [
-        { id: 'preset-business', name: 'Business helper', group: ['Business'] },
-        { id: 'preset-career', name: 'Career helper', group: ['Career'] },
-        { id: 'preset-custom', name: 'Custom helper', group: ['Custom'] }
-      ],
-      2,
-      'Mine'
-    )
-
-    expect(tabs.map((tab) => tab.id)).toEqual([ASSISTANT_CATALOG_MY_TAB, 'Career', 'Business', 'Custom'])
-    expect(tabs.map((tab) => tab.count)).toEqual([2, 1, 1, 1])
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: false,
+      isLoaded: false,
+      presets: []
+    })
   })
 
   it('filters only the active system group by name or description', () => {
@@ -134,11 +136,5 @@ describe('assistant catalog presets', () => {
       emoji: 'PM',
       modelId: 'openai::gpt-4o'
     })
-  })
-
-  it('uses the preset id as the stable catalog key', () => {
-    expect(getAssistantPresetCatalogKey({ id: '550e8400-e29b-41d4-a716-446655440000' })).toBe(
-      '550e8400-e29b-41d4-a716-446655440000'
-    )
   })
 })

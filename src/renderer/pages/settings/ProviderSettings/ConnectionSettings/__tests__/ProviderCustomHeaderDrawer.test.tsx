@@ -2,27 +2,30 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { toast } from '@renderer/services/toast'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 const useProviderMock = vi.fn()
 const updateProviderMock = vi.fn()
 const syncProviderModelsMock = vi.fn()
 
-vi.mock('@cherrystudio/ui', () => {
+vi.mock('@cherrystudio/ui', async () => {
   const React = require('react')
+  const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
 
   return {
+    HelpTooltip: MockCherrystudioUI.HelpTooltip,
     Badge: ({ children, ...props }: any) => React.createElement('span', props, children),
     Button: ({ children, onClick, ...props }: any) =>
       React.createElement('button', { ...props, onClick, type: props.type ?? 'button' }, children),
     InputGroup: ({ children, ...props }: any) => React.createElement('div', props, children),
     InputGroupInput: (props: any) => React.createElement('input', props),
     Label: ({ children, ...props }: any) => React.createElement('label', props, children),
-    MenuItem: ({ label, onClick }: any) => React.createElement('button', { onClick, type: 'button' }, label),
-    MenuList: ({ children }: any) => React.createElement('div', null, children),
-    Popover: ({ children }: any) => React.createElement('div', null, children),
-    PopoverContent: ({ children }: any) => React.createElement('div', null, children),
-    PopoverTrigger: ({ children }: any) => children,
+    DropdownMenu: ({ children }: any) => React.createElement('div', null, children),
+    DropdownMenuContent: ({ children }: any) => React.createElement('div', { role: 'menu' }, children),
+    DropdownMenuItem: ({ children, onSelect }: any) =>
+      React.createElement('button', { onClick: onSelect, role: 'menuitem', type: 'button' }, children),
+    DropdownMenuTrigger: ({ children }: any) => children,
     Tooltip: ({ children }: any) => children
   }
 })
@@ -94,6 +97,26 @@ describe('ProviderCustomHeaderDrawer', () => {
     syncProviderModelsMock.mockResolvedValue([])
     useProviderMock.mockReturnValue({ provider, updateProvider: updateProviderMock })
   })
+
+  it.each(['https://openai.example.com', 'https://anthropic.example.com'])(
+    'keeps the drawer open without saving when replacing %s with a spaced hostname',
+    async (previousUrl) => {
+      const user = userEvent.setup()
+      const onClose = vi.fn()
+      render(<ProviderCustomHeaderDrawer providerId={provider.id} open onClose={onClose} />)
+
+      const input = screen.getByDisplayValue(previousUrl)
+      await user.clear(input)
+      await user.type(input, 'https://example .com/v1')
+      await user.click(screen.getByRole('button', { name: 'common.save' }))
+
+      expect(toast.error).toHaveBeenCalledWith('settings.provider.api_host_no_valid')
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(updateProviderMock).not.toHaveBeenCalled()
+      expect(syncProviderModelsMock).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+    }
+  )
 
   it('persists a configured endpoint as the provider default', async () => {
     const user = userEvent.setup()
