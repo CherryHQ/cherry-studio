@@ -46,7 +46,7 @@ export function createAutomationReplController(
     ownerId: agentId,
     label: `${agentService.getAgent(agentId)?.name ?? agentId} · ${sessionId.slice(0, 8)}`
   }
-  let run: AutomationRun | undefined
+  let active: { id: string; run: AutomationRun } | undefined
   let finishing = Promise.resolve()
   let closed = false
   const capabilities = (
@@ -80,10 +80,15 @@ export function createAutomationReplController(
     if (!allowed.computer) return allowed
     return {
       ...allowed,
-      traceOperation: (runId, attributes) =>
-        application
-          .get('AiStreamManager')
-          .recordComputerOperation(buildAgentSessionTopicId(sessionId), runId, attributes),
+      traceOperation: (runId, attributes) => {
+        // A row roll keeps the run but moves its stream to the successor reply.
+        if (active?.id !== runId) return
+        const replyId = runtime.getLiveAssistantMessageId(sessionId)
+        if (replyId)
+          application
+            .get('AiStreamManager')
+            .recordComputerOperation(buildAgentSessionTopicId(sessionId), replyId, attributes)
+      },
       computerApproval: {
         bypass: agent.configuration?.permission_mode === 'bypassPermissions',
         windowId: runtime.getMcpInteractionHost(sessionId)?.windowId
@@ -91,8 +96,8 @@ export function createAutomationReplController(
     }
   }
   const finish = () => {
-    const previous = run
-    run = undefined
+    const previous = active?.run
+    active = undefined
     const cleanup = previous?.finish()
     finishing = Promise.all([finishing, cleanup])
       .then(() => {})
@@ -107,8 +112,11 @@ export function createAutomationReplController(
   const currentRun = async () => {
     await finishing
     access()
-    run ??= service.beginRun(owner, runtime.getLiveAssistantMessageId(sessionId)!, access)
-    return run
+    if (!active) {
+      const id = runtime.getLiveAssistantMessageId(sessionId)!
+      active = { id, run: service.beginRun(owner, id, access) }
+    }
+    return active.run
   }
   let cleanup: Promise<void> | undefined
   const dispose = () => {

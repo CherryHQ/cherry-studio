@@ -31,9 +31,9 @@ Observation text and images share an ID. Output retains newer complete image gro
 
 Ordinary chat exposes `automation_repl` and `automation_repl_reset`. Agent runtimes expose the `automation` server's `js` and `reset` tools through their transport adapters. Browser/Computer individual MCP servers are no longer mounted for Agent sessions; Pi gives the REPL direct exposure.
 
-Computer AX reads support `emit: false` for extracting a subset in JS. A per-kernel WeakSet suppresses completion echoes for those objects. The model still receives pagination, truncation, receipts and errors. Explicit output of selected data is allowed. The host serializes desktop input and launches across owners, checks consent again after queueing and keeps approval prompts outside the queue.
+Computer AX reads support `emit: false` for extracting a subset in JS. The host reads this flag from the submitted request, so reusing the options object cannot change whether the kernel echoes the result. The model still receives pagination, truncation, receipts and errors. Explicit output of selected data is allowed. The host serializes desktop input and launches across owners, checks consent again after queueing and keeps approval prompts outside the queue.
 
-The [window API](../../../../resources/skills/cherry-computer/references/windows.md) requires the window SDK and a runtime advertising both window inventory and selection. Each window belongs to its run and app session. Locator polls and writes pass through the same authorization checks. With the new SDK, macOS, Windows and X11 request a 500 ms input gap with up to 2 s of waiting. Wayland skips the unsupported option. Pointer monitoring remains off.
+The [window API](../../../../resources/skills/cherry-computer/references/windows.md) requires the window SDK and a runtime advertising both window inventory and selection. Each window belongs to its run and app session. Locator polls and writes pass through the same authorization checks. With the new SDK, macOS, Windows and X11 request a 500 ms input gap with up to 2 s of waiting. Revoking the grant cancels pending input or launch requests, including during this wait. On X11 without idle detection, the task can still observe running apps but cannot launch apps or send input. Wayland skips the unsupported option. Pointer monitoring remains off.
 
 ## Context feedback
 

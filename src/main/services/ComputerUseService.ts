@@ -43,6 +43,7 @@ interface ControlTask {
   apps: Map<string, AppControl>
   client?: Promise<ComputerUseClient>
   windows?: WindowClient
+  inputGapError?: ComputerUseError
   closing?: Promise<void>
   cleanupUnconfirmed?: boolean
   detach: () => void
@@ -219,7 +220,7 @@ export class ComputerUseService extends BaseService {
             task,
             { id: identity.id, name: identity.name, identity: identity.id },
             options.signal,
-            () => client.resolveApp(input, options)
+            (signal) => client.resolveApp(input, { signal })
           )
           mayHaveLaunched = true
         } else {
@@ -284,19 +285,36 @@ export class ComputerUseService extends BaseService {
   }
 
   // Only enter the shared desktop queue after consent. A queued request cannot reopen a prompt.
-  private dispatch<T>(task: ControlTask, target: AppInfo | string, signal: AbortSignal, send: () => Promise<T>) {
-    return this.desktop.runExclusive(() => {
+  private dispatch<T>(
+    task: ControlTask,
+    target: AppInfo | string,
+    signal: AbortSignal,
+    send: (signal: AbortSignal) => Promise<T>
+  ) {
+    return this.desktop.runExclusive(async () => {
       signal.throwIfAborted()
       this.assertAvailable(task)
       const app = typeof target === 'string' ? this.getApp(task, target).app : target
       this.assertAppAvailable(task, app)
+      if (task.inputGapError) throw task.inputGapError
       const { authorization, ownerId } = task.context
-      if (!authorization?.current().bypass && (!app.identity || !this.approvals.hasGrant(ownerId, app.identity)))
+      if (authorization?.current().bypass) return send(signal)
+      const { identity } = app
+      if (!identity || !this.approvals.hasGrant(ownerId, identity))
         throw new ComputerUseError(
           'PERMISSION_REQUIRED',
           'Application permission changed while waiting for desktop input.'
         )
-      return send()
+      // The native worker may still be waiting for a quiet desktop after submission.
+      const revoked = new AbortController()
+      const unsubscribe = application.get('PreferenceService').subscribeChange('app.computer_use.approved_apps', () => {
+        if (!this.approvals.hasGrant(ownerId, identity)) revoked.abort()
+      })
+      try {
+        return await send(AbortSignal.any([signal, revoked.signal]))
+      } finally {
+        unsubscribe()
+      }
     })
   }
 
@@ -320,8 +338,8 @@ export class ComputerUseService extends BaseService {
           { ...options, signal: await validate(input.appSessionId, options?.signal) }
         ),
       act: async (input, options) => {
-        const signal = await validate(input.appSessionId, options?.signal)
-        return this.dispatch(task, appSessionId, signal, () =>
+        const call = await validate(input.appSessionId, options?.signal)
+        return this.dispatch(task, appSessionId, call, (signal) =>
           client.act({ ...input, allowGlobalInput: this.allowsGlobalInput() }, { ...options, signal })
         )
       }
@@ -333,9 +351,8 @@ export class ComputerUseService extends BaseService {
     const control = this.getApp(task, action.appSessionId)
     await this.approveApp(task, control.app, signal)
     const client = await this.getClient(task)
-    const options = { signal: this.signal(task, signal) }
-    return this.dispatch(task, action.appSessionId, options.signal, () =>
-      client.act({ ...action, allowGlobalInput: this.allowsGlobalInput() }, options)
+    return this.dispatch(task, action.appSessionId, this.signal(task, signal), (current) =>
+      client.act({ ...action, allowGlobalInput: this.allowsGlobalInput() }, { signal: current })
     )
   }
 
@@ -344,8 +361,8 @@ export class ComputerUseService extends BaseService {
     const control = this.getApp(task, action.appSessionId)
     await this.approveApp(task, control.app, signal)
     const client = await this.getClient(task)
-    const options = { signal: this.signal(task, signal), ...(task.windows && { includeDelivery: true }) }
-    return this.dispatch(task, action.appSessionId, options.signal, async () => {
+    return this.dispatch(task, action.appSessionId, this.signal(task, signal), async (current) => {
+      const options = { signal: current, ...(task.windows && { includeDelivery: true }) }
       const input = { ...action, allowGlobalInput: this.allowsGlobalInput() }
       if (typeof client.perform === 'function') {
         const receipt = await client.perform(input, options)
@@ -563,7 +580,22 @@ export class ComputerUseService extends BaseService {
       ...(this.coordinator && !wayland && { taskOptions: { inputGap: { quietMs: 500, maxWaitMs: 2000 } } })
     }
     const options = { signal: this.signal(task) }
-    task.client = ComputerUse.start(start, options).then(async (client) => {
+    const starting = ComputerUse.start(start, options).catch((error: unknown) => {
+      // X11 may lack MIT-SCREEN-SAVER. Keep this task read-only when idle detection cannot start.
+      if (
+        process.platform !== 'linux' ||
+        !start.taskOptions ||
+        !(error instanceof ComputerUseError) ||
+        !['INPUT_ACTIVITY_UNKNOWN', 'UNSUPPORTED_CAPABILITY'].includes(error.code) ||
+        error.effect !== 'none' ||
+        error.cleanup === 'unconfirmed'
+      )
+        throw error
+      this.assertAvailable(task)
+      task.inputGapError = error
+      return ComputerUse.start({ runtimePath: start.runtimePath }, options)
+    })
+    task.client = starting.then(async (client) => {
       client.onClosed(({ cleanup }) => {
         task.context.closed = true
         task.abort.abort()

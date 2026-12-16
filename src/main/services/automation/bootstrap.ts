@@ -6,7 +6,7 @@ export function automationBootstrap(): string {
     const invoke = async (domain, name, args = {}, target) => {
       const response = JSON.parse(await call(domain, JSON.stringify({name, args, target})));
       if (!response.ok) throw Object.assign(new Error(response.error.message), response.error);
-      if (domain === 'computer' && args.emit === false && response.value && typeof response.value === 'object') silent.add(response.value);
+      if (response.silent && response.value && typeof response.value === 'object') silent.add(response.value);
       return response.value;
     };
     const tab = target => Object.freeze({

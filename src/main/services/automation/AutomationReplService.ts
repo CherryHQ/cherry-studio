@@ -477,7 +477,7 @@ export class AutomationReplService extends BaseService {
                 )
                 lastEmittedValue = JSON.stringify(result.value)
               }
-              return { ok: true, value: result.value }
+              return { ok: true, value: result.value, silent: domain === 'computer' && args.emit === false }
             } catch (cause) {
               if (mutating) failedAction = true
               const error = {

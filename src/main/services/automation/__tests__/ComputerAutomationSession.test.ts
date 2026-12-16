@@ -134,7 +134,14 @@ it('keeps page warnings and selected fields without echoing silent observations 
   await task.execute("var app=await computer.getApp('Dia')")
   expect(trace).not.toHaveBeenCalled()
   MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', true)
-  const hidden = await task.execute("console.log('selected'); var page; page=await app.getAXState({emit:false})")
+  const hidden = await task.execute(`
+    var options = {emit: false}
+    var pending = app.getAXState(options)
+    options.emit = true
+    console.log('selected')
+    var page
+    page = await pending
+  `)
   const text = JSON.stringify(hidden.content)
   expect(hidden.isError).toBe(false)
   expect(text).toContain('selected')
