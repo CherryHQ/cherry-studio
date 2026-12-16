@@ -1,7 +1,7 @@
 {
   "name": "@cherrystudio/cherry-avatar",
   "version": "0.0.0",
-  "description": "Platform-independent animated Cherry IP vector avatars (shapes, palettes, spring motion engine, and message-state derivation) for desktop and mobile.",
+  "description": "Platform-independent animated Cherry IP vector avatars (shapes, palettes, and spring motion) for desktop and mobile.",
   "license": "MIT",
   "repository": {
     "type": "git",
