@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cdd441aa-c26c-4a50-949d-981f70b60184",
+  "id": "282b76fb-0064-4492-a703-468da9ac62f2",
   "prevId": "783b9e1c-1bf4-4c22-be1a-b7fb9a2f7313",
   "tables": {
     "agent": {
@@ -5598,49 +5598,21 @@
         }
       }
     },
-    "mcp_event_subscription": {
-      "name": "mcp_event_subscription",
+    "mcp_event_cursor": {
+      "name": "mcp_event_cursor",
       "columns": {
-        "id": {
-          "name": "id",
+        "schedule_id": {
+          "name": "schedule_id",
           "type": "text",
           "primaryKey": true,
           "notNull": true,
-          "autoincrement": false
-        },
-        "scope": {
-          "name": "scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "server_id": {
           "name": "server_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "server_name": {
-          "name": "server_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "server_key": {
@@ -5650,79 +5622,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "event_name": {
-          "name": "event_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "arguments_json": {
-          "name": "arguments_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "delivery_mode": {
-          "name": "delivery_mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "lifecycle": {
-          "name": "lifecycle",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "debounce_ms": {
-          "name": "debounce_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 3000
-        },
-        "instruction": {
-          "name": "instruction",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "reuse_session": {
-          "name": "reuse_session",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "sticky_session_id": {
-          "name": "sticky_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "permission_profile": {
-          "name": "permission_profile",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'readonly_notify'"
-        },
         "cursor": {
           "name": "cursor",
           "type": "text",
@@ -5730,46 +5629,16 @@
           "notNull": false,
           "autoincrement": false
         },
-        "recent_event_ids_json": {
-          "name": "recent_event_ids_json",
+        "recent_event_ids": {
+          "name": "recent_event_ids",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "pending_batch_json": {
-          "name": "pending_batch_json",
+        "pending_batch": {
+          "name": "pending_batch",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "consecutive_auto_fires": {
-          "name": "consecutive_auto_fires",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'active'"
-        },
-        "last_error": {
-          "name": "last_error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_fired_at": {
-          "name": "last_fired_at",
-          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -5790,55 +5659,45 @@
         }
       },
       "indexes": {
-        "mcp_event_sub_server_status_idx": {
-          "name": "mcp_event_sub_server_status_idx",
+        "mcp_event_cursor_server_id_idx": {
+          "name": "mcp_event_cursor_server_id_idx",
           "columns": [
-            "server_id",
-            "status"
-          ],
-          "isUnique": false
-        },
-        "mcp_event_sub_agent_status_idx": {
-          "name": "mcp_event_sub_agent_status_idx",
-          "columns": [
-            "agent_id",
-            "status"
-          ],
-          "isUnique": false
-        },
-        "mcp_event_sub_session_idx": {
-          "name": "mcp_event_sub_session_idx",
-          "columns": [
-            "session_id"
+            "server_id"
           ],
           "isUnique": false
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "mcp_event_cursor_schedule_id_job_schedule_id_fk": {
+          "name": "mcp_event_cursor_schedule_id_job_schedule_id_fk",
+          "tableFrom": "mcp_event_cursor",
+          "tableTo": "job_schedule",
+          "columnsFrom": [
+            "schedule_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "mcp_event_cursor_server_id_mcp_server_id_fk": {
+          "name": "mcp_event_cursor_server_id_mcp_server_id_fk",
+          "tableFrom": "mcp_event_cursor",
+          "tableTo": "mcp_server",
+          "columnsFrom": [
+            "server_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "checkConstraints": {
-        "mcp_event_sub_scope_check": {
-          "name": "mcp_event_sub_scope_check",
-          "value": "\"mcp_event_subscription\".\"scope\" IN ('session', 'agent')"
-        },
-        "mcp_event_sub_delivery_check": {
-          "name": "mcp_event_sub_delivery_check",
-          "value": "\"mcp_event_subscription\".\"delivery_mode\" IN ('push', 'poll')"
-        },
-        "mcp_event_sub_lifecycle_check": {
-          "name": "mcp_event_sub_lifecycle_check",
-          "value": "\"mcp_event_subscription\".\"lifecycle\" IN ('once', 'ttl', 'manual', 'persistent')"
-        },
-        "mcp_event_sub_permission_check": {
-          "name": "mcp_event_sub_permission_check",
-          "value": "\"mcp_event_subscription\".\"permission_profile\" IN ('readonly_notify', 'elevated')"
-        },
-        "mcp_event_sub_status_check": {
-          "name": "mcp_event_sub_status_check",
-          "value": "\"mcp_event_subscription\".\"status\" IN ('active', 'paused', 'circuit_open', 'error', 'completed')"
-        }
-      }
+      "checkConstraints": {}
     },
     "mcp_server": {
       "name": "mcp_server",
@@ -6132,230 +5991,6 @@
         "mcp_server_install_source_check": {
           "name": "mcp_server_install_source_check",
           "value": "\"mcp_server\".\"install_source\" IS NULL OR \"mcp_server\".\"install_source\" IN ('builtin', 'manual', 'ai_assisted', 'protocol', 'plugin', 'unknown')"
-        }
-      }
-    },
-    "mcp_task": {
-      "name": "mcp_task",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "server_id": {
-          "name": "server_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "server_name": {
-          "name": "server_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "server_key": {
-          "name": "server_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "remote_task_id": {
-          "name": "remote_task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tool_name": {
-          "name": "tool_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "topic_id": {
-          "name": "topic_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status_message": {
-          "name": "status_message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "poll_interval_ms": {
-          "name": "poll_interval_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "ttl_ms": {
-          "name": "ttl_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pending_input_requests_json": {
-          "name": "pending_input_requests_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "question_digest": {
-          "name": "question_digest",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "result_json": {
-          "name": "result_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "error_text": {
-          "name": "error_text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "detached": {
-          "name": "detached",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "cancel_requested_at": {
-          "name": "cancel_requested_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pending_wake_status": {
-          "name": "pending_wake_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "wake_sent_at": {
-          "name": "wake_sent_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_woke_status": {
-          "name": "last_woke_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "mcp_task_server_remote_uidx": {
-          "name": "mcp_task_server_remote_uidx",
-          "columns": [
-            "server_id",
-            "server_key",
-            "remote_task_id"
-          ],
-          "isUnique": true
-        },
-        "mcp_task_session_status_idx": {
-          "name": "mcp_task_session_status_idx",
-          "columns": [
-            "session_id",
-            "status"
-          ],
-          "isUnique": false
-        },
-        "mcp_task_status_expires_idx": {
-          "name": "mcp_task_status_expires_idx",
-          "columns": [
-            "status",
-            "expires_at"
-          ],
-          "isUnique": false
-        },
-        "mcp_task_pending_wake_idx": {
-          "name": "mcp_task_pending_wake_idx",
-          "columns": [
-            "pending_wake_status"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "mcp_task_status_check": {
-          "name": "mcp_task_status_check",
-          "value": "\"mcp_task\".\"status\" IN ('working', 'input_required', 'completed', 'failed', 'cancelled')"
         }
       }
     },

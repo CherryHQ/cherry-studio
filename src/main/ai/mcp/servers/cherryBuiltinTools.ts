@@ -29,9 +29,11 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { application } from '@application'
 import { genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { EventsServerExtension } from '@main/ai/mcp/extensions/events'
 import { InMemoryTaskStore, TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
+import { cherryInternalEventBus } from '@main/ai/mcp/servers/cherryInternalEvents'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
 import {
@@ -170,9 +172,14 @@ function registerGenUiTool(server: McpServer): void {
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
   const taskStore = new InMemoryTaskStore()
   const tasksExtension = new TasksServerExtension(taskStore)
-  const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' }, { extensions: [tasksExtension] })
+  const eventsExtension = new EventsServerExtension(cherryInternalEventBus)
+  const server = new McpServer(
+    { name: 'cherry-tools', version: '1.0.0' },
+    { extensions: [tasksExtension, eventsExtension] }
+  )
   const prevOnClose = server.server.onclose
   server.server.onclose = () => {
+    eventsExtension.close()
     taskStore.close()
     prevOnClose?.()
   }

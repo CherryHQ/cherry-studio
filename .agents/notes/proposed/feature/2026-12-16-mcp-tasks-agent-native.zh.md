@@ -20,9 +20,9 @@ Cherry Studio 当前把每次 MCP `tools/call` 都当作受限于短请求超时
 
 ### 运行时归属、持久化与快慢分离脱离
 
-由主进程（`McpRuntimeService`、`McpTaskService`、`ClientMcpConnection` 及通过 DataApi 与同步 `withWriteTx` 访问的 SQLite 表 `mcp_task`）统一负责任务生命周期、轮询、取消和重启恢复：
+由主进程（`McpRuntimeService`、`McpTaskService`、`ClientMcpConnection`，以及通过 `JobService` 与同步 `withWriteTx` 访问的现有 SQLite `job` 表 `type = 'mcp.task'`、`recovery = 'external'`，配合 `CacheService` 实时进度）统一负责任务生命周期、轮询、取消和重启恢复：
 
-- 每条持久化任务记录绑定 `(serverId, serverKey, remoteTaskId, toolName, ownerKind, ownerId, status, statusMessage, ttlMs, pollIntervalMs, pendingInputJson, resultJson, errorJson)`。当服务配置变更（`serverKey` 改变）时，使旧任务句柄立即失效，防止任务 ID 被重放至重新配置后的新服务端。
+- 每条 `mcp.task` 任务通过 `idempotencyKey = mcp-task:${serverId}:${serverKey}:${remoteTaskId}`（由 `job_idempotency_key_partial_uq` 保证活跃唯一）绑定结构化 `input`（`serverId`、`serverName`、`serverKey`、`remoteTaskId`、`toolName`、`agentId`、`sessionId`、`topicId`、`ttlMs`）、`metadata`（`taskStatus`、`pollIntervalMs`、`expiresAt`、`pendingInputRequests`、`questionDigest`、`detached`、`cancelRequestedAt`、`pendingWakeStatus`、`wakeSentAt`、`lastWokeStatus`）及终态 `output`/`error`；稳定运行期的 `statusMessage` 实时进度写入 `CacheService`（`jobs.progress.${taskId}`）以避免频繁写库。当服务配置变更（`serverKey` 改变）时，使旧任务句柄立即失效，防止任务 ID 被重放至重新配置后的新服务端。
 - 应用启动恢复时，自动扫描尚未进入终态且未超过 `ttlMs` 的任务继续跟踪，并将完成结果或待输入请求路由回原属会话。
 - **快慢分离自动脱离**：Agent 会话发起的任务先等待一个有界的快路径窗口（默认 `15s`）。窗口内完成则直接返回 `CallToolResult`；超时未完成则脱离当前调用，向 Agent 返回结构化 Task 句柄（`taskId`、`status`、`statusMessage`、`ttlMs`），释放当前回合以便并发处理其他工作。Assistant 聊天维持透明等待并展示实时 `statusMessage` 进度，用户中止时同步发送 `tasks/cancel`。
 - **会话唤醒**：脱离后的任务到达终态（`completed`、`failed`、`cancelled`）或进入 `input_required` 时，通过 `AgentSessionDeliveryService`（`kick(sessionId)`）向原 `AgentSession` 投递受信任的系统唤醒消息，复用空闲排队与崩溃恢复能力。
@@ -58,7 +58,7 @@ Cherry Studio 当前把每次 MCP `tools/call` 都当作受限于短请求超时
 ## 验收标准
 
 - AC1 — `ClientMcpConnection` 与 `McpRuntimeService` 通过 SDK `2.5.0` `extensions` 在 `2026-07-28` 服务端协商 `io.modelcontextprotocol/tasks` 并接受 `tools/call` 的 `resultType: "task"`，旧版和未声明能力的服务保持同步调用。（验证：unit）
-- AC2 — 活跃任务持久化到 SQLite `mcp_task` 表并绑定 `(serverId, serverKey, remoteTaskId)` 隔离键，在 `ttlMs` 内支持服务重启恢复，强制执行 `1,000 ms` 轮询下限，并拒绝 `serverKey` 已变更的旧句柄。（验证：unit）
+- AC2 — 活跃任务持久化为 SQLite `job` 行（`type = 'mcp.task'`、`recovery = 'external'`），绑定 `mcp-task:${serverId}:${serverKey}:${remoteTaskId}` 幂等隔离键并通过 `CacheService` 广播实时 `statusMessage`，在 `ttlMs` 内支持服务重启恢复，强制执行 `1,000 ms` 轮询下限，并拒绝 `serverKey` 已变更的旧句柄。（验证：unit）
 - AC3 — Agent 工具调用在 `15s` 快路径窗口内直接返回结果，超时自动脱离返回 Task 句柄并在终态时经由 `AgentSessionDeliveryService` 唤醒原 `AgentSession`；Assistant 聊天维持带进度的透明等待并在中止时发送 `tasks/cancel`。（验证：unit）
 - AC4 — `cherry-tools` 的 `mcp_task_list`、`mcp_task_status` 和 `mcp_task_cancel` 严格限制在调用方 `sessionId` 作用域内，并在 Pi Durable、Claude Code 和 AI SDK 运行时表现一致。（验证：unit）
 - AC5 — 脱离任务的 `input_required` 自动处理已授权的 `roots/list` 与 `sampling/createMessage`，并将 `elicitation/create` 路由至带 `toolName` 与 `question_digest` 校验的桌面交互卡片及可选渠道提醒，提交后通过 `tasks/update` 续跑。（验证：unit | renderer）

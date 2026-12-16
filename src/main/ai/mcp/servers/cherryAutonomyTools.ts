@@ -81,7 +81,7 @@ import {
 } from '@shared/ai/builtinTools'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
-import { JOB_ERROR_CODES, type Trigger } from '@shared/data/api/schemas/jobs'
+import { JOB_ERROR_CODES, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
 import { McpTaskStatusSchema } from '@shared/types/mcpTasks'
 
@@ -938,7 +938,7 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
   if (action === 'add' && scheduleCount === 0) throw new Error("One of 'cron', 'every', or 'at' is required")
   if (scheduleCount > 1) throw new Error("Use only one of 'cron', 'every', or 'at'")
 
-  let trigger: Trigger | undefined
+  let trigger: TimeTrigger | undefined
 
   if (cronExpr) {
     trigger = { kind: 'cron', expr: cronExpr }

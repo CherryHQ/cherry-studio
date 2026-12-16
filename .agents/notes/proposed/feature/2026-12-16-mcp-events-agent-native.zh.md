@@ -25,7 +25,7 @@ Cherry Studio 的 Agent 已经具备基于时间的调度能力（`SchedulerServ
 
 ### 持久化与投递引擎
 
-`McpEventSubscriptionService`（`Phase.WhenReady`）将订阅定义与水位持久化在 SQLite `mcp_event_subscription` 表（`id`、`scope`、`agentId`、`sessionId`、`serverId`、`serverKey`、`eventName`、`argumentsJson`、`deliveryMode`、`lifecycle`、`expiresAt`、`instruction`、`reuseSession`、`permissionProfile`、`cursor`、`recentEventIdsJson`、`consecutiveAutoFires`、`status`、`lastError`）：
+`McpEventSubscriptionService`（`Phase.WhenReady`）将订阅定义持久化至现有 `job_schedule` 表（`type = 'mcp.event'`、`trigger.kind = 'mcp_event'`、`recovery = 'external'`），将每次实际触发执行记入 `job` 表（`type = 'mcp.event'`），并仅把高频 SEP-3415 协议检查点（`cursor`、`recentEventIds`、`pendingBatch`）存放在 1:1 卫星表 `mcp_event_cursor`（`scheduleId` 主键外键关联 `job_schedule.id ON DELETE CASCADE`；可空 `serverId` 外键关联外部 `mcp_server.id ON DELETE CASCADE`，宿主内部事件为 `NULL`）：
 
 - 启动与唤醒时自动连接存在活跃订阅的 MCP Server；当服务被禁用、移除或修改配置（`serverKey` 变更导致旧 `cursor` 失效）时，立即关闭流并暂停对应订阅。
 - 优先采用 `push`（`events/stream`）并配合 `heartbeatMs` 超时看门狗与指数退避重连；不支持或断流降级时切换 `poll`（`events/poll`），遵守 `nextPollMs`（强制 ≥1,000 ms 下限）并在 `hasMore: true` 时立即排空积压批次。
@@ -40,7 +40,7 @@ Cherry Studio 的 Agent 已经具备基于时间的调度能力（`SchedulerServ
 
 ### 应用内部 Dogfooding
 
-通过倒置的 `InternalEventRegistry`（提供 `registerEvent` / `registerEventSource` 与对齐 `JobRegistry` 范式的 `CherryInternalEventRegistry` TypeScript 声明合并）驱动共享的 `2026-07-28` `cherry-events` `EventsServerExtension`，由各业务模块自主注册事件：
+通过倒置的 `InternalEventRegistry`（提供 `registerEvent` / `registerEventSource` 与对齐 `JobRegistry` 范式的 `CherryInternalEventRegistry` TypeScript 声明合并）驱动共享的 `2026-07-28` `EventsServerExtension`，并直接与 `TasksServerExtension` 对称挂载在 `cherry-tools` 上（遵循开闭原则，不再在 `factory.ts` 单独枚举事件专用的内置 MCP）：
 
 1. `workspace.file_changed`：由 `FileObservationService` 以按需 `registerEventSource` 注册（支持按订阅 `{ path, recursive }` 参数按需开启监听，并在取消订阅或停用时通过 `Disposable` 自动清理）。
 2. `terminal.exited`（推送发布者）与 `terminal.output_matched`（基于终端实时输出流、支持正则 `pattern` 与可选 `resourceId` / `conversationId` 过滤的按需匹配源）：由 `TerminalService` 注册。
@@ -55,7 +55,7 @@ Cherry Studio 的 Agent 已经具备基于时间的调度能力（`SchedulerServ
 ## 验收标准
 
 - AC1 — `ClientMcpConnection`、`McpCatalogService` 与 `McpRuntimeService` 在 `2026-07-28` 服务端上支持 `events/list`、`subscriptions/listen`（`eventsListChanged`）、`x-mcp-header` 校验以及 `events/stream` / `events/poll`，并对仅支持 `webhook` 的事件类型明确标识不支持。（验证：unit）
-- AC2 — `McpEventSubscriptionService` 将订阅配置、`serverKey`、`cursor` 与 `eventId` 去重状态持久化在 SQLite `mcp_event_subscription` 表，支持重启恢复流订阅、遵守 `nextPollMs`（1,000 ms 下限）与 `hasMore` 排空，并在服务禁用或 `serverKey` 变更时安全停流。（验证：unit）
+- AC2 — `McpEventSubscriptionService` 将订阅定义存入 `job_schedule`（`type = 'mcp.event'`）、触发记录写入 `job`，并在 `mcp_event_cursor` 卫星表持久化 `serverKey`、`cursor`、`recentEventIds` 与 `pendingBatch`（由 `job_schedule.id` 和 `mcp_server.id` 级联删除），支持重启恢复流订阅、遵守 `nextPollMs`（1,000 ms 下限）与 `hasMore` 排空，并在服务禁用或 `serverKey` 变更时安全停流。（验证：unit）
 - AC3 — 事件折叠与断层处理将高频突发事件合并为 `<mcp-events-batch>`、抑制重复 `eventId`，并向唤醒回合显式透出 `truncated: true`。（验证：unit）
 - AC4 — `cherry-tools` 的 `mcp_events_list`、`mcp_events_watch` 与 `mcp_events_unwatch` 在创建守望时强制人工审批、拒绝无人模式动态建订、通过 `AgentSessionDeliveryService` 唤醒原 `AgentSession`，并在 `once` 触发或 `ttl` 到期后自动退订。（验证：unit）
 - AC5 — 常驻 `persistent` 事件触发通过 `runAgentTask` 执行（默认独立会话，支持可选 `reuseSession`），并与“定时任务 / 自动化”界面中的暂停及 Kill Switch 控制整合。（验证：unit | renderer）

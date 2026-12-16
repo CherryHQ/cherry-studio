@@ -101,16 +101,19 @@ export class JobService {
   }
 
   list(filter: JobListFilter = {}): JobSnapshot[] {
-    const db = this.getDb()
+    return this.listTx(this.getDb(), filter)
+  }
+
+  listTx(tx: DbOrTx, filter: JobListFilter = {}): JobSnapshot[] {
     const conditions = this.listConditions(filter)
 
     const baseQuery = conditions.length
-      ? db
+      ? tx
           .select()
           .from(jobTable)
           .where(and(...conditions))
           .orderBy(desc(jobTable.createdAt), desc(jobTable.id))
-      : db.select().from(jobTable).orderBy(desc(jobTable.createdAt), desc(jobTable.id))
+      : tx.select().from(jobTable).orderBy(desc(jobTable.createdAt), desc(jobTable.id))
 
     // SQLite uses LIMIT -1 for an unbounded offset. Drizzle omits a negative numeric limit unless it is bound.
     const rows = baseQuery
@@ -142,7 +145,11 @@ export class JobService {
   }
 
   getById(id: string): JobSnapshot | null {
-    const [row] = this.getDb().select().from(jobTable).where(eq(jobTable.id, id)).limit(1).all()
+    return this.getByIdTx(this.getDb(), id)
+  }
+
+  getByIdTx(tx: DbOrTx, id: string): JobSnapshot | null {
+    const [row] = tx.select().from(jobTable).where(eq(jobTable.id, id)).limit(1).all()
     return row ? this.rowToSnapshot(row) : null
   }
 
@@ -548,7 +555,11 @@ export class JobService {
    * gives a deterministic "newest" pick.
    */
   getActiveByType(type: string): JobRow[] {
-    return this.getDb()
+    return this.getActiveByTypeTx(this.getDb(), type)
+  }
+
+  getActiveByTypeTx(tx: DbOrTx, type: string): JobRow[] {
+    return tx
       .select()
       .from(jobTable)
       .where(and(eq(jobTable.type, type), inArray(jobTable.status, ACTIVE_JOB_STATUSES)))

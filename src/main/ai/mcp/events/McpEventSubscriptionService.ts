@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { and, desc, eq, or, type SQL } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
+import { jobService } from '@data/services/JobService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { frameMcpEventsBatch } from '@main/ai/agents/scheduledTriggerFraming'
@@ -26,8 +29,13 @@ import {
 } from '@main/ai/mcp/servers/cherryInternalEvents'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { mcpEventSubscriptionTable, type McpEventSubscriptionRow } from '@main/data/db/schemas/mcpEventSubscription'
+import {
+  type McpEventCursorRow,
+  mcpEventCursorTable,
+  type McpEventPendingBatch
+} from '@main/data/db/schemas/mcpEventCursor'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import type { JobScheduleSnapshot, McpEventTrigger } from '@shared/data/api/schemas/jobs'
 import type {
   McpEventCatalogItem,
   McpEventDeliveryMode,
@@ -38,6 +46,21 @@ import type {
   McpEventSubscriptionSummary
 } from '@shared/types/mcpEvents'
 
+export interface McpEventRunJobInput {
+  eventName: string
+  serverId: string
+  batchSize: number
+  truncated: boolean
+}
+
+declare module '@main/core/job/jobRegistry' {
+  interface JobRegistry {
+    'mcp.event': McpEventRunJobInput
+  }
+}
+
+export const MCP_EVENT_SCHEDULE_TYPE = 'mcp.event' as const
+
 const logger = loggerService.withContext('McpEventSubscriptionService')
 
 export const MCP_EVENTS_CIRCUIT_BREAKER_LIMIT = 15
@@ -47,6 +70,53 @@ const RECENT_EVENT_ID_WINDOW = 200
 const STREAM_RECONNECT_MAX_BACKOFF_MS = 30_000
 const MAX_TIMEOUT_MS = 2_147_483_647
 const BUSY_RETRY_DELAY_MS = 5_000
+
+interface McpEventScheduleTemplate {
+  scope: McpEventSubscriptionScope
+  agentId: string
+  sessionId: string | null
+  serverName: string
+  instruction: string
+  reuseSession: boolean
+  permissionProfile: McpEventPermissionProfile
+}
+
+interface McpEventScheduleMetadata extends Record<string, unknown> {
+  status: McpEventSubscriptionStatus
+  lastError: string | null
+  consecutiveAutoFires: number
+  stickySessionId: string | null
+}
+
+interface ProjectedMcpEventRecord {
+  id: string
+  scope: McpEventSubscriptionScope
+  agentId: string
+  sessionId: string | null
+  serverId: string
+  dbServerId: string | null
+  serverName: string
+  serverKey: string
+  eventName: string
+  arguments: Record<string, unknown> | null
+  deliveryMode: McpEventDeliveryMode
+  lifecycle: McpEventSubscriptionLifecycle
+  expiresAt: number | null
+  debounceMs: number
+  instruction: string
+  reuseSession: boolean
+  stickySessionId: string | null
+  permissionProfile: McpEventPermissionProfile
+  cursor: string | null
+  recentEventIds: string[]
+  pendingBatch: McpEventPendingBatch | null
+  consecutiveAutoFires: number
+  status: McpEventSubscriptionStatus
+  lastError: string | null
+  lastFiredAt: number | null
+  createdAt: number
+  updatedAt: number
+}
 
 class McpEventRunListener implements StreamListener {
   readonly id: string
@@ -97,33 +167,118 @@ export interface CreateMcpEventSubscriptionInput {
   permissionProfile?: McpEventPermissionProfile
 }
 
-function rowToSummary(row: McpEventSubscriptionRow): McpEventSubscriptionSummary {
+function readScheduleMetadata(schedule: Pick<JobScheduleSnapshot, 'enabled' | 'metadata'>): McpEventScheduleMetadata {
+  const raw =
+    schedule.metadata && typeof schedule.metadata === 'object' && !Array.isArray(schedule.metadata)
+      ? (schedule.metadata as Partial<McpEventScheduleMetadata>)
+      : {}
+  const status: McpEventSubscriptionStatus =
+    raw.status === 'active' ||
+    raw.status === 'paused' ||
+    raw.status === 'circuit_open' ||
+    raw.status === 'error' ||
+    raw.status === 'completed'
+      ? raw.status
+      : schedule.enabled
+        ? 'active'
+        : 'paused'
   return {
-    id: row.id,
-    scope: row.scope as McpEventSubscriptionScope,
-    agentId: row.agentId,
-    sessionId: row.sessionId ?? null,
-    serverId: row.serverId,
-    serverName: row.serverName,
-    eventName: row.eventName,
-    deliveryMode: row.deliveryMode as McpEventDeliveryMode,
-    lifecycle: row.lifecycle as McpEventSubscriptionLifecycle,
-    expiresAt: row.expiresAt ?? null,
-    debounceMs: row.debounceMs,
-    instruction: row.instruction,
-    reuseSession: row.reuseSession,
-    permissionProfile: row.permissionProfile as McpEventPermissionProfile,
-    consecutiveAutoFires: row.consecutiveAutoFires,
-    status: row.status as McpEventSubscriptionStatus,
-    lastError: row.lastError ?? null,
-    lastFiredAt: row.lastFiredAt ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt
+    status,
+    lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
+    consecutiveAutoFires:
+      typeof raw.consecutiveAutoFires === 'number' && Number.isFinite(raw.consecutiveAutoFires)
+        ? raw.consecutiveAutoFires
+        : 0,
+    stickySessionId: typeof raw.stickySessionId === 'string' ? raw.stickySessionId : null
+  }
+}
+
+function readScheduleTemplate(raw: unknown): McpEventScheduleTemplate | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const tmpl = raw as Partial<McpEventScheduleTemplate>
+  if (typeof tmpl.agentId !== 'string' || typeof tmpl.instruction !== 'string') return null
+  return {
+    scope: tmpl.scope === 'agent' ? 'agent' : 'session',
+    agentId: tmpl.agentId,
+    sessionId: typeof tmpl.sessionId === 'string' ? tmpl.sessionId : null,
+    serverName: typeof tmpl.serverName === 'string' ? tmpl.serverName : '',
+    instruction: tmpl.instruction,
+    reuseSession: tmpl.reuseSession === true,
+    permissionProfile: tmpl.permissionProfile === 'elevated' ? 'elevated' : 'readonly_notify'
+  }
+}
+
+function projectRecord(
+  schedule: JobScheduleSnapshot,
+  cursorRow: McpEventCursorRow | undefined
+): ProjectedMcpEventRecord | null {
+  if (schedule.type !== MCP_EVENT_SCHEDULE_TYPE || schedule.trigger.kind !== 'mcp_event') return null
+  const tmpl = readScheduleTemplate(schedule.jobInputTemplate)
+  if (!tmpl) return null
+  const meta = readScheduleMetadata(schedule)
+  const trigger: McpEventTrigger = schedule.trigger
+  const isInternal = trigger.serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID
+
+  return {
+    id: schedule.id,
+    scope: tmpl.scope,
+    agentId: tmpl.agentId,
+    sessionId: tmpl.sessionId,
+    serverId: trigger.serverId,
+    dbServerId: isInternal ? null : (cursorRow?.serverId ?? trigger.serverId),
+    serverName: tmpl.serverName || trigger.serverId,
+    serverKey: cursorRow?.serverKey ?? (isInternal ? CHERRY_INTERNAL_EVENTS_SERVER_KEY : ''),
+    eventName: trigger.eventName,
+    arguments: trigger.arguments ?? null,
+    deliveryMode: trigger.deliveryMode,
+    lifecycle: trigger.lifecycle,
+    expiresAt: trigger.expiresAt ?? null,
+    debounceMs: trigger.debounceMs,
+    instruction: tmpl.instruction,
+    reuseSession: tmpl.reuseSession,
+    stickySessionId: meta.stickySessionId,
+    permissionProfile: tmpl.permissionProfile,
+    cursor: cursorRow?.cursor ?? null,
+    recentEventIds: Array.isArray(cursorRow?.recentEventIds) ? cursorRow.recentEventIds : [],
+    pendingBatch: cursorRow?.pendingBatch ?? null,
+    consecutiveAutoFires: meta.consecutiveAutoFires,
+    status: meta.status,
+    lastError: meta.lastError,
+    lastFiredAt: schedule.lastRun ? Date.parse(schedule.lastRun) : null,
+    createdAt: Date.parse(schedule.createdAt),
+    updatedAt: Date.parse(schedule.updatedAt)
+  }
+}
+
+function recordToSummary(record: ProjectedMcpEventRecord): McpEventSubscriptionSummary {
+  return {
+    id: record.id,
+    scope: record.scope,
+    agentId: record.agentId,
+    sessionId: record.sessionId,
+    serverId: record.serverId,
+    serverName: record.serverName,
+    eventName: record.eventName,
+    deliveryMode: record.deliveryMode,
+    lifecycle: record.lifecycle,
+    expiresAt: record.expiresAt,
+    debounceMs: record.debounceMs,
+    instruction: record.instruction,
+    reuseSession: record.reuseSession,
+    permissionProfile: record.permissionProfile,
+    consecutiveAutoFires: record.consecutiveAutoFires,
+    status: record.status,
+    lastError: record.lastError,
+    lastFiredAt: record.lastFiredAt,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt
   }
 }
 
 /**
- * Persistent coordinator for SEP-3415 MCP Events subscriptions:
+ * Persistent coordinator for SEP-3415 MCP Events subscriptions backed by
+ * `job_schedule` (`type = 'mcp.event'`, `trigger.kind = 'mcp_event'`),
+ * `mcp_event_cursor` (1:1 protocol checkpoint satellite), and `job` run logs:
  * auto-connects push streams with heartbeat watchdogs and polling fallback (>= 1,000 ms floor),
  * deduplicates and debounces event bursts into tainted batches, enforces consecutive-turn
  * circuit breaking (limit 15), and tears down cleanly on server disable or `serverKey` change.
@@ -146,6 +301,17 @@ export class McpEventSubscriptionService extends BaseService {
 
   protected override onInit(): void {
     this.stopping = false
+    try {
+      const jobManager = application.get('JobManager')
+      if (!jobManager.hasHandler(MCP_EVENT_SCHEDULE_TYPE)) {
+        jobManager.registerHandler(MCP_EVENT_SCHEDULE_TYPE, {
+          recovery: 'external',
+          execute: async () => undefined
+        })
+      }
+    } catch {
+      // JobManager may not be initialized in isolated unit tests.
+    }
     const runtime = application.get('McpRuntimeService')
     this.registerDisposable(
       runtime.onEventStreamNotification(({ serverId, notification }) => {
@@ -288,38 +454,60 @@ export class McpEventSubscriptionService extends BaseService {
       Math.max(200, Math.trunc(input.debounceMs ?? DEFAULT_EVENT_DEBOUNCE_MS))
     )
 
-    const row = application.get('DbService').withWriteTx((tx) =>
-      tx
-        .insert(mcpEventSubscriptionTable)
+    const trigger: McpEventTrigger = {
+      kind: 'mcp_event',
+      serverId: identity.id,
+      eventName: input.eventName,
+      ...(input.arguments ? { arguments: input.arguments } : {}),
+      deliveryMode: descriptor.preferredMode,
+      lifecycle: input.lifecycle,
+      expiresAt,
+      debounceMs
+    }
+    const template: McpEventScheduleTemplate = {
+      scope: input.scope,
+      agentId: input.agentId,
+      sessionId: input.scope === 'session' ? (input.sessionId ?? null) : null,
+      serverName: identity.name,
+      instruction: input.instruction.trim(),
+      reuseSession: input.reuseSession ?? false,
+      permissionProfile: input.permissionProfile ?? 'readonly_notify'
+    }
+    const metadata: McpEventScheduleMetadata = {
+      status: 'active',
+      lastError: null,
+      consecutiveAutoFires: 0,
+      stickySessionId: null
+    }
+
+    const record = application.get('DbService').withWriteTx((tx) => {
+      const schedule = jobScheduleService.createTx(tx, {
+        type: MCP_EVENT_SCHEDULE_TYPE,
+        name: `${input.scope}:${input.eventName}:${randomUUID().slice(0, 8)}`,
+        trigger,
+        jobInputTemplate: template,
+        catchUpPolicy: { kind: 'skip-missed' },
+        enabled: true,
+        metadata
+      })
+      const cursorRow = tx
+        .insert(mcpEventCursorTable)
         .values({
-          scope: input.scope,
-          agentId: input.agentId,
-          sessionId: input.scope === 'session' ? (input.sessionId ?? null) : null,
-          serverId: identity.id,
-          serverName: identity.name,
+          scheduleId: schedule.id,
+          serverId: identity.dbServerId,
           serverKey: identity.serverKey,
-          eventName: input.eventName,
-          argumentsJson: input.arguments ?? null,
-          deliveryMode: descriptor.preferredMode!,
-          lifecycle: input.lifecycle,
-          expiresAt,
-          debounceMs,
-          instruction: input.instruction.trim(),
-          reuseSession: input.reuseSession ?? false,
-          permissionProfile: input.permissionProfile ?? 'readonly_notify',
-          recentEventIdsJson: [],
-          consecutiveAutoFires: 0,
-          status: 'active',
-          createdAt,
-          updatedAt: createdAt
+          cursor: null,
+          recentEventIds: [],
+          pendingBatch: null
         })
         .returning()
         .get()
-    )
+      return projectRecord(schedule, cursorRow)!
+    })
 
-    this.emitUpdated(row)
-    this.startRunner(row)
-    return rowToSummary(row)
+    this.emitUpdated(record)
+    this.startRunner(record)
+    return recordToSummary(record)
   }
 
   public listSubscriptions(filter?: {
@@ -327,70 +515,99 @@ export class McpEventSubscriptionService extends BaseService {
     sessionId?: string
     status?: McpEventSubscriptionStatus
   }): McpEventSubscriptionSummary[] {
-    const conditions: SQL[] = []
-    if (filter?.agentId !== undefined) conditions.push(eq(mcpEventSubscriptionTable.agentId, filter.agentId))
-    if (filter?.sessionId !== undefined) conditions.push(eq(mcpEventSubscriptionTable.sessionId, filter.sessionId))
-    if (filter?.status !== undefined) conditions.push(eq(mcpEventSubscriptionTable.status, filter.status))
-
-    const rows = application
-      .get('DbService')
-      .getDb()
-      .select()
-      .from(mcpEventSubscriptionTable)
-      .where(conditions.length ? and(...conditions) : undefined)
-      .orderBy(desc(mcpEventSubscriptionTable.updatedAt))
-      .all()
-
-    return rows.map(rowToSummary)
+    const records = this.listAllRecords()
+    return records
+      .filter((record) => {
+        if (filter?.agentId !== undefined && record.agentId !== filter.agentId) return false
+        if (filter?.sessionId !== undefined && record.sessionId !== filter.sessionId) return false
+        if (filter?.status !== undefined && record.status !== filter.status) return false
+        return true
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(recordToSummary)
   }
 
   public pauseSubscription(subscriptionId: string, reason?: string): boolean {
     const updated = application.get('DbService').withWriteTx((tx) => {
-      const current = tx
-        .select()
-        .from(mcpEventSubscriptionTable)
-        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
-        .get()
-      if (!current || current.status === 'completed') return null
-      return tx
-        .update(mcpEventSubscriptionTable)
-        .set({
-          status: 'paused',
-          ...(reason !== undefined ? { lastError: reason } : {})
-        })
-        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
+      const meta = readScheduleMetadata(schedule)
+      if (meta.status === 'completed') return null
+      const nextMeta: McpEventScheduleMetadata = {
+        ...meta,
+        status: 'paused',
+        ...(reason !== undefined ? { lastError: reason } : {})
+      }
+      const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, { enabled: false, metadata: nextMeta })
+      const cursorRow = tx
+        .update(mcpEventCursorTable)
+        .set({ pendingBatch: null })
+        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
         .returning()
         .get()
+      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
     })
     if (!updated) return false
     this.stopRunner(subscriptionId)
-    this.clearPendingBatch(subscriptionId)
+    this.clearDebounceTimer(subscriptionId)
     this.emitUpdated(updated)
     return true
   }
 
   public resumeSubscription(subscriptionId: string): boolean {
-    const current = this.findRow(subscriptionId)
+    const current = this.findRecord(subscriptionId)
     if (!current || current.status === 'completed') return false
     const identity = this.resolveServerIdentity(current.serverId)
     if (!identity || !identity.isActive) return false
 
     const resetCursor = identity.serverKey !== current.serverKey
-    const updated = application.get('DbService').withWriteTx((tx) =>
-      tx
-        .update(mcpEventSubscriptionTable)
-        .set({
-          status: 'active',
-          serverName: identity.name,
-          serverKey: identity.serverKey,
-          ...(resetCursor ? { cursor: null } : {}),
-          consecutiveAutoFires: 0,
-          lastError: null
-        })
-        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
-        .returning()
+    const updated = application.get('DbService').withWriteTx((tx) => {
+      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
+      const tmpl = readScheduleTemplate(schedule.jobInputTemplate)
+      if (!tmpl) return null
+      const meta = readScheduleMetadata(schedule)
+      const nextMeta: McpEventScheduleMetadata = {
+        ...meta,
+        status: 'active',
+        consecutiveAutoFires: 0,
+        lastError: null
+      }
+      const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, {
+        enabled: true,
+        jobInputTemplate: { ...tmpl, serverName: identity.name },
+        metadata: nextMeta
+      })
+      const existingCursor = tx
+        .select()
+        .from(mcpEventCursorTable)
+        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
         .get()
-    )
+      const cursorRow = existingCursor
+        ? tx
+            .update(mcpEventCursorTable)
+            .set({
+              serverId: identity.dbServerId,
+              serverKey: identity.serverKey,
+              ...(resetCursor ? { cursor: null } : {})
+            })
+            .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
+            .returning()
+            .get()
+        : tx
+            .insert(mcpEventCursorTable)
+            .values({
+              scheduleId: subscriptionId,
+              serverId: identity.dbServerId,
+              serverKey: identity.serverKey,
+              cursor: null,
+              recentEventIds: [],
+              pendingBatch: null
+            })
+            .returning()
+            .get()
+      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+    })
     if (!updated) return false
     this.emitUpdated(updated)
     this.startRunner(updated)
@@ -398,7 +615,7 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   public deleteSubscription(subscriptionId: string, ownership?: { agentId?: string; sessionId?: string }): boolean {
-    const existing = this.findRow(subscriptionId)
+    const existing = this.findRecord(subscriptionId)
     if (!existing) return false
     if (ownership?.agentId !== undefined && existing.agentId !== ownership.agentId) return false
     if (
@@ -410,27 +627,16 @@ export class McpEventSubscriptionService extends BaseService {
     }
 
     this.stopRunner(subscriptionId)
-    this.clearPendingBatch(subscriptionId)
-    const deleted = application
-      .get('DbService')
-      .withWriteTx((tx) =>
-        tx.delete(mcpEventSubscriptionTable).where(eq(mcpEventSubscriptionTable.id, subscriptionId)).returning().get()
-      )
+    this.clearDebounceTimer(subscriptionId)
+    const deleted = application.get('DbService').withWriteTx((tx) => jobScheduleService.deleteTx(tx, subscriptionId))
     if (deleted) {
-      this.emitUpdated({ ...deleted, status: 'completed' })
+      this.emitUpdated({ ...existing, status: 'completed' })
     }
-    return Boolean(deleted)
+    return deleted
   }
 
   public killAll(): number {
-    const active = application
-      .get('DbService')
-      .getDb()
-      .select()
-      .from(mcpEventSubscriptionTable)
-      .where(eq(mcpEventSubscriptionTable.status, 'active'))
-      .all()
-
+    const active = this.listAllRecords(true).filter((record) => record.status === 'active')
     let count = 0
     for (const row of active) {
       if (this.pauseSubscription(row.id, 'Paused via global Kill Switch')) count++
@@ -439,13 +645,7 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   public recoverActiveSubscriptions(): void {
-    const activeRows = application
-      .get('DbService')
-      .getDb()
-      .select()
-      .from(mcpEventSubscriptionTable)
-      .where(eq(mcpEventSubscriptionTable.status, 'active'))
-      .all()
+    const activeRows = this.listAllRecords(true).filter((record) => record.status === 'active')
 
     const now = Date.now()
     for (const row of activeRows) {
@@ -464,7 +664,7 @@ export class McpEventSubscriptionService extends BaseService {
         continue
       }
       this.startRunner(row)
-      if (row.pendingBatchJson && (row.pendingBatchJson.events.length > 0 || row.pendingBatchJson.truncated)) {
+      if (row.pendingBatch && (row.pendingBatch.events.length > 0 || row.pendingBatch.truncated)) {
         this.scheduleBatchFlush(row.id, 50)
       }
     }
@@ -472,22 +672,29 @@ export class McpEventSubscriptionService extends BaseService {
 
   private resetConsecutiveAutoFiresForSession(sessionId: string): void {
     try {
-      const updated = application.get('DbService').withWriteTx((tx) =>
-        tx
-          .update(mcpEventSubscriptionTable)
-          .set({ consecutiveAutoFires: 0 })
-          .where(
-            and(
-              eq(mcpEventSubscriptionTable.status, 'active'),
-              or(
-                eq(mcpEventSubscriptionTable.sessionId, sessionId),
-                eq(mcpEventSubscriptionTable.stickySessionId, sessionId)
-              )
-            )
-          )
-          .returning()
-          .all()
-      )
+      const updated = application.get('DbService').withWriteTx((tx) => {
+        const activeSchedules = jobScheduleService.listAllTx(tx, { type: MCP_EVENT_SCHEDULE_TYPE, enabled: true })
+        const changed: ProjectedMcpEventRecord[] = []
+        for (const schedule of activeSchedules) {
+          const tmpl = readScheduleTemplate(schedule.jobInputTemplate)
+          const meta = readScheduleMetadata(schedule)
+          if (meta.status !== 'active') continue
+          if (tmpl?.sessionId !== sessionId && meta.stickySessionId !== sessionId) continue
+          const nextSchedule = jobScheduleService.updateTx(tx, schedule.id, {
+            metadata: { ...meta, consecutiveAutoFires: 0 }
+          })
+          if (nextSchedule) {
+            const cursorRow = tx
+              .select()
+              .from(mcpEventCursorTable)
+              .where(eq(mcpEventCursorTable.scheduleId, schedule.id))
+              .get()
+            const projected = projectRecord(nextSchedule, cursorRow)
+            if (projected) changed.push(projected)
+          }
+        }
+        return changed
+      })
       for (const row of updated) this.emitUpdated(row)
     } catch {
       // Ignore interactive turn resets when DB is shutting down or unavailable in isolated tests.
@@ -508,7 +715,7 @@ export class McpEventSubscriptionService extends BaseService {
     this.debounceTimers.set(subscriptionId, timer)
   }
 
-  private scheduleExpiryTimer(row: McpEventSubscriptionRow): void {
+  private scheduleExpiryTimer(row: ProjectedMcpEventRecord): void {
     this.clearExpiryTimer(row.id)
     if (row.expiresAt === null || row.status !== 'active' || this.stopping) return
     const remaining = row.expiresAt - Date.now()
@@ -520,7 +727,7 @@ export class McpEventSubscriptionService extends BaseService {
       () => {
         this.expiryTimers.delete(row.id)
         if (this.stopping) return
-        const latest = this.findRow(row.id)
+        const latest = this.findRecord(row.id)
         if (!latest || latest.status !== 'active' || latest.expiresAt === null) return
         if (latest.expiresAt <= Date.now()) {
           this.markCompleted(latest.id)
@@ -541,6 +748,14 @@ export class McpEventSubscriptionService extends BaseService {
     }
   }
 
+  private clearDebounceTimer(subscriptionId: string): void {
+    const timer = this.debounceTimers.get(subscriptionId)
+    if (timer) {
+      clearTimeout(timer)
+      this.debounceTimers.delete(subscriptionId)
+    }
+  }
+
   /** Exposed primarily for deterministic unit testing and internal event injection. */
   public ingestOccurrences(
     subscriptionId: string,
@@ -548,16 +763,21 @@ export class McpEventSubscriptionService extends BaseService {
     opts?: { cursor?: string; truncated?: boolean }
   ): void {
     const updated = application.get('DbService').withWriteTx((tx) => {
-      const current = tx
-        .select()
-        .from(mcpEventSubscriptionTable)
-        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
-        .get()
-      if (!current || current.status !== 'active') return null
+      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
+      const meta = readScheduleMetadata(schedule)
+      if (meta.status !== 'active') return null
 
-      const existingBatch = current.pendingBatchJson
+      const cursorRow = tx
+        .select()
+        .from(mcpEventCursorTable)
+        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
+        .get()
+      if (!cursorRow) return null
+
+      const existingBatch = cursorRow.pendingBatch
       const seen = new Set<string>([
-        ...(current.recentEventIdsJson ?? []),
+        ...(cursorRow.recentEventIds ?? []),
         ...(existingBatch?.events.map((item) => item.eventId) ?? [])
       ])
       const fresh: EventOccurrence[] = []
@@ -569,7 +789,7 @@ export class McpEventSubscriptionService extends BaseService {
 
       const updatedRecent = [...seen].slice(-RECENT_EVENT_ID_WINDOW)
       const hasNewPayload = fresh.length > 0 || Boolean(opts?.truncated)
-      const nextPendingBatch = hasNewPayload
+      const nextPendingBatch: McpEventPendingBatch | null = hasNewPayload
         ? {
             events: [
               ...(existingBatch?.events ?? []),
@@ -583,57 +803,90 @@ export class McpEventSubscriptionService extends BaseService {
           }
         : (existingBatch ?? null)
 
-      return tx
-        .update(mcpEventSubscriptionTable)
+      const updatedCursor = tx
+        .update(mcpEventCursorTable)
         .set({
           ...(opts?.cursor !== undefined ? { cursor: opts.cursor } : {}),
-          recentEventIdsJson: updatedRecent,
-          ...(hasNewPayload ? { pendingBatchJson: nextPendingBatch } : {})
+          recentEventIds: updatedRecent,
+          ...(hasNewPayload ? { pendingBatch: nextPendingBatch } : {})
         })
-        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
         .returning()
         .get()
+      return projectRecord(schedule, updatedCursor)
     })
 
     if (!updated) return
-    const pending = updated.pendingBatchJson
+    const pending = updated.pendingBatch
     if (pending && (pending.events.length > 0 || pending.truncated)) {
       this.scheduleBatchFlush(subscriptionId, updated.debounceMs)
     }
   }
 
-  private commitSuccessfulFireTx(tx: DbOrTx, subscriptionId: string, now: number): McpEventSubscriptionRow | null {
-    const current = tx
-      .select()
-      .from(mcpEventSubscriptionTable)
-      .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
-      .get()
-    if (!current || current.status !== 'active') return null
+  private commitSuccessfulFireTx(
+    tx: DbOrTx,
+    subscriptionId: string,
+    now: number,
+    batchMeta: { batchSize: number; truncated: boolean; targetSessionId: string | null }
+  ): ProjectedMcpEventRecord | null {
+    const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+    if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE || schedule.trigger.kind !== 'mcp_event') return null
+    const meta = readScheduleMetadata(schedule)
+    if (meta.status !== 'active') return null
 
-    const nextFires = current.consecutiveAutoFires + 1
-    const isOnce = current.lifecycle === 'once'
+    const nextFires = meta.consecutiveAutoFires + 1
+    const isOnce = schedule.trigger.lifecycle === 'once'
     const isBreakerTripped = !isOnce && nextFires >= MCP_EVENTS_CIRCUIT_BREAKER_LIMIT
     const nextStatus: McpEventSubscriptionStatus = isOnce ? 'completed' : isBreakerTripped ? 'circuit_open' : 'active'
 
-    return tx
-      .update(mcpEventSubscriptionTable)
-      .set({
-        consecutiveAutoFires: nextFires,
-        lastFiredAt: now,
-        pendingBatchJson: null,
-        status: nextStatus,
-        ...(isBreakerTripped
-          ? {
-              lastError: `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires`
-            }
-          : {})
-      })
-      .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+    const nextMeta: McpEventScheduleMetadata = {
+      ...meta,
+      consecutiveAutoFires: nextFires,
+      status: nextStatus,
+      ...(isBreakerTripped
+        ? { lastError: `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires` }
+        : {})
+    }
+
+    jobScheduleService.updateTx(tx, subscriptionId, {
+      enabled: nextStatus === 'active',
+      metadata: nextMeta
+    })
+    jobScheduleService.markFiredTx(tx, subscriptionId, now, null)
+
+    const updatedCursor = tx
+      .update(mcpEventCursorTable)
+      .set({ pendingBatch: null })
+      .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
       .returning()
       .get()
+
+    jobService.createTx(tx, {
+      type: MCP_EVENT_SCHEDULE_TYPE,
+      status: 'completed',
+      queue: MCP_EVENT_SCHEDULE_TYPE,
+      scheduleId: subscriptionId,
+      scheduledAt: now,
+      startedAt: now,
+      finishedAt: now,
+      attempt: 0,
+      maxAttempts: 1,
+      input: {
+        eventName: schedule.trigger.eventName,
+        serverId: schedule.trigger.serverId,
+        batchSize: batchMeta.batchSize,
+        truncated: batchMeta.truncated
+      },
+      output: batchMeta.targetSessionId ? { sessionId: batchMeta.targetSessionId } : null,
+      metadata: batchMeta.targetSessionId ? { sessionId: batchMeta.targetSessionId } : {},
+      recovery: 'external'
+    })
+
+    const nextSchedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+    return nextSchedule ? projectRecord(nextSchedule, updatedCursor) : null
   }
 
-  private finalizeCommittedFire(committed: McpEventSubscriptionRow | null): void {
+  private finalizeCommittedFire(committed: ProjectedMcpEventRecord | null): void {
     if (!committed) return
     if (committed.status !== 'active') {
       this.stopRunner(committed.id)
@@ -642,16 +895,12 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   public async flushBatch(subscriptionId: string): Promise<void> {
-    const pendingTimer = this.debounceTimers.get(subscriptionId)
-    if (pendingTimer) {
-      clearTimeout(pendingTimer)
-      this.debounceTimers.delete(subscriptionId)
-    }
+    this.clearDebounceTimer(subscriptionId)
 
-    const row = this.findRow(subscriptionId)
+    const row = this.findRecord(subscriptionId)
     if (!row || row.status !== 'active') return
 
-    const batch = row.pendingBatchJson
+    const batch = row.pendingBatch
     if (!batch || (batch.events.length === 0 && !batch.truncated)) return
 
     if (row.expiresAt !== null && row.expiresAt <= Date.now()) {
@@ -666,13 +915,13 @@ export class McpEventSubscriptionService extends BaseService {
 
     const content = frameMcpEventsBatch({
       subscriptionId: row.id,
-      scope: row.scope as McpEventSubscriptionScope,
+      scope: row.scope,
       serverId: row.serverId,
       serverName: row.serverName,
       eventName: row.eventName,
       instruction: row.instruction,
       truncated: batch.truncated,
-      permissionProfile: row.permissionProfile as McpEventPermissionProfile,
+      permissionProfile: row.permissionProfile,
       events: batch.events.map((evt) => ({
         eventId: evt.eventId,
         occurredAt: evt.timestamp ?? new Date().toISOString(),
@@ -701,17 +950,24 @@ export class McpEventSubscriptionService extends BaseService {
         return
       }
 
-      const committed = application
-        .get('DbService')
-        .withWriteTx((tx) => this.commitSuccessfulFireTx(tx, row.id, Date.now()))
+      const committed = application.get('DbService').withWriteTx((tx) =>
+        this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
+          batchSize: batch.events.length,
+          truncated: batch.truncated,
+          targetSessionId: row.sessionId
+        })
+      )
       this.finalizeCommittedFire(committed)
       return
     }
 
-    await this.dispatchStandingTrigger(row, content)
+    await this.dispatchStandingTrigger(row, content, {
+      batchSize: batch.events.length,
+      truncated: batch.truncated
+    })
   }
 
-  private resolvePermissionModeOverride(row: McpEventSubscriptionRow): 'default' | undefined {
+  private resolvePermissionModeOverride(row: ProjectedMcpEventRecord): 'default' | undefined {
     if (row.permissionProfile !== 'readonly_notify') return undefined
     try {
       const agent = agentService.getAgent(row.agentId)
@@ -724,7 +980,7 @@ export class McpEventSubscriptionService extends BaseService {
     }
   }
 
-  private createStandingSession(row: McpEventSubscriptionRow): string {
+  private createStandingSession(row: ProjectedMcpEventRecord): string {
     const created = agentSessionService.create(
       {
         agentId: row.agentId,
@@ -734,20 +990,23 @@ export class McpEventSubscriptionService extends BaseService {
       'conversation'
     )
     if (row.reuseSession) {
-      application
-        .get('DbService')
-        .withWriteTx((tx) =>
-          tx
-            .update(mcpEventSubscriptionTable)
-            .set({ stickySessionId: created.id })
-            .where(eq(mcpEventSubscriptionTable.id, row.id))
-            .run()
-        )
+      application.get('DbService').withWriteTx((tx) => {
+        const schedule = jobScheduleService.getByIdTx(tx, row.id)
+        if (!schedule) return
+        const meta = readScheduleMetadata(schedule)
+        jobScheduleService.updateTx(tx, row.id, {
+          metadata: { ...meta, stickySessionId: created.id }
+        })
+      })
     }
     return created.id
   }
 
-  private async dispatchStandingTrigger(row: McpEventSubscriptionRow, content: string): Promise<void> {
+  private async dispatchStandingTrigger(
+    row: ProjectedMcpEventRecord,
+    content: string,
+    batchInfo: { batchSize: number; truncated: boolean }
+  ): Promise<void> {
     let targetSessionId = row.reuseSession ? row.stickySessionId : null
     if (targetSessionId) {
       try {
@@ -769,7 +1028,7 @@ export class McpEventSubscriptionService extends BaseService {
 
     const attemptStart = async (sessionId: string) => {
       let persistedInTx = false
-      let committed: McpEventSubscriptionRow | null = null
+      let committed: ProjectedMcpEventRecord | null = null
       const started = await startAgentSessionRun({
         sessionId,
         userParts: [{ type: 'text', text: content }],
@@ -781,7 +1040,10 @@ export class McpEventSubscriptionService extends BaseService {
         requireIdle: { expectedAgentId: row.agentId },
         onPersist: (tx) => {
           persistedInTx = true
-          committed = this.commitSuccessfulFireTx(tx, row.id, Date.now())
+          committed = this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
+            ...batchInfo,
+            targetSessionId: sessionId
+          })
         }
       })
       return { started, persistedInTx, committed }
@@ -806,11 +1068,16 @@ export class McpEventSubscriptionService extends BaseService {
 
     const finalRow = attempt.persistedInTx
       ? attempt.committed
-      : application.get('DbService').withWriteTx((tx) => this.commitSuccessfulFireTx(tx, row.id, Date.now()))
+      : application.get('DbService').withWriteTx((tx) =>
+          this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
+            ...batchInfo,
+            targetSessionId
+          })
+        )
     this.finalizeCommittedFire(finalRow)
   }
 
-  private startRunner(row: McpEventSubscriptionRow): void {
+  private startRunner(row: ProjectedMcpEventRecord): void {
     if (this.stopping || this.runners.has(row.id) || row.status !== 'active') return
 
     this.scheduleExpiryTimer(row)
@@ -830,7 +1097,7 @@ export class McpEventSubscriptionService extends BaseService {
         this.clearExpiryTimer(row.id)
         return
       }
-      const args = row.argumentsJson ?? undefined
+      const args = row.arguments ?? undefined
       if (!cherryInternalEventBus.isDemandDriven(row.eventName)) {
         if (row.cursor === null) {
           const watermark = cherryInternalEventBus.poll(row.eventName)
@@ -887,7 +1154,7 @@ export class McpEventSubscriptionService extends BaseService {
     let backoffAttempt = 0
 
     while (!state.controller.signal.aborted && !this.stopping) {
-      const row = this.findRow(subscriptionId)
+      const row = this.findRecord(subscriptionId)
       if (!row || row.status !== 'active') return
       if (row.expiresAt !== null && row.expiresAt <= Date.now()) {
         this.markCompleted(row.id)
@@ -900,7 +1167,7 @@ export class McpEventSubscriptionService extends BaseService {
             row.serverId,
             {
               name: row.eventName,
-              ...(row.argumentsJson ? { arguments: row.argumentsJson } : {}),
+              ...(row.arguments ? { arguments: row.arguments } : {}),
               ...(row.cursor ? { cursor: row.cursor } : {})
             },
             state.controller.signal
@@ -949,13 +1216,13 @@ export class McpEventSubscriptionService extends BaseService {
       try {
         let hasMore = true
         while (hasMore && !state.controller.signal.aborted) {
-          const latest = this.findRow(subscriptionId)
+          const latest = this.findRecord(subscriptionId)
           if (!latest || latest.status !== 'active') return
           const result = await runtime.pollEvents(
             latest.serverId,
             {
               name: latest.eventName,
-              ...(latest.argumentsJson ? { arguments: latest.argumentsJson } : {}),
+              ...(latest.arguments ? { arguments: latest.arguments } : {}),
               ...(latest.cursor ? { cursor: latest.cursor } : {})
             },
             state.controller.signal
@@ -976,7 +1243,7 @@ export class McpEventSubscriptionService extends BaseService {
         if (this.handlePermanentExternalError(subscriptionId, error, 'poll')) return
         logger.warn('MCP event poll failed; retrying', { subscriptionId, error })
       }
-      const latestForSleep = this.findRow(subscriptionId)
+      const latestForSleep = this.findRecord(subscriptionId)
       if (!latestForSleep || latestForSleep.status !== 'active') return
       const sleepMs =
         latestForSleep.expiresAt !== null
@@ -1022,11 +1289,7 @@ export class McpEventSubscriptionService extends BaseService {
     application
       .get('DbService')
       .withWriteTx((tx) =>
-        tx
-          .update(mcpEventSubscriptionTable)
-          .set({ cursor })
-          .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
-          .run()
+        tx.update(mcpEventCursorTable).set({ cursor }).where(eq(mcpEventCursorTable.scheduleId, subscriptionId)).run()
       )
   }
 
@@ -1081,17 +1344,13 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   private handleServerConfigChanged(serverId: string): void {
-    const rows = application
-      .get('DbService')
-      .getDb()
-      .select()
-      .from(mcpEventSubscriptionTable)
-      .where(and(eq(mcpEventSubscriptionTable.serverId, serverId), eq(mcpEventSubscriptionTable.status, 'active')))
-      .all()
-    if (rows.length === 0) return
+    const activeForServer = this.listAllRecords(true).filter(
+      (record) => record.status === 'active' && record.serverId === serverId
+    )
+    if (activeForServer.length === 0) return
 
     const identity = this.resolveServerIdentity(serverId)
-    for (const row of rows) {
+    for (const row of activeForServer) {
       if (!identity || !identity.isActive || identity.serverKey !== row.serverKey) {
         this.invalidateForServerChange(
           row.id,
@@ -1103,52 +1362,71 @@ export class McpEventSubscriptionService extends BaseService {
 
   private invalidateForServerChange(subscriptionId: string, reason: string): void {
     this.stopRunner(subscriptionId)
-    this.clearPendingBatch(subscriptionId)
-    const updated = application.get('DbService').withWriteTx((tx) =>
-      tx
-        .update(mcpEventSubscriptionTable)
-        .set({
-          status: 'paused',
-          cursor: null,
-          lastError: reason
-        })
-        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+    this.clearDebounceTimer(subscriptionId)
+    const updated = application.get('DbService').withWriteTx((tx) => {
+      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
+      const meta = readScheduleMetadata(schedule)
+      const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, {
+        enabled: false,
+        metadata: { ...meta, status: 'paused', lastError: reason }
+      })
+      const cursorRow = tx
+        .update(mcpEventCursorTable)
+        .set({ cursor: null, pendingBatch: null })
+        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
         .returning()
         .get()
-    )
+      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+    })
     if (updated) this.emitUpdated(updated)
   }
 
   private tripCircuitBreaker(subscriptionId: string): void {
     this.stopRunner(subscriptionId)
-    this.clearPendingBatch(subscriptionId)
-    const updated = application.get('DbService').withWriteTx((tx) =>
-      tx
-        .update(mcpEventSubscriptionTable)
-        .set({
+    this.clearDebounceTimer(subscriptionId)
+    const updated = application.get('DbService').withWriteTx((tx) => {
+      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
+      const meta = readScheduleMetadata(schedule)
+      const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, {
+        enabled: false,
+        metadata: {
+          ...meta,
           status: 'circuit_open',
           lastError: `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires`
-        })
-        .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+        }
+      })
+      const cursorRow = tx
+        .update(mcpEventCursorTable)
+        .set({ pendingBatch: null })
+        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
         .returning()
         .get()
-    )
+      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+    })
     if (updated) this.emitUpdated(updated)
   }
 
   private markCompleted(subscriptionId: string): void {
     this.stopRunner(subscriptionId)
-    this.clearPendingBatch(subscriptionId)
-    const updated = application
-      .get('DbService')
-      .withWriteTx((tx) =>
-        tx
-          .update(mcpEventSubscriptionTable)
-          .set({ status: 'completed' })
-          .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
-          .returning()
-          .get()
-      )
+    this.clearDebounceTimer(subscriptionId)
+    const updated = application.get('DbService').withWriteTx((tx) => {
+      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
+      const meta = readScheduleMetadata(schedule)
+      const nextSchedule = jobScheduleService.updateTx(tx, subscriptionId, {
+        enabled: false,
+        metadata: { ...meta, status: 'completed' }
+      })
+      const cursorRow = tx
+        .update(mcpEventCursorTable)
+        .set({ pendingBatch: null })
+        .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
+        .returning()
+        .get()
+      return nextSchedule ? projectRecord(nextSchedule, cursorRow) : null
+    })
     if (updated) this.emitUpdated(updated)
   }
 
@@ -1169,25 +1447,9 @@ export class McpEventSubscriptionService extends BaseService {
     this.streamIndex.delete(`${state.serverId}\u0000${state.streamId}`)
   }
 
-  private clearPendingBatch(subscriptionId: string): void {
-    const timer = this.debounceTimers.get(subscriptionId)
-    if (timer) {
-      clearTimeout(timer)
-      this.debounceTimers.delete(subscriptionId)
-    }
-    application
-      .get('DbService')
-      .withWriteTx((tx) =>
-        tx
-          .update(mcpEventSubscriptionTable)
-          .set({ pendingBatchJson: null })
-          .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
-          .run()
-      )
-  }
-
   private resolveServerIdentity(serverId: string): {
     id: string
+    dbServerId: string | null
     name: string
     serverKey: string
     isActive: boolean
@@ -1195,6 +1457,7 @@ export class McpEventSubscriptionService extends BaseService {
     if (serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
       return {
         id: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+        dbServerId: null,
         name: CHERRY_INTERNAL_EVENTS_SERVER_NAME,
         serverKey: CHERRY_INTERNAL_EVENTS_SERVER_KEY,
         isActive: true
@@ -1204,25 +1467,56 @@ export class McpEventSubscriptionService extends BaseService {
       const server = mcpServerService.getById(serverId)
       const identity = application.get('McpRuntimeService').getTaskServerIdentity(serverId)
       if (!identity) return null
-      return { id: identity.id, name: identity.name, serverKey: identity.serverKey, isActive: server.isActive }
+      return {
+        id: identity.id,
+        dbServerId: server.id,
+        name: identity.name,
+        serverKey: identity.serverKey,
+        isActive: server.isActive
+      }
     } catch {
       return null
     }
   }
 
-  private findRow(subscriptionId: string): McpEventSubscriptionRow | undefined {
-    return application
+  private listAllRecords(enabledOnly = false): ProjectedMcpEventRecord[] {
+    const db = application.get('DbService').getDb()
+    const schedules = jobScheduleService.listAll({
+      type: MCP_EVENT_SCHEDULE_TYPE,
+      ...(enabledOnly ? { enabled: true } : {})
+    })
+    if (schedules.length === 0) return []
+    const cursorsById = new Map(
+      db
+        .select()
+        .from(mcpEventCursorTable)
+        .all()
+        .map((c) => [c.scheduleId, c])
+    )
+    const records: ProjectedMcpEventRecord[] = []
+    for (const schedule of schedules) {
+      const record = projectRecord(schedule, cursorsById.get(schedule.id))
+      if (record) records.push(record)
+    }
+    return records
+  }
+
+  private findRecord(subscriptionId: string): ProjectedMcpEventRecord | undefined {
+    const schedule = jobScheduleService.getById(subscriptionId)
+    if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return undefined
+    const cursorRow = application
       .get('DbService')
       .getDb()
       .select()
-      .from(mcpEventSubscriptionTable)
-      .where(eq(mcpEventSubscriptionTable.id, subscriptionId))
+      .from(mcpEventCursorTable)
+      .where(eq(mcpEventCursorTable.scheduleId, subscriptionId))
       .get()
+    return projectRecord(schedule, cursorRow) ?? undefined
   }
 
-  private emitUpdated(row: McpEventSubscriptionRow): void {
+  private emitUpdated(row: ProjectedMcpEventRecord): void {
     try {
-      application.get('IpcApiService').broadcast('mcp.events.subscription_updated', rowToSummary(row))
+      application.get('IpcApiService').broadcast('mcp.events.subscription_updated', recordToSummary(row))
     } catch {
       // IpcApiService or WindowManager may not be active in headless unit tests.
     }

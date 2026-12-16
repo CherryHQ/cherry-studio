@@ -25,7 +25,7 @@ Client-side `webhook` delivery (`events/subscribe` / `events/unsubscribe`) is ex
 
 ### Persistence and delivery engine
 
-`McpEventSubscriptionService` (in `Phase.WhenReady`) persists subscription definitions and watermarks in SQLite `mcp_event_subscription` (`id`, `scope`, `agentId`, `sessionId`, `serverId`, `serverKey`, `eventName`, `argumentsJson`, `deliveryMode`, `lifecycle`, `expiresAt`, `instruction`, `reuseSession`, `permissionProfile`, `cursor`, `recentEventIdsJson`, `consecutiveAutoFires`, `status`, `lastError`):
+`McpEventSubscriptionService` (in `Phase.WhenReady`) persists subscription definitions onto existing `job_schedule` rows (`type = 'mcp.event'`, `trigger.kind = 'mcp_event'`, `recovery = 'external'`), records every admitted trigger fire in `job` (`type = 'mcp.event'`), and keeps only high-frequency SEP-3415 protocol checkpoint state (`cursor`, `recentEventIds`, `pendingBatch`) in a 1:1 satellite table `mcp_event_cursor` (`scheduleId` PK/FK → `job_schedule.id ON DELETE CASCADE`; nullable `serverId` FK → `mcp_server.id ON DELETE CASCADE` for external servers, `NULL` for internal host events):
 
 - Auto-connect servers with active subscriptions on startup and wake; tear down active streams and pause subscriptions immediately when a server is disabled, removed, or reconfigured (`serverKey` change invalidates prior `cursor` state).
 - Prefer `push` (`events/stream`) with `heartbeatMs` stall detection and exponential reconnect backoff; fall back to `poll` (`events/poll`) honoring server `nextPollMs` (with a 1,000 ms floor) and draining `hasMore: true` batches before sleeping.
@@ -40,7 +40,7 @@ Client-side `webhook` delivery (`events/subscribe` / `events/unsubscribe`) is ex
 
 ### Internal dogfooding
 
-Invert event ownership through an internal `InternalEventRegistry` (`registerEvent` / `registerEventSource` + TypeScript `CherryInternalEventRegistry` declaration merging, mirroring `JobRegistry`) backing the shared `2026-07-28` `cherry-events` `EventsServerExtension`:
+Invert event ownership through an internal `InternalEventRegistry` (`registerEvent` / `registerEventSource` + TypeScript `CherryInternalEventRegistry` declaration merging, mirroring `JobRegistry`) backing the shared `2026-07-28` `EventsServerExtension` mounted directly on `cherry-tools` (symmetrically alongside `TasksServerExtension`, avoiding an event-only builtin MCP switch):
 
 1. `workspace.file_changed` registered by `FileObservationService` as a demand-driven `registerEventSource` (supports optional `{ path, recursive }` watcher activation per subscription and automatic `Disposable` teardown).
 2. `terminal.exited` (push publisher) and `terminal.output_matched` (demand-driven regex matcher over live terminal output with optional `resourceId` / `conversationId` filters) registered by `TerminalService`.
@@ -55,7 +55,7 @@ Invert event ownership through an internal `InternalEventRegistry` (`registerEve
 ## Acceptance criteria
 
 - AC1 — `ClientMcpConnection`, `McpCatalogService`, and `McpRuntimeService` support `events/list`, `subscriptions/listen` (`eventsListChanged`), `x-mcp-header` validation, and `events/stream` / `events/poll` on `2026-07-28` servers while surfacing `webhook`-only event types as unsupported. (verification: unit)
-- AC2 — `McpEventSubscriptionService` persists subscriptions, `serverKey`, `cursor`, and `eventId` deduplication state in SQLite `mcp_event_subscription`, recovers active streams across restarts, honors `nextPollMs` (1,000 ms floor) and `hasMore` draining, and stops cleanly on server disable or `serverKey` change. (verification: unit)
+- AC2 — `McpEventSubscriptionService` persists subscriptions onto `job_schedule` (`type = 'mcp.event'`), records admitted fires in `job`, and tracks `serverKey`, `cursor`, `recentEventIds`, and crash-safe `pendingBatch` in `mcp_event_cursor` (`ON DELETE CASCADE` from `job_schedule.id` and `mcp_server.id`), recovers active streams across restarts, honors `nextPollMs` (1,000 ms floor) and `hasMore` draining, and stops cleanly on server disable or `serverKey` change. (verification: unit)
 - AC3 — Coalescing and gap handling merge rapid bursts into `<mcp-events-batch>`, suppress duplicate `eventId` entries, and surface `truncated: true` explicitly to the awakened turn. (verification: unit)
 - AC4 — `mcp_events_list`, `mcp_events_watch`, and `mcp_events_unwatch` in `cherry-tools` require interactive approval for watch creation, reject unattended dynamic subscriptions, wake the originating `AgentSession` via `AgentSessionDeliveryService`, and auto-unsubscribe `once` / expired `ttl` watches. (verification: unit)
 - AC5 — Standing `persistent` event triggers execute through `runAgentTask` with fresh-session default and optional `reuseSession`, and integrate into the Scheduled Tasks / Automations UI with pause and Kill Switch controls. (verification: unit | renderer)

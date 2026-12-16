@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-16-mcp-tasks-agent-native.md
-2026-12-16-mcp-tasks-agent-native.md: e4c5360667ae808378a49c4c9d549da4c1f2b80e
-2026-12-16-mcp-tasks-agent-native.zh.md: ac14cd66bcbdcf1cbf508b7b64baa72272fb5436
+2026-12-16-mcp-tasks-agent-native.md: 15acbb334c68cf5cf80d787716c6c11b52afb999
+2026-12-16-mcp-tasks-agent-native.zh.md: 4dc513d81e1927475f8f807eceb132151cef457b

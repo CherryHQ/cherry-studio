@@ -9,12 +9,13 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { BaseService, Emitter } from '@main/core/lifecycle'
-import { mcpTaskTable } from '@main/data/db/schemas/mcpTask'
+import { jobTable } from '@main/data/db/schemas/job'
 
 import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
 import type { McpConnectionEvents } from '../../connections/McpConnection'
 import { type DetailedTask, InMemoryTaskStore, TasksServerExtension } from '../../extensions/tasks'
 import { McpTaskService } from '../McpTaskService'
+import { extractMcpTaskJobMetadata } from '../taskFormatting'
 
 const dbh = setupTestDatabase()
 
@@ -188,10 +189,11 @@ describe('McpTaskService', () => {
 
     expect(outcome).toMatchObject({ content: [{ type: 'text', text: 'fast done' }] })
     expect(h.deliveries).toHaveLength(0)
-    const rows = dbh.db.select().from(mcpTaskTable).all()
+    const rows = dbh.db.select().from(jobTable).where(eq(jobTable.type, 'mcp.task')).all()
     expect(rows).toHaveLength(1)
     expect(rows[0].status).toBe('completed')
-    expect(rows[0].detached).toBe(false)
+    expect(rows[0].idempotencyKey).toMatch(/^mcp-task:srv-1:key-1:/)
+    expect(extractMcpTaskJobMetadata(rows[0]).detached).toBe(false)
   })
 
   it('detaches slow tasks to background and wakes originating session once with defanged tags', async () => {
@@ -236,9 +238,9 @@ describe('McpTaskService', () => {
     expect(h.deliveries[0].content).not.toContain('<system-reminder>')
 
     // Verify wakeup is idempotent even after completion.
-    const row = dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, parsed.mcpTask.taskId)).get()
+    const row = dbh.db.select().from(jobTable).where(eq(jobTable.id, parsed.mcpTask.taskId)).get()
     expect(row?.status).toBe('completed')
-    expect(row?.lastWokeStatus).toBe('completed')
+    expect(row ? extractMcpTaskJobMetadata(row).lastWokeStatus : undefined).toBe('completed')
   })
 
   it('routes task roots/list through authorized host and fails closed when unapproved', async () => {
@@ -397,31 +399,77 @@ describe('McpTaskService', () => {
     const h = createHarness(() => {}, 'key-new')
     const now = Date.now()
     dbh.db
-      .insert(mcpTaskTable)
+      .insert(jobTable)
       .values([
         {
           id: 'task-mismatch',
-          serverId: 'srv-1',
-          serverName: 'Test MCP',
-          serverKey: 'key-old',
-          remoteTaskId: 'remote-1',
-          toolName: 'tool_a',
-          sessionId: 'sess-1',
-          status: 'working',
-          expiresAt: now + 60_000,
+          type: 'mcp.task',
+          status: 'pending',
+          queue: 'mcp.task',
+          idempotencyKey: 'mcp-task:srv-1:key-old:remote-1',
+          scheduledAt: now,
+          recovery: 'external',
+          input: {
+            serverId: 'srv-1',
+            serverName: 'Test MCP',
+            serverKey: 'key-old',
+            remoteTaskId: 'remote-1',
+            toolName: 'tool_a',
+            agentId: null,
+            sessionId: 'sess-1',
+            topicId: null,
+            ttlMs: 60_000
+          },
+          metadata: {
+            taskStatus: 'working',
+            statusMessage: null,
+            pollIntervalMs: null,
+            expiresAt: now + 60_000,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: false,
+            cancelRequestedAt: null,
+            pendingWakeStatus: null,
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
           createdAt: now,
           updatedAt: now
         },
         {
           id: 'task-expired',
-          serverId: 'srv-1',
-          serverName: 'Test MCP',
-          serverKey: 'key-new',
-          remoteTaskId: 'remote-2',
-          toolName: 'tool_b',
-          sessionId: 'sess-1',
-          status: 'working',
-          expiresAt: now - 1_000,
+          type: 'mcp.task',
+          status: 'pending',
+          queue: 'mcp.task',
+          idempotencyKey: 'mcp-task:srv-1:key-new:remote-2',
+          scheduledAt: now - 5_000,
+          recovery: 'external',
+          input: {
+            serverId: 'srv-1',
+            serverName: 'Test MCP',
+            serverKey: 'key-new',
+            remoteTaskId: 'remote-2',
+            toolName: 'tool_b',
+            agentId: null,
+            sessionId: 'sess-1',
+            topicId: null,
+            ttlMs: 4_000
+          },
+          metadata: {
+            taskStatus: 'working',
+            statusMessage: null,
+            pollIntervalMs: null,
+            expiresAt: now - 1_000,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: false,
+            cancelRequestedAt: null,
+            pendingWakeStatus: null,
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
           createdAt: now - 5_000,
           updatedAt: now - 5_000
         }
@@ -431,8 +479,8 @@ describe('McpTaskService', () => {
     await h.start()
 
     expect(h.getTaskSpy).not.toHaveBeenCalled()
-    expect(dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-mismatch')).get()?.status).toBe('failed')
-    expect(dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-expired')).get()?.status).toBe('failed')
+    expect(dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-mismatch')).get()?.status).toBe('failed')
+    expect(dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-expired')).get()?.status).toBe('failed')
   })
 
   it('requires independent per-key responses for multi-elicitation prompts and enforces owner isolation', async () => {
@@ -559,7 +607,9 @@ describe('McpTaskService', () => {
     const { mcpTask } = JSON.parse((running.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
     h.cancelTaskSpy.mockRejectedValueOnce(new Error('Remote cancel RPC timed out'))
     await expect(h.service.cancelTask(mcpTask.taskId)).rejects.toThrow(/Remote cancel RPC timed out/)
-    expect(dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, mcpTask.taskId)).get()?.status).toBe('working')
+    const cancelFailedRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()
+    expect(cancelFailedRow?.status).toBe('pending')
+    expect(cancelFailedRow ? extractMcpTaskJobMetadata(cancelFailedRow).taskStatus : undefined).toBe('working')
 
     // Durable wakeup retry after transient accept() error, plus input_required recovery monitor.
     const acceptMock = application.get('AgentSessionDeliveryService').accept as ReturnType<typeof vi.fn>
@@ -568,33 +618,78 @@ describe('McpTaskService', () => {
     })
     const now = Date.now()
     dbh.db
-      .insert(mcpTaskTable)
+      .insert(jobTable)
       .values([
         {
           id: 'task-retry-wake',
-          serverId: 'srv-1',
-          serverName: 'Test MCP',
-          serverKey: 'key-1',
-          remoteTaskId: 'rem-wake',
-          toolName: 'slow_job',
-          agentId: 'agent-1',
-          sessionId: 'sess-wake',
+          type: 'mcp.task',
           status: 'completed',
-          detached: true,
-          pendingWakeStatus: 'completed',
+          queue: 'mcp.task',
+          idempotencyKey: 'mcp-task:srv-1:key-1:rem-wake',
+          scheduledAt: now,
+          finishedAt: now,
+          recovery: 'external',
+          input: {
+            serverId: 'srv-1',
+            serverName: 'Test MCP',
+            serverKey: 'key-1',
+            remoteTaskId: 'rem-wake',
+            toolName: 'slow_job',
+            agentId: 'agent-1',
+            sessionId: 'sess-wake',
+            topicId: null,
+            ttlMs: null
+          },
+          metadata: {
+            taskStatus: 'completed',
+            statusMessage: null,
+            pollIntervalMs: null,
+            expiresAt: null,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: true,
+            cancelRequestedAt: null,
+            pendingWakeStatus: 'completed',
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
           createdAt: now,
           updatedAt: now
         },
         {
           id: 'task-recover-input',
-          serverId: 'srv-1',
-          serverName: 'Test MCP',
-          serverKey: 'key-1',
-          remoteTaskId: 'rem-missing',
-          toolName: 'elicit_job',
-          sessionId: 'sess-rec',
-          status: 'input_required',
-          expiresAt: now + 60_000,
+          type: 'mcp.task',
+          status: 'pending',
+          queue: 'mcp.task',
+          idempotencyKey: 'mcp-task:srv-1:key-1:rem-missing',
+          scheduledAt: now,
+          recovery: 'external',
+          input: {
+            serverId: 'srv-1',
+            serverName: 'Test MCP',
+            serverKey: 'key-1',
+            remoteTaskId: 'rem-missing',
+            toolName: 'elicit_job',
+            agentId: null,
+            sessionId: 'sess-rec',
+            topicId: null,
+            ttlMs: 60_000
+          },
+          metadata: {
+            taskStatus: 'input_required',
+            statusMessage: null,
+            pollIntervalMs: null,
+            expiresAt: now + 60_000,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: false,
+            cancelRequestedAt: null,
+            pendingWakeStatus: null,
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
           createdAt: now,
           updatedAt: now
         }
@@ -602,14 +697,14 @@ describe('McpTaskService', () => {
       .run()
 
     h.service.recoverPersistedTasks()
-    expect(
-      dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-retry-wake')).get()?.pendingWakeStatus
-    ).toBe('completed')
+    const beforeFlush = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-retry-wake')).get()
+    expect(beforeFlush ? extractMcpTaskJobMetadata(beforeFlush).pendingWakeStatus : undefined).toBe('completed')
 
     h.service.flushPendingWakeups()
-    const recoveredWake = dbh.db.select().from(mcpTaskTable).where(eq(mcpTaskTable.id, 'task-retry-wake')).get()
-    expect(recoveredWake?.pendingWakeStatus).toBeNull()
-    expect(recoveredWake?.lastWokeStatus).toBe('completed')
+    const recoveredWake = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-retry-wake')).get()
+    const recoveredMeta = recoveredWake ? extractMcpTaskJobMetadata(recoveredWake) : null
+    expect(recoveredMeta?.pendingWakeStatus).toBeNull()
+    expect(recoveredMeta?.lastWokeStatus).toBe('completed')
 
     // Recovered input_required monitor resumes polling remote task state.
     await vi.waitFor(() => expect(h.getTaskSpy).toHaveBeenCalledWith('srv-1', 'rem-missing', expect.anything()))
