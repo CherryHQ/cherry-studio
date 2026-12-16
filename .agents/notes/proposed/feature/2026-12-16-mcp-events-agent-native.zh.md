@@ -21,7 +21,7 @@ Cherry Studio 的 Agent 已经具备基于时间的调度能力（`SchedulerServ
 ### 双模式 Agent-Native 订阅
 
 1. **会话级临时守望（`once` | `ttl` | 主动 `unwatch`）**：Agent 通过 `cherry-tools` 暴露的 `mcp_events_list`、`mcp_events_watch` 与 `mcp_events_unwatch` 按需发现事件 Schema，避免把全部事件定义塞入初始系统提示词。事件到达后通过 `AgentSessionDeliveryService` 唤醒原 `AgentSession` 并保留完整工作上下文；`once` 订阅在触发一次后自动退订。
-2. **Agent 级常驻触发（`persistent`）**：基于 `job_schedule`（`type = 'mcp.event'`、`trigger.kind = 'external'`、`trigger.driver = 'mcp_event'`）管理并通过 `startAgentSessionRun` 派发执行（默认每次触发独立新会话，支持通过 `AgentSessionService` 受约束的 `taskId`/`isTaskReuseTarget` 关联实现可选 `reuseSession` 粘性会话及 Workspace Memory 持久化），与 Cron/Heartbeat 统一呈现在“定时任务 / 自动化”界面并提供全局与单条 Kill Switch；只读投影（`/mcp-event-subscriptions`、`/mcp-tasks`）及变更失效信号由 DataApi 提供。
+2. **Agent 级常驻触发（`persistent`）**：基于 `job_schedule`（`type = 'mcp.event'`、`trigger.kind = 'external'`、`trigger.driver = 'mcp_event'`）管理并通过 `startAgentSessionRun` 派发执行（默认每次触发独立新会话，支持通过 `AgentSessionService` 受约束的关联实现可选 `reuseSession` 粘性会话及 Workspace Memory 持久化），与会话级守望一同呈现在会话详情（Session Details）的 MCP 连接器面板并提供暂停、恢复与删除控制；只读投影（`/mcp-event-subscriptions`、`/mcp-tasks`）及变更失效信号由 DataApi 提供。
 
 ### 持久化与投递引擎
 
@@ -58,7 +58,7 @@ Cherry Studio 的 Agent 已经具备基于时间的调度能力（`SchedulerServ
 - AC2 — `McpEventSubscriptionService` 将订阅定义与 SEP-3415 协议检查点（`serverKey`、`cursor`、`recentEventIds` 与防崩溃 `pendingBatch`）统一存入 `job_schedule`（`type = 'mcp.event'`）并将触发记录写入 `job`，支持重启恢复流订阅、遵守 `nextPollMs`（1,000 ms 下限）与 `hasMore` 排空，并在服务禁用、删除或 `serverKey` 变更时安全停流。（验证：unit）
 - AC3 — 事件折叠与断层处理将高频突发事件合并为 `<mcp-events-batch>`、抑制重复 `eventId`，并向唤醒回合显式透出 `truncated: true`。（验证：unit）
 - AC4 — `cherry-tools` 的 `mcp_events_list`、`mcp_events_watch` 与 `mcp_events_unwatch` 在创建守望时强制人工审批、拒绝无人模式动态建订、通过 `AgentSessionDeliveryService` 唤醒原 `AgentSession`，并在 `once` 触发或 `ttl` 到期后自动退订。（验证：unit）
-- AC5 — 常驻 `persistent` 事件触发通过 `startAgentSessionRun` 派发执行（默认独立会话，支持通过受约束会话关联实现可选 `reuseSession`，并强制只读审批边界），并与“定时任务 / 自动化”界面中的暂停及 Kill Switch 控制整合。（验证：unit | renderer）
+- AC5 — 常驻 `persistent` 事件触发通过 `startAgentSessionRun` 派发执行（默认独立会话，支持通过受约束会话关联实现可选 `reuseSession`，并强制只读审批边界），在会话详情的 MCP 连接器面板提供暂停、恢复与删除控制，并由后端服务提供 Kill Switch 紧急熔断停止。（验证：unit | renderer）
 - AC6 — 事件触发回合通过 `scheduledTriggerFraming.ts` 隔离 `<untrusted-mcp-event-payload>`，默认执行只读与 `notify` 策略，并在连续 `15` 次无人工介入触发后触发熔断器。（验证：unit）
 - AC7 — 内部 `workspace.file_changed`、`terminal.exited` / `terminal.output_matched`、`knowledge.index_ready` 与 `channel.connected` 事件通过共享 SEP-3415 Server 扩展发布。（验证：unit）
 - AC8 — Renderer 自动化与 MCP Server 目录界面展示事件描述符、订阅健康状态（`active` / `paused` / `circuit_open` / `error`）及各语言 `i18next` 本地化文案。（验证：renderer | Electron）
