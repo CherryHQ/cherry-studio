@@ -65,6 +65,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     stats: statsFromMetadata(message.metadata),
     localTurnUsage: metadata.localTurnUsage,
     delivery: metadata.delivery,
+    scheduledRunReport: metadata.scheduledRunReport,
     turnOrigin: metadata.turnOrigin
   }
 }

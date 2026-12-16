@@ -1426,6 +1426,38 @@ describe('MessageGroup', () => {
     }
   )
 
+  // Catches a forked copy of a report, which has no delivery, falling back to showing the report text.
+  it('renders a forked copy of a scheduled run report as a marker without its text', () => {
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('report-copy', 0, 'vertical'),
+      role: 'user',
+      scheduledRunReport: { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(
+      <MessageGroup
+        messages={[message]}
+        partsByMessageId={{
+          'report-copy': [{ type: 'text', text: 'PR #12 needs your review.' }] as CherryMessagePart[]
+        }}
+      />
+    )
+
+    expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('scheduled-run-report-marker')).toHaveTextContent(
+      'agent.session_delivery.scheduled_run.label:Digest'
+    )
+  })
+
   it('starts failed delivered agent messages expanded with failed badge', () => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',

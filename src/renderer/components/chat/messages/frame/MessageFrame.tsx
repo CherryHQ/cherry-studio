@@ -10,6 +10,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { classNames, cn } from '@renderer/utils/style'
+import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
 
@@ -127,7 +128,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
   // Every mode keeps the marker, so no layout falls back to showing the report text.
-  const scheduledRun = isUserMessage ? message.delivery?.scheduledRun : undefined
+  const scheduledRun = isUserMessage ? (message.delivery?.scheduledRun ?? message.scheduledRunReport) : undefined
   const isUserBubbleMessage =
     messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !scheduledRun
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
@@ -338,7 +339,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       aria-disabled={isEditing ? true : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
-      {scheduledRun && message.delivery ? (
+      {scheduledRun ? (
         <ScheduledRunReportMarker message={message} delivery={message.delivery} scheduledRun={scheduledRun} />
       ) : isDeliveredAgentMessage && message.delivery ? (
         <DeliveredAgentMessage
@@ -423,14 +424,15 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
 /** A task run's report is written for the Agent, so the user sees only this marker and the relay reply. */
 const ScheduledRunReportMarker: FC<{
   message: MessageListItem
-  delivery: NonNullable<MessageListItem['delivery']>
-  scheduledRun: NonNullable<NonNullable<MessageListItem['delivery']>['scheduledRun']>
+  /** Absent on a forked copy, which keeps only the report's run. */
+  delivery: MessageListItem['delivery']
+  scheduledRun: AgentSessionScheduledRun
 }> = ({ message, delivery, scheduledRun }) => {
   const { t } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
-  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
+  const failed = delivery?.status === 'failed' || delivery?.outcome === 'failed'
   const label = t('agent.session_delivery.scheduled_run.label', {
-    task: scheduledRun.taskName ?? (delivery.senderSnapshot?.sessionName.trim() || scheduledRun.taskId),
+    task: scheduledRun.taskName ?? (delivery?.senderSnapshot?.sessionName.trim() || scheduledRun.taskId),
     time: dayjs(scheduledRun.firedAt).format('MM/DD HH:mm')
   })
   return (
@@ -439,7 +441,7 @@ const ScheduledRunReportMarker: FC<{
         <span aria-hidden className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
         <span className="min-w-0 truncate">{label}</span>
         {failed && (
-          <Tooltip content={delivery.error?.message ?? label}>
+          <Tooltip content={delivery?.error?.message ?? label}>
             <Badge
               variant="outline"
               className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">

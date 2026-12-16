@@ -14,6 +14,7 @@ vi.mock('../useConversationHistoryQuery', async () => ({
 }))
 
 const { toAgentSessionUIMessage, useAgentSessionParts } = await import('../useAgentSessionParts')
+const { toMessageListItem } = await import('@renderer/components/chat/messages/utils/messageListItem')
 
 function sessionMessageRow(id: string, sessionId = 'session-1'): AgentSessionMessageEntity {
   return {
@@ -132,6 +133,19 @@ describe('toAgentSessionUIMessage', () => {
         stats: { totalTokens: 10 }
       }
     })
+  })
+})
+
+describe('toAgentSessionUIMessage scheduled run reports', () => {
+  // Catches a forked report copy losing its marker on the way from the row to the message list.
+  it('carries the report snapshot of a forked copy to the message list item', () => {
+    const scheduledRunReport = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const row = sessionMessageRow('report-copy')
+    row.data = { ...row.data, scheduledRunReport }
+
+    const item = toMessageListItem(toAgentSessionUIMessage(row), { topicId: 'session-1' })
+
+    expect(item).toMatchObject({ delivery: undefined, scheduledRunReport })
   })
 })
 

@@ -14,7 +14,11 @@ import * as z from 'zod'
 
 import { CURRENCY, objectValues } from '@cherrystudio/provider-registry'
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
-import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
+import {
+  type AgentSessionDelivery,
+  type AgentSessionScheduledRun,
+  AgentSessionScheduledRunSchema
+} from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import { LocalAgentTurnUsageSchema, type LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
@@ -174,6 +178,8 @@ export interface MessageData {
   localTurnUsage?: LocalAgentTurnUsage
   /** Main-authored cumulative native-session cost, independent of per-message usage statistics. */
   localSessionCost?: AgentSessionCostSnapshot
+  /** The task run whose report a forked copy carries; the copy has no delivery to present it by. */
+  scheduledRunReport?: AgentSessionScheduledRun
 }
 
 // ── Cherry-specific UI message types ────────────────────────────────
@@ -195,6 +201,7 @@ export interface MessageData {
  */
 export interface CherryUIMessageMetadata {
   importedHistory?: MessageData['importedHistory']
+  scheduledRunReport?: MessageData['scheduledRunReport']
   // ── DB-backed tree/ownership (populated by `toUIMessage` from the branch
   //    response, or seeded locally when pushing a placeholder before the
   //    first refresh completes). Keeping these on the message itself means
@@ -436,6 +443,8 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
   if (v.localSessionCost !== undefined && !AgentSessionCostSnapshotSchema.safeParse(v.localSessionCost).success)
     return false
   if (v.localTurnUsage !== undefined && !LocalAgentTurnUsageSchema.safeParse(v.localTurnUsage).success) return false
+  if (v.scheduledRunReport !== undefined && !AgentSessionScheduledRunSchema.safeParse(v.scheduledRunReport).success)
+    return false
   if (v.modelSelection !== undefined && v.modelSelection !== 'default' && v.modelSelection !== 'explicit') return false
   if (v.turnOptions !== undefined) {
     if (typeof v.turnOptions !== 'object' || v.turnOptions === null || Array.isArray(v.turnOptions)) return false

@@ -662,6 +662,8 @@ function cloneMessages(
         { type: 'data-agent-session-fork', data: { sourceSessionId: row.sessionId } }
       ]
     }
+    // The copy drops delivery routing, so it keeps the report's marker by this snapshot.
+    if (row.delivery?.scheduledRun) data.scheduledRunReport = row.delivery.scheduledRun
     const cleanRow = { ...row }
     delete cleanRow.forkAnchor
     return {
