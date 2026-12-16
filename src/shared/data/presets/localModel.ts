@@ -102,6 +102,7 @@ export function isValidLocalModelBundleId(id: string): boolean {
 
 export type LocalModelStatusSnapshots = Partial<Record<LocalModelBundleId, LocalModelStatusSnapshot>>
 export const LOCAL_MODEL_STATUS_CACHE_KEY = 'local_model.statuses' as const
+export const LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY = 'local_model.cloud_catalog_revision' as const
 
 /**
  * Default recommendations for consumers that do not expose model selection.

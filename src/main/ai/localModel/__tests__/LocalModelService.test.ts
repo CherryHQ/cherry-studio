@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
   LOCAL_MODEL_BUNDLE_IDS,
+  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
@@ -289,6 +290,26 @@ it('includes dynamic cloud GGUF models in listModels and resolves their bundle s
     display: { vendor: 'Qwen', quant: 'UD-Q4_K_M' }
   })
   expect(localModelService.refreshStatus(dynamicId)).toEqual({ status: 'not_downloaded' })
+})
+
+it('broadcasts shared cloud catalog revision only when background refresh updates content', async () => {
+  vi.spyOn(localModelCloudCatalog, 'getContentRevision')
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(1)
+    .mockReturnValueOnce(1)
+    .mockReturnValueOnce(1)
+  const refreshSpy = vi.spyOn(localModelCloudCatalog, 'maybeRefresh').mockResolvedValue(true)
+
+  await localModelService.listModels()
+  await vi.waitFor(() =>
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY)).toBe(1)
+  )
+
+  // Same contentRevision after maybeRefresh (e.g. 304 Not Modified) leaves shared revision untouched.
+  await localModelService.listModels()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(refreshSpy).toHaveBeenCalledTimes(2)
+  expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY)).toBe(1)
 })
 
 describe('status snapshots', () => {

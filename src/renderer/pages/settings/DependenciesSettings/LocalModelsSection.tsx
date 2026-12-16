@@ -73,6 +73,7 @@ import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
   type BuiltinLocalModelBundleId,
+  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
   type LocalModelBundleId,
@@ -321,6 +322,13 @@ type BuiltinCard = (typeof MODEL_CARDS)[BuiltinLocalModelBundleId]
 
 function builtinCardFor(id: LocalModelBundleId): BuiltinCard | undefined {
   return (MODEL_CARDS as Partial<Record<string, BuiltinCard>>)[id]
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[-_\s]+/g, ' ')
+    .trim()
 }
 
 function resolveLocalizedText(
@@ -847,6 +855,7 @@ const LocalModelsSection: FC = () => {
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
+  const cloudCatalogRevision = useSharedCacheValue(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY) ?? 0
   const statusOf = (id: LocalModelBundleId) => snapshots?.[id]?.status ?? 'not_downloaded'
 
   useEffect(() => {
@@ -857,6 +866,13 @@ const LocalModelsSection: FC = () => {
         if (mounted) setAccelerationSupported(supported)
       })
       .catch((error) => logger.warn('Failed to detect local inference hardware acceleration', error as Error))
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let mounted = true
     void ipcApi
       .request('local_model.list')
       .then((result) => {
@@ -873,7 +889,7 @@ const LocalModelsSection: FC = () => {
     return () => {
       mounted = false
     }
-  }, [])
+  }, [cloudCatalogRevision])
 
   const unsupported =
     models.length > 0 && models.every((model) => model.capability !== 'llm' && statusOf(model.id) === 'unsupported')
@@ -894,9 +910,10 @@ const LocalModelsSection: FC = () => {
     available.some((model) => categoryOf(model.capability) === category)
   )
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
-  const normalizedQuery = query.trim().toLowerCase()
+  const rawQuery = query.trim().toLowerCase()
+  const normalizedQuery = normalizeSearchText(rawQuery)
   // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded or searched explicitly.
-  const scoped = normalizedQuery
+  const scoped = rawQuery
     ? available
     : available.filter(
         (model) =>
@@ -908,21 +925,25 @@ const LocalModelsSection: FC = () => {
     !isDownloaded(model) &&
     (statusOf(model.id) === 'unsupported' || model.memory?.fit === 'not_recommended')
   const matchesQuery = (model: ListedModel) => {
-    if (!normalizedQuery) return true
+    if (!rawQuery) return true
     const card = builtinCardFor(model.id)
-    const text = [
+    const haystack = [
+      model.id,
       displayName(model.id, model.display),
       (card && 'vendor' in card ? card.vendor : undefined) ?? model.display?.vendor ?? '',
       (card && 'quant' in card ? card.quant : undefined) ?? model.display?.quant ?? '',
       card && 'summaryKey' in card
         ? t(card.summaryKey)
         : (resolveLocalizedText(model.display?.summary, i18n?.language ?? 'en-US') ?? '')
-    ]
-    return text.join(' ').toLowerCase().includes(normalizedQuery)
+    ].join(' ')
+    return (
+      haystack.toLowerCase().includes(rawQuery) ||
+      (normalizedQuery.length > 0 && normalizeSearchText(haystack).includes(normalizedQuery))
+    )
   }
   const filtered = inTab.filter(matchesQuery)
   // Searching is an explicit ask, so it never hides incompatible models.
-  const hidesIncompatible = !showIncompatible && !normalizedQuery
+  const hidesIncompatible = !showIncompatible && !rawQuery
   const hiddenCount = hidesIncompatible ? filtered.filter(incompatible).length : 0
   const visible = hidesIncompatible ? filtered.filter((model) => !incompatible(model)) : filtered
   const anyIncompatible = filtered.some(incompatible)

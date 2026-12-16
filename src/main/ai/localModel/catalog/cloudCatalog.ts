@@ -534,7 +534,13 @@ export class LocalModelCloudCatalog {
   private cachedSnapshot: StoredCloudCatalogCache | null = null
   private dynamicById = new Map<string, DynamicCloudModelRecord>()
   private lastResolvedOverrides: Map<string, CloudCatalogModelEntry> | null = null
+  private contentRevision = 0
   private inflight: Promise<boolean> | undefined
+
+  /** Monotonic per-process counter incremented only when fetched catalog content changes. */
+  getContentRevision(): number {
+    return this.contentRevision
+  }
 
   constructor(options: LocalModelCloudCatalogOptions = {}) {
     this.getCachePath = options.getCachePath ?? (() => application.getPath('feature.local_model.cloud_catalog_file'))
@@ -747,8 +753,17 @@ export class LocalModelCloudCatalog {
 
     try {
       await this.persistAtomic(stored)
+      const changed =
+        !existingSnapshot ||
+        existingSnapshot.version !== stored.version ||
+        existingSnapshot.etag !== stored.etag ||
+        JSON.stringify(existingSnapshot.models) !== JSON.stringify(stored.models) ||
+        JSON.stringify(existingSnapshot.officialProfiles) !== JSON.stringify(stored.officialProfiles)
       this.applySnapshot(stored)
       this.loaded = true
+      if (changed) {
+        this.contentRevision += 1
+      }
       return true
     } catch (error) {
       logger.warn('Failed to persist cloud local-model catalog cache', { error: String(error) })

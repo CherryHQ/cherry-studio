@@ -430,7 +430,9 @@ describe('LocalModelCloudCatalog', () => {
     })
 
     expect(catalog.getCachedOverrides(BASE_HOST).size).toBe(0)
+    expect(catalog.getContentRevision()).toBe(0)
     expect(await catalog.maybeRefresh()).toBe(true)
+    expect(catalog.getContentRevision()).toBe(1)
     expect(fetchFn).toHaveBeenCalledTimes(1)
     expect(fetchFn).toHaveBeenNthCalledWith(
       1,
@@ -476,9 +478,10 @@ describe('LocalModelCloudCatalog', () => {
     expect(reloaded.getDynamicModels(unmatchedHost)).toEqual([])
     expect(reloaded.getDynamicModels().map((m) => m.id)).toEqual(['qwen4-35b-a3b-ud-q4_k_m'])
 
-    // Past TTL: sends If-None-Match and extends TTL cleanly on 304.
+    // Past TTL: sends If-None-Match and extends TTL cleanly on 304 without bumping contentRevision.
     currentTime += 60_000
     expect(await reloaded.maybeRefresh()).toBe(true)
+    expect(reloaded.getContentRevision()).toBe(0)
     expect(fetchFn).toHaveBeenCalledTimes(2)
     expect(fetchFn).toHaveBeenNthCalledWith(
       2,

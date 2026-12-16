@@ -11,7 +11,10 @@ import type {
   LocalModelDownloadResult,
   LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
-import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
+import {
+  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
+  LOCAL_MODEL_STATUS_CACHE_KEY
+} from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 
 import {
@@ -126,6 +129,24 @@ export class LocalModelService extends BaseService {
   protected async onAllReady(): Promise<void> {
     // Files may have been added or deleted while the app was closed.
     await Promise.all(getAllKnownModelBundles().map((bundle) => this.installerFor(bundle.id).syncInstallState()))
+    this.refreshCloudCatalogInBackground()
+  }
+
+  private refreshCloudCatalogInBackground(): void {
+    const beforeRevision = localModelCloudCatalog.getContentRevision()
+    void localModelCloudCatalog
+      .maybeRefresh()
+      .then((refreshed) => {
+        if (!refreshed || localModelCloudCatalog.getContentRevision() === beforeRevision) return
+        try {
+          const cacheService = application.get('CacheService')
+          const prev = cacheService.getShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY) ?? 0
+          cacheService.setShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY, prev + 1)
+        } catch {
+          // CacheService may be unavailable during shutdown or isolated tests.
+        }
+      })
+      .catch(() => {})
   }
 
   protected async onStop(): Promise<void> {
@@ -171,7 +192,7 @@ export class LocalModelService extends BaseService {
         dynamicById.set(item.id, item)
       }
     }
-    void localModelCloudCatalog.maybeRefresh()
+    this.refreshCloudCatalogInBackground()
     const totalMemoryPoolBytes =
       host.totalBytes + (host.gpuMemory?.kind === 'dedicated' ? (host.gpuMemory.totalBytes ?? 0) : 0)
 

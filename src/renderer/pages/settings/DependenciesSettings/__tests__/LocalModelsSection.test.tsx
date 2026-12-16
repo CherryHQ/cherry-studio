@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
 import {
+  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelBundleId,
   type LocalModelStatusSnapshot
@@ -989,5 +990,62 @@ describe('LocalModelsSection', () => {
         dialog.queryByText('settings.dependencies.localModels.parameters.effectiveContextNotice')
       ).not.toBeInTheDocument()
     )
+  })
+
+  it('auto-refreshes when cloud catalog revision advances and matches hyphenated searches against spaced names', async () => {
+    const user = userEvent.setup()
+    let includeDynamic = false
+    mockRequest.mockImplementation(async (route) => {
+      if (route !== 'local_model.list') return undefined
+      return {
+        host: HOST,
+        models: includeDynamic
+          ? [
+              {
+                id: 'qwen3-4b-instruct-2507-q4_k_m',
+                capability: 'llm',
+                weightBytes: 2_500_000_000,
+                priority: 1,
+                memory: { fit: 'recommended' },
+                display: {
+                  name: { 'en-US': 'Qwen3 4B Instruct 2507', 'zh-CN': 'Qwen3 4B Instruct 2507' },
+                  vendor: 'Qwen',
+                  quant: 'Q4_K_M'
+                }
+              },
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 2,
+                memory: { fit: 'recommended' }
+              }
+            ]
+          : [
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 2,
+                memory: { fit: 'recommended' }
+              }
+            ]
+      }
+    })
+
+    render(<LocalModelsSection />)
+    expect(await screen.findByText('Qwen3.5 4B')).toBeInTheDocument()
+    expect(screen.queryByText('Qwen3 4B Instruct 2507')).not.toBeInTheDocument()
+
+    includeDynamic = true
+    act(() => {
+      cacheService.setShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY, 1)
+    })
+
+    expect(await screen.findByText('Qwen3 4B Instruct 2507')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'Qwen3-4B-Instruct-2507')
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText('Qwen3 4B Instruct 2507')).toBeInTheDocument()
   })
 })
