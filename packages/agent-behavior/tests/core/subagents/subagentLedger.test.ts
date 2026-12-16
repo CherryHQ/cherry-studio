@@ -120,6 +120,13 @@ describe('subagent ledger', () => {
     expect(suppressed([stop, user()])).toBe(false)
   })
 
+  // Catches an interactive Stop, which leaves background work running, keeping that work's results from waking the agent.
+  it('lets results wake the agent after a foreground-only stop, but not past a later full stop', () => {
+    const foreground = turnStop('user', true)
+    expect(suppressed([user(), foreground])).toBe(false)
+    expect(suppressed([user(), turnStop('user'), foreground])).toBe(true)
+  })
+
   // Catches a shared tool origin merging two distinct child identities.
   it('resolves each child by its own id even when the tool origin is shared', () => {
     const ledgers = readSubagents([

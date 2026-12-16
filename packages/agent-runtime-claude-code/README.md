@@ -88,8 +88,11 @@ native init/result session identity, using the existing Query. The reset event's
 `new_conversation_id` is not a resume locator. `/clear` settles its original input
 even when its result names the new session.
 
-Root `interrupt()` leaves native queued inputs intact and records `still_queued`
-receipts. `claude.stopTask(taskId)` requests a stop only for a task known to this
+Root `interrupt()` first withdraws steers the model has not read
+(`cancel_async_message`), then interrupts the running turn and records `still_queued`
+receipts. Queued follow-ups and task notifications stay queued: a blanket
+`cancel_queued` would also drop a background result's notification, so that result
+would never wake the main agent. `claude.stopTask(taskId)` requests a stop only for a task known to this
 owner; native task events establish its outcome. Neither method claims to shut
 down all session work. Host Stop policy remains a desktop concern.
 
