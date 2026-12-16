@@ -37,7 +37,7 @@ import {
   AgentSessionWorkspaceSourceSchema,
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
-import type { JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
+import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
 import type { CursorPaginationResponse, DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
 
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES, HEARTBEAT_PROMPT_SENTINEL } from './agentTaskDefaults'
@@ -71,10 +71,19 @@ export type TaskRunRecord = {
   summary: string | null
   /** Why the run was skipped, coalesced or did not complete. */
   reason: string | null
+  /** Whether the failure is worth retrying, as the job system judged it. */
+  retryable: boolean
   resultLocation: { kind: 'none' } | { kind: 'session'; sessionId: string } | { kind: 'unavailable' }
 }
 
 const REMOTE_EXCLUDED_RUN_STATUSES = ['missed'] as const satisfies readonly AgentTaskRunStatus[]
+
+// JobManager marks a handler throw or timeout retryable and a cancellation final; the audit keeps only the code.
+const RETRYABLE_RUN_REASON_CODES = new Set<string>([
+  JOB_ERROR_CODES.HANDLER_THREW,
+  JOB_ERROR_CODES.HANDLER_TIMEOUT,
+  'timeout'
+])
 
 function normalizeAgentTaskTemplate(value: unknown): AgentTaskJobInputTemplate | null {
   if (typeof value !== 'object' || value === null) return null
@@ -589,6 +598,7 @@ export class AgentTaskService {
           cancelRequested: run.cancelRequested,
           summary: run.summary,
           reason: run.reason,
+          retryable: run.reasonCode !== null && RETRYABLE_RUN_REASON_CODES.has(run.reasonCode),
           resultLocation: !sessionId
             ? { kind: 'none' }
             : readable.has(sessionId)
