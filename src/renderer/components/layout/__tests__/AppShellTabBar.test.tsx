@@ -36,19 +36,10 @@ vi.mock('@renderer/services/resourceListRevealEvents', () => ({
   emitResourceListReveal: mocks.emitResourceListReveal
 }))
 
-vi.mock('@cherrystudio/ui', async (importOriginal) => ({
-  Kbd: (await importOriginal<typeof UI>()).Kbd,
-  Button: ({ children, variant, ...props }: React.ComponentProps<'button'> & { variant?: string }) => {
-    void variant
-    return (
-      <button type={props.type ?? 'button'} {...props}>
-        {children}
-      </button>
-    )
-  },
-  Tooltip: ({ children, asChild }: { children: ReactNode; asChild?: boolean }) =>
-    asChild ? children : <div>{children}</div>
-}))
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const { Button, Kbd, Tooltip } = await importOriginal<typeof UI>()
+  return { Button, Kbd, Tooltip }
+})
 
 vi.mock('@renderer/hooks/useMacTransparentWindow', () => ({
   default: () => mocks.macTransparentState.value
@@ -368,7 +359,7 @@ describe('AppShellTabBar', () => {
     expect(activeTab.getBoundingClientRect().right).toBeLessThanOrEqual(strip.getBoundingClientRect().right - 12)
   })
 
-  it('reveals the active tab clear of the sticky Launchpad button', () => {
+  it('reveals the active tab inside the padded strip next to Launchpad', () => {
     const tabs = [createTab('a'), createTab('b'), createTab('c')]
     const props = {
       tabs,
@@ -387,33 +378,61 @@ describe('AppShellTabBar', () => {
     Object.defineProperties(strip, { clientWidth: { value: 200 }, scrollWidth: { value: 320 } })
     strip.style.paddingRight = '12px'
     vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 42))
-    vi.spyOn(launchpad, 'getBoundingClientRect').mockReturnValue(new DOMRect(172, 7, 28, 28))
-    vi.spyOn(tab, 'getBoundingClientRect').mockImplementation(() => new DOMRect(100 - strip.scrollLeft, 6, 80, 36))
+    vi.spyOn(launchpad, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 7, 28, 28))
+    vi.spyOn(tab, 'getBoundingClientRect').mockImplementation(() => new DOMRect(140 - strip.scrollLeft, 6, 80, 36))
 
     rerender(<AppShellTabBar {...props} activeTabId="b" />)
-    expect(tab.getBoundingClientRect().right).toBe(launchpad.getBoundingClientRect().left - 12)
+    expect(tab.getBoundingClientRect().right).toBe(strip.getBoundingClientRect().right - 12)
   })
 
-  it('keeps Launchpad sticky and opens new tabs across an overflowing strip with the sidebar hidden', async () => {
+  it('keeps Launchpad outside the scrolling tabs and opens a new tab at the end', async () => {
     const user = userEvent.setup()
     const openTab = vi.fn()
     const tabs = Array.from({ length: 24 }, (_, i) => createTab(`tab-${i}`, { url: '/app/launchpad' }))
     renderTabBar({ tabs, activeTabId: tabs[0].id, openTab })
     const strip = screen.getByTestId('app-shell-tab-strip')
-    Object.defineProperties(strip, { clientWidth: { value: 1288 }, scrollWidth: { value: 2346 } })
-    const launchpad = within(strip).getByRole('button', { name: 'Launchpad' })
+    const launchpad = within(screen.getByRole('banner')).getByRole('button', { name: 'Launchpad' })
 
-    // #28217: a button-sized Tooltip wrapper leaves no room for sticky positioning at scrollLeft = 0.
-    expect(launchpad.parentElement === strip).toBe(true)
-    expect(launchpad).toHaveClass('sticky', 'right-0', 'z-10', '[-webkit-app-region:no-drag]')
-    const maxScroll = strip.scrollWidth - strip.clientWidth
-    for (const scrollLeft of [0, maxScroll / 2, maxScroll]) {
-      strip.scrollLeft = scrollLeft
-      fireEvent.scroll(strip)
-      expect(launchpad).toBeVisible()
-      await user.click(launchpad)
-      expect(openTab).toHaveBeenCalledExactlyOnceWith('/app/launchpad', expect.objectContaining({ forceNew: true }))
-      openTab.mockClear()
+    // A sticky control inside the strip can intercept clicks on a visible tab's close button.
+    expect(strip).not.toContainElement(launchpad)
+    expect(launchpad).toHaveAttribute('data-slot', 'tooltip-trigger')
+    expect(launchpad.parentElement).toBe(strip.parentElement)
+    expect(launchpad).toHaveClass('shrink-0', '[-webkit-app-region:no-drag]')
+    expect(launchpad).not.toHaveClass('sticky')
+
+    await user.click(launchpad)
+    expect(openTab).toHaveBeenCalledExactlyOnceWith(
+      '/app/launchpad',
+      expect.objectContaining({ forceNew: true, position: 'end' })
+    )
+  })
+
+  it('thaws tabs into the full viewport after the frozen strip shrinks', () => {
+    const restoreAnimation = mockCloseAnimation()
+    try {
+      renderTabBar({ tabs: [createTab('a'), createTab('b'), createTab('c')], openTab: vi.fn() })
+      const strip = screen.getByTestId('app-shell-tab-strip')
+      const viewport = strip.parentElement!
+      const launchpad = screen.getByRole('button', { name: 'Launchpad' })
+      const survivor = screen.getByRole('button', { name: 'A' })
+      strip.style.paddingRight = '12px'
+      strip.style.columnGap = '6px'
+      viewport.style.columnGap = '4px'
+      Object.defineProperty(launchpad, 'offsetWidth', { value: 28 })
+      viewport.getBoundingClientRect = () => new DOMRect(0, 0, 350, 42)
+      strip.getBoundingClientRect = () => new DOMRect(0, 0, 258, 42)
+
+      const closing = screen.getByRole('button', { name: 'C' })
+      fireEvent.click(within(closing).getByRole('button', { name: 'tab.close' }), { detail: 1 })
+      act(() => {
+        vi.advanceTimersByTime(50)
+      })
+      expect(survivor.style.flexBasis).toBe('120px')
+      fireEvent.mouseLeave(viewport)
+      // Two tabs share 300px after padding, the button and both gaps.
+      expect(survivor.style.flexBasis).toBe('150px')
+    } finally {
+      restoreAnimation()
     }
   })
 
@@ -454,13 +473,14 @@ describe('AppShellTabBar', () => {
       )
     })
     const strip = within(screen.getByTestId('app-shell-tab-strip'))
-    expect(strip.queryByRole('button', { name: 'Launchpad' })).not.toBeInTheDocument()
+    const banner = within(screen.getByRole('banner'))
+    expect(banner.queryByRole('button', { name: 'Launchpad' })).not.toBeInTheDocument()
     expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
 
     MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
     rerender()
 
-    const launchpad = strip.getByRole('button', { name: 'Launchpad' })
+    const launchpad = banner.getByRole('button', { name: 'Launchpad' })
     const user = userEvent.setup()
     await user.click(launchpad)
     expect(launchpad).not.toHaveAttribute('aria-current')
@@ -913,6 +933,8 @@ describe('AppShellTabBar', () => {
 
     // Electron drag-region markers keep tabs interactive while whitespace can move the window.
     expect(tabStrip.closest('header')).toHaveAttribute('data-ui', 'app.tab-bar')
+    expect(tabStrip.parentElement).not.toHaveClass('nodrag')
+    expect(tabStrip.parentElement).not.toHaveClass('[-webkit-app-region:no-drag]')
     expect(tabStrip).not.toHaveClass('nodrag')
     expect(tabStrip).not.toHaveClass('[-webkit-app-region:no-drag]')
     expect(chatTab).toHaveClass('nodrag')
