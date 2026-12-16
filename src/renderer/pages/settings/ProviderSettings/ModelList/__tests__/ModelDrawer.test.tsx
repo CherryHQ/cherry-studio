@@ -203,6 +203,7 @@ describe('Model drawers', () => {
     render(<AddModelDrawer providerId="new-api" open prefill={null} onClose={vi.fn()} />)
 
     expect(screen.getByTestId('provider-settings-model-add-dialog')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const endpointField = screen.getByTestId('provider-settings-model-endpoint-type-field')
     const endpointSelect = within(endpointField).getByRole('combobox')
     expect(endpointSelect).toHaveTextContent('endpoint_type.openai')
@@ -260,7 +261,7 @@ describe('Model drawers', () => {
     fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
       target: { value: 'custom-image-model' }
     })
-    fireEvent.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     fireEvent.click(
       within(screen.getByRole('group', { name: 'settings.models.add.capabilities.label' })).getByRole('button', {
         name: 'settings.models.add.capabilities.image_generation'
@@ -295,7 +296,7 @@ describe('Model drawers', () => {
     fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
       target: { value: 'explicit-text-model' }
     })
-    fireEvent.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     fireEvent.click(
       within(screen.getByRole('group', { name: 'settings.models.add.input_modalities.label' })).getByRole('button', {
         name: 'models.type.audio'
@@ -372,6 +373,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     expect(screen.getByLabelText('settings.models.add.model_name.label')).toHaveValue('claude-4-sonnet')
     const modelIdInput = screen.getByLabelText('settings.models.add.model_id.label')
@@ -457,6 +459,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'endpoint_type.openai' })).toHaveAttribute('aria-pressed', 'true')
@@ -492,6 +495,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await act(async () => {
       const inputPrice = screen.getByLabelText('models.price.input')
@@ -558,6 +562,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await act(async () => {
       const modelName = screen.getByLabelText('settings.models.add.model_name.label')
@@ -588,6 +593,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await act(async () => {
       const modelName = screen.getByLabelText('settings.models.add.model_name.label')
@@ -646,6 +652,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await act(async () => {
       const inputPrice = screen.getByLabelText('models.price.input')
@@ -686,6 +693,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await act(async () => {
       firstSave.resolve()
@@ -734,6 +742,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const endpointField = screen.getByTestId('provider-settings-model-endpoint-type-field')
     expect(within(endpointField).getByRole('button', { name: 'endpoint_type.openai-response' })).toHaveAttribute(
@@ -780,6 +789,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const endpointField = screen.getByTestId('provider-settings-model-endpoint-type-field')
     expect(within(endpointField).getByText('endpoint_type.image-edit')).toBeInTheDocument()
@@ -824,6 +834,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const responseEndpointButton = within(screen.getByTestId('provider-settings-model-endpoint-type-field')).getByRole(
       'button',
@@ -849,7 +860,7 @@ describe('Model drawers', () => {
     })
 
     render(<AddModelDrawer providerId="openai" open prefill={null} onClose={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    await user.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const contextGroup = screen.getByRole('group', {
       name: 'Context window Quick presets'
@@ -895,7 +906,7 @@ describe('Model drawers', () => {
     })
 
     render(<AddModelDrawer providerId="openai" open prefill={null} onClose={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    await user.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'preset-model')
     await user.click(screen.getByRole('button', { name: /512K \(524288\)/ }))
@@ -945,6 +956,7 @@ describe('Model drawers', () => {
         }
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await user.click(screen.getByRole('button', { name: /512K \(524288\)/ }))
     await user.click(screen.getByRole('button', { name: 'Max input tokens: 256K (256000)' }))

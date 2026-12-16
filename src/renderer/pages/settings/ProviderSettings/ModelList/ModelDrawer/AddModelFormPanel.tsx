@@ -17,8 +17,9 @@ import { drawerClasses } from '../../primitives/ProviderSettingsPrimitives'
 import { resolveProviderModelDefaults } from '../../utils/modelSync'
 import { getInitialAddModelFormState, splitModelIds } from './helpers'
 import { ModelBasicFields } from './ModelBasicFields'
-import { ModelConnectionDetails } from './ModelConnectionDetails'
+import { ModelConnectionWarning } from './ModelConnectionWarning'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
+import { ModelEndpointField } from './ModelEndpointField'
 import { ModelMetadataControls } from './ModelMetadataControls'
 import type { AddModelDrawerPrefill, ModelBasicFormState, ModelMetadata } from './types'
 
@@ -232,7 +233,6 @@ export default function AddModelFormPanel({
           <div className={drawerClasses.fieldList}>
             <ModelBasicFields
               values={{ ...formState, endpointTypes }}
-              showEndpointType
               showRequiredIndicator
               layout="horizontal"
               modelIdAutoFocus
@@ -243,11 +243,12 @@ export default function AddModelFormPanel({
               onModelIdChange={handleModelIdChange}
               onNameChange={(value) => setFormState((current) => ({ ...current, name: value }))}
               onGroupChange={(value) => setFormState((current) => ({ ...current, group: value }))}
-              onEndpointTypesChange={(next) => {
-                setOverrides((current) => ({ ...current, endpointTypes: [...next] }))
-              }}
             />
-            <ModelConnectionDetails provider={provider} endpoints={endpointTypes ?? []} />
+            <ModelMetadataControls
+              value={metadata}
+              onChange={(patch) => setOverrides((current) => ({ ...current, ...patch }))}
+            />
+            <ModelConnectionWarning provider={provider} endpoints={endpointTypes ?? []} />
           </div>
         </ProviderSection>
 
@@ -264,23 +265,25 @@ export default function AddModelFormPanel({
             type="button"
             variant="ghost"
             className={drawerClasses.toggleButton}
+            aria-expanded={showMoreSettings}
+            aria-controls="model-advanced-settings"
             onClick={() => setShowMoreSettings((current) => !current)}>
-            {t('settings.moresetting.label')}
+            {t('common.advanced_settings')}
             {showMoreSettings ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </Button>
         </ProviderActions>
 
         {showMoreSettings && (
           <ProviderSection className={drawerClasses.section}>
-            <div className="space-y-4">
-              <div className={drawerClasses.sectionCard}>
-                <ModelMetadataControls
-                  value={metadata}
-                  onChange={(patch) => setOverrides((current) => ({ ...current, ...patch }))}
-                />
-              </div>
+            <div id="model-advanced-settings" className="space-y-6">
+              <ModelEndpointField
+                value={endpointTypes ?? []}
+                onChange={(next) => {
+                  setOverrides((current) => ({ ...current, endpointTypes: [...next] }))
+                }}
+              />
 
-              <div className={drawerClasses.sectionCard}>
+              <div className="space-y-3">
                 <ModelContextWindowFields
                   contextWindow={formState.contextWindow}
                   maxInputTokens={formState.maxInputTokens}

@@ -6,14 +6,10 @@ import ProviderField from '@renderer/pages/settings/ProviderSettings/primitives/
 import { drawerClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
 import { cn } from '@renderer/utils/style'
 
-import { ModelEndpointTypeChips } from './ModelEndpointTypeChips'
-import { ModelEndpointTypeSelect } from './ModelEndpointTypeSelect'
-import type { ModelBasicFormState, ModelDrawerEndpointType } from './types'
+import type { ModelBasicFormState } from './types'
 
 interface ModelBasicFieldsProps {
   values: ModelBasicFormState
-  showEndpointType: boolean
-  endpointTypeControl?: 'select' | 'chips'
   showRequiredIndicator?: boolean
   layout?: 'vertical' | 'horizontal'
   modelIdDisabled?: boolean
@@ -21,19 +17,15 @@ interface ModelBasicFieldsProps {
   modelIdInputRef?: Ref<HTMLInputElement>
   modelIdAction?: ReactNode
   modelIdError?: string
-  endpointTypeError?: string
   onModelIdChange: (value: string) => void
   onNameChange: (value: string) => void
   onNameBlur?: () => void
   onGroupChange: (value: string) => void
   onGroupBlur?: () => void
-  onEndpointTypesChange: (next: readonly ModelDrawerEndpointType[]) => void
 }
 
 export function ModelBasicFields({
   values,
-  showEndpointType,
-  endpointTypeControl = 'select',
   showRequiredIndicator = false,
   layout = 'vertical',
   modelIdDisabled = false,
@@ -41,13 +33,11 @@ export function ModelBasicFields({
   modelIdInputRef,
   modelIdAction,
   modelIdError,
-  endpointTypeError,
   onModelIdChange,
   onNameChange,
   onNameBlur,
   onGroupChange,
-  onGroupBlur,
-  onEndpointTypesChange
+  onGroupBlur
 }: ModelBasicFieldsProps) {
   const { t } = useTranslation()
 
@@ -121,23 +111,6 @@ export function ModelBasicFields({
           onBlur={onGroupBlur}
         />
       </ProviderField>
-
-      {showEndpointType && (
-        <ProviderField
-          title={t('settings.models.add.endpoint_type.label')}
-          titleClassName={drawerClasses.fieldTitle}
-          layout={layout}
-          className={drawerClasses.field}
-          help={endpointTypeError ? <div className={drawerClasses.errorText}>{endpointTypeError}</div> : null}>
-          <div data-testid="provider-settings-model-endpoint-type-field">
-            {endpointTypeControl === 'chips' ? (
-              <ModelEndpointTypeChips value={values.endpointTypes ?? []} onChange={onEndpointTypesChange} />
-            ) : (
-              <ModelEndpointTypeSelect value={values.endpointTypes ?? []} onChange={onEndpointTypesChange} />
-            )}
-          </div>
-        </ProviderField>
-      )}
     </>
   )
 }

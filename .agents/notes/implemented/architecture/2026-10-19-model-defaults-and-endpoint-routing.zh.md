@@ -47,7 +47,7 @@ Status: implemented
 
 注册表拥有纯连接来源决策：目标地址、兼容的默认 LLM 地址、最后按固定注册表顺序选择兼容回退。Main 保留 URL／完整路径规范化及目标 SDK 构造。继承的完整 URL 只贡献根地址，显式目标完整 URL 保持原有含义。Google、Anthropic 与普通 OpenAI 连接保持分离，显式 New API 网关兼容例外仍受支持。继承不回写地址，也不转移来源端点的工具能力。
 
-配置界面显示目标、来源端点及配置地址，并脱敏凭证参数。缺少兼容连接时，设置页给出解释，请求构造器拒绝调用。SDK 推导的 Vertex／Bedrock 主机、托管传输、Google Imagen／嵌入和现有兼容图片适配器保留既有构造契约。
+模型表单展示身份字段及可直接编辑的能力／模态图标标签，提供本地化悬停提示和选中状态标记。高级设置默认收起，包含协议覆盖项及模型参数；默认值预览使用本地化名称。连接映射和继承地址保留在内部。缺少连接的提示在高级设置收起时仍可见，并可打开服务商连接设置而不丢失模型草稿。缺少兼容连接时，设置页给出解释，请求构造器拒绝调用。SDK 推导的 Vertex／Bedrock 主机、托管传输、Google Imagen／嵌入和现有兼容图片适配器保留既有构造契约。
 
 网关后续收敛删除 AiHubMix／DMXAPI 工厂中的第二次协议决策。Main 和 Pi 共用纯端点选择器。注册的扩展返回可执行的语言模型适配器，将构造函数与参数 namespace 一起传递；模型名判断只能在已选 Chat 协议内选择序列化实现。部署默认值仍是元数据，独立于供应商默认值进入模型解析。集中维护网关／客户端／namespace 表的方案被否决，因为它重复了实际构造函数的选择决策。标准嵌入和 Google 生图按选定端点执行，专用图片传输保留现有生命周期。
 
@@ -85,7 +85,7 @@ Status: implemented
 - AC6 — `modelMetadataForms.test.tsx`、`EditModelDrawer.test.tsx`、`endpoint.test.ts` 和 `provider.serverTools.test.ts`：无关编辑保留端点顺序及聊天端点／工具行为。
 - AC7 — `endpoint.test.ts`、`endpointConnection.test.ts`、`config.test.ts`、`googleImageModel.test.ts` 与 Electron：图片使用独立的 `/generation/v1/images/generations` 和 `/edit/v1/images/edits` 地址；Google-only／OpenAI Images 不匹配在 HTTP 前失败。
 - AC8 — Renderer 表单测试及模型 handler 测试：过期身份和延迟默认值不能替换显式编辑；查询失败不创建模型；未知模型保持可编辑。
-- AC9 — 共享注册表连接测试、Main 端点测试及 Electron 设置页：连接来源／地址与缺少连接的解释一致；同族及显式 New API 继承继续受支持。
+- AC9 — 共享注册表连接测试、Main 端点测试及 Electron 设置页：缺少连接的解释使用共享解析器；同族及显式 New API 继承继续受支持。
 - AC10 — 真实数据库重置测试、Renderer 队列／失败／模型切换测试及 Electron：旧行仅在选择性恢复后改变；SQLite 显示覆盖被清除，其他字段保留，重置不能越过编辑或更新另一份草稿。
 
 `gatewayModelDefaults.test.ts` 还覆盖数据库默认值／重置及实际 SDK 请求：Claude 模型显式选择 Chat、Responses 或 Google 端点时，必须使用所选地址和请求格式。边界测试覆盖 thinking、兼容 reasoning、认证及 Anthropic 工具限制。这些本地 fixture 不证明云端可用性。

@@ -200,6 +200,7 @@ describe('EditModelDrawer', () => {
       )
     }
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const input = screen.getByLabelText(`settings.models.add.${label}.label`)
     await user.clear(input)
@@ -228,6 +229,7 @@ describe('EditModelDrawer', () => {
     const user = userEvent.setup()
     const model = { ...modelWithFullPricing, pricing: undefined }
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await user.click(screen.getByRole('button', { name: 'currency-image' }))
     await user.type(screen.getByLabelText('models.price.per_image'), '0.04')
@@ -263,6 +265,7 @@ describe('EditModelDrawer', () => {
     const model = makePricingModel()
     if (initial !== undefined) model.pricing!.perImage = { price: initial, unit: 'image' }
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await user.click(screen.getByRole('button', { name: 'currency-image' }))
     const imagePrice = screen.getByLabelText('models.price.per_image')
@@ -271,9 +274,9 @@ describe('EditModelDrawer', () => {
     await user.tab()
     await waitFor(() => expect(updateModelMock.mock.lastCall?.[2].pricing.perImage?.price).toBe(expected))
 
-    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    await user.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     expect(screen.queryByLabelText('models.price.per_image')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    await user.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
     await user.clear(screen.getByLabelText('models.price.input'))
     await user.type(screen.getByLabelText('models.price.input'), '4')
@@ -291,11 +294,13 @@ describe('EditModelDrawer', () => {
     const { rerender } = render(
       <EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makePricingModel()} />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-image' }))
     await user.type(screen.getByLabelText('models.price.per_image'), '0.08')
     await user.tab()
     const nextModel = { ...makePricingModel(), id: 'openai::second-model' as Model['id'] }
     rerender(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={nextModel} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     expect(screen.getByLabelText('models.price.input')).toHaveValue('3')
     await user.clear(screen.getByLabelText('models.price.input'))
     await user.type(screen.getByLabelText('models.price.input'), '4')
@@ -310,6 +315,7 @@ describe('EditModelDrawer', () => {
     const user = userEvent.setup()
     const model = makeTieredPricingModel()
     const { unmount } = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     expect(screen.getByLabelText('models.price.per_image')).toHaveValue('0.04')
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
     await user.clear(screen.getByLabelText(/models\.price\.min_input_tokens/))
@@ -329,12 +335,14 @@ describe('EditModelDrawer', () => {
     expect(screen.getByLabelText(/models\.price\.min_input_tokens/)).toHaveValue('0')
     unmount()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={{ ...model, pricing: savedPricing }} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     expect(screen.getByLabelText('models.price.per_image')).toHaveValue('0.08')
   })
 
   it('rejects negative image prices and distinguishes free images from an unset rate', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('models.price.per_image')
     await user.clear(field)
     await user.type(field, '-1')
@@ -359,6 +367,7 @@ describe('EditModelDrawer', () => {
     const model = makeTieredPricingModel()
     model.pricing!.perImage = { price: 0.000001, unit: 'pixel' }
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-image' }))
     const field = screen.getByLabelText('models.price.per_image')
     expect(field).toHaveValue('')
@@ -395,6 +404,7 @@ describe('EditModelDrawer', () => {
       maxOutputTokens: 8_000
     }
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const contextWindow = screen.getByLabelText('settings.models.add.context_window.label')
     expect(contextWindow).toHaveValue('128000')
@@ -418,6 +428,7 @@ describe('EditModelDrawer', () => {
       maxOutputTokens: 8_000
     }
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const maxOutputTokens = screen.getByLabelText('settings.models.add.max_output_tokens.label')
     await user.clear(maxOutputTokens)
@@ -436,6 +447,7 @@ describe('EditModelDrawer', () => {
   it('keeps every pricing tier untouched when an unrelated field is edited', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const modelName = screen.getByLabelText('settings.models.add.model_name.label')
     await user.clear(modelName)
@@ -459,6 +471,7 @@ describe('EditModelDrawer', () => {
       )
       .mockResolvedValue(undefined)
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const modelName = screen.getByLabelText('settings.models.add.model_name.label')
@@ -488,6 +501,7 @@ describe('EditModelDrawer', () => {
   it('rejects non-numeric characters and a second decimal point in price inputs', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const cacheReadPrice = screen.getByLabelText('models.price.cache_read')
@@ -500,6 +514,7 @@ describe('EditModelDrawer', () => {
   it('keeps a tier boundary an integer', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const minInputTokens = screen.getByLabelText(/models\.price\.min_input_tokens/)
@@ -518,6 +533,7 @@ describe('EditModelDrawer', () => {
   it('saves the settled context window rather than what was typed', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     const field = screen.getByLabelText('settings.models.add.context_window.label')
     await user.clear(field)
@@ -533,6 +549,7 @@ describe('EditModelDrawer', () => {
   it('reports a zero tier boundary instead of raising it to the nearest legal value', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const minInputTokens = screen.getByLabelText(/models\.price\.min_input_tokens/)
@@ -550,6 +567,7 @@ describe('EditModelDrawer', () => {
     const user = userEvent.setup()
     const model = makeTieredPricingModel()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const cacheReadPrice = screen.getByLabelText('models.price.cache_read')
@@ -579,6 +597,7 @@ describe('EditModelDrawer', () => {
         model={makePricingModel({ cacheWritePrice: null, includeHiddenRates: true })}
       />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     const inputPrice = screen.getByLabelText('models.price.input')
@@ -598,6 +617,7 @@ describe('EditModelDrawer', () => {
   it('moves every pricing tier to the newly selected currency', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await user.click(screen.getByLabelText('currency-¥'))
 
@@ -624,6 +644,7 @@ describe('EditModelDrawer', () => {
   it('waits for a valid inclusive boundary before saving a new tier', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
     expect(updateModelMock).not.toHaveBeenCalled()
@@ -652,6 +673,7 @@ describe('EditModelDrawer', () => {
   it('saves valid base pricing while a new trailing tier is incomplete', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
 
     await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
     const inputPrice = screen.getByLabelText('models.price.input')
@@ -671,6 +693,7 @@ describe('EditModelDrawer', () => {
   it('does not save an additional tier with a duplicate boundary', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
@@ -684,6 +707,7 @@ describe('EditModelDrawer', () => {
   it('saves a valid tier removal while preserving unedited pricing fields', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={makeTieredPricingModel()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
 
     await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))

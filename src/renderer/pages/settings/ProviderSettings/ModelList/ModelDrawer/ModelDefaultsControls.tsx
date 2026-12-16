@@ -3,9 +3,11 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Checkbox } from '@cherrystudio/ui'
 import { MODEL_RESET_FIELDS, type ModelResetField } from '@shared/data/api/schemas/models'
-import type { Model } from '@shared/data/types/model'
+import type { EndpointType, Model, ModelCapability, Modality } from '@shared/data/types/model'
 
 import { resolveProviderModelDefaults } from '../../utils/modelSync'
+import { MODEL_ENDPOINT_OPTIONS } from './helpers'
+import { MODEL_CAPABILITY_LABELS, MODEL_MODALITY_LABELS } from './modelMetadataLabels'
 
 const labels = {
   capabilities: 'settings.models.add.capabilities.label',
@@ -66,7 +68,7 @@ export function ModelDefaultsControls({
 
   return (
     <div className="space-y-3">
-      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void load()}>
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void load()}>
         {t('settings.models.defaults.preview')}
       </Button>
       {error && (
@@ -88,7 +90,18 @@ export function ModelDefaultsControls({
               />
               <span>
                 {t(labels[field])}
-                <span className="mt-1 block break-all text-muted-foreground">{preview[field]?.join(', ') || '—'}</span>
+                <span className="mt-1 block break-all text-muted-foreground">
+                  {preview[field]
+                    ?.map((value) => {
+                      if (field === 'capabilities') return t(MODEL_CAPABILITY_LABELS[value as ModelCapability])
+                      if (field === 'endpointTypes') {
+                        const option = MODEL_ENDPOINT_OPTIONS.find((option) => option.id === (value as EndpointType))
+                        return option ? t(option.label) : value
+                      }
+                      return t(MODEL_MODALITY_LABELS[value as Modality])
+                    })
+                    .join(', ') || '—'}
+                </span>
               </span>
             </label>
           ))}

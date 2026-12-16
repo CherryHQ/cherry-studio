@@ -101,9 +101,10 @@ address independently of the target adapter and wire protocol:
 4. Return an empty string when no compatible connection exists.
 
 The pure source decision lives in the registry's `resolveEndpointConnection`.
-Settings use the same decision to show the selected endpoint, configured address
-(with credential parameters redacted), and inheritance source. Main owns complete-URL
-normalization and SDK path construction.
+Model forms use the same decision to report missing compatible connections and open
+the provider connection settings without discarding the model draft. Connection sources
+and inherited addresses remain internal. Main owns complete-URL normalization and SDK
+path construction.
 Vertex and Bedrock SDKs can derive hosts from project/location or region; settings
 do not report a missing connection when those adapters omit an explicit URL.
 
@@ -134,8 +135,10 @@ back to storage. Presets must not copy a primary connection URL into same-family
 task endpoints; omit the task URL while retaining adapter metadata. Explicit
 user overrides remain authoritative, and clearing one restores inheritance.
 
-Model forms edit `endpointTypes`, `capabilities`, `inputModalities` and
-`outputModalities` directly. Capabilities and modalities are independent
+Model forms show identity fields and directly editable icon tags for `capabilities`,
+`inputModalities` and `outputModalities`. Tags have localized tooltips, accessible names
+and selected-state indicators. Advanced settings start collapsed and expose `endpointTypes`
+and model parameters. Capabilities and modalities are independent
 multi-selections: enabling image generation does not replace Gemini
 `generateContent` with OpenAI Images or remove other model capabilities.
 Endpoint edits retain selection order and endpoints absent from the standard

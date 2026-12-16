@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ProviderSchema } from '@shared/data/types/provider'
 
 import bundledProviders from '../../../../../../../../packages/provider-registry/data/providers.json'
-import { ModelConnectionDetails } from '../ModelConnectionDetails'
+import { ModelConnectionWarning } from '../ModelConnectionWarning'
 
 afterEach(cleanup)
 
@@ -20,8 +20,26 @@ describe('model connection details', () => {
       reportsActualCost: false,
       isEnabled: true
     })
-    render(<ModelConnectionDetails provider={provider} endpoints={[]} />)
+    render(<ModelConnectionWarning provider={provider} endpoints={[]} />)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps inherited addresses and mapping details out of the model form', () => {
+    const provider = ProviderSchema.parse({
+      id: 'custom',
+      name: 'Custom',
+      settings: {},
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      isEnabled: true,
+      defaultChatEndpoint: 'openai-responses',
+      endpointConfigs: {
+        'openai-responses': { baseUrl: 'https://example.com/v1?token=secret', adapterFamily: 'openai' }
+      }
+    })
+    const { container } = render(<ModelConnectionWarning provider={provider} endpoints={['openai-text-to-speech']} />)
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('still warns when an API-key transport has no compatible connection', () => {
@@ -36,7 +54,7 @@ describe('model connection details', () => {
       defaultChatEndpoint: 'google-generate-content',
       endpointConfigs: { 'google-generate-content': { adapterFamily: 'google' } }
     })
-    render(<ModelConnectionDetails provider={provider} endpoints={[]} />)
+    render(<ModelConnectionWarning provider={provider} endpoints={[]} />)
     expect(screen.getByRole('alert')).toBeVisible()
   })
 })

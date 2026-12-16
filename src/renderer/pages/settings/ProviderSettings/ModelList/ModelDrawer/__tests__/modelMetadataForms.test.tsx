@@ -85,10 +85,13 @@ describe('model metadata persistence', () => {
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/models', create)
     render(<AddModelFormPanel providerId={provider.id} prefill={null} onSuccess={vi.fn()} onCancel={vi.fn()} />)
     await user.type(screen.getByRole('textbox', { name: 'Model ID' }), 'image-model')
-    await user.click(screen.getByRole('button', { name: 'More Settings' }))
+    await user.tab()
     await waitFor(() =>
       expect(groupButton('Model Capabilities', 'Image generation')).toHaveAttribute('aria-pressed', 'true')
     )
+    expect(screen.getByRole('button', { name: 'Advanced Settings' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(screen.queryByText('https://relay.example/gemini')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add Model' }))
     await waitFor(() => expect(create.mock.calls.length).toBe(1))
     const saved = create.mock.calls[0][0].body[0]
@@ -107,7 +110,7 @@ describe('model metadata persistence', () => {
     )
     render(<AddModelFormPanel providerId={provider.id} prefill={null} onSuccess={vi.fn()} onCancel={vi.fn()} />)
     await user.type(screen.getByRole('textbox', { name: 'Model ID' }), 'image-model')
-    await user.click(screen.getByRole('button', { name: 'More Settings' }))
+    await user.click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await user.click(groupButton('Model Capabilities', 'Image generation'))
     await user.click(groupButton('Model Capabilities', 'Image generation'))
     finish([{ ...model, presetModelId: 'image-model' }])
@@ -134,7 +137,7 @@ describe('model metadata persistence', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Model Type' })).not.toBeInTheDocument()
     await user.type(screen.getByRole('textbox', { name: 'Model ID' }), 'image-model')
-    await user.click(screen.getByRole('button', { name: 'More Settings' }))
+    await user.click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await user.click(groupButton('Model Capabilities', 'Image generation'))
     await user.click(groupButton('Model Capabilities', 'Tool'))
     await user.click(groupButton('Input Modalities', 'Image'))
@@ -156,6 +159,7 @@ describe('model metadata persistence', () => {
     const user = userEvent.setup()
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/models', create)
     render(<AddModelFormPanel providerId={provider.id} prefill={{ model }} onSuccess={vi.fn()} onCancel={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await user.click(screen.getByRole('combobox'))
     await user.click(screen.getByRole('option', { name: 'Anthropic' }))
     await user.keyboard('{Escape}')
@@ -194,6 +198,7 @@ describe('model metadata persistence', () => {
     })
     mockDataApiService.get.mockResolvedValue([{ ...model, presetModelId: 'image-model' }])
     render(<EditModelDrawer providerId={provider.id} model={saved} open onClose={vi.fn()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Advanced Settings' }))
     const name = screen.getByRole('textbox', { name: 'Model Name' })
     await user.clear(name)
     await user.type(name, 'Renamed')
@@ -224,7 +229,7 @@ describe('model metadata persistence', () => {
     render(<AddModelFormPanel providerId={provider.id} prefill={null} onSuccess={vi.fn()} onCancel={vi.fn()} />)
     const id = screen.getByRole('textbox', { name: 'Model ID' })
     await user.type(id, 'old-model')
-    await user.click(screen.getByRole('button', { name: 'More Settings' }))
+    await user.click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await user.clear(id)
     await user.type(id, 'new-model')
     await user.tab()
@@ -237,6 +242,7 @@ describe('model metadata persistence', () => {
     update.mockRejectedValue(new Error('write failed'))
     mockDataApiService.get.mockResolvedValue([{ ...model, presetModelId: 'image-model' }])
     render(<EditModelDrawer providerId={provider.id} model={{ ...model, capabilities: [] }} open onClose={vi.fn()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await user.click(screen.getByRole('button', { name: 'Restore model defaults' }))
     await user.click(await screen.findByRole('checkbox', { name: /Model Capabilities/ }))
     await user.click(screen.getByRole('button', { name: 'Restore selected fields' }))
@@ -266,15 +272,38 @@ describe('model metadata persistence', () => {
     const { rerender } = render(
       <EditModelDrawer providerId={provider.id} model={rows.get(model.id)!} open onClose={vi.fn()} />
     )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await user.click(screen.getByRole('button', { name: 'Restore model defaults' }))
     await user.click(await screen.findByRole('checkbox', { name: /Model Capabilities/ }))
     await user.click(screen.getByRole('button', { name: 'Restore selected fields' }))
     rerender(<EditModelDrawer providerId={provider.id} model={other} open onClose={vi.fn()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await act(async () => finish())
     expect(rows.get(model.id)?.capabilities).toEqual(model.capabilities)
     expect(rows.get(other.id)?.capabilities).toEqual([])
     expect(screen.getByRole('textbox', { name: 'Model Name' })).toHaveValue('Other')
     expect(groupButton('Model Capabilities', 'Image generation')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('keeps advanced settings open after saving, but collapses them for another model', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<EditModelDrawer providerId={provider.id} model={model} open onClose={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Advanced Settings' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Anthropic' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Advanced Settings' }))
+    rerender(<EditModelDrawer providerId={provider.id} model={{ ...model, name: 'Renamed' }} open onClose={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Advanced Settings' })).toHaveAttribute('aria-expanded', 'true')
+    rerender(
+      <EditModelDrawer
+        providerId={provider.id}
+        model={{ ...model, id: 'custom-relay::other' }}
+        open
+        onClose={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Advanced Settings' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('alert')).toBeVisible()
   })
 
   it('saves only the name when renaming a catalog-backed model', async () => {
@@ -387,9 +416,33 @@ describe('model metadata persistence', () => {
       expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ body: { outputModalities: [] } }))
     )
   })
+  it('edits vector output with the keyboard without opening advanced settings', async () => {
+    const user = userEvent.setup()
+    const vectorModel = { ...model, outputModalities: ['vector'] as Model['outputModalities'] }
+    render(<EditModelDrawer providerId={provider.id} model={vectorModel} open onClose={vi.fn()} />)
+    const vector = groupButton('Output Modalities', 'Vector')
+    expect(vector).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Advanced Settings' })).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Edit Model' })).toHaveFocus())
+    vector.focus()
+    expect(vector).toHaveFocus()
+    await user.keyboard(' ')
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ body: { outputModalities: [] } }))
+    )
+    expect(vector).toHaveAttribute('aria-pressed', 'false')
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ body: { outputModalities: ['vector'] } }))
+    )
+    expect(vector).toHaveAttribute('aria-pressed', 'true')
+    expect(groupButton('Input Modalities', 'Image')).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('preserves primary and unlisted endpoints when adding or removing another endpoint', async () => {
     const user = userEvent.setup()
     render(<EditModelDrawer providerId={provider.id} model={model} open onClose={vi.fn()} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Advanced Settings' }))
     await user.click(screen.getByRole('button', { name: 'Anthropic' }))
     await waitFor(() =>
       expect(update).toHaveBeenLastCalledWith(

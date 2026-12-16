@@ -18,9 +18,10 @@ import ProviderSettingsDrawer from '../../primitives/ProviderSettingsDrawer'
 import { drawerClasses, fieldClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
 import { getModelApiId } from './helpers'
 import { ModelBasicFields } from './ModelBasicFields'
-import { ModelConnectionDetails } from './ModelConnectionDetails'
+import { ModelConnectionWarning } from './ModelConnectionWarning'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
 import { ModelDefaultsControls } from './ModelDefaultsControls'
+import { ModelEndpointField } from './ModelEndpointField'
 import { ModelMetadataControls } from './ModelMetadataControls'
 import { ModelPricingFields } from './ModelPricingFields'
 import type { ModelMetadata } from './types'
@@ -53,7 +54,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [endpointTypes, setEndpointTypes] = useState<EndpointType[]>([])
-  const [showMoreSettings, setShowMoreSettings] = useState(true)
+  const [showMoreSettings, setShowMoreSettings] = useState(false)
   const [metadata, setMetadata] = useState<ModelMetadata>({ capabilities: [] })
   const [supportsStreaming, setSupportsStreaming] = useState<Model['supportsStreaming']>(true)
   const [contextWindow, setContextWindow] = useState<number | null>(null)
@@ -82,7 +83,6 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       inputModalities: model.inputModalities,
       outputModalities: model.outputModalities
     })
-    setShowMoreSettings(true)
     setSupportsStreaming(model.supportsStreaming)
     setContextWindow(model.contextWindow ?? null)
     setMaxInputTokens(model.maxInputTokens ?? null)
@@ -90,6 +90,10 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setPricing(model.pricing)
     setInitializedModel(model)
   }, [model, open])
+
+  useLayoutEffect(() => {
+    setShowMoreSettings(false)
+  }, [model?.id, open])
 
   const handleUpdateModel = useCallback(
     async ({ providerId, modelId, patch }: AutoSaveQueueItem) => {
@@ -208,8 +212,6 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 maxOutputTokens,
                 endpointTypes
               }}
-              showEndpointType
-              endpointTypeControl="chips"
               modelIdDisabled
               modelIdAction={
                 <button
@@ -235,13 +237,15 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               onGroupBlur={() => {
                 void autoSave({ group })
               }}
-              onEndpointTypesChange={(next) => {
-                const nextEndpointTypes = [...next]
-                setEndpointTypes(nextEndpointTypes)
-                void autoSave({ endpointTypes: nextEndpointTypes })
+            />
+            <ModelMetadataControls
+              value={metadata}
+              onChange={(patch) => {
+                setMetadata((current) => ({ ...current, ...patch }))
+                void autoSave(patch)
               }}
             />
-            <ModelConnectionDetails provider={provider} endpoints={endpointTypes} />
+            <ModelConnectionWarning provider={provider} endpoints={endpointTypes} />
           </div>
         </ProviderSection>
 
@@ -250,35 +254,34 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
             type="button"
             variant="ghost"
             className={drawerClasses.toggleButton}
+            aria-expanded={showMoreSettings}
+            aria-controls="model-advanced-settings"
             onClick={() => setShowMoreSettings((current) => !current)}>
-            {t('settings.moresetting.label')}
+            {t('common.advanced_settings')}
             {showMoreSettings ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </Button>
         </ProviderActions>
 
         {showMoreSettings && (
           <ProviderSection className={drawerClasses.section}>
-            <div data-testid="provider-settings-model-more-settings" className="space-y-4">
-              <ModelDefaultsControls
-                key={model.id}
-                providerId={model.providerId}
-                modelId={apiModelId}
-                onReset={resetFields}
-              />
-              <div className={drawerClasses.sectionCard}>
-                <ModelMetadataControls
-                  value={metadata}
-                  onChange={(patch) => {
-                    setMetadata((current) => ({ ...current, ...patch }))
-                    void autoSave(patch)
-                  }}
-                />
+            <div id="model-advanced-settings" data-testid="provider-settings-model-more-settings" className="space-y-6">
+              <div className="space-y-3">
                 <ProviderHelpText className="mt-2">
                   {t('settings.models.edit.classification_save_hint')}
                 </ProviderHelpText>
               </div>
 
-              <div className={drawerClasses.sectionCard}>
+              <ModelEndpointField
+                value={endpointTypes ?? []}
+                control="chips"
+                onChange={(next) => {
+                  const nextEndpointTypes = [...next]
+                  setEndpointTypes(nextEndpointTypes)
+                  void autoSave({ endpointTypes: nextEndpointTypes })
+                }}
+              />
+
+              <div className="space-y-3">
                 <ModelContextWindowFields
                   contextWindow={contextWindow}
                   maxInputTokens={maxInputTokens}
@@ -318,13 +321,19 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 </div>
               </div>
 
-              <div className={drawerClasses.sectionCard}>
+              <div className="space-y-3">
                 <ModelPricingFields
                   key={`${providerId}:${model.id}`}
                   pricing={pricing}
                   onCommit={handlePricingCommit}
                 />
               </div>
+              <ModelDefaultsControls
+                key={model.id}
+                providerId={model.providerId}
+                modelId={apiModelId}
+                onReset={resetFields}
+              />
             </div>
           </ProviderSection>
         )}

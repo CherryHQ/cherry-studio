@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-10-19-model-defaults-and-endpoint-routing.md
-2026-10-19-model-defaults-and-endpoint-routing.md: ad72eb1cd426c90ff849604b5738f641f7d8359d
-2026-10-19-model-defaults-and-endpoint-routing.zh.md: 3029d9303ec18350024e5ae3f211c29cfbf8a821
+2026-10-19-model-defaults-and-endpoint-routing.md: ed077f3cecfecd4a6a9250821dbeecf8f19edf94
+2026-10-19-model-defaults-and-endpoint-routing.zh.md: ec46e71a9a958b7a8ef604520da2d502e1e59bd1
