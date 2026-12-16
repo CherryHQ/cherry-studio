@@ -68,13 +68,30 @@ const markerFailure = vi.hoisted(() => ({
 const fsyncDirFailure = vi.hoisted(() => ({
   shouldFail: null as ((dir: string) => boolean) | null
 }))
-const renameFailure = vi.hoisted(() => ({ source: '', code: 'EPERM' }))
+/**
+ * Rename fault injection: fails matching renames with an injected errno code
+ * (EPERM/EBUSY model transient Windows scanner locks, EACCES a permanent
+ * denial), so the retry behavior of renameDurable is observable on any
+ * development platform. The predicate stays null (inert) for every other
+ * case.
+ */
+const renameFailure = vi.hoisted(() => ({
+  source: '',
+  code: 'EPERM',
+  shouldFail: null as ((source: string, target: string) => string | false) | null
+}))
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFsModule>()
   const renameSync = (...args: Parameters<typeof actual.renameSync>) => {
-    if (args[0] === renameFailure.source) {
+    if (args[0] === renameFailure.source && renameFailure.source) {
       throw Object.assign(new Error('injected rename lock'), { code: renameFailure.code })
+    }
+    const [source, target] = args
+    const code =
+      typeof source === 'string' && typeof target === 'string' ? renameFailure.shouldFail?.(source, target) : undefined
+    if (code) {
+      throw Object.assign(new Error(`${code}: injected rename failure`), { code })
     }
     return actual.renameSync(...args)
   }
@@ -260,6 +277,18 @@ function journalState(): string {
   return read.journal.state
 }
 
+/** Run `fn` with process.platform overridden; restored even when fn throws. */
+async function withPlatform<T>(platform: NodeJS.Platform, fn: () => T | Promise<T>): Promise<T> {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+  if (!descriptor) throw new Error('process.platform has no property descriptor')
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform })
+  try {
+    return await fn()
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor)
+  }
+}
+
 describe('runRestorePromotion', () => {
   beforeEach(() => {
     userData = mkdtempSync(join(tmpdir(), 'cs-restore-promotion-'))
@@ -267,6 +296,7 @@ describe('runRestorePromotion', () => {
     fsyncDirFailure.shouldFail = null
     renameFailure.source = ''
     renameFailure.code = 'EPERM'
+    renameFailure.shouldFail = null
   })
 
   afterEach(() => {
@@ -438,13 +468,13 @@ describe('runRestorePromotion', () => {
     expect(existsSync(stagingDir())).toBe(false)
   })
 
-  it('promotes a backup that applied the original 0042 and preserves its recorded hash', async () => {
+  it.each([
+    '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6',
+    'e08d0b24a0baed5af792929261ba48a96c356b444da5f6c794e69ec2434bb905'
+  ])('promotes a backup with earlier 0042 hash %s and preserves its recorded hash', async (hash) => {
     makeDb(livePath(), 'old')
     makeDb(workPath(), 'new')
-    const original = {
-      folderMillis: 1795662594367,
-      hash: '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'
-    }
+    const original = { folderMillis: 1795662594367, hash }
     const sqlite = new Database(workPath())
     try {
       const update = sqlite.prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ? AND hash != ?')
@@ -1006,6 +1036,78 @@ describe('runRestorePromotion', () => {
       expect(existsSync(liveBlob())).toBe(false)
       expect(journalState()).toBe('failed')
       expect(existsSync(stagingDir())).toBe(false)
+    })
+  })
+
+  describe('transient Windows rename locks (EPERM/EBUSY retries in renameDurable)', () => {
+    // The commit rename (work.sqlite → live) is the single most load-bearing
+    // rename; targeting it observes the retry machinery in every direction.
+    const failWorkRename = (failFirst: number, code: string) => {
+      let attempts = 0
+      renameFailure.shouldFail = (source) => {
+        if (!source.endsWith('work.sqlite')) return false
+        attempts += 1
+        return attempts <= failFirst ? code : false
+      }
+      return () => attempts
+    }
+
+    it('completes the promotion when the rename lock clears within the retry budget (win32)', async () => {
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      writeRestoreJournal(await buildJournal())
+      const attempts = failWorkRename(2, 'EPERM')
+
+      await withPlatform('win32', () => runRestorePromotion())
+
+      expect(attempts()).toBe(3) // two transient locks, third attempt lands
+      expect(readMarker(livePath())).toBe('new')
+      expect(journalState()).toBe('completed')
+    }, 15_000)
+
+    it('rethrows and rolls back after the retry budget is exhausted (win32, EBUSY)', async () => {
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      writeRestoreJournal(await buildJournal())
+      const attempts = failWorkRename(Number.POSITIVE_INFINITY, 'EBUSY')
+
+      await withPlatform('win32', () => runRestorePromotion())
+
+      expect(attempts()).toBe(5) // 1 initial + 4 retries, then the step fails
+      expect(readMarker(livePath())).toBe('old')
+      expect(journalState()).toBe('failed')
+    }, 15_000)
+
+    // POSIX-only assertion: on Windows CI the ambient platform is win32 and
+    // fsyncDir is legitimately platform-gated, so a forced-darwin run would
+    // blow up in fsync instead of testing what this case targets. The win32
+    // retry behavior is covered by the three cases above.
+    const itOnPosix = it.skipIf(process.platform === 'win32')
+
+    itOnPosix('never retries on POSIX (EPERM is permanent there)', async () => {
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      writeRestoreJournal(await buildJournal())
+      const attempts = failWorkRename(Number.POSITIVE_INFINITY, 'EPERM')
+
+      await runRestorePromotion()
+
+      expect(attempts()).toBe(1)
+      expect(readMarker(livePath())).toBe('old')
+      expect(journalState()).toBe('failed')
+    })
+
+    it('does not retry permanent denial codes even on win32 (EACCES)', async () => {
+      makeDb(livePath(), 'old')
+      makeDb(workPath(), 'new')
+      writeRestoreJournal(await buildJournal())
+      const attempts = failWorkRename(Number.POSITIVE_INFINITY, 'EACCES')
+
+      await withPlatform('win32', () => runRestorePromotion())
+
+      expect(attempts()).toBe(1)
+      expect(readMarker(livePath())).toBe('old')
+      expect(journalState()).toBe('failed')
     })
   })
 

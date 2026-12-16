@@ -20,8 +20,9 @@ vi.mock('@data/DataApiService', () => ({
 
 vi.stubGlobal('window', {
   api: {
-    file: {
-      getPhysicalPath: mockGetPhysicalPath
+    ipcApi: {
+      request: async (route: string, input: unknown) =>
+        route === 'file.get_physical_path' ? { ok: true, data: await mockGetPhysicalPath(input) } : undefined
     }
   }
 })
@@ -76,9 +77,10 @@ describe('paintingMappers', () => {
   })
 
   it('hydrates a Painting record into PaintingData with resolved files', async () => {
-    const result = await recordToPaintingData(record)
+    const result = await recordToPaintingData({ ...record, requestedSize: '1792x1024' })
 
     expect(result).toEqual({
+      requestedSize: '1792x1024',
       id: 'painting-1',
       providerId: 'silicon',
       mode: 'generate',
@@ -91,7 +93,7 @@ describe('paintingMappers', () => {
       files: [{ ...file, name: 'file-1.png', origin_name: 'file-1.png', path: '/tmp/file-1.png' }],
       // `inputFiles` are raw v2 `FileEntry[]` — the painting form passes them
       // through to canonicalGenerate which pre-fetches bytes via
-      // `window.api.file.binaryImage`. No FileMetadata adaption.
+      // the `file.read` route. No FileMetadata adaption.
       inputFiles: [
         {
           id: 'input-file-1',

@@ -21,6 +21,7 @@ Run `pnpm install` first. Read `package.json` for script definitions and the [de
 - Run `pnpm lint` for a read-only check or `pnpm lint:fix` to apply Oxlint fixes. The CI lint gate blocks on Oxlint warnings and errors, then checks for filename case collisions.
 - Keep the project and file filters when adding `--since-last-run`. Use an ordinary filtered run for final verification. Report the commands and results in the PR.
 - Assert observable contracts with real inputs, including relevant failures and edge cases. Add tests only when you can name the regression they catch. Remove tests that only pin implementation details within test files you already edit.
+- Follow the [fault-evidence requirements](docs/dev/references/testing/README.md#fault-evidence-for-new-or-materially-changed-business-tests) for new or materially changed business tests. Record the evidence in the pull request.
 
 | When testing | Required practice |
 | --- | --- |

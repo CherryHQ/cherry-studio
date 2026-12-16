@@ -76,10 +76,13 @@ describe('inferReasoningControls (ingest-time heuristics)', () => {
     }
   )
 
+  it.each(['step-5', 'stepfun/step-5', 'STEP-5'])('infers five effort tiers for %s', (id) => {
+    expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }])
+  })
+
   // Membership alone does not imply an inferred effort vocabulary.
   it.each([
     'step-router-v1',
-    'step-5',
     'step-5-pro',
     'step-50',
     'other-step-5-preview',

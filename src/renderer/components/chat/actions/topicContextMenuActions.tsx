@@ -2,17 +2,20 @@ import type { TFunction } from 'i18next'
 import {
   Archive,
   BrushCleaning,
+  Check,
   Copy,
   Database,
   Edit3,
   ExternalLink,
   FileText,
   Image,
+  Layers,
   MoveRight,
   NotebookPen,
   PanelLeft,
   PinIcon,
   PinOffIcon,
+  Plus,
   Sparkles,
   Trash2,
   UploadIcon
@@ -49,12 +52,18 @@ export interface TopicMoveAssistantTarget {
   icon?: ReactNode
 }
 
+export interface TopicCustomGroupTarget {
+  id: string
+  name: string
+}
+
+type TopicMoveToCustomGroupHandler = (topic: Topic, groupId: string | null) => void | Promise<void>
+
 type TopicDeleteHandler = (topic: Topic) => void | Promise<void>
 
 export interface TopicActionContext {
   exportMenuOptions: TopicExportMenuOptions
   isArchiveBlocked: boolean
-  isActiveInCurrentTab: boolean
   isRenaming: boolean
   onAutoRename: TopicMenuHandler
   onClearMessages: TopicMenuHandler
@@ -76,7 +85,10 @@ export interface TopicActionContext {
   onExportWord: TopicMenuHandler
   onExportYuque: TopicMenuHandler
   assistantMoveTargets: readonly TopicMoveAssistantTarget[]
+  customGroupTargets?: readonly TopicCustomGroupTarget[]
+  onCreateCustomGroup?: TopicMenuHandler
   onMoveToAssistant?: TopicMoveToAssistantHandler
+  onMoveToCustomGroup?: TopicMoveToCustomGroupHandler
   onOpenInNewTab?: TopicMenuHandler
   onOpenInNewWindow?: TopicMenuHandler
   onPinTopic: TopicMenuHandler
@@ -94,6 +106,9 @@ export interface TopicActionContext {
 
 const topicActionRegistry = createActionRegistry<TopicActionContext>()
 const MOVE_TO_ASSISTANT_ACTION_PREFIX = 'topic.move-to-assistant.'
+const MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX = 'topic.move-to-custom-group.'
+const MOVE_TO_CUSTOM_GROUP_REMOVE_ID = 'topic.move-to-group.remove'
+const MOVE_TO_CUSTOM_GROUP_CREATE_ID = 'topic.move-to-group.create'
 
 function buildMoveToAssistantActionId(assistantId: string) {
   return `${MOVE_TO_ASSISTANT_ACTION_PREFIX}${encodeURIComponent(assistantId)}`
@@ -104,6 +119,20 @@ function getMoveToAssistantTargetId(actionId: string) {
 
   try {
     return decodeURIComponent(actionId.slice(MOVE_TO_ASSISTANT_ACTION_PREFIX.length))
+  } catch {
+    return undefined
+  }
+}
+
+function buildMoveToCustomGroupActionId(groupId: string) {
+  return `${MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX}${encodeURIComponent(groupId)}`
+}
+
+function getMoveToCustomGroupTargetId(actionId: string) {
+  if (!actionId.startsWith(MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX)) return undefined
+
+  try {
+    return decodeURIComponent(actionId.slice(MOVE_TO_CUSTOM_GROUP_ACTION_PREFIX.length))
   } catch {
     return undefined
   }
@@ -151,9 +180,9 @@ topicActionRegistry.registerCommand({
 
 topicActionRegistry.registerCommand({
   id: 'topic.open-in-new-tab',
-  availability: ({ isActiveInCurrentTab, onOpenInNewTab }) => ({
-    visible: !!onOpenInNewTab && !isActiveInCurrentTab,
-    enabled: !!onOpenInNewTab && !isActiveInCurrentTab
+  availability: ({ onOpenInNewTab }) => ({
+    visible: !!onOpenInNewTab,
+    enabled: !!onOpenInNewTab
   }),
   run: ({ onOpenInNewTab, topic }) => onOpenInNewTab?.(topic)
 })
@@ -317,6 +346,54 @@ topicActionRegistry.registerAction({
 })
 
 topicActionRegistry.registerAction({
+  id: 'topic.move-to-group',
+  label: ({ t }) => t('chat.list.custom_groups.move_to'),
+  icon: () => <Layers size={14} />,
+  order: 33,
+  surface: 'menu',
+  availability: ({ customGroupTargets, onCreateCustomGroup, onMoveToCustomGroup }) => ({
+    visible: !!onMoveToCustomGroup && ((customGroupTargets?.length ?? 0) > 0 || !!onCreateCustomGroup),
+    enabled: !!onMoveToCustomGroup
+  }),
+  children: ({ customGroupTargets = [], onCreateCustomGroup, topic }) => [
+    ...customGroupTargets.map((target, index) => ({
+      id: buildMoveToCustomGroupActionId(target.id),
+      label: target.name,
+      icon: topic.groupId === target.id ? <Check size={14} /> : undefined,
+      order: index,
+      surface: 'menu' as const,
+      availability: () => ({
+        visible: true,
+        enabled: topic.groupId !== target.id
+      })
+    })),
+    ...(topic.groupId
+      ? [
+          {
+            id: MOVE_TO_CUSTOM_GROUP_REMOVE_ID,
+            label: ({ t }: TopicActionContext) => t('chat.list.custom_groups.remove_from_group'),
+            group: 'manage',
+            order: 1000,
+            surface: 'menu' as const
+          }
+        ]
+      : []),
+    ...(onCreateCustomGroup
+      ? [
+          {
+            id: MOVE_TO_CUSTOM_GROUP_CREATE_ID,
+            label: ({ t }: TopicActionContext) => t('common.group.create'),
+            icon: () => <Plus size={14} />,
+            group: 'create',
+            order: 1001,
+            surface: 'menu' as const
+          }
+        ]
+      : [])
+  ]
+})
+
+topicActionRegistry.registerAction({
   id: 'topic.move-to-assistant',
   label: ({ t }) => t('chat.topics.move_to'),
   icon: () => <MoveRight size={14} />,
@@ -341,6 +418,7 @@ topicActionRegistry.registerAction({
   commandId: 'topic.open-in-new-tab',
   label: ({ t }) => t('common.open_in_new_tab'),
   icon: () => <ExternalLink size={14} />,
+  group: 'open',
   order: 35,
   surface: 'menu'
 })
@@ -350,6 +428,7 @@ topicActionRegistry.registerAction({
   commandId: 'topic.open-in-new-window',
   label: ({ t }) => t('tab.open_in_new_window'),
   icon: () => <OpenInNewWindowIcon size={14} />,
+  group: 'open',
   order: 37,
   surface: 'menu'
 })
@@ -575,6 +654,27 @@ export async function executeTopicMenuAction(
   action: ResolvedAction<TopicActionContext>,
   context: TopicActionContext
 ): Promise<boolean> {
+  if (action.id === MOVE_TO_CUSTOM_GROUP_REMOVE_ID) {
+    if (!context.onMoveToCustomGroup || !context.topic.groupId) return false
+    await context.onMoveToCustomGroup(context.topic, null)
+    return true
+  }
+
+  if (action.id === MOVE_TO_CUSTOM_GROUP_CREATE_ID) {
+    if (!context.onCreateCustomGroup) return false
+    void context.onCreateCustomGroup(context.topic)
+    return true
+  }
+
+  const targetCustomGroupId = getMoveToCustomGroupTargetId(action.id)
+  if (targetCustomGroupId) {
+    if (!context.onMoveToCustomGroup) return false
+    if (context.topic.groupId === targetCustomGroupId) return false
+    if (!context.customGroupTargets?.some((target) => target.id === targetCustomGroupId)) return false
+    await context.onMoveToCustomGroup(context.topic, targetCustomGroupId)
+    return true
+  }
+
   const targetAssistantId = getMoveToAssistantTargetId(action.id)
   if (targetAssistantId) {
     if (!context.onMoveToAssistant) return false

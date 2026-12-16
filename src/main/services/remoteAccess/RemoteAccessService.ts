@@ -26,10 +26,17 @@ import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { RemoteRelayState } from '@shared/data/cache/cacheSchemas'
+import type { InputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
 import { RemoteAgentHub } from './agentJournal'
-import { loadDesktopIdentity } from './deviceIdentity'
+import {
+  hasDesktopIdentityState,
+  hasPendingIdentityReset,
+  type IdentitySnapshot,
+  loadDesktopIdentity
+} from './deviceIdentity'
+import { clearLocalAgentModelCache } from './localAgentModels'
 import { answerP2p } from './p2pConnection'
 import { type OfficialRelayRoute, type RelayAdmissionFailure } from './relayAdmission'
 import { maintainRelayConnection } from './relayConnection'
@@ -76,6 +83,42 @@ type ConnectionEntry = {
   remote?: RemoteConnection
 }
 
+function isDomainMethod(value: unknown): value is { method: string; id?: unknown } {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'method' in value &&
+    typeof value.method === 'string' &&
+    (value.method.startsWith('agent.') || value.method.startsWith('configuration.'))
+  )
+}
+
+function isRpcSuccess(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && 'result' in value && !('error' in value)
+}
+
+export function guardDomainResponseDuringGrace(remote: RemoteConnection, input: unknown, response: unknown): unknown {
+  if (!remote.isAuthenticated() || remote.hasFreshToken()) return response
+  const expired = { reason: 'TOKEN_EXPIRED' as const, message: 'Device token expired' }
+  if (!Array.isArray(response)) {
+    return isDomainMethod(input) && isRpcSuccess(response) ? remote.rpc.refuse(input, expired) : response
+  }
+  const byId = new Map<string, unknown>()
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      if (isDomainMethod(item) && (typeof item.id === 'string' || typeof item.id === 'number')) {
+        byId.set(`${typeof item.id}:${String(item.id)}`, item)
+      }
+    }
+  }
+  return response.map((entry) => {
+    if (!isRpcSuccess(entry) || !('id' in (entry as Record<string, unknown>))) return entry
+    const id = (entry as { id: unknown }).id
+    const req = typeof id === 'string' || typeof id === 'number' ? byId.get(`${typeof id}:${String(id)}`) : undefined
+    return req ? (remote.rpc.refuse(req, expired) ?? entry) : entry
+  })
+}
+
 const logger = loggerService.withContext('RemoteAccessService')
 type MessageStream = Parameters<typeof acceptSecureChannel>[0]
 const transportLog: ChannelOptions['logger'] = {
@@ -100,6 +143,10 @@ const transportLog: ChannelOptions['logger'] = {
 ])
 export class RemoteAccessService extends BaseService {
   private identity?: Promise<Uint8Array>
+  private resetOffer?: { revision: string; snapshot: IdentitySnapshot }
+  private identityFailed = false
+  private recovering = false
+  private stopped = false
   private relayController?: AbortController
   private relayEndpoint: RelayEndpoint | null = null
   private relayReady = false
@@ -131,9 +178,16 @@ export class RemoteAccessService extends BaseService {
       preferences.subscribeChange('feature.remote_access.relay_origin', () => this.refreshRelay())
     )
     this.registerDisposable(preferences.subscribeChange('feature.remote_access.relay_mode', () => this.refreshRelay()))
+    if (hasPendingIdentityReset()) {
+      void this.getIdentity().catch(() => {})
+    }
     this.refreshRelay()
     remoteCommandService.interruptPending()
-    this.registerDisposable(agentSessionService.onSessionUpdated(({ sessionId }) => this.hub.publishSession(sessionId)))
+    this.registerDisposable(
+      agentSessionService.onSessionUpdated(({ sessionId, messagesChanged }) =>
+        this.hub.publishSession(sessionId, messagesChanged)
+      )
+    )
     powerMonitor.on('resume', this.refreshAdvertisement)
     this.registerDisposable(() => powerMonitor.removeListener('resume', this.refreshAdvertisement))
     this.registerDisposable(() => {
@@ -145,14 +199,17 @@ export class RemoteAccessService extends BaseService {
       for (const [stream, entry] of this.connections) {
         this.terminate(stream, entry, 1001, 'Service stopping')
       }
+      clearLocalAgentModelCache()
       this.advertisementRefresh = this.sweepTimer = undefined
     })
   }
 
   protected onStop(): void {
+    this.stopped = true
     this.relayController?.abort()
     this.closeIngress()
     for (const [stream, entry] of this.connections) this.terminate(stream, entry, 1001, 'Service stopping')
+    clearLocalAgentModelCache()
   }
 
   /** Gateway pushes its actual listener; temporary local API leases never enable discovery. */
@@ -178,10 +235,10 @@ export class RemoteAccessService extends BaseService {
         this.endpoint = { ...advertised, identity: deviceIdentityId(identity) }
         this.advertisement.update(this.endpoint.identity!, advertised.port, advertised.ipv6)
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (revision !== this.endpointRevision) return
         application.get('CacheService').setShared('feature.remote_access.discovery_status', 'unavailable')
-        logger.warn('Remote identity unavailable for discovery', error as Error)
+        logger.warn('Remote identity unavailable for discovery')
       })
   }
 
@@ -272,6 +329,7 @@ export class RemoteAccessService extends BaseService {
   }
 
   async createInvitation() {
+    if (this.recovering) throw new Error('Desktop identity recovery in progress')
     const identity = await this.getIdentity()
     if (this.endpoint && !this.endpoint.identity) {
       this.endpoint.identity = deviceIdentityId(identity)
@@ -284,6 +342,7 @@ export class RemoteAccessService extends BaseService {
     return this.pairing.pending()
   }
   decidePairing(claimId: string, capabilities: RemoteCapability[] | null): void {
+    if (this.recovering) throw new Error('Desktop identity recovery in progress')
     this.pairing.decide(claimId, capabilities)
     application.get('IpcApiService').broadcast('api_gateway.remote.pairing_changed', undefined)
   }
@@ -318,6 +377,11 @@ export class RemoteAccessService extends BaseService {
     socket?: RemoteSocket,
     upgrade?: P2pUpgrade
   ): void {
+    if (this.identityFailed || this.recovering || this.stopped) {
+      if (socket) socket.close(1013, 'Desktop identity unavailable')
+      else stream.abort(new Error('Desktop identity unavailable'))
+      return
+    }
     if (this.connections.size >= 32) {
       stream.abort(new Error('Too many remote connections'))
       return
@@ -435,12 +499,81 @@ export class RemoteAccessService extends BaseService {
     this.sweepTimer = undefined
   }
 
-  private getIdentity(): Promise<Uint8Array> {
-    this.identity ??= loadDesktopIdentity().catch((error: unknown) => {
-      this.identity = undefined
-      throw error
-    })
+  // The application holds the profile's single-instance lock. Share one in-flight load across all routes.
+  private getIdentity(confirmed?: IdentitySnapshot): Promise<Uint8Array> {
+    if (this.identity) return this.identity
+    let offer: IdentitySnapshot | undefined
+    this.identity = loadDesktopIdentity({
+      confirmed,
+      onResetAvailable: (value) => {
+        offer = value
+      }
+    }).then(
+      (identity) => {
+        this.resetOffer = undefined
+        if (this.identityFailed && !this.stopped) {
+          this.identityFailed = false
+          application.get('CacheService').setShared('feature.remote_access.identity_failure', null)
+          const endpoint = this.endpoint
+          if (endpoint) {
+            this.updateDirectEndpoint(undefined)
+            this.updateDirectEndpoint({ port: endpoint.port, ipv6: endpoint.ipv6 })
+          }
+          this.refreshRelay()
+        }
+        return identity
+      },
+      (error: unknown) => {
+        this.identity = undefined
+        this.identityFailed = true
+        this.resetOffer = offer && { revision: randomUUID(), snapshot: offer }
+        application
+          .get('CacheService')
+          .setShared(
+            'feature.remote_access.identity_failure',
+            this.resetOffer
+              ? { status: 'reset', revision: this.resetOffer.revision, devices: this.resetOffer.snapshot.devices }
+              : { status: 'retry' }
+          )
+        throw error
+      }
+    )
     return this.identity
+  }
+
+  async recoverIdentity(input: InputFor<'api_gateway.remote.recover_identity'>): Promise<boolean> {
+    if (this.recovering || this.stopped) return false
+    if (input.action === 'check') {
+      if (this.identityFailed) return false
+      // Opening settings must not provision an unused identity or prompt for a key store on first use.
+      if (!this.identity && !hasDesktopIdentityState()) return true
+      return this.getIdentity().then(
+        () => true,
+        () => false
+      )
+    }
+    if (!this.identityFailed || this.identity) return false
+    const confirmed = input.action === 'reset' ? this.resetOffer : undefined
+    if (input.action === 'reset' && confirmed?.revision !== input.revision) return false
+    this.recovering = true
+    try {
+      if (confirmed) {
+        this.relayController?.abort()
+        this.relayEndpoint = null
+        this.relayReady = false
+        this.endpointRevision++
+        this.advertisement.stop()
+        for (const [stream, entry] of this.connections) this.terminate(stream, entry, 1001, 'Desktop identity reset')
+        this.pairing.clear()
+        this.tokens.clear()
+      }
+      await this.getIdentity(confirmed?.snapshot)
+      return true
+    } catch {
+      return false
+    } finally {
+      this.recovering = false
+    }
   }
 
   private registerP2pParent(stream: MessageStream, entry: ConnectionEntry, remote: RemoteConnection): void {
@@ -642,8 +775,8 @@ export class RemoteAccessService extends BaseService {
       void remote.rpc
         .receive(input, undefined)
         .then(async (response) => {
-          if (entry.abort.signal.aborted) return
-          if (response !== null) await remote.send(response)
+          if (entry.abort.signal.aborted || response === null) return
+          await remote.sendWithGraceGuard(response, () => guardDomainResponseDuringGrace(remote, input, response))
         })
         .catch(() => {
           this.terminate(stream, entry, 1011, 'Remote request failed')

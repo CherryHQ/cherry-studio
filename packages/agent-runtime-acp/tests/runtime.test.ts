@@ -1,6 +1,7 @@
 import {
   methods,
   RequestError,
+  type InitializeRequest,
   type SessionConfigOption,
   type SessionUpdate,
   type RequestPermissionResponse
@@ -939,5 +940,445 @@ describe('projection and observation', () => {
     } finally {
       appendSpy.mockRestore()
     }
+  })
+
+  it('negotiates logout against agentCapabilities.auth.logout', async () => {
+    let logoutCalls = 0
+    const unadvertised = setup({
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: {}, authMethods: [] }),
+      logout: () => {
+        logoutCalls++
+        return {}
+      }
+    })
+    expect(await unadvertised.runtime.logout()).toMatchObject({ status: 'unsupported' })
+    expect(logoutCalls).toBe(0)
+
+    const advertised = setup({
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: { auth: { logout: {} } }, authMethods: [] }),
+      logout: () => {
+        logoutCalls++
+        return {}
+      }
+    })
+    expect(await advertised.runtime.logout()).toMatchObject({ status: 'confirmed' })
+    expect(logoutCalls).toBe(1)
+  })
+
+  it('supports session-scoped URL elicitation and elicitation/complete notifications when callbacks are wired', async () => {
+    let initCapabilities: unknown
+    const completed: string[] = []
+    const f = setup(
+      {
+        initialize: ({ params }) => {
+          initCapabilities = params.clientCapabilities
+          return { protocolVersion: 1, agentCapabilities: {}, authMethods: [] }
+        }
+      },
+      {
+        callbacks: {
+          urlElicitation: async (params, context) => {
+            expect(context.thread.id).toBe('session-1')
+            expect(params.url).toBe('https://example.com/login')
+            return { action: 'accept' }
+          },
+          elicitationComplete: ({ elicitationId }) => {
+            completed.push(elicitationId)
+          }
+        }
+      }
+    )
+    const handle = confirmed(await f.runtime.create(configuration))
+    expect(initCapabilities).toMatchObject({ elicitation: { url: {} } })
+    expect(
+      await f.peer.client.request(methods.client.elicitation.create, {
+        mode: 'url',
+        sessionId: handle.thread.id,
+        elicitationId: 'elicit-1',
+        url: 'https://example.com/login',
+        message: 'Open browser to sign in'
+      })
+    ).toEqual({ action: 'accept' })
+    await expect(
+      f.peer.client.request(methods.client.elicitation.create, {
+        mode: 'url',
+        sessionId: 'foreign-session',
+        elicitationId: 'elicit-2',
+        url: 'https://example.com/login',
+        message: 'Foreign'
+      })
+    ).rejects.toMatchObject({ code: -32002 })
+    await f.peer.client.notify(methods.client.elicitation.complete, { elicitationId: 'elicit-1' })
+    await expect.poll(() => completed).toEqual(['elicit-1'])
+  })
+
+  it('retains accumulated compaction_summary_chunk metadata alongside compaction_update', async () => {
+    const f = setup({
+      'session/prompt': async ({ client, params }) => {
+        const emit = (update: SessionUpdate) =>
+          client.notify(methods.client.session.update, { sessionId: params.sessionId, update })
+        await emit({ sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'in_progress' })
+        await emit({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c1',
+          content: { type: 'text', text: 'First ' }
+        })
+        await emit({
+          sessionUpdate: 'compaction_summary_chunk',
+          compactionId: 'c1',
+          content: { type: 'text', text: 'Second' }
+        })
+        await emit({ sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' })
+        return { stopReason: 'end_turn' }
+      }
+    })
+    const handle = confirmed(await f.runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    expect(handle.acp.state().metadata).toEqual([
+      { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'completed' },
+      {
+        sessionUpdate: 'compaction_summary_chunk',
+        compactionId: 'c1',
+        content: { type: 'text', text: 'First Second' }
+      }
+    ])
+  })
+})
+
+describe('session lifecycle negotiation (systemPrompt, additionalDirectories)', () => {
+  it('validates and forwards systemPrompt and additionalDirectories on create and open', async () => {
+    const appendOnly = setup({
+      initialize: () => ({
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { systemPrompt: {} }
+        },
+        authMethods: []
+      })
+    })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Replace' }] }
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support override system prompt mode' } })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        systemPrompt: { mode: 'append', content: [] }
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'System prompt content cannot be empty' } })
+    expect(
+      await appendOnly.runtime.create({
+        ...configuration,
+        additionalDirectories: ['/fixture/extra']
+      })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support additional directories' } })
+
+    const noPrompt = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true, sessionCapabilities: {} },
+          authMethods: []
+        })
+      },
+      {
+        loadConfiguration: async () => ({
+          ...configuration,
+          systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append' }] }
+        })
+      }
+    )
+    expect(
+      await noPrompt.runtime.open({ backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('saved') })
+    ).toMatchObject({ status: 'rejected', error: { message: 'Agent does not support system prompt' } })
+
+    const createdParams: unknown[] = []
+    const loadedParams: unknown[] = []
+    const full = setup(
+      {
+        initialize: () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: {
+              additionalDirectories: {},
+              systemPrompt: { mode: { override: {} } }
+            }
+          },
+          authMethods: []
+        }),
+        'session/new': ({ params }) => {
+          createdParams.push(params)
+          return { sessionId: 'new-session' }
+        },
+        'session/load': ({ params }) => {
+          loadedParams.push(params)
+          return {}
+        }
+      },
+      {
+        loadConfiguration: async () => ({
+          ...configuration,
+          additionalDirectories: ['/fixture/shared'],
+          systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Override prompt' }] }
+        })
+      }
+    )
+    const created = confirmed(
+      await full.runtime.create({
+        ...configuration,
+        additionalDirectories: ['/fixture/extra'],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append prompt' }] }
+      })
+    )
+    expect(created.thread.id).toBe('new-session')
+    expect(createdParams).toEqual([
+      {
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        additionalDirectories: ['/fixture/extra'],
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Append prompt' }] }
+      }
+    ])
+
+    await full.runtime.open({ backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('existing') })
+    expect(loadedParams).toEqual([
+      {
+        sessionId: 'existing',
+        cwd: '/fixture/workspace',
+        mcpServers: [],
+        additionalDirectories: ['/fixture/shared'],
+        systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Override prompt' }] }
+      }
+    ])
+  })
+})
+
+describe('plans and subagents', () => {
+  it('advertises plan and subagents capabilities and manages multi-plan updates and removals', async () => {
+    let init: InitializeRequest | undefined
+    const { runtime, peer } = setup({
+      initialize: ({ params }) => {
+        init = params
+        return { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] }
+      }
+    })
+    const handle = confirmed(await runtime.create(configuration))
+    expect(init?.clientCapabilities).toMatchObject({ plan: {}, subagents: {} })
+
+    const emit = (update: SessionUpdate) =>
+      peer.client.notify(methods.client.session.update, { sessionId: handle.thread.id, update })
+
+    await emit({
+      sessionUpdate: 'plan_update',
+      plan: {
+        type: 'items',
+        planId: 'plan-1',
+        entries: [{ content: 'Step 1', priority: 'high', status: 'in_progress' }]
+      }
+    })
+    await emit({
+      sessionUpdate: 'plan_update',
+      plan: { type: 'markdown', planId: 'plan-2', content: '# Second plan', path: '/tmp/plan-2.md' }
+    })
+    await emit({
+      sessionUpdate: 'plan_update',
+      plan: { type: 'markdown', planId: 'plan-1', content: '# Replaced plan' }
+    })
+    await emit({ sessionUpdate: 'plan_removed', planId: 'plan-2' })
+    await emit({ sessionUpdate: 'plan_removed', planId: 'missing-plan' })
+    await emit({
+      sessionUpdate: 'plan',
+      entries: [{ content: 'Legacy step', priority: 'low', status: 'pending' }]
+    })
+
+    await expect.poll(() => handle.acp.state().metadata).toHaveLength(1)
+    expect(handle.acp.state().plans).toEqual([{ type: 'markdown', planId: 'plan-1', content: '# Replaced plan' }])
+    expect(handle.acp.state().metadata).toEqual([
+      { sessionUpdate: 'plan', entries: [{ content: 'Legacy step', priority: 'low', status: 'pending' }] }
+    ])
+  })
+
+  it('routes announced subagent updates and host callbacks to the parent without leaking into parent messages', async () => {
+    const readSessions: string[] = []
+    const f = setup(
+      {
+        'session/prompt': async ({ client, params }) => {
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-1',
+              title: 'Explorer',
+              description: 'Read repository',
+              state: { state: 'running' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'subagent_update',
+              sessionId: 'child-1',
+              description: null,
+              state: { state: 'idle', stopReason: 'end_turn' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: 'child-1',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              messageId: 'c-msg',
+              content: { type: 'text', text: 'child text' }
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: 'child-1',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'child-tool',
+              title: 'Child Read',
+              status: 'completed'
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'session_message',
+              messageId: 'inter-1',
+              senderSessionId: params.sessionId,
+              recipientSessionId: 'child-1'
+            }
+          })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'session_message_chunk',
+              messageId: 'inter-1',
+              content: { type: 'text', text: 'delegate task' }
+            }
+          })
+          const file = await client.request(methods.client.fs.readTextFile, {
+            sessionId: 'child-1',
+            path: '/child.txt'
+          })
+          const perm = await client.request(methods.client.session.requestPermission, {
+            sessionId: 'child-1',
+            toolCall: { toolCallId: 'child-tool', title: 'Child Read' },
+            options: [{ optionId: 'once', name: 'Once', kind: 'allow_once' }]
+          })
+          expect(perm).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } })
+          await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `parent:${file.content}` } }
+          })
+          return { stopReason: 'end_turn' }
+        }
+      },
+      {
+        callbacks: {
+          readTextFile: async (params, context) => {
+            readSessions.push(`${context.thread.id}:${params.sessionId}`)
+            return { content: 'child-ok' }
+          },
+          permission: async (_params, context) => {
+            expect(context.thread.id).toBe('session-1')
+            return { outcome: { outcome: 'selected', optionId: 'once' } }
+          }
+        }
+      }
+    )
+    const handle = confirmed(await f.runtime.create(configuration))
+    await handle.input.submit(input())
+    await finished(handle, 'hello')
+
+    expect(f.errors).toEqual([])
+    expect(readSessions).toEqual(['session-1:child-1'])
+    await expect(
+      f.peer.client.request(methods.client.fs.readTextFile, { sessionId: 'stranger', path: '/nope' })
+    ).rejects.toMatchObject({ code: -32002 })
+
+    const snapshot = (await collect(handle)).events[0] as ThreadSnapshot
+    expect(snapshot.messages).toHaveLength(1)
+    expect(snapshot.messages[0].parts).toMatchObject([{ type: 'text', text: 'parent:child-ok' }])
+    expect(snapshot.subagents).toMatchObject([
+      { id: 'child-1', parent: handle.thread, child: { backendId: handle.thread.backendId, id: 'child-1' } }
+    ])
+
+    const state = handle.acp.state()
+    expect(state.subagents).toMatchObject([
+      {
+        sessionId: 'child-1',
+        parentSessionId: 'session-1',
+        title: 'Explorer',
+        state: { state: 'idle', stopReason: 'end_turn' },
+        messages: [{ chunks: [{ content: { type: 'text', text: 'child text' } }] }],
+        tools: [{ toolCallId: 'child-tool', title: 'Child Read', status: 'completed' }]
+      }
+    ])
+    expect(state.subagents[0].description).toBeUndefined()
+    expect(state.sessionMessages).toEqual([
+      {
+        messageId: 'inter-1',
+        senderSessionId: 'session-1',
+        recipientSessionId: 'child-1',
+        content: [{ type: 'text', text: 'delegate task' }]
+      }
+    ])
+
+    await f.runtime.shutdown()
+    await expect(
+      f.peer.client.request(methods.client.fs.readTextFile, { sessionId: 'child-1', path: '/after-shutdown' })
+    ).rejects.toBeDefined()
+  })
+
+  it('clears historical replayed subagent state at the session/load boundary while accepting post-load live status', async () => {
+    const f = setup({
+      'session/load': async ({ client, params }) => {
+        await client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: 'subagent_update',
+            sessionId: 'child-replay',
+            title: 'History Child',
+            state: { state: 'running' }
+          }
+        })
+        await client.notify(methods.client.session.update, {
+          sessionId: 'child-replay',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'historical child output' } }
+        })
+        return {}
+      }
+    })
+    const thread = { backendId: runtimeId<'backend'>('fixture'), id: runtimeId<'thread'>('loaded-session') }
+    const handle = confirmed(await f.runtime.open(thread))
+
+    expect(handle.acp.state().subagents).toMatchObject([
+      {
+        sessionId: 'child-replay',
+        title: 'History Child',
+        messages: [{ chunks: [{ content: { type: 'text', text: 'historical child output' } }] }]
+      }
+    ])
+    expect(handle.acp.state().subagents[0].state).toBeUndefined()
+
+    await f.peer.client.notify(methods.client.session.update, {
+      sessionId: 'loaded-session',
+      update: {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-replay',
+        state: { state: 'running' }
+      }
+    })
+    await vi.waitFor(() =>
+      expect(handle.acp.state().subagents[0].state).toEqual({
+        state: 'running'
+      })
+    )
   })
 })

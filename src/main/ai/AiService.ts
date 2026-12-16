@@ -1,15 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
+import { NoSuchModelError } from '@ai-sdk/provider'
 import type { CreateMessageRequestParamsBase, CreateMessageResult } from '@modelcontextprotocol/client'
 import {
   type EmbeddingModelUsage,
   type FinishReason,
   isToolUIPart,
+  type JSONValue,
   type LanguageModelUsage,
   type ModelMessage,
   NoImageGeneratedError
 } from 'ai'
+import { isPlainObject } from 'es-toolkit'
+import type { Metadata } from 'sharp'
 
 import { application } from '@application'
 import {
@@ -26,6 +30,7 @@ import {
   type AiUsageCaptureContext,
   aiUsageRecordService,
   type MessageRef,
+  type RecordAiInvocationInput,
   type SourceSnapshot
 } from '@data/services/AiUsageRecordService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -42,6 +47,11 @@ import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { CompactionSink } from '@shared/ai/compaction'
+import {
+  isNanoBanana3ModelId,
+  isNanoBanana3Upscale8kTier,
+  meetsNanoBanana3Upscale8kInputSize
+} from '@shared/ai/nanoBanana3Upscale'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import {
   isSeedream5xTargetModel,
@@ -55,10 +65,11 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
-import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import {
+  getRawModelId,
   isEmbeddingModel,
   isFunctionCallingModel,
   isGenerateImageModel,
@@ -66,7 +77,7 @@ import {
   isRerankModel
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
-import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -114,8 +125,15 @@ import type {
   InProcessUsageContext,
   ListModelsRequest
 } from './types'
+import {
+  computeCherryInGeminiModalityCost,
+  computeCherryInOpenAIImageCost,
+  readNativeGeminiTokenUsage,
+  readOpenAIImageTokenUsage
+} from './utils/cherryinModalityPricing'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
+import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
@@ -227,17 +245,17 @@ function createCaptureContext(input: {
     try {
       const provider = providerService.getByProviderId(input.provider.id)
       const model = modelService.getByKey(input.provider.id, modelId)
+      const defaultBilling = getDefaultProviderBilling(
+        input.provider,
+        model,
+        resolveEffectiveEndpoint(input.provider, input.model).baseUrl
+      )
       pricingSnapshot = createAiUsageCaptureContext({
         providerId: provider.id,
         modelId,
         pricing: model.pricing,
-        billing:
-          provider.settings.billing ??
-          getDefaultProviderBilling(
-            input.provider,
-            model,
-            resolveEffectiveEndpoint(input.provider, input.model).baseUrl
-          ),
+        billing: provider.settings.billing ?? defaultBilling,
+        defaultBilling,
         isFreeQuota: resolveUsageFreeQuota({
           providerId: provider.id,
           modelId,
@@ -262,7 +280,48 @@ function createCaptureContext(input: {
   }
 }
 
-function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProviderCallHandler {
+function imageUsageToRecord(
+  event: Extract<RuntimeProviderCallEvent, { modality: 'image' }>,
+  context: AiUsageCaptureContext,
+  hasInputImages: boolean
+): Pick<RecordAiInvocationInput, 'usage' | 'localEstimate'> {
+  const billing = context.pricingSnapshot?.billing
+  if (billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION) {
+    const metadata: unknown = event.providerMetadata?.google
+    const usage = isPlainObject(metadata) ? readNativeGeminiTokenUsage(metadata.usageMetadata) : undefined
+    if (usage) {
+      return {
+        usage: {
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          totalTokens: usage.output === undefined ? undefined : usage.input + usage.output,
+          reasoningTokens: usage.reasoning,
+          cacheReadTokens: usage.cached,
+          noCacheTokens: usage.input - usage.cached
+        },
+        localEstimate: computeCherryInGeminiModalityCost(context.modelId, usage.raw, billing.multiplier ?? 1) ?? null
+      }
+    }
+  } else {
+    const metadata: unknown = event.providerMetadata?.openaiCompatible
+    const usage = isPlainObject(metadata) ? readOpenAIImageTokenUsage(metadata.usage) : undefined
+    if (usage) {
+      return {
+        usage: {
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          totalTokens: usage.total,
+          cacheReadTokens: usage.cached,
+          noCacheTokens: usage.input - usage.cached
+        },
+        localEstimate: computeCherryInOpenAIImageCost(usage, hasInputImages, context.pricingSnapshot)
+      }
+    }
+  }
+  return { usage: event.usage }
+}
+
+function createProviderCallHandler(context: AiUsageCaptureContext, hasInputImages = false): RuntimeProviderCallHandler {
   return (event: RuntimeProviderCallEvent) => {
     aiUsageRecordService.recordInvocation({
       requestId: event.requestId,
@@ -270,16 +329,13 @@ function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProvi
       modality: event.modality,
       ...(event.modality === 'embedding' && event.usage
         ? { usage: { inputTokens: event.usage.tokens, totalTokens: event.usage.tokens } }
-        : event.modality === 'image' && event.usage
-          ? {
-              usage: {
-                ...(event.usage.inputTokens !== undefined ? { inputTokens: event.usage.inputTokens } : {}),
-                ...(event.usage.outputTokens !== undefined ? { outputTokens: event.usage.outputTokens } : {}),
-                ...(event.usage.totalTokens !== undefined ? { totalTokens: event.usage.totalTokens } : {})
-              }
-            }
-          : {}),
-      ...(event.modality === 'image' ? { imageCount: event.imageCount } : {}),
+        : {}),
+      ...(event.modality === 'image'
+        ? {
+            imageCount: event.imageCount,
+            ...imageUsageToRecord(event, context, hasInputImages)
+          }
+        : {}),
       metrics: event.metrics,
       completedAt: event.completedAt
     })
@@ -386,6 +442,111 @@ export interface AiImageRequest extends AiRequest {
 /** Image generation result — persisted file entries (main writes the bytes). */
 export interface AiImageResult {
   files: FileEntry[]
+}
+
+function resolveEffectiveNanoBanana3ImageSize(
+  wireProviderId: string,
+  providerOptions: Record<string, Record<string, JSONValue>>
+): string | undefined {
+  if (wireProviderId === 'google' || wireProviderId === 'dmxapi') {
+    const imageConfig = providerOptions.google?.imageConfig as Record<string, JSONValue> | undefined
+    const value = imageConfig?.imageSize
+    return typeof value === 'string' ? value : undefined
+  }
+  if (wireProviderId === 'cherryin' || wireProviderId === 'cherryin-chat' || wireProviderId === 'aihubmix') {
+    const bag = providerOptions[wireProviderId === 'cherryin-chat' ? 'cherryin' : wireProviderId]
+    const value = bag?.imageResolution ?? bag?.imageSize ?? bag?.image_size ?? bag?.resolution
+    return typeof value === 'string' ? value : undefined
+  }
+  if (wireProviderId === 'gateway') {
+    const value = providerOptions.gateway?.imageResolution
+    return typeof value === 'string' && value !== 'auto' ? value : undefined
+  }
+  return undefined
+}
+
+function isNanoBanana3MaskedEditUnsupportedSize(value: string | undefined): boolean {
+  return typeof value === 'string' && /^(?:4K|8K)$/i.test(value.trim())
+}
+
+/** Set `imageConfig.task = 'UPSCALE'` (and drop `aspectRatio`) under `google` plus
+ *  any extra keys the image model reads, e.g. `vertex`. */
+function withNanoBanana3UpscaleTask(
+  providerOptions: Record<string, Record<string, JSONValue>>,
+  extraKeys: string[]
+): Record<string, Record<string, JSONValue>> {
+  const next = { ...providerOptions }
+  for (const key of new Set(['google', ...extraKeys])) {
+    const existing = next[key] ?? {}
+    const imageConfig = { ...(existing.imageConfig as Record<string, JSONValue> | undefined) }
+    delete imageConfig.aspectRatio
+    next[key] = { ...existing, imageConfig: { ...imageConfig, task: 'UPSCALE' } }
+  }
+  return next
+}
+
+function isEffectiveNanoBanana3Upscale8k(
+  providerOptions: Record<string, Record<string, JSONValue>>,
+  primaryOptionsKey: string
+): boolean {
+  const readImageConfigSize = (options: Record<string, JSONValue> | undefined) =>
+    (options?.imageConfig as Record<string, JSONValue> | undefined)?.imageSize
+
+  const bag = providerOptions[primaryOptionsKey]
+  if (primaryOptionsKey === 'vertex') return isNanoBanana3Upscale8kTier(readImageConfigSize(bag))
+
+  const googleSize = readImageConfigSize(providerOptions.google)
+  if (primaryOptionsKey === 'aihubmix' || primaryOptionsKey === 'cherryin') {
+    return isNanoBanana3Upscale8kTier(
+      bag?.imageResolution ?? bag?.imageSize ?? bag?.image_size ?? bag?.resolution ?? googleSize
+    )
+  }
+  return isNanoBanana3Upscale8kTier(googleSize ?? bag?.imageResolution)
+}
+
+async function assertNanoBanana3Upscale8kInputSizes(inputImages: readonly string[] | undefined, signal?: AbortSignal) {
+  const unverifiableSize = () =>
+    createPaintingGenerateError('REMOTE_ERROR', { message: t('paintings.upscale.unverifiable_size_for_8k') })
+  if (!inputImages?.length) throw unverifiableSize()
+
+  const sharp = (await import('sharp')).default
+  for (const image of inputImages) {
+    signal?.throwIfAborted()
+    const prefix = /^data:[^,]*;base64,/i.exec(image)
+    if (!prefix) throw unverifiableSize()
+
+    let metadata: Metadata
+    try {
+      metadata = await sharp(Buffer.from(image.slice(prefix[0].length), 'base64')).metadata()
+    } catch {
+      signal?.throwIfAborted()
+      throw unverifiableSize()
+    }
+    signal?.throwIfAborted()
+    const { width, height } = metadata
+    if (!width || !height || !Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0) {
+      throw unverifiableSize()
+    }
+    if (!meetsNanoBanana3Upscale8kInputSize(width, height)) {
+      throw createPaintingGenerateError('REMOTE_ERROR', { message: t('paintings.upscale.requires_2k_for_8k') })
+    }
+  }
+}
+
+/**
+ * Media type for a generated image. The AI SDK has no SVG signature and labels
+ * SVG base64 as `image/png`, so sniff the leading bytes when the declared type is
+ * missing or PNG.
+ */
+export function resolveGeneratedImageMediaType(base64: string, declaredMediaType?: string): string {
+  if (declaredMediaType && declaredMediaType !== 'image/png') return declaredMediaType
+  const head = Buffer.from(base64.slice(0, 344), 'base64')
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase()
+  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml'
+  return declaredMediaType || 'image/png'
 }
 
 /**
@@ -500,6 +661,14 @@ export class AiService extends BaseService {
         })
       )
     logger.info('AiService initialized')
+  }
+
+  protected onStop(): void {
+    const controllers = [...this.requests.values()]
+    this.requests.clear()
+    for (const controller of controllers) {
+      controller.abort()
+    }
   }
 
   /**
@@ -1210,7 +1379,6 @@ export class AiService extends BaseService {
     // WireProfile engine forwards.
     const params = this.#applySeedream5xGate(request.paramValues, model, provider)
     const { structured, vendorBag } = splitParamValues(params)
-    const inputImages = request.inputImages ? await normalizeImageEditInputs(request.inputImages, signal) : undefined
 
     // Async custom-provider transports (ppio / dashscope / modelscope /
     // dmxapi-bespoke) run the submit/poll loop on the job system so it survives
@@ -1226,9 +1394,19 @@ export class AiService extends BaseService {
     // `uniqueModelId` — fall back to the assistant's model so transport providers
     // keep their native routing instead of dropping to the generic image path.
     const effectiveUniqueModelId = request.uniqueModelId ?? assistant?.modelId
-    if (effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
+    const useJobTransport = Boolean(
+      effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)
+    )
+    const flattenBaseImageAlpha =
+      !useJobTransport && Boolean(request.mask) && isNanoBanana3ModelId(getRawModelId(model))
+    const normalizedInputImages =
+      request.inputImages && (useJobTransport || request.mode !== 'upscale')
+        ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
+        : undefined
+
+    if (useJobTransport && effectiveUniqueModelId) {
       return await this.generateImageViaJob(
-        { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
+        { ...request, uniqueModelId: effectiveUniqueModelId, inputImages: normalizedInputImages },
         structured,
         vendorBag,
         signal,
@@ -1241,10 +1419,6 @@ export class AiService extends BaseService {
       sdkConfig.providerId === 'openai-compatible'
         ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
         : undefined
-    const promptParam = inputImages
-      ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
-      : request.prompt
-
     // Vendor body (`providerOptions[providerId]`): the WireProfile engine maps the
     // canonical bag to each provider's wire — a registered profile for the
     // OpenAI / google / dashscope / aihubmix / dmxapi families, else the diffusion
@@ -1255,6 +1429,51 @@ export class AiService extends BaseService {
     // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
     const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    const isNanoBanana3 = isNanoBanana3ModelId(sdkConfig.modelId)
+    if (
+      isNanoBanana3 &&
+      request.mask &&
+      normalizedInputImages?.length &&
+      isNanoBanana3MaskedEditUnsupportedSize(resolveEffectiveNanoBanana3ImageSize(wireProviderId, imageProviderOptions))
+    ) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: t('paintings.mask.resolution_unsupported')
+      })
+    }
+
+    // Nano Banana 3 upscale is a source-image-only task: no text prompt, no aspectRatio.
+    const isNanoBanana3Upscale = request.mode === 'upscale' && isNanoBanana3
+    const isSvgOutput = params.outputFormat?.toLowerCase() === 'svg'
+    if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && isSvgOutput) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: `${t('paintings.generate_failed')} (MASK + SVG_LAYERING)`
+      })
+    }
+    const callProviderOptions = isNanoBanana3Upscale
+      ? withNanoBanana3UpscaleTask(imageProviderOptions, registration.key === 'vertex' ? ['vertex'] : [])
+      : imageProviderOptions
+    const primaryOptionsKey = registration.key ?? deliveryKey
+    if (isNanoBanana3Upscale && isEffectiveNanoBanana3Upscale8k(callProviderOptions, primaryOptionsKey)) {
+      await assertNanoBanana3Upscale8kInputSizes(request.inputImages, signal)
+    }
+    const inputImages =
+      normalizedInputImages ??
+      (request.inputImages
+        ? await normalizeImageEditInputs(request.inputImages, signal, flattenBaseImageAlpha)
+        : undefined)
+    const promptParam = inputImages
+      ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
+      : request.prompt
+    const callPrompt = isNanoBanana3Upscale
+      ? typeof promptParam === 'string'
+        ? ''
+        : { ...promptParam, text: '' }
+      : promptParam
+    if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
+      sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
+        sdkConfig.providerSettings.fetch ?? globalThis.fetch
+      )
+    }
 
     // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
     // native binding's `map` (in `splitParamValues`).
@@ -1269,13 +1488,15 @@ export class AiService extends BaseService {
     let imageDownloadErrorDetails: string | undefined
     const imageParams = {
       model: sdkConfig.modelId,
-      prompt: promptParam,
+      prompt: callPrompt,
       n: structured.n ?? 1,
       maxRetries: request.requestOptions?.maxRetries ?? 0,
       ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
       ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
-      ...(structured.aspectRatio ? { aspectRatio: structured.aspectRatio as `${number}:${number}` } : {}),
-      ...(Object.keys(imageProviderOptions).length > 0 ? { providerOptions: imageProviderOptions } : {}),
+      ...(structured.aspectRatio && !isNanoBanana3Upscale
+        ? { aspectRatio: structured.aspectRatio as `${number}:${number}` }
+        : {}),
+      ...(Object.keys(callProviderOptions).length > 0 ? { providerOptions: callProviderOptions } : {}),
       ...(signal ? { abortSignal: signal } : {}),
       experimental_download: async (downloads) => {
         return Promise.all(
@@ -1323,7 +1544,7 @@ export class AiService extends BaseService {
         sdkConfig.providerSettings,
         {
           ...imageParams,
-          onProviderCallStart: () => createProviderCallHandler(imageUsageContext())
+          onProviderCallStart: () => createProviderCallHandler(imageUsageContext(), Boolean(inputImages?.length))
         }
       ).catch((error: unknown) => {
         if (
@@ -1344,7 +1565,7 @@ export class AiService extends BaseService {
       let filteredCount = 0
       for (const image of result.images ?? []) {
         if (image.base64) {
-          dataUrls.push(`data:${image.mediaType || 'image/png'};base64,${image.base64}`)
+          dataUrls.push(`data:${resolveGeneratedImageMediaType(image.base64, image.mediaType)};base64,${image.base64}`)
           continue
         }
 
@@ -1641,7 +1862,7 @@ export class AiService extends BaseService {
       // Cherry Cloud has no model-list API; availability is the account's entitlement set.
       supportsModelListing: provider.modelListSource !== 'registry' && !isManagedCherryCloudModel(provider.id),
       isExternalCli: isExternalCliProvider(provider),
-      supportsChat: chatPrimary || !isNonChatModel(model),
+      supportsChat: model.supportsChat !== false && (chatPrimary || !isNonChatModel(model)),
       listModels: async (signal: AbortSignal) => {
         const { models } = await listModelsFromProvider(
           { ...provider, defaultChatEndpoint: endpoint.endpointType },
@@ -1775,15 +1996,19 @@ export class AiService extends BaseService {
           })
         }
       } else {
-        // Latency is the probe's measured output — thinking tokens would pollute it
-        // for reasoning-capable models whose provider default enables reasoning.
+        // Unregistered Chat Completions servers may reject an explicit reasoning-off value.
+        const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
+        const useServerReasoningDefault =
+          (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+          (provider.presetProviderId === undefined ||
+            !providerRegistryService.isRegistryProvider(provider.presetProviderId))
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.
           conversation: { id: `check:${randomUUID()}` },
           system: 'test',
           prompt: 'hi',
-          reasoningEffort: 'none' as const
+          reasoningEffort: useServerReasoningDefault ? undefined : ('none' as const)
         }
         probe = model.supportsStreaming
           ? this.generateTextWithMode(textRequest, [], 'stream')
@@ -1825,8 +2050,12 @@ export class AiService extends BaseService {
     getRepairUsagePlugins?: () => AiPlugin[]
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
+    if (model.supportsChat === false) {
+      throw new NoSuchModelError({ modelId: getRawModelId(model), modelType: 'languageModel' })
+    }
     const built = await buildAgentParams({
       traceContext: request.usageContext?.traceContext,
+      providerExchangeAttempt: request.usageContext?.providerExchangeAttempt,
       request,
       signal,
       provider,

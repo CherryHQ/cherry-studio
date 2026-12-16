@@ -325,4 +325,80 @@ describe('LocalAgentMcpBridgeService', () => {
       await lease.dispose()
     }
   })
+
+  it('cancels an in-flight modern (2026-07-28) tool call when the HTTP client disconnects', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const url = new URL(lease.url)
+    const client = new Client(
+      { name: 'test-http-cancel', version: '1.0.0' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...lease.headers } }
+    })
+
+    try {
+      await client.connect(transport)
+      const pendingCall = client.callTool({ name: 'js', arguments: { code: 'block' } }).catch(() => undefined)
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+
+      await transport.close()
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+      await pendingCall
+
+      const followUpClient = new Client(
+        { name: 'test-http-followup', version: '1.0.0' },
+        { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+      )
+      const followUpTransport = new StreamableHTTPClientTransport(url, {
+        requestInit: { headers: { ...lease.headers } }
+      })
+      try {
+        await followUpClient.connect(followUpTransport)
+        const result = await followUpClient.callTool({ name: 'js', arguments: { code: 'after-cancel' } })
+        expect(result.isError).not.toBe(true)
+      } finally {
+        await followUpTransport.close().catch(() => {})
+      }
+    } finally {
+      await transport.close().catch(() => {})
+      await lease.dispose()
+    }
+  })
+
+  it('aborts an in-flight modern (2026-07-28) tool call when its HTTP request aborts before response headers', async () => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const url = new URL(lease.url)
+    let callAbort: AbortController | undefined
+    const client = new Client(
+      { name: 'test-http-abort', version: '1.0.0' },
+      { versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { ...lease.headers } },
+      fetch: (input, init) => {
+        const body = typeof init?.body === 'string' ? init.body : ''
+        if (!body.includes('"code":"block"')) return globalThis.fetch(input, init)
+        callAbort = new AbortController()
+        const signal = init?.signal ? AbortSignal.any([init.signal, callAbort.signal]) : callAbort.signal
+        return globalThis.fetch(input, { ...init, signal })
+      }
+    })
+
+    try {
+      await client.connect(transport)
+      const pendingCall = client.callTool({ name: 'js', arguments: { code: 'block' } }).catch(() => undefined)
+
+      await vi.waitFor(() => expect(blockingCall.started).toBe(true))
+      callAbort!.abort()
+      await vi.waitFor(() => expect(blockingCall.aborted).toBe(true))
+      await pendingCall
+
+      const nextResult = await client.callTool({ name: 'js', arguments: { code: 'after-abort' } })
+      expect(nextResult.isError).not.toBe(true)
+    } finally {
+      await transport.close().catch(() => {})
+      await lease.dispose()
+    }
+  })
 })

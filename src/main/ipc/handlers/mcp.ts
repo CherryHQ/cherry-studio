@@ -1,17 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import { discoverLocalMcpServers } from '@main/ai/mcp/localMcpDiscovery'
 import { readMcpResourcePreview } from '@main/ai/mcp/resourcePreview'
 import type { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 /**
- * MCP request handlers. Delegation spans three services: McpRuntimeService (server
- * lifecycle + queries), McpCatalogService (server.refresh_tools), and McpPackageService
- * (package upload). The former NonEmptyString guards now live in the route schemas. Upload
- * receives the file as an ArrayBuffer (the renderer does `file.arrayBuffer()`);
- * McpPackageService stages it to a temp file and installs it. The server.added /
- * tool.call_progress / server.log events are emitted by the services, not here.
+ * MCP request handlers delegating to McpRuntimeService and McpCatalogService.
  */
 export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.app.open': async (input, { senderId }) => {
@@ -39,12 +35,14 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.server.stop': async ({ serverId }) => {
     await application.get('McpRuntimeService').stopServer(serverId)
   },
+  'mcp.server.authorize': async ({ serverId }, { senderId }) => {
+    await application.get('McpRuntimeService').authorizeServer(serverId, senderId ?? undefined)
+  },
   'mcp.server.cancel_authorization': async ({ serverId }) => {
     application.get('McpRuntimeService').cancelAuthorization(serverId)
   },
-  'mcp.server.refresh_tools': async ({ serverId }, { senderId }) => {
-    // The caller's window lets an OAuth-only server (QVeris) open the sign-in browser.
-    await application.get('McpCatalogService').refreshTools(serverId, senderId)
+  'mcp.server.refresh_tools': async ({ serverId }) => {
+    await application.get('McpCatalogService').refreshTools(serverId)
   },
   'mcp.server.list_skills': async ({ serverId, requestId, includeDisabled }, { senderId }) => {
     if (!senderId) throw new Error('MCP skill discovery requires a managed window')
@@ -92,6 +90,7 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.server.get_version': async ({ serverId, connect }) =>
     application.get('McpRuntimeService').getServerVersion(serverId, connect),
   'mcp.server.get_logs': async ({ serverId }) => application.get('McpRuntimeService').getServerLogs(serverId),
+  'mcp.server.discover_local': async () => discoverLocalMcpServers(),
   'mcp.protocol_install.list_pending': async (_input, { senderId }) =>
     senderId ? application.get('ProtocolService').listPendingMcpInstallRequests(senderId) : [],
   'mcp.protocol_install.install': async ({ requestId }, { senderId }) => {
@@ -107,10 +106,5 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     application.get('McpRuntimeService').respondInteraction(response, senderId),
   'mcp.request.cancel': async ({ requestId }, { senderId }) => {
     if (senderId) application.get('McpRuntimeService').cancelDesktopRequest(senderId, requestId)
-  },
-  // Package upload.
-  'mcp.package.upload_dxt': async ({ buffer, fileName }) =>
-    application.get('McpPackageService').uploadDxt(buffer, fileName),
-  'mcp.package.upload_mcpb': async ({ buffer, fileName }) =>
-    application.get('McpPackageService').uploadMcpb(buffer, fileName)
+  }
 }

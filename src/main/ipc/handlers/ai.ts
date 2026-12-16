@@ -12,7 +12,6 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
-import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
@@ -23,15 +22,16 @@ import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
-import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/codeCli'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
 import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
@@ -141,6 +141,21 @@ async function restoreAgentSession(sessionId: string) {
   } catch (e) {
     if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    throw e
+  }
+}
+
+async function reassignAgentSession(sessionId: string, agentId: string) {
+  try {
+    return await application.get('AgentLifecycleService').reassignSession(sessionId, { agentId })
+  } catch (e) {
+    if (isDataApiResourceNotFoundError(e, 'Agent')) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, e.message)
+    if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    if (isDataApiError(e) && (e.code === ErrorCode.RESOURCE_LOCKED || e.code === ErrorCode.INVALID_OPERATION)) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED, e.message)
     }
     throw e
   }
@@ -327,10 +342,16 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
   'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.check': ({ agentId, ...config }) => checkLocalAgent(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.models': ({ agentId, ...config }) => listLocalAgentModels(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.subscription_usage': ({ agentId, sessionId }) =>
-    application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId),
+  'ai.local_agents.check': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return checkLocalAgent(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.models': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return listLocalAgentModels(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
+    application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>
     readLocalAgentAccount(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
@@ -341,12 +362,23 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('LocalAgentAuthService').cancel(requestId, senderId),
   'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
     application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
+  'ai.local_agents.logout': ({ agentId, ...config }) =>
+    application.get('LocalAgentAuthService').logout(resolveLocalAgentRequest(config, agentId), agentId),
   'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
     selectLocalAgentModel(agentId, nativeModel, selection),
   'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
+    const wasEnabled = agentService.getAgent(agentId)?.localRuntime?.enabled === true
     const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
     const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
     if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
+    const authService = application.get('LocalAgentAuthService')
+    if (agent.localRuntime?.enabled === false) {
+      authService.onLocalAgentDisabled(agentId)
+    } else if (!wasEnabled && agent.localRuntime?.enabled === true) {
+      authService.onLocalAgentEnabled(agentId)
+    } else {
+      authService.invalidateAgentSubscriptionUsage(agentId)
+    }
     return agent
   },
   'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>
@@ -357,11 +389,23 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('LocalAgentInstallService').getVersion(presetId, latest),
   'ai.local_agents.install': ({ presetId, targetVersion, systemOnly }) =>
     application.get('LocalAgentInstallService').install(presetId, targetVersion, systemOnly),
-  'ai.agent.create': createAgent,
+  'ai.agent.create': async (input) => {
+    const agent = await createAgent(input)
+    if (agent.type === 'local') {
+      const authService = application.get('LocalAgentAuthService')
+      if (agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agent.id)
+      else authService.onLocalAgentDisabled(agent.id)
+    }
+    return agent
+  },
   'ai.agent.preview_config_change': async ({ approvalId }) => previewAgentConfigChange(approvalId),
   'ai.agent.restore': async ({ agentId, launchSettings }) => {
     try {
-      return await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
+      const agent = await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
+      const authService = application.get('LocalAgentAuthService')
+      if (agent.type === 'local' && agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agentId)
+      else authService.invalidateAgentSubscriptionUsage(agentId)
+      return agent
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, error.message)
@@ -375,6 +419,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         ? application.get('AgentLifecycleService').purgeAgent(agentId)
         : application.get('AgentLifecycleService').archiveAgent(agentId, { archiveSessions: deleteSessions })
     )
+    application.get('LocalAgentAuthService').onLocalAgentDisabled(agentId)
     return {
       deleted: result.deleted,
       ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
@@ -384,6 +429,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveAgentPermanently(agentId, deleteSessions)
     )
+    application.get('LocalAgentAuthService').onLocalAgentDisabled(agentId)
     return {
       deleted: result.deleted,
       ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
@@ -418,7 +464,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     )
     return { deletedIds: result.deletedIds }
   },
+  'ai.agent.session.workspace.set': async ({ sessionId, workspace }) => {
+    try {
+      return await exposeAiStreamAdmission(() =>
+        application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace)
+      )
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Workspace'))
+        throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
+      if (isDataApiResourceNotFoundError(error, 'Session'))
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.message)
+      if (
+        isDataApiError(error) &&
+        (error.code === ErrorCode.INVALID_OPERATION || error.code === ErrorCode.RESOURCE_LOCKED)
+      )
+        throw new IpcError(error.code, error.message)
+      throw error
+    }
+  },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
+  'ai.agent.session.reassign': ({ sessionId, agentId }) => reassignAgentSession(sessionId, agentId),
   'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
     const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
@@ -442,7 +507,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.workspace.register': async ({ path, name }) =>
-    agentWorkspaceStorageService.registerWorkspace(path, { name }),
+    application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name }),
   'ai.agent.workspace.delete': ({ workspaceId }) =>
     application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
 
@@ -495,7 +560,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.session.stop_background_task': ({ sessionId, taskId }) =>
     application.get('AgentSessionRuntimeService').stopBackgroundTask(sessionId, taskId),
   'ai.agent.session.open_path': async ({ sessionId, path }) => {
-    const workspacePath = agentSessionService.getById(sessionId).workspace.path
+    const workspacePath = getSessionWorkingDirectory(agentSessionService.getById(sessionId))
     await openRequestPath(path, AbsoluteFilePathSchema.safeParse(workspacePath).data, {
       channel: 'ai.agent.session.open_path'
     })

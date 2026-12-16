@@ -22,14 +22,29 @@ output stays in history as an aborted attempt and is excluded from subsequent mo
 failure retains its upstream error. Reopening also resumes generation interrupted by host exit.
 
 `durableDesktop.ts` installs native coding tools, codemode and tool search, Cherry's
-prompt and selected skills. `durableMcp.ts` connects Cherry-selected MCP servers through
+prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context` and
+`cwd` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
+(clearing `instructions` with `null`), while `fork: true` children and Agents with
+`configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. For an Agent with a sandbox
+overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox when it is available; see the
+[Shell sandbox](../../../../../docs/dev/references/ai/tool-approval.md#shell-sandbox) reference.
+`durableMcp.ts` connects Cherry-selected MCP servers through
 linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
 read-only annotation; other MCP operations use native unsafe replay semantics.
 
+Every later turn replays tool images, so their size is bounded twice. The gateway binding registers each model with
+`inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1.5 MiB of base64, 2000 px edges), which `read` fits file images to
+before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the
+captured pixels, so the native `fit-images` extension is deliberately not installed. The gateway then omits the oldest
+replayed images from a request once they exceed its image budget (`apiGateway/utils/imageHistoryBudget.ts`); the
+transcript itself keeps them.
+
 Approvals, questions, model selection, summaries and large output storage use existing
 host services. Host calls resolve the native ownership tree to a product root. Model options and trace, usage, approvals, questions and attendance stay root-scoped. Each root selects its own named extensions, MCP transports, skills and execution environment. Host resources remain backend-owned while retained work can still use them. Each root stores its non-secret request selection in a native conversation document. Before shared recovery starts, roots with unfinished tasks acquire their Main connection and projection consumer; sibling opening cannot silently resume them with default parameters or without a transcript writer. No additional interaction table or AI SDK model port is introduced.
+
+Outside a sandbox, shell calls use the [terminal adapter](../terminal/README.md) through the native execution environment. Executable-and-argv calls remain literal; filesystem operations keep the original environment. The adapter preserves per-stream UTF-8 decoding, cancellation, actual exit results and full-output spill files. Bash background receipts and persistent terminals remain distinct from completed fresh commands.
 
 ## Telemetry
 

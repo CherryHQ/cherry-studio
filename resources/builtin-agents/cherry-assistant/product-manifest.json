@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.6",
+    "version": "2.2.8",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -46,7 +46,7 @@
       },
       {
         "id": "code_tools",
-        "path": "/settings/local-agents"
+        "path": "/app/local-agents"
       },
       {
         "id": "notes",
@@ -55,6 +55,10 @@
       {
         "id": "api_gateway",
         "path": "/app/api-gateway"
+      },
+      {
+        "id": "usage",
+        "path": "/app/usage"
       }
     ],
     "all": [
@@ -69,11 +73,13 @@
       "/app/files",
       "/app/knowledge",
       "/app/launchpad",
+      "/app/local-agents",
       "/app/marketplace",
       "/app/notes",
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",
+      "/app/usage",
       "/settings/about",
       "/settings/api-gateway",
       "/settings/appearance",
@@ -86,6 +92,7 @@
       "/settings/dependencies",
       "/settings/device-connections",
       "/settings/file-processing",
+      "/settings/gen-ui",
       "/settings/general",
       "/settings/local-agents",
       "/settings/local-models",
@@ -93,6 +100,7 @@
       "/settings/model",
       "/settings/notifications",
       "/settings/ocr",
+      "/settings/plugins",
       "/settings/profile",
       "/settings/prompts",
       "/settings/provider",
@@ -108,6 +116,8 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
+      "/app/marketplace/scan",
+      "/app/marketplace/sources",
       "/app/mini-app/$appId",
       "/app/paintings/$",
       "/settings/mcp/$",
@@ -116,11 +126,18 @@
       "/settings/mcp/mcp-install",
       "/settings/mcp/npx-search",
       "/settings/mcp/servers",
+      "/settings/plugins/$pluginId",
       "/settings/scheduled-tasks/$taskId",
       "/settings/skills/$skillId",
       "/app/mini-app",
       "/app/paintings",
-      "/settings/mcp/settings/$serverId"
+      "/app/marketplace/mcp/$serverId",
+      "/app/marketplace/plugins/$pluginId",
+      "/app/marketplace/skills/$skillId",
+      "/settings/mcp/settings/$serverId",
+      "/app/marketplace/mcp",
+      "/app/marketplace/plugins",
+      "/app/marketplace/skills"
     ]
   },
   "commands": [
@@ -897,7 +914,7 @@
     }
   ],
   "providers": {
-    "version": "838dd44dfad6e333",
+    "version": "62fc3b9b203e6d18",
     "count": 69,
     "entries": [
       {
@@ -1287,7 +1304,7 @@
       "once"
     ],
     "codeCli": {
-      "route": "/settings/local-agents",
+      "route": "/app/local-agents",
       "tools": [
         "claude-code",
         "openai-codex",
@@ -1300,6 +1317,7 @@
         "qoder-cli",
         "github-copilot-cli",
         "pi",
+        "omp",
         "hermes",
         "minimax-code"
       ]
@@ -1335,6 +1353,7 @@
         "manual",
         "ai_assisted",
         "protocol",
+        "plugin",
         "unknown"
       ]
     },

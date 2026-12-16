@@ -1,28 +1,37 @@
 import { ListTodo } from 'lucide-react'
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { technical, StreamText } from '@renderer/components/StreamText'
 import { LocalAgentPlanSchema } from '@shared/ai/localAgent'
 
-import { TaskListView } from '../tools/agent'
+import ChatMarkdown from '../markdown/ChatMarkdown'
+import { ClickableFilePath } from '../tools/shared/ClickableFilePath'
 
-export function AgentPlanBlock({ data }: { data: unknown }) {
+export function AgentPlanBlock({ data, live = false }: { data: unknown; live?: boolean }) {
   const { t } = useTranslation()
+  const markdownId = useId()
   const plan = LocalAgentPlanSchema.safeParse(data)
-  if (!plan.success || !plan.data.entries.length) return null
+  if (!plan.success || plan.data.removed) return null
+  const markdown = plan.data.markdown?.content.trim() ? plan.data.markdown : undefined
+  if (!markdown) return null
   return (
     <section aria-label={t('local_agents.plan')} className="space-y-2 py-2 text-sm">
-      <div className="flex items-center gap-2 text-muted-foreground">
-        <ListTodo className="size-4" />
-        <span>{t('local_agents.plan')}</span>
+      <div className="flex items-center justify-between gap-2 text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <ListTodo className="size-4" />
+          <span>{t('local_agents.plan')}</span>
+        </div>
+        {markdown.path && <ClickableFilePath path={markdown.path} />}
       </div>
-      <TaskListView
-        tasks={plan.data.entries.map((entry, index) => ({
-          id: String(index),
-          subject: entry.content,
-          status: entry.status
-        }))}
-        t={t}
-      />
+      <StreamText source={markdown.content} live={live} settings={technical} markdown>
+        {(shown, busy) => (
+          <ChatMarkdown
+            block={{ id: markdownId, content: shown, status: busy ? 'streaming' : 'success' }}
+            linkifyFilePaths
+          />
+        )}
+      </StreamText>
     </section>
   )
 }

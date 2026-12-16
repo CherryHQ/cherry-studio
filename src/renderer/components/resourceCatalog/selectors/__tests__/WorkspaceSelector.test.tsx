@@ -252,23 +252,16 @@ beforeEach(() => {
   createWorkspaceMock.mockResolvedValue(CREATED_WORKSPACE)
   deleteWorkspaceMock.mockResolvedValue({ deletedIds: ['session-alpha-recent', 'session-alpha-older'] })
   ipcRequestMock.mockImplementation((route, input) =>
-    route === 'ai.agent.workspace.register'
-      ? createWorkspaceMock(input)
-      : deleteWorkspaceMock({ params: { workspaceId: input.workspaceId } })
+    route === 'file.select_folder'
+      ? selectFolderMock(input)
+      : route === 'ai.agent.workspace.register'
+        ? createWorkspaceMock(input)
+        : deleteWorkspaceMock({ params: { workspaceId: input.workspaceId } })
   )
   invalidateCacheMock.mockResolvedValue(undefined)
   refetchReferencesMock.mockResolvedValue(undefined)
   refetchWorkspacesMock.mockResolvedValue(undefined)
   selectFolderMock.mockResolvedValue(null)
-
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    value: {
-      file: {
-        selectFolder: selectFolderMock
-      }
-    }
-  })
 })
 
 afterEach(() => {
@@ -368,9 +361,7 @@ describe('WorkspaceSelector', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
 
-    await waitFor(() =>
-      expect(selectFolderMock).toHaveBeenCalledWith({ properties: ['openDirectory', 'createDirectory'] })
-    )
+    await waitFor(() => expect(selectFolderMock).toHaveBeenCalledWith({ canCreateDirectory: true }))
     expect(createWorkspaceMock).not.toHaveBeenCalled()
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -395,7 +386,7 @@ describe('WorkspaceSelector', () => {
 
   it('preserves the selection and allows retry after registration is rejected', async () => {
     selectFolderMock.mockResolvedValue('/Users/jd/new-project')
-    ipcRequestMock.mockRejectedValueOnce(new Error('Workspace storage is in use'))
+    createWorkspaceMock.mockRejectedValueOnce(new Error('Workspace storage is in use'))
     const { onChange } = renderSelector()
     openPopover()
     fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))

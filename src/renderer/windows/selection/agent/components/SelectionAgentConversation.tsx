@@ -1,5 +1,5 @@
 import type { FC } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
@@ -64,7 +64,8 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const { session } = useSession(sessionId)
   const { agent, isLoading: agentLoading } = useAgent(session?.agentId ?? null)
   const { model, isLoading: modelLoading } = useModelById(session?.model ?? agent?.model)
-  const workspacePath = session?.workspace?.type === 'user' ? session.workspace.path : undefined
+  const workspacePath =
+    session?.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const runtime = useAgentChatRuntimeState({
     sessionId,
@@ -79,6 +80,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const missingModel = Boolean(agent && !agentLoading && !modelLoading && !model)
   const firstMessageSentRef = useRef(false)
   const { sendMessage } = runtime
+  const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   useEffect(() => {
     if (firstMessageSentRef.current || !session || !agent || !model) return
     firstMessageSentRef.current = true
@@ -177,6 +179,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
               startEditing={runtime.startEditing}
               editBusy={runtime.editBusy}
               respondToolApproval={runtime.respondToolApproval}
+              sendMessage={sendText}
             />
           )}
         </div>

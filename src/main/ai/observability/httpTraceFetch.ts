@@ -7,7 +7,13 @@ import { KB } from '@shared/utils/constants'
 import { redactRecord, redactUrlParams } from '@shared/utils/redaction'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../utils/customFetch'
-import { TRACER_NAME } from './constants'
+import { HTTP_TRACE_PRIVATE_DETAILS, TRACER_NAME } from './constants'
+import {
+  beginHttpTracePayload,
+  captureHttpTraceResponse,
+  getHttpTraceResponsePreview,
+  type ProviderExchangeAttempt
+} from './httpTracePayloads'
 
 const logger = loggerService.withContext('httpTraceFetch')
 
@@ -22,16 +28,21 @@ export const MAX_BODY_BYTES = 512 * KB
 export interface HttpTraceOptions {
   topicId?: string
   modelName?: string
+  attempt?: ProviderExchangeAttempt
+  recordSpanBodies?: boolean
   /** Injectable for tests; defaults to the shared CherryStudio tracer. */
   tracer?: Tracer
   /** Per-body capture cap; defaults to {@link MAX_BODY_BYTES}. */
   maxBodyBytes?: number
 }
 
-/** Enable developer HTTP tracing independently of the request modality. */
 export function applyHttpTrace(settings: { fetch?: FetchFunction }, opts: HttpTraceOptions): void {
-  if (!application.get('PreferenceService').get('app.developer_mode.enabled')) return
-  settings.fetch = createHttpTraceFetch(settings.fetch ?? globalThis.fetch, opts)
+  const developerMode = application.get('PreferenceService').get('app.developer_mode.enabled')
+  if (!opts.topicId && !developerMode) return
+  settings.fetch = createHttpTraceFetch(settings.fetch ?? globalThis.fetch, {
+    ...opts,
+    recordSpanBodies: developerMode
+  })
 }
 
 /**
@@ -39,13 +50,12 @@ export function applyHttpTrace(settings: { fetch?: FetchFunction }, opts: HttpTr
  * under the active context (the `ai.turn`/`doStream` span), capturing the
  * raw url, method, redacted headers, and truncated request/response bodies.
  *
- * Gated by the caller on developer mode — this is a debugging aid, not a
- * production code path. Sensitive headers are redacted and bodies are
- * truncated to {@link HttpTraceOptions.maxBodyBytes}.
+ * Reportable bodies stay with the execution's in-memory HTTP trace payloads.
  */
 export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceOptions): FetchFunction {
   const tracer = opts.tracer ?? trace.getTracer(TRACER_NAME)
   const maxBodyBytes = opts.maxBodyBytes ?? MAX_BODY_BYTES
+  const recordSpanBodies = opts.recordSpanBodies ?? !opts.attempt
 
   return async (input: RequestInfo | URL, init?: RequestInit) => {
     const span = tracer.startSpan('http.request', {}, context.active())
@@ -65,15 +75,14 @@ export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceO
       if (opts.modelName) span.setAttribute('trace.modelName', opts.modelName)
       span.setAttribute('tags', 'HTTP')
 
-      const url = normalizeUrl(input)
-      const method = normalizeMethod(input, init)
-      span.setAttribute('http.url', redactUrlParams(url))
-      span.setAttribute('http.method', method)
-      span.setAttribute('http.request.headers', JSON.stringify(redactRecord(headersToRecord(init?.headers))))
-      // `inputs` carries the request body only — url/method/headers are dedicated attributes so the
-      // viewer can render them as detail rows / their own tabs instead of cramming them into the body.
-      const requestBody = readRequestBody(init?.body, maxBodyBytes)
-      if (requestBody !== undefined) span.setAttribute('inputs', stringifyBody(requestBody))
+      span.setAttribute('http.method', normalizeMethod(input, init))
+      if (recordSpanBodies) {
+        if (opts.attempt) span.setAttribute(HTTP_TRACE_PRIVATE_DETAILS, true)
+        span.setAttribute('http.url', redactUrlParams(normalizeUrl(input)))
+        span.setAttribute('http.request.headers', JSON.stringify(redactRecord(headersToRecord(init?.headers))))
+        const requestBody = readRequestBody(init?.body, maxBodyBytes)
+        if (requestBody !== undefined) span.setAttribute('inputs', stringifyBody(requestBody))
+      }
     } catch (error) {
       logger.warn('httpTraceFetch request-span setup failed; proceeding untraced', { error })
       span.end()
@@ -86,21 +95,52 @@ export function createHttpTraceFetch(innerFetch: FetchFunction, opts: HttpTraceO
     } catch (error) {
       // The request may still have been sent (customFetch records the body before
       // net.fetch rejects) — reflect the real body on the errored span too.
-      applyFinalBodyInputs(span, init, maxBodyBytes)
-      span.recordException(error as Error)
-      span.setStatus({ code: SpanStatusCode.ERROR, message: (error as Error)?.message })
+      if (recordSpanBodies) {
+        applyFinalBodyInputs(span, init, maxBodyBytes)
+        span.recordException(error as Error)
+      }
+      if (opts.attempt) {
+        beginHttpTracePayload(
+          opts.attempt,
+          span.spanContext(),
+          finalBodySlot.body === undefined ? init?.body : finalBodySlot.body
+        )
+      }
+      span.setStatus({ code: SpanStatusCode.ERROR, message: recordSpanBodies ? (error as Error)?.message : undefined })
       span.end()
       throw error
     }
 
-    applyFinalBodyInputs(span, init, maxBodyBytes)
-
     span.setAttribute('http.status', response.status)
-    span.setAttribute('http.statusText', response.statusText)
-    span.setAttribute('http.response.headers', JSON.stringify(redactRecord(headersToRecord(response.headers))))
-    // response.url is not always populated after a redirect, but when present it
-    // carries the same `?key=`/userinfo secrets as the request url — redact it too.
-    if (response.url) span.setAttribute('http.response.url', redactUrlParams(response.url))
+    if (recordSpanBodies) {
+      applyFinalBodyInputs(span, init, maxBodyBytes)
+      span.setAttribute('http.statusText', response.statusText)
+      span.setAttribute('http.response.headers', JSON.stringify(redactRecord(headersToRecord(response.headers))))
+      if (response.url) span.setAttribute('http.response.url', redactUrlParams(response.url))
+    }
+
+    const { attempt } = opts
+    const exchange =
+      attempt &&
+      beginHttpTracePayload(
+        attempt,
+        span.spanContext(),
+        finalBodySlot.body === undefined ? init?.body : finalBodySlot.body
+      )
+    if (attempt && exchange) {
+      return captureHttpTraceResponse(attempt, exchange, response, (error) => {
+        if (recordSpanBodies) {
+          const output = getHttpTraceResponsePreview(exchange, maxBodyBytes)
+          if (output) span.setAttribute('outputs', output)
+        }
+        if (error !== undefined) span.setStatus({ code: SpanStatusCode.ERROR })
+        span.end()
+      })
+    }
+    if (!recordSpanBodies) {
+      span.end()
+      return response
+    }
 
     // No body (GET/HEAD/204) → nothing to tee; settle the span now.
     if (!response.body) {

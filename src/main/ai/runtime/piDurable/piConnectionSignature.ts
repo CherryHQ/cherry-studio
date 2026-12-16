@@ -106,7 +106,12 @@ export async function capturePiConnectionSnapshot(
       JSON.stringify(
         stableValue({
           agent: { ...agent, updatedAt: undefined, configuration },
-          session: { workspaceId: session.workspaceId, workspace: session.workspace },
+          session: {
+            workspaceId: session.workspaceId,
+            workspace: session.workspace,
+            environmentId: session.environmentId ?? null,
+            environment: session.environment ?? null
+          },
           compactionPercent,
           modelId,
           provider,
@@ -121,6 +126,7 @@ export async function capturePiConnectionSnapshot(
           notificationContext,
           browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
           computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
+          genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
           knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
           effectiveLanguage,
           modelTransport: 'gateway-objects'

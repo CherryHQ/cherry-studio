@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.8
+
+### Patch Changes
+
+- [#26677](https://github.com/CherryHQ/cherry-studio/pull/26677) [`daef90b`](https://github.com/CherryHQ/cherry-studio/commit/daef90b5000e72d8887946a024f4184cc5260b61) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Use equivalent system font families when legacy Chinese DOCX fonts need a fallback.
+
 ## 0.5.7
 
 ### Patch Changes
