@@ -379,7 +379,8 @@ export function StyledDiffView<TAnnotation = unknown>({
   fontSize,
   lineHeight
 }: StyledDiffViewProps<TAnnotation>) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const language = i18n?.resolvedLanguage || i18n?.language
   const { activeCodeTheme, isCodeThemeDark } = useCodeStyle()
   const themeType: 'dark' | 'light' = isCodeThemeDark ? 'dark' : 'light'
   const commentable = onLineComment !== undefined
@@ -496,6 +497,8 @@ export function StyledDiffView<TAnnotation = unknown>({
       disableFileHeader,
       disableLineNumbers,
       hunkSeparators,
+      formatUnmodifiedLines:
+        language === 'zh-CN' ? (count: number) => t('agent.diff.unmodified_lines', { count }) : undefined,
       expandUnchanged,
       ...(enableLineSelection ? { enableLineSelection: true } : undefined),
       ...(loadDiffFiles ? { loadDiffFiles } : undefined),
@@ -517,6 +520,8 @@ export function StyledDiffView<TAnnotation = unknown>({
       expandUnchanged,
       enableLineSelection,
       loadDiffFiles,
+      language,
+      t,
       gutterInteractive
     ]
   )

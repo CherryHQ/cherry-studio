@@ -1,9 +1,13 @@
+import type * as Pierre from '@pierre/diffs'
 import type { FileDiffMetadata, parseDiffFromFile as parseDiffFromFileFn } from '@pierre/diffs'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import type * as PierreComponents from '@pierre/diffs/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createInstance } from 'i18next'
 import { createContext } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import {
@@ -32,7 +36,7 @@ const mocks = vi.hoisted(() => {
     additionCharacterCount: 0
   })
   const parseDiffFromFile = vi.fn(defaultParseDiffFromFile)
-  const parsePatchFiles = vi.fn((patch: string) => {
+  const parsePatchFiles = vi.fn<typeof Pierre.parsePatchFiles>((patch) => {
     if (patch.includes('__THROW__')) throw new Error('Malformed patch')
     if (!patch.includes('@@')) return []
     return [
@@ -67,6 +71,7 @@ const mocks = vi.hoisted(() => {
       activeTheme = theme
     },
     parseDiffFromFile,
+    translation: undefined as ReturnType<typeof createInstance> | undefined,
     defaultParseDiffFromFile,
     parsePatchFiles,
     capturedDiffProps
@@ -74,9 +79,12 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key)
-  })
+  useTranslation: () =>
+    mocks.translation
+      ? { i18n: mocks.translation, t: mocks.translation.t }
+      : {
+          t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key)
+        }
 }))
 
 vi.mock('@pierre/diffs', () => ({
@@ -254,7 +262,63 @@ describe('StyledDiffView', () => {
     mocks.parseDiffFromFile.mockReset()
     mocks.parseDiffFromFile.mockImplementation(mocks.defaultParseDiffFromFile)
     mocks.parsePatchFiles.mockClear()
+    mocks.translation = undefined
   })
+
+  it.each([
+    ['unified', 96, '96 unmodified lines'],
+    ['split', 96, '96 unmodified lines'],
+    ['unified', 1, '1 unmodified line']
+  ] as const)(
+    'localizes collapsed lines when switching languages in %s mode (%i lines)',
+    async (diffStyle, count, english) => {
+      const stylesheet = globalThis.CSSStyleSheet
+      globalThis.CSSStyleSheet = class extends stylesheet {
+        replaceSync = vi.fn()
+      }
+      onTestFinished(() => {
+        globalThis.CSSStyleSheet = stylesheet
+      })
+      const pierre = await vi.importActual<typeof Pierre>('@pierre/diffs')
+      const react = await vi.importActual<typeof PierreComponents>('@pierre/diffs/react')
+      const PierreReact = await import('@pierre/diffs/react')
+      using fileDiff = vi.spyOn(PierreReact, 'FileDiff')
+      fileDiff.mockImplementation(react.FileDiff)
+      const i18n = createInstance()
+      await i18n.init({ lng: 'zh-CN', fallbackLng: false, resources: { 'zh-CN': { translation: zhCN } } })
+      mocks.translation = i18n
+      const source = {
+        kind: 'patch' as const,
+        filePath: 'a.txt',
+        patch: `diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -${count + 1},7 +${count + 1},7 @@
+ a
+ b
+ c
+-old
++new
+ d
+ e
+ f
+`
+      }
+      mocks.parsePatchFiles.mockReturnValueOnce(pierre.parsePatchFiles(source.patch))
+      const { container, rerender } = render(<StyledDiffView source={source} diffStyle={diffStyle} />)
+      const labels = () =>
+        Array.from(
+          container.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-unmodified-lines]') ?? [],
+          (node) => node.textContent
+        )
+      await waitFor(() => expect(new Set(labels())).toEqual(new Set([`${count} 行未修改`])))
+      for (const language of ['en-US', 'ru-RU', 'zh-CN']) {
+        await i18n.changeLanguage(language)
+        rerender(<StyledDiffView source={source} diffStyle={diffStyle} />)
+        expect(new Set(labels())).toEqual(new Set([language === 'zh-CN' ? `${count} 行未修改` : english]))
+      }
+    }
+  )
 
   it('keeps parsed FileDiffMetadata identity stable when toggling diffStyle with inline source objects', () => {
     const hunks = [{ oldString: 'old', newString: 'new' }]

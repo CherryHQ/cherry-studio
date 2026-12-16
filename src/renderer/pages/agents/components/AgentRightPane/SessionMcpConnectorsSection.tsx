@@ -90,8 +90,9 @@ const WATCH_STATUS_LABEL_KEYS: Record<McpEventSubscriptionSummary['status'], str
 }
 
 /**
- * Provides mounted MCP connectors along with live session tasks (`mcp_task`)
- * and session-scoped event watches (`mcp_event_subscription`) for Session Details.
+ * Provides mounted MCP connectors along with live session tasks (`mcp_task`),
+ * session-scoped event watches, and agent-scoped standing event triggers
+ * (`mcp_event_subscription`) for Session Details.
  */
 export function SessionMcpActivityProvider({
   sessionId,
@@ -115,7 +116,7 @@ export function SessionMcpActivityProvider({
   })
 
   const { data: watchRows, refetch: refetchWatches } = useQuery('/mcp-event-subscriptions', {
-    query: sessionId ? { sessionId } : undefined,
+    query: agentId ? { agentId } : undefined,
     enabled: queryEnabled
   })
   useDataChange('/mcp-event-subscriptions', () => {
@@ -127,8 +128,15 @@ export function SessionMcpActivityProvider({
     [activeTaskRows]
   )
   const watches = useMemo(
-    () => (Array.isArray(watchRows) ? watchRows.filter((sub) => sub.status !== 'completed') : []),
-    [watchRows]
+    () =>
+      Array.isArray(watchRows)
+        ? watchRows.filter(
+            (sub) =>
+              sub.status !== 'completed' &&
+              (sub.scope === 'agent' || (sub.scope === 'session' && sub.sessionId === sessionId))
+          )
+        : [],
+    [sessionId, watchRows]
   )
   const [settledTasks, setSettledTasks] = useState<McpTaskSummary[]>([])
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
@@ -330,7 +338,8 @@ export function SessionMcpActivityProvider({
 
 /**
  * Compact connector list rendered inside Session Details, displaying mounted MCP
- * servers along with their nested active tasks and session event watches.
+ * servers along with their nested active tasks, session event watches, and
+ * standing agent triggers.
  */
 export function SessionMcpConnectorsList({
   connectors,
@@ -433,7 +442,12 @@ export function SessionMcpConnectorsList({
                 })}
 
                 {connector.watches.map((watch) => {
-                  const subtitle = watch.instruction?.trim() || t(WATCH_STATUS_LABEL_KEYS[watch.status])
+                  const subtitle =
+                    (watch.status === 'circuit_open' || watch.status === 'error'
+                      ? watch.lastError?.trim()
+                      : undefined) ||
+                    watch.instruction?.trim() ||
+                    t(WATCH_STATUS_LABEL_KEYS[watch.status])
                   return (
                     <div key={watch.id} className="space-y-1">
                       <div className="flex min-w-0 items-center justify-between gap-1.5">
@@ -476,9 +490,16 @@ export function SessionMcpConnectorsList({
                           </Button>
                         </div>
                       </div>
-                      <p className="truncate pl-5 text-[11px] text-muted-foreground" title={subtitle}>
-                        {subtitle}
-                      </p>
+                      <div className="flex min-w-0 items-center gap-1.5 pl-5">
+                        {watch.scope === 'agent' && (
+                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
+                            {t('settings.mcp.events.detail.scope_agent')}
+                          </span>
+                        )}
+                        <p className="min-w-0 truncate text-[11px] text-muted-foreground" title={subtitle}>
+                          {subtitle}
+                        </p>
+                      </div>
                     </div>
                   )
                 })}

@@ -23,12 +23,13 @@ vi.mock('../runAgentTask', () => ({
 }))
 
 import { application } from '@application'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 
-import { agentTaskJobHandler } from '../agentTaskJobHandler'
+import { agentTaskJobHandler, runManualFire } from '../agentTaskJobHandler'
 import { type AgentTaskInput, runAgentTask } from '../runAgentTask'
 
 const WORKSPACE_SOURCE = { type: 'system' as const }
@@ -133,12 +134,105 @@ describe('AgentTaskJobHandler', () => {
     })
   })
 
+  describe('run audit', () => {
+    const pending = (id: string): JobSnapshot => ({
+      ...makeTerminal('completed', id),
+      status: 'pending',
+      startedAt: null,
+      finishedAt: null,
+      input: { agentId: 'a1' }
+    })
+    const audit = () => dbh.db.select().from(agentTaskRunTable).all()
+
+    // Catches manual runs recorded as scheduled ones and ad-hoc jobs leaking into the task audit.
+    it('records each enqueued run once, marking a manual fire as manual', async () => {
+      agentTaskJobHandler.onEnqueued?.(pending('j-schedule'))
+      await runManualFire('s1', async () => agentTaskJobHandler.onEnqueued?.(pending('j-manual')))
+      agentTaskJobHandler.onEnqueued?.(pending('j-after-manual'))
+      agentTaskJobHandler.onEnqueued?.({ ...pending('j-ad-hoc'), scheduleId: null })
+
+      expect(new Map(audit().map((row) => [row.jobId, [row.status, row.trigger]]))).toEqual(
+        new Map([
+          ['j-schedule', ['queued', 'schedule']],
+          ['j-manual', ['queued', 'manual']],
+          ['j-after-manual', ['queued', 'schedule']]
+        ])
+      )
+    })
+
+    // Catches a settled run whose audit record keeps showing it as queued.
+    it('records the settled outcome from the job row', async () => {
+      agentTaskJobHandler.onEnqueued?.(pending('j1'))
+      vi.mocked(jobService.getById).mockReturnValue({
+        ...makeTerminal('failed', 'j1'),
+        input: { agentId: 'a1' },
+        error: { code: 'TEST', message: 'boom', retryable: false }
+      })
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j1', status: 'failed' }))
+
+      expect(audit()).toMatchObject([{ jobId: 'j1', status: 'failed', reason: 'boom' }])
+      expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultId: 'j1',
+          status: 'failed',
+          errorSummary: 'boom',
+          durationMs: 1000,
+          target: { kind: 'scheduled-task', taskId: 's1', runId: 'j1' }
+        })
+      )
+    })
+
+    // Catches a skipped run notifying, or a run whose record was never written notifying from a stale source.
+    it('notifies only runs whose record settled with a notified status', async () => {
+      vi.mocked(jobService.getById).mockReturnValue({
+        ...makeTerminal('completed', 'j-skipped'),
+        input: { agentId: 'a1' },
+        output: { kind: 'skipped', result: 'Skipped (session busy)', reasonCode: 'session-busy' }
+      })
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-skipped', status: 'completed' }))
+      vi.mocked(jobService.getById).mockReturnValue(null)
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-unrecorded', status: 'failed' }))
+
+      expect(audit()).toMatchObject([{ jobId: 'j-skipped', status: 'skipped' }])
+      expect(mockNotificationService.publishTaskResult).not.toHaveBeenCalled()
+    })
+
+    // Catches a missed fire that leaves no record, or one record per missed fire.
+    it('records one missed row with the missed count', async () => {
+      dbh.db
+        .update(jobScheduleTable)
+        .set({ jobInputTemplate: { agentId: 'a1' } })
+        .run()
+
+      await agentTaskJobHandler.onMissed?.({ scheduleId: 's1', type: 'agent.task', missedCount: 7, lastFireAt: 1000 })
+
+      const [missed] = audit()
+      expect(missed).toMatchObject({ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null })
+      expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', missed.id, 'membership']])
+      expect(runAgentTask).not.toHaveBeenCalled()
+    })
+
+    it('records no missed row for a heartbeat', async () => {
+      dbh.db
+        .update(jobScheduleTable)
+        .set({ jobInputTemplate: { agentId: 'a1', prompt: '__heartbeat__' } })
+        .run()
+
+      await agentTaskJobHandler.onMissed?.({ scheduleId: 's1', type: 'agent.task', missedCount: 7, lastFireAt: 1000 })
+
+      expect(audit()).toEqual([])
+    })
+  })
+
   describe('execute', () => {
     it('publishes the run-state change before running so open task lists leave the previous state', async () => {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeTerminal('completed', 'j1'))
       vi.mocked(runAgentTask).mockImplementationOnce(async () => {
         expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'j1', 'projection']])
-        return { kind: 'executed', result: 'ok' }
+        return { kind: 'executed', result: 'ok', summary: null }
       })
 
       await agentTaskJobHandler.execute({ jobId: 'j1' } as JobContext<AgentTaskInput>)

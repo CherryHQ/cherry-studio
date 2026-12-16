@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
-import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED } from '@shared/data/types/knowledge'
+import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
@@ -245,6 +245,43 @@ describe('KnowledgeItemRow', () => {
 
     expect(screen.getByText('fallback.md')).toBeInTheDocument()
     expect(screen.getByText('文件')).toBeInTheDocument()
+  })
+
+  it('distinguishes retained directory names with edge spaces while preserving their source paths', () => {
+    const names = ['Docs', 'Docs ', '   ', ' My Notes', 'A\\ ', 'B\\ ']
+    render(
+      <>
+        {names.map((name, index) => (
+          <KnowledgeItemRow
+            key={name}
+            item={{
+              ...createDirectoryItem({ id: String(index) }),
+              data: { source: `/tmp/${name}`, relativePath: KnowledgeRelativePathSchema.parse(name) }
+            }}
+            {...defaultHandlers}
+          />
+        ))}
+      </>
+    )
+
+    expect(screen.getByText('Docs')).toBeVisible()
+    expect(screen.getByText('Docs␣')).toHaveAttribute('title', '/tmp/Docs ')
+    expect(screen.getByText('␣␣␣')).toHaveAttribute('title', '/tmp/   ')
+    expect(screen.getByText('␣My Notes')).toBeVisible()
+    expect(screen.getByText('A\\␣')).toHaveAttribute('title', '/tmp/A\\ ')
+    expect(screen.getByText('B\\␣')).toHaveAttribute('title', '/tmp/B\\ ')
+  })
+
+  it.each([
+    ['/tmp/parent/A\\ ', 'A\\␣'],
+    ['/tmp/parent/\t', '␉'],
+    ['C:\\parent\\Notes\\', 'Notes'],
+    ['\\\\server\\share\\My Notes', 'My Notes']
+  ])('renders nested directory basenames from source alone (%s)', (source, title) => {
+    render(
+      <KnowledgeItemRow item={{ ...createDirectoryItem({ id: 'nested' }), data: { source } }} {...defaultHandlers} />
+    )
+    expect(screen.getByText(title)).toHaveAttribute('title', source)
   })
 
   it('renders the completed status label for ready items', () => {

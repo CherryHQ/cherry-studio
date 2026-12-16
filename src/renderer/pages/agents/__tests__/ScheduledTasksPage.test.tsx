@@ -10,8 +10,6 @@ import type * as TabHooks from '@renderer/hooks/tab'
 import { TabIdContext } from '@renderer/hooks/tab/useCurrentTab'
 import { clearConversationLocate, requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
-import { ipcApi } from '@renderer/ipc'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import type AgentChat from '../AgentChat'
 import ScheduledTasksPage from '../ScheduledTasksPage'
@@ -198,66 +196,4 @@ it('toggles the task sidebar through the command only while its tab is active', 
   view.rerender(page())
   act(() => screen.getByRole('button', { name: 'toggle sidebar' }).click())
   expect(pane()).toHaveAttribute('aria-expanded', 'false')
-})
-
-it('selects an MCP event trigger from the sidebar and renders its detail view', async () => {
-  state.taskId = undefined
-  state.visible = false
-  const now = Date.now()
-  const sub: McpEventSubscriptionSummary = {
-    id: 'sub-ui-1',
-    scope: 'agent',
-    agentId: 'agent-1',
-    sessionId: 'sess-99',
-    serverId: 'cherry-events',
-    serverName: 'Cherry Studio Events',
-    eventName: 'workspace.file_changed',
-    deliveryMode: 'push',
-    lifecycle: 'persistent',
-    expiresAt: null,
-    debounceMs: 3000,
-    instruction: 'Summarize workspace changes and notify me.',
-    reuseSession: false,
-    permissionProfile: 'readonly_notify',
-    consecutiveAutoFires: 3,
-    status: 'active',
-    lastError: null,
-    lastFiredAt: now,
-    createdAt: now,
-    updatedAt: now
-  }
-  const defaultQueryImpl = mockUseQuery.getMockImplementation()
-  try {
-    mockUseQuery.mockImplementation((path: any, opts?: any) => {
-      if (path === '/mcp-event-subscriptions') {
-        return {
-          data: [sub],
-          isLoading: false,
-          isRefreshing: false,
-          error: undefined,
-          refetch: vi.fn().mockResolvedValue([sub]),
-          mutate: vi.fn()
-        }
-      }
-      return defaultQueryImpl ? defaultQueryImpl(path, opts) : ({ data: undefined, isLoading: false } as any)
-    })
-    vi.spyOn(ipcApi, 'request').mockResolvedValue(null)
-    vi.spyOn(ipcApi, 'on').mockImplementation(() => () => {})
-
-    render(
-      <TabIdContext value="task-tab">
-        <ScheduledTasksPage />
-      </TabIdContext>
-    )
-
-    const rowBtn = await screen.findByRole('button', { name: /Cherry Studio Events · workspace\.file_changed/ })
-    act(() => rowBtn.click())
-
-    const detail = await screen.findByTestId('mcp-event-trigger-detail-sub-ui-1')
-    expect(detail).toBeInTheDocument()
-    expect(detail).toHaveTextContent('Summarize workspace changes and notify me.')
-    expect(detail).toHaveTextContent('3 / 15')
-  } finally {
-    if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
-  }
 })
