@@ -7,6 +7,7 @@ const editAndGenerate = (mode: ImageModeDef) => ({ edit: mode, generate: mode })
 export default openaiCompatible({
   id: 'ppio',
   name: 'PPIO',
+  supportsBalance: true,
   // The API lists chat, embedding and reranker models but omits the image endpoints.
   supplementModelsFromRegistry: true,
   availableInEditions: ['global', 'cn'],

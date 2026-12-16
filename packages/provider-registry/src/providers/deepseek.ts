@@ -57,6 +57,7 @@ const v4ResponsesEffortWire = {
 
 export default defineProvider({
   id: 'deepseek',
+  supportsBalance: true,
   name: 'deepseek',
   availableInEditions: ['global', 'cn'],
   defaultChatEndpoint: 'openai-chat-completions',

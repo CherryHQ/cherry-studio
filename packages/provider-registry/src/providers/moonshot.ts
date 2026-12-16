@@ -81,6 +81,7 @@ export const moonshotOverrides = [
 
 export default openaiCompatible({
   id: 'moonshot',
+  supportsBalance: true,
   name: 'Moonshot AI',
   availableInEditions: ['global', 'cn'],
   baseUrl: 'https://api.moonshot.cn',

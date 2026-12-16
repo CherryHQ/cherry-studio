@@ -355,7 +355,8 @@
           "id": "web-search",
           "modelScope": "model-dependent"
         }
-      ]
+      ],
+      "supportsBalance": true
     },
     {
       "availableInEditions": ["global"],
@@ -569,7 +570,8 @@
         }
       },
       "name": "PPIO",
-      "supplementModelsFromRegistry": true
+      "supplementModelsFromRegistry": true,
+      "supportsBalance": true
     },
     {
       "availableInEditions": ["global", "cn"],
@@ -1666,7 +1668,8 @@
           "modelScope": "model-dependent",
           "vendors": ["kimi"]
         }
-      ]
+      ],
+      "supportsBalance": true
     },
     {
       "availableInEditions": ["global"],
@@ -2798,7 +2801,8 @@
           "official": "https://vercel.com/ai-gateway"
         }
       },
-      "name": "Vercel AI Gateway"
+      "name": "Vercel AI Gateway",
+      "supportsBalance": true
     },
     {
       "availableInEditions": ["global"],
@@ -3000,5 +3004,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "62fc3b9b203e6d18"
+  "version": "dd7fbdd10d2e8958"
 }

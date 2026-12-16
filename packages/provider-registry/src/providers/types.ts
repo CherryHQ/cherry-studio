@@ -25,6 +25,7 @@ type ProviderConnection = Omit<
   | 'authOptional'
   | 'serverTools'
   | 'reportsActualCost'
+  | 'supportsBalance'
   | 'availableInEditions'
 > & {
   endpointConfigs: Partial<ProviderConfig['endpointConfigs']>
@@ -38,6 +39,7 @@ type ProviderConnection = Omit<
   serverTools?: ProviderServerToolConfig[]
   /** Defaults false; only providers whose usage carries billed cost declare it. */
   reportsActualCost?: ProviderConfig['reportsActualCost']
+  supportsBalance?: boolean
 }
 
 /**
@@ -116,6 +118,7 @@ export function openaiCompatible(
      */
     reasoningFormat?: ProviderReasoningFormat
     authOptional?: ProviderConfig['authOptional']
+    supportsBalance?: boolean
     supplementModelsFromRegistry?: ProviderConfig['supplementModelsFromRegistry']
     serverTools?: ProviderServerToolConfig[]
   } & GenFields
@@ -137,6 +140,7 @@ export function openaiCompatible(
     metadata: { website: p.website },
     availableInEditions: p.availableInEditions,
     ...(p.authOptional ? { authOptional: p.authOptional } : {}),
+    ...(p.supportsBalance ? { supportsBalance: true } : {}),
     ...(p.supplementModelsFromRegistry !== undefined
       ? { supplementModelsFromRegistry: p.supplementModelsFromRegistry }
       : {}),

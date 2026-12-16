@@ -23,6 +23,7 @@ import {
   ServerToolConfigSchema
 } from '@cherrystudio/provider-registry'
 
+import { ProviderBalanceConfigSchema } from './providerBalance'
 import { ProviderBillingSchema } from './providerBilling'
 
 export type { ServerTool, ServerToolConfig }
@@ -159,6 +160,7 @@ const AnthropicCacheTtlSchema = z.enum(ANTHROPIC_CACHE_TTL_OPTIONS)
 export type AnthropicCacheTtl = z.infer<typeof AnthropicCacheTtlSchema>
 
 export const ProviderSettingsSchema = z.object({
+  balanceQuery: ProviderBalanceConfigSchema.optional(),
   billing: ProviderBillingSchema.optional(),
   streamOptions: z
     .object({
@@ -240,6 +242,9 @@ export const EndpointConfigOverrideSchema = z.object({
 export type EndpointConfigOverride = z.infer<typeof EndpointConfigOverrideSchema>
 
 export const ProviderSchema = z.object({
+  supportsBalance: z.boolean().optional(),
+  /** Persisted revision invalidates balance results after credentials or settings change. */
+  updatedAt: z.number().optional(),
   /** Provider ID */
   id: z.string(),
   /** Associated preset provider ID (if any) */
