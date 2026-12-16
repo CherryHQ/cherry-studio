@@ -12,6 +12,8 @@ A managed policy can disable auto or full access. The CLI can still start succes
 
 Keep the managed session's tool policy pending until native init confirms the requested mode. Require the same confirmation from the SDK on a live switch. Deny tool execution while confirmation is pending and fail the operation on a mismatch. Keep the mandatory guard separate from advisory hooks so guard failures block execution.
 
+Local Claude sessions send Cherry model credentials and browser MCP headers through SDK initialization. The selected executable must support that transport. Falling back to command-line flags would expose credentials in process arguments. Sessions using neither feature retain their existing startup path.
+
 ## Alternatives considered
 
 Silently adopting the fallback would leave the selected mode inconsistent with the running session. Checking only at startup would leave the same gap during live changes.
@@ -24,3 +26,4 @@ Users must select an available mode when policy disallows their choice. An inlin
 
 - Regression — `desktopRuntime.integration.test.ts` exercises managed fallback for both modes and mid-turn changes with the native CLI.
 - Regression — `settingsBuilder.test.ts` checks both approval paths before init and disabled shell access from a skill.
+- Regression — `ClaudeConnection.test.ts` checks credential delivery at the minimum CLI versions and rejects unsupported or unrecognized versions before opening a native session.

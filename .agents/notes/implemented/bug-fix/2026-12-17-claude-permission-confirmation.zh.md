@@ -12,6 +12,8 @@ Status: implemented
 
 托管会话在原生初始化事件确认请求模式前，将工具策略标记为待确认。在线切换时也要求 SDK 确认模式。等待期间拒绝执行工具，模式不一致时让操作失败。强制检查和提示性钩子分开注册，确保检查失败时阻止工具执行。
 
+本地 Claude 会话通过 SDK 初始化请求发送 Cherry 模型凭据和浏览器 MCP 请求头。所选可执行文件必须支持这种传递方式。回退到命令行参数会让凭据出现在进程参数中。两项功能都不用的会话沿用原来的启动流程。
+
 ## 考虑过的替代方案
 
 静默接受回退会让用户选择的模式与实际会话不一致。只在启动时检查会遗漏在线切换期间的风险。
@@ -24,3 +26,4 @@ Status: implemented
 
 - Regression — `desktopRuntime.integration.test.ts` 使用原生 CLI 验证两种模式被策略降级和轮次中途切换的场景。
 - Regression — `settingsBuilder.test.ts` 验证初始化前的两条审批路径，以及技能对已禁用 Shell 的访问。
+- Regression — `ClaudeConnection.test.ts` 验证最低兼容版本的凭据传递方式，并确认版本过低或无法识别时会在创建原生会话前拒绝启动。

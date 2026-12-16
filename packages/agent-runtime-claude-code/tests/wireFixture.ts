@@ -87,6 +87,7 @@ export function wireProcess(
   }
   stdin.on('finish', exit)
   const inputs: SDKUserMessage[] = []
+  let initialSettings: unknown
   let buffer = ''
   stdin.on('data', (chunk) => {
     buffer += chunk.toString()
@@ -96,6 +97,7 @@ export function wireProcess(
       buffer = buffer.slice(index + 1)
       if (frame.type === 'user') inputs.push(frame)
       if (frame.type === 'control_request') {
+        if (frame.request.subtype === 'initialize') initialSettings = frame.request.settings
         if (frame.request.subtype === 'get_context_usage' && contextUsage) {
           void contextUsage().then(
             (response) =>
@@ -125,6 +127,7 @@ export function wireProcess(
                 frame.request.subtype === 'set_permission_mode'
                   ? (modeResponse ?? { mode: frame.request.mode })
                   : {
+                      settings_applied: frame.request.settings !== undefined,
                       mcp_servers_applied: frame.request.mcpServers !== undefined,
                       commands: [],
                       models: [
@@ -146,6 +149,9 @@ export function wireProcess(
   return {
     process,
     inputs,
+    get initialSettings() {
+      return initialSettings
+    },
     exit,
     send: (message: SDKMessage) => stdout.write(JSON.stringify(message) + '\n'),
     fail: (error: Error) => stdout.destroy(error)
