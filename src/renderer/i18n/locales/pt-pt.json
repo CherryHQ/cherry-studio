@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "O arquivo deve conter um diretório SKILL.md",
   "extensions.install.skill.dropzone_label": "Largue ou escolha um arquivo .zip de competência",
   "extensions.install.skill.local_folder_placeholder": "Selecione ou introduza um diretório local de competência",
+  "extensions.install.skill.review_description": "Reveja esta competência antes de a instalar.",
+  "extensions.install.skill.review_title": "Rever competência",
   "extensions.install.skill.title": "Instalar competência",
   "extensions.install.skill.unsupported_file": "Tipo de ficheiro não suportado. Escolha uma pasta ou um arquivo .zip.",
   "extensions.install.source_file": "Arquivo / JSON",

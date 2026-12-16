@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "Το αρχείο πρέπει να περιέχει έναν κατάλογο SKILL.md",
   "extensions.install.skill.dropzone_label": "Σύρετε ή επιλέξτε ένα αρχείο δεξιότητας .zip",
   "extensions.install.skill.local_folder_placeholder": "Επιλέξτε ή εισαγάγετε τοπικό φάκελο δεξιότητας",
+  "extensions.install.skill.review_description": "Ελέγξτε αυτή τη δεξιότητα πριν από την εγκατάσταση.",
+  "extensions.install.skill.review_title": "Έλεγχος δεξιότητας",
   "extensions.install.skill.title": "Εγκατάσταση δεξιότητας",
   "extensions.install.skill.unsupported_file": "Μη υποστηριζόμενος τύπος αρχείου. Επιλέξτε φάκελο ή αρχείο .zip.",
   "extensions.install.source_file": "Αρχείο / JSON",
