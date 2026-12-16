@@ -50,6 +50,8 @@ declare module '@main/core/job/jobRegistry' {
 const logger = loggerService.withContext('agentTaskJobHandler')
 
 const RECENT_TERMINAL_WINDOW = 3
+// A coalesced fire never ran, so the window skips it; a fire due every minute can coalesce many per run.
+const RECENT_TERMINAL_SCAN = 200
 
 const pendingManualFires = new Set<string>()
 
@@ -115,6 +117,15 @@ function recordRunsMissed(event: JobMissEvent): void {
     })
   )
   if (runId) agentTaskService.notifyRunChange(event.scheduleId, runId, 'membership')
+}
+
+function isCoalescedJob(job: JobSnapshot): boolean {
+  const output = job.output
+  return (
+    typeof output === 'object' &&
+    output !== null &&
+    (output as { reasonCode?: unknown }).reasonCode === AGENT_TASK_RUN_COALESCED_REASON
+  )
 }
 
 export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
@@ -189,7 +200,10 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
     // Captured once — closure capture would lose the narrowing above.
     const scheduleId = event.scheduleId
 
-    const recent = jobService.listRecentTerminalByScheduleId(scheduleId, RECENT_TERMINAL_WINDOW)
+    const recent = jobService
+      .listRecentTerminalByScheduleId(scheduleId, RECENT_TERMINAL_SCAN)
+      .filter((job) => !isCoalescedJob(job))
+      .slice(0, RECENT_TERMINAL_WINDOW)
     if (recent.length < RECENT_TERMINAL_WINDOW) return
     if (!recent.every((j) => j.status === 'failed')) return
 
