@@ -47,7 +47,9 @@ export function createOpenAiTtsAdapter(
       const text = options.text.trim()
       if (!text) return
       const encoding = options.format ?? 'pcm16'
-      const sampleRate: PcmSampleRate = options.sampleRate ?? 24000
+      // Native OpenAI `/audio/speech` PCM output is fixed at 24 kHz mono s16le.
+      const sampleRate: PcmSampleRate =
+        vendorId === 'openai' && encoding === 'pcm16' ? 24000 : (options.sampleRate ?? 24000)
       const responseFormat = encoding === 'pcm16' ? 'pcm' : encoding
       const apiKey = credential.apiKey?.trim()
       if (vendorId === 'openai' && !apiKey) {

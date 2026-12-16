@@ -31,6 +31,7 @@ export interface VoiceModelDescriptor {
   readonly defaultVoiceId?: string
   readonly sampleRate?: PcmSampleRate
   readonly languages?: readonly string[]
+  readonly deprecatedAfter?: string
   readonly source: 'builtin' | 'remote'
 }
 
@@ -43,6 +44,7 @@ export interface VoiceVoiceDescriptor {
   readonly style?: string
   readonly category?: 'builtin' | 'cloned' | 'designed' | 'remote'
   readonly capabilities?: readonly VoiceCapabilityKind[]
+  readonly compatibleModels?: readonly string[]
   readonly previewUrl?: string
 }
 

@@ -1,4 +1,4 @@
-import { getVoiceVendor } from '../../catalog/vendors'
+import { getVoiceVendor, supportsSpeechVoice } from '../../catalog/vendors'
 import type { AudioChunk, PcmSampleRate } from '../../contracts/audio'
 import { VoiceRuntimeError } from '../../contracts/errors'
 import type { TtsStreamAdapter, TtsSynthesizeOptions, VoiceTransportDeps } from '../../contracts/sessions'
@@ -37,6 +37,13 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
 
       const encoding = options.format ?? 'pcm16'
       const sampleRate: PcmSampleRate = options.sampleRate ?? 24000
+      if (options.model && !supportsSpeechVoice('volcengine', options.model, options.voiceId)) {
+        throw new VoiceRuntimeError(
+          'invalid-voice',
+          `Voice ${options.voiceId} is incompatible with Volcengine model ${options.model}.`,
+          { vendorId: 'volcengine' }
+        )
+      }
       if (options.model === 'seed-tts-1.1') {
         if (!appId) {
           throw new VoiceRuntimeError('invalid-config', 'Volcengine Seed TTS 1.1 requires appId and accessToken.', {
@@ -85,7 +92,11 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
         return
       }
 
-      const resourceId = credential.resourceId?.trim() || 'volc.service_type.10029'
+      const defaultResourceId =
+        options.model === 'seed-tts-2.0' || options.model === 'doubao-tts-bigmodel'
+          ? 'seed-tts-2.0'
+          : 'volc.service_type.10029'
+      const resourceId = credential.resourceId?.trim() || defaultResourceId
 
       const authHeaders: Record<string, string> = appId
         ? {

@@ -85,6 +85,7 @@ export async function requestJson<T>(
       method: input.method ?? 'GET',
       headers: input.headers,
       body: input.body !== undefined ? JSON.stringify(input.body) : undefined,
+      redirect: 'error',
       signal: input.signal
     })
   } catch (error) {
@@ -140,6 +141,7 @@ export async function requestStreamResponse(
       method: input.method ?? 'POST',
       headers: input.headers,
       body: input.body,
+      redirect: 'error',
       signal: input.signal
     })
   } catch (error) {

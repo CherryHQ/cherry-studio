@@ -1,4 +1,4 @@
-import type { VoiceVendorDescriptor, VoiceVendorId } from '../contracts/vendors'
+import type { VoiceRealtimeCapabilities, VoiceVendorDescriptor, VoiceVendorId } from '../contracts/vendors'
 
 const OPENAI_VENDOR: VoiceVendorDescriptor = {
   id: 'openai',
@@ -25,6 +25,7 @@ const OPENAI_VENDOR: VoiceVendorDescriptor = {
       recommended: true,
       defaultVoiceId: 'marin',
       sampleRate: 24000,
+      deprecatedAfter: '2027-01-20',
       source: 'builtin'
     },
     {
@@ -34,6 +35,7 @@ const OPENAI_VENDOR: VoiceVendorDescriptor = {
       capabilities: ['realtime-s2s'],
       defaultVoiceId: 'marin',
       sampleRate: 24000,
+      deprecatedAfter: '2027-01-20',
       source: 'builtin'
     },
     {
@@ -44,6 +46,7 @@ const OPENAI_VENDOR: VoiceVendorDescriptor = {
       recommended: true,
       defaultVoiceId: 'marin',
       sampleRate: 24000,
+      deprecatedAfter: '2027-01-06',
       source: 'builtin'
     },
     {
@@ -53,6 +56,7 @@ const OPENAI_VENDOR: VoiceVendorDescriptor = {
       capabilities: ['stt-batch'],
       recommended: true,
       sampleRate: 24000,
+      deprecatedAfter: '2027-02-26',
       source: 'builtin'
     },
     {
@@ -61,6 +65,7 @@ const OPENAI_VENDOR: VoiceVendorDescriptor = {
       vendorId: 'openai',
       capabilities: ['stt-batch'],
       sampleRate: 24000,
+      deprecatedAfter: '2027-02-26',
       source: 'builtin'
     },
     {
@@ -213,7 +218,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'female',
       category: 'builtin',
-      capabilities: ['realtime-s2s']
+      capabilities: ['realtime-s2s'],
+      compatibleModels: ['doubao-realtime']
     },
     {
       id: 'zh_female_xiaohe_jupiter_bigtts',
@@ -222,7 +228,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'female',
       category: 'builtin',
-      capabilities: ['realtime-s2s']
+      capabilities: ['realtime-s2s'],
+      compatibleModels: ['doubao-realtime']
     },
     {
       id: 'zh_male_yunzhou_jupiter_bigtts',
@@ -231,7 +238,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'male',
       category: 'builtin',
-      capabilities: ['realtime-s2s']
+      capabilities: ['realtime-s2s'],
+      compatibleModels: ['doubao-realtime']
     },
     {
       id: 'zh_male_xiaotian_jupiter_bigtts',
@@ -240,7 +248,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'male',
       category: 'builtin',
-      capabilities: ['realtime-s2s']
+      capabilities: ['realtime-s2s'],
+      compatibleModels: ['doubao-realtime']
     },
     {
       id: 'zh_female_vv_uranus_bigtts',
@@ -249,7 +258,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'female',
       category: 'builtin',
-      capabilities: ['tts-stream', 'tts-batch']
+      capabilities: ['tts-stream', 'tts-batch'],
+      compatibleModels: ['seed-tts-2.0', 'doubao-tts-bigmodel']
     },
     {
       id: 'zh_male_m191_uranus_bigtts',
@@ -258,7 +268,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'male',
       category: 'builtin',
-      capabilities: ['tts-stream', 'tts-batch']
+      capabilities: ['tts-stream', 'tts-batch'],
+      compatibleModels: ['seed-tts-2.0', 'doubao-tts-bigmodel']
     },
     {
       id: 'zh_female_cancan_mars_bigtts',
@@ -267,7 +278,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'female',
       category: 'builtin',
-      capabilities: ['tts-stream', 'tts-batch']
+      capabilities: ['tts-batch'],
+      compatibleModels: ['seed-tts-1.1']
     },
     {
       id: 'zh_male_yangguangqingnian_mars_bigtts',
@@ -276,7 +288,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'male',
       category: 'builtin',
-      capabilities: ['tts-stream', 'tts-batch']
+      capabilities: ['tts-batch'],
+      compatibleModels: ['seed-tts-1.1']
     },
     {
       id: 'zh_male_M392_conversation_wvae_bigtts',
@@ -285,7 +298,8 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       language: 'zh-CN',
       gender: 'male',
       category: 'builtin',
-      capabilities: ['tts-batch']
+      capabilities: ['tts-batch'],
+      compatibleModels: ['seed-tts-1.1']
     }
   ]
 }
@@ -440,7 +454,7 @@ const ELEVENLABS_VENDOR: VoiceVendorDescriptor = {
       vendorId: 'elevenlabs',
       capabilities: ['tts-stream', 'tts-batch'],
       recommended: true,
-      defaultVoiceId: '21m00Tcm4TlvDq8ikWAM',
+      defaultVoiceId: 'EXAVITQu4vr4xnSDxMaL',
       sampleRate: 24000,
       source: 'builtin'
     },
@@ -449,7 +463,7 @@ const ELEVENLABS_VENDOR: VoiceVendorDescriptor = {
       name: 'Eleven Multilingual v2',
       vendorId: 'elevenlabs',
       capabilities: ['tts-stream', 'tts-batch'],
-      defaultVoiceId: '21m00Tcm4TlvDq8ikWAM',
+      defaultVoiceId: 'EXAVITQu4vr4xnSDxMaL',
       sampleRate: 24000,
       source: 'builtin'
     },
@@ -458,15 +472,15 @@ const ELEVENLABS_VENDOR: VoiceVendorDescriptor = {
       name: 'Eleven Turbo v2.5',
       vendorId: 'elevenlabs',
       capabilities: ['tts-stream', 'tts-batch'],
-      defaultVoiceId: '21m00Tcm4TlvDq8ikWAM',
+      defaultVoiceId: 'EXAVITQu4vr4xnSDxMaL',
       sampleRate: 24000,
       source: 'builtin'
     }
   ],
   builtinVoices: [
     {
-      id: '21m00Tcm4TlvDq8ikWAM',
-      name: 'Rachel',
+      id: 'EXAVITQu4vr4xnSDxMaL',
+      name: 'Sarah',
       vendorId: 'elevenlabs',
       language: 'en-US',
       gender: 'female',
@@ -478,14 +492,6 @@ const ELEVENLABS_VENDOR: VoiceVendorDescriptor = {
       vendorId: 'elevenlabs',
       language: 'en-US',
       gender: 'male',
-      category: 'builtin'
-    },
-    {
-      id: 'EXAVITQu4vr4xnSDxMaL',
-      name: 'Sarah',
-      vendorId: 'elevenlabs',
-      language: 'en-US',
-      gender: 'female',
       category: 'builtin'
     }
   ]
@@ -575,7 +581,35 @@ export function clampSpeechSpeed(speed: number, vendorId?: VoiceVendorId): numbe
   return Math.min(max, Math.max(min, speed))
 }
 
+export function getRealtimeCapabilities(
+  vendorId: VoiceVendorId,
+  modelId?: string
+): VoiceRealtimeCapabilities | undefined {
+  const base = VOICE_VENDORS[vendorId].realtimeCapabilities
+  if (!base || !modelId || vendorId !== 'gemini') return base
+  const normalized = modelId.trim().replace(/^models\//i, '')
+  const supportsLanguage = /^gemini-(?:3\.8|4)-live(?:-|$)/i.test(normalized)
+  return supportsLanguage === base.supportsLanguage ? base : { ...base, supportsLanguage }
+}
+
 export function supportsSpeechVoice(vendorId: VoiceVendorId, model: string, voiceId: string): boolean {
-  if (vendorId !== 'openai' || !/^tts-1(?:-|$)/.test(model)) return true
-  return ['alloy', 'ash', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer'].includes(voiceId)
+  const trimmedModel = model.trim().toLowerCase()
+  const trimmedVoice = voiceId.trim()
+  if (!trimmedVoice) return false
+  if (vendorId === 'openai' && /^tts-1(?:-|$)/.test(trimmedModel)) {
+    return ['alloy', 'ash', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer'].includes(trimmedVoice)
+  }
+  if (vendorId === 'volcengine') {
+    const builtin = VOLCENGINE_VENDOR.builtinVoices.find((voice) => voice.id === trimmedVoice)
+    if (builtin?.compatibleModels?.length && trimmedModel) {
+      return builtin.compatibleModels.includes(trimmedModel)
+    }
+    if (trimmedModel === 'seed-tts-1.1') {
+      return !/_(?:uranus|jupiter)_bigtts$/i.test(trimmedVoice)
+    }
+    if (trimmedModel === 'seed-tts-2.0' || trimmedModel === 'doubao-tts-bigmodel') {
+      return !/_(?:mars|wvae|jupiter)_bigtts$/i.test(trimmedVoice)
+    }
+  }
+  return true
 }

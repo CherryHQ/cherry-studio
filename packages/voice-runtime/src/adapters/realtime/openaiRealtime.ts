@@ -33,6 +33,9 @@ interface OpenAiRealtimeServerEvent {
   readonly response?: {
     readonly id?: string
     readonly status?: string
+    readonly status_details?: {
+      readonly error?: { readonly message?: string; readonly code?: string }
+    }
     readonly output?: readonly {
       readonly type: string
       readonly status?: string
@@ -256,11 +259,24 @@ export function createOpenAiRealtimeProtocolDriver(
           if (event.item_id) {
             truncatableItemId = event.item_id
           }
+          let data: Uint8Array
+          try {
+            data = decodeBase64(event.delta)
+          } catch (cause) {
+            emit({
+              type: 'error',
+              error: new VoiceRuntimeError('protocol', 'Invalid base64 audio payload from OpenAI Realtime.', {
+                vendorId: 'openai',
+                cause
+              })
+            })
+            break
+          }
           emit({ type: 'phase', phase: 'speaking' })
           emit({
             type: 'audio',
             chunk: {
-              data: decodeBase64(event.delta),
+              data,
               encoding: 'pcm16',
               sampleRate: 24000,
               pcmFormat: { sampleRate: 24000, channels: 1, bitDepth: 16 }
@@ -309,6 +325,16 @@ export function createOpenAiRealtimeProtocolDriver(
             })
           }
           break
+        case 'conversation.item.input_audio_transcription.failed':
+          emit({
+            type: 'error',
+            error: new VoiceRuntimeError(
+              'protocol',
+              event.error?.message || 'OpenAI Realtime input audio transcription failed.',
+              { vendorId: 'openai' }
+            )
+          })
+          break
         case 'output_audio_buffer.started':
           if (transport === 'webrtc' && !interrupted) {
             playing = true
@@ -328,6 +354,16 @@ export function createOpenAiRealtimeProtocolDriver(
           if (responseId && event.response?.id && responseId !== event.response.id) break
           responseActive = false
           responseId ??= event.response?.id
+          if (event.response?.status === 'failed') {
+            emit({
+              type: 'error',
+              error: new VoiceRuntimeError(
+                'protocol',
+                event.response.status_details?.error?.message || 'OpenAI Realtime response failed.',
+                { vendorId: 'openai' }
+              )
+            })
+          }
           emit({ type: 'turn_complete', ...assistantIds() })
           responseId = undefined
           // Arguments also finish on cancellation. Only completed output authorizes side effects.
@@ -398,6 +434,7 @@ export async function createOpenAiWebRtcOfferExchange(
       method: 'POST',
       headers: buildHeaders({ Authorization: `Bearer ${apiKey}` }, credential.headers),
       body,
+      redirect: 'error',
       signal
     })
   } catch (error) {

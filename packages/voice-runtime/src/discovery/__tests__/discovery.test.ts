@@ -7,6 +7,7 @@ describe('voice discovery', () => {
     expect(classifyOpenAiVoiceModel('openai/gpt-4o-mini-realtime-preview-2024-12-17')).toEqual(['realtime-s2s'])
     expect(classifyOpenAiVoiceModel('gpt-realtime-whisper')).toEqual([])
     expect(classifyOpenAiVoiceModel('gpt-realtime-translate')).toEqual([])
+    expect(classifyOpenAiVoiceModel('gpt-live-transcribe')).toEqual([])
     expect(classifyOpenAiVoiceModel('gpt-realtime-1.5')).toEqual(['realtime-s2s'])
     expect(classifyOpenAiVoiceModel('gpt-4o-mini-tts')).toEqual(['tts-stream', 'tts-batch'])
     expect(classifyOpenAiVoiceModel('gpt-4o-transcribe')).toEqual(['stt-batch'])
@@ -14,6 +15,8 @@ describe('voice discovery', () => {
     expect(classifyOpenAiVoiceModel('gpt-4o')).toEqual([])
 
     expect(classifyGeminiVoiceModel('gemini-2.5-flash-live', ['bidiGenerateContent'])).toEqual(['realtime-s2s'])
+    expect(classifyGeminiVoiceModel('gemini-transcribe-live-1', ['bidiGenerateContent'])).toEqual([])
+    expect(classifyGeminiVoiceModel('gemini-4-live-translate', ['bidiGenerateContent'])).toEqual([])
     expect(classifyGeminiVoiceModel('gemini-2.5-pro-preview-tts', ['generateContent'])).toEqual([])
     expect(classifyGeminiVoiceModel('gemini-2.5-pro', ['generateContent'])).toEqual([])
   })
@@ -55,8 +58,13 @@ describe('voice discovery', () => {
           JSON.stringify({
             models: [
               {
-                name: 'models/gemini-live-2.5-flash-preview',
-                displayName: 'Gemini Live',
+                name: 'models/gemini-3.8-live',
+                displayName: 'Gemini 3.8 Live',
+                supportedGenerationMethods: ['bidiGenerateContent']
+              },
+              {
+                name: 'models/gemini-transcribe-live-1',
+                displayName: 'Gemini Transcribe Live',
                 supportedGenerationMethods: ['bidiGenerateContent']
               },
               {
@@ -97,7 +105,8 @@ describe('voice discovery', () => {
     expect(calls[0]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models')
     expect(calls[0]?.headers).toMatchObject({ 'x-goog-api-key': 'gem-key' })
     expect(models.some((m) => m.id === 'gemini-2.5-flash-native-audio-latest')).toBe(true)
-    expect(models.some((m) => m.id === 'gemini-live-2.5-flash-preview')).toBe(true)
+    expect(models.some((m) => m.id === 'gemini-3.8-live')).toBe(true)
+    expect(models.some((m) => m.id === 'gemini-transcribe-live-1')).toBe(false)
     expect(models.some((m) => m.id === 'gemini-2.5-pro-preview-tts')).toBe(false)
     expect(models.some((m) => m.id === 'gemini-2.5-flash')).toBe(false)
   })

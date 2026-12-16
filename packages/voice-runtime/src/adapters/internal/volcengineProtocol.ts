@@ -24,7 +24,8 @@ export const VolcSerialization = {
 } as const
 
 export const VolcCompression = {
-  NONE: 0x0
+  NONE: 0x0,
+  GZIP: 0x1
 } as const
 
 export interface VolcFrameEncodeOptions {
@@ -117,7 +118,7 @@ export function encodeVolcJsonFrame(
   })
 }
 
-export function decodeVolcFrame(raw: Uint8Array): VolcDecodedFrame {
+function parseVolcFrameRaw(raw: Uint8Array): VolcDecodedFrame {
   if (raw.byteLength < 4) {
     throw new VoiceRuntimeError('protocol', 'Volcengine binary frame shorter than 4 bytes.', {
       vendorId: 'volcengine'
@@ -134,7 +135,7 @@ export function decodeVolcFrame(raw: Uint8Array): VolcDecodedFrame {
   const flags = raw[1]! & 0x0f
   const serialization = (raw[2]! >> 4) & 0x0f
   const compression = raw[2]! & 0x0f
-  if (compression !== VolcCompression.NONE) {
+  if (compression !== VolcCompression.NONE && compression !== VolcCompression.GZIP) {
     throw new VoiceRuntimeError('protocol', 'Unsupported Volcengine frame compression.', { vendorId: 'volcengine' })
   }
 
@@ -208,6 +209,70 @@ export function decodeVolcFrame(raw: Uint8Array): VolcDecodedFrame {
     ...(sessionId !== undefined ? { sessionId } : {}),
     payload: raw.subarray(offset, offset + payloadSize)
   }
+}
+
+const DEFAULT_MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
+
+async function decompressGzipBounded(payload: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+  if (payload.byteLength === 0) return payload
+  const Ctor = (globalThis as { DecompressionStream?: typeof DecompressionStream }).DecompressionStream
+  if (typeof Ctor !== 'function') {
+    throw new VoiceRuntimeError('protocol', 'Gzip decompression is unavailable in this runtime.', {
+      vendorId: 'volcengine'
+    })
+  }
+  const stream = new Blob([new Uint8Array(payload)]).stream().pipeThrough(new Ctor('gzip'))
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw new VoiceRuntimeError('protocol', 'Volcengine gzip frame exceeds maximum allowed size.', {
+          vendorId: 'volcengine'
+        })
+      }
+      chunks.push(value)
+    }
+  } catch (cause) {
+    if (cause instanceof VoiceRuntimeError) throw cause
+    throw new VoiceRuntimeError('protocol', 'Invalid gzip payload in Volcengine frame.', {
+      vendorId: 'volcengine',
+      cause
+    })
+  } finally {
+    reader.releaseLock()
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
+
+export function decodeVolcFrame(raw: Uint8Array): VolcDecodedFrame {
+  const frame = parseVolcFrameRaw(raw)
+  if (frame.compression !== VolcCompression.NONE) {
+    throw new VoiceRuntimeError('protocol', 'Unsupported Volcengine frame compression.', { vendorId: 'volcengine' })
+  }
+  return frame
+}
+
+export async function decodeVolcFrameAsync(
+  raw: Uint8Array,
+  maxDecompressedBytes = DEFAULT_MAX_DECOMPRESSED_BYTES
+): Promise<VolcDecodedFrame> {
+  const frame = parseVolcFrameRaw(raw)
+  if (frame.compression === VolcCompression.NONE) return frame
+  const payload = await decompressGzipBounded(frame.payload, maxDecompressedBytes)
+  return { ...frame, compression: VolcCompression.NONE, payload }
 }
 
 export function decodeVolcJsonPayload<T>(payload: Uint8Array): T {

@@ -11,6 +11,7 @@ import type { VoiceCredential } from '../../contracts/vendors'
 import { buildHeaders, normalizeBaseUrl } from '../../internal/http'
 import {
   decodeVolcFrame,
+  decodeVolcFrameAsync,
   decodeVolcJsonPayload,
   encodeVolcFrame,
   encodeVolcJsonFrame,
@@ -48,7 +49,8 @@ export const VolcRealtimeEvent = {
   ASR_RESPONSE: 451,
   ASR_ENDED: 459,
   CHAT_RESPONSE: 550,
-  CHAT_ENDED: 559
+  CHAT_ENDED: 559,
+  DIALOG_COMMON_ERROR: 599
 } as const
 
 export interface VolcengineRealtimeSessionOptions {
@@ -70,6 +72,8 @@ interface VolcDialoguePayload {
   readonly text?: string
   readonly results?: readonly { readonly text?: string; readonly is_interim?: boolean }[]
   readonly error?: string
+  readonly message?: string
+  readonly status_code?: number
 }
 
 export function createVolcengineRealtimeSession(
@@ -157,19 +161,42 @@ export function createVolcengineRealtimeSession(
     )
   }
 
+  let pendingDecode: Promise<void> | null = null
+
+  const dispatchDecodedError = (cause: unknown) => {
+    const error =
+      cause instanceof VoiceRuntimeError
+        ? cause
+        : new VoiceRuntimeError('protocol', 'Invalid Volcengine Realtime frame.', { vendorId: 'volcengine', cause })
+    settleHandshake(error)
+    emit({ type: 'error', error })
+  }
+
   const handleMessage = (event: WebSocketMessageEventLike) => {
     const bytes = normalizeWsBinaryData(event.data)
     if (!bytes) return
-    try {
-      handleFrame(decodeVolcFrame(bytes))
-    } catch (cause) {
-      const error =
-        cause instanceof VoiceRuntimeError
-          ? cause
-          : new VoiceRuntimeError('protocol', 'Invalid Volcengine Realtime frame.', { vendorId: 'volcengine', cause })
-      settleHandshake(error)
-      emit({ type: 'error', error })
+    const compression = bytes.byteLength >= 4 ? bytes[2]! & 0x0f : VolcCompression.NONE
+    if (!pendingDecode && compression === VolcCompression.NONE) {
+      try {
+        handleFrame(decodeVolcFrame(bytes))
+      } catch (cause) {
+        dispatchDecodedError(cause)
+      }
+      return
     }
+    const previous = pendingDecode ?? Promise.resolve()
+    const current = previous.then(async () => {
+      if (closed) return
+      try {
+        handleFrame(await decodeVolcFrameAsync(bytes))
+      } catch (cause) {
+        dispatchDecodedError(cause)
+      }
+    })
+    pendingDecode = current
+    void current.finally(() => {
+      if (pendingDecode === current) pendingDecode = null
+    })
   }
 
   const handleFrame = (frame: ReturnType<typeof decodeVolcFrame>) => {
@@ -209,6 +236,21 @@ export function createVolcengineRealtimeSession(
         error
       })
       emit({ type: 'phase', phase: 'error' })
+      return
+    }
+
+    if (frame.event === VolcRealtimeEvent.DIALOG_COMMON_ERROR) {
+      const payload = frame.payload.byteLength ? decodeVolcJsonPayload<VolcDialoguePayload>(frame.payload) : {}
+      const error = new VoiceRuntimeError(
+        'protocol',
+        payload.message || payload.error || 'Volcengine Realtime dialog error.',
+        {
+          vendorId: 'volcengine',
+          ...(payload.status_code !== undefined && { statusCode: payload.status_code })
+        }
+      )
+      settleHandshake(error)
+      emit({ type: 'error', error })
       return
     }
 

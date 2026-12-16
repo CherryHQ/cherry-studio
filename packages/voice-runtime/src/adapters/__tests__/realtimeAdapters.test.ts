@@ -10,6 +10,7 @@ import {
 } from '../index'
 import {
   decodeVolcFrame,
+  decodeVolcFrameAsync,
   encodeVolcFrame,
   encodeVolcJsonFrame,
   VolcCompression,
@@ -569,5 +570,166 @@ describe('Realtime S2S adapters', () => {
       })
     )
     await expect(volcConnect).rejects.toThrow(/bad config/)
+  })
+
+  it('emits protocol errors on malformed base64 audio instead of throwing out of WebSocket handlers', async () => {
+    const { sockets, createWebSocket } = createMockWsFactory()
+    const openai = createOpenAiRealtimeSession({ credential: { apiKey: 'sk-test' } }, { createWebSocket })
+    const openaiEvents: RealtimeVoiceEvent[] = []
+    openai.subscribe((e) => openaiEvents.push(e))
+    await openai.connect()
+    expect(() =>
+      sockets[0]!.emitMessage(
+        JSON.stringify({ type: 'response.audio.delta', delta: '%%%not-base64%%%', item_id: 'a-1' })
+      )
+    ).not.toThrow()
+    expect(openaiEvents.some((e) => e.type === 'error' && e.error.code === 'protocol')).toBe(true)
+    await openai.close()
+
+    const gemini = createGeminiLiveSession({ credential: { apiKey: 'gem-key' } }, { createWebSocket })
+    const geminiEvents: RealtimeVoiceEvent[] = []
+    gemini.subscribe((e) => geminiEvents.push(e))
+    const connectPromise = gemini.connect()
+    await vi.waitFor(() => expect(sockets[1]?.sent.length).toBeGreaterThan(0))
+    sockets[1]!.emitMessage(JSON.stringify({ setupComplete: {} }))
+    await connectPromise
+    expect(() =>
+      sockets[1]!.emitMessage(
+        JSON.stringify({
+          serverContent: {
+            modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: '%%%bad%%%' } }] }
+          }
+        })
+      )
+    ).not.toThrow()
+    expect(geminiEvents.some((e) => e.type === 'error' && e.error.code === 'protocol')).toBe(true)
+    await gemini.close()
+  })
+
+  it('keeps an open Gemini Live user input transcript intact across assistant turnComplete', async () => {
+    const { sockets, createWebSocket } = createMockWsFactory()
+    const gemini = createGeminiLiveSession({ credential: { apiKey: 'gem-key' } }, { createWebSocket })
+    const events: RealtimeVoiceEvent[] = []
+    gemini.subscribe((e) => events.push(e))
+    const connectPromise = gemini.connect()
+    await vi.waitFor(() => expect(sockets[0]?.sent.length).toBeGreaterThan(0))
+    sockets[0]!.emitMessage(JSON.stringify({ setupComplete: {} }))
+    await connectPromise
+
+    sockets[0]!.emitMessage(
+      JSON.stringify({
+        serverContent: {
+          outputTranscription: { text: 'Previous answer', finished: true },
+          inputTranscription: { text: 'Please check ', finished: false }
+        }
+      })
+    )
+    sockets[0]!.emitMessage(JSON.stringify({ serverContent: { turnComplete: true } }))
+    sockets[0]!.emitMessage(
+      JSON.stringify({
+        serverContent: {
+          inputTranscription: { text: 'the logs', finished: true }
+        }
+      })
+    )
+
+    const finalUserTurns = events.filter((e) => e.type === 'user_transcript' && e.final)
+    expect(finalUserTurns).toEqual([{ type: 'user_transcript', text: 'Please check the logs', final: true }])
+    await gemini.close()
+  })
+
+  it('surfaces OpenAI failed responses and input transcription failures while releasing response state', () => {
+    const sent: unknown[] = []
+    const driver = createOpenAiRealtimeProtocolDriver({}, (payload) => sent.push(payload), 'webrtc')
+    const events: RealtimeVoiceEvent[] = []
+    driver.subscribe((e) => events.push(e))
+
+    driver.handleServerMessage(JSON.stringify({ type: 'response.created', response: { id: 'resp-fail' } }))
+    driver.handleServerMessage(
+      JSON.stringify({
+        type: 'response.done',
+        response: {
+          id: 'resp-fail',
+          status: 'failed',
+          status_details: { error: { message: 'rate limit exceeded' } },
+          output: [{ type: 'function_call', call_id: 'c-1', name: 'submit_work', arguments: '{}' }]
+        }
+      })
+    )
+    driver.handleServerMessage(
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.failed',
+        error: { message: 'audio too short' }
+      })
+    )
+
+    const errorMessages = events.filter((e) => e.type === 'error').map((e) => e.error.message)
+    expect(errorMessages).toEqual(['rate limit exceeded', 'audio too short'])
+    expect(events.some((e) => e.type === 'tool_call')).toBe(false)
+    expect(events.some((e) => e.type === 'turn_complete')).toBe(true)
+    expect(events.at(-2)).toEqual({ type: 'phase', phase: 'listening' })
+  })
+
+  it('surfaces Volcengine event 599 DialogCommonError and decodes bounded gzip frames', async () => {
+    const payloadJson = new TextEncoder().encode(JSON.stringify({ content: 'hello gzip' }))
+    const compressed = new Uint8Array(
+      await new Response(new Blob([payloadJson]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+    )
+    const gzipFrame = encodeVolcFrame({
+      messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+      flags: VolcMessageFlags.WITH_EVENT,
+      serialization: VolcSerialization.JSON,
+      compression: VolcCompression.GZIP,
+      event: VolcRealtimeEvent.CHAT_RESPONSE,
+      sessionId: 'sess-1',
+      payload: compressed
+    })
+    const decoded = await decodeVolcFrameAsync(gzipFrame)
+    expect(new TextDecoder().decode(decoded.payload)).toBe('{"content":"hello gzip"}')
+    await expect(decodeVolcFrameAsync(gzipFrame, 4)).rejects.toMatchObject({ code: 'protocol' })
+
+    const { sockets, createWebSocket } = createMockWsFactory()
+    const session = createVolcengineRealtimeSession(
+      { credential: { appId: 'app-1', accessToken: 'tok-1' } },
+      { createWebSocket }
+    )
+    const events: RealtimeVoiceEvent[] = []
+    session.subscribe((e) => events.push(e))
+    const connectPromise = session.connect()
+    await vi.waitFor(() => expect(sockets[0]?.sent.length).toBeGreaterThan(0))
+    sockets[0]!.emitMessage(
+      encodeVolcJsonFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        event: VolcRealtimeEvent.CONNECTION_STARTED,
+        json: {}
+      })
+    )
+    sockets[0]!.emitMessage(
+      encodeVolcJsonFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        event: VolcRealtimeEvent.SESSION_STARTED,
+        sessionId: 'sess-1',
+        json: {}
+      })
+    )
+    await connectPromise
+
+    sockets[0]!.emitMessage(gzipFrame)
+    sockets[0]!.emitMessage(
+      encodeVolcJsonFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        event: VolcRealtimeEvent.DIALOG_COMMON_ERROR,
+        sessionId: 'sess-1',
+        json: { status_code: 45000001, message: 'quota exceeded' }
+      })
+    )
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.type === 'assistant_transcript' && e.fullText === 'hello gzip')).toBe(true)
+      expect(events.some((e) => e.type === 'error' && e.error.message === 'quota exceeded')).toBe(true)
+    })
+    await session.close()
   })
 })

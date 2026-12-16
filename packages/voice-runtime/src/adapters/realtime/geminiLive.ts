@@ -1,4 +1,4 @@
-import { getVoiceVendor } from '../../catalog/vendors'
+import { getRealtimeCapabilities, getVoiceVendor } from '../../catalog/vendors'
 import { VoiceRuntimeError } from '../../contracts/errors'
 import type {
   RealtimeToolDefinition,
@@ -67,7 +67,7 @@ export function createGeminiLiveSession(
   const modelName = options.model ?? 'gemini-3.8-live'
   const normalizedModel = modelName.startsWith('models/') ? modelName : `models/${modelName}`
   const language = options.language?.trim()
-  const supportsLanguage = /^models\/gemini-(?:3\.8|4)-live(?:-|$)/.test(normalizedModel)
+  const supportsLanguage = getRealtimeCapabilities('gemini', modelName)?.supportsLanguage ?? false
 
   const listeners = new Set<(event: RealtimeVoiceEvent) => void>()
   let ws: WebSocketLike | null = null
@@ -79,6 +79,9 @@ export function createGeminiLiveSession(
     reject: (error: unknown) => void
   } | null = null
   let inputTranscript = ''
+  let inputExplicitlyOpen = false
+  let inputStartedDuringAssistantTurn = false
+  let assistantTurnStarted = false
   let outputFinal = false
   const pendingToolNames = new Map<string, string>()
 
@@ -164,18 +167,41 @@ export function createGeminiLiveSession(
         emit({ type: 'phase', phase: 'interrupted' })
       }
       if (content.inputTranscription) {
+        if (!inputTranscript && assistantTurnStarted) {
+          inputStartedDuringAssistantTurn = true
+        }
         inputTranscript += content.inputTranscription.text ?? ''
         const final = Boolean(content.inputTranscription.finished)
+        inputExplicitlyOpen = content.inputTranscription.finished === false
         if (inputTranscript.trim()) emit({ type: 'user_transcript', text: inputTranscript, final })
-        if (final) inputTranscript = ''
+        if (final) {
+          inputTranscript = ''
+          inputExplicitlyOpen = false
+          inputStartedDuringAssistantTurn = false
+        }
       }
-      for (const part of content.interrupted ? [] : (content.modelTurn?.parts ?? [])) {
+      const modelParts = content.interrupted ? [] : (content.modelTurn?.parts ?? [])
+      if (modelParts.length > 0) assistantTurnStarted = true
+      for (const part of modelParts) {
         if (part.inlineData?.data && part.inlineData.mimeType?.startsWith('audio/pcm')) {
+          let data: Uint8Array
+          try {
+            data = decodeBase64(part.inlineData.data)
+          } catch (cause) {
+            emit({
+              type: 'error',
+              error: new VoiceRuntimeError('protocol', 'Invalid base64 audio payload from Gemini Live.', {
+                vendorId: 'gemini',
+                cause
+              })
+            })
+            continue
+          }
           emit({ type: 'phase', phase: 'speaking' })
           emit({
             type: 'audio',
             chunk: {
-              data: decodeBase64(part.inlineData.data),
+              data,
               encoding: 'pcm16',
               sampleRate: 24000,
               pcmFormat: { sampleRate: 24000, channels: 1, bitDepth: 16 }
@@ -184,6 +210,7 @@ export function createGeminiLiveSession(
         }
       }
       if (!content.interrupted && content.outputTranscription) {
+        assistantTurnStarted = true
         const delta = content.outputTranscription.text ?? ''
         outputTranscript += delta
         outputFinal = Boolean(content.outputTranscription.finished)
@@ -192,8 +219,18 @@ export function createGeminiLiveSession(
         }
       }
       if (content.turnComplete) {
-        if (inputTranscript.trim()) emit({ type: 'user_transcript', text: inputTranscript, final: true })
-        inputTranscript = ''
+        // Gemini delivers inputTranscription asynchronously; avoid splitting an active or overlapping user turn.
+        if (
+          inputTranscript.trim() &&
+          !inputExplicitlyOpen &&
+          !inputStartedDuringAssistantTurn &&
+          assistantTurnStarted
+        ) {
+          emit({ type: 'user_transcript', text: inputTranscript, final: true })
+          inputTranscript = ''
+        }
+        inputStartedDuringAssistantTurn = false
+        assistantTurnStarted = false
         if (outputTranscript.trim() && !outputFinal) {
           emit({
             type: 'assistant_transcript',
@@ -243,6 +280,13 @@ export function createGeminiLiveSession(
     if (closed) return
     closed = true
     ready = false
+    if (inputTranscript.trim()) {
+      emit({ type: 'user_transcript', text: inputTranscript, final: true })
+      inputTranscript = ''
+    }
+    inputExplicitlyOpen = false
+    inputStartedDuringAssistantTurn = false
+    assistantTurnStarted = false
     settleHandshake(
       new VoiceRuntimeError('network', 'Gemini Live closed before setup completed.', {
         vendorId: 'gemini'
@@ -256,6 +300,9 @@ export function createGeminiLiveSession(
       closed = false
       ready = false
       inputTranscript = ''
+      inputExplicitlyOpen = false
+      inputStartedDuringAssistantTurn = false
+      assistantTurnStarted = false
       outputTranscript = ''
       outputFinal = false
       pendingToolNames.clear()
@@ -400,6 +447,13 @@ export function createGeminiLiveSession(
     async close() {
       closed = true
       ready = false
+      if (inputTranscript.trim()) {
+        emit({ type: 'user_transcript', text: inputTranscript, final: true })
+        inputTranscript = ''
+      }
+      inputExplicitlyOpen = false
+      inputStartedDuringAssistantTurn = false
+      assistantTurnStarted = false
       settleHandshake(
         new VoiceRuntimeError('aborted', 'Gemini Live session closed.', {
           vendorId: 'gemini'

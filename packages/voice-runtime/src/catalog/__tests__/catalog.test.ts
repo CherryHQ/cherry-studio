@@ -1,5 +1,11 @@
 import { isUnsupportedRealtimeModel } from '../../discovery'
-import { getVoiceVendor, listVoiceVendors, matchChatProvidersToVoiceVendors } from '../index'
+import {
+  getRealtimeCapabilities,
+  getVoiceVendor,
+  listVoiceVendors,
+  matchChatProvidersToVoiceVendors,
+  supportsSpeechVoice
+} from '../index'
 
 describe('voice catalog', () => {
   it.each([
@@ -25,10 +31,31 @@ describe('voice catalog', () => {
     expect(models.map((model) => model.id)).toContain('gemini-3.1-flash-live-preview')
     expect(models.map((model) => model.id)).toContain('gemini-2.5-flash-native-audio-preview-12-2025')
     expect(models.some((model) => isUnsupportedRealtimeModel(model.id))).toBe(false)
-    for (const id of ['gemini-live-2.5-flash-preview', 'gemini-2.0-flash-live-001']) {
+    for (const id of [
+      'gemini-live-2.5-flash-preview',
+      'gemini-2.0-flash-live-001',
+      'gemini-transcribe-live-1',
+      'gemini-4-live-translate',
+      'gpt-live-transcribe'
+    ]) {
       expect(isUnsupportedRealtimeModel(id)).toBe(true)
       expect(isUnsupportedRealtimeModel('gemini::models/' + id)).toBe(true)
     }
+  })
+
+  it('exposes model-aware realtime language support and Volcengine voice compatibility', () => {
+    expect(getRealtimeCapabilities('gemini', 'gemini-3.8-live')?.supportsLanguage).toBe(true)
+    expect(getRealtimeCapabilities('gemini', 'gemini-3.1-flash-live-preview')?.supportsLanguage).toBe(false)
+    expect(getRealtimeCapabilities('gemini', 'gemini-2.5-flash-native-audio-preview-12-2025')?.supportsLanguage).toBe(
+      false
+    )
+
+    expect(supportsSpeechVoice('volcengine', 'seed-tts-1.1', 'zh_female_vv_uranus_bigtts')).toBe(false)
+    expect(supportsSpeechVoice('volcengine', 'seed-tts-1.1', 'zh_female_cancan_mars_bigtts')).toBe(true)
+    expect(supportsSpeechVoice('volcengine', 'seed-tts-2.0', 'zh_female_vv_uranus_bigtts')).toBe(true)
+    expect(supportsSpeechVoice('volcengine', 'seed-tts-2.0', 'zh_female_cancan_mars_bigtts')).toBe(false)
+    expect(supportsSpeechVoice('volcengine', 'doubao-tts-bigmodel', 'zh_female_cancan_mars_bigtts')).toBe(false)
+    expect(getVoiceVendor('elevenlabs').builtinVoices.some((v) => v.name === 'Rachel')).toBe(false)
   })
 
   it('lists all curated voice vendors with builtin models and voices', () => {

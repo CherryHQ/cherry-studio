@@ -1,6 +1,7 @@
 export { matchChatProvidersToVoiceVendors } from './accountMatcher'
 export {
   clampSpeechSpeed,
+  getRealtimeCapabilities,
   speechSpeedRange,
   supportsSpeechVoice,
   getVoiceVendor,

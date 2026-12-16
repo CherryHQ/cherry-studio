@@ -46,6 +46,7 @@ export function createOpenAiSttBatchAdapter(
           method: 'POST',
           headers,
           body: form,
+          redirect: 'error',
           signal: input.signal
         })
       } catch (error) {
@@ -71,18 +72,35 @@ export function createOpenAiSttBatchAdapter(
       }
 
       const bodyText = await response.text()
+      const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+      if (mediaType === 'text/plain') {
+        return { text: bodyText.trim() }
+      }
+      if (mediaType && mediaType !== 'application/json' && !mediaType.endsWith('+json')) {
+        throw new VoiceRuntimeError('protocol', `${vendorId} STT returned unsupported media type ${mediaType}.`, {
+          vendorId
+        })
+      }
+
+      let parsed: unknown
       try {
-        const parsed = JSON.parse(bodyText) as OpenAiTranscriptionJson
-        if (typeof parsed.text === 'string') {
+        parsed = JSON.parse(bodyText)
+      } catch (cause) {
+        throw new VoiceRuntimeError('protocol', `${vendorId} STT returned invalid JSON.`, {
+          vendorId,
+          cause
+        })
+      }
+
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as OpenAiTranscriptionJson
+        if (typeof record.text === 'string') {
           return {
-            text: parsed.text.trim(),
-            ...(parsed.language ? { language: parsed.language } : {}),
-            ...(typeof parsed.duration === 'number' ? { durationSeconds: parsed.duration } : {})
+            text: record.text.trim(),
+            ...(record.language ? { language: record.language } : {}),
+            ...(typeof record.duration === 'number' ? { durationSeconds: record.duration } : {})
           }
         }
-      } catch {
-        // Some OpenAI-compatible servers return text/plain.
-        return { text: bodyText.trim() }
       }
 
       throw new VoiceRuntimeError('protocol', `${vendorId} STT returned an unexpected response.`, {
