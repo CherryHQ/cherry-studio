@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -94,6 +96,27 @@ describe('gateway bind diagnostics', () => {
     expect(chinese).toContain('启动')
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
     expect((mapGatewayBindError(occupied(params), endpoint, 'public') as Error).message).toBe(chinese)
+  })
+
+  it('directs both Spanish public bind errors to the gateway shown in Launchpad and the sidebar', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'es-ES')
+    const es = JSON.parse(
+      readFileSync(new URL('../../../../renderer/i18n/locales/es-es.json', import.meta.url), 'utf8')
+    ) as Record<string, string>
+    const title = es['apiGateway.title']
+    expect.soft(es['launchpad.api_gateway']).toBe(title)
+    expect.soft(es['code.api_gateway.title']).toBe(title)
+
+    const params = { address: '::1', port: 58856 }
+    for (const error of [occupied(params), denied(params)]) {
+      const mapped = mapGatewayBindError(error, endpoint, 'public') as Error
+      expect.soft(mapped.message).toContain(`${es['title.launchpad']} → ${title}`)
+      expect(mapped.message).toContain(es['apiGateway.fields.port.label'])
+      expect(mapped.message).toContain(es['apiGateway.actions.start'])
+      expect(mapped.message).toContain(params.address)
+      expect(mapped.message).toContain(String(params.port))
+      expect(mapped.message).toContain(error.code)
+    }
   })
 
   it('keeps an occupied internal port by identity: port 0 is not a user-chosen collision', () => {
