@@ -45,6 +45,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     linkReply: vi.fn(),
     replaceMessageParts: mocks.replaceMessageParts,
     getSessionMessage: mocks.getSessionMessage,
+    hasSessionMessage: () => true,
     applyToolApprovalDecision: mocks.applyToolApprovalDecision,
     getLastRuntimeResumeToken: mocks.getLastRuntimeResumeToken,
     getNativeSessionId: vi.fn(),

@@ -53,7 +53,7 @@ import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProj
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
+import { AiStreamManager, type StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -774,6 +774,56 @@ it.each(['native active', 'run active', 'pending submission', 'exited before std
   }
 )
 
+/** Opens every reply Main starts on its own, as the renderer would; resolves with each reply id. */
+function openWakeRows(service: AgentSessionRuntimeService, sessionId: string): Array<Promise<string>> {
+  const wakes: Array<Promise<string>> = []
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    retireToolApproval: () => false,
+    drainRuntimeReply: async () => {},
+    abort: () => {},
+    startRuntimeTurn: (input: StartRuntimeTurnInput) => {
+      const runtime = input.request.runtime
+      if (runtime?.kind !== 'agent-session' || !input.abortController) throw new Error('Expected agent reply')
+      const wake = service.openTurnStream({ sessionId, turnId: runtime.turnId, signal: input.abortController.signal })
+      if (wake.kind !== 'messages') throw new Error('Expected message stream')
+      const id = input.request.messageId!
+      wakes.push(
+        pipeMessageStream(
+          wake,
+          input.abortController.signal,
+          { id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        )
+          .then(async (result) => {
+            for (const listener of input.listeners)
+              await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+          })
+          .then(() => id)
+      )
+    }
+  })
+  return wakes
+}
+
+function assistantRows(sessionId: string) {
+  return dbh.db
+    .select()
+    .from(sessionMessagesTable)
+    .where(eq(sessionMessagesTable.sessionId, sessionId))
+    .all()
+    .filter((row) => row.role === 'assistant')
+}
+
+function replyTexts(sessionId: string, id: string) {
+  return messages
+    .getSessionMessage(sessionId, id)
+    .data.parts?.filter((part) => part.type === 'text')
+    .map((part) => part.text)
+}
+
 it('continues product history and keeps SDK background notifications in one Main reply', async () => {
   const test = await desktop()
   const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
@@ -869,6 +919,147 @@ it('continues product history and keeps SDK background notifications in one Main
     'Background result attribution is unknown',
     expect.anything()
   )
+}, 30000)
+
+it('settles an interactive Main reply and opens one bottom row per SDK background notification', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service } = setupBackgroundReply(test)
+  const wakes = openWakeRows(service, test.sessionId)
+  const user = test.input('Run two background reviews').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const request = await test.request()
+  request.reply.block(spawnChild('toolu_review_a', true))
+  request.reply.block(spawnChild('toolu_review_b', true))
+  request.reply.finish('tool_use')
+  const requests = [await test.request(), await test.request(), await test.request()]
+  const parent = requests.find((value) => JSON.stringify(value.body.messages).includes('tool_result'))!
+  const children = requests.filter((value) => value !== parent)
+  parent.reply.block({ type: 'text', text: 'Delegated reviews' })
+  parent.reply.finish()
+  const launched = await reading
+  expect(launched.threw).toBeUndefined()
+  for (const listener of handle.listeners)
+    await listener.onDone({ status: 'success', finalMessage: launched.finalMessage })
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
+
+  for (const [index, child] of children.entries()) {
+    child.reply.block({ type: 'text', text: `Child ${index} finding` })
+    child.reply.finish()
+    const notification = await test.request()
+    notification.reply.block({ type: 'text', text: index === 0 ? 'First review received' : 'Final combined summary' })
+    notification.reply.finish()
+    await expect.poll(() => wakes.length, { timeout: 15000 }).toBe(index + 1)
+    await wakes[index]
+  }
+  const ids = await Promise.all(wakes)
+  expect(assistantRows(test.sessionId).map((row) => [row.id, row.parentId])).toEqual([
+    [reply.id, user.id],
+    [ids[0], reply.id],
+    [ids[1], ids[0]]
+  ])
+  expect([reply.id, ...ids].map((id) => replyTexts(test.sessionId, id))).toEqual([
+    ['Delegated reviews'],
+    ['First review received'],
+    ['Final combined summary']
+  ])
+  await expect.poll(() => service.isSessionBusy(test.sessionId)).toBe(false)
+}, 30000)
+
+it('settles an interactive Main reply and opens a bottom row when its background shell finishes', async () => {
+  const test = await desktop({
+    permissionMode: 'bypassPermissions',
+    allowDangerouslySkipPermissions: true,
+    tools: ['Bash']
+  })
+  const { agentId, modelId, service } = setupBackgroundReply(test)
+  const wakes = openWakeRows(service, test.sessionId)
+  const user = test.input('Start the build in the background').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const request = await test.request()
+  request.reply.block({
+    type: 'tool_use',
+    id: 'toolu_build',
+    name: 'Bash',
+    input: {
+      command: `node -e "setTimeout(() => console.log('build done'), 500)"`,
+      description: 'Build',
+      run_in_background: true
+    }
+  })
+  request.reply.finish('tool_use')
+  const launched = await test.request()
+  launched.reply.block({ type: 'text', text: 'Build started' })
+  launched.reply.finish()
+  const settled = await reading
+  expect(settled.threw).toBeUndefined()
+  for (const listener of handle.listeners)
+    await listener.onDone({ status: 'success', finalMessage: settled.finalMessage })
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
+
+  const notification = await test.request()
+  expect(JSON.stringify(notification.body.messages)).toContain('build done')
+  notification.reply.block({ type: 'text', text: 'Build finished' })
+  notification.reply.finish()
+  await expect.poll(() => wakes.length, { timeout: 15000 }).toBe(1)
+  const wake = await wakes[0]
+  expect(assistantRows(test.sessionId).map((row) => [row.id, row.parentId])).toEqual([
+    [reply.id, user.id],
+    [wake, reply.id]
+  ])
+  expect(replyTexts(test.sessionId, reply.id)).toEqual(['Build started'])
+  expect(replyTexts(test.sessionId, wake)).toEqual(['Build finished'])
 }, 30000)
 
 it('settles the original Main reply when the CLI background wake is rejected', async () => {

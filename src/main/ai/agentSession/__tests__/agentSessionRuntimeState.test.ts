@@ -7,15 +7,17 @@ import {
   getAgentSessionRuntimeNativeTurn,
   getAgentSessionRuntimeReply,
   getAgentSessionRuntimeOccupancy,
+  isAgentSessionRuntimeAwaitingBackground,
   isAgentSessionRuntimeBusy,
   transitionAgentSessionRuntime,
   willAgentSessionRuntimeContinue,
   type AgentSessionRuntimeStateEvent
 } from '../agentSessionRuntimeState'
 
-type Turn = { id: string }
-const first = { id: 'first' }
-const second = { id: 'second' }
+type Turn = { id: string; headless?: boolean }
+const first: Turn = { id: 'first' }
+const second: Turn = { id: 'second' }
+const channel: Turn = { id: 'channel', headless: true }
 const connection: AgentRuntimeConnection = {
   events: { async *[Symbol.asyncIterator]() {} },
   reconcile: async () => 'current',
@@ -75,13 +77,14 @@ describe('reply ownership and delivery', () => {
     }
   )
 
-  it.each([false, true])('holds background output in the same reply (wake: %s)', (wake) => {
-    const m = machine()
+  it.each([false, true])('holds headless background output in the same reply (wake: %s)', (wake) => {
+    const m = machine(channel)
     m.connect()
-    m.open(first)
+    m.open(channel)
     m.send({ type: 'connection-occupancy', occupancy: 'background', active: true })
-    m.send({ type: 'reply-results', turn: first, toolCallIds: ['spawn'] })
-    expect(m.finish(first)).toEqual([])
+    m.send({ type: 'reply-results', turn: channel, toolCallIds: ['spawn'] })
+    expect(m.finish(channel)).toEqual([])
+    expect(isAgentSessionRuntimeAwaitingBackground(m.state)).toBe(true)
     expect(
       m
         .send({ type: 'connection-occupancy', occupancy: 'background', active: false })
@@ -90,17 +93,43 @@ describe('reply ownership and delivery', () => {
     expect(isAgentSessionRuntimeBusy(m.state)).toBe(true)
     if (wake) {
       m.send({ type: 'background-reply-resumed' })
-      expect(getAgentSessionRuntimeNativeTurn(m.state)).toBe(first)
-      expect(getAgentSessionRuntimeReply(m.state, first)?.terminal).toBeUndefined()
-      m.finish(first)
+      expect(getAgentSessionRuntimeNativeTurn(m.state)).toBe(channel)
+      expect(getAgentSessionRuntimeReply(m.state, channel)?.terminal).toBeUndefined()
+      m.finish(channel)
     }
-    expect(m.send({ type: 'reply-results', turn: first, toolCallIds: [] })).toContainEqual({
+    expect(m.send({ type: 'reply-results', turn: channel, toolCallIds: [] })).toContainEqual({
       type: 'settle-turn',
-      turn: first,
+      turn: channel,
       outcome: { status: 'success' }
     })
-    m.persist(first)
+    m.persist(channel)
     expect(isAgentSessionRuntimeBusy(m.state)).toBe(false)
+  })
+
+  it.each([['spawn'], undefined])(
+    'settles an interactive reply while its background results are pending (%j)',
+    (calls) => {
+      const m = machine()
+      m.connect()
+      m.open(first)
+      m.send({ type: 'connection-occupancy', occupancy: 'background', active: true })
+      m.send({ type: 'reply-results', turn: first, toolCallIds: calls })
+      expect(m.finish(first)).toEqual([{ type: 'settle-turn', turn: first, outcome: { status: 'success' } }])
+      expect(isAgentSessionRuntimeAwaitingBackground(m.state)).toBe(false)
+      m.persist(first)
+      expect(isAgentSessionRuntimeBusy(m.state)).toBe(false)
+      expect(getAgentSessionRuntimeOccupancy(m.state)?.background).toBeDefined()
+    }
+  )
+
+  it('settles an interactive reply that finished before its stream opened, despite pending results', () => {
+    const m = machine()
+    m.send({ type: 'reply-results', turn: first, toolCallIds: ['spawn'] })
+    m.finish(first)
+    m.open(first)
+    expect(m.send({ type: 'flush-transition', turn: first })).toEqual([
+      { type: 'settle-turn', turn: first, outcome: { status: 'success' } }
+    ])
   })
 
   it('finishes a reply while an unrelated resident command keeps its connection occupied', () => {
@@ -114,27 +143,27 @@ describe('reply ownership and delivery', () => {
     expect(getAgentSessionRuntimeOccupancy(m.state)?.background).toBeDefined()
   })
 
-  it.each(['error', 'paused'] as const)('replaces held foreground success with %s before settlement', (status) => {
-    const m = machine()
+  it.each(['error', 'paused'] as const)('replaces held headless success with %s before settlement', (status) => {
+    const m = machine(channel)
     m.connect()
-    m.open(first)
-    m.send({ type: 'reply-results', turn: first, toolCallIds: ['spawn'] })
-    expect(m.finish(first)).toEqual([])
-    expect(m.send({ type: 'runtime-terminal', turn: first, outcome: { status } })).toEqual([
-      { type: 'settle-turn', turn: first, outcome: { status } }
+    m.open(channel)
+    m.send({ type: 'reply-results', turn: channel, toolCallIds: ['spawn'] })
+    expect(m.finish(channel)).toEqual([])
+    expect(m.send({ type: 'runtime-terminal', turn: channel, outcome: { status } })).toEqual([
+      { type: 'settle-turn', turn: channel, outcome: { status } }
     ])
-    expect(m.send({ type: 'reply-results', turn: first, toolCallIds: [] })).toEqual([])
-    expect(m.finish(first)).toEqual([])
+    expect(m.send({ type: 'reply-results', turn: channel, toolCallIds: [] })).toEqual([])
+    expect(m.finish(channel)).toEqual([])
   })
 
-  it('does not treat unknown result attribution as success before the reply stream opens', () => {
-    const m = machine()
-    m.send({ type: 'reply-results', turn: first, toolCallIds: undefined })
-    m.finish(first)
-    m.open(first)
-    expect(m.send({ type: 'flush-transition', turn: first })).toEqual([])
-    expect(m.send({ type: 'reply-results', turn: first, toolCallIds: [] })).toEqual([
-      { type: 'settle-turn', turn: first, outcome: { status: 'success' } }
+  it('does not treat unknown result attribution as success before a headless reply stream opens', () => {
+    const m = machine(channel)
+    m.send({ type: 'reply-results', turn: channel, toolCallIds: undefined })
+    m.finish(channel)
+    m.open(channel)
+    expect(m.send({ type: 'flush-transition', turn: channel })).toEqual([])
+    expect(m.send({ type: 'reply-results', turn: channel, toolCallIds: [] })).toEqual([
+      { type: 'settle-turn', turn: channel, outcome: { status: 'success' } }
     ])
   })
 
