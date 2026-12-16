@@ -2,8 +2,10 @@ import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 import { status } from 'elysia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import type { StreamListener } from '@main/ai/streamManager/types'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { REASONING_SELECTION_HEADER } from '@shared/ai/reasoning'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
@@ -951,4 +953,76 @@ describe('processMessage (statusless interruption delivery)', () => {
       }
     }
   }
+})
+
+describe('configured Gateway reasoning', () => {
+  it.each([true, false])('trusts the canonical selection header only on internal requests: %s', async (internal) => {
+    mockListModels.mockReturnValue([
+      {
+        id: createUniqueModelId('openai', 'gpt-4'),
+        providerId: 'openai',
+        apiModelId: 'gpt-4',
+        capabilities: ['reasoning'],
+        reasoningOverrides: { model: { levels: ['low', 'high'] } }
+      }
+    ])
+    mockIsInternalAgentRequest.mockReturnValue(internal)
+    const profile = vi.spyOn(providerRegistryService, 'resolveReasoningProfile').mockReturnValue({
+      format: 'none',
+      overrides: { levels: ['low', 'high'] },
+      wire: { disabled: true }
+    })
+    try {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', messages: [{ role: 'user', content: 'hello' }], reasoning_effort: 'low' },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        requestHeaders: new Headers({ [REASONING_SELECTION_HEADER]: 'max' })
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      expect(mockStreamPrompt.mock.calls[0][0].callOverrides.reasoning).toEqual({
+        kind: 'selection',
+        value: internal ? 'max' : 'low'
+      })
+      expect(mockStreamPrompt.mock.calls[0][0].callOverrides.providerOptions).toBeUndefined()
+      await captured.listener?.onDone({ status: 'success' })
+      await pending
+    } finally {
+      profile.mockRestore()
+    }
+  })
+  it('preserves an exact native budget through the Gateway boundary', async () => {
+    mockListModels.mockReturnValue([
+      {
+        id: createUniqueModelId('openai', 'gpt-4'),
+        providerId: 'openai',
+        apiModelId: 'gpt-4',
+        capabilities: ['reasoning'],
+        reasoningOverrides: { model: { levels: ['low', 'high'] } }
+      }
+    ])
+    const profile = vi.spyOn(providerRegistryService, 'resolveReasoningProfile').mockReturnValue({
+      format: 'none',
+      overrides: { levels: ['low', 'high'] },
+      wire: { disabled: true }
+    })
+    try {
+      const pending = processMessage({
+        params: {
+          model: 'openai:gpt-4',
+          max_tokens: 8192,
+          messages: [{ role: 'user', content: 'hello' }],
+          thinking: { type: 'enabled', budget_tokens: 4097 }
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic'
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      expect(mockStreamPrompt.mock.calls[0][0].callOverrides.reasoning).toEqual({ kind: 'budget', tokens: 4097 })
+      await captured.listener?.onDone({ status: 'success' })
+      await pending
+    } finally {
+      profile.mockRestore()
+    }
+  })
 })

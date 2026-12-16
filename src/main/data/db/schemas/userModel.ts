@@ -22,6 +22,7 @@ import type {
   ReasoningConfig,
   RuntimeModelPricing
 } from '@shared/data/types/model'
+import type { ReasoningOverrides } from '@shared/data/types/reasoningOverrides'
 
 import { createUpdateTimestamps, orderKeyColumns, scopedOrderKeyIndex } from './_columnHelpers'
 import { userProviderTable } from './userProvider'
@@ -86,6 +87,7 @@ export const userModelTable = sqliteTable(
 
     /** Reasoning configuration */
     reasoning: text({ mode: 'json' }).$type<ReasoningConfig>(),
+    reasoningOverrides: text({ mode: 'json' }).$type<ReasoningOverrides>(),
 
     /** Parameter support */
     parameters: text({ mode: 'json' }).$type<ParameterSupport>(),

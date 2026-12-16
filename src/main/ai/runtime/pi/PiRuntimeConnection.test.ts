@@ -572,6 +572,25 @@ describe('PiRuntimeConnection', () => {
     }
   )
 
+  it('keeps Auto distinct from Default when a configured Gateway owns reasoning', async () => {
+    const snapshot = await mocks.captureConnectionSnapshot(input.sessionId, input.agentId, input.modelId)
+    mocks.captureConnectionSnapshot.mockResolvedValue({
+      ...snapshot,
+      model: { ...snapshot.model, reasoningOverrides: { model: { auto: { mode: 'profile' } } } }
+    })
+    const injection = mocks.resolveInjection()
+    mocks.resolveInjection.mockReturnValue({ ...injection, usageCapture: { owner: 'provider-calls' } })
+    const connection = await new PiRuntimeConnection({ ...input, reasoningEffort: 'auto' }).start()
+    try {
+      expect(mocks.registerProvider.mock.calls[0][1].headers).toMatchObject({ 'x-cherry-reasoning-selection': 'auto' })
+      await expect(connection.reconcile({ modelId: input.modelId, reasoningEffort: 'default' })).resolves.toBe(
+        'rebuild'
+      )
+    } finally {
+      await connection.close()
+    }
+  })
+
   it('does not auto-approve desktop tools when the server is not mounted', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', false)
     mocks.getInteractionState.mockReturnValue({ currentTurn: 'unattended', userResponse: 'unavailable' })

@@ -40,6 +40,7 @@ export function reconcileReasoningEffortForModel(
   nextModel: Model,
   currentEffort: ReasoningEffortOption | undefined
 ): ReasoningEffortPatch | null {
+  if (nextModel.reasoningOverrides) return null
   const nextEffort = resolveReasoningEffortForModel(nextModel, currentEffort)
   if (nextEffort === currentEffort) return null
   return { reasoning_effort: nextEffort }

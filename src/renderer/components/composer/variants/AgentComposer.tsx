@@ -809,9 +809,10 @@ const AgentComposerInner = ({
     [pinnedToolIds]
   )
   const configuredReasoningEffort = agent?.configuration?.reasoning_effort ?? 'default'
-  const canonicalReasoningEffort = model
-    ? (resolveReasoningEffortForModel(model, configuredReasoningEffort) ?? 'default')
-    : configuredReasoningEffort
+  const canonicalReasoningEffort =
+    model && !model.reasoningOverrides
+      ? (resolveReasoningEffortForModel(model, configuredReasoningEffort) ?? 'default')
+      : configuredReasoningEffort
   const [reasoningOverride, setReasoningOverride] = useState<{
     agentId: string
     value: ThinkingOption
@@ -1282,7 +1283,9 @@ const AgentComposerInner = ({
     async (nextModel?: Model) => {
       if (!agent || !canChangeModel || !nextModel || nextModel.id === model?.id) return
 
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default'
+      const nextReasoningEffort = nextModel.reasoningOverrides
+        ? reasoningEffort
+        : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
       const pendingReasoningEdit =
         pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
       const pendingReasoningEffort = pendingReasoningEdit ? { reasoningEffort: pendingReasoningEdit.effort } : {}
@@ -1479,7 +1482,10 @@ const AgentComposerInner = ({
         files,
         fileTokenId: agentComposerTokenId.file,
         extra: () => ({
-          reasoningEffort: model ? resolveSupportedReasoningEffort(model, reasoningEffort) : reasoningEffort,
+          reasoningEffort:
+            model && !model.reasoningOverrides
+              ? resolveSupportedReasoningEffort(model, reasoningEffort)
+              : reasoningEffort,
           serviceTier: model ? resolveSupportedServiceTier(model, serviceTier) : serviceTier,
           ...(fastMode && model?.supportsFastMode === true ? { fastMode: true } : {})
         })

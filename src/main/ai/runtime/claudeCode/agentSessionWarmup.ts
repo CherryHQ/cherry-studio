@@ -28,6 +28,7 @@ import {
   mergeAgentLoopbackProxyBypass
 } from '@main/services/proxy/agentProxyEnvironment'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
+import { REASONING_SELECTION_HEADER } from '@shared/ai/reasoning'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -108,6 +109,7 @@ interface ClaudeCodeRouteFacts {
    * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
    */
   toolSearchCompatible: boolean
+  reasoningOverrides: Record<string, ReturnType<typeof providerRegistryService.resolveReasoningProfile>['overrides']>
   /** Configured model identities keyed by every SDK alias that can appear in `result.modelUsage`. */
   usageModels: Extract<AgentSessionUsageCapture, { owner: 'agent-sdk' }>['frozenModels']
 }
@@ -238,7 +240,7 @@ function buildUsageModels(
 
 function buildRebuildRouteFacts(routeFacts: ClaudeCodeRouteFacts) {
   return {
-    ...routeFacts,
+    ...toConnectionRouteFacts(routeFacts),
     usageModels: routeFacts.usageModels.map((usageModel) => ({
       ...usageModel,
       pricingSnapshot: usageModel.pricingSnapshot
@@ -518,7 +520,6 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   const contextWindow = model.contextWindow
   const maxOutputTokens = model.maxOutputTokens
   const fastModeTransport = fastMode && isSupportFastMode(provider, model) ? provider.fastMode.transport : undefined
-  const thinkingOptions = resolveClaudeCodeThinkingOptions(model, reasoningEffort)
   const { baseUrl } = resolveEffectiveEndpoint(provider, model)
   // A live turn's connection is pinned to the model captured at turn creation, which can already be an
   // edit behind `agent.model`. The turn captured only its primary, so when the primary is a pre-edit
@@ -545,6 +546,16 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       icon: agent.configuration?.avatar ?? null
     }
   )
+  const reasoningProfile = providerRegistryService.resolveReasoningProfile(provider, model)
+  if (route.branch === 'gateway' && Object.values(route.reasoningOverrides).some(Boolean)) {
+    route.customHeaders = mergeAnthropicCustomHeaders(route.customHeaders, {
+      [REASONING_SELECTION_HEADER]: reasoningEffort
+    })
+  }
+  const thinkingOptions =
+    reasoningProfile.overrides && route.branch === 'gateway'
+      ? {}
+      : resolveClaudeCodeThinkingOptions(model, reasoningEffort)
   const resumeSessionId =
     effectiveResume ?? agentSessionMessageService.getLastRuntimeResumeToken(session.id) ?? undefined
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
@@ -636,7 +647,7 @@ function resolveClaudeCodeThinkingOptions(
     ENDPOINT_TYPE.ANTHROPIC_MESSAGES
   )
   const invocationModel = profile.support
-    ? { ...model, reasoning: projectRuntimeReasoning(profile.support, profile.wire) }
+    ? { ...model, reasoning: projectRuntimeReasoning(profile.support, profile.wire, profile.overrides) }
     : model
   const invocation = resolveReasoningInvocation({
     selection: reasoningEffort,
@@ -682,6 +693,22 @@ function deriveRouteFacts(
   // model (consistent env values, no spurious gateway switch when the edit points at another provider).
   const sonnetRef = resolveRuntimeModelRef(planModel, primaryRef)
   const haikuRef = resolveRuntimeModelRef(smallModel, primaryRef)
+  const captureReasoningOverrides = (refs: RuntimeModelRef[]) =>
+    Object.fromEntries(
+      refs.map((ref) => [
+        `${ref.providerId}::${ref.modelId}`,
+        ref.provider && ref.model?.reasoningOverrides
+          ? providerRegistryService.resolveReasoningProfile(ref.provider, ref.model).overrides
+          : undefined
+      ])
+    )
+  const assertDirectReasoning = (overrides: ClaudeCodeRouteFacts['reasoningOverrides']) => {
+    if (Object.values(overrides).some(Boolean)) {
+      throw new Error(
+        'Claude direct transport cannot apply model reasoning overrides. Use a model routed through the internal gateway or reset its reasoning overrides.'
+      )
+    }
+  }
 
   // ToolSearch is gated on the *primary* model only: it is the only one that can emit ToolSearch
   // calls, and every dynamically-loaded tool declaration lands in the shared conversation the
@@ -705,6 +732,8 @@ function deriveRouteFacts(
       sonnet: pinToPrimary(sonnetRef),
       haiku: pinToPrimary(haikuRef)
     }
+    const reasoningOverrides = captureReasoningOverrides(Object.values(externalRefs))
+    assertDirectReasoning(reasoningOverrides)
     const modelIds = {
       primary: externalRefs.primary.apiModelId,
       opus: externalRefs.opus.apiModelId,
@@ -714,6 +743,7 @@ function deriveRouteFacts(
     return {
       facts: {
         branch: 'external-cli',
+        reasoningOverrides,
         credentialsFingerprint: 'external-cli',
         toolSearchCompatible,
         modelIds,
@@ -740,6 +770,7 @@ function deriveRouteFacts(
   const haikuReasons = haikuRef === primaryRef ? [] : gatewayReasons(haikuRef)
   const shouldUseGateway = primaryReasons.length > 0 || sonnetReasons.length > 0 || haikuReasons.length > 0
 
+  const reasoningOverrides = captureReasoningOverrides([primaryRef, sonnetRef, haikuRef])
   if (shouldUseGateway) {
     const degradedSlot = (
       slot: GatewayDegradedSlot['slot'],
@@ -760,6 +791,7 @@ function deriveRouteFacts(
             ],
       facts: {
         branch: 'gateway',
+        reasoningOverrides,
         baseUrl: application.get('ApiGatewayService').getInternalGatewayOrigin(),
         credentialsFingerprint: gatewayCredentialsFingerprint(),
         toolSearchCompatible,
@@ -774,6 +806,7 @@ function deriveRouteFacts(
     }
   }
 
+  assertDirectReasoning(reasoningOverrides)
   const anthropicBaseUrl = resolveAnthropicBaseUrl(primaryProvider, primaryBaseUrl)
   // Fingerprint the enabled key SET (read-only), not the rotated pick — so prewarm/consume builds
   // that rotate onto different keys still sign identically. Include request headers because they
@@ -796,6 +829,7 @@ function deriveRouteFacts(
   return {
     facts: {
       branch: 'direct',
+      reasoningOverrides,
       baseUrl: anthropicBaseUrl,
       credentialsFingerprint: fingerprintCredentials([
         ...enabledKeys.map((key) => `api-key:${key}`),
@@ -898,14 +932,15 @@ async function resolveClaudeCodeRuntimeRoute(
   }
 }
 
-function toConnectionRouteFacts(route: ClaudeCodeRuntimeRoute): ClaudeCodeRouteFacts {
+function toConnectionRouteFacts(route: ClaudeCodeRouteFacts): ClaudeCodeRouteFacts {
   return {
     branch: route.branch,
     baseUrl: route.baseUrl,
     credentialsFingerprint: route.credentialsFingerprint,
     toolSearchCompatible: route.toolSearchCompatible,
     modelIds: route.modelIds,
-    usageModels: route.usageModels
+    usageModels: route.usageModels,
+    reasoningOverrides: route.reasoningOverrides
   }
 }
 

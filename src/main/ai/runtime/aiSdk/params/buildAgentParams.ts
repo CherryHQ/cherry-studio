@@ -1,5 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
+import * as z from 'zod'
 
 import { application } from '@application'
 import type { AiPlugin } from '@cherrystudio/ai-core'
@@ -70,7 +71,12 @@ import {
   resolveServiceTierWireValue
 } from '../../../utils/options'
 import { getCustomParameters } from '../../../utils/reasoning'
-import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
+import { assertReasoningParameters, removeReasoningParameters } from '../../../utils/reasoningParameters'
+import {
+  encodeReasoningInvocation,
+  normalizeRequestedSelection,
+  resolveReasoningInvocation
+} from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
@@ -227,7 +233,10 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const reasoningProfile = providerRegistryService.resolveReasoningProfile(provider, model, reasoningEndpointType)
   const serviceTierControl = providerRegistryService.resolveServiceTierControl(provider, model, endpointType)
   const invocationModel = reasoningProfile.support
-    ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
+    ? {
+        ...model,
+        reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire, reasoningProfile.overrides)
+      }
     : model
   const customParameters = extractAiSdkStandardParams(assistant ? getCustomParameters(assistant) : {})
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
@@ -238,15 +247,41 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     model,
     endpointType
   )
-  const requestedReasoningSelection = request.reasoningEffort ?? assistant?.settings.reasoning_effort ?? 'default'
+  const gatewayReasoning = request.callOverrides?.reasoning
+  const requestedReasoningSelection =
+    gatewayReasoning?.kind === 'selection'
+      ? gatewayReasoning.value
+      : gatewayReasoning?.kind === 'budget'
+        ? 'auto'
+        : (request.reasoningEffort ?? assistant?.settings.reasoning_effort ?? 'default')
   const reasoningSelection = normalizeRequestedSelection(requestedReasoningSelection, invocationModel)
   const reasoning = resolveReasoningInvocation({
     selection: reasoningSelection,
+    budgetTokens:
+      request.callOverrides?.reasoning?.kind === 'budget' ? request.callOverrides.reasoning.tokens : undefined,
     model: invocationModel,
     profile: reasoningProfile.wire,
     maxTokens: requestedMaxOutputTokens ?? model.maxOutputTokens,
     assistantSummary: assistant?.settings.reasoning_summary
   })
+  if (reasoningProfile.overrides) {
+    logger.info('Resolved model reasoning override', {
+      messageId: request.messageId,
+      endpoint: reasoningEndpointType,
+      adapter: aiSdkProviderId,
+      format: reasoningProfile.format,
+      dialect: reasoningProfile.wireDialect,
+      shape: reasoningProfile.overrides.shape,
+      requested: requestedReasoningSelection,
+      effective: reasoning.selection,
+      budgetTokens: reasoning.budgetTokens,
+      fields: reasoning.emissions.filter((item) => !item.target.toLowerCase().includes('summary')),
+      modelFields: Object.keys(model.reasoningOverrides?.model ?? {}),
+      endpointFields: Object.entries(model.reasoningOverrides?.endpoints ?? {})
+        .filter(([key]) => key === reasoningEndpointType)
+        .flatMap(([, value]) => Object.keys(value))
+    })
+  }
   const nativeFileSupport = resolveNativeFileSupport(provider, model, {
     endpointType,
     aiSdkProviderId,
@@ -651,6 +686,7 @@ function buildAgentOptions(
     aiSdkProviderId,
     endpointType,
     reasoning,
+    reasoningProfile,
     serviceTierControl
   } = scope
 
@@ -661,7 +697,11 @@ function buildAgentOptions(
     model,
     provider,
     {
-      enableReasoning: capabilities ? capabilities.enableReasoning : request.reasoningEffort !== undefined,
+      enableReasoning: capabilities
+        ? capabilities.enableReasoning
+        : reasoningProfile.overrides !== undefined ||
+          request.reasoningEffort !== undefined ||
+          request.callOverrides?.reasoning !== undefined,
       enableGenerateImage: capabilities?.enableGenerateImage ?? false,
       enableWebSearch: capabilities ? scope.webToolRoutes?.webSearch === 'server' : false
     },
@@ -673,6 +713,21 @@ function buildAgentOptions(
       reasoning
     }
   )
+  if (reasoningProfile.overrides) {
+    assertReasoningParameters(customParameters.providerParams, reasoning, 'assistant customParameters', [
+      provider.id,
+      sdkConfig.providerOptionsKey,
+      ...Object.keys(providerOptions)
+    ])
+    customParameters.providerParams = removeReasoningParameters(customParameters.providerParams, [
+      provider.id,
+      sdkConfig.providerOptionsKey,
+      ...Object.keys(providerOptions)
+    ])
+    for (const namespace of Object.values(request.callOverrides?.providerOptions ?? {})) {
+      assertReasoningParameters(namespace, reasoning, 'callOverrides.providerOptions')
+    }
+  }
   let standardParams: Partial<Record<string, unknown>> = {}
   let bodyParams: Record<string, unknown> = {}
   if (assistant) {
@@ -717,7 +772,18 @@ function buildAgentOptions(
   }
 
   // Highest-precedence per-request overrides (assistant-less callers, e.g. the API gateway).
-  const callOverrides = request.callOverrides
+  const callOverrides =
+    reasoningProfile.overrides && request.callOverrides?.providerOptions
+      ? {
+          ...request.callOverrides,
+          providerOptions: Object.fromEntries(
+            Object.entries(request.callOverrides.providerOptions).map(([key, value]) => [
+              key,
+              z.record(z.string(), z.json().optional()).parse(removeReasoningParameters(value))
+            ])
+          )
+        }
+      : request.callOverrides
   const overridden = applyCallOverrides({ standardParams, providerOptions }, callOverrides, model)
   standardParams = overridden.standardParams
   const effectiveProviderOptions = applyFastModeToProviderOptions(
@@ -741,6 +807,9 @@ function buildAgentOptions(
     delete standardParams.maxOutputTokens
   }
 
+  if (reasoningProfile.overrides?.shape && endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+    bodyParams = { ...bodyParams, ...encodeReasoningInvocation(reasoning) }
+  }
   const sanitized = stripUnsupportedModelParams(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
     model

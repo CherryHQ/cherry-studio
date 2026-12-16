@@ -116,13 +116,17 @@ export function useModelMutations() {
     trigger: updateTrigger,
     isLoading: isUpdating,
     error: updateError
-  } = useMutation('PATCH', '/models/:uniqueModelId*', { refresh: ['/models'] })
+  } = useMutation('PATCH', '/models/:uniqueModelId*', {
+    refresh: ({ args }) => (args ? ['/models', `/models/${args.params.uniqueModelId}`] : ['/models'])
+  })
 
   const {
     trigger: bulkUpdateTrigger,
     isLoading: isBulkUpdating,
     error: bulkUpdateError
-  } = useMutation('PATCH', '/models', { refresh: ['/models'] })
+  } = useMutation('PATCH', '/models', {
+    refresh: ({ args }) => ['/models', ...(args?.body ?? []).map((item) => `/models/${item.uniqueModelId}` as const)]
+  })
 
   const createModel = useCallback(
     async (dto: CreateModelDto) => {

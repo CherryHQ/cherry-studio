@@ -779,7 +779,7 @@ export class AgentService {
             const effectiveModelId = updates.model !== undefined ? updates.model : current.model
             if (!reasoningEffortRemoved && effectiveModelId && (modelChanged || reasoningEffortPatched)) {
               const nextModel = modelService.findByIdTx(tx, effectiveModelId)
-              if (nextModel) {
+              if (nextModel && !nextModel.reasoningOverrides) {
                 const currentEffort = parseConfiguration(nextConfiguration, current.id)?.reasoning_effort ?? 'default'
                 nextConfiguration.reasoning_effort =
                   resolveReasoningEffortForModel(nextModel, currentEffort) ?? 'default'

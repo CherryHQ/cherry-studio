@@ -37,6 +37,7 @@ import {
   type ModelPurposeFields
 } from './modelPurpose'
 import { ModelPurposeFields as ModelPurposeFieldsControl } from './ModelPurposeFields'
+import { ModelReasoningFields } from './ModelReasoningFields'
 import type {
   ModelCapabilityToggle,
   ModelClassificationState,
@@ -496,6 +497,14 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                     }}
                   />
                 </div>
+              </div>
+
+              <div className={drawerClasses.sectionCard}>
+                <ModelReasoningFields
+                  key={`${providerId}:${model.id}`}
+                  model={model}
+                  endpoints={model.endpointTypes?.length ? model.endpointTypes : providerChatEndpointTypes}
+                />
               </div>
 
               <div className={drawerClasses.sectionCard}>

@@ -266,7 +266,7 @@ The OpenAI, Anthropic, and Gemini generation routes call
    - `extractStreamOptions(params)` → sampling (`temperature`, `topP`,
      `topK`, `maxOutputTokens`, `stopSequences`).
    - `extractProviderOptions(provider, params)` → reasoning/thinking options
-     (the `Provider` is loaded best-effort from `ProviderService`).
+     (using the resolved provider). When the model has active reasoning overrides, the gateway instead carries a canonical selection or exact numeric budget to the shared request builder. Only authenticated internal requests may supply `x-cherry-reasoning-selection`; external requests derive intent from their body. See [model reasoning overrides](../ai/params-pipeline.md#model-reasoning-overrides).
 4. **Assemble overrides.** Sampling + tools + provider options are merged into a
    single `CallOverrides` object — the gateway is **assistant-agnostic**, so
    everything is passed per-request (merged at highest precedence inside

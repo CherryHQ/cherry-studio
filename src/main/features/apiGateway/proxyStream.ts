@@ -1,3 +1,5 @@
+import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
+import type { UIMessageChunk } from 'ai'
 /**
  * Proxy Stream Service
  *
@@ -15,18 +17,18 @@
  * `text/event-stream` `ReadableStream`; non-streaming requests return a JSON
  * `Response`. The Elysia route handlers return this `Response` directly.
  */
-
-import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
-import type { UIMessageChunk } from 'ai'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { SseListener, type StreamListener } from '@main/ai/streamManager'
 import type { CallOverrides } from '@main/ai/types'
 import { applyFastModeToProviderOptions } from '@main/ai/utils/options'
+import { REASONING_SELECTION_HEADER } from '@shared/ai/reasoning'
 import type { Provider } from '@shared/data/types/provider'
+import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import type { InputFormat, InputParamsMap, ISseFormatter, IStreamAdapter, OutputFormat } from './adapters'
 import { MessageConverterFactory, StreamAdapterFactory } from './adapters'
@@ -37,6 +39,7 @@ import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
+import { normalizeGatewayReasoning } from './utils/reasoning'
 
 const logger = loggerService.withContext('ProxyStreamService')
 
@@ -213,8 +216,22 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
   const streamOptions = converter.extractStreamOptions(effectiveParams)
 
   // Provider options (reasoning/thinking) use the same enabled provider resolved above.
-  const extractedProviderOptions =
-    converter.extractProviderOptions(provider, model, effectiveParams, streamOptions.maxOutputTokens) ?? {}
+  const reasoningProfile = model.reasoningOverrides
+    ? providerRegistryService.resolveReasoningProfile(
+        provider,
+        model,
+        resolveEffectiveEndpoint(provider, model).endpointType
+      )
+    : undefined
+  const internalSelection = isInternalRequest ? config.requestHeaders?.get(REASONING_SELECTION_HEADER) : undefined
+  const configuredReasoning = reasoningProfile?.overrides
+    ? internalSelection
+      ? { kind: 'selection' as const, value: ReasoningEffortOptionSchema.parse(internalSelection) }
+      : normalizeGatewayReasoning(inputFormat, effectiveParams)
+    : undefined
+  const extractedProviderOptions = reasoningProfile?.overrides
+    ? {}
+    : (converter.extractProviderOptions(provider, model, effectiveParams, streamOptions.maxOutputTokens) ?? {})
   const fastModeProviderOptions = applyFastModeToProviderOptions(
     provider,
     model,
@@ -229,6 +246,7 @@ export async function processMessage(config: MessageConfig): Promise<Response> {
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
   const callOverrides: CallOverrides = {
     ...streamOptions,
+    ...(configuredReasoning ? { reasoning: configuredReasoning } : {}),
     ...(tools ? { tools } : {}),
     ...(Object.keys(providerOptions).length > 0 ? { providerOptions } : {})
   }

@@ -19,8 +19,7 @@ narrows the model's controls or uses a different wire shape.
 ## Non-goals
 
 - No arbitrary JSONPath, expression language, or user-authored parameter template.
-- No provider wire profile in SQLite, DataApi, renderer state, or user-provider configuration.
-- No custom-model reasoning-control editor in the model drawer.
+- No executable provider wire profile in SQLite, DataApi, renderer state, or user-provider configuration. Closed user intent is stored separately from inferred model metadata.
 - No user-selectable `reasoningFormatType` in the custom-provider connection drawer.
 - No runtime request serializer that identifies a model with regular expressions.
 - No compatibility dual-write for legacy `model.reasoning.type` or endpoint `reasoningFormatType` fields.
@@ -75,6 +74,28 @@ speaks the budget thinking dialect. Effort-capability and dialect are independen
 The runtime model exposes `selectableEfforts`, derived during registry enrichment. This is the only effort list the
 renderer consumes. UI helpers add `default`; they do not inspect model IDs, provider IDs, endpoint formats, or
 adapter families.
+
+### User reasoning overrides
+
+`user_model.reasoningOverrides` stores nullable, strict schema-derived intent for one provider/model pair.
+Model-wide fields are inherited by endpoint-specific fields. Lists, maps, Auto, budgets and shape objects are atomic:
+omitted PATCH fields stay unchanged; `null` removes an explicit field, endpoint, or entire configuration.
+Registry refresh never replaces this column. Model reads report invalid retained configuration, while sends revalidate
+against the actual endpoint. Writes validate every enabled reasoning endpoint in the same transaction as the patch.
+
+The model drawer offers levels, one-step mappings, Off/Auto and applicable token budgets. Advanced format choices
+are endpoint-specific: Chat offers flat effort, nested effort and a template switch with an explicit flag; Anthropic
+has adaptive/budget; Gemini has level/budget. Responses and Ollama keep their protocol format. Formats cannot be
+mixed with incompatible parameters, and inherited native always-on/between-tools policies remain internal.
+
+`provider.preview_reasoning` is a local IpcApi read, not a DataApi resource or network probe. It resolves an unsaved
+patch with the same main-process profile/interpreter and reports the effective selection, field sources and expected
+reasoning body fragment. This describes local encoding, not server acceptance.
+
+Explicit maps precede exact membership and nearest concrete-tier selection. Default, Off and Auto are modes, never
+nearest-tier candidates or mapping targets. With overrides, the stored/queued selection stays intact; the renderer
+projects its displayed value and the request interpreter resolves the execution value. A suppressed or disabled
+reasoning capability retains configuration without emitting reasoning fields.
 
 ### Endpoint wire profile
 
@@ -195,7 +216,7 @@ fields override their intrinsic counterparts individually. This lets an endpoint
 without putting provider protocol facts on the creator model.
 
 Unknown/custom models may still receive intrinsic controls from model-ID enrichment, but their requests use only the
-endpoint's standard protocol. Non-standard fields require a registry contract or explicit custom parameters; the
+endpoint's standard protocol. Non-standard fields require a registry contract, a supported explicit reasoning format, or custom parameters; the
 standard Responses summary field remains off unless its endpoint explicitly opts in.
 
 ## Registry generation contract
@@ -261,13 +282,16 @@ request snapshot + assistant fallback
 `buildAgentParams` resolves the endpoint, adapter, `aiSdkProviderId`, and wire profile once and stores them in the
 request scope. Later builders consume that scope rather than repeating adapter or profile inference.
 
-The merge order is:
+Without active user reasoning overrides, the merge order is:
 
 ```text
 profile-generated parameters < assistant customParameters < request callOverrides
 ```
 
-This lets explicit per-call input win without allowing stale assistant persistence to override the current send.
+With active overrides, the resolved invocation owns reasoning fields. Conflicting raw assistant or call parameters
+fail locally with their source and field; equivalent aliases are removed before merging so they cannot reintroduce
+another format. Unrelated parameters keep their existing precedence. Explicit Chat formats also use the existing
+post-serialization body passthrough to preserve known fields that an SDK option schema would otherwise drop.
 
 ## Native AI SDK path
 
@@ -341,7 +365,16 @@ Pending turns store the selection beside the user message. The deprecated token-
 `setMaxThinkingTokens` mechanism is not used.
 
 When Claude Code runs through the internal gateway, the Claude SDK still sends Anthropic-native fields. The gateway
-normalizes them and applies the destination provider profile.
+normalizes them and applies the destination provider profile. For active overrides, internal Agent requests carry
+the frozen canonical selection in `x-cherry-reasoning-selection`, avoiding loss through the Agent SDK's narrower
+vocabulary. Only the authenticated internal route consumes this header. Public Gateway numeric budgets remain
+numeric until the destination invocation clamps them against its legal range and output limit.
+
+Pi and Claude direct transports reject active reasoning overrides before sending; they do not silently reroute.
+The explicit compatibility formats currently support OpenAI/compatible Chat adapters, Anthropic, Google and Google
+Vertex. Unsupported adapter/format combinations fail validation. A safe request-correlated trace records the
+requested and effective selection, endpoint/adapter, contributing field names and reasoning emissions, excluding
+prompts, credentials, user URLs and summary text.
 
 ## Adding or changing reasoning support
 
@@ -379,7 +412,7 @@ normalizes them and applies the destination provider profile.
 - Every UI-visible selection produces an invocation or is intentionally omitted by the resolved profile.
 - Request snapshots win over assistant defaults.
 - Queue and steer entries retain their submission-time selection.
-- Profile output loses to assistant custom parameters, which lose to call overrides.
+- Without overrides, profile output loses to assistant custom parameters and then call overrides; active overrides reject conflicting reasoning fields.
 - The emission encoder contains no model/provider detection.
 - API Gateway and Standard Chat use the same resolver.
 - Agent Session rebuilds before applying a changed connection-frozen selection.

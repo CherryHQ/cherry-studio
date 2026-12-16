@@ -744,7 +744,9 @@ const ChatComposerInner = ({
       if (!nextModel) return
       if (!assistant) return
 
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
+      const nextReasoningEffort = nextModel.reasoningOverrides
+        ? reasoningEffort
+        : resolveReasoningEffortForModel(nextModel, reasoningEffort)
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: assistant.id,
@@ -1492,7 +1494,9 @@ const ChatComposerInner = ({
             : undefined,
           reasoningEffort:
             assistantId && speedControlModel
-              ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort)
+              ? speedControlModel.reasoningOverrides
+                ? reasoningEffort
+                : resolveSupportedReasoningEffort(speedControlModel, reasoningEffort)
               : assistantId
                 ? reasoningEffort
                 : 'default',
@@ -1741,7 +1745,9 @@ const ChatComposerInner = ({
             : {
                 reasoningEffort:
                   assistantId && speedControlModel
-                    ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort)
+                    ? speedControlModel.reasoningOverrides
+                      ? reasoningEffort
+                      : resolveSupportedReasoningEffort(speedControlModel, reasoningEffort)
                     : assistantId
                       ? reasoningEffort
                       : 'default',

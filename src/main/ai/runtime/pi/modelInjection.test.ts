@@ -1728,3 +1728,19 @@ describe('Responses summary permission through production materialization', () =
     }
   })
 })
+
+it('rejects a direct Pi transport that cannot enforce the model reasoning override', () => {
+  const provider = makeProvider({
+    id: 'anthropic',
+    presetProviderId: 'anthropic',
+    defaultChatEndpoint: 'anthropic-messages'
+  })
+  const model = makeModel({
+    id: 'anthropic::claude-opus-4-8',
+    providerId: 'anthropic',
+    apiModelId: 'claude-opus-4-8',
+    capabilities: ['reasoning'],
+    reasoningOverrides: { model: { levels: ['high'] } }
+  })
+  expect(() => buildPiProviderInjection(provider, model, REAL_KEY)).toThrow('cannot apply model reasoning overrides')
+})

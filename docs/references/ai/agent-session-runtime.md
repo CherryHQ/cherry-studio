@@ -906,6 +906,10 @@ transcript's user-visible history, or the renderer. Direct Anthropic requests do
 not enter the gateway, and external gateway requests remain unchanged so their
 callers can intentionally use assistant prefill.
 
+## Model reasoning overrides
+
+Model reasoning overrides participate in connection reuse: changed effective configuration invalidates a warm connection. Claude checks its primary, plan, and small model slots. Native direct transports reject active overrides they cannot enforce; existing Gateway routes carry the submitted selection to the shared request builder. Configuration does not automatically change the selected transport. See [Reasoning control](../../../packages/provider-registry/docs/reasoning-control.md#user-reasoning-overrides) for formats and validation.
+
 ## Native resume failures
 
 Claude Code surfaces native resume failures, including missing conversations and

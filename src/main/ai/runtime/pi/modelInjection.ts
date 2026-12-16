@@ -186,6 +186,11 @@ export function buildPiProviderInjection(
   const baseUrl = isCodexProviderId(provider.id)
     ? formatApiHost(resolvedEndpoint.baseUrl, false)
     : projectPiGatewayBaseUrl(provider, api, formatPiBaseUrl(resolvedEndpoint.baseUrl, api))
+  if (providerRegistryService.resolveReasoningProfile(provider, model, resolvedEndpoint.endpointType).overrides) {
+    throw new Error(
+      'Pi direct transport cannot apply model reasoning overrides. Use a model routed through the internal gateway or reset its reasoning overrides.'
+    )
+  }
   const modelId = getRawModelId(model)
   const modelConfig = buildPiModelConfig(provider, model, modelId, api, resolvedEndpoint.endpointType)
 

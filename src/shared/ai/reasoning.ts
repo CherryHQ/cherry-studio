@@ -4,6 +4,9 @@ import type { Model, RuntimeReasoning } from '@shared/data/types/model'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { isReasoningModel } from '@shared/utils/model'
 
+/** Internal agent-to-gateway intent, before the agent SDK narrows its own vocabulary. */
+export const REASONING_SELECTION_HEADER = 'x-cherry-reasoning-selection'
+
 type BudgetEffort = Exclude<ReasoningEffortOption, 'default' | 'none' | 'auto'>
 
 const EFFORT_RATIO: Record<BudgetEffort, number> = {
@@ -64,7 +67,19 @@ export function resolveReasoningEffortForModel(
 ): ReasoningEffortOption | undefined {
   const supportedOptions = deriveThinkingOptions(model)
   if (!supportedOptions?.some((option) => option !== 'default')) return undefined
+  if (currentEffort && currentEffort !== 'default' && currentEffort !== 'none' && currentEffort !== 'auto') {
+    currentEffort = model.reasoning?.effectiveOverrides?.effortMap?.[currentEffort] ?? currentEffort
+  }
   if (currentEffort && supportedOptions.includes(currentEffort)) return currentEffort
+  if (model.reasoning?.effectiveOverrides && currentEffort !== undefined) {
+    if (currentEffort === 'default' || currentEffort === 'none' || currentEffort === 'auto') return 'default'
+    return (
+      nearestThinkingOption(
+        currentEffort,
+        supportedOptions.filter((value) => value !== 'none' && value !== 'auto')
+      ) ?? 'default'
+    )
+  }
   if (currentEffort !== undefined) return nearestThinkingOption(currentEffort, supportedOptions) ?? supportedOptions[0]
   return supportedOptions[0]
 }
@@ -94,10 +109,13 @@ export function resolveBudgetTokens(
   reasoning: RuntimeReasoning | undefined,
   maxTokens?: number
 ): number | undefined {
-  const limits = reasoning?.thinkingTokenLimits
+  const limits = reasoning?.effectiveOverrides?.budget ?? reasoning?.thinkingTokenLimits
   const effort = resolveBudgetEffort(selection, reasoning)
   if (limits?.min == null || limits.max == null || effort === undefined) return undefined
-  return computeBudgetTokens({ min: limits.min, max: limits.max }, EFFORT_RATIO[effort], maxTokens)
+  const override = reasoning?.effectiveOverrides?.budget
+  const explicit = override?.byLevel?.[effort] ?? (selection === 'auto' ? override?.default : undefined)
+  const budget = explicit ?? computeBudgetTokens({ min: limits.min, max: limits.max }, EFFORT_RATIO[effort], maxTokens)
+  return override ? Math.min(override.max, Math.max(override.min, budget)) : budget
 }
 
 /** Reverse a fixed thinking budget to the closest shared effort tier. */

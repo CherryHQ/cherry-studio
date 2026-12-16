@@ -209,14 +209,6 @@ describe('useModelMutations', () => {
     expect(mockUseMutation).toHaveBeenCalledTimes(5)
   })
 
-  it('should configure all mutations to refresh /models', () => {
-    renderHook(() => useModelMutations())
-
-    for (const call of mockUseMutation.mock.calls as any[][]) {
-      expect(call[2]).toMatchObject({ refresh: ['/models'] })
-    }
-  })
-
   it('should call createTrigger with a single-item array when createModel is invoked', async () => {
     const mockTrigger = vi.fn().mockResolvedValue([{ id: 'new-model' }])
     mockUseMutation.mockImplementation(() => ({

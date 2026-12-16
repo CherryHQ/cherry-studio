@@ -42,7 +42,14 @@ function resolveProviderReasoningContext(
     aiSdkProviderId: resolveAiSdkProviderId(provider, endpointType),
     endpointType,
     invocationModel: reasoningProfile.support
-      ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
+      ? {
+          ...model,
+          reasoning: projectRuntimeReasoning(
+            reasoningProfile.support,
+            reasoningProfile.wire,
+            reasoningProfile.overrides
+          )
+        }
       : model,
     providerOptionsKey: resolveEndpointProviderOptionsKey(provider, resolvedEndpoint),
     reasoningProfile

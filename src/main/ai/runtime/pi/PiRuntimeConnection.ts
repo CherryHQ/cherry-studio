@@ -51,6 +51,7 @@ import {
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
+import { REASONING_SELECTION_HEADER } from '@shared/ai/reasoning'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -241,6 +242,12 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     this.mcpServerSnapshots = initialSnapshot.mcpServerSnapshots
     this.disabledTools = normalizeDisabledTools(agent.disabledTools, initialSnapshot)
     const injection = await resolveInjection(initialSnapshot)
+    if (injection.usageCapture.owner === 'provider-calls' && initialSnapshot.model.reasoningOverrides) {
+      injection.providerConfig.headers = {
+        ...injection.providerConfig.headers,
+        [REASONING_SELECTION_HEADER]: this.input.reasoningEffort ?? 'default'
+      }
+    }
     this.modelId = injection.modelId
     this._usageCapture = injection.usageCapture
 
@@ -603,7 +610,9 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
 
     if (
       snapshot.signature !== this.connectionSignature ||
-      resolvePiThinkingLevel(input.reasoningEffort) !== resolvePiThinkingLevel(this.input.reasoningEffort)
+      (snapshot.model.reasoningOverrides
+        ? (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default')
+        : resolvePiThinkingLevel(input.reasoningEffort) !== resolvePiThinkingLevel(this.input.reasoningEffort))
     ) {
       return 'rebuild'
     }

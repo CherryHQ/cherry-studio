@@ -40,6 +40,8 @@ import {
   SERVER_TOOL
 } from '@cherrystudio/provider-registry'
 
+import { ReasoningOverridesSchema, ReasoningParameterOverridesSchema } from './reasoningOverrides'
+
 // Re-export const objects for consumers
 export {
   CANONICAL_PARAM_KEY,
@@ -257,7 +259,9 @@ export const ReasoningConfigSchema = z.object({
 export type ReasoningConfig = z.infer<typeof ReasoningConfigSchema>
 
 /** Runtime form: renderer choices are always materialized, even when empty. */
-export const RuntimeReasoningSchema = ReasoningConfigSchema.required({ selectableEfforts: true })
+export const RuntimeReasoningSchema = ReasoningConfigSchema.required({ selectableEfforts: true }).extend({
+  effectiveOverrides: ReasoningParameterOverridesSchema.optional()
+})
 
 export type RuntimeReasoning = z.infer<typeof RuntimeReasoningSchema>
 
@@ -407,6 +411,8 @@ export const ModelSchema = z.object({
   supportsStreaming: z.boolean(),
   /** Reasoning configuration */
   reasoning: RuntimeReasoningSchema.optional(),
+  reasoningOverrides: ReasoningOverridesSchema.nullable().optional(),
+  reasoningConfigurationError: z.string().optional(),
   /** Whether this exact provider-model pair supports the provider's Fast transport. */
   supportsFastMode: z.boolean().optional(),
   /** Endpoint-projected request controls safe to expose to the renderer. */

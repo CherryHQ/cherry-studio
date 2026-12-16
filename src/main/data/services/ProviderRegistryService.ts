@@ -107,6 +107,13 @@ export interface ListProviderRegistryModelsOptions {
 // Registry → Runtime Model merge functions
 // ═══════════════════════════════════════════════════════════════════════════════
 
+import {
+  ReasoningParameterOverridesSchema,
+  type ReasoningEndpointOverride
+} from '@shared/data/types/reasoningOverrides'
+
+import { applyReasoningOverrides } from './utils/modelReasoning'
+
 /** Endpoints that can carry reasoning. Order is the fallback priority for picking the chat endpoint. */
 const CHAT_REASONING_ENDPOINT_PRIORITY: EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_RESPONSES,
@@ -129,6 +136,7 @@ const DEFAULT_FORMAT_BY_ENDPOINT: Partial<Record<EndpointType, ReasoningFormatTy
 }
 
 export interface ResolvedReasoningProfile {
+  overrides?: ReasoningEndpointOverride
   wireDialect?: ReasoningWireDialect
   format: ReasoningFormatType
   wire: ReasoningWireProfile
@@ -685,9 +693,15 @@ function resolveChatEndpointType(
 /** Convert proto reasoning data to the provider-neutral runtime form. */
 export function projectRuntimeReasoning(
   reasoning: ProtoReasoningSupport,
-  profile: ReasoningWireProfile
+  profile: ReasoningWireProfile,
+  overrides?: ReasoningEndpointOverride
 ): RuntimeReasoning {
   return {
+    effectiveOverrides: overrides
+      ? ReasoningParameterOverridesSchema.parse(
+          Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== 'shape'))
+        )
+      : undefined,
     controls: reasoning.controls,
     selectableEfforts: deriveSelectableEfforts(reasoning, profile),
     summaryOptions: deriveSummaryOptions(profile),
@@ -982,8 +996,16 @@ class ProviderRegistryService {
     endpointType?: EndpointType
   ): ResolvedReasoningProfile {
     const profileProvider = this.findProfileProvider(provider)
-    if (profileProvider?.modelResolution?.source === 'provider')
+    if (profileProvider?.modelResolution?.source === 'provider') {
+      if (
+        model.reasoningOverrides &&
+        (Object.keys(model.reasoningOverrides.model ?? {}).length ||
+          Object.keys(model.reasoningOverrides.endpoints ?? {}).length)
+      ) {
+        throw new Error('This provider manages reasoning itself and cannot apply model reasoning overrides')
+      }
       return resolveReasoningProfileFromRegistry({ endpointType: undefined, format: { type: 'none' } })
+    }
     const effectiveEndpoint = endpointType ?? resolveChatEndpointType(model.endpointTypes, provider.defaultChatEndpoint)
     const providerIds = Array.from(
       new Set([provider.id, profileProvider?.id, provider.presetProviderId].filter((value): value is string => !!value))
@@ -1024,7 +1046,28 @@ class ProviderRegistryService {
         ? provider.endpointConfigs?.[effectiveEndpoint]?.dialect?.reasoningSummary
         : undefined
     })
-    return { ...resolved, support }
+    const base = { ...resolved, support }
+    const effective = applyReasoningOverrides(
+      model,
+      base,
+      effectiveEndpoint,
+      support ? deriveSelectableEfforts(support, resolved.wire) : []
+    )
+    if (effective.overrides?.shape && effectiveEndpoint) {
+      const adapter = inferAdapterFamily(
+        effectiveEndpoint,
+        provider.endpointConfigs?.[effectiveEndpoint] ?? profileProvider?.endpointConfigs?.[effectiveEndpoint]
+      )
+      const allowed =
+        effectiveEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+          ? ['openai', 'openai-compatible', 'newapi', 'dashscope', 'deepseek']
+          : effectiveEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+            ? ['anthropic']
+            : ['google', 'google-vertex']
+      if (!allowed.includes(adapter))
+        throw new Error(`Reasoning format override is unsupported by ${effectiveEndpoint} adapter ${adapter}`)
+    }
+    return effective
   }
 
   /** Resolve the main-only native service-tier mapping for one request model. */
