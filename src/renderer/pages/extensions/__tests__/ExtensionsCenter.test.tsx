@@ -132,6 +132,7 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
 import { ExtensionsScanPage } from '../ExtensionsScanPage'
@@ -316,6 +317,38 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toBeInTheDocument()
     expect(within(nav).getByRole('button', { name: /^Skills\s+3$/ })).toBeInTheDocument()
     expect(within(nav).getByRole('button', { name: 'Wrapped Writer' })).toBeInTheDocument()
+  })
+
+  it.each([false, true])('exports protocol Kling from settings with builtin present: %s', async (withBuiltin) => {
+    const user = userEvent.setup()
+    const protocol = {
+      id: 'protocol',
+      name: BuiltinMcpServerNames.kling,
+      type: 'streamableHttp',
+      baseUrl: 'https://example.test/kling',
+      isActive: true,
+      installSource: 'protocol'
+    }
+    mocks.mcpServers = [protocol]
+    if (withBuiltin) {
+      mocks.mcpServers.push({
+        ...protocol,
+        id: 'builtin',
+        installSource: 'builtin',
+        baseUrl: 'https://example.test/builtin'
+      })
+    }
+    render(<ExtensionsLayout />)
+    await user.click(screen.getByTestId('extensions-settings-trigger'))
+    const button = screen.getByRole('button', { name: 'Export as JSON' })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    expect(mocks.fileSave).toHaveBeenCalledOnce()
+    const payload = JSON.parse(new TextDecoder().decode(mocks.fileSave.mock.calls[0][1]))
+    expect(payload.mcpServers).toEqual({
+      '@cherry/kling': { name: protocol.name, type: protocol.type, url: protocol.baseUrl }
+    })
+    expect(safeValidateMcpConfig(payload).success).toBe(true)
   })
 
   it('exposes runtime dependencies, ~/.agents/skills toggle, and custom MCP JSON export in the gear popover', async () => {
