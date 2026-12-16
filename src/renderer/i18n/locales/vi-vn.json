@@ -7345,6 +7345,8 @@
   "terminal.closing": "Đang đóng…",
   "terminal.copy": "Sao chép vùng chọn",
   "terminal.empty": "Tạo terminal để bắt đầu.",
+  "terminal.ended": "Phiên terminal đã kết thúc.",
+  "terminal.ended_with_code": "Phiên terminal đã kết thúc (mã thoát {{code}}).",
   "terminal.error.frame_capacity": "Màn hình vượt quá giới hạn bộ đệm. Hãy giảm kích thước terminal.",
   "terminal.error.frame_gap": "Màn hình terminal đã thay đổi. Đang đồng bộ lại.",
   "terminal.error.input_queue": "Hàng đợi nhập đã đầy. Hãy chờ trước khi nhập tiếp.",

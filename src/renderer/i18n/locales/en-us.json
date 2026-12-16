@@ -7345,6 +7345,8 @@
   "terminal.closing": "Closing…",
   "terminal.copy": "Copy selection",
   "terminal.empty": "Create a terminal to begin.",
+  "terminal.ended": "Terminal session ended.",
+  "terminal.ended_with_code": "Terminal session ended (exit code {{code}}).",
   "terminal.error.frame_capacity": "This screen exceeds the view buffer limit. Reduce the terminal size.",
   "terminal.error.frame_gap": "Terminal display changed. Resynchronizing.",
   "terminal.error.input_queue": "Input queue is full. Wait before typing again.",

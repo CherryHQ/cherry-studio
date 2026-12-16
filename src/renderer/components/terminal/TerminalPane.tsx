@@ -27,6 +27,12 @@ export function TerminalPane({
   const terminal = useTerminalResources()
   const panel = useRightPanelState()
   const resource = terminal.resources.find((item) => item.id === terminal.tabs.selectedTerminalId)
+  const exitedPty = resource?.kind === 'pty' && resource.process.kind === 'exited' ? resource.process : null
+  const newTerminalButton = (
+    <Button variant="outline" size="sm" disabled={terminal.creating} onClick={() => void terminal.create()}>
+      {t('terminal.new_terminal')}
+    </Button>
+  )
   const cleanup = terminal.cleanupTabs.find((item) => item.id === terminal.selectedCleanupId)
   const lastTerminal = terminal.tabs.terminals
     .filter((item) => !terminal.tabs.hiddenTerminalIds.includes(item.id))
@@ -84,14 +90,24 @@ export function TerminalPane({
               closing={terminal.closingIds.includes(resource.id)}
             />
           )}
+          {exitedPty && (
+            <div
+              role="status"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-1.5 text-xs text-muted-foreground">
+              <span>
+                {exitedPty.exitCode !== null && exitedPty.exitCode !== 0
+                  ? t('terminal.ended_with_code', { code: exitedPty.exitCode })
+                  : t('terminal.ended')}
+              </span>
+              {newTerminalButton}
+            </div>
+          )}
         </>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
           <TerminalSquare className="size-8" aria-hidden />
           <p>{t(terminal.tabs.selectedTerminalId ? 'terminal.unavailable' : 'terminal.empty')}</p>
-          <Button variant="outline" size="sm" disabled={terminal.creating} onClick={() => void terminal.create()}>
-            {t('terminal.new_terminal')}
-          </Button>
+          {newTerminalButton}
         </div>
       )}
     </div>
@@ -332,22 +348,24 @@ function TerminalOutput({
           )}
         </pre>
       </ScrollArea>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2">
-        {resource.kind === 'pipe' &&
-          resource.shell === 'bash' &&
-          resource.retention.kind === 'turn' &&
-          resource.process.kind === 'running' && (
-            <Button size="sm" variant="outline" onClick={() => void promote()}>
-              {t('terminal.run_background')}
+      {(resource.kind !== 'pty' || resource.process.kind !== 'exited') && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2">
+          {resource.kind === 'pipe' &&
+            resource.shell === 'bash' &&
+            resource.retention.kind === 'turn' &&
+            resource.process.kind === 'running' && (
+              <Button size="sm" variant="outline" onClick={() => void promote()}>
+                {t('terminal.run_background')}
+              </Button>
+            )}
+          {resource.cleanup !== 'confirmed' && (
+            <Button size="sm" variant="ghost" disabled={closing} onClick={onClose}>
+              {t(resource.cleanup === 'unconfirmed' ? 'terminal.retry_close' : 'terminal.stop')}
             </Button>
           )}
-        {resource.cleanup !== 'confirmed' && (
-          <Button size="sm" variant="ghost" disabled={closing} onClick={onClose}>
-            {t(resource.cleanup === 'unconfirmed' ? 'terminal.retry_close' : 'terminal.stop')}
-          </Button>
-        )}
-        <span className="ml-auto text-xs text-muted-foreground">{t('terminal.output_only')}</span>
-      </div>
+          <span className="ml-auto text-xs text-muted-foreground">{t('terminal.output_only')}</span>
+        </div>
+      )}
     </div>
   )
 }
