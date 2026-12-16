@@ -474,6 +474,33 @@ describe('ErrorDetailContent diagnostics', () => {
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
   })
 
+  it.each([422, 429])('shows and copies the saved HTTP status %i for a streaming error', async (statusCode) => {
+    const user = userEvent.setup()
+    renderErrorDetailContent({
+      error: { name: null, message: 'The provider rejected the request.', stack: null, statusCode }
+    })
+
+    await user.click(screen.getByRole('button', { name: 'View Details' }))
+    const details = within(screen.getByRole('dialog'))
+    expect(details.getByText('Status code:')).toBeVisible()
+    expect(details.getByText(String(statusCode))).toBeVisible()
+
+    await user.click(details.getByRole('button', { name: 'Copy' }))
+    expect(await navigator.clipboard.readText()).toContain(`Status code: ${statusCode}`)
+  })
+
+  it('omits a non-HTTP status code from the displayed and copied details', async () => {
+    const user = userEvent.setup()
+    renderErrorDetailContent({ error: { ...providerError, statusCode: 1001 } })
+
+    await user.click(screen.getByRole('button', { name: 'View Details' }))
+    const details = within(screen.getByRole('dialog'))
+    expect(details.queryByText('Status code:')).not.toBeInTheDocument()
+
+    await user.click(details.getByRole('button', { name: 'Copy' }))
+    expect(await navigator.clipboard.readText()).not.toContain('Status code:')
+  })
+
   it('copies the unchanged error text from the nested error details', async () => {
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
