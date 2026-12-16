@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "Ακύρωση υπαγόρευσης",
   "chat.input.dictation.action.copy_recovery": "Αντιγραφή απομαγνητοφώνησης",
   "chat.input.dictation.action.start": "Έναρξη υπαγόρευσης",
+  "chat.input.dictation.cloud_title": "Υπαγόρευση",
   "chat.input.dictation.title": "Τοπική υπαγόρευση",
   "chat.input.editing": "Επεξεργασία",
   "chat.input.editing_message": "Επεξεργασία απεσταλμένου μηνύματος",

@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "ยกเลิกการจดบันทึกเสียง",
   "chat.input.dictation.action.copy_recovery": "คัดลอกข้อความจากเสียง",
   "chat.input.dictation.action.start": "เริ่มจดบันทึกเสียง",
+  "chat.input.dictation.cloud_title": "จดบันทึกเสียง",
   "chat.input.dictation.title": "จดบันทึกเสียงในเครื่อง",
   "chat.input.editing": "กำลังแก้ไข",
   "chat.input.editing_message": "กำลังแก้ไขข้อความที่ส่งแล้ว",

@@ -42,8 +42,7 @@ import {
 } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import {
-  enumerateAudioOutputs,
-  enumerateMicrophones,
+  enumerateAudioDeviceGroups,
   subscribeMicrophoneChanges,
   type MicrophoneDevice,
   getDefaultVoiceLanguage,
@@ -180,8 +179,24 @@ function cloudStatusKey(status: StatusState): string {
   }
 }
 
+function normalizeLocaleTag(locale: string): string {
+  return locale.trim().replaceAll('_', '-').toLowerCase()
+}
+
+function localesCompatible(voiceLocale: string, targetLocale: string): boolean {
+  const candidate = normalizeLocaleTag(voiceLocale)
+  const target = normalizeLocaleTag(targetLocale)
+  if (!candidate || !target) return true
+  if (candidate === target) return true
+  const [candidateLang] = candidate.split('-')
+  const [targetLang] = target.split('-')
+  return candidateLang === targetLang && (!candidate.includes('-') || !target.includes('-'))
+}
+
 function voiceMatchesLanguage(voice: ListedVoice, language: string): boolean {
-  return voice.language === '' || (voice.languages ?? [voice.language]).includes(language)
+  if (voice.language === '') return true
+  const tags = voice.languages?.length ? voice.languages : [voice.language]
+  return tags.some((tag) => localesCompatible(tag, language))
 }
 
 function errorKey(error: boolean | string): string {
@@ -260,7 +275,7 @@ function VoiceSettings() {
   const [savedSpeed, setSpeechSpeed] = usePreference('feature.voice.speech.speed')
   const [microphoneDeviceId, setMicrophoneDeviceId] = usePreference('feature.voice.input.device_id')
   const [microphones, setMicrophones] = useState<readonly MicrophoneDevice[]>([])
-  const [audioOutputs, setAudioOutputs] = useState<Awaited<ReturnType<typeof enumerateAudioOutputs>>>([])
+  const [audioOutputs, setAudioOutputs] = useState<readonly MicrophoneDevice[]>([])
   const [microphonesFailed, setMicrophonesFailed] = useState(false)
   const [testingMicrophone, setTestingMicrophone] = useState(false)
   const [microphoneReady, setMicrophoneReady] = useState(false)
@@ -302,8 +317,10 @@ function VoiceSettings() {
   const availableRealtimeModel = realtimeModels.find(({ value }) => value === realtimeModel)?.value
   const [realtimeVoiceCatalog, setRealtimeVoiceCatalog] = useState<{
     modelId: Model['id']
-    voices: ListedVoice[]
+    voices?: ListedVoice[]
+    transientError?: boolean
   }>()
+  const [realtimeVoiceRetryTick, setRealtimeVoiceRetryTick] = useState(0)
   const realtimeVoices =
     realtimeVoiceCatalog?.modelId === availableRealtimeModel ? realtimeVoiceCatalog?.voices : undefined
   const asrInstallationStatus = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) =>
@@ -680,12 +697,16 @@ function VoiceSettings() {
     }
   }, [effectiveRecognitionModel, recognitionDescriptor, queryRevision])
 
+  const speechModelAvailable = speechIsCloud
+    ? Boolean(cloudSpeechOption)
+    : Boolean(configuredSpeechModel && models.some((model) => model.id === configuredSpeechModel))
+
   useEffect(() => {
     if (installingRecognitionLocaleRef.current) return
     let current = true
     setVoices([])
     setVoicesLoading(false)
-    if (configuredSpeechModel && (speechIsCloud || models.some((model) => model.id === configuredSpeechModel))) {
+    if (configuredSpeechModel && speechModelAvailable) {
       setVoicesLoading(true)
       const inspection = voiceService.listVoices(configuredSpeechModel)
       trackSettingsInspection(pendingSettingsInspectionsRef.current, inspection)
@@ -703,7 +724,13 @@ function VoiceSettings() {
     return () => {
       current = false
     }
-  }, [cloudSpeechOption, configuredSpeechModel, models, queryRevision, speechIsCloud])
+  }, [configuredSpeechModel, queryRevision, speechModelAvailable])
+
+  useEffect(() => {
+    if (speech.phase === 'idle' && realtimeVoiceCatalog?.transientError) {
+      setRealtimeVoiceRetryTick((tick) => tick + 1)
+    }
+  }, [speech.phase, realtimeVoiceCatalog?.transientError])
 
   useEffect(() => {
     if (installingRecognitionLocaleRef.current) return
@@ -718,34 +745,37 @@ function VoiceSettings() {
       })
       .catch((error) => {
         logger.warn('Realtime voice catalog query failed', { error })
-        if (current) setRealtimeVoiceCatalog({ modelId: availableRealtimeModel, voices: [] })
+        const transientError =
+          error instanceof VoiceDomainError && (error.reason === 'busy' || error.reason === 'aborted')
+        if (current) {
+          setRealtimeVoiceCatalog(
+            transientError
+              ? { modelId: availableRealtimeModel, transientError: true }
+              : { modelId: availableRealtimeModel, voices: [] }
+          )
+        }
       })
     return () => {
       current = false
     }
-  }, [availableRealtimeModel, queryRevision])
+  }, [availableRealtimeModel, queryRevision, realtimeVoiceRetryTick])
 
   useEffect(() => {
     let disposed = false
-    let outputQueryGeneration = 0
     const refresh = () => {
       const query = ++microphoneQueryGeneration.current
-      const outputQuery = ++outputQueryGeneration
-      void enumerateMicrophones()
-        .then((devices) => {
+      void enumerateAudioDeviceGroups()
+        .then(({ microphones: inputs, outputs }) => {
           if (disposed || query !== microphoneQueryGeneration.current) return
-          setMicrophones(devices)
+          setMicrophones(inputs)
+          setAudioOutputs(outputs)
           setMicrophonesFailed(false)
         })
         .catch(() => {
-          if (!disposed && query === microphoneQueryGeneration.current) setMicrophonesFailed(true)
-        })
-      void enumerateAudioOutputs()
-        .then((devices) => {
-          if (!disposed && outputQuery === outputQueryGeneration) setAudioOutputs(devices)
-        })
-        .catch(() => {
-          if (!disposed && outputQuery === outputQueryGeneration) setAudioOutputs([])
+          if (!disposed && query === microphoneQueryGeneration.current) {
+            setMicrophonesFailed(true)
+            setAudioOutputs([])
+          }
         })
     }
     refresh()
@@ -1426,7 +1456,11 @@ function VoiceSettings() {
             max={speedRange.max}
             step={0.1}
             value={speechSpeed}
-            onBlur={(value) => savePreference(() => setSpeechSpeed(value ?? 1))}
+            onBlur={(value) => {
+              const next = value ?? 1
+              if (next === speechSpeed) return
+              savePreference(() => setSpeechSpeed(next))
+            }}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />

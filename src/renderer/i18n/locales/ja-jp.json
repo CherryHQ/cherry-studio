@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "音声入力をキャンセル",
   "chat.input.dictation.action.copy_recovery": "文字起こしをコピー",
   "chat.input.dictation.action.start": "音声入力を開始",
+  "chat.input.dictation.cloud_title": "音声入力",
   "chat.input.dictation.title": "ローカル音声入力",
   "chat.input.editing": "編集",
   "chat.input.editing_message": "送信済みメッセージの編集",

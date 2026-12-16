@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "Anulează dictarea",
   "chat.input.dictation.action.copy_recovery": "Copiază transcrierea",
   "chat.input.dictation.action.start": "Începe dictarea",
+  "chat.input.dictation.cloud_title": "Dictare",
   "chat.input.dictation.title": "Dictare locală",
   "chat.input.editing": "Editare",
   "chat.input.editing_message": "Editarea mesajului trimis",

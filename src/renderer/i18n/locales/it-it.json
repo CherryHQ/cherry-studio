@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "Annulla dettatura",
   "chat.input.dictation.action.copy_recovery": "Copia trascrizione",
   "chat.input.dictation.action.start": "Avvia dettatura",
+  "chat.input.dictation.cloud_title": "Detta",
   "chat.input.dictation.title": "Detta localmente",
   "chat.input.editing": "Modifica in corso",
   "chat.input.editing_message": "Modifica del messaggio inviato",

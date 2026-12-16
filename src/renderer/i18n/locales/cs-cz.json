@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "Zrušit diktování",
   "chat.input.dictation.action.copy_recovery": "Kopírovat přepis",
   "chat.input.dictation.action.start": "Spustit diktování",
+  "chat.input.dictation.cloud_title": "Diktovat",
   "chat.input.dictation.title": "Místní diktování",
   "chat.input.editing": "Úprava",
   "chat.input.editing_message": "Úprava odeslané zprávy",

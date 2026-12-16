@@ -882,6 +882,7 @@
   "chat.input.dictation.action.cancel": "Отменить диктовку",
   "chat.input.dictation.action.copy_recovery": "Копировать расшифровку",
   "chat.input.dictation.action.start": "Начать диктовку",
+  "chat.input.dictation.cloud_title": "Диктовка",
   "chat.input.dictation.title": "Локальная диктовка",
   "chat.input.editing": "Редактирование",
   "chat.input.editing_message": "Редактирование отправленного сообщения",

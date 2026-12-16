@@ -882,6 +882,7 @@
   "chat.input.dictation.action.cancel": "Anuluj dyktowanie",
   "chat.input.dictation.action.copy_recovery": "Kopiuj transkrypcję",
   "chat.input.dictation.action.start": "Rozpocznij dyktowanie",
+  "chat.input.dictation.cloud_title": "Dyktuj",
   "chat.input.dictation.title": "Dyktuj lokalnie",
   "chat.input.editing": "Edycja",
   "chat.input.editing_message": "Edycja wysłanej wiadomości",

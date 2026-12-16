@@ -226,4 +226,11 @@ describe('Notes dictation integration', () => {
 
     await waitFor(() => expect(screen.getByLabelText('saved draft')).toHaveTextContent('recovered text'))
   })
+
+  it('uses a non-local dictation label when a cloud recognition model is selected', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'openai::whisper-1')
+    render(<Note />)
+    expect(await screen.findByRole('button', { name: 'Dictate' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Dictate locally' })).toBeNull()
+  })
 })

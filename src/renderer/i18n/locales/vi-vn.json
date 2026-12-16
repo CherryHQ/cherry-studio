@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "Hủy đọc chính tả",
   "chat.input.dictation.action.copy_recovery": "Sao chép bản chép lời",
   "chat.input.dictation.action.start": "Bắt đầu đọc chính tả",
+  "chat.input.dictation.cloud_title": "Đọc chính tả",
   "chat.input.dictation.title": "Đọc chính tả cục bộ",
   "chat.input.editing": "Chỉnh sửa",
   "chat.input.editing_message": "Chỉnh sửa tin nhắn đã gửi",

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Input } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
-import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
+import { useDictationEnabled, useDictationTitleKey } from '@renderer/hooks/useDictationEnabled'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
@@ -71,6 +71,7 @@ const InputBar = ({
   const localInputRef = useRef<HTMLInputElement>(null)
   const resolvedInputRef = inputRef ?? localInputRef
   const enabled = useDictationEnabled()
+  const dictationTitleKey = useDictationTitleKey()
   const { t } = useTranslation()
   const { setTimeoutTimer } = useTimer()
   const dictation = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
@@ -136,7 +137,7 @@ const InputBar = ({
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={t('chat.input.dictation.title')}
+          aria-label={t(dictationTitleKey)}
           disabled={loading}
           onClick={startDictation}>
           <Mic className="size-4" />

@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "받아쓰기 취소",
   "chat.input.dictation.action.copy_recovery": "변환된 텍스트 복사",
   "chat.input.dictation.action.start": "받아쓰기 시작",
+  "chat.input.dictation.cloud_title": "받아쓰기",
   "chat.input.dictation.title": "로컬 받아쓰기",
   "chat.input.editing": "편집 중",
   "chat.input.editing_message": "보낸 메시지 편집 중",

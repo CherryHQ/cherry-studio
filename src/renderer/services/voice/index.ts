@@ -33,5 +33,10 @@ export type { ReadTextAloudInput } from './manualPlayback'
 export { autoReadService } from './AutoReadService'
 export type { AutoReadCompletion, AutoReadResult } from './AutoReadService'
 
-export { enumerateAudioOutputs, enumerateMicrophones, subscribeMicrophoneChanges } from './microphoneDevices'
+export {
+  enumerateAudioDeviceGroups,
+  enumerateAudioOutputs,
+  enumerateMicrophones,
+  subscribeMicrophoneChanges
+} from './microphoneDevices'
 export type { MicrophoneDevice } from './microphoneDevices'

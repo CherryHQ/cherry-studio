@@ -30,6 +30,7 @@ const voice = vi.hoisted(() => ({
 
 vi.mock('@renderer/services/voice', async () => ({
   getDefaultVoiceLanguage: (await import('@renderer/services/voice/voiceLanguage')).getDefaultVoiceLanguage,
+  enumerateAudioDeviceGroups: async () => ({ microphones: [], outputs: [] }),
   enumerateAudioOutputs: async () => [],
   enumerateMicrophones: async () => [],
   subscribeMicrophoneChanges: () => () => undefined,

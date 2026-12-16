@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "Cancelar ditado",
   "chat.input.dictation.action.copy_recovery": "Copiar transcrição",
   "chat.input.dictation.action.start": "Iniciar ditado",
+  "chat.input.dictation.cloud_title": "Ditar",
   "chat.input.dictation.title": "Ditar localmente",
   "chat.input.editing": "Edição",
   "chat.input.editing_message": "A editar mensagem enviada",

@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "Dikteyi iptal et",
   "chat.input.dictation.action.copy_recovery": "Dökümü kopyala",
   "chat.input.dictation.action.start": "Dikteyi başlat",
+  "chat.input.dictation.cloud_title": "Dikte",
   "chat.input.dictation.title": "Yerel dikte",
   "chat.input.editing": "Düzenleniyor",
   "chat.input.editing_message": "Gönderilen mesaj düzenleniyor",

@@ -73,6 +73,13 @@ const voice = vi.hoisted(() => {
 vi.mock('@renderer/services/voice', async () => ({
   VoiceDomainError: (await import('@renderer/services/voice/VoiceService')).VoiceDomainError,
   getDefaultVoiceLanguage: (await import('@renderer/services/voice/voiceLanguage')).getDefaultVoiceLanguage,
+  enumerateAudioDeviceGroups: async () => {
+    const [microphones, outputs] = await Promise.all([
+      voice.enumerateMicrophones(),
+      (await import('@renderer/services/voice/microphoneDevices')).enumerateAudioOutputs().catch(() => [])
+    ])
+    return { microphones, outputs }
+  },
   enumerateAudioOutputs: (await import('@renderer/services/voice/microphoneDevices')).enumerateAudioOutputs,
   enumerateMicrophones: voice.enumerateMicrophones,
   subscribeMicrophoneChanges: (await import('@renderer/services/voice/microphoneDevices')).subscribeMicrophoneChanges,
@@ -341,16 +348,56 @@ describe('VoiceSettings', () => {
     await user.keyboard('{Escape}')
   })
 
-  it('resolves an inherited speed within ElevenLabs bounds without overwriting local speech preferences', async () => {
+  it('resolves an inherited speed within ElevenLabs bounds without overwriting local speech preferences even after blur', async () => {
     const model = providerModel('elevenlabs', 'eleven_flash_v2_5', 'Flash', [MODEL_CAPABILITY.AUDIO_GENERATION])
     setProviderCatalog([provider('elevenlabs', 'ElevenLabs')], [model])
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.speech.model_id', model.id)
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.speech.speed', 2)
+    const user = userEvent.setup()
     render(<VoiceSettings />)
     await waitFor(() =>
       expect(voice.resolveSpeech).toHaveBeenCalledWith(expect.objectContaining({ modelId: model.id, speed: 1.2 }))
     )
+    const speedInput = screen.getByRole('spinbutton', { name: 'Speech speed' })
+    await user.click(speedInput)
+    await user.tab()
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.speech.speed')).toBe(2)
+  })
+
+  it('matches generic en cloud voices against en-US speech language and recovers realtime voices after transient busy', async () => {
+    const elModel = providerModel('elevenlabs', 'eleven_flash_v2_5', 'Flash', [MODEL_CAPABILITY.AUDIO_GENERATION])
+    setProviderCatalog([provider('elevenlabs', 'ElevenLabs'), openai], [elModel, realtime])
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.voice.speech.model_id': elModel.id,
+      'feature.voice.speech.language': 'en-US',
+      'feature.voice.realtime.model_id': realtime.id
+    })
+    let realtimeCalls = 0
+    voice.listVoices.mockImplementation(async (modelId) => {
+      if (modelId === elModel.id) return [{ id: 'custom-en', name: 'Sarah', language: 'en' }]
+      if (modelId === realtime.id) {
+        realtimeCalls += 1
+        if (realtimeCalls === 1) throw new VoiceDomainError('busy')
+        return [{ id: 'cedar', name: 'Cedar', language: '' }]
+      }
+      return []
+    })
+    voice.speech = { phase: 'playing', progress: { completed: 0, total: 1 } }
+    const user = userEvent.setup()
+    render(<VoiceSettings />)
+    const speechVoiceSelect = screen.getByRole('combobox', { name: 'Speech voice' })
+    await user.click(speechVoiceSelect)
+    expect(await screen.findByRole('option', { name: 'Sarah' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    // Once active speech returns to idle, the transient busy failure retries and populates realtime voices.
+    act(() => {
+      voice.speech = { phase: 'idle', progress: { completed: 0, total: 0 } }
+      for (const listener of voice.speechListeners) listener()
+    })
+    const realtimeVoiceSelect = screen.getByRole('combobox', { name: 'Realtime voice' })
+    await waitFor(() => expect(realtimeVoiceSelect).toBeEnabled())
+    expect(realtimeCalls).toBe(2)
   })
 
   it('lists a language-independent cloud voice and previews it with the existing playback service', async () => {

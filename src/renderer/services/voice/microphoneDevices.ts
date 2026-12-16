@@ -12,6 +12,21 @@ async function enumerateAudioDevices(kind: 'audioinput' | 'audiooutput') {
     .map(({ deviceId, label }) => ({ deviceId, label }))
 }
 
+export async function enumerateAudioDeviceGroups(): Promise<{
+  readonly microphones: readonly MicrophoneDevice[]
+  readonly outputs: readonly MicrophoneDevice[]
+}> {
+  const devices = await navigator.mediaDevices.enumerateDevices()
+  const microphones: MicrophoneDevice[] = []
+  const outputs: MicrophoneDevice[] = []
+  for (const device of devices) {
+    if (!device.deviceId || device.deviceId === 'default') continue
+    if (device.kind === 'audioinput') microphones.push({ deviceId: device.deviceId, label: device.label })
+    else if (device.kind === 'audiooutput') outputs.push({ deviceId: device.deviceId, label: device.label })
+  }
+  return { microphones, outputs }
+}
+
 export function enumerateMicrophones(): Promise<readonly MicrophoneDevice[]> {
   return enumerateAudioDevices('audioinput')
 }

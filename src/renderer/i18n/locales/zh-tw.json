@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "取消聽寫",
   "chat.input.dictation.action.copy_recovery": "複製轉寫文字",
   "chat.input.dictation.action.start": "開始聽寫",
+  "chat.input.dictation.cloud_title": "語音聽寫",
   "chat.input.dictation.title": "本機聽寫",
   "chat.input.editing": "編輯",
   "chat.input.editing_message": "編輯已傳送的訊息",

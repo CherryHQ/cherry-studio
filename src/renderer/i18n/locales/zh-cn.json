@@ -868,6 +868,7 @@
   "chat.input.dictation.action.cancel": "取消听写",
   "chat.input.dictation.action.copy_recovery": "复制转写文本",
   "chat.input.dictation.action.start": "开始听写",
+  "chat.input.dictation.cloud_title": "语音听写",
   "chat.input.dictation.title": "本地听写",
   "chat.input.editing": "编辑中",
   "chat.input.editing_message": "正在编辑已发送消息",
