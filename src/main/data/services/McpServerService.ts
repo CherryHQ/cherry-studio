@@ -6,7 +6,7 @@
  * - Listing with optional filters (isActive, type)
  */
 
-import { and, asc, eq, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
@@ -143,11 +143,32 @@ export class McpServerService {
   }
 
   listBySourcePluginIdTx(tx: DbOrTx, sourcePluginId: string): McpServer[] {
+    const targetIds = pluginComponentService.listByPluginAndKindTx(tx, sourcePluginId, 'mcp').map((c) => c.targetId)
+    const predicate =
+      targetIds.length > 0
+        ? or(inArray(mcpServerTable.id, targetIds), eq(mcpServerTable.sourcePluginId, sourcePluginId))
+        : eq(mcpServerTable.sourcePluginId, sourcePluginId)
     const rows = this.selectWithComponent(tx)
-      .where(or(eq(pluginComponentTable.pluginId, sourcePluginId), eq(mcpServerTable.sourcePluginId, sourcePluginId)))
+      .where(predicate)
       .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
       .all()
     return rows.map((row) => rowToMcpServer(row.server, row.component))
+  }
+
+  listPluginServerRefs(): Array<{ id: string; reference: string | null; sourcePluginId: string }> {
+    const rows = this.db
+      .select({
+        id: mcpServerTable.id,
+        reference: mcpServerTable.reference,
+        sourcePluginId: mcpServerTable.sourcePluginId
+      })
+      .from(mcpServerTable)
+      .where(isNotNull(mcpServerTable.sourcePluginId))
+      .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
+      .all()
+    return rows.filter((row): row is { id: string; reference: string | null; sourcePluginId: string } =>
+      Boolean(row.sourcePluginId)
+    )
   }
 
   findByConfig(

@@ -131,8 +131,10 @@ Extracted text is bounded so multi-turn context stays in control:
   - tool-capable model: `[truncated N/total — call read_file("name", offset=N) for more]`
   - otherwise: `[truncated N/total]`
 
-When a context window is known, system text, tools, history, and native media
-are priced first. Attachments share the remaining request budget. A worker
+The request uses the smaller of the model or provider's `maxInputTokens` and
+the context window after reserving output tokens. If only one limit is known,
+that limit applies. After a safety margin and the cost of system text, tools,
+history, and native media, attachments share the remaining budget. A worker
 prices attachment bodies by UTF-8 byte length as a conservative token bound;
 small files fit whole and larger files share the remainder. It selects a
 Unicode-safe fitting prefix without whole-body BPE or repeated prefix counting.

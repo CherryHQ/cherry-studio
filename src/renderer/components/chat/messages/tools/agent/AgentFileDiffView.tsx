@@ -6,6 +6,8 @@ const AgentFileDiffRenderer = lazy(() => import('./AgentFileDiffRenderer'))
 export interface AgentFileDiffHunk {
   oldString?: string
   newString?: string
+  oldStartLine?: number
+  newStartLine?: number
 }
 
 export function AgentFileDiffView({

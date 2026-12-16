@@ -10,6 +10,7 @@ import {
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -133,22 +134,25 @@ export function projectQwenToolCall(tool: AcpToolCallState, output?: unknown): C
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     case 'replace':
-    case 'edit':
+    case 'edit': {
+      const oldString = asString(args.old_string ?? args.oldString)
+      const newString = asString(args.new_string ?? args.newString)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.old_string ?? args.oldString) !== undefined && {
-          oldString: asString(args.old_string ?? args.oldString)
-        }),
-        ...(asString(args.new_string ?? args.newString) !== undefined && {
-          newString: asString(args.new_string ?? args.newString)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.replace_all ?? args.replaceAll) !== undefined && {
           replaceAll: asBoolean(args.replace_all ?? args.replaceAll)
         }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'run_shell_command':
     case 'shell':
     case 'bash':

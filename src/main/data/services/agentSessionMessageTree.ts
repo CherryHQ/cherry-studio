@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, inArray, lt, or, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -435,6 +435,37 @@ export function hydrateAgentSessionMessageRowsTx<
     }
     return hydratedParts ? { ...row, data: { ...row.data, parts: hydratedParts } } : row
   })
+}
+
+export function hydrateAgentSessionMessagePartRefsTx(
+  db: DbOrTx,
+  messageId: string,
+  parts: CherryMessagePart[],
+  partIds: readonly string[] | undefined,
+  shouldHydratePart: (part: CherryMessagePart) => boolean
+): CherryMessagePart[] {
+  let hydratedParts: CherryMessagePart[] | undefined
+  for (const [index, part] of parts.entries()) {
+    if (!hasDeferredResult(part) || !shouldHydratePart(part)) continue
+    const refPartId = deferredToolRefPartId(part) ?? partIds?.[index] ?? ''
+    const stored = db
+      .select({ output: toolOutputs.output })
+      .from(toolOutputs)
+      .where(
+        and(
+          eq(toolOutputs.messageId, messageId),
+          eq(toolOutputs.toolCallId, part.toolCallId),
+          or(eq(toolOutputs.partId, refPartId), eq(toolOutputs.partId, ''))
+        )
+      )
+      .orderBy(desc(toolOutputs.partId))
+      .limit(1)
+      .get()
+    if (!stored) continue
+    hydratedParts ??= [...parts]
+    hydratedParts[index] = hydrateResult(part, stored.output)
+  }
+  return hydratedParts ?? parts
 }
 
 export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string): string {

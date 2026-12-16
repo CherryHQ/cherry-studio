@@ -67,6 +67,8 @@ export interface PersistentRightPaneHostProps extends ResizableRightPaneProps {
   onDragClose?: () => void
 }
 
+const dockedPaneBackground = 'bg-[color:var(--shell-conversation-surface,var(--chat-message-well-solid))]'
+
 function clampRightPaneWidth(width: number, minWidth: number, maxWidth: number | undefined): number {
   return Math.min(maxWidth ?? Number.POSITIVE_INFINITY, Math.max(minWidth, Math.round(width)))
 }
@@ -320,7 +322,11 @@ export function RightPaneHost({ children, open, width = CHAT_SHELL_PANE_WIDTH, c
           transition={CHAT_SHELL_TRANSITION}
           data-ui="part:conversation-navigation"
           data-right-pane
-          className={cn('h-full min-h-0 shrink-0 overflow-hidden', className)}
+          className={cn(
+            'h-full min-h-0 shrink-0 overflow-hidden bg-[image:var(--shell-conversation-top-background,none)]',
+            dockedPaneBackground,
+            className
+          )}
           style={style}>
           <ErrorBoundary>{children}</ErrorBoundary>
         </motion.div>
@@ -601,9 +607,9 @@ export function PersistentRightPaneHost({
             composerInset === null ? undefined : ({ '--chat-composer-inset': `${composerInset}px` } as CSSProperties)
           }
           className={cn(
-            // One opaque surface in every layout: the theme's background carries alpha in dark mode,
-            // so a translucent pane both shows the chat it covers and flips colour when a phase settles.
-            'relative h-full min-h-0 overflow-hidden bg-card',
+            'relative h-full min-h-0 overflow-hidden bg-[image:var(--shell-conversation-top-background,none)]',
+            // Use the shell surface when the pane has its own space. Cover the chat in overlay phases.
+            reservesDockedSpace && !fullWidthLayout ? dockedPaneBackground : 'bg-chat-message-well-solid',
             !interactionHidden && 'pointer-events-auto',
             resizable && !fullWidthLayout && '[border-left:0.5px_solid_var(--border)]'
           )}>

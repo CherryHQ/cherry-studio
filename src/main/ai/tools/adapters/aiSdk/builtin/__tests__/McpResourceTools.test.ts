@@ -312,6 +312,111 @@ describe('mcp_resource_read', () => {
     })
   })
 
+  it('rethrows cancellation when getResource aborts instead of returning a tool error object', async () => {
+    const controller = new AbortController()
+    const abortError = new DOMException('Turn cancelled', 'AbortError')
+    listResources.mockImplementation(async (serverId) => (serverId === 's1' ? [makeResource('s1', 'x://a')] : []))
+    getResource.mockImplementation(async ({ signal }: { signal?: AbortSignal }) => {
+      controller.abort(abortError)
+      throw signal?.reason ?? abortError
+    })
+
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://a' },
+        { assistant: makeAssistant(), abortSignal: controller.signal }
+      )
+    ).rejects.toBe(abortError)
+  })
+
+  it('rethrows an AbortError from getResource even without a pre-aborted signal, while preserving non-abort read errors', async () => {
+    listResources.mockImplementation(async (serverId) => (serverId === 's1' ? [makeResource('s1', 'x://a')] : []))
+    const abortError = new DOMException('Downstream aborted', 'AbortError')
+    getResource.mockRejectedValueOnce(abortError)
+
+    await expect(callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, { assistant: makeAssistant() })).rejects.toBe(
+      abortError
+    )
+
+    getResource.mockRejectedValueOnce(new Error('connection reset'))
+    const result = (await callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, { assistant: makeAssistant() })) as {
+      error: string
+    }
+    expect(result.error).toContain('connection reset')
+  })
+
+  it('short-circuits before catalog admission, remote read, and blob persistence when aborted', async () => {
+    const preAborted = new AbortController()
+    const preReason = new Error('Already cancelled')
+    preAborted.abort(preReason)
+
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://a' },
+        { assistant: makeAssistant(), abortSignal: preAborted.signal }
+      )
+    ).rejects.toBe(preReason)
+    expect(listResources).not.toHaveBeenCalled()
+    expect(getResource).not.toHaveBeenCalled()
+
+    // Abort during catalog admission must stop before calling getResource.
+    const duringCatalog = new AbortController()
+    const catalogReason = new Error('Cancelled during catalog check')
+    listResources.mockImplementationOnce(async () => {
+      duringCatalog.abort(catalogReason)
+      return [makeResource('s1', 'x://a')]
+    })
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://a' },
+        { assistant: makeAssistant(), abortSignal: duringCatalog.signal }
+      )
+    ).rejects.toBe(catalogReason)
+    expect(getResource).not.toHaveBeenCalled()
+
+    // Abort right before blob persistence must not write a temporary file to disk.
+    const duringRead = new AbortController()
+    const readReason = new Error('Cancelled before persist')
+    listResources.mockResolvedValueOnce([makeResource('s1', 'x://bin')])
+    getResource.mockImplementationOnce(async () => {
+      duringRead.abort(readReason)
+      return { contents: [{ uri: 'x://bin', blob: Buffer.from([1, 2, 3]).toString('base64'), mimeType: 'image/png' }] }
+    })
+    getPath.mockClear()
+    await expect(
+      callExecute(
+        readEntry,
+        { serverId: 's1', uri: 'x://bin' },
+        { assistant: makeAssistant(), abortSignal: duringRead.signal }
+      )
+    ).rejects.toBe(readReason)
+    expect(getPath).not.toHaveBeenCalled()
+  })
+
+  it('aborts mcp_resource_list instead of returning an empty listing when cancelled', async () => {
+    const preAborted = new AbortController()
+    const preReason = new Error('List cancelled before start')
+    preAborted.abort(preReason)
+
+    await expect(
+      callExecute(listEntry, {}, { assistant: makeAssistant(), abortSignal: preAborted.signal })
+    ).rejects.toBe(preReason)
+    expect(listResources).not.toHaveBeenCalled()
+
+    const duringList = new AbortController()
+    const duringReason = new Error('List cancelled in flight')
+    listResources.mockImplementationOnce(async () => {
+      duringList.abort(duringReason)
+      throw duringReason
+    })
+    await expect(
+      callExecute(listEntry, {}, { assistant: makeAssistant(), abortSignal: duringList.signal })
+    ).rejects.toBe(duringReason)
+  })
+
   it('decodes binary contents to disk without returning their base64 payload', async () => {
     const bytes = Buffer.from([0, 1, 2, 255])
     const encoded = bytes.toString('base64')

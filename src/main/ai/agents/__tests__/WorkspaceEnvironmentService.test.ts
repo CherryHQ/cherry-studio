@@ -9,8 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
-import { type AgentWorkspaceProvisioner, agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
+import { defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
+import {
+  type AgentWorkspaceProvisioner,
+  agentWorkspaceProvisionerToken,
+  type WorkspaceEnvironmentReleaseRisk
+} from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
@@ -27,7 +31,7 @@ import { PluginRegistryService } from '@main/services/plugins/PluginRegistryServ
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { AgentLifecycleService } from '../AgentLifecycleService'
-import { agentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 import {
   WorkspaceEnvironmentErrorCode,
   WorkspaceEnvironmentService,
@@ -41,11 +45,14 @@ describe('WorkspaceEnvironmentService', () => {
   let registry: PluginRegistryService
   let service: WorkspaceEnvironmentService
   let provisioner: AgentWorkspaceProvisioner<{ label: string }, { source: string }>
-  let risks: Array<{ messageKey: string }>
+  let risks: WorkspaceEnvironmentReleaseRisk[]
   let workspaceId: string
 
+  let agentWorkspaceStorageService: AgentWorkspaceStorageService
   beforeEach(async () => {
     BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     registry = new PluginRegistryService()
     service = new WorkspaceEnvironmentService()
     risks = []
@@ -745,5 +752,209 @@ describe('WorkspaceEnvironmentService', () => {
       getPathSpy.mockRestore()
       rmSync(tempRoot, { recursive: true, force: true })
     }
+  })
+
+  // Catches owned child archives inherited from the root session blocking environment release while keeping sibling checks.
+  it('excludes owned child archives from inUse while counting active and trashed siblings', async () => {
+    const root = await create({ operationId: 'op-owned-children', options: { label: 'parent' } })
+    const envId = root.environmentId!
+    dbh.db.transaction((tx) => {
+      agentSessionService.createChildArchiveTx(tx, root.id, 'subagent-1')
+      agentSessionService.createChildArchiveTx(tx, root.id, 'subagent-2')
+    })
+
+    expect(await service.inspectRelease(envId, root.id)).toMatchObject({ inUse: false })
+
+    const activeSibling = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Sibling Active',
+      workspace: { type: 'user', workspaceId }
+    })
+    service.setSessionEnvironment(activeSibling.id, envId)
+    expect(await service.inspectRelease(envId, root.id)).toMatchObject({ inUse: true })
+
+    // Even when soft-deleted (restorable), the sibling keeps the environment in use.
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, activeSibling.id))
+      .run()
+    expect(await service.inspectRelease(envId, root.id)).toMatchObject({ inUse: true })
+  })
+
+  // Catches force=true skipping re-inspection and silently deleting new risks added after inspectRelease.
+  it('re-inspects risks on forced release and rejects when unconfirmed or changed risks appear', async () => {
+    const session = await create({ operationId: 'op-confirmed-risks', options: { label: 'risks' } })
+    const envId = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+
+    const initialRisks = [{ messageKey: 'unpushed', params: { count: 1 } }]
+    risks = initialRisks
+    const inspected = await service.inspectRelease(envId)
+    expect(inspected.risks).toEqual(initialRisks)
+
+    // New untracked work appears after inspection before release is confirmed.
+    risks = [{ messageKey: 'unpushed', params: { count: 1 } }, { messageKey: 'untracked' }]
+    await expect(
+      service.release(envId, {
+        keepFiles: false,
+        force: true,
+        options: {},
+        confirmedRisks: inspected.risks
+      })
+    ).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.RELEASE_RISKS
+    })
+    expect(provisioner.release).not.toHaveBeenCalled()
+
+    // Parameter changes on the same risk key also count as unconfirmed.
+    risks = [{ messageKey: 'unpushed', params: { count: 2 } }]
+    await expect(
+      service.release(envId, {
+        keepFiles: false,
+        force: true,
+        options: {},
+        confirmedRisks: inspected.risks
+      })
+    ).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.RELEASE_RISKS
+    })
+    expect(provisioner.release).not.toHaveBeenCalled()
+
+    // Re-inspecting and confirming the current risks allows release to proceed.
+    const reinspected = await service.inspectRelease(envId)
+    await service.release(envId, {
+      keepFiles: false,
+      force: true,
+      options: {},
+      confirmedRisks: reinspected.risks
+    })
+    expect(provisioner.release).toHaveBeenCalledOnce()
+  })
+
+  // Catches abort-driven rejections from provisioner.provision escaping cancellation normalization as internal errors.
+  it('normalizes provisioner rejection on abort to CANCELLED and leaves no rows', async () => {
+    vi.mocked(provisioner.provision).mockImplementationOnce(
+      (_input, ctx) =>
+        new Promise((_resolve, reject) => {
+          ctx.signal.addEventListener('abort', () => reject(new Error('process aborted')), { once: true })
+        })
+    )
+
+    const pending = create({ operationId: 'op-abort-reject' })
+    await vi.waitFor(() => expect(provisioner.provision).toHaveBeenCalled())
+    expect(service.cancel('op-abort-reject')).toBe(true)
+
+    await expect(pending).rejects.toMatchObject({ code: WorkspaceEnvironmentErrorCode.CANCELLED })
+    expect(envRows()).toEqual([])
+    expect(dbh.db.select().from(agentSessionTable).all()).toEqual([])
+  })
+
+  // Catches create and release omitting workspace-scoped invalidation broadcasts across windows.
+  it('broadcasts workspace environment changes on createSession and release', async () => {
+    const broadcast = vi.spyOn(application.get('IpcApiService'), 'broadcast')
+    const session = await create({ operationId: 'op-broadcast', options: { label: 'sync' } })
+    expect(broadcast).toHaveBeenCalledWith('agent.workspace.environment.changed', { workspaceId })
+
+    broadcast.mockClear()
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
+    expect(broadcast).toHaveBeenCalledWith('agent.workspace.environment.changed', { workspaceId })
+  })
+
+  // Catches plugin disable mid-provision stranding reserved resources because system handles were fenced before compensation.
+  it('drains provisioner compensating cleanup and rollback with live handles when disabled mid-createSession', async () => {
+    let pluginCtx!: ServerPluginContext
+    let reservedBranchCleared = false
+    let rolledBackWithLiveHandles = false
+
+    const lifecycleProvisioner: AgentWorkspaceProvisioner<{ label: string }, { source: string }> = {
+      id: 'tracked-copy',
+      labelKey: 'tracked.label',
+      optionsSchema: z.object({ label: z.string().min(1) }),
+      stateSchema: z.object({ source: z.string() }),
+      isApplicable: vi.fn(async () => true),
+      provision: vi.fn(async (_input, ctx) => {
+        try {
+          await new Promise<void>((_resolve, reject) => {
+            ctx.signal.addEventListener('abort', () => reject(new Error('provision aborted on disable')), {
+              once: true
+            })
+          })
+          throw new Error('unreachable')
+        } catch (err) {
+          // Simulates compensating cleanup (e.g., update-ref -d / git worktree remove) needing live ctx.system handles.
+          await pluginCtx.system.shellEnv()
+          reservedBranchCleared = true
+          throw err
+        }
+      }),
+      rollback: vi.fn(async () => {
+        await pluginCtx.system.shellEnv()
+        rolledBackWithLiveHandles = true
+      }),
+      inspectRelease: vi.fn(async () => ({ risks: [], options: [] })),
+      release: vi.fn(async () => {})
+    }
+
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.tracked-copy',
+        setup(ctx) {
+          pluginCtx = ctx
+          ctx.registerProvider(agentWorkspaceProvisionerToken, lifecycleProvisioner)
+        }
+      }),
+      { builtin: true }
+    )
+
+    // Case 1: disabled while provision is in flight -> provision aborts and compensates with live handles.
+    const pendingMidProvision = create({
+      operationId: 'op-disable-mid-provision',
+      pluginId: 'fixture.tracked-copy',
+      provisionerId: 'tracked-copy',
+      options: { label: 'abort-mid' }
+    })
+    await vi.waitFor(() => expect(lifecycleProvisioner.provision).toHaveBeenCalledTimes(1))
+    await registry.disablePlugin('fixture.tracked-copy')
+    await expect(pendingMidProvision).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
+    })
+    expect(reservedBranchCleared).toBe(true)
+    expect(envRows()).toEqual([])
+
+    // Case 2: disabled right after provision resolves before DB commit -> rollback runs with live handles & fresh signal.
+    await registry.enablePlugin('fixture.tracked-copy')
+    let releaseResolvedProvision!: () => void
+    const resolvedGate = new Promise<void>((resolve) => {
+      releaseResolvedProvision = resolve
+    })
+    let enteredResolveProvision!: () => void
+    const inProvision = new Promise<void>((resolve) => {
+      enteredResolveProvision = resolve
+    })
+    vi.mocked(lifecycleProvisioner.provision).mockImplementationOnce(async ({ parentPath, options }) => {
+      enteredResolveProvision()
+      await resolvedGate
+      return { path: `${parentPath}-${options.label}`, name: options.label, state: { source: parentPath } }
+    })
+
+    const pendingPostProvision = create({
+      operationId: 'op-disable-post-provision',
+      pluginId: 'fixture.tracked-copy',
+      provisionerId: 'tracked-copy',
+      options: { label: 'abort-post' }
+    })
+    await inProvision
+    const disableAfterResolve = registry.disablePlugin('fixture.tracked-copy')
+    releaseResolvedProvision()
+
+    await disableAfterResolve
+    await expect(pendingPostProvision).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
+    })
+    expect(rolledBackWithLiveHandles).toBe(true)
+    expect(lifecycleProvisioner.rollback).toHaveBeenCalledTimes(1)
+    expect(envRows()).toEqual([])
   })
 })
