@@ -2002,7 +2002,7 @@ describe('BinaryManager', () => {
       await expect(service.removeTool({ name: 'mytool' })).rejects.toThrow('preference write failed')
       expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
       expect(operations()).toEqual({
-        mytool: { status: 'failed', action: 'remove', error: 'preference write failed' }
+        mytool: { status: 'failed', action: 'remove', error: 'preference write failed', seq: expect.any(Number) }
       })
 
       // Backend clean, definition still present: the retry re-enters the absent
@@ -2668,6 +2668,7 @@ describe('BinaryManager', () => {
           status: 'failed',
           action: 'install',
           error: message,
+          seq: expect.any(Number),
           ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {})
         })
       }
@@ -2703,7 +2704,8 @@ describe('BinaryManager', () => {
       expect((await service.getToolSnapshots(['fd']))['fd']?.operation).toEqual({
         status: 'failed',
         action: 'install',
-        error: 'Tool installed but not runnable: fd. No executable shim could be resolved to a runnable target'
+        error: 'Tool installed but not runnable: fd. No executable shim could be resolved to a runnable target',
+        seq: expect.any(Number)
       })
     })
 
@@ -2823,6 +2825,7 @@ describe('BinaryManager', () => {
         status: 'failed',
         action: 'install',
         error: diagnostic,
+        seq: expect.any(Number),
         targetVersion: '11.0.0'
       })
     })
@@ -2873,7 +2876,7 @@ describe('BinaryManager', () => {
           operation: { status: 'failed', action: 'install', error, targetVersion }
         })
         expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({
-          uv: { status: 'failed', action: 'install', error, targetVersion }
+          uv: { status: 'failed', action: 'install', error, targetVersion, seq: expect.any(Number) }
         })
         await expect(service.getToolInventory()).resolves.toContainEqual({
           name: 'uv',
@@ -2921,7 +2924,7 @@ describe('BinaryManager', () => {
           operation: { status: 'failed', action: 'install', error, targetVersion: '11.0.0' }
         })
         expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({
-          fd: { status: 'failed', action: 'install', error, targetVersion: '11.0.0' }
+          fd: { status: 'failed', action: 'install', error, targetVersion: '11.0.0', seq: expect.any(Number) }
         })
         await expect(service.getToolInventory()).resolves.toContainEqual(
           expect.objectContaining({ name: 'fd', status: 'failed' })
@@ -2948,7 +2951,8 @@ describe('BinaryManager', () => {
       expect((await service.getToolSnapshots(['fd'])).fd.operation).toEqual({
         status: 'failed',
         action: 'install',
-        error: 'Tool fd resolves to a conflicting installation'
+        error: 'Tool fd resolves to a conflicting installation',
+        seq: expect.any(Number)
       })
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'fd@latest'])
       expect(manifestRef.value).toEqual([])
@@ -2993,6 +2997,9 @@ describe('BinaryManager', () => {
           status: 'failed',
           action: 'install',
           error: 'Command lookup exited with code 2',
+          // Each failed record is stamped with its own monotonic seq so a
+          // same-name retry's dialog diagnostic cannot be mistaken for it.
+          seq: expect.any(Number),
           ...(targetVersion ? { targetVersion } : {})
         }
         expect(MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')).toEqual({ fd: failed })
@@ -3650,7 +3657,9 @@ describe('BinaryManager', () => {
         mytool: {
           status: 'failed',
           action: 'install',
-          error: expect.stringContaining('network down')
+          error: expect.stringContaining('network down'),
+          // A failed record carries its own seq stamp.
+          seq: expect.any(Number)
         }
       })
     })
@@ -4845,7 +4854,8 @@ describe('BinaryManager', () => {
         fd: {
           status: 'failed',
           action: 'install',
-          error: expect.stringContaining('timed out')
+          error: expect.stringContaining('timed out'),
+          seq: expect.any(Number)
         }
       })
 
@@ -4863,9 +4873,27 @@ describe('BinaryManager', () => {
         fd: {
           status: 'failed',
           action: 'install',
-          error: 'Binary backend not available'
+          error: 'Binary backend not available',
+          seq: expect.any(Number)
         }
       })
+    })
+
+    it('stamps each failed record with its own seq so a renderer can tell failures apart', async () => {
+      const service = new BinaryManager()
+
+      await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
+      const firstSeq = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states').fd.seq
+      expect((await service.getToolSnapshots(['fd'])).fd.operation).toMatchObject({ seq: firstSeq })
+
+      await expect(service.installByName({ name: 'fd' })).rejects.toThrow('Binary backend not available')
+      const secondSeq = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states').fd.seq
+
+      // A later failure of the same tool is a different record: its seq moves,
+      // so a diagnostic held for the first failure is never reworded with the
+      // second one's text.
+      expect(firstSeq).toEqual(expect.any(Number))
+      expect(secondSeq).toBeGreaterThan(firstSeq)
     })
 
     it('does not track state for a request rejected by validation', async () => {

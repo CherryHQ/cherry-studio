@@ -94,7 +94,10 @@ const binaryOperationSchema: z.ZodType<BinaryOperation> = z.discriminatedUnion('
     action: z.enum(['install', 'remove']),
     error: z.string(),
     // Retained only for a failed one-shot update so Retry repeats the same target.
-    targetVersion: z.string().optional()
+    targetVersion: z.string().optional(),
+    // Main's stamp distinguishing one failure record from a later one of the
+    // same tool; absent for records stored by an earlier session.
+    seq: z.number().int().optional()
   })
 ])
 

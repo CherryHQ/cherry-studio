@@ -173,16 +173,22 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   // operation record. Only such an error may take the record's re-rendered
   // message — an error raised for another event (a blocked cleanup, a failed
   // custom add) must not be reworded by an unrelated operation of the same tool.
-  const [installError, setInstallError] = useState<(BinaryOperationError & { fromOperation?: boolean }) | null>(null)
+  const [installError, setInstallError] = useState<
+    (BinaryOperationError & { fromOperation?: boolean; operationSeq?: number }) | null
+  >(null)
   // A dialog error raised from a failed operation shows the record's message as
   // main re-renders it: in the language current at read time, so the text follows
   // a language switch instead of replaying the wording captured at failure. Only
-  // the operation the dialog was opened for may reword it — a record of a later
-  // operation, even of another action on the same tool, is an unrelated diagnostic.
+  // the record the dialog was opened for may reword it — matched by its stamped
+  // seq, so a later failure of the same tool and action leaves the open dialog's
+  // diagnostic alone.
   const displayedInstallError = useMemo(() => {
     if (!installError?.fromOperation) return installError
     const operation = snapshots[installError.name]?.operation
-    return operation?.status === 'failed' && operation.action === installError.action
+    return operation?.status === 'failed' &&
+      operation.seq !== undefined &&
+      operation.seq === installError.operationSeq &&
+      operation.action === installError.action
       ? { ...installError, message: operation.error }
       : installError
   }, [installError, snapshots])
@@ -512,6 +518,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
                     name: tool.name,
                     message,
                     action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install',
+                    operationSeq: snapshot?.operation?.status === 'failed' ? snapshot.operation.seq : undefined,
                     fromOperation: true
                   })
                 }
@@ -553,6 +560,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
                   name: snapshot.name,
                   message,
                   action: snapshot.operation?.status === 'failed' ? snapshot.operation.action : 'install',
+                  operationSeq: snapshot.operation?.status === 'failed' ? snapshot.operation.seq : undefined,
                   fromOperation: true
                 })
               }

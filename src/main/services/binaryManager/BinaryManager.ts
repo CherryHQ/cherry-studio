@@ -137,6 +137,11 @@ const windows64BitAssetPattern = (arch: 'x64' | 'arm64') =>
 // cross-window shared mirror.
 const BINARY_OPERATIONS_CACHE_KEY = 'feature.binary.install_states'
 
+// Session counter distinguishing failure records of the same tool from one
+// another (see `setOperation`); it never persists, and records stored by an
+// earlier session simply lack a seq.
+let operationSeq = 0
+
 /**
  * The operation record main stores, which may carry the structured failure
  * detail for later re-rendering. The shared snapshot type never exposes the
@@ -2022,7 +2027,10 @@ export class BinaryManager extends BaseService {
     const cacheService = application.get('CacheService')
     const operations = { ...cacheService.get<Record<string, StoredBinaryOperation>>(BINARY_OPERATIONS_CACHE_KEY) }
     if (operation) {
-      operations[name] = operation
+      // A failure record carries a session-unique seq so a renderer holding one
+      // failure's diagnostic can match that record and only that record when a
+      // snapshot re-renders it; a later failure of the same tool gets its own.
+      operations[name] = operation.status === 'failed' ? { ...operation, seq: ++operationSeq } : operation
     } else {
       delete operations[name]
     }
