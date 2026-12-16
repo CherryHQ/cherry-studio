@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "檢視變更",
   "agent.diff.turn_scope_label_one": "第 {{turn}} 輪（{{count}} 個檔案）",
   "agent.diff.turn_scope_label_other": "第 {{turn}} 輪（{{count}} 個檔案）",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "取消自動換行",
   "agent.diff.wrap_lines": "自動換行",
   "agent.edit.title": "編輯智能體",

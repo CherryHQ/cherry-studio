@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Rever alterações",
   "agent.diff.turn_scope_label_one": "Turno {{turn}} ({{count}} ficheiro)",
   "agent.diff.turn_scope_label_other": "Turno {{turn}} ({{count}} ficheiros)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Desativar quebra de linhas",
   "agent.diff.wrap_lines": "Quebrar linhas",
   "agent.edit.title": "Editor de agentes",

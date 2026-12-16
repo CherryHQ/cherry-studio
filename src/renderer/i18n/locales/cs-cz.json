@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Zkontrolovat změny",
   "agent.diff.turn_scope_label_one": "Tah {{turn}} ({{count}} soubor)",
   "agent.diff.turn_scope_label_other": "Tah {{turn}} ({{count}} souborů)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Zrušit zalamování řádků",
   "agent.diff.wrap_lines": "Zalamovat řádky",
   "agent.edit.title": "Upravit agenta",

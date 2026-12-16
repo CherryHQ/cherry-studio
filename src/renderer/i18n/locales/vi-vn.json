@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Xem thay đổi",
   "agent.diff.turn_scope_label_one": "Lượt {{turn}} ({{count}} tệp)",
   "agent.diff.turn_scope_label_other": "Lượt {{turn}} ({{count}} tệp)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Tắt ngắt dòng tự động",
   "agent.diff.wrap_lines": "Ngắt dòng tự động",
   "agent.edit.title": "Chỉnh sửa Agent",
