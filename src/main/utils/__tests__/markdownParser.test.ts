@@ -115,6 +115,25 @@ Body`
     expect(metadata.tools).toEqual(['Read', 'Grep'])
   })
 
+  it('keeps a recovered description that contains one "key: value"', async () => {
+    vi.mocked(fs.promises.readFile).mockResolvedValue(`---
+name: colon-skill
+description: Use when: the user asks for a review
+---
+
+Body`)
+
+    const skill = await parseSkillMetadata(resolvePath('/abs/skill'), 'skills/colon-skill', 'skills')
+    const plugin = await parsePluginMetadata(resolvePath('/abs/plugin.md'), 'plugins/plugin.md', 'plugins', 'agent')
+
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Recovered frontmatter using loose parser',
+      expect.anything()
+    )
+    expect(skill.description).toBe('Use when: the user asks for a review')
+    expect(plugin.description).toBe('Use when: the user asks for a review')
+  })
+
   it.each([
     { frontmatter: 'disable-model-invocation: true\n', expected: true },
     { frontmatter: 'disable-model-invocation: True\n', expected: true },
