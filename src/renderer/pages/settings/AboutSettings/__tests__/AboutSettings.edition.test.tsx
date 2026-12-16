@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +12,7 @@ vi.unmock('@cherrystudio/ui')
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   request: vi.fn(),
+  on: vi.fn(),
   search: {} as Record<string, unknown>,
   showDoctor: vi.fn()
 }))
@@ -21,7 +22,7 @@ vi.mock('@renderer/components/doctor', () => ({
 }))
 
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: mocks.request }
+  ipcApi: { request: mocks.request, on: mocks.on }
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -73,6 +74,8 @@ vi.mock('@renderer/components/icons/LogoAvatar', () => ({
   default: ({ logo, alt }: { logo: string; alt?: string }) => <img src={logo} alt={alt} />
 }))
 
+import { appEditionService } from '@renderer/services/AppEditionService'
+
 import { AboutSettings } from '..'
 
 afterEach(() => {
@@ -116,8 +119,17 @@ describe('AboutSettings edition section', () => {
   })
 
   it('reflects the China runtime region edition in the current label', async () => {
-    vi.stubGlobal('__APP_EDITION__', 'cn')
+    // Unified package build: the displayed edition follows the runtime region
+    // snapshot, not the compiled package fallback.
+    mocks.request.mockImplementation(async (route: string) => {
+      if (route === 'app.get_info') return { isPortable: false, version: '2.0.0' }
+      if (route === 'app.edition.get') return 'cn'
+      return undefined
+    })
     await renderAboutSettings()
+    await act(async () => {
+      await appEditionService.initialize()
+    })
 
     expect(screen.getByText('settings.about.edition.current:settings.about.edition.cn')).toBeInTheDocument()
   })

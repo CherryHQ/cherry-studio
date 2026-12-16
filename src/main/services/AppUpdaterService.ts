@@ -16,7 +16,6 @@ import { isWin } from '@main/core/platform'
 import { WindowType } from '@main/core/window/types'
 import { getAppLanguage, t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
-import { getPackageEdition } from '@main/utils/appEdition'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 import type { RetryPolicy } from '@shared/data/api/schemas/jobs'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
@@ -83,7 +82,7 @@ export const RELEASE_HISTORY_URL = 'https://releases.cherry-ai.com/release-histo
 const RELEASE_HISTORY_TIMEOUT_MS = 10_000
 const RELEASE_HISTORY_MAX_BYTES = 1024 * 1024
 
-export function getUpdateHeaders(region: ReleaseRegion, edition = getPackageEdition()) {
+function getUpdateHeaders(region: ReleaseRegion) {
   return {
     'User-Agent': generateUserAgent(),
     'Cache-Control': 'no-cache',
@@ -91,7 +90,7 @@ export function getUpdateHeaders(region: ReleaseRegion, edition = getPackageEdit
     'App-Name': APP_NAME,
     'App-Version': `v${app.getVersion()}`,
     OS: process.platform,
-    'X-Edition': edition,
+    'X-Edition': 'global',
     'X-Region': region
   }
 }
@@ -298,7 +297,7 @@ export class AppUpdaterService extends BaseService {
     }
 
     logger.info(
-      `Using managed update feed for version ${currentVersion}, testPlan: ${testPlan}, channel: ${updateChannel}, edition: ${updateHeaders['X-Edition']}, region: ${region} (IP country: ${ipCountry})`
+      `Using managed update feed for version ${currentVersion}, testPlan: ${testPlan}, channel: ${updateChannel}, region: ${region} (IP country: ${ipCountry})`
     )
     autoUpdater.channel = updateChannel
 
