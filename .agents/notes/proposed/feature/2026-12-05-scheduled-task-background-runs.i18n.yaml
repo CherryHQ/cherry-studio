@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-05-scheduled-task-background-runs.md
-2026-12-05-scheduled-task-background-runs.md: df3c5b67c431bafbd3d8c15c4839c05d16a351c5
-2026-12-05-scheduled-task-background-runs.zh.md: 852dda0817be295108ea5a9be29d9bbbc75170c0
+2026-12-05-scheduled-task-background-runs.md: bfbf2db0870c296a376899dc319438db7d2742cc
+2026-12-05-scheduled-task-background-runs.zh.md: e84d6e9746b48b776b6a24bdb04b09039e193535
