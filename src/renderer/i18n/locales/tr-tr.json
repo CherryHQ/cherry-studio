@@ -1886,6 +1886,7 @@
   "error.diagnosis.ai_loading": "Tanılanıyor",
   "error.diagnosis.ai_result": "Yapay Zekâ Tanılama Sonucu",
   "error.diagnosis.auth": "API anahtarı geçersiz; kontrol edip yeniden yapılandırın",
+  "error.diagnosis.auto_tool_choice_unsupported": "Sağlayıcı araç çağrılarını reddetti. Sunucu yöneticisinden --enable-auto-tool-choice seçeneğini etkinleştirmesini ve --tool-call-parser ayarını yapılandırmasını isteyin veya sağlayıcı ayarlarında bu model için “Araç” seçeneğini kapatın.",
   "error.diagnosis.bad_request": "Sağlayıcıya yapılan istek başarısız oldu (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Bu sağlayıcı Chat Completions özelliğini devre dışı bıraktı. Sağlayıcı ayarlarında bu modeli OpenAI Responses API olarak değiştirip yeniden deneyin.",
   "error.diagnosis.codex_model_unsupported": "Codex bu modeli mevcut hesap veya CLI sürümüyle kullanamıyor. Modeli değiştirin veya Ajan Hizmetleri bölümünden CLI sürümünü yükseltip yeniden deneyin.",

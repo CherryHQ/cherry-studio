@@ -1886,6 +1886,7 @@
   "error.diagnosis.ai_loading": "진단 중",
   "error.diagnosis.ai_result": "AI 진단 결과",
   "error.diagnosis.auth": "API 키가 유효하지 않습니다. 확인 후 다시 설정하세요",
+  "error.diagnosis.auto_tool_choice_unsupported": "제공자가 도구 호출을 거부했습니다. 서버 관리자에게 --enable-auto-tool-choice 활성화와 --tool-call-parser 설정을 요청하거나 제공자 설정에서 이 모델의 ‘도구’를 끄세요.",
   "error.diagnosis.bad_request": "제공자 요청 실패(HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "이 제공업체는 Chat Completions를 비활성화했습니다. 제공업체 설정에서 이 모델을 OpenAI Responses API로 전환한 후 다시 시도하세요.",
   "error.diagnosis.codex_model_unsupported": "현재 계정 또는 CLI 버전에서는 Codex가 이 모델을 사용할 수 없습니다. 모델을 전환하거나 에이전트 서비스에서 CLI를 업그레이드한 후 다시 시도하세요.",

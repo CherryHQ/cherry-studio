@@ -1886,6 +1886,7 @@
   "error.diagnosis.ai_loading": "Diagnosticando",
   "error.diagnosis.ai_result": "Resultado del diagnóstico IA",
   "error.diagnosis.auth": "Clave API no válida, por favor verifica y reconfigura",
+  "error.diagnosis.auto_tool_choice_unsupported": "El proveedor rechazó las llamadas a herramientas. Pide al administrador del servidor que active --enable-auto-tool-choice y configure --tool-call-parser, o desactiva «Llamada a función» para este modelo en los ajustes del proveedor.",
   "error.diagnosis.bad_request": "La solicitud al proveedor falló (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Este proveedor ha desactivado Chat Completions. Cambia este modelo a OpenAI Responses API en la configuración del proveedor e inténtalo de nuevo.",
   "error.diagnosis.codex_model_unsupported": "Codex no puede usar este modelo con la cuenta o versión de CLI actual. Cambia de modelo o actualiza la CLI en Servicios de agentes y vuelve a intentarlo.",

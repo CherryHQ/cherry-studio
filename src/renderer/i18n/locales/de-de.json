@@ -1886,6 +1886,7 @@
   "error.diagnosis.ai_loading": "Wird diagnostiziert",
   "error.diagnosis.ai_result": "KI-Diagnoseergebnis",
   "error.diagnosis.auth": "API-Schlüssel ungültig, bitte überprüfen und neu konfigurieren",
+  "error.diagnosis.auto_tool_choice_unsupported": "Der Anbieter hat die Werkzeugaufrufe abgelehnt. Bitten Sie die Serveradministration, --enable-auto-tool-choice zu aktivieren und --tool-call-parser zu konfigurieren, oder deaktivieren Sie „Werkzeuge“ für dieses Modell in den Anbietereinstellungen.",
   "error.diagnosis.bad_request": "Anfrage an den Anbieter fehlgeschlagen (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Dieser Anbieter hat Chat Completions deaktiviert. Stellen Sie dieses Modell in den Anbietereinstellungen auf OpenAI Responses API um und versuchen Sie es erneut.",
   "error.diagnosis.codex_model_unsupported": "Codex kann dieses Modell mit dem aktuellen Konto oder der CLI-Version nicht verwenden. Wechseln Sie das Modell oder aktualisieren Sie die CLI unter Agent-Dienste und versuchen Sie es erneut.",

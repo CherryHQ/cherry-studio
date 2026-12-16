@@ -1886,6 +1886,7 @@
   "error.diagnosis.ai_loading": "Γίνεται διάγνωση",
   "error.diagnosis.ai_result": "Αποτέλεσμα διάγνωσης AI",
   "error.diagnosis.auth": "Μη έγκυρο κλειδί API, ελέγξτε και ρυθμίστε ξανά",
+  "error.diagnosis.auto_tool_choice_unsupported": "Ο πάροχος απέρριψε τις κλήσεις εργαλείων. Ζητήστε από τον διαχειριστή του διακομιστή να ενεργοποιήσει το --enable-auto-tool-choice και να ρυθμίσει το --tool-call-parser ή απενεργοποιήστε την επιλογή «κλήση συνάρτησης» για αυτό το μοντέλο στις ρυθμίσεις παρόχου.",
   "error.diagnosis.bad_request": "Το αίτημα προς τον πάροχο απέτυχε (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Αυτός ο πάροχος έχει απενεργοποιήσει το Chat Completions. Αλλάξτε αυτό το μοντέλο σε OpenAI Responses API στις ρυθμίσεις παρόχου και δοκιμάστε ξανά.",
   "error.diagnosis.codex_model_unsupported": "Το Codex δεν μπορεί να χρησιμοποιήσει αυτό το μοντέλο με τον τρέχοντα λογαριασμό ή την έκδοση CLI. Αλλάξτε μοντέλο ή αναβαθμίστε το CLI στις Υπηρεσίες πρακτόρων και δοκιμάστε ξανά.",

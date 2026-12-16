@@ -1886,6 +1886,7 @@
   "error.diagnosis.ai_loading": "Diagnosi in corso",
   "error.diagnosis.ai_result": "Risultato della diagnosi IA",
   "error.diagnosis.auth": "Chiave API non valida, verificala e configurala di nuovo",
+  "error.diagnosis.auto_tool_choice_unsupported": "Il fornitore ha rifiutato le chiamate agli strumenti. Chiedi all’amministratore del server di attivare --enable-auto-tool-choice e configurare --tool-call-parser oppure disattiva «Strumento» per questo modello nelle impostazioni del fornitore.",
   "error.diagnosis.bad_request": "Richiesta al fornitore non riuscita (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Questo fornitore ha disabilitato Chat Completions. Imposta OpenAI Responses API per questo modello nelle impostazioni del fornitore, quindi riprova.",
   "error.diagnosis.codex_model_unsupported": "Codex non può utilizzare questo modello con l’account o la versione CLI attuale. Cambia modello oppure aggiorna la CLI in Servizi degli agenti e riprova.",

@@ -1888,6 +1888,7 @@
   "error.diagnosis.ai_loading": "Probíhá diagnostika",
   "error.diagnosis.ai_result": "Výsledek diagnózy pomocí AI",
   "error.diagnosis.auth": "Klíč API je neplatný, zkontrolujte jej a nastavte znovu",
+  "error.diagnosis.auto_tool_choice_unsupported": "Poskytovatel odmítl volání nástrojů. Požádejte správce serveru, aby zapnul --enable-auto-tool-choice a nastavil --tool-call-parser, nebo v nastavení poskytovatele u tohoto modelu vypněte volbu „Nástroje“.",
   "error.diagnosis.bad_request": "Požadavek poskytovatele selhal (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Tento poskytovatel zakázal Chat Completions. V nastavení poskytovatele přepněte tento model na OpenAI Responses API a zkuste to znovu.",
   "error.diagnosis.codex_model_unsupported": "Codex nemůže tento model použít s aktuálním účtem nebo verzí CLI. Přepněte model, nebo aktualizujte CLI ve Službách agentů a zkuste to znovu.",

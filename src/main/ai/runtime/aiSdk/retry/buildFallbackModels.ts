@@ -42,6 +42,7 @@ import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
 import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
+import { canRepairAutoToolChoice } from './chatAutoToolChoiceRetry'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -239,6 +240,7 @@ async function resolveFallback(
     model: fallbackModel,
     replayRouteId,
     requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+    repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
     options: pickFallbackCallOptions(options),
     repairToolCall: options.repairToolCall
   }

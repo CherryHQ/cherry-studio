@@ -1886,6 +1886,7 @@
   "error.diagnosis.ai_loading": "Diagnosing",
   "error.diagnosis.ai_result": "AI Diagnosis Result",
   "error.diagnosis.auth": "API Key is invalid, please check and reconfigure",
+  "error.diagnosis.auto_tool_choice_unsupported": "The provider rejected tool calls. Ask the server administrator to enable --enable-auto-tool-choice and configure --tool-call-parser, or turn off “Tool” for this model in Provider Settings.",
   "error.diagnosis.bad_request": "Provider request failed (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "This provider has disabled Chat Completions. Switch this model to OpenAI Responses API in Provider settings, then retry.",
   "error.diagnosis.codex_model_unsupported": "Codex cannot use this model with the current account or CLI version. Switch models, or upgrade the CLI in Agent Services and try again.",
