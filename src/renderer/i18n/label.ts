@@ -47,6 +47,7 @@ const providerKeyMap = {
   grok: 'provider.grok',
   'grok-cli': 'provider.grok-cli',
   groq: 'provider.groq',
+  hopscotch: 'provider.hopscotch',
   hunyuan: 'provider.hunyuan',
   hyperbolic: 'provider.hyperbolic',
   infini: 'provider.infini',
