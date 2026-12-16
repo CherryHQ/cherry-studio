@@ -4618,6 +4618,7 @@
   "scheduledTasks.resume": "Συνέχεια",
   "scheduledTasks.run.elapsed": "{{minutes}} λεπ.",
   "scheduledTasks.run.missedTimes": "Χάθηκε ({{count}})",
+  "scheduledTasks.run.relayFailed": "Ο πράκτορας δεν μπόρεσε να απαντήσει",
   "scheduledTasks.run.silent": "Δεν χρειάζεται προσοχή",
   "scheduledTasks.run.undelivered": "Δεν έφτασε στη συνεδρία",
   "scheduledTasks.run.unread": "Μη αναγνωσμένο",

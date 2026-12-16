@@ -4622,6 +4622,7 @@
   "scheduledTasks.resume": "Continuă",
   "scheduledTasks.run.elapsed": "de {{minutes}} min",
   "scheduledTasks.run.missedTimes": "Ratată ({{count}})",
+  "scheduledTasks.run.relayFailed": "Agentul nu a putut răspunde",
   "scheduledTasks.run.silent": "Nu necesită atenție",
   "scheduledTasks.run.undelivered": "Nu a ajuns în sesiune",
   "scheduledTasks.run.unread": "Necitit",

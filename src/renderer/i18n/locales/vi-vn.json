@@ -4618,6 +4618,7 @@
   "scheduledTasks.resume": "Tiếp tục",
   "scheduledTasks.run.elapsed": "{{minutes}} phút",
   "scheduledTasks.run.missedTimes": "Bị lỡ ({{count}})",
+  "scheduledTasks.run.relayFailed": "Tác nhân không thể trả lời",
   "scheduledTasks.run.silent": "Không cần chú ý",
   "scheduledTasks.run.undelivered": "Chưa đến được phiên",
   "scheduledTasks.run.unread": "Chưa đọc",

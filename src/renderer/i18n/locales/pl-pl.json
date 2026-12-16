@@ -4690,6 +4690,7 @@
   "scheduledTasks.resume": "Kontynuuj",
   "scheduledTasks.run.elapsed": "{{minutes}} min",
   "scheduledTasks.run.missedTimes": "Pominięto ({{count}})",
+  "scheduledTasks.run.relayFailed": "Agent nie mógł odpowiedzieć",
   "scheduledTasks.run.silent": "Nie wymaga uwagi",
   "scheduledTasks.run.undelivered": "Nie dotarło do sesji",
   "scheduledTasks.run.unread": "Nieprzeczytane",

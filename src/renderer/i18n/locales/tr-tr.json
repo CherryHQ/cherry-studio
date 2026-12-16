@@ -4618,6 +4618,7 @@
   "scheduledTasks.resume": "Devam et",
   "scheduledTasks.run.elapsed": "{{minutes}} dakikadır",
   "scheduledTasks.run.missedTimes": "Kaçırıldı ({{count}})",
+  "scheduledTasks.run.relayFailed": "Ajan yanıt veremedi",
   "scheduledTasks.run.silent": "Ilgilenmeniz gerekmiyor",
   "scheduledTasks.run.undelivered": "Oturuma ulaşmadı",
   "scheduledTasks.run.unread": "Okunmadı",

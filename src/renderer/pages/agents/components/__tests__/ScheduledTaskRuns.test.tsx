@@ -42,6 +42,32 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
   }
 }
 
+// A failed relay leaves the report in its conversation, so it must not read as never delivered.
+it('tells a report that never arrived from one its Agent could not reply to', () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <TaskRunList
+        runs={[
+          run('lost', { report: 'undelivered' }),
+          run('unanswered', { report: 'relay-failed', reportSessionId: 'conv' })
+        ]}
+        showTask={false}
+        tasks={new Map()}
+        agentLabels={new Map()}
+        hasMore={false}
+        loading={false}
+        onRetry={vi.fn()}
+        onLoadMore={vi.fn()}
+        onViewConversation={vi.fn()}
+        onViewProcess={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  expect(screen.getByText(en['scheduledTasks.run.undelivered'])).toBeInTheDocument()
+  expect(screen.getByText(en['scheduledTasks.run.relayFailed'])).toBeInTheDocument()
+})
+
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.
 it('takes one tab stop and moves between the runs that open something with arrow keys', async () => {
   const user = userEvent.setup()

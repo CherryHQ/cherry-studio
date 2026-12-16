@@ -4618,6 +4618,7 @@
   "scheduledTasks.resume": "再開",
   "scheduledTasks.run.elapsed": "{{minutes}} 分経過",
   "scheduledTasks.run.missedTimes": "未実行（{{count}} 回）",
+  "scheduledTasks.run.relayFailed": "エージェントが返信できませんでした",
   "scheduledTasks.run.silent": "確認不要",
   "scheduledTasks.run.undelivered": "セッションに届きませんでした",
   "scheduledTasks.run.unread": "未読",

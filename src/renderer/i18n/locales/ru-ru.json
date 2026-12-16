@@ -4690,6 +4690,7 @@
   "scheduledTasks.resume": "Продолжить",
   "scheduledTasks.run.elapsed": "{{minutes}} мин",
   "scheduledTasks.run.missedTimes": "Пропущено ({{count}})",
+  "scheduledTasks.run.relayFailed": "Агент не смог ответить",
   "scheduledTasks.run.silent": "Внимания не требует",
   "scheduledTasks.run.undelivered": "Не дошло до сессии",
   "scheduledTasks.run.unread": "Не прочитано",

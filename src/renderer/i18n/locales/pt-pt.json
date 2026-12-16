@@ -4618,6 +4618,7 @@
   "scheduledTasks.resume": "Continuar",
   "scheduledTasks.run.elapsed": "há {{minutes}} min",
   "scheduledTasks.run.missedTimes": "Perdida ({{count}})",
+  "scheduledTasks.run.relayFailed": "O agente não conseguiu responder",
   "scheduledTasks.run.silent": "Não requer atenção",
   "scheduledTasks.run.undelivered": "Não chegou à sessão",
   "scheduledTasks.run.unread": "Por ler",

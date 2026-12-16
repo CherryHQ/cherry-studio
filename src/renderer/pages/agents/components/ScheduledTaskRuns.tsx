@@ -72,8 +72,10 @@ function presentRun(
   }
   if (run.status === 'completed') {
     if (run.report === 'none') return { icon: CircleCheck, tone: 'muted', label: t('scheduledTasks.run.silent') }
-    if (run.report === 'undelivered' || run.report === 'relay-failed')
+    if (run.report === 'undelivered')
       return { icon: CircleCheck, tone: 'warning', label: t('scheduledTasks.run.undelivered') }
+    if (run.report === 'relay-failed')
+      return { icon: CircleCheck, tone: 'warning', label: t('scheduledTasks.run.relayFailed') }
     return { icon: CircleCheck, tone: 'success', label: t(TASK_RUN_STATUS_KEYS.completed) }
   }
   if (run.status === 'failed' || run.status === 'interrupted')
