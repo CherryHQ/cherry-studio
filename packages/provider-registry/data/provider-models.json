@@ -2709,6 +2709,49 @@
       "providerId": "amd-tokenlab"
     },
     {
+      "apiModelId": "Qwen4-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "global.anthropic.claude-fable-5",
       "modelId": "claude-fable-5",
       "pricing": {
@@ -59618,5 +59661,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "68d89a2dcbf324d4"
+  "version": "1cb92befc7ce5393"
 }

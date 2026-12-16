@@ -47,6 +47,20 @@ export default openaiCompatible({
       pricing
     },
     {
+      modelId: 'qwen4-35b-a3b',
+      apiModelId: 'Qwen4-35B-A3B',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1048576, maxOutputTokens: 262144 },
+      pricing,
+      // The creator entry declares no thinking levels; Qwen4 accepts off, low, high and xhigh.
+      reasoningContracts: {
+        'openai-chat-completions': {
+          support: { controls: [{ kind: 'effort', values: ['none', 'low', 'high', 'xhigh'] }] }
+        }
+      }
+    },
+    {
       modelId: 'minicpm-v-4-7-35b-a3b',
       apiModelId: 'MiniCPM-V-4.7-35B-A3B',
       name: 'MiniCPM-V 4.7 35B A3B',

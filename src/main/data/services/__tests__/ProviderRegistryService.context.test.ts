@@ -155,22 +155,28 @@ describe('ProviderRegistryService explicit provider context', () => {
       )
     }
 
-    for (const apiModelId of ['Qwen3.8-27B', 'Gemma-4-31B-IT']) {
+    for (const apiModelId of ['Qwen3.8-27B', 'Gemma-4-31B-IT', 'Qwen4-35B-A3B']) {
       const model = resolveServed(apiModelId)
       expect(isVideoModel(model)).toBe(false)
       expect(isVisionModel(model)).toBe(true)
       expect(model.inputModalities).toEqual(['text', 'image'])
     }
 
-    for (const apiModelId of ['MiniCPM-V-4.7-35B-A3B', 'MiniCPM-V-4.7-1B', 'MiniCPM5-2B']) {
+    for (const apiModelId of ['MiniCPM-V-4.7-35B-A3B', 'MiniCPM-V-4.7-1B', 'MiniCPM5-2B', 'Qwen4-35B-A3B']) {
       expect(resolveServed(apiModelId).capabilities).toContain('structured-output')
     }
+
+    const qwen4 = resolveServed('Qwen4-35B-A3B')
+    expect(qwen4).toMatchObject({ contextWindow: 1048576, maxOutputTokens: 262144 })
+    expect(qwen4.capabilities).toEqual(expect.arrayContaining(['function-call', 'reasoning']))
+    expect(qwen4.reasoning?.selectableEfforts).toEqual(['none', 'low', 'high', 'xhigh'])
 
     const free = { perMillionTokens: 0, currency: 'USD' }
     for (const apiModelId of [
       'DeepSeek-V4.1-Flash',
       'DeepSeek-V4-Flash',
       'Qwen3.8-27B',
+      'Qwen4-35B-A3B',
       'Gemma-4-31B-IT',
       'MiniCPM-V-4.7-35B-A3B',
       'MiniCPM-V-4.7-1B',

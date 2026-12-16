@@ -62,7 +62,8 @@ describe('portable registry', () => {
       'MiniCPM-V-4.7-1B',
       'MiniCPM-V-4.7-35B-A3B',
       'MiniCPM5-2B',
-      'Qwen3.8-27B'
+      'Qwen3.8-27B',
+      'Qwen4-35B-A3B'
     ])
     expect(registry.findOverride('amd-tokenlab', 'deepseek-v4-1-flash')).toMatchObject({
       apiModelId: 'DeepSeek-V4.1-Flash',
