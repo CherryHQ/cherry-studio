@@ -5,7 +5,7 @@ icon: chart-line
 
 Usage Statistics aggregates your **model invocation data in Cherry Studio into a visual dashboard**: total cost, token consumption, request volume, and top-performing models are displayed at a glance. It helps you estimate costs, identify abnormal consumption, and make informed decisions about model usage.
 
-Open `Launchpad → Usage`. The page is divided into **Overview / Explore / Requests** sections. In the top-right corner, you can switch between **Last 30 days / Last 90 days / Last year**, and all data is calculated based on the selected period.
+Open `Launchpad → Usage`. The page is divided into **Overview / Analysis / Requests** sections. In the top-right corner, you can switch between **Last 30 days / Last 90 days / Last year**, and all data is calculated based on the selected period.
 
 <figure><img src="../../../../assets/344cc147221e745e6e208767.webp" alt=""><figcaption><p>Usage Statistics [Overview]: Top metric cards + daily activity heatmap below</p></figcaption></figure>
 
@@ -26,15 +26,15 @@ A set of metric cards at the top:
 
 The **Daily Activity** heatmap below displays usage intensity by day. You can switch between **Token / Cost** dimensions; darker colors indicate higher usage for that day.
 
-### Explore / Analysis
+### Analysis
 
-Switch to **Explore** to break down usage for analysis: split by **Group** (Provider / Model / API Key / Assistant·Agent), select a **Metric**, and view distribution and trends using **Bar Chart / Line Chart / Pie Chart / Segment** charts.
+In **Analysis**, you can break down usage by **Group by** (Provider / Model / API key / Source), select a **Metric** (Tokens / Requests / Cost), choose a **Chart** (**Bar / Line / Pie**), and adjust **Granularity** (**Total / Daily / Weekly / Monthly**) to view distribution and trends.
 
 ### Request Details
 
 **Requests** lists individual request records, helping you identify which requests generated the primary consumption.
 
-> Want to view data for a specific day? Click a day in the **Daily Activity** heatmap in the Overview. The Explore section (Analysis + Requests) will **drill down** to that day, and the title will change to "Details for [Date]". Click "Clear Date Filter" to return.
+> Want to filter specific requests? Click a data point in the **Analysis** chart to filter **Requests** to that period or group. Click the clear (`×`) button on the filter badge next to **Requests** to return.
 
 {% hint style="info" %}
 Costs are **estimated values**: they are converted based on the model's public pricing. Actual billing is subject to the invoices from each model provider. Free models and local models do not incur costs.
