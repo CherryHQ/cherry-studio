@@ -28,11 +28,12 @@ import {
   toolPolicyFactsEqual
 } from './agentSessionWarmup'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
-import { claudeBranchQueryIdentity } from './claudeContext'
+import { claudeBranchQueryIdentity, resolveClaudeBranchNativeIdentity } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
+import { resolveClaudeConfigDirectory } from './queryOptions'
 import { assertSandboxSettingsUnchanged } from './sandboxSettings'
 import {
   AgentSessionWorkspaceError,
@@ -82,7 +83,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.serviceTier,
       this.input.headless === true,
       this.input.permissionModeOverride,
-      this.input.useAgentDefaultModel === true
+      this.input.useAgentDefaultModel === true,
+      this.input.branchHead
     )
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
@@ -91,9 +93,16 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
     this.sandboxed = request.options.sandbox !== undefined
+    const validatedResume = request.options.resume ?? undefined
+    const validatedNativeSessionId = resolveClaudeBranchNativeIdentity(
+      this.input.sessionId,
+      resolveClaudeConfigDirectory(request.options.env),
+      this.input.nativeSessionId,
+      this.input.branchHead
+    )
     this.context = this.prepareContext(
       request.options.env,
-      storedResume ?? request.options.resume ?? this.input.nativeSessionId,
+      validatedResume ?? validatedNativeSessionId,
       this.input.branchHead,
       true
     )
@@ -104,7 +113,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     const coldProcessDiagnostics = createClaudeCodeProcessDiagnostics()
     const options: Options = {
       ...request.options,
-      ...claudeBranchQueryIdentity(this.context, storedResume ?? undefined),
+      ...claudeBranchQueryIdentity(this.context, validatedResume),
       ...(traceEnv
         ? {
             env: {
