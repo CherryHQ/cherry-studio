@@ -132,6 +132,15 @@ describe('AddMcpServerModal', () => {
     })
   })
 
+  it('shows the HTTP requirement instead of importing Kling as an in-memory server', async () => {
+    const name = '@cherry/kling'
+    const { onSuccess } = await importJson({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    expect(error.textContent).not.toContain('not a builtin MCP server')
+    expect(onSuccess).not.toHaveBeenCalled()
+  })
+
   it('imports every server from a multi-server JSON config', async () => {
     const { onSuccess, onClose } = await importJson(twoServerConfig)
 

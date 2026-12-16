@@ -1,7 +1,8 @@
 import * as z from 'zod'
 
+import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { McpConfigSampleSchema } from '@shared/data/types/mcpServer'
-import { isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
+import { isBuiltinMcpServerName, isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
 
 /**
  * 定义 MCP 服务器的通信类型。
@@ -182,17 +183,27 @@ export const McpServerConfigSchema = z
   })
   .strict()
   // 在这里定义额外的校验逻辑
-  .refine(
-    (schema) => {
-      if (schema.type === 'inMemory' && schema.name && !isInMemoryBuiltinMcpServerName(schema.name)) {
-        return false
-      }
-      return true
-    },
-    {
-      message: 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
+  .superRefine((schema, ctx) => {
+    if (schema.type !== 'inMemory' || !schema.name || isInMemoryBuiltinMcpServerName(schema.name)) return
+
+    if (!isBuiltinMcpServerName(schema.name)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
+      })
+      return
     }
-  )
+
+    const preset = PRESET_MCP_SERVERS.find((p) => p.name === schema.name)
+    const transport =
+      preset?.type === 'streamableHttp' || preset?.type === 'sse' ? `HTTP (${preset.type})` : preset?.type
+    ctx.addIssue({
+      code: 'custom',
+      message: transport
+        ? `Server type is inMemory, but this is a built-in MCP preset that only supports the ${transport} transport type`
+        : 'Server type is inMemory, which is not supported by this built-in MCP preset'
+    })
+  })
   .transform((schema) => {
     // 显式传入的type会覆盖掉从url推断的逻辑
     if (!schema.type) {
