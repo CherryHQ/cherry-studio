@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Έλεγχος αλλαγών",
   "agent.diff.turn_scope_label_one": "Γύρος {{turn}} ({{count}} αρχείο)",
   "agent.diff.turn_scope_label_other": "Γύρος {{turn}} ({{count}} αρχεία)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Απενεργοποίηση αναδίπλωσης γραμμών",
   "agent.diff.wrap_lines": "Αναδίπλωση γραμμών",
   "agent.edit.title": "Επεξεργαστής Agent",

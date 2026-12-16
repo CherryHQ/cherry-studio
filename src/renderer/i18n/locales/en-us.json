@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Review changes",
   "agent.diff.turn_scope_label_one": "Turn {{turn}} ({{count}} file)",
   "agent.diff.turn_scope_label_other": "Turn {{turn}} ({{count}} files)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Disable line wrap",
   "agent.diff.wrap_lines": "Wrap lines",
   "agent.edit.title": "Edit Agent",

@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "変更を確認",
   "agent.diff.turn_scope_label_one": "ターン {{turn}} ({{count}} ファイル)",
   "agent.diff.turn_scope_label_other": "ターン {{turn}} ({{count}} ファイル)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "行の折り返しを解除",
   "agent.diff.wrap_lines": "行を折り返す",
   "agent.edit.title": "編集エージェント",

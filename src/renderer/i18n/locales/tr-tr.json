@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Değişiklikleri incele",
   "agent.diff.turn_scope_label_one": "Tur {{turn}} ({{count}} dosya)",
   "agent.diff.turn_scope_label_other": "Tur {{turn}} ({{count}} dosya)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Satır kaydırmayı kapat",
   "agent.diff.wrap_lines": "Satırları kaydır",
   "agent.edit.title": "Ajanı Düzenle",

@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Examiner les modifications",
   "agent.diff.turn_scope_label_one": "Tour {{turn}} ({{count}} fichier)",
   "agent.diff.turn_scope_label_other": "Tour {{turn}} ({{count}} fichiers)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Désactiver le retour à la ligne",
   "agent.diff.wrap_lines": "Retour à la ligne",
   "agent.edit.title": "Éditer Agent",

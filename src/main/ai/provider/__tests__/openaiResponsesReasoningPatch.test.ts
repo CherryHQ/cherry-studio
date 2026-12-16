@@ -1,10 +1,67 @@
 import { createOpenAI } from '@ai-sdk/openai'
+import { OpenAIResponsesLanguageModel } from '@ai-sdk/openai/internal'
 import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { describe, expect, it } from 'vitest'
 
 const prompt: LanguageModelV3CallOptions['prompt'] = [
   { role: 'user', content: [{ type: 'text', text: 'Think before answering.' }] }
 ]
+
+type ReasoningChunk =
+  | { type: 'reasoning-start' | 'reasoning-end'; id: string }
+  | { type: 'reasoning-delta'; id: string; delta: string }
+
+function sseResponse(events: unknown[]): Response {
+  const body = `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+}
+
+async function collectChunks(stream: ReadableStream<LanguageModelV3StreamPart>): Promise<LanguageModelV3StreamPart[]> {
+  const reader = stream.getReader()
+  const chunks: LanguageModelV3StreamPart[] = []
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+  }
+  return chunks
+}
+
+function extractReasoningChunks(chunks: LanguageModelV3StreamPart[]): ReasoningChunk[] {
+  const reasoningChunks: ReasoningChunk[] = []
+  for (const chunk of chunks) {
+    switch (chunk.type) {
+      case 'reasoning-start':
+      case 'reasoning-end':
+        reasoningChunks.push({ type: chunk.type, id: chunk.id })
+        break
+      case 'reasoning-delta':
+        reasoningChunks.push({ type: chunk.type, id: chunk.id, delta: chunk.delta })
+        break
+    }
+  }
+  return reasoningChunks
+}
+
+async function streamReasoningEvents(events: unknown[], useInternal = false): Promise<LanguageModelV3StreamPart[]> {
+  const customFetch = async () => sseResponse(events)
+  const model = useInternal
+    ? new OpenAIResponsesLanguageModel('provider-model', {
+        provider: 'openai.responses',
+        url: () => 'https://example.com/v1/responses',
+        headers: () => ({}),
+        fetch: customFetch,
+        generateId: () => 'id'
+      })
+    : createOpenAI({
+        apiKey: 'sk-test',
+        baseURL: 'https://example.com/v1',
+        fetch: customFetch
+      }).responses('provider-model')
+
+  const result = await model.doStream({ prompt })
+  return collectChunks(result.stream)
+}
 
 // Guards patches/@ai-sdk__openai@3.0.149.patch. DeepSeek's Responses API emits
 // response.reasoning_text.delta rather than OpenAI's reasoning summary delta event.
@@ -161,5 +218,106 @@ describe('patched @ai-sdk/openai Responses reasoning parser', () => {
         openai: { itemId: 'reasoning-item', reasoningEncryptedContent: null, rawReasoningContent: true }
       }
     })
+  })
+
+  it('defaults omitted summary_index to 0 on response.reasoning_summary_text.delta even with non-zero output_index', async () => {
+    const chunks = await streamReasoningEvents([
+      {
+        type: 'response.output_item.added',
+        output_index: 2,
+        item: { type: 'reasoning', id: 'rs_provider', encrypted_content: null }
+      },
+      { type: 'response.reasoning_summary_text.delta', item_id: 'rs_provider', output_index: 2, delta: 'First step' },
+      {
+        type: 'response.output_item.done',
+        output_index: 2,
+        item: { type: 'reasoning', id: 'rs_provider', encrypted_content: null }
+      },
+      {
+        type: 'response.completed',
+        response: {
+          incomplete_details: null,
+          service_tier: null,
+          usage: {
+            input_tokens: 1,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 1,
+            output_tokens_details: { reasoning_tokens: 1 }
+          }
+        }
+      }
+    ])
+
+    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false)
+    expect(extractReasoningChunks(chunks)).toEqual([
+      { type: 'reasoning-start', id: 'rs_provider:0' },
+      { type: 'reasoning-delta', id: 'rs_provider:0', delta: 'First step' },
+      { type: 'reasoning-end', id: 'rs_provider:0' }
+    ])
+  })
+
+  it('preserves explicit non-zero summary_index on response.reasoning_summary_text.delta', async () => {
+    const chunks = await streamReasoningEvents([
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: { type: 'reasoning', id: 'rs_multi', encrypted_content: null }
+      },
+      { type: 'response.reasoning_summary_part.added', item_id: 'rs_multi', summary_index: 1 },
+      {
+        type: 'response.reasoning_summary_text.delta',
+        item_id: 'rs_multi',
+        summary_index: 1,
+        delta: 'Second summary'
+      },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: { type: 'reasoning', id: 'rs_multi', encrypted_content: null }
+      }
+    ])
+
+    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false)
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'reasoning-delta', id: 'rs_multi:1', delta: 'Second summary' })
+    )
+  })
+
+  it('rejects null summary_index on response.reasoning_summary_text.delta', async () => {
+    const chunks = await streamReasoningEvents([
+      { type: 'response.reasoning_summary_text.delta', item_id: 'rs_bad', summary_index: null, delta: 'Bad' }
+    ])
+
+    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(true)
+    expect(chunks.some((chunk) => chunk.type === 'reasoning-delta')).toBe(false)
+  })
+
+  it('defaults omitted summary_index to 0 through the internal bundle custom providers use', async () => {
+    const chunks = await streamReasoningEvents(
+      [
+        {
+          type: 'response.output_item.added',
+          output_index: 2,
+          item: { type: 'reasoning', id: 'rs_internal', encrypted_content: null }
+        },
+        {
+          type: 'response.reasoning_summary_text.delta',
+          item_id: 'rs_internal',
+          output_index: 2,
+          delta: 'Internal step'
+        },
+        {
+          type: 'response.output_item.done',
+          output_index: 2,
+          item: { type: 'reasoning', id: 'rs_internal', encrypted_content: null }
+        }
+      ],
+      true
+    )
+
+    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false)
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ type: 'reasoning-delta', id: 'rs_internal:0', delta: 'Internal step' })
+    )
   })
 })

@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "查看变更",
   "agent.diff.turn_scope_label_one": "第 {{turn}} 轮（{{count}} 个文件）",
   "agent.diff.turn_scope_label_other": "第 {{turn}} 轮（{{count}} 个文件）",
+  "agent.diff.unmodified_lines_one": "{{count}} 行未修改",
+  "agent.diff.unmodified_lines_other": "{{count}} 行未修改",
   "agent.diff.unwrap_lines": "取消自动换行",
   "agent.diff.wrap_lines": "自动换行",
   "agent.edit.title": "编辑智能体",

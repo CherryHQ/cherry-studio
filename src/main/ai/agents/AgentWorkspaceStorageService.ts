@@ -380,7 +380,11 @@ export class AgentWorkspaceStorageService extends BaseService {
     }
   }
 
-  async restoreWorkspaces<T>(workspaces: Workspace[], activate: () => T, quiesce: Quiesce): Promise<T> {
+  async restoreWorkspaces<T>(requested: Workspace[], activate: () => T, quiesce: Quiesce): Promise<T> {
+    // Sessions sharing one system workspace restore it once, under the first session's identity.
+    const workspaces = requested.filter(
+      (entry, index) => requested.findIndex((other) => other.path === entry.path) === index
+    )
     if (!workspaces.length) return activate()
     const root = application.getPath('feature.agents.system_workspaces')
     if (!existsSync(root)) {

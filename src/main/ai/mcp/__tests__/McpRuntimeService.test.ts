@@ -14,6 +14,7 @@ import {
 } from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -328,6 +329,60 @@ describe('McpRuntimeService connection ownership', () => {
       })
 
       await expect(service[method](server.id)).rejects.toBe(error)
+    }
+  )
+
+  it('allows a resource caller to cancel while a shared health probe is pending', async () => {
+    const service = new McpRuntimeService()
+    const health = createDeferred<void>()
+    const connection = { health: () => health.promise, listResources: vi.fn().mockResolvedValue([]) }
+    ;(service as any).connections.set(service.getServerKey(server), connection)
+    const controller = new AbortController()
+    const result = service.listResources(server.id, 'use', controller.signal)
+    const active = service.listResources(server.id)
+    controller.abort(new Error('paused during probe'))
+    try {
+      await expect(result).rejects.toBe(controller.signal.reason)
+    } finally {
+      health.resolve()
+      await active
+    }
+    expect(connection.listResources).toHaveBeenCalledTimes(1)
+  }, 3000)
+
+  it.each(['listResources', 'listResourceTemplates'] as const)(
+    'preserves %s cancellation when the server is also disabled',
+    async (method) => {
+      const { McpCatalogService } = await import('../McpCatalogService')
+      const catalog = new McpCatalogService()
+      const service = new McpRuntimeService()
+      vi.spyOn(catalog as any, 'runtimeService').mockReturnValue(service)
+      const controller = new AbortController()
+      const started = createDeferred<AbortSignal | undefined>()
+      const pending = createDeferred<[]>()
+      vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+        [method]: (_mode: string, signal?: AbortSignal) => {
+          started.resolve(signal)
+          return pending.promise
+        }
+      })
+      mockMainLoggerService.debug.mockClear()
+      mockMainLoggerService.error.mockClear()
+      const result = catalog[method](server.id, controller.signal)
+      const signal = await started.promise
+      getByIdMock.mockReturnValue({ ...server, isActive: false })
+      controller.abort(new Error('Chat paused'))
+      const error = new SdkError(SdkErrorCode.RequestTimeout, String(controller.signal.reason))
+      pending.reject(error)
+      await expect(result).rejects.toBe(error)
+      expect(signal).toBe(controller.signal)
+      expect(mockMainLoggerService.debug).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          failure: expect.objectContaining({ outcome: 'cancelled' })
+        })
+      )
+      expect(mockMainLoggerService.error).not.toHaveBeenCalled()
     }
   )
 
