@@ -1044,7 +1044,12 @@ async function listOpenAICompatibleModels(
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
   const models = dedup(response.data, (m) => m.id)
-  const chatModels = models.filter((m) => isSupportedOpenRouterChatModel(provider, m.id))
+  const chatModels = models.filter((m) => {
+    if (Array.isArray(m.modalities) && m.modalities.length > 0 && m.modalities.every((mod) => mod.toLowerCase() === 'video')) {
+      return false
+    }
+    return isSupportedOpenRouterChatModel(provider, m.id)
+  })
   return listing(
     chatModels.map((m) =>
       toModel(m.id, provider, {

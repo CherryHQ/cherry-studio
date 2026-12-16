@@ -14,7 +14,8 @@ const OpenAIModelSchema = z.looseObject({
   name: z.string().optional(),
   object: z.string().optional().default('model'),
   created: z.number().optional(),
-  owned_by: z.string().optional()
+  owned_by: z.string().optional(),
+  modalities: z.array(z.string()).optional()
 })
 
 const OpenAIModelItemSchema = z.unknown().transform((model) => {
