@@ -36,6 +36,7 @@ import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecyc
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 
 import { getBuiltinServerPlugins } from './registerBuiltinPlugins'
 
@@ -99,6 +100,7 @@ export class PluginRegistryService extends BaseService {
     Map<string, { pluginId: string; providerId: string; provider: unknown }>
   >()
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
+  private readonly settingsGenerations = new Map<string, number>()
   private readonly clearDataLocks = new Map<string, Promise<void>>()
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
 
@@ -198,7 +200,7 @@ export class PluginRegistryService extends BaseService {
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
     this.purgePluginDirectory('feature.plugins.cache', pluginId)
-    this.broadcastStorageCleared(pluginId, 'cache')
+    this.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
 
   /**
@@ -271,7 +273,7 @@ export class PluginRegistryService extends BaseService {
         const protectedDataPaths = this.getProtectedDataPaths(pluginId)
         record.memoryCache.clear()
         this.clearPersistedPluginCache(pluginId)
-        pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
+        const generation = this.purgePluginStorage(pluginId, options?.includeSecrets === true)
         try {
           this.purgePluginDirectory('feature.plugins.cache', pluginId)
         } catch (err) {
@@ -282,8 +284,7 @@ export class PluginRegistryService extends BaseService {
         } catch (err) {
           dirErrors.push(toLogError(err))
         }
-        // Broadcast right after database purge commits so UI reloads cleared state even if folder removal fails.
-        this.broadcastStorageCleared(pluginId, 'data')
+        this.broadcastStorageCleared({ pluginId, scope: 'data', generation })
         if (dirErrors.length > 0) {
           throw new IpcError(
             IpcErrorCode.INTERNAL,
@@ -872,8 +873,8 @@ export class PluginRegistryService extends BaseService {
     application.get('IpcApiService').broadcast('plugin.state_changed', summary)
   }
 
-  private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
-    application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
+  broadcastStorageCleared(event: PluginStorageClearedEvent): void {
+    application.get('IpcApiService').broadcast('plugin.storage_cleared', event)
   }
 
   private resolveMaybeRealpath(targetPath: string): string {
@@ -940,7 +941,18 @@ export class PluginRegistryService extends BaseService {
     cacheService.setPersist('plugin.persist_cache', all)
   }
 
-  getPluginSettings(pluginId: string): Record<string, unknown> {
+  purgePluginStorage(pluginId: string, includeSecrets: boolean): number {
+    pluginStorageService.purgeForPlugin(pluginId, { includeSecrets })
+    const generation = this.getSettingsGeneration(pluginId) + 1
+    this.settingsGenerations.set(pluginId, generation)
+    return generation
+  }
+
+  private getSettingsGeneration(pluginId: string): number {
+    return this.settingsGenerations.get(pluginId) ?? 0
+  }
+
+  getPluginSettings(pluginId: string): { generation: number; values: Record<string, unknown> } {
     const entries = pluginStorageService.listKv(pluginId, PLUGIN_SETTINGS_KEY_PREFIX)
     const result: Record<string, unknown> = {}
     for (const entry of entries) {
@@ -953,10 +965,11 @@ export class PluginRegistryService extends BaseService {
         configurable: true
       })
     }
-    return result
+    return { generation: this.getSettingsGeneration(pluginId), values: result }
   }
 
-  setPluginSetting(pluginId: string, key: string, value: unknown): void {
+  setPluginSetting(pluginId: string, key: string, value: unknown, generation: number): void {
+    if (generation !== this.getSettingsGeneration(pluginId)) return
     assertValidPluginSettingKey(key)
     pluginStorageService.setKv(pluginId, `${PLUGIN_SETTINGS_KEY_PREFIX}${key}`, value)
   }
