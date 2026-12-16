@@ -31,7 +31,7 @@ import { CommandContextKeyProvider } from '@renderer/components/command/CommandC
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
-import { attachPluginI18nBridge } from '@renderer/services/plugins/uiPluginRegistry'
+import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
@@ -918,6 +918,63 @@ describe('Renderer plugin host bridges', () => {
       if (typeof CSSStyleSheet !== 'undefined' && prevReplaceSync) {
         CSSStyleSheet.prototype.replaceSync = prevReplaceSync
       }
+    }
+  })
+
+  it('forwards plugin.storage_cleared IPC events to matching uiPluginRegistry plugin onCacheCleared hooks until disabled', () => {
+    const handlers = new Map<string, (payload: any) => void>()
+    vi.spyOn(ipcApi, 'on').mockImplementation(((event: string, listener: (payload: any) => void) => {
+      handlers.set(event, listener)
+      return () => {
+        if (handlers.get(event) === listener) handlers.delete(event)
+      }
+    }) as typeof ipcApi.on)
+    vi.spyOn(ipcApi, 'request').mockResolvedValue([])
+
+    const scopesA: Array<'cache' | 'data'> = []
+    const scopesB: Array<'cache' | 'data'> = []
+    const regA = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.clear-a',
+        setup(ctx) {
+          ctx.onCacheCleared((scope) => scopesA.push(scope))
+        }
+      })
+    )
+    const regB = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.clear-b',
+        setup(ctx) {
+          ctx.onCacheCleared((scope) => scopesB.push(scope))
+        }
+      })
+    )
+
+    try {
+      const { unmount } = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      const storageCleared = handlers.get('plugin.storage_cleared')
+      expect(storageCleared).toBeTypeOf('function')
+
+      act(() => {
+        storageCleared?.({ pluginId: 'fixture.clear-a', scope: 'cache' })
+        storageCleared?.({ pluginId: 'fixture.clear-a', scope: 'data', generation: 2 })
+      })
+      expect(scopesA).toEqual(['cache', 'data'])
+      expect(scopesB).toEqual([])
+
+      act(() => {
+        uiPluginRegistry.disablePlugin('fixture.clear-a')
+        storageCleared?.({ pluginId: 'fixture.clear-a', scope: 'cache' })
+      })
+      expect(scopesA).toEqual(['cache', 'data'])
+      unmount()
+    } finally {
+      regA.dispose()
+      regB.dispose()
     }
   })
 })

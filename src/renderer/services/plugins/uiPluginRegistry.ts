@@ -20,14 +20,15 @@ const FALLBACK_LOCALE = 'en-US'
 
 export const uiPluginRegistry = new UiPluginRegistry()
 
-/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId`. */
-export function clearPluginUiPersistCache(pluginId: string): void {
+/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
+export function clearPluginUiPersistCache(pluginId: string, scope: 'cache' | 'data' = 'cache'): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
     const next = { ...prev }
     delete next[pluginId]
     return next
   })
+  uiPluginRegistry.notifyStorageCleared(pluginId, scope)
 }
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {

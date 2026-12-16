@@ -165,8 +165,8 @@ export function CherryPluginUiHostProvider({ children }: { readonly children: Re
     }
   })
 
-  useIpcOn('plugin.storage_cleared', ({ pluginId }) => {
-    clearPluginUiPersistCache(pluginId)
+  useIpcOn('plugin.storage_cleared', ({ pluginId, scope }) => {
+    clearPluginUiPersistCache(pluginId, scope)
   })
 
   return <PluginUiHostProvider bridge={CHERRY_PLUGIN_UI_HOST_BRIDGE}>{children}</PluginUiHostProvider>

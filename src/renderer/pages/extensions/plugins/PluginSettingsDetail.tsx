@@ -349,7 +349,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
-    clearPluginUiPersistCache(pluginId)
+    clearPluginUiPersistCache(pluginId, 'data')
     updateSettings({ generation: event.generation, values: {} })
     markSettingsReady()
     void reloadSettings()
@@ -448,7 +448,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     setClearingData(true)
     try {
       await ipcApi.request('plugin.clear_data', { pluginId })
-      clearPluginUiPersistCache(pluginId)
+      clearPluginUiPersistCache(pluginId, 'data')
       await reloadSettings()
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })

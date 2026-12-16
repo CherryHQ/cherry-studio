@@ -173,6 +173,7 @@ export interface UiPluginContext {
     registerResources(resources: Readonly<Record<string, PluginI18nBundle>>): Disposable
     registerLoaders(loaders: Readonly<Record<string, PluginI18nLoader>>): Disposable
   }
+  onCacheCleared(listener: (scope: 'cache' | 'data') => void): Disposable
   onDispose(cleanup: () => void): Disposable
 }
 
@@ -233,6 +234,7 @@ export class UiPluginRegistry {
   private readonly listeners = new Set<() => void>()
   private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
   private readonly i18nBuckets = new Map<string, PluginI18nBucket>()
+  private readonly cacheClearListeners = new Map<string, Set<(scope: 'cache' | 'data') => void>>()
   private version = 0
   private cachedSnapshot: UiPluginRegistrySnapshot = { version: 0, plugins: [] }
 
@@ -480,6 +482,20 @@ export class UiPluginRegistry {
         registerResources: (resources) => this.registerI18nResources(pluginId, resources, store, 'setup'),
         registerLoaders: (loaders) => this.registerI18nLoaders(pluginId, loaders, store, 'setup')
       },
+      onCacheCleared: (listener) => {
+        let listenersForPlugin = this.cacheClearListeners.get(pluginId)
+        if (!listenersForPlugin) {
+          listenersForPlugin = new Set()
+          this.cacheClearListeners.set(pluginId, listenersForPlugin)
+        }
+        listenersForPlugin.add(listener)
+        return store.addCleanup(() => {
+          listenersForPlugin.delete(listener)
+          if (listenersForPlugin.size === 0 && this.cacheClearListeners.get(pluginId) === listenersForPlugin) {
+            this.cacheClearListeners.delete(pluginId)
+          }
+        })
+      },
       onDispose: (cleanup) => store.addCleanup(cleanup)
     }
 
@@ -504,6 +520,18 @@ export class UiPluginRegistry {
 
   isEnabled(pluginId: string): boolean {
     return this.stores.has(pluginId)
+  }
+
+  notifyStorageCleared(pluginId: string, scope: 'cache' | 'data' = 'cache'): void {
+    const listenersForPlugin = this.cacheClearListeners.get(pluginId)
+    if (!listenersForPlugin) return
+    for (const listener of [...listenersForPlugin]) {
+      try {
+        listener(scope)
+      } catch {
+        // Isolate listener failures so one subscriber cannot block other cleanup handlers.
+      }
+    }
   }
 
   getSlotEntries<TContribution extends SlotContributionBase>(

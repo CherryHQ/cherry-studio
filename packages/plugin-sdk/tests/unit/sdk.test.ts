@@ -496,6 +496,38 @@ describe('UiPluginRegistry', () => {
     expect(registry.getSettingsPage('fixture.static')).toBeUndefined()
     expect(events.at(-1)).toEqual({ type: 'dispose', pluginId: 'fixture.static' })
   })
+
+  it('notifies ctx.onCacheCleared only for matching pluginId and unsubscribes on disable', () => {
+    const registry = new UiPluginRegistry()
+    const alphaScopes: Array<'cache' | 'data'> = []
+    const betaScopes: Array<'cache' | 'data'> = []
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.alpha',
+        setup(ctx) {
+          ctx.onCacheCleared((scope) => alphaScopes.push(scope))
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.beta',
+        setup(ctx) {
+          ctx.onCacheCleared((scope) => betaScopes.push(scope))
+        }
+      })
+    )
+
+    registry.notifyStorageCleared('fixture.alpha', 'cache')
+    registry.notifyStorageCleared('fixture.alpha', 'data')
+    expect(alphaScopes).toEqual(['cache', 'data'])
+    expect(betaScopes).toEqual([])
+
+    registry.disablePlugin('fixture.alpha')
+    registry.notifyStorageCleared('fixture.alpha', 'cache')
+    expect(alphaScopes).toEqual(['cache', 'data'])
+  })
 })
 
 describe('plugin setting key contract', () => {
