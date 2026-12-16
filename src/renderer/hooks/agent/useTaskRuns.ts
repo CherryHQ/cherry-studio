@@ -4,17 +4,23 @@ import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
 const RUNS_PAGE_SIZE = 50
+/** The largest page the endpoint serves. */
+const RUNS_MAX_LIMIT = 500
 
 /** Runs across tasks, or of one task, newest first; `loadMore` widens the window. */
 export function useTaskRuns(options: { filter?: AgentTaskRunFilter; taskId?: string; enabled?: boolean }) {
-  const [limit, setLimit] = useState(RUNS_PAGE_SIZE)
+  const scope = `${options.filter ?? 'all'}:${options.taskId ?? ''}`
+  const [page, setPage] = useState({ scope, limit: RUNS_PAGE_SIZE })
+  // Another filter or task starts again from the first page.
+  const limit = page.scope === scope ? page.limit : RUNS_PAGE_SIZE
   const { data, error, isLoading, refetch } = useQuery('/agent-task-runs', {
     query: {
       limit,
       ...(options.filter && options.filter !== 'all' ? { filter: options.filter } : {}),
       ...(options.taskId ? { taskId: options.taskId } : {})
     },
-    enabled: options.enabled !== false
+    enabled: options.enabled !== false,
+    swrOptions: { keepPreviousData: false }
   })
   // Reading a run's notification, or opening its report conversation, clears its unread flag.
   useDataChange('/agent-task-runs', () => void refetch())
@@ -26,8 +32,8 @@ export function useTaskRuns(options: { filter?: AgentTaskRunFilter; taskId?: str
     error,
     isLoading,
     refetch,
-    hasMore: !!data && runs.length < data.total,
-    loadMore: () => setLimit((current) => Math.min(current + RUNS_PAGE_SIZE, 500))
+    hasMore: !!data && runs.length < data.total && limit < RUNS_MAX_LIMIT,
+    loadMore: () => setPage({ scope, limit: Math.min(limit + RUNS_PAGE_SIZE, RUNS_MAX_LIMIT) })
   }
 }
 
