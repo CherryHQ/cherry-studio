@@ -14,6 +14,7 @@ import {
 } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
+import { isStandaloneSkillWrapperPlugin } from '@shared/utils/pluginClassification'
 
 function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
   if (type === 'streamableHttp') return 'Streamable HTTP'
@@ -25,6 +26,22 @@ function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): strin
   if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
   if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
   return 'border-0 bg-muted text-muted-foreground'
+}
+
+export function PluginInstallReviewHeader({ preview }: { preview: PluginInstallPreview }) {
+  const { t } = useTranslation()
+  const standalone = isStandaloneSkillWrapperPlugin({ ...preview, id: preview.pluginId, builtin: false })
+
+  return (
+    <DialogHeader>
+      <DialogTitle>
+        {standalone ? t('extensions.install.skill.review_title') : t('settings.plugins.installReviewTitle')}
+      </DialogTitle>
+      <DialogDescription>
+        {standalone ? t('extensions.install.skill.review_description') : t('settings.plugins.installReviewDescription')}
+      </DialogDescription>
+    </DialogHeader>
+  )
 }
 
 export interface PluginInstallReviewContentProps {
@@ -173,10 +190,7 @@ export function PluginInstallReviewDialog({
           closeLabel={t('common.close')}
           closeOnOverlayClick={!confirming}
           data-testid="plugin-install-review-dialog">
-          <DialogHeader>
-            <DialogTitle>{t('settings.plugins.installReviewTitle')}</DialogTitle>
-            <DialogDescription>{t('settings.plugins.installReviewDescription')}</DialogDescription>
-          </DialogHeader>
+          <PluginInstallReviewHeader preview={preview} />
 
           <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
 

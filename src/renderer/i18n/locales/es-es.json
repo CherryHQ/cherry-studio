@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "El archivo debe contener un directorio SKILL.md",
   "extensions.install.skill.dropzone_label": "Suelta o elige un archivo .zip de habilidad",
   "extensions.install.skill.local_folder_placeholder": "Selecciona o introduce un directorio local de habilidad",
+  "extensions.install.skill.review_description": "Revisa esta habilidad antes de instalarla.",
+  "extensions.install.skill.review_title": "Revisar habilidad",
   "extensions.install.skill.title": "Instalar habilidad",
   "extensions.install.skill.unsupported_file": "Tipo de archivo no compatible. Elige una carpeta o un archivo .zip.",
   "extensions.install.source_file": "Archivo / JSON",

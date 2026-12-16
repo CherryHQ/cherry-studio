@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "Tệp nén phải chứa thư mục SKILL.md",
   "extensions.install.skill.dropzone_label": "Thả hoặc chọn tệp nén kỹ năng .zip",
   "extensions.install.skill.local_folder_placeholder": "Chọn hoặc nhập đường dẫn thư mục kỹ năng cục bộ",
+  "extensions.install.skill.review_description": "Kiểm tra kỹ năng này trước khi cài đặt.",
+  "extensions.install.skill.review_title": "Xem trước kỹ năng",
   "extensions.install.skill.title": "Cài đặt kỹ năng",
   "extensions.install.skill.unsupported_file": "Định dạng tệp không được hỗ trợ. Hãy chọn thư mục hoặc tệp nén .zip.",
   "extensions.install.source_file": "Tệp nén / JSON",

@@ -1999,6 +1999,8 @@
   "extensions.install.skill.dropzone_hint": "Archiv musí obsahovat složku se souborem SKILL.md",
   "extensions.install.skill.dropzone_label": "Přetáhněte nebo vyberte archiv dovednosti .zip",
   "extensions.install.skill.local_folder_placeholder": "Vyberte nebo zadejte místní složku dovednosti",
+  "extensions.install.skill.review_description": "Před instalací si tuto dovednost zkontrolujte.",
+  "extensions.install.skill.review_title": "Kontrola dovednosti",
   "extensions.install.skill.title": "Nainstalovat dovednost",
   "extensions.install.skill.unsupported_file": "Nepodporovaný typ souboru. Vyberte složku nebo archiv .zip.",
   "extensions.install.source_file": "Archiv / JSON",

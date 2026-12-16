@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "L’archive doit contenir un répertoire SKILL.md",
   "extensions.install.skill.dropzone_label": "Déposez ou choisissez une archive .zip de compétence",
   "extensions.install.skill.local_folder_placeholder": "Sélectionnez ou saisissez un dossier de compétence local",
+  "extensions.install.skill.review_description": "Vérifiez cette compétence avant de l’installer.",
+  "extensions.install.skill.review_title": "Vérifier la compétence",
   "extensions.install.skill.title": "Installer une compétence",
   "extensions.install.skill.unsupported_file": "Type de fichier non pris en charge. Choisissez un dossier ou une archive .zip.",
   "extensions.install.source_file": "Archive / JSON",

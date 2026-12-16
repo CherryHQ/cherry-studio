@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "Arşiv bir SKILL.md dizini içermelidir",
   "extensions.install.skill.dropzone_label": "Bir .zip beceri arşivi bırakın veya seçin",
   "extensions.install.skill.local_folder_placeholder": "Yerel beceri dizinini seçin veya girin",
+  "extensions.install.skill.review_description": "Yüklemeden önce bu beceriyi inceleyin.",
+  "extensions.install.skill.review_title": "Beceriyi incele",
   "extensions.install.skill.title": "Beceri yükle",
   "extensions.install.skill.unsupported_file": "Desteklenmeyen dosya türü. Bir klasör veya .zip arşivi seçin.",
   "extensions.install.source_file": "Arşiv / JSON",

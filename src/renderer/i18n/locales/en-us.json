@@ -1997,6 +1997,8 @@
   "extensions.install.skill.dropzone_hint": "Archive should contain a SKILL.md directory",
   "extensions.install.skill.dropzone_label": "Drop or choose a .zip skill archive",
   "extensions.install.skill.local_folder_placeholder": "Select or enter a local skill directory",
+  "extensions.install.skill.review_description": "Review this skill before installing it.",
+  "extensions.install.skill.review_title": "Review skill",
   "extensions.install.skill.title": "Install skill",
   "extensions.install.skill.unsupported_file": "Unsupported file type. Choose a folder or .zip archive.",
   "extensions.install.source_file": "Archive / JSON",

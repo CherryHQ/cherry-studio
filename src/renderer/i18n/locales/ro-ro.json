@@ -1999,6 +1999,8 @@
   "extensions.install.skill.dropzone_hint": "Arhiva trebuie să conțină un director SKILL.md",
   "extensions.install.skill.dropzone_label": "Trage sau alege o arhivă .zip de abilitate",
   "extensions.install.skill.local_folder_placeholder": "Selectează sau introdu un director local de abilitate",
+  "extensions.install.skill.review_description": "Verifică această abilitate înainte de instalare.",
+  "extensions.install.skill.review_title": "Verifică abilitatea",
   "extensions.install.skill.title": "Instalează abilitate",
   "extensions.install.skill.unsupported_file": "Tip de fișier neacceptat. Alege un folder sau o arhivă .zip.",
   "extensions.install.source_file": "Arhivă / JSON",
