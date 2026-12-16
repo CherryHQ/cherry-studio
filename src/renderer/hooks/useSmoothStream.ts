@@ -1,7 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import { streamFrameService } from '@renderer/services/StreamFrameService'
-import { type Continuation, type RevealChunk, type RevealUnit, splitStream } from '@renderer/utils/streamUnits'
+import {
+  type Continuation,
+  phraseBoundary,
+  type RevealChunk,
+  type RevealUnit,
+  splitStream
+} from '@renderer/utils/streamUnits'
 
 interface UseSmoothStreamOptions {
   onUpdate: (text: string) => void
@@ -112,7 +118,8 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
         unit === 'phrase' &&
         !q.fence &&
         !q.continuation &&
-        !/[,.;:!?，。；：！？、\n`]/u.test(delta) &&
+        !phraseBoundary.test(delta) &&
+        !delta.includes('`') &&
         !/[.,:]$/.test(q.rest)
       ) {
         q.done = false
