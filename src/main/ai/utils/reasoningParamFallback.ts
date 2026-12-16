@@ -38,11 +38,15 @@ const STRUCTURED_PARAM_PATTERN = /^reasoning(?:_effort)?(?:\.[A-Za-z_]\w*|\[\d+\
 
 /** Keep model-subject diagnostics intact even when a model's name equals a field. */
 const MODEL_SUBJECT_PATTERN =
-  /\bmodel(?:\s+(?:with\s+)?(?:id|name)\s*[:=]?|\s*=?)\s*["'`]?reasoning(?:_effort)?["'`]?(?=\s|[.,:;]|$)/i
+  /\bmodel(?:\s+(?:with\s+)?(?:id|name)\s*[:=]?|\s*=?)\s*["'`]?reasoning(?:_effort)?["'`]?(?=\s|[.,:;]|$)/gi
 
 /** Message-only rejection must identify the complete field or its effort value. */
 const MESSAGE_REJECTION_PATTERN =
   /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*)?["'`]?reasoning(?:_effort|\.effort)?["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)|(?:^|[\s"'`])reasoning(?:_effort|\.effort)?["'`]?\s+(?:(?:(?:request\s+)?parameter|field)\s+|value\s+["'`][^"'`\r\n]+["'`]\s+)?(?:is\s+)?(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\b|(?:^|[\s"'`])reasoning(?:_effort|\.effort)?["'`]?\s+does not support\s+(?:["'`][^"'`\r\n]+["'`]|null\b)/i
+
+/** Explicit parameter/field/value subjects that remain valid after a model-ID context prefix. */
+const EXPLICIT_PARAMETER_REJECTION_PATTERN =
+  /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*["'`]?reasoning(?:_effort|\.effort)?["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)|(?:^|[\s"'`])reasoning(?:_effort|\.effort)?["'`]?\s+(?:(?:request\s+)?parameter|field|value\s+["'`][^"'`\r\n]+["'`])\s+(?:is\s+)?(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\b/gi
 
 function isReasoningMessage(message: string): boolean {
   const matchingMessage = message.replace(
@@ -51,12 +55,20 @@ function isReasoningMessage(message: string): boolean {
   )
   const rejection = MESSAGE_REJECTION_PATTERN.exec(matchingMessage)
   if (!rejection) return false
-  // An explicit parameter subject can follow a model-ID context prefix.
-  const explicitParameterRejection =
-    /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*["'`]?reasoning(?:_effort|\.effort)?["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)/i
-  if (explicitParameterRejection.test(matchingMessage)) return true
-  const modelSubject = MODEL_SUBJECT_PATTERN.exec(matchingMessage)
-  return !modelSubject || rejection.index < modelSubject.index
+  const modelSubjects = Array.from(
+    matchingMessage.matchAll(MODEL_SUBJECT_PATTERN),
+    (match) => [match.index, match.index + match[0].length] as const
+  )
+  if (modelSubjects.length === 0) return true
+  // An explicit parameter subject outside any model-ID phrase can follow a model context prefix.
+  for (const match of matchingMessage.matchAll(EXPLICIT_PARAMETER_REJECTION_PATTERN)) {
+    const start = match.index
+    const end = start + match[0].length
+    if (!modelSubjects.some(([subjectStart, subjectEnd]) => start < subjectEnd && subjectStart < end)) {
+      return true
+    }
+  }
+  return rejection.index < modelSubjects[0][0]
 }
 
 function nonEmptyString(value: unknown): string | undefined {

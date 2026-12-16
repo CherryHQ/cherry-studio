@@ -531,4 +531,109 @@ describe('withReasoningParamFallback', () => {
     expect(result).toBe(original)
     expect(baseFetch).toHaveBeenCalledTimes(1)
   })
+
+  describe('model context prefix before explicit reasoning parameter rejection (#28025)', () => {
+    it.each([
+      'Model "reasoning": The reasoning_effort request parameter is not supported.',
+      'Model "reasoning": reasoning_effort request parameter is not supported.',
+      'Model "reasoning": The \'reasoning_effort\' parameter is not supported.',
+      'Model "reasoning": The "reasoning_effort" field is not supported.',
+      'Model "reasoning": The “reasoning_effort” parameter is not supported.',
+      'For model "reasoning", the reasoning_effort request parameter is not supported.',
+      'Model "reasoning": reasoning.effort value "high" is not supported.'
+    ])('retries chat completion without reasoning_effort for %s', async (message) => {
+      const ok = jsonResponse(200, { choices: [] })
+      const baseFetch = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(400, { error: { message } }))
+        .mockResolvedValueOnce(ok)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', reasoning_effort: 'medium' })
+      })
+
+      expect(result).toBe(ok)
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      expect(JSON.parse((baseFetch.mock.calls[0][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning',
+        reasoning_effort: 'medium'
+      })
+      expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning'
+      })
+    })
+
+    it('retries responses request without reasoning after a model context prefix', async () => {
+      const ok = jsonResponse(200, { output: [] })
+      const baseFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse(400, {
+            error: { message: 'Model "reasoning": The reasoning request parameter is not supported.' }
+          })
+        )
+        .mockResolvedValueOnce(ok)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/responses', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', input: [], reasoning: { effort: 'high' } })
+      })
+
+      expect(result).toBe(ok)
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning',
+        input: []
+      })
+    })
+
+    it('retries at most once when the stripped retry is also rejected after a model context prefix', async () => {
+      const secondBody = { error: { message: 'Invalid top_p', param: 'top_p' } }
+      const secondRejection = jsonResponse(400, secondBody)
+      const baseFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse(400, {
+            error: { message: 'Model "reasoning": The reasoning_effort request parameter is not supported.' }
+          })
+        )
+        .mockResolvedValueOnce(secondRejection)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', reasoning_effort: 'medium' })
+      })
+
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning'
+      })
+      expect(result).toBe(secondRejection)
+      expect(result.status).toBe(400)
+      expect(await result.json()).toEqual(secondBody)
+    })
+
+    it.each([
+      { message: 'The model ID reasoning_effort request parameter is invalid.' },
+      { message: 'The model "reasoning" parameter is invalid.' },
+      { message: 'Model "reasoning": The model ID \'reasoning_effort\' parameter is invalid.' },
+      { message: 'Model "reasoning": The model "reasoning" is not supported.' },
+      { message: 'Model "reasoning": The model "reasoning" parameter is invalid.' },
+      { param: 'model', message: 'Model "reasoning": The reasoning_effort request parameter is not supported.' }
+    ])('preserves original 400 when rejection blames model subject: %j', async (error) => {
+      const responseBody = { error }
+      const original = jsonResponse(400, responseBody)
+      const baseFetch = vi.fn(async () => original)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', reasoning_effort: 'medium' })
+      })
+
+      expect(baseFetch).toHaveBeenCalledTimes(1)
+      expect(result).toBe(original)
+      expect(await result.json()).toEqual(responseBody)
+    })
+  })
 })
