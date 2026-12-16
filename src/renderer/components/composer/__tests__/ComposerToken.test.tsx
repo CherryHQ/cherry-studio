@@ -622,6 +622,26 @@ describe('ComposerToken', () => {
     })
   })
 
+  it.each([
+    [39_321_576, '37 MiB (39,321,576 B)'],
+    [39_321_577, '37 MiB (39,321,577 B)'],
+    [40_000_000, '38 MiB (40,000,000 B)']
+  ])('shows the exact WAV size at %i bytes for comparison with the audio limit', (size, expected) => {
+    const file = createFileMetadata({
+      name: 'clip.wav',
+      origin_name: 'clip.wav',
+      path: '/tmp/clip.wav',
+      size,
+      ext: '.wav',
+      type: FILE_TYPE.AUDIO
+    })
+    const { container } = render(
+      <ComposerToken token={{ id: 'file:audio', kind: 'file', label: 'clip.wav', payload: file }} />
+    )
+
+    expectTokenPathTooltip(container, file.path, expected)
+  })
+
   it('renders text and code file tokens with code variant metadata', () => {
     const { container } = render(
       <ComposerToken
@@ -641,7 +661,7 @@ describe('ComposerToken', () => {
       />
     )
 
-    expectTokenPathTooltip(container, '/tmp/config.schema.ts', '3.0 KB')
+    expectTokenPathTooltip(container, '/tmp/config.schema.ts', '3.0 KiB (3,072 B)')
   })
 
   it('shows pasted text preview with a right-aligned restore action', async () => {
