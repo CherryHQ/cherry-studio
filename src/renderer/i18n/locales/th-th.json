@@ -6238,6 +6238,7 @@
   "settings.models.context_management.compress_enabled_description": "สรุปการสนทนาที่เก่ากว่าโดยอัตโนมัติเมื่อใกล้เต็มหน้าต่างคอนเท็กซ์ ผู้ช่วยสามารถแทนที่ค่านี้ได้",
   "settings.models.context_management.compress_model": "โมเดลบีบอัด",
   "settings.models.context_management.compress_model_follow": "ติดตามโมเดลปัจจุบัน",
+  "settings.models.context_management.compress_model_unavailable": "โมเดลนี้ไม่สามารถบีบอัดการสนทนาได้ โปรดเลือกโมเดลอื่น",
   "settings.models.context_management.compress_threshold": "เกณฑ์การบีบอัด",
   "settings.models.context_management.compress_threshold_description": "บีบอัดเมื่อการสนทนาเกินเปอร์เซ็นต์นี้ของพื้นที่คอนเท็กซ์ที่มี ผู้ช่วยสามารถแทนที่ค่านี้ได้",
   "settings.models.context_management.enabled": "เปิดใช้การจัดการคอนเท็กซ์",

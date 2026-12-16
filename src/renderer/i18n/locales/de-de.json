@@ -6238,6 +6238,7 @@
   "settings.models.context_management.compress_enabled_description": "Ältere Gesprächsrunden automatisch zusammenfassen, wenn das Kontextfenster fast erreicht ist. Assistenten können dies überschreiben",
   "settings.models.context_management.compress_model": "Komprimierungsmodell",
   "settings.models.context_management.compress_model_follow": "Aktuellem Modell folgen",
+  "settings.models.context_management.compress_model_unavailable": "Dieses Modell kann Unterhaltungen nicht komprimieren. Wähle ein anderes Modell.",
   "settings.models.context_management.compress_threshold": "Schwellenwert für Komprimierung",
   "settings.models.context_management.compress_threshold_description": "Komprimiert, sobald die Unterhaltung diesen Prozentsatz des verfügbaren Eingabekontexts überschreitet (Kontextfenster des Modells abzüglich der reservierten Ausgabe). Assistenten können dies überschreiben",
   "settings.models.context_management.enabled": "Kontextverwaltung aktivieren",
