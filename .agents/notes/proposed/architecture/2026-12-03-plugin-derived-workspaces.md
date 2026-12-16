@@ -76,7 +76,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 3. In one `withWriteTx`, insert the `agent_workspace_environment` row with the serialized `provisioner_state_json`, either bind `environment_id` on the existing empty `sessionId` (asserting 0 messages and matching `workspace_id`) or insert a new Session with `workspace_id = parentWorkspaceId` and `environment_id = env.id`, and (when `entityWrites` is non-empty) call `applyEntityWriteIntentsTx` with `{ 'created-session', 'created-workspace', 'created-environment' }` stamped with the provisioner's verified `pluginId`.
 4. If the run was cancelled or the transaction throws, call `rollback` so no orphan directory survives a failed create.
 
-This satisfies the persistence Spec's same-transaction rule without a `session.create.before` hook: the provisioner is the only party that creates an external resource, and the host owns its compensation.
+This satisfies the persistence Spec's same-transaction rule without a `session.create.before` hook: the provisioner is the only party that creates an external resource, and the host owns its compensation. Cross-window workspace capability caching (`WorkspaceEnvironmentCatalogService`), `agent.session.forkTargets` menu projection, and transactional Session Fork target provisioning (`AgentSessionForkOperations`) are specified in [unified renderer contribution kernel](2026-12-16-renderer-contribution-architecture.md).
 
 ### 4. Release
 
