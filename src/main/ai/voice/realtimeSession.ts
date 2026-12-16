@@ -268,6 +268,8 @@ export function createRealtimeSession(
       target = next
       previousBaseUrl = credential.baseUrl
       const previousTurns = transcript.reconnect()
+      await bridge?.prepareContext(controller.signal)
+      checkAbort(controller.signal)
       const history = resumeHandle ? [] : previousTurns
       const instructions = bridge?.instructions(capabilities.supportsTools) ?? input.instructions
       const options = {
@@ -324,6 +326,7 @@ export function createRealtimeSession(
       const config = {
         ...options,
         credential,
+        ...(vendorId === 'volcengine' && bridge?.botName && { botName: bridge.botName }),
         ...(vendorId === 'gemini' && {
           resumeHandle,
           onResumeHandle: (handle: string | undefined) => {

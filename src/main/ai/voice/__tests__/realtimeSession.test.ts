@@ -1,3 +1,7 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1033,5 +1037,98 @@ describe('Realtime Main transport', () => {
     )
     // Ending the voice call must NOT abort the delegated pi-durable Agent execution.
     expect(boundary.abortAndDrain).not.toHaveBeenCalled()
+  })
+
+  it('injects bounded workspace snapshot, agent metadata, and bot_name for Volcengine and warns when unbound', async () => {
+    const wsDir = await mkdtemp(path.join(os.tmpdir(), 'cherry-rt-ctx-'))
+    try {
+      await mkdir(path.join(wsDir, '.git'))
+      await writeFile(path.join(wsDir, '.git', 'HEAD'), 'ref: refs/heads/feat/voice-ctx\n')
+      await mkdir(path.join(wsDir, 'src'))
+      await writeFile(
+        path.join(wsDir, 'package.json'),
+        JSON.stringify({ name: 'cherry-ota-server', description: 'Self-hosted Expo OTA service' })
+      )
+      await writeFile(path.join(wsDir, 'README.md'), '# Cherry OTA\nManages OTA bundles for Cherry Mobile.')
+
+      const volcModelId = createUniqueModelId('volcengine-speech', 'doubao-realtime')
+      const volcProvider = makeProvider({
+        id: 'volcengine-speech',
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://openspeech.bytedance.com' } }
+      })
+      vi.spyOn(providerService, 'getByProviderId').mockReturnValue(volcProvider)
+      vi.spyOn(modelService, 'getByKey').mockReturnValue(
+        makeModel({ id: volcModelId, capabilities: [MODEL_CAPABILITY.REALTIME] })
+      )
+      const getSessionSpy = vi.spyOn(agentSessionService, 'getById').mockReturnValue({
+        id: 'sess-bound',
+        agentId: 'agent-1',
+        name: 'OTA Server Review',
+        workspace: { id: 'ws-1', type: 'user', name: 'cherry-ota-server', path: wsDir },
+        environment: null
+      } as never)
+      const getAgentSpy = vi.spyOn(agentService, 'getAgent').mockReturnValue({
+        id: 'agent-1',
+        name: 'Cherry Helper',
+        description: 'Helps inspect local repositories.',
+        instructions: 'Always reply in concise Chinese.'
+      } as never)
+      boundary.inspectSession.mockReturnValue({
+        status: 'running',
+        activeToolCount: 1,
+        pendingMessageCount: 0
+      })
+
+      const boundSession = createRealtimeSession(
+        { ...openai, modelId: volcModelId, sessionId: 'call-bound', topicId: 'agent-session:sess-bound' },
+        vi.fn()
+      )
+      const connectingBound = boundSession.connect()
+      await vi.waitFor(() => expect(boundary.sockets[0]?.binarySent).toHaveLength(1))
+      const boundSocket = boundary.sockets[0]
+      boundSocket.receive(Buffer.from('1194100000000032000000027b7d', 'hex'))
+      await vi.waitFor(() => expect(boundSocket.binarySent).toHaveLength(2))
+      const startSessionPayload = Buffer.from(boundSocket.binarySent[1]).toString('utf8')
+      expect(startSessionPayload).toContain('"bot_name":"Cherry Helper"')
+      expect(startSessionPayload).toContain('Active agent: Cherry Helper.')
+      expect(startSessionPayload).toContain('Active session title: OTA Server Review.')
+      expect(startSessionPayload).toContain('Background agent status: running (1 active tool(s)).')
+      expect(startSessionPayload).toContain('Git branch: feat/voice-ctx')
+      expect(startSessionPayload).toContain('cherry-ota-server — Self-hosted Expo OTA service')
+      expect(startSessionPayload).toContain('Manages OTA bundles for Cherry Mobile.')
+      boundSocket.receive(Buffer.from('1194100000000096000000027b7d', 'hex'))
+      await connectingBound
+      await boundSession.close()
+
+      getSessionSpy.mockReturnValue({
+        id: 'sess-unbound',
+        agentId: 'agent-1',
+        name: '',
+        workspace: { id: 'ws-sys', type: 'system', name: 'default', path: '/tmp/system' },
+        environment: null
+      } as never)
+      getAgentSpy.mockReturnValue({
+        id: 'agent-1',
+        name: 'Cherry Helper'
+      } as never)
+      boundary.inspectSession.mockReturnValue(undefined)
+      const unboundSession = createRealtimeSession(
+        { ...openai, modelId: volcModelId, sessionId: 'call-unbound', topicId: 'agent-session:sess-unbound' },
+        vi.fn()
+      )
+      const connectingUnbound = unboundSession.connect()
+      await vi.waitFor(() => expect(boundary.sockets[1]?.binarySent).toHaveLength(1))
+      const unboundSocket = boundary.sockets[1]
+      unboundSocket.receive(Buffer.from('1194100000000032000000027b7d', 'hex'))
+      await vi.waitFor(() => expect(unboundSocket.binarySent).toHaveLength(2))
+      const unboundPayload = Buffer.from(unboundSocket.binarySent[1]).toString('utf8')
+      expect(unboundPayload).toContain('no local project folder is bound to this session')
+      expect(unboundPayload).not.toContain('Workspace snapshot (read-only')
+      unboundSocket.receive(Buffer.from('1194100000000096000000027b7d', 'hex'))
+      await connectingUnbound
+      await unboundSession.close()
+    } finally {
+      await rm(wsDir, { recursive: true, force: true })
+    }
   })
 })

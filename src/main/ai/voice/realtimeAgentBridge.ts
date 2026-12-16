@@ -5,10 +5,16 @@ import { agentSessionMessageService } from '@main/data/services/AgentSessionMess
 import { readStoredAgentSessionPath } from '@main/data/services/agentSessionMessageTree'
 import { agentSessionService } from '@main/data/services/AgentSessionService'
 import { matchImportedToolText } from '@main/data/services/importedHistoryText'
+import { knowledgeBaseService } from '@main/data/services/KnowledgeBaseService'
+import { mcpServerService } from '@main/data/services/McpServerService'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { formatRealtimeWorkUpdate, type RealtimeWorkCommand, type VoiceRealtimeEvent } from '@shared/ai/voice'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { InputFor, OutputFor, WindowId } from '@shared/ipc/types'
+
+import { formatWorkspaceSnapshot, readWorkspaceSnapshot, type WorkspaceSnapshot } from './realtimeWorkspaceSnapshot'
 
 type WorkInput = InputFor<'ai.voice.realtime.work'>
 type WorkOutput = OutputFor<'ai.voice.realtime.work'>
@@ -59,12 +65,84 @@ export const REALTIME_WORK_TOOLS: readonly RealtimeToolDefinition[] = [
 ]
 
 const AGENT_REALTIME_GUIDE =
-  'You are the fast realtime voice brain paired with a background Cherry Studio Agent (dual-brain mode). ' +
+  'You are the fast realtime voice brain inside Cherry Studio Desktop, paired with a background Cherry Studio Agent (dual-brain mode). ' +
   'Speak naturally and concisely in 1–3 sentences. Never read raw Markdown, code, or long lists aloud. ' +
-  'Answer quick questions, general knowledge, conceptual explanations, brainstorming, and follow-ups from prior context directly by voice WITHOUT calling submit_work, so the message timeline stays clean. ' +
+  'Use the session, agent, and workspace context below to answer quick questions about the current project, environment, general knowledge, conceptual explanations, brainstorming, and follow-ups directly by voice WITHOUT calling submit_work, so the message timeline stays clean. ' +
   'ONLY call submit_work when the request genuinely requires tools or deep execution — such as reading, searching, or editing workspace files, running terminal commands or tests, fetching live web/external data, using MCP/skills, writing code/reports into the session, or when the user explicitly asks to perform an action. ' +
   'When you do call submit_work, give a brief 1-sentence spoken acknowledgment, never claim you already completed the work, and briefly summarize completed work updates aloud when they arrive. ' +
   'Use get_work_status to check progress and stop_work to cancel the active run and pause queued follow-ups.'
+
+const NO_TOOLS_REALTIME_GUIDE =
+  'You are the realtime voice assistant inside Cherry Studio Desktop. ' +
+  'Speak naturally and concisely in 1–3 sentences. Never read raw Markdown, code, or long lists aloud. ' +
+  'Use the session, agent, and workspace context below to answer questions about the current project, agent, and conversation directly. ' +
+  'You cannot run tools or modify files directly from this voice model; if the user needs file edits, deep code inspection, or command execution, briefly suggest sending the task in the chat input or switching to a tool-capable realtime model.'
+
+const MAX_AGENT_DESCRIPTION_CHARS = 240
+const MAX_AGENT_INSTRUCTIONS_CHARS = 1500
+const MAX_SESSION_TITLE_CHARS = 120
+const MAX_CAPABILITY_NAMES = 8
+
+type WorkspaceBinding =
+  | { readonly bound: true; readonly name?: string; readonly path: string }
+  | { readonly bound: false }
+
+interface AgentEnvironmentContext {
+  readonly agentName?: string
+  readonly agentDescription?: string
+  readonly agentInstructions?: string
+  readonly sessionTitle?: string
+  readonly capabilitySummary?: string
+  readonly workStatus?: string
+  readonly workspace?: WorkspaceBinding
+  readonly workspaceSnapshot?: WorkspaceSnapshot
+  readonly history?: string
+}
+
+function clampText(value: string | undefined, maxChars: number): string | undefined {
+  const clean = value?.trim()
+  if (!clean) return undefined
+  return clean.length > maxChars ? `${clean.slice(0, maxChars - 3).trimEnd()}...` : clean
+}
+
+function resolveNamedList(ids: readonly string[] | undefined, lookup: (id: string) => string | undefined): string[] {
+  if (!ids?.length) return []
+  const names: string[] = []
+  for (const id of ids) {
+    if (names.length >= MAX_CAPABILITY_NAMES) break
+    try {
+      const name = lookup(id)?.trim()
+      if (name) names.push(name)
+    } catch {
+      // Ignore missing or unseeded entries.
+    }
+  }
+  return names
+}
+
+function summarizeAgentCapabilities(agent: AgentEntity | null | undefined): string | undefined {
+  if (!agent) return undefined
+  const segments: string[] = []
+  const mcpCount = agent.mcps?.length ?? 0
+  if (mcpCount > 0) {
+    const names = resolveNamedList(agent.mcps, (id) => mcpServerService.getById(id)?.name)
+    segments.push(
+      names.length
+        ? `MCP servers (${names.join(', ')}${mcpCount > names.length ? `, +${mcpCount - names.length} more` : ''})`
+        : `${mcpCount} MCP server${mcpCount > 1 ? 's' : ''}`
+    )
+  }
+  const kbCount = agent.knowledgeBaseIds?.length ?? 0
+  if (kbCount > 0) {
+    const names = resolveNamedList(agent.knowledgeBaseIds, (id) => knowledgeBaseService.getById(id)?.name)
+    segments.push(
+      names.length
+        ? `Knowledge bases (${names.join(', ')}${kbCount > names.length ? `, +${kbCount - names.length} more` : ''})`
+        : `${kbCount} knowledge base${kbCount > 1 ? 's' : ''}`
+    )
+  }
+  return segments.length ? `Available agent integrations: ${segments.join('; ')}.` : undefined
+}
 
 function recentSessionContext(sessionId: string): string | undefined {
   // Read the selected path without hydrating tool outputs. Native history may already exist on this branch.
@@ -121,21 +199,35 @@ function recentSessionContext(sessionId: string): string | undefined {
 
 function buildAgentInstructions(
   base: string | undefined,
-  agentName: string | undefined,
-  agentInstructions: string | undefined,
-  workspaceLabel: string | undefined,
-  history: string | undefined,
+  context: AgentEnvironmentContext,
   supportsTools: boolean
 ): string {
+  const envLines: string[] = []
+  if (context.agentName) envLines.push(`Active agent: ${context.agentName}.`)
+  const agentDesc = clampText(context.agentDescription, MAX_AGENT_DESCRIPTION_CHARS)
+  if (agentDesc) envLines.push(`Agent description: ${agentDesc}`)
+  const sessionTitle = clampText(context.sessionTitle, MAX_SESSION_TITLE_CHARS)
+  if (sessionTitle) envLines.push(`Active session title: ${sessionTitle}.`)
+  if (context.workStatus) envLines.push(context.workStatus)
+  if (context.capabilitySummary) envLines.push(context.capabilitySummary)
+  if (context.workspace && !context.workspace.bound) {
+    envLines.push(
+      'Active workspace: None (no local project folder is bound to this session; if the user asks about local project files, remind them to select a working directory at the top of the session).'
+    )
+  }
+
+  const workspaceBlock = context.workspace?.bound
+    ? formatWorkspaceSnapshot(context.workspace.name, context.workspace.path, context.workspaceSnapshot)
+    : undefined
+  const trimmedInstructions = clampText(context.agentInstructions, MAX_AGENT_INSTRUCTIONS_CHARS)
+
   const parts = [
     base?.trim(),
-    supportsTools
-      ? AGENT_REALTIME_GUIDE
-      : 'Answer conversationally and concisely. You cannot execute tasks or use tools.',
-    agentName ? `Active agent: ${agentName}.` : undefined,
-    workspaceLabel ? `Active workspace: ${workspaceLabel}.` : undefined,
-    agentInstructions?.trim() ? `Agent instructions:\n${agentInstructions.trim()}` : undefined,
-    history
+    supportsTools ? AGENT_REALTIME_GUIDE : NO_TOOLS_REALTIME_GUIDE,
+    envLines.length ? envLines.join('\n') : undefined,
+    workspaceBlock,
+    trimmedInstructions ? `Agent instructions:\n${trimmedInstructions}` : undefined,
+    context.history
   ].filter(Boolean)
   return parts.join('\n\n')
 }
@@ -178,18 +270,22 @@ export function createRealtimeAgentBridge(
   const sessionId =
     input.topicId && isAgentSessionTopic(input.topicId) ? extractAgentSessionId(input.topicId) : undefined
   if (!sessionId || !input.topicId) return
+  const activeSessionId = sessionId
   const topicId = input.topicId
   const runtime = application.get('AgentSessionRuntimeService')
-  const binding = { sessionId, ...runtime.readVoiceContext(sessionId) }
+  const binding = { sessionId: activeSessionId, ...runtime.readVoiceContext(activeSessionId) }
   let firstReplyId: string | undefined
   const currentBinding = () => {
     // A cold session can acquire its first context via either voice delegation or an ordinary composer turn.
     if (!binding.expectedContextId && binding.expectedHeadId) {
       if (firstReplyId) {
-        const first = runtime.readVoiceContext(sessionId, { markerId: binding.expectedHeadId, replyId: firstReplyId })
+        const first = runtime.readVoiceContext(activeSessionId, {
+          markerId: binding.expectedHeadId,
+          replyId: firstReplyId
+        })
         if (first.expectedContextId) Object.assign(binding, first)
-      } else if (runtime.isVoiceContextCurrent(sessionId, binding)) {
-        const current = runtime.readVoiceContext(sessionId)
+      } else if (runtime.isVoiceContextCurrent(activeSessionId, binding)) {
+        const current = runtime.readVoiceContext(activeSessionId)
         if (current.expectedContextId) {
           binding.expectedContextId = current.expectedContextId
         }
@@ -197,27 +293,62 @@ export function createRealtimeAgentBridge(
     }
     return binding
   }
-  const isCurrent = () => runtime.isVoiceContextCurrent(sessionId, currentBinding())
+  const isCurrent = () => runtime.isVoiceContextCurrent(activeSessionId, currentBinding())
   const submittedInstructions: string[] = []
   const workReplies = new Set<string>()
   const workInputs = new Set<string>()
   let closed = false
   let agentName: string | undefined
+  let agentDescription: string | undefined
   let agentInstructions: string | undefined
-  let workspaceLabel: string | undefined
+  let sessionTitle: string | undefined
+  let capabilitySummary: string | undefined
+  let workStatus: string | undefined
+  let workspace: WorkspaceBinding | undefined
+  let workspaceSnapshot: WorkspaceSnapshot | undefined
   let history: string | undefined
-  try {
-    const agentSession = agentSessionService.getById(sessionId)
-    const agent = agentSession?.agentId ? agentService.getAgent(agentSession.agentId) : null
-    agentName = agent?.name
-    agentInstructions = agent?.instructions
-    if (agentSession?.workspace?.type === 'user') {
-      workspaceLabel = agentSession.workspace.name || agentSession.workspace.path
+
+  function readWorkStatus(): string | undefined {
+    try {
+      const snapshot = runtime.inspect(activeSessionId)
+      if (!snapshot || snapshot.status === 'idle') return undefined
+      const details = [
+        snapshot.activeToolCount > 0 ? `${snapshot.activeToolCount} active tool(s)` : undefined,
+        snapshot.pendingMessageCount > 0 ? `${snapshot.pendingMessageCount} queued` : undefined
+      ].filter(Boolean)
+      return details.length
+        ? `Background agent status: ${snapshot.status} (${details.join(', ')}).`
+        : `Background agent status: ${snapshot.status}.`
+    } catch {
+      return undefined
     }
-    history = recentSessionContext(sessionId)
-  } catch {
-    // Fall back to baseline dual-brain instructions when session metadata is unavailable.
   }
+
+  function refreshSessionMetadata() {
+    try {
+      const agentSession = agentSessionService.getById(activeSessionId)
+      const agent = agentSession?.agentId ? agentService.getAgent(agentSession.agentId) : null
+      agentName = agent?.name
+      agentDescription = agent?.description
+      agentInstructions = agent?.instructions
+      sessionTitle = agentSession?.name?.trim() || undefined
+      capabilitySummary = summarizeAgentCapabilities(agent)
+      if (agentSession?.workspace) {
+        if (agentSession.workspace.type === 'user') {
+          const workingDir = getSessionWorkingDirectory(agentSession).trim() || agentSession.workspace.path
+          workspace = { bound: true, name: agentSession.workspace.name || undefined, path: workingDir }
+        } else {
+          workspace = { bound: false }
+        }
+      }
+      workStatus = readWorkStatus()
+      history = recentSessionContext(activeSessionId)
+    } catch {
+      // Fall back to baseline dual-brain instructions when session metadata is unavailable.
+    }
+  }
+
+  refreshSessionMetadata()
   const subscription = runtime.onTurnTerminal((event) => {
     if (closed || event.sessionId !== sessionId || event.boundary !== 'turn' || !isCurrent()) return
     let owned = workReplies.delete(event.assistantMessageId)
@@ -321,6 +452,9 @@ export function createRealtimeAgentBridge(
     get binding() {
       return currentBinding()
     },
+    get botName() {
+      return agentName
+    },
     submittedInstructions,
     recordStartMarker(startedAt: number) {
       const marker = runtime.recordVoiceSessionMarker({
@@ -331,9 +465,31 @@ export function createRealtimeAgentBridge(
       })
       if (marker) binding.expectedHeadId = marker.messageId
     },
+    async prepareContext(signal?: AbortSignal) {
+      refreshSessionMetadata()
+      if (workspace?.bound) {
+        workspaceSnapshot = await readWorkspaceSnapshot(workspace.path, signal)
+      } else {
+        workspaceSnapshot = undefined
+      }
+    },
     work,
     instructions: (supportsTools: boolean) =>
-      buildAgentInstructions(input.instructions, agentName, agentInstructions, workspaceLabel, history, supportsTools),
+      buildAgentInstructions(
+        input.instructions,
+        {
+          agentName,
+          agentDescription,
+          agentInstructions,
+          sessionTitle,
+          capabilitySummary,
+          workStatus,
+          workspace,
+          workspaceSnapshot,
+          history
+        },
+        supportsTools
+      ),
     close() {
       closed = true
       subscription.dispose()
