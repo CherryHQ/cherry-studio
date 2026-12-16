@@ -830,6 +830,20 @@ export const REGRESSION_CASES = [
     tasks: ['paintings', 'daily-20261213'],
     phase: 'images',
     capabilities: []
+  },
+  {
+    id: 'MP-154',
+    title: 'Usage overview, grouping analysis, and daily activity',
+    tasks: ['settings', 'daily-20261215'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-02',
+    title: 'New chat with streaming reply, stop, and restart persistence',
+    tasks: ['chat-core', 'daily-20261215'],
+    phase: 'chatCore',
+    capabilities: []
   }
 ] as const
 
