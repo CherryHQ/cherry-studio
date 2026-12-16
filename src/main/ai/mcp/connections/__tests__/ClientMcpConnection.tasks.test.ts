@@ -324,8 +324,15 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     const origGetTask = connection.getTask.bind(connection)
     let firstPromptPoll = true
     let cachedStaleInput: Awaited<ReturnType<ClientMcpConnection['getTask']>> | undefined
-    vi.spyOn(connection, 'updateTask').mockResolvedValueOnce(undefined)
+    let updatedAt = 0
+    let postUpdateGetAt = 0
+    vi.spyOn(connection, 'updateTask').mockImplementationOnce(async () => {
+      updatedAt = Date.now()
+    })
     const getSpy = vi.spyOn(connection, 'getTask').mockImplementation(async (taskId, opts) => {
+      if (updatedAt > 0 && postUpdateGetAt === 0) {
+        postUpdateGetAt = Date.now()
+      }
       const real = await origGetTask(taskId, opts)
       if (real.status === 'input_required' && firstPromptPoll) {
         firstPromptPoll = false
@@ -348,7 +355,6 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     })
 
     const elicitSpy = vi.fn(async () => ({ action: 'accept' as const, content: { ok: true } }))
-    const startedAt = Date.now()
     const res = await connection.callTool(
       'wizard_job',
       {},
@@ -363,6 +369,157 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     // Elicitation must only be prompted once even when getTask transiently repeats the same input_required payload.
     expect(elicitSpy).toHaveBeenCalledTimes(1)
     expect(getSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(900)
+    expect(updatedAt).toBeGreaterThan(0)
+    expect(postUpdateGetAt - updatedAt).toBeGreaterThanOrEqual(900)
+  })
+
+  it('bridges gateway task input_required rounds via InputRequiredResult, avoids repeating keys in overlapping snapshots, and closes superseded task stream subscriptions', async () => {
+    const { connection } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool('gateway_wizard', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
+        void (async () => {
+          try {
+            const answers = await handle.requestInput({
+              confirm: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: 'Approve gateway step?',
+                  requestedSchema: { type: 'object', properties: { approved: { type: 'boolean' } } }
+                }
+              }
+            })
+            handle.complete({ content: [{ type: 'text', text: `gateway:${JSON.stringify(answers)}` }] })
+          } catch {
+            // Closed on teardown.
+          }
+        })()
+        return result as never
+      })
+    })
+
+    // Round 1 without downstream tasks capability returns InputRequiredResult with cherry-task state.
+    const round1 = await connection.forwardRequest(
+      'tools/call',
+      { name: 'gateway_wizard', arguments: {} },
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } }
+      }
+    )
+    expect(round1).toMatchObject({
+      resultType: 'input_required',
+      inputRequests: {
+        confirm: expect.objectContaining({ method: 'elicitation/create' })
+      }
+    })
+    const paused = round1 as { resultType: 'input_required'; requestState: string }
+    expect(paused.requestState.startsWith('cherry-task:')).toBe(true)
+
+    // Round 2 submits inputResponses + requestState and receives the completed upstream task result.
+    const round2 = await connection.forwardRequest(
+      'tools/call',
+      {
+        name: 'gateway_wizard',
+        arguments: {},
+        requestState: paused.requestState,
+        inputResponses: { confirm: { action: 'accept', content: { approved: true } } }
+      },
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        capabilities: { elicitation: { form: {} } }
+      }
+    )
+    expect(round2).toMatchObject({
+      content: [{ type: 'text', text: expect.stringContaining('"approved":true') }]
+    })
+
+    // #10: overlapping input snapshots {keyA} -> {keyA, keyB} prompt keyA once and keyB once.
+    let pollStep = 0
+    const origGet = connection.getTask.bind(connection)
+    const getSpy = vi.spyOn(connection, 'getTask').mockImplementation(async (taskId, opts) => {
+      const base = await origGet(taskId, opts)
+      pollStep++
+      if (pollStep === 1) {
+        return {
+          ...base,
+          status: 'input_required',
+          inputRequests: {
+            keyA: {
+              method: 'elicitation/create',
+              params: { mode: 'form', message: 'Prompt A', requestedSchema: { type: 'object', properties: {} } }
+            }
+          }
+        } as never
+      }
+      if (pollStep === 2) {
+        return {
+          ...base,
+          status: 'input_required',
+          inputRequests: {
+            keyA: {
+              method: 'elicitation/create',
+              params: { mode: 'form', message: 'Prompt A', requestedSchema: { type: 'object', properties: {} } }
+            },
+            keyB: {
+              method: 'elicitation/create',
+              params: { mode: 'form', message: 'Prompt B', requestedSchema: { type: 'object', properties: {} } }
+            }
+          }
+        } as never
+      }
+      return { ...base, status: 'completed', result: { content: [{ type: 'text', text: 'overlap-ok' }] } } as never
+    })
+    const updateSpy = vi.spyOn(connection, 'updateTask').mockResolvedValue(undefined)
+    const promptedMessages: string[] = []
+    const overlapRes = await connection.callTool(
+      'gateway_wizard',
+      {},
+      {
+        signal: AbortSignal.timeout(10_000),
+        timeoutMs: 5_000,
+        interactionContext: {
+          requestElicitation: async (req) => {
+            promptedMessages.push(req.params.message)
+            return { action: 'accept', content: {} }
+          }
+        }
+      }
+    )
+    expect(overlapRes).toMatchObject({ content: [{ type: 'text', text: 'overlap-ok' }] })
+    expect(promptedMessages).toEqual(['Prompt A', 'Prompt B'])
+    expect(getSpy).toHaveBeenCalled()
+    expect(updateSpy).toHaveBeenCalledTimes(2)
+
+    // #14: concurrent subscribeTaskNotifications calls close superseded streams without leaking.
+    const internalClient = (
+      connection as unknown as {
+        client: {
+          listen: (filter: unknown, opts?: unknown) => Promise<{ closed: Promise<string>; close: () => Promise<void> }>
+        }
+      }
+    ).client
+    let resolveFirstListen!: (sub: { closed: Promise<string>; close: () => Promise<void> }) => void
+    const firstClose = vi.fn(async () => undefined)
+    const secondClose = vi.fn(async () => undefined)
+    const listenSpy = vi
+      .spyOn(internalClient, 'listen')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstListen = resolve
+          })
+      )
+      .mockResolvedValueOnce({ closed: new Promise<string>(() => {}), close: secondClose })
+
+    const firstCall = connection.subscribeTaskNotifications(['task-1'])
+    const secondCall = connection.subscribeTaskNotifications(['task-1', 'task-2'])
+    resolveFirstListen({ closed: Promise.resolve('local'), close: firstClose })
+    await Promise.all([firstCall, secondCall])
+    expect(listenSpy).toHaveBeenCalledTimes(2)
+    expect(firstClose).toHaveBeenCalledTimes(1)
+    expect(secondClose).not.toHaveBeenCalled()
   })
 })

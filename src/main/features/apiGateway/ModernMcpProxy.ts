@@ -32,7 +32,7 @@ export class ModernMcpProxy {
     this.catalogSubscription = application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
       if (serverId !== server.id) return
       if (kind === 'prompts') this.handler.notify.promptsChanged()
-      else this.handler.notify.resourcesChanged()
+      else if (kind === 'resources') this.handler.notify.resourcesChanged()
     })
   }
 

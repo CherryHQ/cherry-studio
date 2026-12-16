@@ -10,7 +10,11 @@ import {
   type RequestOptions
 } from '@modelcontextprotocol/client'
 
-import { buildMcpParamHeadersForSchema, MCP_HEADER_MISMATCH_ERROR_CODE } from '../mcpParamHeaders'
+import {
+  buildMcpParamHeadersForSchema,
+  MCP_HEADER_MISMATCH_ERROR_CODE,
+  scanXMcpHeaderDeclarations
+} from '../mcpParamHeaders'
 import {
   EVENT_ACTIVE_NOTIFICATION_METHOD,
   EVENT_ERROR_NOTIFICATION_METHOD,
@@ -257,10 +261,14 @@ export class EventsClientExtension implements ClientExtension {
     if (cursor === undefined) {
       this.descriptorsByName.clear()
     }
-    for (const desc of result.events) {
+    const validEvents = result.events.filter((desc) => scanXMcpHeaderDeclarations(desc.inputSchema).valid)
+    for (const desc of validEvents) {
       this.descriptorsByName.set(desc.name, desc)
     }
-    return result
+    return {
+      ...result,
+      events: validEvents
+    }
   }
 
   private async refreshAllDescriptors(paramsMeta?: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
@@ -282,6 +290,9 @@ export class EventsClientExtension implements ClientExtension {
     options?: RequestOptions
   ): Promise<PollEventsResult> {
     const client = this.requireSupportedClient()
+    if (params.arguments && Object.keys(params.arguments).length > 0 && !this.descriptorsByName.has(params.name)) {
+      await this.refreshAllDescriptors(paramsMeta, options?.signal).catch(() => undefined)
+    }
     const headers = validateEventHeaders(params.headers)
     const requestPayload = {
       method: EVENTS_POLL_METHOD,
@@ -306,11 +317,14 @@ export class EventsClientExtension implements ClientExtension {
     }
   }
 
-  public openStream(
+  public async openStream(
     params: StreamEventsParams,
     paramsMeta?: Record<string, unknown>,
     options?: { signal?: AbortSignal; timeout?: number; headers?: Record<string, string> }
   ): Promise<OpenEventStreamHandle> {
+    if (params.arguments && Object.keys(params.arguments).length > 0 && !this.descriptorsByName.has(params.name)) {
+      await this.refreshAllDescriptors(paramsMeta, options?.signal).catch(() => undefined)
+    }
     return this.openStreamWithRetry(params, paramsMeta, options, false)
   }
 

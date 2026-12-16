@@ -33,6 +33,7 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   questionDigest: string | null
   errorText: string | null
   detached: boolean
+  inProcess?: boolean
   cancelRequestedAt: number | null
   pendingWakeStatus: string | null
   wakeSentAt: number | null
@@ -59,6 +60,7 @@ export interface McpTaskRecord {
   result: CallToolResult | null
   errorText: string | null
   detached: boolean
+  inProcess: boolean
   cancelRequestedAt: number | null
   pendingWakeStatus: string | null
   wakeSentAt: number | null
@@ -110,6 +112,7 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
     questionDigest: typeof raw.questionDigest === 'string' ? raw.questionDigest : null,
     errorText: typeof raw.errorText === 'string' ? raw.errorText : null,
     detached: raw.detached === true,
+    inProcess: raw.inProcess === true,
     cancelRequestedAt: typeof raw.cancelRequestedAt === 'number' ? raw.cancelRequestedAt : null,
     pendingWakeStatus: typeof raw.pendingWakeStatus === 'string' ? raw.pendingWakeStatus : null,
     wakeSentAt: typeof raw.wakeSentAt === 'number' ? raw.wakeSentAt : null,
@@ -172,6 +175,7 @@ export function jobToMcpTaskRecord(
     result: job.output && typeof job.output === 'object' ? (job.output as CallToolResult) : null,
     errorText,
     detached: meta.detached,
+    inProcess: meta.inProcess === true,
     cancelRequestedAt,
     pendingWakeStatus: meta.pendingWakeStatus,
     wakeSentAt: meta.wakeSentAt,

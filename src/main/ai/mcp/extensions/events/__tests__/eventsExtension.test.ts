@@ -316,6 +316,16 @@ describe('MCP Events SEP-3415 extension (2026-07-28)', () => {
                         repo: { type: 'string', 'x-mcp-header': 'Repo' }
                       }
                     }
+                  },
+                  {
+                    name: 'invalid.number_header',
+                    delivery: ['poll'],
+                    inputSchema: {
+                      type: 'object',
+                      properties: {
+                        score: { type: 'number', 'x-mcp-header': 'Score' }
+                      }
+                    }
                   }
                 ]
               }
@@ -362,11 +372,14 @@ describe('MCP Events SEP-3415 extension (2026-07-28)', () => {
       await new Promise<void>((resolve) => httpServer.close(() => resolve()))
     })
 
-    await clientExt.listEvents()
+    // #12: Calling pollEvents cold (before manual listEvents) populates descriptor cache and mirrors headers on first poll.
     await clientExt.pollEvents({ name: 'repo.issue', arguments: { repo: 'cherry-studio' } })
+    const firstPollHeaders = receivedHeaders.at(-1)
+    expect(firstPollHeaders?.['mcp-name']).toBe('repo.issue')
+    expect(firstPollHeaders?.['mcp-param-repo']).toBe('cherry-studio')
 
-    const pollHeaders = receivedHeaders.at(-1)
-    expect(pollHeaders?.['mcp-name']).toBe('repo.issue')
-    expect(pollHeaders?.['mcp-param-repo']).toBe('cherry-studio')
+    // #11: Invalid x-mcp-header event descriptors are excluded from listEvents results.
+    const listed = await clientExt.listEvents()
+    expect(listed.events.map((d) => d.name)).toEqual(['repo.issue'])
   })
 })

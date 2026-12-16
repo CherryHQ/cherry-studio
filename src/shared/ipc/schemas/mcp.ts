@@ -229,7 +229,7 @@ export const mcpRequestSchemas = {
 
 export type McpEventSchemas = {
   'mcp.app.state_changed': { id: string; state: 'ready' | 'size' | 'closed' | 'error'; height?: number }
-  'mcp.catalog.changed': { serverId: string; kind: 'prompts' | 'resources' }
+  'mcp.catalog.changed': { serverId: string; kind: 'prompts' | 'resources' | 'events' }
   'mcp.resource.changed': {
     requestId: string
     serverId: string

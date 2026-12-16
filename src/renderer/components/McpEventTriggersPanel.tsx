@@ -76,6 +76,16 @@ export function McpEventTriggersPanel({
     else onSubscriptionUpdated?.(updated)
   })
 
+  useIpcOn('mcp.catalog.changed', (event) => {
+    if (event.kind !== 'events') return
+    void ipcApi
+      .request('mcp.events.list_catalog', {})
+      .then((items) => {
+        if (Array.isArray(items)) setCatalog(items)
+      })
+      .catch((error) => logger.debug('Failed to refresh MCP event catalog', error as Error))
+  })
+
   if (subscriptions.length === 0 && catalog.length === 0) return null
 
   const activeCount = subscriptions.filter((sub) => sub.status === 'active').length

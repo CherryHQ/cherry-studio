@@ -16,6 +16,7 @@ import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
+  useOptionalMessageListTopicId,
   useOptionalMessageListUiSelectors
 } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -173,6 +174,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress
+  const currentTopicId = useOptionalMessageListTopicId()
   const { isToolAutoApproved } = useOptionalMessageListUiSelectors() ?? {}
 
   const { id, identity, input, execution, approval } = view
@@ -200,6 +202,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   }, [id, subscribeToolProgress])
 
   useIpcOn('mcp.tool.call_progress', (data) => {
+    if (data.topicId && currentTopicId && data.topicId !== currentTopicId) return
     if (data.callId === id && data.statusMessage !== undefined) {
       setTaskStatusMessage(data.statusMessage || null)
     }

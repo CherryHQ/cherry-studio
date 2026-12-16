@@ -293,7 +293,19 @@ export class TasksServerExtension implements ServerExtension {
       try {
         const result = await next(request, serverCtx)
         const created = this.pendingCreatedTasks.get(serverCtx.mcpReq.signal)
-        return created ?? result
+        if (!created) return result
+        try {
+          const latest = this.store.get(created.taskId)
+          return {
+            ...created,
+            status: latest.status,
+            ...(latest.statusMessage !== undefined ? { statusMessage: latest.statusMessage } : {}),
+            ...(latest.pollIntervalMs !== undefined ? { pollIntervalMs: latest.pollIntervalMs } : {}),
+            ...(latest.ttlMs !== undefined ? { ttlMs: latest.ttlMs } : {})
+          }
+        } catch {
+          return created
+        }
       } finally {
         this.pendingCreatedTasks.delete(serverCtx.mcpReq.signal)
       }

@@ -71,6 +71,34 @@ const RECENT_EVENT_ID_WINDOW = 200
 const STREAM_RECONNECT_MAX_BACKOFF_MS = 30_000
 const MAX_TIMEOUT_MS = 2_147_483_647
 const BUSY_RETRY_DELAY_MS = 5_000
+const MAX_PENDING_BATCH_EVENTS = 100
+const MAX_PENDING_BATCH_BYTES = 128 * 1024
+
+class McpEventAdmissionAbortedError extends Error {
+  constructor() {
+    super('MCP event subscription is no longer eligible for admission')
+    this.name = 'McpEventAdmissionAbortedError'
+  }
+}
+
+function boundPendingBatch(events: McpEventPendingBatch['events'], baseTruncated: boolean): McpEventPendingBatch {
+  let truncated = baseTruncated
+  let bounded = events
+  if (bounded.length > MAX_PENDING_BATCH_EVENTS) {
+    bounded = bounded.slice(-MAX_PENDING_BATCH_EVENTS)
+    truncated = true
+  }
+  while (bounded.length > 1 && Buffer.byteLength(JSON.stringify(bounded), 'utf8') > MAX_PENDING_BATCH_BYTES) {
+    bounded = bounded.slice(1)
+    truncated = true
+  }
+  if (bounded.length === 1 && Buffer.byteLength(JSON.stringify(bounded), 'utf8') > MAX_PENDING_BATCH_BYTES) {
+    const only = bounded[0]
+    bounded = [{ eventId: only.eventId, ...(only.timestamp ? { timestamp: only.timestamp } : {}) }]
+    truncated = true
+  }
+  return { events: bounded, truncated }
+}
 
 interface McpEventScheduleTemplate {
   scope: McpEventSubscriptionScope
@@ -763,8 +791,8 @@ export class McpEventSubscriptionService extends BaseService {
       const updatedRecent = [...seen].slice(-RECENT_EVENT_ID_WINDOW)
       const hasNewPayload = fresh.length > 0 || Boolean(opts?.truncated)
       const nextPendingBatch: McpEventPendingBatch | null = hasNewPayload
-        ? {
-            events: [
+        ? boundPendingBatch(
+            [
               ...(existingBatch?.events ?? []),
               ...fresh.map((evt) => ({
                 eventId: evt.eventId,
@@ -772,8 +800,8 @@ export class McpEventSubscriptionService extends BaseService {
                 ...(evt.data !== undefined ? { data: evt.data } : {})
               }))
             ],
-            truncated: Boolean(existingBatch?.truncated || opts?.truncated)
-          }
+            Boolean(existingBatch?.truncated || opts?.truncated)
+          )
         : meta.pendingBatch
 
       const nextMeta: McpEventScheduleMetadata = {
@@ -795,11 +823,36 @@ export class McpEventSubscriptionService extends BaseService {
     }
   }
 
+  private assertActiveForAdmissionTx(tx: DbOrTx, subscriptionId: string, now: number): void {
+    const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+    if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE || schedule.trigger.kind !== 'mcp_event') {
+      throw new McpEventAdmissionAbortedError()
+    }
+    const meta = readScheduleMetadata(schedule)
+    if (meta.status !== 'active') throw new McpEventAdmissionAbortedError()
+    if (
+      schedule.trigger.expiresAt !== null &&
+      schedule.trigger.expiresAt !== undefined &&
+      schedule.trigger.expiresAt <= now
+    ) {
+      throw new McpEventAdmissionAbortedError()
+    }
+    if (meta.consecutiveAutoFires >= MCP_EVENTS_CIRCUIT_BREAKER_LIMIT) {
+      throw new McpEventAdmissionAbortedError()
+    }
+  }
+
   private commitSuccessfulFireTx(
     tx: DbOrTx,
     subscriptionId: string,
     now: number,
-    batchMeta: { batchSize: number; truncated: boolean; targetSessionId: string | null }
+    batchMeta: {
+      batchSize: number
+      truncated: boolean
+      deliveredEventIds: ReadonlySet<string>
+      deliveredTruncated: boolean
+      targetSessionId: string | null
+    }
   ): ProjectedMcpEventRecord | null {
     const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
     if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE || schedule.trigger.kind !== 'mcp_event') return null
@@ -811,11 +864,21 @@ export class McpEventSubscriptionService extends BaseService {
     const isBreakerTripped = !isOnce && nextFires >= MCP_EVENTS_CIRCUIT_BREAKER_LIMIT
     const nextStatus: McpEventSubscriptionStatus = isOnce ? 'completed' : isBreakerTripped ? 'circuit_open' : 'active'
 
+    let nextPendingBatch: McpEventPendingBatch | null = null
+    if (nextStatus === 'active' && meta.pendingBatch) {
+      // Preserve occurrences ingested while async dispatch/admission was in flight.
+      const remainingEvents = meta.pendingBatch.events.filter((item) => !batchMeta.deliveredEventIds.has(item.eventId))
+      const remainingTruncated = meta.pendingBatch.truncated && !batchMeta.deliveredTruncated
+      if (remainingEvents.length > 0 || remainingTruncated) {
+        nextPendingBatch = { events: remainingEvents, truncated: remainingTruncated }
+      }
+    }
+
     const nextMeta: McpEventScheduleMetadata = {
       ...meta,
       consecutiveAutoFires: nextFires,
       status: nextStatus,
-      pendingBatch: null,
+      pendingBatch: nextPendingBatch,
       ...(isBreakerTripped
         ? { lastError: `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires` }
         : {})
@@ -856,6 +919,11 @@ export class McpEventSubscriptionService extends BaseService {
     if (!committed) return
     if (committed.status !== 'active') {
       this.stopRunner(committed.id)
+    } else if (
+      committed.pendingBatch &&
+      (committed.pendingBatch.events.length > 0 || committed.pendingBatch.truncated)
+    ) {
+      this.scheduleBatchFlush(committed.id, committed.debounceMs)
     }
     this.emitUpdated(committed)
   }
@@ -879,6 +947,8 @@ export class McpEventSubscriptionService extends BaseService {
       return
     }
 
+    const deliveredEventIds = new Set(batch.events.map((evt) => evt.eventId))
+    const deliveredTruncated = batch.truncated
     const content = frameMcpEventsBatch({
       subscriptionId: row.id,
       scope: row.scope,
@@ -896,6 +966,7 @@ export class McpEventSubscriptionService extends BaseService {
     })
 
     if (row.scope === 'session' && row.sessionId) {
+      let committed: ProjectedMcpEventRecord | null = null
       try {
         application.get('AgentSessionDeliveryService').accept({
           senderAgentId: row.agentId,
@@ -905,9 +976,22 @@ export class McpEventSubscriptionService extends BaseService {
           replyPolicy: 'none',
           wakeupKind: 'mcp-events',
           autoApproveHeadlessTools: row.permissionProfile === 'elevated',
-          permissionModeOverride: this.resolvePermissionModeOverride(row)
+          permissionModeOverride: this.resolvePermissionModeOverride(row),
+          beforePersist: (tx) => {
+            this.assertActiveForAdmissionTx(tx, row.id, Date.now())
+          },
+          onPersist: (tx) => {
+            committed = this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
+              batchSize: batch.events.length,
+              truncated: batch.truncated,
+              deliveredEventIds,
+              deliveredTruncated,
+              targetSessionId: row.sessionId
+            })
+          }
         })
       } catch (error) {
+        if (error instanceof McpEventAdmissionAbortedError) return
         logger.warn('Failed to deliver MCP events batch; preserving pending batch for retry', {
           subscriptionId,
           error
@@ -916,31 +1000,38 @@ export class McpEventSubscriptionService extends BaseService {
         return
       }
 
-      const committed = application.get('DbService').withWriteTx((tx) =>
-        this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
-          batchSize: batch.events.length,
-          truncated: batch.truncated,
-          targetSessionId: row.sessionId
-        })
-      )
+      if (!committed) {
+        // Fallback for unit mocks that stub accept() without running onPersist inside a transaction.
+        committed = application.get('DbService').withWriteTx((tx) =>
+          this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
+            batchSize: batch.events.length,
+            truncated: batch.truncated,
+            deliveredEventIds,
+            deliveredTruncated,
+            targetSessionId: row.sessionId
+          })
+        )
+      }
       this.finalizeCommittedFire(committed)
       return
     }
 
     await this.dispatchStandingTrigger(row, content, {
       batchSize: batch.events.length,
-      truncated: batch.truncated
+      truncated: batch.truncated,
+      deliveredEventIds,
+      deliveredTruncated
     })
   }
 
-  private resolvePermissionModeOverride(row: ProjectedMcpEventRecord): 'default' | undefined {
+  private resolvePermissionModeOverride(row: ProjectedMcpEventRecord): 'plan' | 'default' | undefined {
     if (row.permissionProfile !== 'readonly_notify') return undefined
     try {
       const agent = agentService.getAgent(row.agentId)
       if (!agent) return undefined
-      return AGENT_RUNTIME_CAPABILITIES[agent.type].permissionModes.some((mode) => mode === 'default')
-        ? 'default'
-        : undefined
+      const modes = AGENT_RUNTIME_CAPABILITIES[agent.type].permissionModes
+      if (modes.some((mode) => mode === 'plan')) return 'plan'
+      return modes.some((mode) => mode === 'default') ? 'default' : undefined
     } catch {
       return undefined
     }
@@ -971,7 +1062,12 @@ export class McpEventSubscriptionService extends BaseService {
   private async dispatchStandingTrigger(
     row: ProjectedMcpEventRecord,
     content: string,
-    batchInfo: { batchSize: number; truncated: boolean }
+    batchInfo: {
+      batchSize: number
+      truncated: boolean
+      deliveredEventIds: ReadonlySet<string>
+      deliveredTruncated: boolean
+    }
   ): Promise<void> {
     let targetSessionId = row.reuseSession ? row.stickySessionId : null
     if (targetSessionId) {
@@ -1000,10 +1096,14 @@ export class McpEventSubscriptionService extends BaseService {
         userParts: [{ type: 'text', text: content }],
         listeners: [new McpEventRunListener(row.id)],
         headless: true,
+        wakeupKind: 'mcp-events',
         autoApproveHeadlessTools: row.permissionProfile === 'elevated',
         ...(permissionModeOverride ? { permissionModeOverride } : {}),
         trustedNotifyChannels,
         requireIdle: { expectedAgentId: row.agentId },
+        beforePersist: (tx) => {
+          this.assertActiveForAdmissionTx(tx ?? application.get('DbService').getDb(), row.id, Date.now())
+        },
         onPersist: (tx) => {
           persistedInTx = true
           committed = this.commitSuccessfulFireTx(tx, row.id, Date.now(), {
@@ -1015,10 +1115,16 @@ export class McpEventSubscriptionService extends BaseService {
       return { started, persistedInTx, committed }
     }
 
-    let attempt = await attemptStart(targetSessionId)
-    if (attempt.started.mode === 'not-started' && attempt.started.reason === 'session-invalid' && row.reuseSession) {
-      targetSessionId = this.createStandingSession(row)
+    let attempt
+    try {
       attempt = await attemptStart(targetSessionId)
+      if (attempt.started.mode === 'not-started' && attempt.started.reason === 'session-invalid' && row.reuseSession) {
+        targetSessionId = this.createStandingSession(row)
+        attempt = await attemptStart(targetSessionId)
+      }
+    } catch (error) {
+      if (error instanceof McpEventAdmissionAbortedError) return
+      throw error
     }
 
     if (attempt.started.mode === 'not-started') {

@@ -3762,13 +3762,18 @@ export class AgentSessionMessageService {
     wakeupKind?: 'mcp-task' | 'mcp-events'
     autoApproveHeadlessTools?: boolean
     permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+    beforePersist?: (tx: DbOrTx) => void
+    onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
   }): AgentSessionMessageEntity {
     const content = input.content.trim()
     if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
 
-    const saved = application
-      .get('DbService')
-      .withWriteTx((tx) => this.acceptSessionDeliveryTx(tx, { ...input, content }))
+    const saved = application.get('DbService').withWriteTx((tx) => {
+      input.beforePersist?.(tx)
+      const msg = this.acceptSessionDeliveryTx(tx, { ...input, content })
+      input.onPersist?.(tx, msg)
+      return msg
+    })
 
     this.publishDeliveryMutation(
       [{ sessionId: saved.sessionId, messageId: saved.id, kind: 'membership' }],

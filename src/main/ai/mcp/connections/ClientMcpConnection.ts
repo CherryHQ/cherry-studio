@@ -19,6 +19,7 @@ import {
   isJSONRPCRequest,
   isJSONRPCResponse,
   isInputRequiredResult,
+  type InputRequiredResult,
   type Prompt,
   ProtocolError,
   ProtocolErrorCode,
@@ -84,6 +85,34 @@ import { ResourceObservations } from './ResourceObservations'
 
 const INTERACTION_TIMEOUT_MS = 10 * 60 * 1000
 const HEALTH_CHECK_TIMEOUT_MS = 5_000
+const GATEWAY_TASK_STATE_PREFIX = 'cherry-task:'
+
+interface GatewayTaskState {
+  taskId: string
+  pollIntervalMs: number
+  deadline?: number
+}
+
+function encodeGatewayTaskState(state: GatewayTaskState): string {
+  return `${GATEWAY_TASK_STATE_PREFIX}${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`
+}
+
+function decodeGatewayTaskState(raw: string): GatewayTaskState | null {
+  if (!raw.startsWith(GATEWAY_TASK_STATE_PREFIX)) return null
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(raw.slice(GATEWAY_TASK_STATE_PREFIX.length), 'base64url').toString('utf8')
+    ) as Partial<GatewayTaskState>
+    if (typeof parsed.taskId !== 'string' || typeof parsed.pollIntervalMs !== 'number') return null
+    return {
+      taskId: parsed.taskId,
+      pollIntervalMs: parsed.pollIntervalMs,
+      ...(typeof parsed.deadline === 'number' && Number.isFinite(parsed.deadline) ? { deadline: parsed.deadline } : {})
+    }
+  } catch {
+    return null
+  }
+}
 const HEALTH_PING_RESULT_SCHEMA = ResultSchema.extend({
   _meta: RequestMetaSchema.optional()
 })
@@ -123,6 +152,7 @@ export class ClientMcpConnection implements McpConnection {
   private readonly subscriptionAbort = new AbortController()
   private activeTaskListenSub: { close: () => Promise<void> } | undefined
   private lastSubscribedTaskIdsKey = ''
+  private taskListenGeneration = 0
 
   constructor(
     clientInfo: { name: string; version: string },
@@ -291,6 +321,11 @@ export class ClientMcpConnection implements McpConnection {
     if (!Object.keys(filter).length) return
     const signal = this.subscriptionAbort.signal
     let subscription = this.client.autoOpenedSubscription
+    if (this.supportsEvents && subscription) {
+      // Replace SDK core-only auto-subscription so eventsListChanged is included on healthy servers.
+      await subscription.close().catch(() => undefined)
+      subscription = undefined
+    }
     let useCoreOnly = false
     const cancel = () => {
       void subscription?.close().catch(() => undefined)
@@ -360,6 +395,7 @@ export class ClientMcpConnection implements McpConnection {
     const key = unique.join('\0')
     if (key === this.lastSubscribedTaskIdsKey && this.activeTaskListenSub) return
 
+    const generation = ++this.taskListenGeneration
     const prev = this.activeTaskListenSub
     this.activeTaskListenSub = undefined
     this.lastSubscribedTaskIdsKey = ''
@@ -367,6 +403,7 @@ export class ClientMcpConnection implements McpConnection {
       await prev.close().catch(() => undefined)
     }
 
+    if (generation !== this.taskListenGeneration) return
     if (!this.supportsTasks || this.era !== 'modern' || unique.length === 0) return
 
     const mergedSignal = signal
@@ -378,7 +415,7 @@ export class ClientMcpConnection implements McpConnection {
         signal: mergedSignal,
         timeout: 10_000
       })
-      if (mergedSignal.aborted) {
+      if (generation !== this.taskListenGeneration || mergedSignal.aborted) {
         await sub.close().catch(() => undefined)
         return
       }
@@ -666,16 +703,26 @@ export class ClientMcpConnection implements McpConnection {
     )
   }
 
-  private async awaitTaskToCompletion(
+  private awaitTaskToCompletion(
     toolName: string,
     initialTask: CreateTaskResult,
     options: McpCallToolOptions,
     toolDefinition?: Tool
   ): Promise<CallToolResult> {
+    return this.runTaskToResult(toolName, initialTask, options, toolDefinition, false) as Promise<CallToolResult>
+  }
+
+  private async runTaskToResult(
+    toolName: string,
+    initialTask: CreateTaskResult,
+    options: McpCallToolOptions,
+    toolDefinition: Tool | undefined,
+    bridgeInputRequired: boolean
+  ): Promise<CallToolResult | InputRequiredResult> {
     let currentPollIntervalMs = initialTask.pollIntervalMs
     let deadline = initialTask.ttlMs !== null ? Date.now() + initialTask.ttlMs : undefined
     let firstPoll = initialTask.status !== 'input_required'
-    let lastFulfilledDigest: string | undefined
+    const fulfilledKeys = new Map<string, string>()
 
     try {
       while (true) {
@@ -694,28 +741,48 @@ export class ClientMcpConnection implements McpConnection {
         })
         options.onTaskStatus?.(detailed)
         currentPollIntervalMs = detailed.pollIntervalMs
-        if (detailed.ttlMs !== null) {
+        if (detailed.ttlMs === null) {
+          deadline = undefined
+        } else if (detailed.ttlMs !== undefined) {
           const createdAtMs = Date.parse(detailed.createdAt)
           if (Number.isFinite(createdAtMs)) deadline = createdAtMs + detailed.ttlMs
         }
 
         if (detailed.status === 'input_required') {
-          const inputDigest = JSON.stringify(
-            Object.entries(detailed.inputRequests).sort(([left], [right]) => left.localeCompare(right))
-          )
-          if (inputDigest !== lastFulfilledDigest) {
-            const responses = await this.fulfillTaskInputRequests(detailed.inputRequests, options)
+          if (bridgeInputRequired) {
+            return {
+              resultType: 'input_required',
+              requestState: encodeGatewayTaskState({
+                taskId: initialTask.taskId,
+                pollIntervalMs: normalizePollIntervalMs(currentPollIntervalMs),
+                ...(deadline !== undefined ? { deadline } : {})
+              }),
+              inputRequests: detailed.inputRequests as InputRequiredResult['inputRequests']
+            }
+          }
+          const unfulfilled: Record<string, unknown> = {}
+          const unfulfilledSignatures = new Map<string, string>()
+          for (const [key, rawRequest] of Object.entries(detailed.inputRequests)) {
+            const signature = JSON.stringify(rawRequest)
+            if (fulfilledKeys.get(key) === signature) continue
+            unfulfilled[key] = rawRequest
+            unfulfilledSignatures.set(key, signature)
+          }
+          if (Object.keys(unfulfilled).length > 0) {
+            const responses = await this.fulfillTaskInputRequests(unfulfilled, options)
             await this.updateTask(initialTask.taskId, responses, {
               signal: options.signal,
               timeoutMs: options.timeoutMs,
               interactionContext: options.interactionContext
             })
-            lastFulfilledDigest = inputDigest
+            for (const [key, signature] of unfulfilledSignatures) {
+              fulfilledKeys.set(key, signature)
+            }
           }
           await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
           continue
         }
-        lastFulfilledDigest = undefined
+        fulfilledKeys.clear()
         if (detailed.status === 'completed') {
           const parsed = CallToolResultSchema.parse(detailed.result)
           await this.validateToolResultOutput(toolName, parsed, options.signal, toolDefinition)
@@ -812,6 +879,29 @@ export class ClientMcpConnection implements McpConnection {
         options.toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
       const shouldResolveTasks = this.supportsTasks && !clientSupportsTasks(options.capabilities)
       if (shouldResolveTasks) {
+        const resumeState = typeof params.requestState === 'string' ? decodeGatewayTaskState(params.requestState) : null
+        if (resumeState && params.inputResponses && typeof params.inputResponses === 'object') {
+          await this.updateTask(resumeState.taskId, params.inputResponses as Record<string, unknown>, {
+            signal,
+            timeoutMs: options.timeoutMs
+          })
+          const nowIso = new Date().toISOString()
+          return this.runTaskToResult(
+            name,
+            {
+              resultType: 'task',
+              taskId: resumeState.taskId,
+              status: 'working',
+              pollIntervalMs: resumeState.pollIntervalMs,
+              ttlMs: resumeState.deadline !== undefined ? Math.max(1, resumeState.deadline - Date.now()) : null,
+              createdAt: nowIso,
+              lastUpdatedAt: nowIso
+            },
+            { ...options, signal },
+            definition,
+            true
+          )
+        }
         const forwardedWithTasks = {
           ...forwarded,
           _meta: {
@@ -834,7 +924,7 @@ export class ClientMcpConnection implements McpConnection {
         )
         if (outcome.kind === 'input_required') return outcome.result
         if (outcome.kind === 'task') {
-          return this.awaitTaskToCompletion(name, outcome.task, options, definition)
+          return this.runTaskToResult(name, outcome.task, { ...options, signal }, definition, true)
         }
         await this.validateToolResultOutput(name, outcome.result, signal, definition)
         return outcome.result

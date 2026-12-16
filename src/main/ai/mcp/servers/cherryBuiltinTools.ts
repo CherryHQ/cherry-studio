@@ -169,9 +169,19 @@ function registerGenUiTool(server: McpServer): void {
   )
 }
 
+const sharedCherryBuiltinTaskStore = new InMemoryTaskStore()
+
+/** Process-scoped SEP-2663 store shared by in-process cherry-tools connections so detached tasks survive session close. */
+export function getCherryBuiltinTaskStore(): InMemoryTaskStore {
+  return sharedCherryBuiltinTaskStore
+}
+
+export function closeCherryBuiltinTaskStore(): void {
+  sharedCherryBuiltinTaskStore.close()
+}
+
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
-  const taskStore = new InMemoryTaskStore()
-  const tasksExtension = new TasksServerExtension(taskStore)
+  const tasksExtension = new TasksServerExtension(sharedCherryBuiltinTaskStore)
   const eventsExtension = new EventsServerExtension(cherryInternalEventBus)
   const server = new McpServer(
     { name: 'cherry-tools', version: '1.0.0' },
@@ -180,7 +190,6 @@ export function createCherryToolsServer(options: CherryToolsOptions): McpServer 
   const prevOnClose = server.server.onclose
   server.server.onclose = () => {
     eventsExtension.close()
-    taskStore.close()
     prevOnClose?.()
   }
   registerBuiltinTools(server, options, tasksExtension)

@@ -14,6 +14,7 @@ import { jobTable } from '@main/data/db/schemas/job'
 import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
 import type { McpConnectionEvents } from '../../connections/McpConnection'
 import { type DetailedTask, InMemoryTaskStore, TasksServerExtension } from '../../extensions/tasks'
+import { getCherryBuiltinTaskStore } from '../../servers/cherryBuiltinTools'
 import { McpTaskService } from '../McpTaskService'
 import { extractMcpTaskJobMetadata } from '../taskFormatting'
 
@@ -564,7 +565,7 @@ describe('McpTaskService', () => {
     expect(h.deliveries[0].content).toContain('\\"b\\":42')
   })
 
-  it('fetches initial non-working seeds, propagates failed cancel, validates outputSchema, and retries failed wakeups', async () => {
+  it('fetches initial non-working seeds once, propagates failed cancel, validates outputSchema, and retries failed wakeups', async () => {
     const h = createHarness((server, tasks) => {
       server.registerTool(
         'seed_completed',
@@ -575,7 +576,7 @@ describe('McpTaskService', () => {
             content: [{ type: 'text', text: 'immediate complete' }],
             structuredContent: { wrong: true }
           })
-          return { ...result, status: 'completed' } as never
+          return result as never
         }
       )
       server.registerTool('cancel_fail_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
@@ -585,7 +586,7 @@ describe('McpTaskService', () => {
     })
     await h.start()
 
-    // Non-working seed immediately fetches DetailedTask and enforces outputSchema -> failed on mismatch.
+    // Non-working wire seed immediately fetches DetailedTask once (no concurrent monitor poll) and fails outputSchema.
     const invalidOutcome = await h.service.callToolWithTaskSupport({
       serverId: 'srv-1',
       name: 'seed_completed',
@@ -594,7 +595,7 @@ describe('McpTaskService', () => {
       interactionContext: { agentId: 'agent-1', sessionId: 'sess-seed', topicId: 't-seed' }
     })
     expect(invalidOutcome.isError).toBe(true)
-    expect(h.getTaskSpy).toHaveBeenCalled()
+    expect(h.getTaskSpy).toHaveBeenCalledTimes(1)
 
     // Failed tasks/cancel must propagate error and NOT locally mark the task cancelled.
     const running = await h.service.callToolWithTaskSupport({
@@ -708,5 +709,251 @@ describe('McpTaskService', () => {
 
     // Recovered input_required monitor resumes polling remote task state.
     await vi.waitFor(() => expect(h.getTaskSpy).toHaveBeenCalledWith('srv-1', 'rem-missing', expect.anything()))
+  })
+
+  it('commits task wakeups atomically via accept hooks, verifies serverKey before update, handles in-process built-in recovery, and updates TTL on unchanged prompts', async () => {
+    let reconfigResolveRoots!: (ok: boolean) => void
+    let capturedTaskHandle: ReturnType<TasksServerExtension['createTask']>['handle'] | undefined
+    const h = createHarness((server, tasks) => {
+      server.registerTool('ttl_update_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 10_000 })
+        capturedTaskHandle = handle
+        void handle
+          .requestInput({
+            confirm: {
+              method: 'elicitation/create',
+              params: { mode: 'form', message: 'Keep waiting?', requestedSchema: { type: 'object' } }
+            }
+          })
+          .catch(() => undefined)
+        return result as never
+      })
+      server.registerTool('roots_reconfig_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 500, ttlMs: 30_000 })
+        void handle.requestInput({ r1: { method: 'roots/list' } }).catch(() => undefined)
+        return result as never
+      })
+    })
+    await h.start()
+
+    // B0: beforePersist/onPersist run inside delivery acceptance transaction and update lastWokeStatus atomically.
+    const acceptMock = application.get('AgentSessionDeliveryService').accept as ReturnType<typeof vi.fn>
+    acceptMock.mockImplementationOnce((input) => {
+      dbh.db.transaction((tx) => {
+        input.beforePersist?.(tx)
+        input.onPersist?.(tx, { id: 'msg-atomic' })
+      })
+      h.deliveries.push(input)
+      return { id: 'msg-atomic' }
+    })
+    const wakeNow = Date.now()
+    dbh.db
+      .insert(jobTable)
+      .values({
+        id: 'task-atomic-wake',
+        type: 'mcp.task',
+        status: 'completed',
+        queue: 'mcp.task',
+        idempotencyKey: 'mcp-task:srv-1:key-1:rem-atomic',
+        scheduledAt: wakeNow,
+        finishedAt: wakeNow,
+        recovery: 'external',
+        input: {
+          serverId: 'srv-1',
+          serverName: 'Test MCP',
+          serverKey: 'key-1',
+          remoteTaskId: 'rem-atomic',
+          toolName: 'slow_job',
+          agentId: 'agent-1',
+          sessionId: 'sess-atomic',
+          topicId: null,
+          ttlMs: null
+        },
+        metadata: {
+          taskStatus: 'completed',
+          statusMessage: null,
+          pollIntervalMs: null,
+          expiresAt: null,
+          pendingInputRequests: null,
+          questionDigest: null,
+          errorText: null,
+          detached: true,
+          cancelRequestedAt: null,
+          pendingWakeStatus: 'completed',
+          wakeSentAt: null,
+          lastWokeStatus: null
+        },
+        createdAt: wakeNow,
+        updatedAt: wakeNow
+      })
+      .run()
+    h.service.flushPendingWakeups()
+    const atomicRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-atomic-wake')).get()
+    expect(atomicRow ? extractMcpTaskJobMetadata(atomicRow).lastWokeStatus : undefined).toBe('completed')
+    expect(atomicRow ? extractMcpTaskJobMetadata(atomicRow).pendingWakeStatus : undefined).toBeNull()
+
+    // #8: Unchanged input_required prompt still clears expiresAt when server returns ttlMs: null.
+    const ttlDetach = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'ttl_update_job',
+      args: {},
+      fastPathMs: 2_000,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-ttl-update', topicId: 't-ttl-update' }
+    })
+    const { mcpTask: ttlTask } = JSON.parse((ttlDetach.content[0] as { text: string }).text) as {
+      mcpTask: { taskId: string; remoteTaskId: string; expiresAt: number | null }
+    }
+    expect(ttlTask.expiresAt).not.toBeNull()
+    const firstDetail = await h.service.getTask(ttlTask.taskId, { refresh: true })
+    expect(firstDetail?.status).toBe('input_required')
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: ttlTask.remoteTaskId,
+      status: 'input_required',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: null,
+      pollIntervalMs: 2_500,
+      statusMessage: 'Extended indefinitely',
+      inputRequests: firstDetail!.pendingInputRequests!
+    })
+    const refreshedDetail = await h.service.getTask(ttlTask.taskId, { refresh: true })
+    expect(refreshedDetail?.expiresAt).toBeNull()
+    expect(refreshedDetail?.pollIntervalMs).toBe(2_500)
+    expect(refreshedDetail?.statusMessage).toBe('Extended indefinitely')
+    void capturedTaskHandle
+
+    // B4: serverKey mutation during async auto-input resolution aborts updateTask before reaching replacement server.
+    h.requestInteraction.mockImplementation(async () => ({ decision: 'decline' }))
+    const reconfigDetach = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'roots_reconfig_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: {
+        agentId: 'agent-1',
+        sessionId: 'sess-reconf',
+        topicId: 't-reconf',
+        roots: [{ uri: 'file:///tmp', name: 'tmp' }],
+        requestRoots: () =>
+          new Promise<boolean>((resolve) => {
+            reconfigResolveRoots = resolve
+          })
+      }
+    })
+    const { mcpTask: reconfTask } = JSON.parse((reconfigDetach.content[0] as { text: string }).text) as {
+      mcpTask: { taskId: string }
+    }
+    await vi.waitFor(() => expect(reconfigResolveRoots).toBeTypeOf('function'), { timeout: 2_000 })
+    const updatesBefore = h.updateTaskSpy.mock.calls.length
+    h.setServerKey('key-2-replaced')
+    reconfigResolveRoots(true)
+    await vi.waitFor(
+      () => {
+        const failedRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, reconfTask.taskId)).get()
+        expect(failedRow?.status).toBe('failed')
+      },
+      { timeout: 2_000 }
+    )
+    expect(h.updateTaskSpy.mock.calls.length).toBe(updatesBefore)
+
+    // B5: inProcess task survives even without in-memory client map by reading sharedCherryBuiltinTaskStore,
+    // and recoverPersistedTasks fails interrupted built-in handles cleanly after restart.
+    const builtinStore = getCherryBuiltinTaskStore()
+    const { result: builtinCreated, handle: builtinHandle } = builtinStore.create({
+      ttlMs: 30_000,
+      pollIntervalMs: 1_000,
+      statusMessage: 'Generating...'
+    })
+    dbh.db
+      .insert(jobTable)
+      .values([
+        {
+          id: 'task-builtin-live',
+          type: 'mcp.task',
+          status: 'pending',
+          queue: 'mcp.task',
+          idempotencyKey: `mcp-task:cherry-tools:cherry-tools:${builtinCreated.taskId}`,
+          scheduledAt: wakeNow,
+          recovery: 'external',
+          input: {
+            serverId: 'cherry-tools',
+            serverName: 'Cherry Tools',
+            serverKey: 'cherry-tools',
+            remoteTaskId: builtinCreated.taskId,
+            toolName: 'generate_image',
+            agentId: 'agent-1',
+            sessionId: 'sess-builtin',
+            topicId: null,
+            ttlMs: 30_000
+          },
+          metadata: {
+            taskStatus: 'working',
+            statusMessage: 'Generating...',
+            pollIntervalMs: 1_000,
+            expiresAt: wakeNow + 30_000,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: true,
+            inProcess: true,
+            cancelRequestedAt: null,
+            pendingWakeStatus: null,
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
+          createdAt: wakeNow,
+          updatedAt: wakeNow
+        },
+        {
+          id: 'task-builtin-lost',
+          type: 'mcp.task',
+          status: 'pending',
+          queue: 'mcp.task',
+          idempotencyKey: 'mcp-task:cherry-tools:cherry-tools:lost-after-restart',
+          scheduledAt: wakeNow,
+          recovery: 'external',
+          input: {
+            serverId: 'cherry-tools',
+            serverName: 'Cherry Tools',
+            serverKey: 'cherry-tools',
+            remoteTaskId: 'lost-after-restart',
+            toolName: 'generate_image',
+            agentId: 'agent-1',
+            sessionId: 'sess-builtin',
+            topicId: null,
+            ttlMs: 30_000
+          },
+          metadata: {
+            taskStatus: 'working',
+            statusMessage: null,
+            pollIntervalMs: 1_000,
+            expiresAt: wakeNow + 30_000,
+            pendingInputRequests: null,
+            questionDigest: null,
+            errorText: null,
+            detached: true,
+            inProcess: true,
+            cancelRequestedAt: null,
+            pendingWakeStatus: null,
+            wakeSentAt: null,
+            lastWokeStatus: null
+          },
+          createdAt: wakeNow,
+          updatedAt: wakeNow
+        }
+      ])
+      .run()
+    builtinHandle.complete({ content: [{ type: 'text', text: 'builtin-ok' }] })
+    h.service.recoverPersistedTasks()
+    await vi.waitFor(
+      () => {
+        const liveDone = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-builtin-live')).get()
+        const lostDone = dbh.db.select().from(jobTable).where(eq(jobTable.id, 'task-builtin-lost')).get()
+        expect(liveDone?.status).toBe('completed')
+        expect(lostDone?.status).toBe('failed')
+        expect(lostDone ? extractMcpTaskJobMetadata(lostDone).errorText : undefined).toMatch(/interrupted/i)
+      },
+      { timeout: 2_000 }
+    )
   })
 })

@@ -1,4 +1,5 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
@@ -45,6 +46,8 @@ export type AcceptSessionDeliveryInput = {
   wakeupKind?: 'mcp-task' | 'mcp-events'
   autoApproveHeadlessTools?: boolean
   permissionModeOverride?: AgentPermissionMode
+  beforePersist?: (tx: DbOrTx) => void
+  onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
 }
 
 export type CreateSessionDeliveryInput = {

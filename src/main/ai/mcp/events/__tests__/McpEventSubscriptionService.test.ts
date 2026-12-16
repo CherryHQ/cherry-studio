@@ -26,6 +26,8 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
+import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
+import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 
 import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
@@ -642,7 +644,8 @@ describe('McpEventSubscriptionService', () => {
       { timeout: 2_000 }
     )
 
-    // #2: Session readonly_notify watch stamps wakeupKind + autoApproveHeadlessTools: false.
+    // #2: Session readonly_notify watch on pi-durable falls back to default (with autoApproveHeadlessTools: false),
+    // while claude-code receives 'plan' to enforce hard read-only guards.
     const sessWatch = await h.service.createSubscription({
       scope: 'session',
       agentId: 'agent-1',
@@ -658,11 +661,65 @@ describe('McpEventSubscriptionService', () => {
     await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 2_000 })
     expect(h.deliveries[0]).toMatchObject({
       wakeupKind: 'mcp-events',
-      autoApproveHeadlessTools: false
+      autoApproveHeadlessTools: false,
+      permissionModeOverride: 'default'
     })
     expect(h.deliveries[0].content).not.toContain('/tmp/before.ts')
     expect(h.service.listSubscriptions({ sessionId: 'sess-rw' })[0]?.status).toBe('completed')
     void sessWatch
+
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-claude', type: 'claude-code', name: 'Claude Agent', instructions: '', orderKey: 'a1' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'sess-claude', agentId: 'agent-claude', workspaceId: 'ws-1', name: 'Claude Sess', orderKey: 's1' })
+      .run()
+    await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-claude',
+      sessionId: 'sess-claude',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'once',
+      debounceMs: 60,
+      instruction: 'Watch read-only on Claude',
+      permissionProfile: 'readonly_notify'
+    })
+    pub.emit({ path: '/tmp/claude.ts', kind: 'new' })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2), { timeout: 2_000 })
+    expect(h.deliveries[1]).toMatchObject({
+      wakeupKind: 'mcp-events',
+      autoApproveHeadlessTools: false,
+      permissionModeOverride: 'plan'
+    })
+
+    // B1 runtime contract check: real Claude guard evaluator blocks Write in plan mode while allowing Read.
+    const headlessPlan = {
+      permissionMode: 'plan' as const,
+      builtinRole: undefined,
+      mountedServers: new Set<string>(),
+      pluginDirectories: new Map<string, string>(),
+      cwd: '/tmp/workspace',
+      agentDataPath: '/tmp/agent-data',
+      interaction: { currentTurn: 'headless' as const, userResponse: 'unavailable' as const },
+      isDisabled: () => false
+    }
+    await expect(
+      evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+        ...headlessPlan,
+        toolName: 'Write',
+        input: { file_path: '/tmp/workspace/out.txt', content: 'blocked' }
+      })
+    ).resolves.toMatchObject({ effect: 'deny' })
+    await expect(
+      evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+        ...headlessPlan,
+        toolName: 'Read',
+        input: { file_path: '/tmp/workspace/out.txt' }
+      })
+    ).resolves.toBeUndefined()
 
     // #1 + #9 + #21: Standing trigger passes non-empty listeners, does not count busy rejections,
     // resets streak on interactive turn, persists pendingBatchJson across restart, and opens circuit on 15th fire.
@@ -748,6 +805,79 @@ describe('McpEventSubscriptionService', () => {
     expect(trippedMeta?.consecutiveAutoFires).toBe(MCP_EVENTS_CIRCUIT_BREAKER_LIMIT)
     expect(trippedMeta?.status).toBe('circuit_open')
     expect(trippedSchedule?.enabled).toBe(false)
+
+    // B2 & B3 & #17: standing trigger preserves events ingested during async admission, aborts when paused
+    // beforePersist, passes wakeupKind='mcp-events', and bounds oversized pendingBatch payloads (#15).
+    const concurrentSub = await restartedService.createSubscription({
+      scope: 'agent',
+      agentId: 'agent-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'persistent',
+      debounceMs: 60,
+      instruction: 'Handle bursts safely'
+    })
+
+    // #15: ingesting > 100 events caps pendingBatch and marks truncated=true.
+    const bulkEvents = Array.from({ length: 120 }, (_, i) => ({
+      eventId: `bulk-${i}`,
+      name: 'test.internal_signal',
+      timestamp: new Date().toISOString(),
+      data: { i }
+    }))
+    restartedService.ingestOccurrences(concurrentSub.id, bulkEvents)
+    const afterBulk = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, concurrentSub.id)).get()
+    const afterBulkMeta =
+      (afterBulk?.metadata as { pendingBatch?: { events: unknown[]; truncated: boolean } | null } | undefined) ?? {}
+    expect(afterBulkMeta.pendingBatch?.events.length).toBeLessThanOrEqual(100)
+    expect(afterBulkMeta.pendingBatch?.truncated).toBe(true)
+
+    // Reset pending batch to single event ev-A, then inject ev-B during async startAgentSessionRun preparation.
+    dbh.db
+      .update(jobScheduleTable)
+      .set({
+        metadata: {
+          ...afterBulk?.metadata,
+          pendingBatch: { events: [{ eventId: 'ev-A', data: { n: 1 } }], truncated: false }
+        }
+      })
+      .where(eq(jobScheduleTable.id, concurrentSub.id))
+      .run()
+    startRunMock.mockImplementationOnce(async (rawOpts) => {
+      const opts = rawOpts as { wakeupKind?: string; onPersist?: (tx: unknown, m: unknown) => void }
+      expect(opts.wakeupKind).toBe('mcp-events')
+      restartedService.ingestOccurrences(concurrentSub.id, [
+        { eventId: 'ev-B', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 2 } }
+      ])
+      dbh.db.transaction((tx) => {
+        opts.onPersist?.(tx, { assistantMessageId: 'a1', userMessageId: 'u1' })
+      })
+      return { mode: 'started' }
+    })
+    await restartedService.flushBatch(concurrentSub.id)
+    const afterRaceSchedule = dbh.db
+      .select()
+      .from(jobScheduleTable)
+      .where(eq(jobScheduleTable.id, concurrentSub.id))
+      .get()
+    const afterRaceMeta =
+      (afterRaceSchedule?.metadata as { pendingBatch?: { events: Array<{ eventId: string }> } | null } | undefined) ??
+      {}
+    expect(afterRaceMeta.pendingBatch?.events.map((e) => e.eventId)).toEqual(['ev-B'])
+
+    // B3: Pausing subscription during async branch preparation aborts inside beforePersist without admitting a run.
+    let beforePersistCalls = 0
+    startRunMock.mockImplementationOnce(async (rawOpts) => {
+      const opts = rawOpts as { beforePersist?: (tx: unknown) => void }
+      restartedService.pauseSubscription(concurrentSub.id, 'User paused mid-flight')
+      beforePersistCalls++
+      dbh.db.transaction((tx) => {
+        opts.beforePersist?.(tx)
+      })
+      return { mode: 'started' }
+    })
+    await restartedService.flushBatch(concurrentSub.id)
+    expect(beforePersistCalls).toBe(1)
 
     // Verify job run rows were recorded and deleteSubscription removes the job_schedule row.
     expect(

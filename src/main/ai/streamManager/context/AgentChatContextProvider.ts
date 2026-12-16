@@ -53,6 +53,7 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
       modelId: row.modelId ?? undefined,
       messageSnapshot: row.messageSnapshot ?? undefined,
       delivery: row.delivery ?? undefined,
+      ...(row.data.wakeupKind ? { wakeupKind: row.data.wakeupKind } : {}),
       stats: row.stats ?? undefined,
       ...(row.stats?.totalTokens ? { totalTokens: row.stats.totalTokens } : {})
     }
@@ -79,6 +80,7 @@ export type ValidatedAgentDispatch = {
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   messageSnapshot: MessageSnapshot
   userMessageId: string
   userMessageParts: CherryMessagePart[]
@@ -100,6 +102,7 @@ export interface AgentSessionTurnAuthority {
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
+  wakeupKind?: 'mcp-task' | 'mcp-events'
 }
 
 export class AgentChatContextProvider implements ChatContextProvider {
@@ -253,6 +256,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       ...(authority.trustedNotifyChannels !== undefined
         ? { trustedNotifyChannels: authority.trustedNotifyChannels }
         : {}),
+      ...(authority.wakeupKind ? { wakeupKind: authority.wakeupKind } : {}),
       messageSnapshot: {
         id: agent.id,
         name: agent.name,
@@ -297,7 +301,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
             id: validated.userMessageId,
             role: 'user',
             status: 'success',
-            data: { parts: validated.userMessageParts }
+            data: {
+              parts: validated.userMessageParts,
+              ...(validated.wakeupKind ? { wakeupKind: validated.wakeupKind } : {})
+            }
           },
           {
             id: assistantMessageId,
@@ -543,7 +550,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const persisted = application.get('DbService').withWriteTx((tx) => {
-      ctx?.beforePersist?.()
+      ctx?.beforePersist?.(tx)
       const reserved = this.persistDispatchTx(tx, validated, ctx?.expectedAgentId)
       onPersist?.(tx, { assistantMessageId: reserved.assistantMessageId, userMessageId: reserved.userMessage.id })
       return reserved
