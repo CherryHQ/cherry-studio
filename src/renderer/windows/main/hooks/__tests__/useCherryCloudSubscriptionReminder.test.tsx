@@ -1,3 +1,4 @@
+import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
@@ -204,6 +205,9 @@ describe('useCherryCloudSubscriptionReminder', () => {
     )
     await act(async () => Promise.resolve())
     defaultModelId = 'cherryai-subscription::auto'
+    mockPreferenceState.set('chat.default_model_id', adopted ? defaultModelId : null)
+    mockPreferenceState.set('feature.translate.model_id', adopted ? defaultModelId : null)
+    mockPreferenceState.set('feature.quick_assistant.model_id', null)
     plans = paid('Plus')
     await returnFromBrowser()
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
@@ -218,6 +222,26 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.info).not.toHaveBeenCalled()
   })
+  it.each([null, 'feature.translate.model_id', 'feature.quick_assistant.model_id'] as const)(
+    'checks defaults again after a delayed model lookup (remaining cloud default: %s)',
+    async (remaining) => {
+      const lookup = Promise.withResolvers<{ name: string }>()
+      vi.mocked(dataApiService.get).mockImplementationOnce(() => lookup.promise)
+      await activateWithAdoption(true)
+      expect(dataApiService.get).toHaveBeenCalledWith('/models/cherryai-subscription::auto')
+      mockPreferenceState.set('chat.default_model_id', 'openai::gpt-4o-mini')
+      mockPreferenceState.set('feature.translate.model_id', 'openai::gpt-4o-mini')
+      if (remaining) mockPreferenceState.set(remaining, defaultModelId)
+      await act(async () => {
+        lookup.resolve({ name: 'Auto Router' })
+        await lookup.promise
+      })
+
+      if (remaining) expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router')
+      else expect(toast.info).not.toHaveBeenCalled()
+      expect(mockPreferenceState.get('chat.default_model_id')).toBe('openai::gpt-4o-mini')
+    }
+  )
   it('leaves defaults alone when the account was already paid at sign-in', async () => {
     defaultModelId = 'cherryai-subscription::auto'
     plans = paid('Plus')
