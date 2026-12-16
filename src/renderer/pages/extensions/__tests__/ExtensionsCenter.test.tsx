@@ -721,6 +721,45 @@ describe('ExtensionsSourcesPage', () => {
 })
 
 describe('ExtensionsScanPage', () => {
+  it('limits the empty message to the selected category when a local skill exists', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'cursor-helper',
+        name: 'Cursor helper',
+        description: 'Local skill',
+        directoryPath: '/skills/cursor-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Cursor', directoryPath: '/skills/cursor-helper' }]
+      }
+    ]
+    mocks.ipcRequest.mockResolvedValue([])
+    render(<ExtensionsScanPage />)
+
+    await user.click(screen.getByRole('tab', { name: /Skills/ }))
+    expect(await screen.findByText('Cursor helper')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: /Plugins/ }))
+    expect(await screen.findByText('No Plugins')).toBeVisible()
+    expect(screen.queryByText(/No Plugins, Skills, or MCP servers/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /MCP/ }))
+    expect(await screen.findByText('No MCP servers available')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: /All/ }))
+    expect(screen.getByText('Cursor helper')).toBeVisible()
+  })
+
+  it('only shows the all-category scan explanation on All', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockResolvedValue([])
+    render(<ExtensionsScanPage />)
+
+    expect(await screen.findByText('No local extensions found')).toBeVisible()
+    expect(screen.getByText(/No Plugins, Skills, or MCP servers/)).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: /Skills/ }))
+    expect(screen.getByText('No skills found')).toBeVisible()
+    expect(screen.queryByText('No local extensions found')).not.toBeInTheDocument()
+  })
+
   it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
