@@ -48,3 +48,29 @@ describe('buildHostEndpointPreviews — Azure apiVersion', () => {
     expect(hostPreview).toBe(`https://example.openai.azure.com/v1/responses?apiVersion=${previewVersion}`)
   })
 })
+
+describe('Anthropic endpoint preview', () => {
+  it.each([
+    [' https://draft.example.com ', 'https://saved.example.com', 'https://draft.example.com/v1/messages'],
+    ['ftp://invalid', 'https://saved.example.com', 'https://saved.example.com/v1/messages'],
+    ['ftp://invalid', 'ftp://old', ''],
+    ['', '', '']
+  ])('previews draft "%s" with saved address "%s"', (anthropicApiHost, providerAnthropicHost, expected) => {
+    const { anthropicHostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'custom',
+        name: 'Custom',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {}
+      },
+      apiHost: providerAnthropicHost,
+      primaryEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      anthropicApiHost,
+      providerAnthropicHost
+    })
+    expect(anthropicHostPreview).toBe(expected)
+  })
+})
