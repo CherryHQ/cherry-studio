@@ -3352,14 +3352,32 @@ describe('local protocol processes', () => {
   })
 
   it('keeps Antigravity usable when the server has no model control for a saved Agent preference', async () => {
-    const { connection, text, closeAndDrain } = create('acp', 'no-models', 'saved-model', 'antigravity-acp')
+    const { connection, events, text, closeAndDrain } = create('acp', 'no-models', 'saved-model', 'antigravity-acp')
     await connection.start(cwd)
     expect(connection.localSessionInfo.modelSelection).toBe('unsupported')
     expect(connection.localSessionInfo.activeModel).toBeUndefined()
     await connection.send(input)
     await connection.send(input)
     await closeAndDrain()
+    const readings = events.flatMap((event) =>
+      event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
+    )
+    expect(readings).toEqual(['', ''])
     expect(text()).toBe('turn 1: helloturn 2: hello')
+  })
+
+  it('rejects an explicit Antigravity model override without a model selector', async () => {
+    const { connection, closeAndDrain } = create(
+      'acp',
+      'no-models',
+      'requested-model',
+      'antigravity-acp',
+      undefined,
+      false,
+      true
+    )
+    await expect(connection.start(cwd)).rejects.toThrow('This ACP session does not support model switching')
+    await closeAndDrain()
   })
 
   it('still applies the saved Antigravity preference when the session offers model selection', async () => {

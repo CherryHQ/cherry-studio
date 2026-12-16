@@ -8,7 +8,8 @@ import type {
   AcpGatewayModel,
   AcpHostBinary,
   AcpLaunch,
-  AcpModelSelection
+  AcpModelSelection,
+  AcpModelSelectionContext
 } from '@cherrystudio/agent-runtime-acp/profile'
 import {
   readNegotiatedAcpUsage,
@@ -146,7 +147,7 @@ type DesktopAcpPreset = {
     signal: AbortSignal
   ): Promise<readonly { name: string; description: string; descriptionPrefix?: true }[]>
   protocol?: AcpHarnessAdapter | ((decide: RequestDecision, launch: AcpLaunch) => AcpHarnessAdapter)
-  selectModel?(configured: string | undefined, launch: AcpLaunch): AcpModelSelection
+  selectModel?(configured: string | undefined, launch: AcpLaunch, context?: AcpModelSelectionContext): AcpModelSelection
   catalogId?(model: string, available: readonly string[]): string
   defaultEnv?(): Record<string, string>
   automationName?(name: string, input: unknown): string | undefined
@@ -316,6 +317,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     antigravityPreset.id,
     {
+      selectModel: antigravityPreset.selectModel,
       protocol: (_decide, launch) => {
         const home = application.getPath('sys.home')
         if (
