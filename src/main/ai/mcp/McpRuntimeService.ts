@@ -1223,12 +1223,15 @@ export class McpRuntimeService extends BaseService {
   private async listResourceEntries<T>(
     serverId: string,
     operation: string,
-    list: (connection: McpConnection) => Promise<T[]>
+    list: (connection: McpConnection) => Promise<T[]>,
+    signal?: AbortSignal
   ) {
+    signal?.throwIfAborted()
     const server = this.getServerById(serverId)
     if (!server.isActive) return []
     try {
-      const entries = await list(await this.getOrCreateConnection(server, null))
+      const entries = await list(await this.getOrCreateConnection(server, null, signal))
+      signal?.throwIfAborted()
       return entries.map((entry) => ({ ...entry, serverId: server.id, serverName: server.name }))
     } catch (error) {
       // Disabling a server closes the connection while capability reads can still be pending.
@@ -1238,20 +1241,32 @@ export class McpRuntimeService extends BaseService {
       } catch {
         // Preserve the original request failure if the server can no longer be read.
       }
-      if (current && !current.isActive) return []
-      this.logFailure(server, operation, error)
+      if (!signal?.aborted && current && !current.isActive) return []
+      this.logFailure(server, operation, error, signal)
       throw error
     }
   }
 
-  public async listResourceTemplates(serverId: string, cacheMode: CacheMode = 'use') {
-    return this.listResourceEntries(serverId, 'mcp.resources.templates', (connection) =>
-      connection.listResourceTemplates(cacheMode)
+  public async listResourceTemplates(serverId: string, cacheMode: CacheMode = 'use', signal?: AbortSignal) {
+    return this.listResourceEntries(
+      serverId,
+      'mcp.resources.templates',
+      (connection) => connection.listResourceTemplates(cacheMode, signal),
+      signal
     )
   }
 
-  public async listResources(serverId: string, cacheMode: CacheMode = 'use'): Promise<McpResource[]> {
-    return this.listResourceEntries(serverId, 'mcp.resources.list', (connection) => connection.listResources(cacheMode))
+  public async listResources(
+    serverId: string,
+    cacheMode: CacheMode = 'use',
+    signal?: AbortSignal
+  ): Promise<McpResource[]> {
+    return this.listResourceEntries(
+      serverId,
+      'mcp.resources.list',
+      (connection) => connection.listResources(cacheMode, signal),
+      signal
+    )
   }
 
   @TraceMethod({ spanName: 'getResource', tag: 'mcp' })

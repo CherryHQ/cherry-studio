@@ -54,8 +54,8 @@ export async function listScopedMcpResources(
   const results = await Promise.allSettled(
     servers.map(async (server) => {
       const [resources, resourceTemplates] = await Promise.all([
-        catalog.listResources(server.id),
-        catalog.listResourceTemplates(server.id)
+        signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id),
+        signal ? catalog.listResourceTemplates(server.id, signal) : catalog.listResourceTemplates(server.id)
       ])
       return { resources: resources.map(toResourceEntry), resourceTemplates }
     })
@@ -110,11 +110,13 @@ export async function readScopedMcpResource(
     let published = false
     try {
       const catalog = application.get('McpCatalogService')
-      const resources = await catalog.listResources(server.id)
+      const resources = await (signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id))
       signal?.throwIfAborted()
       published = resources.some((resource) => resource.uri === uri)
       if (!published) {
-        const templates = await catalog.listResourceTemplates(server.id)
+        const templates = await (signal
+          ? catalog.listResourceTemplates(server.id, signal)
+          : catalog.listResourceTemplates(server.id))
         signal?.throwIfAborted()
         published = templates.some(({ uriTemplate }) => {
           try {

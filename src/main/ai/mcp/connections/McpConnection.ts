@@ -88,8 +88,11 @@ export interface McpConnection {
   ): Promise<McpForwardResult>
   listPrompts(cacheMode?: CacheMode): Promise<Prompt[]>
   getPrompt(name: string, args?: Record<string, string>, options?: McpRequestOptions): Promise<GetPromptResult>
-  listResources(cacheMode?: CacheMode): Promise<Resource[]>
-  listResourceTemplates(cacheMode?: CacheMode): Promise<ListResourceTemplatesResult['resourceTemplates']>
+  listResources(cacheMode?: CacheMode, signal?: AbortSignal): Promise<Resource[]>
+  listResourceTemplates(
+    cacheMode?: CacheMode,
+    signal?: AbortSignal
+  ): Promise<ListResourceTemplatesResult['resourceTemplates']>
   readResource(uri: string, cacheMode?: CacheMode, options?: McpRequestOptions): Promise<ReadResourceResult>
   observeResource(uri: string, onState: (state: McpResourceObservationState) => void): McpResourceObservation
   health(): Promise<void>

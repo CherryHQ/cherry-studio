@@ -482,9 +482,12 @@ export class ClientMcpConnection implements McpConnection {
     )
   }
 
-  public async listResourceTemplates(cacheMode: CacheMode = 'use') {
+  public async listResourceTemplates(cacheMode: CacheMode = 'use', signal?: AbortSignal) {
     try {
-      const { resourceTemplates } = await this.client.listResourceTemplates(this.paramsWithLogLevel({}), { cacheMode })
+      const { resourceTemplates } = await this.client.listResourceTemplates(this.paramsWithLogLevel({}), {
+        cacheMode,
+        signal
+      })
       return resourceTemplates
     } catch (error) {
       // Some servers advertise resources but only implement the static catalog.
