@@ -84,7 +84,7 @@ export class ClientMcpConnection implements McpConnection {
   private readonly client: Client
   private readonly skills: SkillsClient
   private readonly interactionStorage = new AsyncLocalStorage<ActiveInteraction>()
-  private readonly closeHooks: Array<() => Promise<void>> = []
+  private readonly closeHooks: Array<() => Promise<void>> = [() => this.client.close()]
   private readonly activeRequests = new Map<ActiveInteraction, AbortController>()
   private closePromise: Promise<void> | undefined
   private healthCatalogMethod: HealthCatalogMethod | undefined
@@ -575,23 +575,23 @@ export class ClientMcpConnection implements McpConnection {
     for (const lifetime of this.activeRequests.values()) lifetime.abort()
     await this.resourceObservations.close()
     let firstError: unknown
-    try {
-      await this.client.close()
-    } catch (error) {
-      firstError = error
-    }
-    for (const hook of this.closeHooks) {
+    // Successful cleanup must not run again when a later hook fails.
+    for (const hook of this.closeHooks.splice(0)) {
       try {
         await hook()
       } catch (error) {
+        this.closeHooks.push(hook)
         firstError ??= error
       }
     }
-    if (firstError) throw firstError
+    if (this.closeHooks.length) throw firstError
   }
 
   public close(): Promise<void> {
-    this.closePromise ??= this.closeOnce()
+    this.closePromise ??= this.closeOnce().catch((error) => {
+      this.closePromise = undefined
+      throw error
+    })
     return this.closePromise
   }
 }

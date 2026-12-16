@@ -9,11 +9,11 @@ import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/p
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import type { PluginInstallationRow } from '@data/db/schemas/pluginInstallation'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
-import { mcpServerService } from '@data/services/McpServerService'
+import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
-import { skillService } from '@main/ai/skills/SkillService'
+import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getBuiltinServerPlugins, parseServerPluginManifest } from '@main/services/plugins/registerBuiltinPlugins'
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
@@ -39,21 +39,8 @@ import {
 } from './package/containment'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
-import {
-  applyPluginMcpProjectionTx,
-  finalizePluginMcpProjection,
-  removePluginMcpProjection,
-  reconcilePluginMcpServers,
-  type StagedPluginMcpProjection
-} from './projection/mcpProjector'
-import {
-  type PluginSkillProjectionOverride,
-  type PreparedPluginSkillsProjection,
-  preparePluginSkillsProjection,
-  relinkPluginSkillsMirrors,
-  removePluginSkillsProjection,
-  setPluginSkillsProjectionEnabled
-} from './projection/skillProjector'
+import { applyPluginMcpProjectionTx } from './projection/mcpProjector'
+import { type PluginSkillProjectionOverride, preparePluginSkillsProjection } from './projection/skillProjector'
 import {
   applyLegacySkillRemoteUpdate,
   checkLegacySkillRemoteUpdate,
@@ -324,7 +311,8 @@ export class PluginManagerService extends BaseService {
       await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
     }
     for (const row of pluginInstallationService.listAll()) {
-      if (row.installState !== 'installed-enabled') await reconcilePluginMcpServers(row.id)
+      if (row.installState === 'installed-enabled') continue
+      await application.get('McpRuntimeService').reconcilePluginServers(row.id)
     }
     // A window may have requested its initial list before the providers finished activating.
     for (const mod of builtins) this.broadcastStateChanged(builtinSummary(mod))
@@ -730,8 +718,8 @@ export class PluginManagerService extends BaseService {
       const initialMcpEnabled = params.initialMcpEnabled ?? true
       let swapped = false
       let hasBackup = false
-      let preparedSkills: PreparedPluginSkillsProjection | null = null
-      let stagedMcp!: StagedPluginMcpProjection
+      let preparedSkills: PreparedPluginSkillsSync | null = null
+      let stagedMcp!: PluginMcpChanges
       let savedRow!: ReturnType<typeof pluginInstallationService.upsertTx>
       let finalParsed!: Awaited<ReturnType<typeof parsePluginPackage>>
 
@@ -793,13 +781,10 @@ export class PluginManagerService extends BaseService {
           { deferRollbackMirrorRelink: true }
         )
 
-        if (
-          params.minProjectedSkills !== undefined &&
-          preparedSkills.projectedSkills.length < params.minProjectedSkills
-        ) {
+        if (params.minProjectedSkills !== undefined && preparedSkills.skills.length < params.minProjectedSkills) {
           throw new IpcError(
             IpcErrorCode.VALIDATION_FAILED,
-            `Plugin "${pluginId}" expected at least ${params.minProjectedSkills} projected skill(s), but projected ${preparedSkills.projectedSkills.length}`
+            `Plugin "${pluginId}" expected at least ${params.minProjectedSkills} projected skill(s), but projected ${preparedSkills.skills.length}`
           )
         }
 
@@ -832,7 +817,7 @@ export class PluginManagerService extends BaseService {
           await preparedSkills.rollback().catch((rollbackError) => {
             logger.warn('Failed to roll back plugin skill projections', { pluginId, error: rollbackError })
           })
-          await relinkPluginSkillsMirrors(pluginId).catch((relinkError) => {
+          await skillService.relinkPluginSkillMirrors(pluginId).catch((relinkError) => {
             logger.warn('Failed to rebuild plugin skill mirrors after rollback', { pluginId, error: relinkError })
           })
         }
@@ -843,9 +828,12 @@ export class PluginManagerService extends BaseService {
       await preparedSkills.commit().catch((err) => {
         logger.warn('Failed to finalize plugin skill projection after install', { pluginId, error: err })
       })
-      await finalizePluginMcpProjection(pluginId, stagedMcp).catch((err) => {
-        logger.warn('Failed to finalize plugin MCP projection after install', { pluginId, error: err })
-      })
+      await application
+        .get('McpRuntimeService')
+        .reconcilePluginServers(pluginId, stagedMcp)
+        .catch((err) => {
+          logger.warn('Failed to finalize plugin MCP projection after install', { pluginId, error: err })
+        })
 
       if (hasBackup) {
         await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
@@ -862,7 +850,7 @@ export class PluginManagerService extends BaseService {
         skills: finalParsed.skills.length,
         mcpServers: finalParsed.mcpServers.length
       })
-      return { catalogItem, projectedSkills: preparedSkills.projectedSkills }
+      return { catalogItem, projectedSkills: preparedSkills.skills }
     })
   }
 
@@ -895,7 +883,10 @@ export class PluginManagerService extends BaseService {
 
       const updated = pluginInstallationService.getById(pluginId) ?? { ...existing, installState: nextState }
       const summary = this.broadcastStateChanged(rowToDescriptorSummary(updated))
-      await Promise.all([reconcilePluginMcpServers(pluginId), setPluginSkillsProjectionEnabled(pluginId, enabled)])
+      await Promise.all([
+        application.get('McpRuntimeService').reconcilePluginServers(pluginId),
+        skillService.setPluginSkillsEnabled(pluginId, enabled)
+      ])
       return summary
     })
   }
@@ -931,12 +922,7 @@ export class PluginManagerService extends BaseService {
       if (!existing) {
         throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
       }
-      const projectedMcps = mcpServerService.listBySourcePluginId(pluginId)
-      const stdioServers = projectedMcps.filter((server) => server.type === 'stdio')
-      const runtime = application.get('McpRuntimeService')
-      if (stdioServers.length > 0) {
-        await Promise.allSettled(stdioServers.map((server) => runtime.stopServer(server.id)))
-      }
+      const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
 
       this.clearPersistedCacheEntries(pluginId)
       const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
@@ -944,12 +930,7 @@ export class PluginManagerService extends BaseService {
         this.purgePluginDir('feature.plugins.cache', pluginId)
         this.purgePluginDir('feature.plugins.data', pluginId)
 
-        if (stdioServers.length > 0) {
-          await this.ensurePluginStdioWorkingDirs(
-            pluginId,
-            stdioServers.map((server) => server.cwd)
-          )
-        }
+        if (stdioCwds.length > 0) await this.ensurePluginStdioWorkingDirs(pluginId, stdioCwds)
       } finally {
         registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
       }
@@ -1035,8 +1016,8 @@ export class PluginManagerService extends BaseService {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
 
-    await removePluginSkillsProjection(pluginId)
-    await removePluginMcpProjection(pluginId)
+    await application.get('McpRuntimeService').removePluginServers(pluginId)
+    await skillService.removePluginSkills(pluginId)
 
     this.clearPersistedCacheEntries(pluginId)
     application.get('PluginRegistryService').purgePluginStorage(pluginId, true)

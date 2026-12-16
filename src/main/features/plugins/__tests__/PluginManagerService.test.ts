@@ -4,7 +4,7 @@ import * as path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import JSZip from 'jszip'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 
 import { application } from '@application'
 import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
@@ -18,6 +18,7 @@ import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
+import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
@@ -28,7 +29,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginManagerService } from '../PluginManagerService'
-import { syncPluginSkillsProjection } from '../projection/skillProjector'
+import { preparePluginSkillsProjection } from '../projection/skillProjector'
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
@@ -101,13 +102,13 @@ describe('PluginManagerService (SQLite integration)', () => {
   let tempRoot: string
   let manager: PluginManagerService
   let registry: PluginRegistryService
-  let stopServerSpy: ReturnType<typeof vi.fn>
-  let removeServerSpy: ReturnType<typeof vi.fn>
-  let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
-  let restartServerSpy: ReturnType<typeof vi.fn>
+  let closeConnectionsSpy: ReturnType<typeof vi.fn>
+  let removeServerSpy: MockInstance<McpRuntimeService['removeServer']>
+  let cleanupRemovedServerSpy: MockInstance<McpRuntimeService['cleanupRemovedServer']>
+  let restartServerSpy: MockInstance<McpRuntimeService['restartServer']>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
-  let listToolsSpy: ReturnType<typeof vi.fn>
-  let setServerStatusSpy: ReturnType<typeof vi.fn>
+  let listToolsSpy: MockInstance<McpRuntimeService['listTools']>
+  let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
   let sharedCache: Map<string, unknown>
   let volatileCache: Map<string, unknown>
@@ -121,41 +122,26 @@ describe('PluginManagerService (SQLite integration)', () => {
     sharedCache = new Map()
     volatileCache = new Map()
     catalogServiceOverride = null
-    stopServerSpy = vi.fn().mockResolvedValue(undefined)
-    removeServerSpy = vi.fn(async (id: string) => {
-      mcpServerService.delete(id)
-    })
-    cleanupRemovedServerSpy = vi.fn().mockResolvedValue(undefined)
-    restartServerSpy = vi.fn().mockResolvedValue(undefined)
+    closeConnectionsSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
-    listToolsSpy = vi.fn().mockResolvedValue([])
-    setServerStatusSpy = vi.fn((serverId: string, state: string, error?: unknown) => {
-      sharedCache.set(`mcp.status.${serverId}`, {
-        state,
-        lastCheckedAt: Date.now(),
-        ...(error ? { error: error instanceof Error ? error.message : String(error) } : {})
-      })
-    })
     broadcastSpy = vi.fn()
 
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([])
     registry = new PluginRegistryService()
     manager = new PluginManagerService()
 
+    runtime = new McpRuntimeService()
+    vi.spyOn(runtime as any, 'closeConnectionsForServer').mockImplementation(closeConnectionsSpy)
+    restartServerSpy = vi.spyOn(runtime, 'restartServer').mockResolvedValue(undefined)
+    removeServerSpy = vi.spyOn(runtime, 'removeServer')
+    cleanupRemovedServerSpy = vi.spyOn(runtime, 'cleanupRemovedServer')
+    listToolsSpy = vi.spyOn(runtime, 'listTools').mockResolvedValue([])
+    await runtime._doInit()
     const container = application.getContainer()
     const resolveService = (name: string) => {
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
-      if (name === 'McpRuntimeService') {
-        return {
-          stopServer: stopServerSpy,
-          restartServer: restartServerSpy,
-          removeServer: removeServerSpy,
-          cleanupRemovedServer: cleanupRemovedServerSpy,
-          listTools: listToolsSpy,
-          setServerStatus: setServerStatusSpy
-        }
-      }
+      if (name === 'McpRuntimeService') return runtime
       if (name === 'McpCatalogService') {
         return catalogServiceOverride ?? { refreshTools: refreshToolsSpy, clearSharedToolsCache: vi.fn() }
       }
@@ -221,9 +207,23 @@ describe('PluginManagerService (SQLite integration)', () => {
     })
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    await runtime._doStop()
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  it('keeps the installation and projected resources available for retry when MCP removal fails', async () => {
+    const target = path.join(tempRoot, 'failed-removal')
+    createSamplePackage(target)
+    await manager.installPackageDirect({ kind: 'local_dir', target })
+    const servers = mcpServerService.listBySourcePluginId('acme-tools')
+    closeConnectionsSpy.mockRejectedValueOnce(new Error('MCP shutdown failed'))
+    await expect(manager.uninstall('acme-tools')).rejects.toThrow('MCP shutdown failed')
+    expect(mcpServerService.listBySourcePluginId('acme-tools')).toEqual(servers)
+    expect(agentGlobalSkillService.listBySourcePluginId('acme-tools').length).toBeGreaterThan(0)
+    await manager.uninstall('acme-tools')
+    expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
   })
 
   it('orders installation, removal and same-ID reinstall independently of runtime generation', async () => {
@@ -482,7 +482,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(pluginInstallationService.getById('acme-tools')?.installState).toBe('installed-disabled')
     expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')[0].isGlobalEnabled).toBe(false)
     expect(mcpServerService.listBySourcePluginId('acme-tools').every((s) => !s.isActive)).toBe(true)
-    expect(stopServerSpy).toHaveBeenCalledTimes(2)
+    expect(closeConnectionsSpy).toHaveBeenCalledTimes(2)
 
     // 4. Upgrade preserves disabled state, adds new skill, removes stale skill
     const sourcePkgV2 = path.join(tempRoot, 'source-acme-v2')
@@ -729,7 +729,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
 
     await expect(
-      syncPluginSkillsProjection(
+      preparePluginSkillsProjection(
         'acme-tools',
         [
           {
@@ -1663,7 +1663,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(catalog.listTools(first.id)).toHaveLength(1)
     const gate = createDeferred<void>()
     const started = createDeferred<void>()
-    stopServerSpy.mockImplementationOnce(() => {
+    closeConnectionsSpy.mockImplementationOnce(() => {
       started.resolve()
       return gate.promise
     })
@@ -1677,12 +1677,15 @@ describe('PluginManagerService (SQLite integration)', () => {
       )
       expect(mcpServerService.listBySourcePluginId('acme-tools').map((s) => s.isActive)).toEqual([false, false])
       expect(catalog.listTools(first.id, { includeDisabled: true })).toEqual([])
+      expect(closeConnectionsSpy).toHaveBeenCalledTimes(2)
+      expect(closeConnectionsSpy).toHaveBeenCalledWith(first.id)
+      expect(closeConnectionsSpy).toHaveBeenCalledWith(second.id)
     } finally {
       gate.reject(new Error('temporary stop failure'))
       await pending
     }
-    expect(stopServerSpy.mock.calls.filter(([id]) => id === first.id)).toHaveLength(2)
-    expect(stopServerSpy).toHaveBeenCalledWith(second.id)
+    expect(closeConnectionsSpy.mock.calls.filter(([id]) => id === first.id)).toHaveLength(2)
+    expect(closeConnectionsSpy).toHaveBeenCalledTimes(3)
   })
 
   it('rejects unconfirmed direct overwrites and installs initialMcpEnabled=false servers disabled', async () => {

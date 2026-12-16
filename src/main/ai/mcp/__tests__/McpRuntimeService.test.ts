@@ -18,6 +18,7 @@ import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import type { McpServerChange } from '@data/services/McpServerService'
 import { BaseService } from '@main/core/lifecycle'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -61,13 +62,13 @@ vi.mock('../connections/ExternalMcpConnection', async (importOriginal) => {
 const getByIdMock = vi.fn<(id: string) => McpServer>()
 const deleteServerMock = vi.fn()
 const listServersMock = vi.fn<() => { items: McpServer[] }>(() => ({ items: [] }))
-const onServerChangedMock = vi.fn<(listener: (serverId: string) => void) => { dispose: () => void }>()
+const onServerChangedMock = vi.fn<(listener: (change: McpServerChange) => void) => { dispose: () => void }>()
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     getById: (id: string) => getByIdMock(id),
     delete: (id: string) => deleteServerMock(id),
     findByIdOrName: (id: string) => getByIdMock(id),
-    onChanged: (listener: (serverId: string) => void) => onServerChangedMock(listener),
+    onChanged: (listener: (change: McpServerChange) => void) => onServerChangedMock(listener),
     list: () => listServersMock()
   }
 }))
@@ -973,7 +974,7 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
       let closing: Promise<void> | undefined
       if (operation === 'configuration change') {
         getByIdMock.mockReturnValue({ ...server, baseUrl: 'https://changed.example/mcp' })
-        onServerChangedMock.mock.calls[0][0](server.id)
+        onServerChangedMock.mock.calls[0][0]({ serverId: server.id, kind: 'updated' })
       } else if (operation === 'stop') {
         closing = service.stopServer(server.id)
       } else if (operation === 'remove') {
@@ -1058,9 +1059,9 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
 
     getByIdMock.mockReturnValue({ ...server, baseUrl: 'https://changed.example/mcp' })
     const [onChanged] = onServerChangedMock.mock.calls[0]
-    onChanged(server.id)
+    onChanged({ serverId: server.id, kind: 'updated' })
     getByIdMock.mockReturnValue(server)
-    onChanged(server.id)
+    onChanged({ serverId: server.id, kind: 'updated' })
     const nextModern = mockConnection('modern')
     nextModern.listTools.mockRejectedValue(original)
     connectionFactoryMocks.createExternal
@@ -1558,7 +1559,7 @@ describe('McpRuntimeService connect retry gate', () => {
     try {
       getByIdMock.mockReturnValue(updatedServer)
       const [onChanged] = onServerChangedMock.mock.calls.at(-1)!
-      onChanged(initialServer.id)
+      onChanged({ serverId: initialServer.id, kind: 'updated' })
 
       await vi.waitFor(() => {
         expect(existing.close).toHaveBeenCalledTimes(1)

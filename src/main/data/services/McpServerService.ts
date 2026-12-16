@@ -85,8 +85,19 @@ function sanitizeClientServerDto<T extends Record<string, unknown>>(dto: T): Omi
   return copy
 }
 
+export interface PluginMcpChanges {
+  readonly createdIds: readonly string[]
+  readonly updatedIds: readonly string[]
+  readonly removed: readonly { server: McpServer; affectedAgentIds: readonly string[] }[]
+}
+
+export interface McpServerChange {
+  readonly serverId: string
+  readonly kind: 'updated' | 'projected' | 'deleted'
+}
+
 export class McpServerService {
-  private readonly _onChanged = new Emitter<string>()
+  private readonly _onChanged = new Emitter<McpServerChange>()
   readonly onChanged = this._onChanged.event
 
   private get db() {
@@ -322,7 +333,7 @@ export class McpServerService {
       return this.readById(tx, id)
     })
 
-    this.notifyAvailabilityChanged([id])
+    this.notifyAvailabilityChanged([id], 'updated')
     logger.info('Updated MCP server', { id, changes: Object.keys(dto) })
 
     return result
@@ -398,18 +409,14 @@ export class McpServerService {
     return affectedAgentIds
   }
 
-  notifyAvailabilityChanged(ids: readonly string[]): void {
+  notifyAvailabilityChanged(ids: readonly string[], kind: 'updated' | 'projected'): void {
     if (!ids.length) return
     notifyDataApiDataChange([
       { endpoint: '/mcp-servers', kind: 'membership', entityIds: ids },
       { endpoint: '/mcp-servers', kind: 'projection', entityIds: ids },
       { endpoint: '/mcp-servers/:id', entityIds: ids }
     ])
-    for (const id of ids) this.notifyChanged(id)
-  }
-
-  notifyChanged(id: string): void {
-    this._onChanged.fire(id)
+    for (const serverId of ids) this._onChanged.fire({ serverId, kind })
   }
 
   notifyDeleted(id: string, affectedAgentIds: readonly string[]): void {
@@ -424,7 +431,7 @@ export class McpServerService {
       })
     }
 
-    this._onChanged.fire(id)
+    this._onChanged.fire({ serverId: id, kind: 'deleted' })
     logger.info('Deleted MCP server', { id })
   }
 

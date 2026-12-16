@@ -112,13 +112,9 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') {
         return {
-          stopServer: vi.fn().mockResolvedValue(undefined),
-          removeServer: vi.fn().mockResolvedValue(undefined),
-          cleanupRemovedServer: vi.fn().mockResolvedValue(undefined)
+          reconcilePluginServers: vi.fn().mockResolvedValue(undefined),
+          removePluginServers: vi.fn().mockResolvedValue(undefined)
         }
-      }
-      if (name === 'McpCatalogService') {
-        return { clearSharedToolsCache: vi.fn(), refreshTools: vi.fn().mockResolvedValue(undefined) }
       }
       if (name === 'IpcApiService') return { broadcast: vi.fn() }
       if (name === 'CacheService') {
@@ -705,7 +701,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         )
       ).rejects.toThrow(/simulated tx failure after disk swap/)
 
-      // backupDir must already be restored to pkgDir before relinkPluginSkillsMirrors runs,
+      // backupDir must already be restored to pkgDir before relinkPluginSkillMirrors runs,
       // leaving both Claude and external export mirrors pointing to valid restored v1 files.
       expect(fs.readFileSync(claudeMirror, 'utf8')).toContain('# v1')
       expect(fs.readFileSync(externalMirror, 'utf8')).toContain('# v1')
