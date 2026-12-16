@@ -267,7 +267,7 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
   })
 
-  it('keeps unentered token rates unknown and saves an explicit zero', async () => {
+  it('keeps an unset token rate unknown on underflow and saves an explicit zero', async () => {
     const user = userEvent.setup()
     render(
       <EditModelDrawer
@@ -283,6 +283,11 @@ describe('EditModelDrawer', () => {
     await user.click(input)
     await user.tab()
     expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.type(input, '-1e-324')
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveValue('')
 
     await user.type(input, '2')
     await user.tab()
