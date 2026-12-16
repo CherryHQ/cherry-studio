@@ -185,6 +185,8 @@
   "agent.diff.turn_bar.review": "Änderungen prüfen",
   "agent.diff.turn_scope_label_one": "Zug {{turn}} ({{count}} Datei)",
   "agent.diff.turn_scope_label_other": "Zug {{turn}} ({{count}} Dateien)",
+  "agent.diff.unmodified_lines_one": "{{count}} unmodified line",
+  "agent.diff.unmodified_lines_other": "{{count}} unmodified lines",
   "agent.diff.unwrap_lines": "Zeilenumbruch deaktivieren",
   "agent.diff.wrap_lines": "Zeilenumbruch aktivieren",
   "agent.edit.title": "Agent bearbeiten",

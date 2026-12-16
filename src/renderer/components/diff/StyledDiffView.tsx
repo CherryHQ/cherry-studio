@@ -351,7 +351,8 @@ export function StyledDiffView({
   fontSize,
   lineHeight
 }: StyledDiffViewProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const language = i18n?.resolvedLanguage || i18n?.language
   const { activeCodeTheme, isCodeThemeDark } = useCodeStyle()
   const themeType: 'dark' | 'light' = isCodeThemeDark ? 'dark' : 'light'
   const commentable = onLineComment !== undefined
@@ -466,6 +467,8 @@ export function StyledDiffView({
       disableFileHeader,
       disableLineNumbers,
       hunkSeparators,
+      formatUnmodifiedLines:
+        language === 'zh-CN' ? (count: number) => t('agent.diff.unmodified_lines', { count }) : undefined,
       expandUnchanged,
       ...(loadDiffFiles ? { loadDiffFiles } : undefined),
       unsafeCSS:
@@ -483,6 +486,8 @@ export function StyledDiffView({
       hunkSeparators,
       expandUnchanged,
       loadDiffFiles,
+      language,
+      t,
       commentable
     ]
   )
