@@ -180,6 +180,11 @@ export class DeepSeekHarnessService extends BaseService {
         if (!sessionId) throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
         const settings = normalizeDeepSeekHarnessSettings(state?.providers[CLI_API_GATEWAY_PROVIDER_ID]?.config)
         const target = this.resolveGatewayTarget(overrideSelection.modelId)
+        // Remote sessions reach this branch without applyGatewaySelection, so heal
+        // here too or the same stale top-level entry would crash DSH 0.1.1.
+        await healDeepSeekHarnessCredentials(
+          AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config'))
+        )
         const { patchPath, env, dispose } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId, {
           includeCatalog: false
         })
@@ -240,11 +245,13 @@ export class DeepSeekHarnessService extends BaseService {
   private async applyGatewaySelection(input: Pick<DeepSeekHarnessStartInput, 'uniqueModelId' | 'agentPreset'>) {
     const target = this.resolveGatewayTarget(input.uniqueModelId)
     const configDir = AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config'))
-    await writeDeepSeekHarnessAgentPreset(configDir, input.agentPreset)
+    // Heal before recording the preset so a malformed file cannot leave the
+    // native preset persisted while the selection itself is rejected.
     // Gateway launches never write a secret to the file, so without this a
     // stale top-level entry from an older Cherry build would crash DSH 0.1.1
     // on every launch. Healing never creates the file when it is absent.
     await healDeepSeekHarnessCredentials(configDir)
+    await writeDeepSeekHarnessAgentPreset(configDir, input.agentPreset)
     return target
   }
 

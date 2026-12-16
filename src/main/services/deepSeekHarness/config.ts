@@ -3,7 +3,7 @@ import type { FileHandle } from 'node:fs/promises'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
+import { Document, isMap, isScalar, isSeq, parseDocument, type YAMLError } from 'yaml'
 
 import { atomicWriteFile } from '@main/utils/file'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
@@ -477,9 +477,21 @@ function renderHeadlessProfile(snapshot: FileSnapshot): string {
 function healVersionedCredentialsDocument(document: Document): boolean {
   let mutated = false
   const refsNode = document.getIn(['refs'], true)
-  if (refsNode == null || !isMap(refsNode)) {
-    document.setIn(['refs'], document.createNode({}))
-    mutated = true
+  let refsReady = isMap(refsNode)
+  let refsUnrepairable = false
+  if (!refsReady) {
+    if (refsNode == null || (isScalar(refsNode) && refsNode.value == null)) {
+      // Absent or null `refs` is valid to DSH; create it lazily only when nesting.
+      refsReady = false
+    } else if (isScalar(refsNode)) {
+      // A scalar holds no structured user data, so resetting it cannot discard any.
+      document.setIn(['refs'], document.createNode({}))
+      mutated = true
+      refsReady = true
+    } else {
+      // A sequence or other collection could hold user data; never discard it.
+      refsUnrepairable = true
+    }
   }
   if (!isMap(document.contents)) return mutated
   for (const pair of [...document.contents.items]) {
@@ -491,9 +503,15 @@ function healVersionedCredentialsDocument(document: Document): boolean {
       mutated = true
       continue
     }
+    if (refsUnrepairable) continue
     const value = document.get(key)
     if (typeof value === 'string' && value.length > 0 && CREDENTIAL_REF_RE.test(key)) {
-      if (document.getIn(['refs', key]) !== value) document.setIn(['refs', key], value)
+      if (!refsReady) {
+        document.setIn(['refs'], document.createNode({}))
+        refsReady = true
+      }
+      // Preserve the nested value on conflict; drop the stale top-level duplicate.
+      if (!document.hasIn(['refs', key])) document.setIn(['refs', key], value)
       document.delete(key)
       mutated = true
     }
@@ -508,9 +526,9 @@ function renderCredentials(snapshot: FileSnapshot, credentialRef: string, creden
   if (!CREDENTIAL_REF_RE.test(credentialRef)) {
     throw new Error(`DeepSeek Harness credential reference ${JSON.stringify(credentialRef)} is invalid`)
   }
-  if (snapshot.content === undefined || (isMap(document.contents) && document.contents.items.length === 0)) {
-    // Fresh, emptied, or comments-only file: start the versioned layout DSH
-    // 0.1.1 reads instead of a flat entry it must migrate under lock.
+  if (snapshot.content === undefined) {
+    // Fresh file: start the versioned layout DSH 0.1.1 reads. Existing empty
+    // or comments-only files stay flat so DSH 0.1.0 keeps reading them.
     document.set('version', 1)
     document.set('refs', document.createNode({}))
   }
@@ -519,6 +537,13 @@ function renderCredentials(snapshot: FileSnapshot, credentialRef: string, creden
   // and 0.1.1 migrates it itself.
   if (document.get('version') === 1) {
     healVersionedCredentialsDocument(document)
+    const refsAfter = document.getIn(['refs'], true)
+    if (refsAfter == null || (isScalar(refsAfter) && refsAfter.value == null)) {
+      document.set('refs', document.createNode({}))
+    }
+    if (!isMap(document.getIn(['refs'], true))) {
+      throw new Error(`DeepSeek Harness ${path.basename(snapshot.path)} refs must contain a YAML mapping`)
+    }
     document.setIn(['refs', credentialRef], credentialValue)
   } else {
     document.setIn([credentialRef], credentialValue)

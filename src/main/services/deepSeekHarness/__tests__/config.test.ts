@@ -297,14 +297,13 @@ describe('DeepSeek Harness config transaction', () => {
     })
   })
 
-  it('starts the versioned layout for an emptied credentials file instead of relying on the DSH migration', async () => {
+  it('keeps the flat layout for an emptied file so DSH 0.1.0 keeps reading it', async () => {
     await writeFile(path.join(dir, '.credentials.yaml'), '', { mode: 0o600 })
 
     await writeDeepSeekHarnessConfig(dir, projection())
 
     expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
-      version: 1,
-      refs: { [projection().credentialRef]: 'sk-sensitive' }
+      [projection().credentialRef]: 'sk-sensitive'
     })
   })
 
@@ -319,6 +318,37 @@ describe('DeepSeek Harness config transaction', () => {
       version: 1,
       refs: { USER_KEY: 'sk-user', [projection().credentialRef]: 'sk-sensitive' }
     })
+  })
+
+  it('preserves the nested value when a top-level duplicate conflicts with it', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  DEEPSEEK_API_KEY: current-value\nDEEPSEEK_API_KEY: stale-value\n',
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { DEEPSEEK_API_KEY: 'current-value', [projection().credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it('leaves a sequence refs section untouched instead of discarding user data', async () => {
+    const polluted = 'version: 1\nrefs:\n  - USER_KEY: saved-value\nUSER_KEY: sk-user\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('leaves a healthy records-only store untouched when healing', async () => {
+    const healthy = 'version: 1\nrecords: {}\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), healthy, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(healthy)
   })
 
   it('drops managed pollution with non-string values but leaves foreign entries for DSH to report', async () => {

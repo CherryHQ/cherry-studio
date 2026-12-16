@@ -10,7 +10,7 @@ DSH 0.1.1's credentials parser (`@deepseek-ai/dsh-credentials-local`) accepts on
 
 ## Decision
 
-`renderCredentials` repairs a `version: 1` document before writing: it ensures `refs` is a mapping, drops every stale managed top-level key, and nests any other valid non-empty top-level string under `refs:` (mirroring DSH's own flat migration). Emptied or comments-only files start the versioned layout instead of a flat entry. A new `healDeepSeekHarnessCredentials` export performs the same repair without writing a secret; gateway selection and startup run it under the existing config lock. Missing, flat (pre-0.1.1), empty, and already-healthy files are left untouched, and a missing file is never created for gateway-only users.
+`renderCredentials` repairs a `version: 1` document before writing: it resets a scalar `refs` to a mapping but never discards a sequence or other collection, drops every stale managed top-level key, and nests any other valid non-empty top-level string under `refs:` only when no nested value exists (preserving the nested value on conflict, mirroring DSH's own flat migration). Only missing files start the versioned layout; existing empty or comments-only files stay flat for DSH 0.1.0. A new `healDeepSeekHarnessCredentials` export performs the same repair without writing a secret; gateway selection heals before recording the preset and the remote cherry-override launch heals too, all under the existing config lock. Missing, flat (pre-0.1.1), and already-healthy files (including records-only stores) are left untouched, and a missing file is never created for gateway-only users.
 
 ## Alternatives considered
 
@@ -21,9 +21,9 @@ DSH 0.1.1's credentials parser (`@deepseek-ai/dsh-credentials-local`) accepts on
 
 ## Consequences
 
-Direct and gateway launches converge on a file DSH 0.1.1 accepts. Stale managed secrets from older builds are removed from the top level; user keys are preserved by moving them under `refs:`. A corrupt or manually broken file still fails fast with the file named in the error.
+Direct and gateway launches converge on a file DSH 0.1.1 accepts. Stale managed secrets from older builds are removed from the top level; user keys are preserved by moving them under `refs:` without overwriting an existing nested value. A sequence `refs` or other unrepairable layout is left for DSH to report, and a failed gateway selection leaves the native preset untouched. A corrupt or manually broken file still fails fast with the file named in the error.
 
 ## Verification
 
-- Regression — `pnpm exec vitest run src/main/services/deepSeekHarness` (83 tests): emptied files start versioned, scalar `refs` is repaired, stray user keys nest under `refs:`, non-string entries are preserved for DSH to report, healing is idempotent, and gateway selection heals without writing a secret.
+- Regression — `pnpm exec vitest run src/main/services/deepSeekHarness` (87 tests): empty files stay flat, scalar `refs` is repaired while sequence `refs` is preserved, conflicting nested values win over stale top-level duplicates, records-only stores are untouched, healing is idempotent, gateway selection heals without writing a secret and without persisting the preset on failure, and the cherry-override launch heals too.
 - Regression — `oxlint` and `oxfmt --check` pass on the touched files.

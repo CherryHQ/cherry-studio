@@ -504,6 +504,35 @@ describe('DeepSeekHarnessService', () => {
     })
   })
 
+  it('leaves the native preset untouched when healing fails on gateway selection', async () => {
+    await withGatewayHome(async ({ home, preferences }) => {
+      await writeFile(path.join(home, '.credentials.yaml'), 'BROKEN: "unclosed\n', { mode: 0o600 })
+      await writeFile(path.join(home, 'settings.yaml'), 'agent-presets:\n  default: custom-preset\n', {
+        mode: 0o600
+      })
+      const saved = {
+        [CodeCli.DEEPSEEK_HARNESS]: {
+          current: null,
+          providers: {
+            [CLI_API_GATEWAY_PROVIDER_ID]: {
+              modelId: null,
+              config: { agentPreset: 'code', permissionMode: 'read-only' }
+            }
+          }
+        }
+      }
+      await preferences.set('feature.code_cli.configs', saved)
+
+      await expect(new DeepSeekHarnessService().selectGatewayModel(startInput.uniqueModelId)).rejects.toThrow(
+        'Invalid DeepSeek Harness YAML'
+      )
+      expect(parse(await readFile(path.join(home, 'settings.yaml'), 'utf8'))).toEqual({
+        'agent-presets': { default: 'custom-preset' }
+      })
+      expect(preferences.get('feature.code_cli.configs')).toEqual(saved)
+    })
+  })
+
   it('gives concurrent ACP sessions their own gateway credential and patch, leaving the DSH home unchanged', async () => {
     await withGatewayHome(async ({ home }) => {
       const service = new DeepSeekHarnessService()
@@ -561,6 +590,11 @@ describe('DeepSeekHarnessService', () => {
         '            name: Legacy'
       ].join('\n')
       await writeFile(path.join(home, 'cordis.patch.yml'), pollutedProfile)
+      await writeFile(
+        path.join(home, '.credentials.yaml'),
+        'version: 1\nrefs:\n  OTHER: keep\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: sk-stale\n',
+        { mode: 0o600 }
+      )
       const saved = {
         [CodeCli.DEEPSEEK_HARNESS]: {
           current: CLI_API_GATEWAY_PROVIDER_ID,
@@ -577,6 +611,10 @@ describe('DeepSeekHarnessService', () => {
       const cherry = await service.prepareAgent('session-cherry', {
         kind: 'cherry',
         modelId: startInput.uniqueModelId
+      })
+      expect(parse(await readFile(path.join(home, '.credentials.yaml'), 'utf8'))).toEqual({
+        version: 1,
+        refs: { OTHER: 'keep' }
       })
       expect(cherry?.nativeModel).toBe(JSON.stringify([route, 'anthropic:claude-sonnet']))
       expect(cherry?.gateway?.modelSwitch).toBeUndefined()
