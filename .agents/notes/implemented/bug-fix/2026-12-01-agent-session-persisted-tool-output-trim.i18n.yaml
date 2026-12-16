@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-agent-session-persisted-tool-output-trim.md
-2026-12-01-agent-session-persisted-tool-output-trim.md: b479722865fbb88401138a0e3f5c1ae37ff2a273
-2026-12-01-agent-session-persisted-tool-output-trim.zh.md: d2f51b75efc61a1e7513d8cb394b0510c2ad93de
+2026-12-01-agent-session-persisted-tool-output-trim.md: 75e4a096f13ff03a6ccd6d516f0614ed2e37d3ba
+2026-12-01-agent-session-persisted-tool-output-trim.zh.md: 433558d6f1b2af6b75ab183dfbedd5deaa335ba1
