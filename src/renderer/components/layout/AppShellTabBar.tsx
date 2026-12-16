@@ -64,7 +64,7 @@ function TabBarLaunchpadButton({
   const { t } = useTranslation()
   const label = t('title.launchpad')
   return (
-    <Tooltip content={label} placement="bottom" delay={800}>
+    <Tooltip content={label} placement="bottom" delay={800} asChild>
       <Button
         ref={ref}
         type="button"
@@ -72,7 +72,7 @@ function TabBarLaunchpadButton({
         size="icon"
         aria-label={label}
         onClick={() => openLaunchpadInNewTab(label, openTab)}
-        className="shell-navigation-item sticky right-0 size-7 shrink-0 rounded-[10px] [-webkit-app-region:no-drag]">
+        className="shell-navigation-item size-7 shrink-0 rounded-[10px] [-webkit-app-region:no-drag]">
         <Plus className="size-3.5" />
       </Button>
     </Tooltip>
@@ -305,19 +305,14 @@ const NormalTabButton = ({
         e.stopPropagation()
       }}
       style={{
-        // Frozen tabs pin their flex-basis in px; the unfrozen value keeps the same
-        // units so unfreezing animates smoothly (px→auto/percent widths cannot).
-        // A closing tab collapses to zero width so its right siblings slide over.
-        flex: isClosing ? '0 0 0px' : frozenWidth != null ? `0 0 ${frozenWidth}px` : '1 1 0px',
+        // The explicit width sizes the strip to full tabs even when titles are short.
+        // The matching basis lets tabs shrink together until they reach their minimum.
+        flex: isClosing ? '0 0 0px' : frozenWidth != null ? `0 0 ${frozenWidth}px` : '0 1 160px',
         borderInlineWidth: isClosing ? 0 : undefined,
         pointerEvents: isClosing ? 'none' : undefined,
         transform: `translateX(${drag.translateX}px)`,
-        // Inline transition overrides the class `transition-all`, so every property
-        // involved in the close/unfreeze animations must be listed here. `flex` is
-        // transitioned ONLY during the collapse and the thaw glide — both interpolate
-        // px→px flex-basis with grow pinned at 0. Everywhere else flex changes must
-        // snap: animating flex-grow is never width-constant (entering the freeze, or
-        // swapping the thawed px back to `flex: 1 1 0`, would wobble every sibling).
+        // Only animate fixed pixel widths during collapse and thaw. Switching back to
+        // shrinkable tabs must be instant to avoid moving siblings a second time.
         transition:
           drag.isDragging || drag.noTransition
             ? 'none'
@@ -334,7 +329,7 @@ const NormalTabButton = ({
         opacity: drag.isGhost ? 0.3 : isClosing ? 0 : 1
       }}
       className={cn(
-        'shell-navigation-item shell-tab nodrag group relative flex h-(--shell-tab-height) max-w-[160px] min-w-[56px] items-center gap-1.5 rounded-(--shell-tab-radius) px-2 [-webkit-app-region:no-drag]',
+        'shell-navigation-item shell-tab nodrag group relative flex h-(--shell-tab-height) w-[160px] max-w-[160px] min-w-[56px] items-center gap-1.5 rounded-(--shell-tab-radius) px-2 [-webkit-app-region:no-drag]',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
         isClosing && '-mr-(--shell-tab-gap) min-w-0 overflow-hidden px-0'
       )}>
@@ -351,7 +346,7 @@ const NormalTabButton = ({
       />
       <TabIcon tab={tab} size={iconSize} className="shrink-0" />
       <span
-        className="min-w-0 flex-1 overflow-hidden text-left font-normal text-xs/(--line-height-body-xs) whitespace-nowrap"
+        className="min-w-0 flex-1 overflow-hidden text-left text-xs/(--line-height-body-xs) font-normal whitespace-nowrap"
         style={{
           maskImage: 'linear-gradient(to right, black 80%, transparent 100%)',
           WebkitMaskImage: 'linear-gradient(to right, black 80%, transparent 100%)'
@@ -668,6 +663,7 @@ export const AppShellTabBar = ({
   const animationFrameIdsRef = useRef(new Set<number>())
   const closeTimersRef = useRef<number[]>([])
   const thawTimerRef = useRef<number | null>(null)
+  const stripViewportRef = useRef<HTMLDivElement>(null)
   const stripPointerInsideRef = useRef(false)
   const thawAfterCollapseRef = useRef(false)
   const handleStripMouseLeaveRef = useRef<() => void>(() => undefined)
@@ -871,27 +867,26 @@ export const AppShellTabBar = ({
 
   // ─── Close-in-place freeze/thaw ─────────────────────────────────────────────
 
-  /**
-   * Width each normal tab would get once the strip un-freezes. Switching straight
-   * back to `flex: 1 1 0%` cannot animate (grow-driven widths jump), so the thaw
-   * glides the frozen px value to this target first, then swaps to flex.
-   */
+  // The frozen strip can shrink after a close. Use the full viewport to find
+  // the target width before restoring flexible sizing.
   const computeThawedTabWidth = () => {
+    const viewport = stripViewportRef.current
     const strip = stripRef.current
     const pendingCloseIds = pendingCloseIdsRef.current
     const aliveTabs = normalTabs.filter((tab) => !pendingCloseIds.has(tab.id))
     const firstEl = aliveTabs[0] ? tabRefs.current.get(aliveTabs[0].id) : undefined
-    if (!strip || !firstEl || aliveTabs.length === 0) return null
+    if (!viewport || !strip || !firstEl || aliveTabs.length === 0) return null
     // A scrolled overflowing strip breaks the viewport-rect math below (the first
     // tab sits behind the strip's left edge) — fall back to the instant unfreeze.
     if (strip.scrollLeft > 0) return null
     const stripStyle = window.getComputedStyle(strip)
     const gap = Number.parseFloat(stripStyle.columnGap) || 0
     const launchpad = rightInsetRef.current
+    const viewportGap = Number.parseFloat(window.getComputedStyle(viewport).columnGap) || 0
     const rightLimit =
-      strip.getBoundingClientRect().right -
-      Number.parseFloat(stripStyle.paddingRight) -
-      (launchpad ? launchpad.offsetWidth + gap : 0)
+      viewport.getBoundingClientRect().right -
+      (Number.parseFloat(stripStyle.paddingRight) || 0) -
+      (launchpad ? launchpad.offsetWidth + viewportGap : 0)
     // Tabs still collapsing left of the first alive tab shift its rect right by
     // their transient width; that space belongs to the post-close layout.
     const firstAliveIndex = normalTabs.findIndex((tab) => tab.id === aliveTabs[0].id)
@@ -988,47 +983,106 @@ export const AppShellTabBar = ({
         {!isMac && isSidebarHidden && !isFocusedTab && <TabBarAccountMenu align="start" />}
         {/* Tab buttons are no-drag; empty tabbar space remains available for moving the window. */}
         <div
-          ref={stripRef}
-          data-testid="app-shell-tab-strip"
+          ref={stripViewportRef}
           onMouseEnter={() => {
             stripPointerInsideRef.current = true
             thawAfterCollapseRef.current = false
           }}
           onMouseLeave={handleStripMouseLeave}
-          // Padding keeps the tabs' halos inside the scroll clip; the margin cancels it.
-          className="-my-[3px] -mr-2 -ml-3 flex min-w-0 flex-1 items-center gap-x-(--shell-tab-gap) self-stretch overflow-x-auto px-3 py-[3px] [&::-webkit-scrollbar]:hidden">
-          {/* Pinned tabs */}
-          {pinnedTabs.length > 0 && (
-            <div className="shell-pinned-tabs flex h-(--shell-pinned-tab-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-              {pinnedTabs.map((tab) => {
-                const caps = getTabCapabilities(tab, tabContext)
+          className="flex min-w-0 flex-1 items-center self-stretch">
+          <div
+            ref={stripRef}
+            data-testid="app-shell-tab-strip"
+            // Padding keeps focus halos inside the scroll clip.
+            className="-my-[3px] -ml-3 flex min-w-0 items-center gap-x-(--shell-tab-gap) self-stretch overflow-x-auto px-3 py-[3px] [&::-webkit-scrollbar]:hidden">
+            {/* Pinned tabs */}
+            {pinnedTabs.length > 0 && (
+              <div className="shell-pinned-tabs flex h-(--shell-pinned-tab-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+                {pinnedTabs.map((tab) => {
+                  const caps = getTabCapabilities(tab, tabContext)
+                  return (
+                    <TabRightClickMenu
+                      key={tab.id}
+                      isPinned
+                      capabilities={caps}
+                      onMoveToFirst={() => handleMoveToFirst(tab.id)}
+                      onTogglePin={() => handlePinToggle(tab.id)}
+                      onDetach={() => detachTab?.(tab.id)}
+                      onClose={() => closeTab(tab.id)}
+                      onCloseOthers={() => handleCloseOthers(tab.id)}
+                      onCloseToRight={() => handleCloseToRight(tab.id)}
+                      onOpenChange={(open) =>
+                        setMenuOpenTabId(open ? tab.id : (current) => (current === tab.id ? null : current))
+                      }>
+                      <PinnedTabButton
+                        tab={tab}
+                        shortcutHint={shortcutHints?.get(tab.id)}
+                        iconSize={getTabIconSize(tab)}
+                        isActive={tab.id === activeTabId}
+                        onSelect={() => handleSelectTab(tab)}
+                        drag={{
+                          isDragging: isDragging(tab.id),
+                          isGhost: isGhost(tab.id),
+                          noTransition,
+                          translateX: getTranslateX(tab.id, 'pinned'),
+                          onPointerDown:
+                            caps.reorder || caps.detach ? (e) => handlePointerDown(e, tab, 'pinned') : () => undefined
+                        }}
+                        tabRef={(el) => {
+                          if (el) {
+                            tabRefs.current.set(tab.id, el)
+                          } else {
+                            tabRefs.current.delete(tab.id)
+                          }
+                        }}
+                      />
+                    </TabRightClickMenu>
+                  )
+                })}
+              </div>
+            )}
+
+            {pinnedTabs.length > 0 && hasUnpinnedTabs && (
+              <div aria-hidden data-tab-divider data-visible className={cn('mx-0.5 shrink-0', TAB_DIVIDER_CLASS)} />
+            )}
+
+            {/* Normal tabs — affordances come entirely from getTabCapabilities. */}
+            {normalTabs.map((tab, index) => {
+              const caps = isFocusedTab
+                ? {
+                    menu: true,
+                    reorder: false,
+                    togglePin: false,
+                    detach: !!detachTab,
+                    close: true,
+                    closeOthers: false,
+                    closeToRight: false
+                  }
+                : getTabCapabilities(tab, { ...tabContext, normalIndex: index })
+              if (isFocusedTab) {
                 return (
                   <TabRightClickMenu
                     key={tab.id}
-                    isPinned
+                    isPinned={false}
                     capabilities={caps}
                     onMoveToFirst={() => handleMoveToFirst(tab.id)}
                     onTogglePin={() => handlePinToggle(tab.id)}
                     onDetach={() => detachTab?.(tab.id)}
                     onClose={() => closeTab(tab.id)}
                     onCloseOthers={() => handleCloseOthers(tab.id)}
-                    onCloseToRight={() => handleCloseToRight(tab.id)}
-                    onOpenChange={(open) =>
-                      setMenuOpenTabId(open ? tab.id : (current) => (current === tab.id ? null : current))
-                    }>
-                    <PinnedTabButton
+                    onCloseToRight={() => handleCloseToRight(tab.id)}>
+                    <FocusedTabButton
                       tab={tab}
-                      shortcutHint={shortcutHints?.get(tab.id)}
-                      iconSize={getTabIconSize(tab)}
-                      isActive={tab.id === activeTabId}
-                      onSelect={() => handleSelectTab(tab)}
+                      onBack={() => {
+                        if (handleTabClick(tab.id)) closeTab(tab.id)
+                      }}
                       drag={{
                         isDragging: isDragging(tab.id),
                         isGhost: isGhost(tab.id),
                         noTransition,
-                        translateX: getTranslateX(tab.id, 'pinned'),
+                        translateX: getTranslateX(tab.id, 'normal'),
                         onPointerDown:
-                          caps.reorder || caps.detach ? (e) => handlePointerDown(e, tab, 'pinned') : () => undefined
+                          caps.reorder || caps.detach ? (e) => handlePointerDown(e, tab, 'normal') : () => undefined
                       }}
                       tabRef={(el) => {
                         if (el) {
@@ -1040,28 +1094,9 @@ export const AppShellTabBar = ({
                     />
                   </TabRightClickMenu>
                 )
-              })}
-            </div>
-          )}
-
-          {pinnedTabs.length > 0 && hasUnpinnedTabs && (
-            <div aria-hidden data-tab-divider data-visible className={cn('mx-0.5 shrink-0', TAB_DIVIDER_CLASS)} />
-          )}
-
-          {/* Normal tabs — affordances come entirely from getTabCapabilities. */}
-          {normalTabs.map((tab, index) => {
-            const caps = isFocusedTab
-              ? {
-                  menu: true,
-                  reorder: false,
-                  togglePin: false,
-                  detach: !!detachTab,
-                  close: true,
-                  closeOthers: false,
-                  closeToRight: false
-                }
-              : getTabCapabilities(tab, { ...tabContext, normalIndex: index })
-            if (isFocusedTab) {
+              }
+              const prevTab = normalTabs[index - 1]
+              const showDivider = !!prevTab && !isReordering && !isTabLit(tab.id) && !isTabLit(prevTab.id)
               return (
                 <TabRightClickMenu
                   key={tab.id}
@@ -1072,12 +1107,90 @@ export const AppShellTabBar = ({
                   onDetach={() => detachTab?.(tab.id)}
                   onClose={() => closeTab(tab.id)}
                   onCloseOthers={() => handleCloseOthers(tab.id)}
-                  onCloseToRight={() => handleCloseToRight(tab.id)}>
-                  <FocusedTabButton
+                  onCloseToRight={() => handleCloseToRight(tab.id)}
+                  onOpenChange={(open) =>
+                    setMenuOpenTabId(open ? tab.id : (current) => (current === tab.id ? null : current))
+                  }>
+                  <NormalTabButton
                     tab={tab}
-                    onBack={() => {
-                      if (handleTabClick(tab.id)) closeTab(tab.id)
+                    shortcutHint={shortcutHints?.get(tab.id)}
+                    iconSize={getTabIconSize(tab)}
+                    isActive={tab.id === activeTabId}
+                    onSelect={() => handleSelectTab(tab)}
+                    onClose={(freezeWidth) => {
+                      // Non-pointer closes (keyboard) remove immediately — the collapse
+                      // animation and width freeze only make sense with a cursor parked
+                      // on the strip.
+                      if (!freezeWidth) {
+                        closeTab(tab.id)
+                        return
+                      }
+                      if (pendingCloseIdsRef.current.has(tab.id)) return
+                      pendingCloseIdsRef.current.add(tab.id)
+                      stripPointerInsideRef.current = true
+                      if (thawTimerRef.current != null) {
+                        window.clearTimeout(thawTimerRef.current)
+                        thawTimerRef.current = null
+                      }
+                      setIsThawing(false)
+                      setFrozenTabWidth(freezeWidth)
+                      const wasActive = tab.id === activeTabIdRef.current
+                      // Two-phase: let the freeze snap paint first, then start the
+                      // collapse — otherwise the collapse transition starts from the
+                      // shrinkable state and every sibling wobbles. The active
+                      // handover happens in the SAME commit as the tone pinning: doing
+                      // it earlier leaves the tab active-less but not yet pinned for a
+                      // couple of frames, which flashes the hover tint.
+                      requestTrackedAnimationFrame(() =>
+                        requestTrackedAnimationFrame(() => {
+                          const activeId = activeTabIdRef.current
+                          const pendingCloseIds = pendingCloseIdsRef.current
+                          if (pendingCloseIds.has(activeId)) {
+                            const currentTabs = visualTabsRef.current
+                            const activeIndex = currentTabs.findIndex((candidate) => candidate.id === activeId)
+                            const rightTab = currentTabs
+                              .slice(activeIndex + 1)
+                              .find((candidate) => !pendingCloseIds.has(candidate.id))
+                            const leftTab = [...currentTabs.slice(0, activeIndex)]
+                              .reverse()
+                              .find((candidate) => !pendingCloseIds.has(candidate.id))
+                            const survivor = rightTab ?? leftTab
+                            if (survivor) {
+                              // Keep deferred callbacks in this frame consistent even
+                              // before React propagates the new activeTabId prop.
+                              activeTabIdRef.current = survivor.id
+                              setActiveTabRef.current(survivor.id)
+                            }
+                          }
+                          setClosingTabIds((prev) => (prev.has(tab.id) ? prev : new Map(prev).set(tab.id, wasActive)))
+                          if (thawAfterCollapseRef.current && !stripPointerInsideRef.current) {
+                            thawAfterCollapseRef.current = false
+                            requestTrackedAnimationFrame(() => {
+                              if (!stripPointerInsideRef.current) handleStripMouseLeaveRef.current()
+                            })
+                          }
+                          closeTimersRef.current.push(
+                            window.setTimeout(() => {
+                              pendingCloseIdsRef.current.delete(tab.id)
+                              setClosingTabIds((prev) => {
+                                const nextMap = new Map(prev)
+                                nextMap.delete(tab.id)
+                                return nextMap
+                              })
+                              closeTabRef.current(tab.id)
+                            }, 200)
+                          )
+                        })
+                      )
                     }}
+                    showClose={caps.close}
+                    frozenWidth={frozenTabWidth}
+                    isClosing={closingTabIds.has(tab.id)}
+                    closingWasActive={closingTabIds.get(tab.id) ?? false}
+                    isThawing={isThawing}
+                    showDivider={showDivider}
+                    onMouseEnter={() => setHoveredTabId(tab.id)}
+                    onMouseLeave={() => setHoveredTabId((current) => (current === tab.id ? null : current))}
                     drag={{
                       isDragging: isDragging(tab.id),
                       isGhost: isGhost(tab.id),
@@ -1096,122 +1209,8 @@ export const AppShellTabBar = ({
                   />
                 </TabRightClickMenu>
               )
-            }
-            const prevTab = normalTabs[index - 1]
-            const showDivider = !!prevTab && !isReordering && !isTabLit(tab.id) && !isTabLit(prevTab.id)
-            return (
-              <TabRightClickMenu
-                key={tab.id}
-                isPinned={false}
-                capabilities={caps}
-                onMoveToFirst={() => handleMoveToFirst(tab.id)}
-                onTogglePin={() => handlePinToggle(tab.id)}
-                onDetach={() => detachTab?.(tab.id)}
-                onClose={() => closeTab(tab.id)}
-                onCloseOthers={() => handleCloseOthers(tab.id)}
-                onCloseToRight={() => handleCloseToRight(tab.id)}
-                onOpenChange={(open) =>
-                  setMenuOpenTabId(open ? tab.id : (current) => (current === tab.id ? null : current))
-                }>
-                <NormalTabButton
-                  tab={tab}
-                  shortcutHint={shortcutHints?.get(tab.id)}
-                  iconSize={getTabIconSize(tab)}
-                  isActive={tab.id === activeTabId}
-                  onSelect={() => handleSelectTab(tab)}
-                  onClose={(freezeWidth) => {
-                    // Non-pointer closes (keyboard) remove immediately — the collapse
-                    // animation and width freeze only make sense with a cursor parked
-                    // on the strip.
-                    if (!freezeWidth) {
-                      closeTab(tab.id)
-                      return
-                    }
-                    if (pendingCloseIdsRef.current.has(tab.id)) return
-                    pendingCloseIdsRef.current.add(tab.id)
-                    stripPointerInsideRef.current = true
-                    if (thawTimerRef.current != null) {
-                      window.clearTimeout(thawTimerRef.current)
-                      thawTimerRef.current = null
-                    }
-                    setIsThawing(false)
-                    setFrozenTabWidth(freezeWidth)
-                    const wasActive = tab.id === activeTabIdRef.current
-                    // Two-phase: let the freeze snap paint first, then start the
-                    // collapse — otherwise the collapse transition starts from the
-                    // flexed grow-based state and every sibling wobbles. The active
-                    // handover happens in the SAME commit as the tone pinning: doing
-                    // it earlier leaves the tab active-less but not yet pinned for a
-                    // couple of frames, which flashes the hover tint.
-                    requestTrackedAnimationFrame(() =>
-                      requestTrackedAnimationFrame(() => {
-                        const activeId = activeTabIdRef.current
-                        const pendingCloseIds = pendingCloseIdsRef.current
-                        if (pendingCloseIds.has(activeId)) {
-                          const currentTabs = visualTabsRef.current
-                          const activeIndex = currentTabs.findIndex((candidate) => candidate.id === activeId)
-                          const rightTab = currentTabs
-                            .slice(activeIndex + 1)
-                            .find((candidate) => !pendingCloseIds.has(candidate.id))
-                          const leftTab = [...currentTabs.slice(0, activeIndex)]
-                            .reverse()
-                            .find((candidate) => !pendingCloseIds.has(candidate.id))
-                          const survivor = rightTab ?? leftTab
-                          if (survivor) {
-                            // Keep deferred callbacks in this frame consistent even
-                            // before React propagates the new activeTabId prop.
-                            activeTabIdRef.current = survivor.id
-                            setActiveTabRef.current(survivor.id)
-                          }
-                        }
-                        setClosingTabIds((prev) => (prev.has(tab.id) ? prev : new Map(prev).set(tab.id, wasActive)))
-                        if (thawAfterCollapseRef.current && !stripPointerInsideRef.current) {
-                          thawAfterCollapseRef.current = false
-                          requestTrackedAnimationFrame(() => {
-                            if (!stripPointerInsideRef.current) handleStripMouseLeaveRef.current()
-                          })
-                        }
-                        closeTimersRef.current.push(
-                          window.setTimeout(() => {
-                            pendingCloseIdsRef.current.delete(tab.id)
-                            setClosingTabIds((prev) => {
-                              const nextMap = new Map(prev)
-                              nextMap.delete(tab.id)
-                              return nextMap
-                            })
-                            closeTabRef.current(tab.id)
-                          }, 200)
-                        )
-                      })
-                    )
-                  }}
-                  showClose={caps.close}
-                  frozenWidth={frozenTabWidth}
-                  isClosing={closingTabIds.has(tab.id)}
-                  closingWasActive={closingTabIds.get(tab.id) ?? false}
-                  isThawing={isThawing}
-                  showDivider={showDivider}
-                  onMouseEnter={() => setHoveredTabId(tab.id)}
-                  onMouseLeave={() => setHoveredTabId((current) => (current === tab.id ? null : current))}
-                  drag={{
-                    isDragging: isDragging(tab.id),
-                    isGhost: isGhost(tab.id),
-                    noTransition,
-                    translateX: getTranslateX(tab.id, 'normal'),
-                    onPointerDown:
-                      caps.reorder || caps.detach ? (e) => handlePointerDown(e, tab, 'normal') : () => undefined
-                  }}
-                  tabRef={(el) => {
-                    if (el) {
-                      tabRefs.current.set(tab.id, el)
-                    } else {
-                      tabRefs.current.delete(tab.id)
-                    }
-                  }}
-                />
-              </TabRightClickMenu>
-            )
-          })}
+            })}
+          </div>
           {!isFocusedTab && isSidebarHidden && openTab && (
             <TabBarLaunchpadButton openTab={openTab} ref={rightInsetRef} />
           )}
