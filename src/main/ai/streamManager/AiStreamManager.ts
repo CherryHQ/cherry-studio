@@ -216,6 +216,7 @@ export interface SendInput {
   lifecycle?: StreamLifecycle
   /** Admission-time snapshot; temporary/internal streams omit it. */
   isPersistentConversation?: boolean
+  privateConversationTurn?: true
 }
 
 export interface SendResult {
@@ -226,6 +227,7 @@ export interface SendResult {
 }
 
 export interface StartRuntimeTurnInput {
+  privateConversationTurn?: true
   taskIds?: readonly string[]
   topicId: string
   modelId: ExecutionId
@@ -1006,9 +1008,9 @@ export class AiStreamManager extends BaseService {
       for (const listener of input.listeners) this.addListener(input.topicId, listener)
       return {
         mode: 'injected',
-        activeExecutions: [...existing.executions.values()]
-          .filter((exec) => exec.status === 'streaming')
-          .map(toActiveExecution)
+        activeExecutions: existing.privateConversationTurn
+          ? []
+          : [...existing.executions.values()].filter((exec) => exec.status === 'streaming').map(toActiveExecution)
       }
     }
 
@@ -1060,7 +1062,8 @@ export class AiStreamManager extends BaseService {
       // `pending` → `streaming` on first chunk.
       status: 'pending',
       isMultiModel,
-      lifecycle: input.lifecycle ?? this.chatLifecycle,
+      lifecycle: input.privateConversationTurn ? promptStreamLifecycle : (input.lifecycle ?? this.chatLifecycle),
+      privateConversationTurn: input.privateConversationTurn,
       isPersistentConversation: input.isPersistentConversation === true,
       hasTaskResultOwner: input.listeners.some((listener) => listener.ownsTaskResult)
     }
@@ -1168,11 +1171,12 @@ export class AiStreamManager extends BaseService {
 
   startRuntimeTurn(input: StartRuntimeTurnInput): SendResult {
     const existing = this.activeStreams.get(input.topicId)
-    const carriedListeners = existing
-      ? [...existing.listeners.values()].filter(
-          (listener) => !listener.id.startsWith('persistence:') && !listener.id.startsWith('agent-runtime:')
-        )
-      : []
+    const carriedListeners =
+      existing && !existing.privateConversationTurn && !input.privateConversationTurn
+        ? [...existing.listeners.values()].filter(
+            (listener) => !listener.id.startsWith('persistence:') && !listener.id.startsWith('agent-runtime:')
+          )
+        : []
 
     if (existing) this.evictStream(input.topicId)
 
@@ -1188,6 +1192,7 @@ export class AiStreamManager extends BaseService {
         }
       ],
       listeners: [...carriedListeners, ...input.listeners],
+      ...(input.privateConversationTurn && { privateConversationTurn: true }),
       isPersistentConversation: true
     })
   }
@@ -1227,6 +1232,10 @@ export class AiStreamManager extends BaseService {
   hasLiveStream(topicId: string): boolean {
     const stream = this.activeStreams.get(topicId)
     return Boolean(stream && isLiveStatus(stream.status))
+  }
+
+  isPrivateConversationTurn(topicId: string): boolean {
+    return this.activeStreams.get(topicId)?.privateConversationTurn === true
   }
 
   /** True while a terminal listener is writing durable state for this topic. */
@@ -1387,7 +1396,7 @@ export class AiStreamManager extends BaseService {
 
   addListener(topicId: string, listener: StreamListener): boolean {
     const stream = this.activeStreams.get(topicId)
-    if (!stream) return false
+    if (!stream || stream.privateConversationTurn) return false
     stream.listeners.set(listener.id, listener)
     // Replay buffered chunks from every execution's ring buffer so late
     // listeners catch up. Ordering within a single execution is preserved;
@@ -1596,7 +1605,11 @@ export class AiStreamManager extends BaseService {
       pendingApprovals.add(chunk.toolCallId)
       exec.runtimeTiming.startApproval(chunk.approvalId, chunk.toolCallId, toolNameFromApprovalChunk(chunk))
       const publishedApprovals = (exec.publishedApprovalIds ??= new Set())
-      if (!publishedApprovals.has(chunk.approvalId) && stream.isPersistentConversation) {
+      if (
+        !publishedApprovals.has(chunk.approvalId) &&
+        stream.isPersistentConversation &&
+        !stream.privateConversationTurn
+      ) {
         publishedApprovals.add(chunk.approvalId)
         this._onApprovalRequested.fire({
           topicId,
@@ -1664,7 +1677,8 @@ export class AiStreamManager extends BaseService {
           input: undefined,
           output: chunk.output
         })
-        this.projections.get(topicId)?.invalidateToolResults([{ topicId, messageId, toolCallId: chunk.toolCallId }])
+        if (!stream.privateConversationTurn)
+          this.projections.get(topicId)?.invalidateToolResults([{ topicId, messageId, toolCallId: chunk.toolCallId }])
       }
       const deferredOutputs = (exec.deferredOutputs ??= new Map())
       deferredOutputs.set(chunk.toolCallId, chunk.output)
@@ -1678,7 +1692,8 @@ export class AiStreamManager extends BaseService {
       exec.deferredOutputs?.delete(chunk.toolCallId)
       if (messageId) {
         exec.acceptedToolResults?.remove(messageId, chunk.toolCallId)
-        this.projections.get(topicId)?.invalidateToolResults([{ topicId, messageId, toolCallId: chunk.toolCallId }])
+        if (!stream.privateConversationTurn)
+          this.projections.get(topicId)?.invalidateToolResults([{ topicId, messageId, toolCallId: chunk.toolCallId }])
       }
     }
 
@@ -2260,7 +2275,7 @@ export class AiStreamManager extends BaseService {
     partId?: string
   ): { found: true; output: unknown } | { found: false } {
     const stream = this.activeStreams.get(topicId)
-    if (!stream) return { found: false }
+    if (!stream || stream.privateConversationTurn) return { found: false }
 
     for (const exec of stream.executions.values()) {
       if (exec.persistence?.status === 'saved') continue
@@ -2486,7 +2501,7 @@ export class AiStreamManager extends BaseService {
         (change) => {
           resetIdle()
           const active = this.activeStreams.get(topicId)
-          const projection = this.projections.get(topicId)
+          const projection = active?.privateConversationTurn ? undefined : this.projections.get(topicId)
           if (change.type === 'part-put' && change.terminalPatch) {
             projection?.relayAgentPart(modelId, exec.attemptId, change.terminalPatch)
           } else if (change.type === 'part-put' || change.type === 'part-add') {
@@ -2648,7 +2663,7 @@ export class AiStreamManager extends BaseService {
     exec: StreamExecution,
     result: StreamDoneResult | StreamPausedResult | StreamErrorResult
   ): void {
-    if (!stream.isPersistentConversation || stream.hasTaskResultOwner) return
+    if (!stream.isPersistentConversation || stream.hasTaskResultOwner || stream.privateConversationTurn) return
     const failure = result.persistence?.status === 'failed' ? result.persistence.failure : undefined
     if (!failure && result.status !== 'error' && result.status !== 'paused') return
     const reason: unknown = exec.abortController.signal.reason

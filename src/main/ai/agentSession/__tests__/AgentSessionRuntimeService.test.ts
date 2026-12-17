@@ -7754,6 +7754,7 @@ describe('AgentSessionRuntimeService', () => {
         expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(
           expect.objectContaining({
             taskIds: [next.id],
+            privateConversationTurn: true,
             request: expect.objectContaining({
               messages: expect.arrayContaining([expect.objectContaining({ id: next.id, parts: updated })])
             })

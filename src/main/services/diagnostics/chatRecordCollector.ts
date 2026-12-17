@@ -175,7 +175,7 @@ async function* collectAgentChatRecords(
         if (!sessionReference) {
           let session
           try {
-            session = agentSessionService.getById(message.sessionId)
+            session = agentSessionService.getById(message.sessionId, { ordinaryOnly: true })
           } catch (error) {
             if (!(isDataApiError(error) && error.code === ErrorCode.NOT_FOUND)) throw error
             warnings.add('source_changed')
@@ -269,8 +269,9 @@ export function collectIncidentChatRecords(incident: DoctorAgentIncident): ChatR
   const source = agent ? 'agent-session' : 'normal-chat'
 
   function readAnchor() {
+    if (agent) agentSessionService.getById(contextId, { ordinaryOnly: true })
     const message = agent
-      ? agentSessionMessageService.getSessionMessage(contextId, incident.messageId)
+      ? agentSessionMessageService.getSessionMessage(contextId, incident.messageId, { visibility: 'external' })
       : messageService.getById(incident.messageId)
     return (
       message.role === 'assistant' &&
@@ -293,7 +294,9 @@ export function collectIncidentChatRecords(incident: DoctorAgentIncident): ChatR
   async function* candidates(): AsyncGenerator<ChatRecordCandidate> {
     if (!available) return
     try {
-      const context = agent ? agentSessionService.getById(contextId) : topicService.getById(contextId)
+      const context = agent
+        ? agentSessionService.getById(contextId, { ordinaryOnly: true })
+        : topicService.getById(contextId)
       const contextReference = contextRecord(
         agent ? 'chats/agent-sessions.jsonl' : 'chats/topics.jsonl',
         `${source}:${contextId}`,
@@ -309,7 +312,11 @@ export function collectIncidentChatRecords(incident: DoctorAgentIncident): ChatR
         }
         const options = { cursor, limit: CHAT_RECORD_PAGE_SIZE }
         const page = agent
-          ? agentSessionMessageService.listSessionMessages(contextId, { ...options, messageId: incident.messageId })
+          ? agentSessionMessageService.listSessionMessages(contextId, {
+              ...options,
+              messageId: incident.messageId,
+              visibility: 'external'
+            })
           : messageService.getBranchMessages(contextId, {
               ...options,
               nodeId: incident.messageId,
@@ -367,7 +374,9 @@ function hydrateMessageRecord(candidate: ChatRecordCandidate): HydratedChatRecor
   const message =
     candidate.source === 'normal-chat'
       ? messageService.getById(candidate.messageId)
-      : agentSessionMessageService.getSessionMessage(candidate.contextId, candidate.messageId)
+      : agentSessionMessageService.getSessionMessage(candidate.contextId, candidate.messageId, {
+          visibility: 'external'
+        })
   return serializeRecord(candidate.messageRecord, candidate.incident ? redactIncidentErrors(message) : message)
 }
 
@@ -376,7 +385,10 @@ function hydrateContextRecord(candidate: ChatRecordCandidate): HydratedChatRecor
     return serializeRecord(candidate.contextRecord, topicService.getById(candidate.contextId))
   }
 
-  return serializeRecord(candidate.contextRecord, agentSessionService.getById(candidate.contextId))
+  return serializeRecord(
+    candidate.contextRecord,
+    agentSessionService.getById(candidate.contextId, { ordinaryOnly: true })
+  )
 }
 
 export async function stageChatRecords(

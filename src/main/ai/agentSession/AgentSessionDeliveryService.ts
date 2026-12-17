@@ -3,6 +3,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
@@ -102,6 +103,7 @@ export class AgentSessionDeliveryService extends BaseService {
           return
         }
         if (event.kind === 'input') this.coordinatorId = event.sessionId
+        if (event.kind === 'idle') publications.notify()
         this.kick(event.sessionId)
       })
     )
@@ -432,7 +434,8 @@ export class AgentSessionDeliveryService extends BaseService {
             models: prepared.models,
             listeners: [...prepared.listeners, ...this.relayChannelListeners(current)],
             siblingsGroupId: prepared.siblingsGroupId,
-            lifecycle: prepared.lifecycle
+            lifecycle: prepared.lifecycle,
+            ...((validated.coordinatorReceipt || current.delivery.coordinated) && { privateConversationTurn: true })
           })
         } catch (error) {
           // send() launches before its final lifecycle callback. A callback failure can therefore

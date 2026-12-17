@@ -19,6 +19,7 @@ import {
 } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
@@ -371,6 +372,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       },
       expectedAgent
     )
+    if (validated.coordinatorInput && !validated.coordinatorInput.recover)
+      publications.recordInputTx(tx, validated.sessionId, validated.userMessageId, validated.coordinatorInput.selection)
     if (validated.coordinatorInput?.recover)
       agentSessionMessageService.claimCoordinatorInputTx(
         tx,
@@ -600,14 +603,19 @@ export class AgentChatContextProvider implements ChatContextProvider {
         }
       } satisfies Parameters<typeof agentSessionMessageService.saveMessage>[0]
       const resendUnsent = validated.resendUnsent
-      const savedUserMessage = resendUnsent
-        ? application.get('DbService').withWriteTx((tx) => {
-            const saved = agentSessionMessageService.saveMessage(params, { db: tx })
-            agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
-            return saved
-          })
-        : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
-      if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
+      const savedUserMessage =
+        resendUnsent || input
+          ? application.get('DbService').withWriteTx((tx) => {
+              if (input) coordinatorService.assertInputTx(tx, validated.sessionId, input)
+              const saved = agentSessionMessageService.saveMessage(params, { db: tx })
+              if (input && !input.recover)
+                publications.recordInputTx(tx, validated.sessionId, saved.id, input.selection)
+              if (resendUnsent)
+                agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
+              return saved
+            })
+          : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+      if (resendUnsent || input) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       if (input) publishCoordinatorEvent({ kind: 'input', sessionId: validated.sessionId, ref: savedUserMessage.id })
       if (!waitingForRecovery)
@@ -649,6 +657,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     validated,
     savedMessages
   }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>): void {
+    if (validated.coordinatorInput) return publications.notify()
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',

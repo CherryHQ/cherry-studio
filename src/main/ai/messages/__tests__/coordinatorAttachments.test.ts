@@ -27,8 +27,10 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { coordinatorResultFilePartsTx } from '@data/services/assistantMaterials'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
-import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
+import { dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
 import { registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
@@ -423,6 +425,7 @@ describe('coordinator attachment delivery', () => {
   it('publishes only registered managed outputs and reopens the fixed bytes from persisted state', async () => {
     const unrelated = await managed('forged', 'private outside source')
     const turn = host.next('artifact-output', 'Produce a summary')
+    publications.recordInputTx(db.db, turn.sessionId, turn.sourceRef)
     const delivery = accept(turn, await prepareMaterials(turn, { source_excerpts: ['Produce a summary'] }))
     const turnRef = claim(delivery.id, [
       { type: 'text', text: 'Private worker history' },
@@ -460,6 +463,7 @@ describe('coordinator attachment delivery', () => {
       outcome: 'success'
     })!
     const receiptParts = receipt.data.parts!.filter((part): part is FileUIPart => part.type === 'file')
+    if (!registered?.length) throw new Error('No retained output')
     expect(receiptParts.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual(registered)
     expect(receipt.data.parts).toContainEqual({ type: 'text', text: 'Total is 453.' })
     expect(JSON.stringify(receipt.data.parts)).not.toContain('Private worker history')
@@ -470,6 +474,16 @@ describe('coordinator attachment delivery', () => {
     expect(messages.getSessionMessage(targetId, delivery.id).data).not.toHaveProperty('coordinatorArtifacts')
     const receiptTurn = host.receive(receipt.id)
     host.setWorkerTurn(receiptTurn.turnRef)
+    const [card] = listWorkTargets(receiptTurn).visible.work
+    expect(card.results).toMatchObject([{ name: 'summary.csv' }])
+    const [result] = card.results!
+    expect(result.ref).not.toEqual(registered[0])
+    const response = { message: 'Total is 453.', work: card.ref, attachments: [result.ref] }
+    await expect(
+      publishToUser(receiptTurn, { ...response, attachments: [readCherryMeta(unrelated)!.fileEntryId!] })
+    ).rejects.toThrow()
+    const first = await publishToUser(receiptTurn, response)
+    expect(await publishToUser(receiptTurn, response)).toEqual(first)
     const readReceipt = () =>
       runWithCoordinatorToolScope(
         {
@@ -489,6 +503,13 @@ describe('coordinator attachment delivery', () => {
       BaseService.resetInstances()
       files = new FileManager()
       MockApplicationUtils.setService('FileManager', files)
+      const entries = publications.conversation().entries
+      expect(entries).toHaveLength(2)
+      expect(entries[1]).toMatchObject({
+        id: first.messageId,
+        text: response.message,
+        attachments: [{ name: 'summary.csv', fileEntryId: registered[0] }]
+      })
       const parts = coordinatorResultFilePartsTx(restored, delivery.id)
       expect(parts.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual(registered)
       expect(await readFile(fileURLToPath(parts[0].url))).toEqual(Buffer.from('published version'))
@@ -497,6 +518,7 @@ describe('coordinator attachment delivery', () => {
       reopened.close()
     }
     assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+    expect(publications.conversation().entries[1].attachments).toEqual([])
     await expect(readReceipt()).resolves.toBeUndefined()
   })
   it('keeps failed worker provider messages and partial text out of the coordinator receipt', async () => {

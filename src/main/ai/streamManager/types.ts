@@ -243,6 +243,7 @@ export interface ConversationCompletedEvent {
  */
 export interface ActiveStream {
   hasTaskResultOwner?: boolean
+  privateConversationTurn?: true
   completedTaskCount?: number
   completionFailed?: boolean
   terminalLifecyclePending?: boolean

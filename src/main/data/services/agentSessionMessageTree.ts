@@ -513,13 +513,18 @@ export function getAgentSessionHead(db: DbOrTx, sessionId: string): string | nul
   return session.activeNodeId
 }
 
-export function agentSessionPathIds(sessionId: string, head: string) {
+export function agentSessionPathIds(sessionId: string, head: string, options?: { stopAtContextBoundary?: boolean }) {
+  const boundary = options?.stopAtContextBoundary
+    ? sql`and not exists (
+        select 1 from agent_session_message_part as part where part.message_id = p.id and part.type = 'data-clear'
+      )`
+    : sql``
   return sql`(with recursive path(id, parent_id) as (
     select id, parent_id from agent_session_message where session_id = ${sessionId} and id = ${head}
       and json_extract(data, '$.stagedFollowup') is null
     union
     select m.id, m.parent_id from agent_session_message m join path p on m.id = p.parent_id
-      where m.session_id = ${sessionId}
+      where m.session_id = ${sessionId} ${boundary}
   ) select id from path)`
 }
 

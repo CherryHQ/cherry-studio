@@ -167,6 +167,8 @@ import {
 } from './agentSessionMessageTree'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { authorizedMaterialWorkTx, coordinatorResultFilePartsTx } from './assistantMaterials'
+import { assistantPublicationService as publications } from './AssistantPublicationService'
+import { coordinatedMessageSql } from './coordinatedMessageVisibility'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
@@ -346,7 +348,34 @@ type RankedSessionMessageSearchInput = {
   addressableOnly?: boolean
 }
 
+type HistoryVisibility = 'desktop' | 'external'
+
+function searchVisibilitySql() {
+  return and(
+    visibleConversationFilter,
+    isNull(sessionTable.deletedAt),
+    sql`json_extract(sm.data, '$.stagedFollowup') IS NULL`,
+    not(coordinatedMessageSql(sql`sm.data`, sql`sm.delivery`, sql`sm.parent_id`, sql`sm.role`))
+  )
+}
+
+function historyVisibilitySql(visibility: HistoryVisibility | undefined) {
+  if (visibility === 'external') return not(coordinatedMessageSql())
+  if (visibility === 'desktop')
+    return or(
+      not(coordinatedMessageSql()),
+      and(eq(sessionMessagesTable.role, 'user'), isNull(sessionMessagesTable.deliveryInReplyTo))
+    )
+  return undefined
+}
+
+function withoutCoordinatedRouting(entity: AgentSessionMessageEntity, visibility?: HistoryVisibility) {
+  if (!visibility || !entity.delivery?.coordinated) return entity
+  return { ...entity, delivery: null }
+}
+
 type ListSessionMessagesOptions = {
+  visibility?: HistoryVisibility
   cursor?: string
   limit?: number
   messageId?: string
@@ -652,6 +681,7 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.stagedFollowup
   delete result.coordinatorInput
   delete result.coordinatorArtifacts
+  delete result.coordinatedWork
   return result
 }
 
@@ -2217,9 +2247,7 @@ export class AgentSessionMessageService {
           ${ftsJoin}
           ${sessionJoin}
           LEFT JOIN agent a ON a.id = agent_session.agent_id
-          WHERE ${visibleConversationFilter} AND sm.searchable_text != ''
-            AND agent_session.deleted_at IS NULL
-            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+          WHERE ${searchVisibilitySql()} AND sm.searchable_text != ''
             AND ${messageSessionCondition}
             AND ${createdAtCondition}
             AND ${sql.join(conditions, sql` AND `)}
@@ -2294,9 +2322,7 @@ export class AgentSessionMessageService {
         JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
         JOIN agent_session ON agent_session.id = sm.session_id
         LEFT JOIN agent a ON a.id = agent_session.agent_id
-        WHERE ${visibleConversationFilter} AND agent_session_message_fts MATCH ${matchQuery}
-          AND agent_session.deleted_at IS NULL
-          AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+        WHERE ${searchVisibilitySql()} AND agent_session_message_fts MATCH ${matchQuery}
           AND ${agentCondition}
           AND ${addressableCondition}
           ${shortTermSql}
@@ -2324,9 +2350,7 @@ export class AgentSessionMessageService {
           JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
           JOIN agent_session ON agent_session.id = sm.session_id
           LEFT JOIN agent a ON a.id = agent_session.agent_id
-          WHERE ${visibleConversationFilter} AND agent_session_message_fts MATCH ${matchQuery}
-            AND agent_session.deleted_at IS NULL
-            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+          WHERE ${searchVisibilitySql()} AND agent_session_message_fts MATCH ${matchQuery}
             AND ${agentCondition}
             AND ${addressableCondition}
             ${shortTermSql}
@@ -2367,9 +2391,7 @@ export class AgentSessionMessageService {
           FROM agent_session_message sm
           JOIN agent_session ON agent_session.id = sm.session_id
           LEFT JOIN agent a ON a.id = agent_session.agent_id
-          WHERE ${visibleConversationFilter} AND ${agentCondition}
-            AND agent_session.deleted_at IS NULL
-            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+          WHERE ${searchVisibilitySql()} AND ${agentCondition}
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
           ORDER BY "textLen", sm.created_at DESC, sm.id DESC
@@ -2472,6 +2494,8 @@ export class AgentSessionMessageService {
           gte(sessionMessagesTable.createdAt, fromMs),
           lte(sessionMessagesTable.createdAt, toMs),
           isNull(sessionTable.deletedAt),
+          ordinarySessionPurposeFilter,
+          historyVisibilitySql('external'),
           sessionId === undefined ? undefined : eq(sessionMessagesTable.sessionId, sessionId),
           cursor ? ordering.where(cursor) : undefined
         )
@@ -2496,7 +2520,8 @@ export class AgentSessionMessageService {
   listUpdatedMessageRevisions(
     sessionId: string,
     updatedAfterMs: number,
-    limit = 50
+    limit = 50,
+    visibility?: HistoryVisibility
   ): Array<{ id: string; updatedAt: string }> {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
@@ -2510,7 +2535,8 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.sessionId, sessionId),
           ne(sessionMessagesTable.role, 'root'),
           inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
-          gt(sessionMessagesTable.updatedAt, updatedAfterMs)
+          gt(sessionMessagesTable.updatedAt, updatedAfterMs),
+          historyVisibilitySql(visibility)
         )
       )
       .orderBy(desc(sessionMessagesTable.updatedAt))
@@ -2519,7 +2545,7 @@ export class AgentSessionMessageService {
     return rows.map((row) => ({ id: row.id, updatedAt: timestampToISO(row.updatedAt) }))
   }
 
-  countSessionUserTurns(sessionId: string): number {
+  countSessionUserTurns(sessionId: string, visibility?: HistoryVisibility): number {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
     const head = getAgentSessionHead(database, sessionId)
@@ -2534,7 +2560,8 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.role, 'user'),
           inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
           sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`,
-          not(isCodexSetupMessageSql())
+          not(isCodexSetupMessageSql()),
+          historyVisibilitySql(visibility)
         )
       )
       .get()!.total
@@ -2568,7 +2595,8 @@ export class AgentSessionMessageService {
             and(
               eq(sessionMessagesTable.sessionId, sessionId),
               eq(sessionMessagesTable.id, options.messageId),
-              sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+              sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`,
+              historyVisibilitySql(options.visibility)
             )
           )
           .limit(1)
@@ -2587,6 +2615,8 @@ export class AgentSessionMessageService {
       ne(sessionMessagesTable.role, 'root'),
       head ? inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)) : sql`0`
     ]
+    const visible = historyVisibilitySql(options.visibility)
+    if (visible) filters.push(visible)
     if (cursor) {
       filters.push(cursor)
     } else if (anchor) {
@@ -2654,9 +2684,11 @@ export class AgentSessionMessageService {
     const tail = selectedRows.at(-1)
     const readPrior =
       head && hasNext && tail
-        ? () => this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail))
+        ? () => this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail), options.visibility)
         : undefined
-    const items = this.toHistoryMessages(database, sessionId, storedRows, options.deferToolOutputs, readPrior)
+    const items = this.toHistoryMessages(database, sessionId, storedRows, options.deferToolOutputs, readPrior).map(
+      (entity) => withoutCoordinatedRouting(entity, options.visibility)
+    )
     const nextCursor = hasNext && tail ? ordering.encode(tail) : undefined
 
     return { items, nextCursor }
@@ -2666,7 +2698,8 @@ export class AgentSessionMessageService {
     database: DbOrTx,
     sessionId: string,
     pathHead: string,
-    olderThan: SQL
+    olderThan: SQL,
+    visibility?: HistoryVisibility
   ): LegacyTaskPlanHistoryItem[] {
     const parts = sessionMessagePartsTable
     const rows = database
@@ -2683,6 +2716,7 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.role, 'assistant'),
           inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, pathHead)),
           olderThan,
+          historyVisibilitySql(visibility),
           or(eq(parts.type, 'dynamic-tool'), sql`${parts.type} LIKE 'tool-%'`),
           or(
             and(
@@ -2796,7 +2830,7 @@ export class AgentSessionMessageService {
     })
   }
 
-  listApprovalMessages(sessionId: string): AgentSessionMessageEntity[] {
+  listApprovalMessages(sessionId: string, visibility?: HistoryVisibility): AgentSessionMessageEntity[] {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
     const rows = database
@@ -2808,7 +2842,8 @@ export class AgentSessionMessageService {
           sql`exists (
         select 1 from agent_session_message_part as part
         where part.message_id = ${sessionMessagesTable.id} and json_extract(part.payload, '$.approval.id') is not null
-      )`
+      )`,
+          historyVisibilitySql(visibility)
         )
       )
       .orderBy(...sessionMessageOrdering(application.get('DbService').getDb(), sessionId, 'desc').orderBy)
@@ -2845,11 +2880,17 @@ export class AgentSessionMessageService {
   getSessionMessage(
     sessionId: string,
     messageId: string,
-    options: AgentSessionMessageReadQuery = {}
+    options: AgentSessionMessageReadQuery & { visibility?: HistoryVisibility } = {}
   ): AgentSessionMessageEntity {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
-    const row = this.findExistingMessageRow(database, sessionId, messageId, options.deferToolOutputs)
+    const row = this.findExistingMessageRow(
+      database,
+      sessionId,
+      messageId,
+      options.deferToolOutputs,
+      options.visibility
+    )
     if (!row || row.role === 'root') throw DataApiErrorFactory.notFound('Message', messageId)
     if (options.deferToolOutputs) {
       // Imported detail reads project just the requested message, even when the list replays its history.
@@ -2860,12 +2901,19 @@ export class AgentSessionMessageService {
                 database,
                 sessionId,
                 row.id,
-                sessionMessageOrdering(database, sessionId, 'desc').whereRow(row)
+                sessionMessageOrdering(database, sessionId, 'desc').whereRow(row),
+                options.visibility
               )
           : undefined
-      return this.toHistoryMessages(database, sessionId, [row], true, readPrior)[0]
+      return withoutCoordinatedRouting(
+        this.toHistoryMessages(database, sessionId, [row], true, readPrior)[0],
+        options.visibility
+      )
     }
-    return this.rowToEntity(hydrateAgentSessionMessageRowsTx(database, [row])[0])
+    return withoutCoordinatedRouting(
+      this.rowToEntity(hydrateAgentSessionMessageRowsTx(database, [row])[0]),
+      options.visibility
+    )
   }
 
   /** Reads compact stored parts by default. Task-plan replay can resolve archived incremental task results. */
@@ -3110,11 +3158,12 @@ export class AgentSessionMessageService {
   updateSessionMessage(
     sessionId: string,
     messageId: string,
-    dto: UpdateAgentSessionMessageDto
+    dto: UpdateAgentSessionMessageDto,
+    visibility?: HistoryVisibility
   ): AgentSessionMessageEntity {
     const message = application.get('DbService').withWriteTx((tx) => {
       this.assertActiveSession(tx, sessionId)
-      const existing = this.findExistingMessageRow(tx, sessionId, messageId)
+      const existing = this.findExistingMessageRow(tx, sessionId, messageId, false, visibility)
       if (!existing) throw DataApiErrorFactory.notFound('Message', messageId)
       if (AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES.some((status) => status === existing.deliveryStatus))
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'an in-flight Session delivery')
@@ -3131,6 +3180,7 @@ export class AgentSessionMessageService {
       if (existing.data.localSessionCost) mergedData.localSessionCost = existing.data.localSessionCost
       if (existing.data.coordinatorArtifacts) mergedData.coordinatorArtifacts = existing.data.coordinatorArtifacts
       if (existing.data.deliveryReplyAnchor) mergedData.deliveryReplyAnchor = existing.data.deliveryReplyAnchor
+      if (existing.data.coordinatedWork) mergedData.coordinatedWork = true
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
       const incomingBody = MessagePartBody.fromFreshParts(mergedData.parts ?? [])
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
@@ -3161,7 +3211,7 @@ export class AgentSessionMessageService {
       { endpoint: '/agent-sessions/:sessionId/messages', kind: 'projection', routeParams: { sessionId } }
     ])
     agentSessionService.notifySessionUpdated(sessionId)
-    return message
+    return withoutCoordinatedRouting(message, visibility)
   }
 
   deleteSessionMessageTx(
@@ -3298,6 +3348,7 @@ export class AgentSessionMessageService {
         )
         const stored = splitAgentSessionMessageData(message.data)
         delete stored.data.coordinatorArtifacts
+        stored.data.coordinatedWork = existing.data.coordinatedWork
         tx.update(sessionMessagesTable)
           .set({ status: 'error', data: stored.data, updatedAt })
           .where(and(eq(sessionMessagesTable.id, message.id), eq(sessionMessagesTable.role, 'assistant')))
@@ -3602,12 +3653,19 @@ export class AgentSessionMessageService {
     db: DbOrTx,
     sessionId: string,
     messageId: string,
-    includePartIds = false
+    includePartIds = false,
+    visibility?: HistoryVisibility
   ): SessionMessage | null {
     const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
-      .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, messageId)))
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.id, messageId),
+          historyVisibilitySql(visibility)
+        )
+      )
       .limit(1)
       .all()
 
@@ -3645,6 +3703,7 @@ export class AgentSessionMessageService {
     if (sessionCost) data.localSessionCost = sessionCost
     if (params.coordinatorInput) data.coordinatorInput = params.coordinatorInput
     if (params.deliveryReplyAnchor) data.deliveryReplyAnchor = params.deliveryReplyAnchor
+    if (message.delivery?.coordinated || existingRow?.data.coordinatedWork) data.coordinatedWork = true
 
     const resolvedContextId =
       existingRow?.contextId ??
@@ -4663,6 +4722,11 @@ export class AgentSessionMessageService {
       )
       .returning()
       .get()
+    if (row && existing.delivery.coordinated)
+      tx.update(sessionMessagesTable)
+        .set({ data: sql`json_set(${sessionMessagesTable.data}, '$.coordinatedWork', json('true'))` })
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, turnRef)))
+        .run()
     return row ? this.rowToEntity(this.withParts(tx, row)) : null
   }
 
@@ -5056,17 +5120,44 @@ export class AgentSessionMessageService {
     activitySessionIds: readonly string[] = []
   ): void {
     if (changes.length === 0 && activitySessionIds.length === 0) return
+    const db = application.get('DbService').getDb()
+    const rows = chunk(
+      changes.map((c) => c.messageId),
+      SQLITE_INARRAY_CHUNK
+    ).flatMap((ids) =>
+      db
+        .select({
+          id: sessionMessagesTable.id,
+          role: sessionMessagesTable.role,
+          sessionId: sessionTable.id,
+          purpose: sessionTable.purpose,
+          coordinated: coordinatedMessageSql()
+        })
+        .from(sessionMessagesTable)
+        .innerJoin(sessionTable, eq(sessionMessagesTable.sessionId, sessionTable.id))
+        .where(inArray(sessionMessagesTable.id, ids))
+        .all()
+    )
+    const hiddenSessions = new Set(rows.filter((r) => r.purpose !== 'ordinary').map((r) => r.sessionId))
+    const internalRows = new Set(rows.filter((r) => r.coordinated && r.role !== 'user').map((r) => r.id))
+    const managed = hiddenSessions.size > 0 || rows.some((r) => r.coordinated)
     notifyDataApiDataChange([
-      ...agentSessionReadModelEffects(activitySessionIds, 'projection'),
-      ...changes.map(({ sessionId, messageId, kind }) => ({
-        endpoint: '/agent-sessions/:sessionId/messages' as const,
-        kind,
-        routeParams: { sessionId },
-        entityIds: [messageId]
-      }))
+      ...(managed ? publications.effects() : []),
+      ...agentSessionReadModelEffects(
+        activitySessionIds.filter((id) => !hiddenSessions.has(id)),
+        'projection'
+      ),
+      ...changes
+        .filter((c) => !hiddenSessions.has(c.sessionId) && !internalRows.has(c.messageId))
+        .map(({ sessionId, messageId, kind }) => ({
+          endpoint: '/agent-sessions/:sessionId/messages' as const,
+          kind,
+          routeParams: { sessionId },
+          entityIds: [messageId]
+        }))
     ])
     for (const sessionId of new Set([...activitySessionIds, ...changes.map(({ sessionId }) => sessionId)])) {
-      agentSessionService.notifySessionUpdated(sessionId)
+      if (!hiddenSessions.has(sessionId)) agentSessionService.notifySessionUpdated(sessionId)
     }
   }
 

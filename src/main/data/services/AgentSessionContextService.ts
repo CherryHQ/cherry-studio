@@ -648,10 +648,12 @@ class AgentSessionContextService {
         .get()
       if (found) return found
       const parentSession = tx.select().from(sessions).where(eq(sessions.id, parent.sessionId)).get()!
+      // Archive ownership is flattened for cleanup; visibility follows the native parent.
       const sessionId = agentSessionService.createChildArchiveTx(
         tx,
         parentSession.ownerSessionId ?? parent.sessionId,
-        name
+        name,
+        parentSession.purpose
       )
       return tx
         .insert(contexts)
@@ -686,7 +688,13 @@ class AgentSessionContextService {
       })
       .from(contexts)
       .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
-      .where(and(eq(sessions.ownerSessionId, ownerSessionId), eq(contexts.spawnToolCallId, toolCallId)))
+      .where(
+        and(
+          eq(sessions.ownerSessionId, ownerSessionId),
+          eq(sessions.purpose, 'ordinary'),
+          eq(contexts.spawnToolCallId, toolCallId)
+        )
+      )
       .limit(2)
       .all()
     return rows.length === 1 ? rows[0] : undefined

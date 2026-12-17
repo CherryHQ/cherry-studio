@@ -79,6 +79,11 @@ Pi Durable forks keep the source backend ID and use the SDK's ownerless same-sto
 
 The operation journal records the intended native context before preparation. The native fork and its context marker share one commit, so an uncertain receipt can be reconciled. Product publication remains a separate atomic transaction. A failed or cancelled publication leaves no visible product fork; its prepared native conversation remains inert and identifiable. The SDK has no public conversation deletion API, so rollback retains it and never deletes or truncates the shared store. Source deletion also retains the ancestry required by surviving forks.
 
+When an ordinary conversation contains delegated Personal Assistant work,
+forking retains the privacy marker even when it drops the original delivery
+envelope. An archived native descendant inherits the privacy of its
+immediate parent, including when it arrives after the work has settled.
+
 ## Edit and resend within a session
 
 **Edit and resend** replaces the selected Run's original input and its later descendants

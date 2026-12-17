@@ -720,8 +720,11 @@ function cloneMessages(
   const messages = rows.map((row) => structuredClone(row))
   remapNativeHistory(messages, prepared)
   const checkpoints: Array<{ contextId: string; messageId: string; checkpoint: unknown }> = []
+  const coordinatedInputs = new Set(rows.filter((row) => row.delivery?.coordinated).map((row) => row.id))
   const cloned = messages.map((row) => {
     const data = row.data
+    if (coordinatedInputs.has(row.id) || (row.parentId && coordinatedInputs.has(row.parentId)))
+      data.coordinatedWork = true
     const newMessageId = ids.get(row.id)!
     const targetContextId = row.contextId
     const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)

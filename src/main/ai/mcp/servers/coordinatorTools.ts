@@ -3,6 +3,7 @@ import * as z from 'zod'
 
 import { cancelWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
+import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 
 export interface CoordinatorTool {
@@ -91,7 +92,7 @@ export function createCoordinatorTools(): CoordinatorTool[] {
   return [
     tool(
       'list_work',
-      'Find authorized work, selected-input attachment labels and available targets. Refresh references each turn. Never guess a recipient.',
+      'Find authorized work, selected-input attachment labels, result files and available targets. Refresh references each turn. Never guess a recipient.',
       z.strictObject({ request }),
       (origin) => listWorkTargets(origin).visible
     ),
@@ -122,6 +123,18 @@ export function createCoordinatorTools(): CoordinatorTool[] {
         const entry = listWorkTargets(origin).referenceFor(receipt.workRef)
         return { accepted: true, work: entry }
       }
+    ),
+    tool(
+      'send_to_user',
+      'Publish a reply in Personal Assistant. Your other text is private. Use answer for a direct or final response and progress for an interim update. To attach completed results supply the work and its file references from list_work. This never contacts a third party.',
+      z.strictObject({
+        request,
+        message: z.string().trim().min(1),
+        kind: z.enum(['answer', 'progress', 'notice']).optional(),
+        work: ref.optional(),
+        attachments: z.array(ref).min(1).optional()
+      }),
+      (origin, args) => publishToUser(origin, args)
     ),
     tool(
       'cancel_work',

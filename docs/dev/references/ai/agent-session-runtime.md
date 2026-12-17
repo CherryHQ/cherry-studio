@@ -5,6 +5,12 @@ sources:
   - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/main/ai/agentSession/CoordinatorService.ts
   - src/main/ai/agentSession/coordinatorDispatch.ts
+  - src/main/ai/agentSession/coordinatorMaterialAccess.ts
+  - src/main/ai/agentSession/coordinatorPublication.ts
+  - src/main/data/services/AssistantPublicationService.ts
+  - src/main/data/services/coordinatedMessageVisibility.ts
+  - src/main/data/db/schemas/personalAssistant.ts
+  - src/shared/data/api/schemas/personalAssistant.ts
   - src/main/ai/mcp/servers/coordinatorTools.ts
   - src/main/ai/messages/coordinatorAttachments.ts
   - src/main/data/services/assistantMaterials.ts
@@ -479,7 +485,7 @@ inputs are excluded from this fallback.
 ### Personal Assistant work requests
 
 Only the live Pi root of a bound coordinator receives `list_work`,
-`dispatch_work` and `cancel_work`. Main checks the native conversation, input,
+`dispatch_work`, `cancel_work` and `send_to_user`. Main checks the native conversation, input,
 tool call, pending reply and permission policy at execution. A model uses short
 references from the current turn to select an authorized target. A turn can
 contain multiple user messages. Each keeps its own request reference, so
@@ -540,6 +546,34 @@ The registration survives reopening the database and removing the original
 workspace copy. Main verifies access before reading each output and discards
 unreferenced snapshots if registration fails. Revocation cannot retract bytes
 already read.
+
+### Public responses and work cards
+
+Main registers a user input in `assistant_publication` when it accepts the
+original message, including a queued Steer or Follow-up. Recovery reuses the
+same entry. A card selection pins a work reference and revision. Main checks
+the selection before accepting the input and again before dispatch. An
+internal delivery with a user role cannot create a public input.
+
+`send_to_user` publishes locally. The live request identifies the recipient.
+The publication and selected output references commit in a single write.
+A retry of the same input, intent and content returns the original ID.
+Changed content conflicts. A new user request can explicitly ask to resend.
+The local receipt says nothing about delivery to another application.
+
+`GET /pa/conversation` returns those public entries and current work cards.
+`GET /pa/works/:id` uses the stable work reference. The card reads the
+accepted delivery, executor and verified receipt. A missing authorization
+blocks the card and hides its files. The worker's tool trace and final
+private text stay in the execution history. After a commit, a DataApi change
+invites open windows to read the view again. Reopening after a lost event
+reads the committed entries directly.
+
+At a Pi yield, Main may claim one correction per unanswered user input or
+eligible work receipt. An accepted work card already covers the initial
+request. A queued input or a crash may prevent a claimed correction from
+running. If the reply settles without a valid outlet, the public view exposes
+a retry state. It never substitutes the model's private final text.
 
 ### Follow-up admission
 

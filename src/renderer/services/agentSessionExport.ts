@@ -85,9 +85,7 @@ export async function getAgentSessionMessagesForExport(
   let collected = 0
 
   do {
-    const query = cursor
-      ? { limit: AGENT_SESSION_MESSAGES_MAX_LIMIT, cursor }
-      : { limit: AGENT_SESSION_MESSAGES_MAX_LIMIT }
+    const query = { limit: AGENT_SESSION_MESSAGES_MAX_LIMIT, cursor, view: 'export' as const }
     const response = (await dataApiService.get(`/agent-sessions/${session.id}/messages`, {
       query
     })) as CursorPaginationResponse<AgentSessionMessageEntity>

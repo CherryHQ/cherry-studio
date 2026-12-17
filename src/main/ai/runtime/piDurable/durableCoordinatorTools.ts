@@ -4,6 +4,7 @@ import type * as PiDurableNative from '@earendil-works/pi-durable'
 import type { LiveState } from '@earendil-works/pi-durable'
 
 import { loggerService } from '@logger'
+import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import { coordinatorInputRef, createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
@@ -120,6 +121,40 @@ export function createDurableCoordinatorTools(
                 ? { ...message, toolsAdded: message.toolsAdded.filter(({ name }) => !toolsByName.has(name)) }
                 : message
             )
+          }
+        },
+        async onYield(_answer, api, context) {
+          try {
+            const turn = await readDurableRootToolTurn(
+              native,
+              root,
+              api,
+              context,
+              (live) => live.run?.taskId === api.taskId
+            )
+            if (!turn) return
+            const permission = Object.freeze({ generationTaskId: api.taskId })
+            const origins = [...turn.sourceRefs].flatMap((sourceRef) => {
+              const origin = createTrustedTurn({ ...turn.identity, sourceRef, permission })
+              return origin ? [origin] : []
+            })
+            const references = claimMissingResponses(origins)
+            if (!references.length) return
+
+            return {
+              kind: 'continue',
+              continue: [
+                'The application found requests that still need a public response.',
+                'Call send_to_user for each reference below, passing it in the request argument.',
+                'Use the verified facts and any existing results. Report the current status if the result is unavailable.',
+                'Do not dispatch, repeat, or revise work in this correction.',
+                `Request references: ${references.join(', ')}`
+              ].join('\n')
+            }
+          } catch (error) {
+            context.abortSignal?.throwIfAborted()
+            logger.warn('Failed to check the coordinator responses before yielding', { error })
+            return undefined
           }
         }
       }),

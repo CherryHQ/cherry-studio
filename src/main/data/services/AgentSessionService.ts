@@ -91,6 +91,7 @@ import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { ensureAgentSessionRootTx } from './agentSessionMessageTree'
 import { evictAgentWorkbenchTabGroups } from './agentWorkbenchTabGroupsStore'
+import { hasRunningCoordinatedDeliveryTx } from './coordinatedMessageVisibility'
 import {
   deleteImportedHistoryTx,
   findImportedSessionTx,
@@ -273,15 +274,16 @@ function isPiServableUniqueModel(uniqueModelId: string): boolean {
 }
 
 export class AgentSessionService {
-  createChildArchiveTx(tx: DbOrTx, ownerSessionId: string, name: string): string {
+  createChildArchiveTx(tx: DbOrTx, ownerSessionId: string, name: string, parentPurpose?: AgentSessionPurpose): string {
     const owner = tx.select().from(sessionsTable).where(eq(sessionsTable.id, ownerSessionId)).get()
     if (!owner || owner.deletedAt) throw new Error('Child archive owner is unavailable')
+    const purpose = parentPurpose ?? owner.purpose
     const id = uuidv4()
     this.insertTx(tx, {
       id,
       ownerSessionId,
       type: 'background',
-      purpose: owner.purpose,
+      purpose: purpose === 'ordinary' && hasRunningCoordinatedDeliveryTx(tx, ownerSessionId) ? 'worker' : purpose,
       name,
       workspaceId: owner.workspaceId,
       environmentId: owner.environmentId,

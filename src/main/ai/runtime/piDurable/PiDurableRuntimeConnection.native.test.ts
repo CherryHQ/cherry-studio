@@ -83,6 +83,7 @@ import {
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { artifactService } from '@data/services/ArtifactService'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
@@ -99,6 +100,7 @@ import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSess
 import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import type * as PaAccess from '@main/ai/agentSession/paAccess'
+import { coordinatorInputRef } from '@main/ai/agentSession/paAccess'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
@@ -941,6 +943,235 @@ describe('desktop Pi Durable connection', () => {
       ])
       expect(kick).toHaveBeenCalledTimes(2)
     })
+
+    function addDefaultAssistant() {
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: uuid(),
+          name: 'Cherry Assistant',
+          type: 'pi-durable',
+          instructions: '',
+          orderKey: 'a2',
+          configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+        })
+        .run()
+    }
+
+    function recordCoordinatorInput(sourceId: string) {
+      dbh.db.transaction((tx) => assistantPublicationService.recordInputTx(tx, input.sessionId, sourceId))
+    }
+
+    function lastModelInput(index: number) {
+      const user = script.calls[index]?.messages.findLast((part) => part.role === 'user')
+      return user ? messageText(user) : ''
+    }
+
+    it.each([
+      { registered: true, calls: 2 },
+      { registered: false, calls: 1 }
+    ])('tries once to publish a missing P0 response when registered=$registered', async ({ registered, calls }) => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const source = message('What is the size of the report?')
+      if (registered) recordCoordinatorInput(source.id)
+      const privateAnswer = 'Private assistant completion that was never published'
+      setScript([assistantReply(privateAnswer)])
+
+      const { settled } = await mainTurn(source, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+
+      expect(script.calls).toHaveLength(calls)
+      if (registered) {
+        expect(lastModelInput(1)).toContain('send_to_user')
+        expect(lastModelInput(1)).toContain(coordinatorInputRef(input.sessionId, source.id))
+      }
+      expect(JSON.stringify(assistantPublicationService.conversation())).not.toContain(privateAnswer)
+    })
+
+    it('finishes without a correction after the root publishes a response', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const source = message('What is the size of the report?')
+      recordCoordinatorInput(source.id)
+      const publicText = 'The report is two pages.'
+      setScript([
+        assistantReply(
+          [toolCallPart('publish-answer', 'mcp__cherry_tools__send_to_user', { message: publicText })],
+          'toolUse'
+        ),
+        assistantReply('Private final text after delivery')
+      ])
+
+      const { settled } = await mainTurn(source, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+
+      expect(findToolOutput('publish-answer')).toMatchObject({ isError: false })
+      expect(script.calls).toHaveLength(2)
+      expect(assistantPublicationService.conversation().entries.filter(({ kind }) => kind === 'answer')).toEqual([
+        expect.objectContaining({ text: publicText })
+      ])
+    })
+
+    it('offers one correction only for verified Steers with no public response or work card', async () => {
+      await selectCoordinator()
+      addDefaultAssistant()
+      mocks.useActualCoordinatorTools = true
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: vi.fn() })
+      const { sessionId } = input
+      const ref = (sourceId: string) => coordinatorInputRef(sessionId, sourceId)
+      const send = 'mcp__cherry_tools__send_to_user'
+      const first = message('Make the figures report')
+      const unplaced = message('Check the inventory')
+      recordCoordinatorInput(first.id)
+      recordCoordinatorInput(unplaced.id)
+      const firstGate = gate()
+      const secondGate = gate()
+      const gates = [firstGate, secondGate]
+      const responses = ['Labels checked', 'Dates checked']
+      const steerRefs: string[] = []
+      script = respondingModel((_request, index) => {
+        if (index === 1)
+          return assistantReply(
+            [
+              toolCallPart('assign-report', dispatch, { message: 'Make the figures report', title: 'Figures', item: 1 })
+            ],
+            'toolUse'
+          )
+        if (index >= 2 && index <= 3)
+          return gates[index - 2].wait(
+            assistantReply([toolCallPart(`inspect-work-${index}`, 'mcp__cherry_tools__list_work')], 'toolUse')
+          )
+        if (index === 5)
+          return assistantReply(
+            responses.map((message, offset) =>
+              toolCallPart(`publish-steer-${offset}`, send, { request: steerRefs[offset], message, kind: 'answer' })
+            ),
+            'toolUse'
+          )
+        return assistantReply('Private completion of the root round')
+      })
+
+      const { assistant, settled, service } = await mainTurn(first, 'bypassPermissions')
+      try {
+        await firstGate.reached
+        const contextId = messages.inputBinding(sessionId, first.id)?.contextId
+        if (!contextId) throw new Error('The original input was not bound to the native root')
+        bindNativeInput(sessionId, contextId, unplaced)
+        messages.linkReply(sessionId, [unplaced.id], assistant.id)
+        let previousSteerId: string | undefined
+        for (const [index, held] of gates.entries()) {
+          await held.reached
+          if (previousSteerId)
+            await expect.poll(() => messages.replyTo(sessionId, previousSteerId!)?.id, CHILD_WAIT).toBe(assistant.id)
+          const steer = messages.saveMessage({
+            sessionId,
+            coordinatorInput: { followUp: false },
+            message: {
+              id: uuid(),
+              role: 'user',
+              status: 'success',
+              data: { parts: [{ type: 'text', text: ['Check the labels', 'Check the dates'][index] }] }
+            }
+          })
+          recordCoordinatorInput(steer.id)
+          steerRefs.push(ref(steer.id))
+          previousSteerId = steer.id
+          expect(
+            messages.getPendingCoordinatorInput(sessionId, steer.id),
+            `Steer ${index + 1} is pending`
+          ).toMatchObject({ id: steer.id })
+          // Let the second registered input reach Pi while Main still retains the first admission receipt.
+          service.enqueueUserMessage(sessionId, steer, index === 0 ? { coordinatorInput: true } : {})
+          expect(messages.inputBinding(sessionId, steer.id)?.contextId, `Steer ${index + 1} is bound`).toBe(contextId)
+          await expect
+            .poll(() => lookupNativeInput(sessionId, contextId, steer.id), CHILD_WAIT)
+            .toMatchObject({ status: 'confirmed', value: { found: true } })
+          held.open()
+        }
+        expect((await settled).threw).toBeUndefined()
+      } finally {
+        for (const held of gates) held.open()
+      }
+
+      expect(findToolOutput('assign-report')).toMatchObject({ isError: false })
+      expect(script.calls).toHaveLength(6)
+      const correction = lastModelInput(4)
+      expect(correction).toContain('send_to_user')
+      expect(correction.match(/\bi[\w-]{12}(?![\w-])/g)).toEqual(steerRefs)
+      expect(correction).not.toContain(ref(first.id))
+      expect(correction).not.toContain(ref(unplaced.id))
+      for (const [index, message] of responses.entries()) {
+        expect(findToolOutput(`publish-steer-${index}`)).toMatchObject({ isError: false })
+        expect(assistantPublicationService.conversation().entries).toContainEqual(
+          expect.objectContaining({ kind: 'answer', text: message })
+        )
+      }
+      const conversation = assistantPublicationService.conversation()
+      expect(conversation.work).toEqual([expect.objectContaining({ title: 'Figures' })])
+      expect(JSON.stringify(conversation)).not.toContain('Private completion of the root round')
+    })
+
+    it.each([
+      { registered: true, calls: 3 },
+      { registered: false, calls: 1 }
+    ])(
+      'corrects a worker receipt only when its original P0 was registered=$registered',
+      async ({ registered, calls }) => {
+        await selectCoordinator()
+        addDefaultAssistant()
+        mocks.useActualCoordinatorTools = true
+        const { dispatchWork } = await import('@main/ai/agentSession/coordinatorDispatch')
+        const origin = seedCoordinatorTurn(dbh.db).next(uuid(), 'Make the figures report')
+        if (registered) recordCoordinatorInput(origin.sourceRef)
+        const work = await dispatchWork(origin, { message: 'Make the figures report', title: 'Figures' })
+        dbh.db
+          .update(agentSessionMessageTable)
+          .set({ status: 'success' })
+          .where(eq(agentSessionMessageTable.id, origin.turnRef))
+          .run()
+        const reply = messages.saveMessage({
+          sessionId: work.sessionId,
+          parentId: work.deliveryId,
+          message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Report ready' }] } }
+        })
+        messages.linkReply(work.sessionId, [work.deliveryId], reply.id)
+        dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, work.sessionId, work.deliveryId, reply.id))
+        const receipt = messages.finalizeSessionDelivery({
+          requestSessionId: work.sessionId,
+          requestMessageId: work.deliveryId,
+          assistantMessageId: reply.id,
+          outcome: 'success'
+        })
+        if (!receipt) throw new Error('The worker did not generate a coordinator receipt')
+        dbh.db.transaction((tx) => contexts.detachBranchTx(tx, origin.contextId))
+        const request = coordinatorInputRef(input.sessionId, receipt.id)
+        const publicText = 'The figures are ready.'
+        const privateText = 'Private acknowledgement of the worker receipt'
+        setScript([
+          assistantReply(privateText),
+          assistantReply(
+            [toolCallPart('deliver-figures', 'mcp__cherry_tools__send_to_user', { request, message: publicText })],
+            'toolUse'
+          ),
+          assistantReply(privateText)
+        ])
+
+        const { settled } = await mainTurn(receipt, 'bypassPermissions', true)
+        expect((await settled).threw).toBeUndefined()
+
+        expect(script.calls).toHaveLength(calls)
+        const conversation = assistantPublicationService.conversation()
+        if (registered) {
+          expect(lastModelInput(1)).toContain(request)
+          expect(findToolOutput('deliver-figures')).toMatchObject({ isError: false })
+          expect(conversation.entries).toContainEqual(
+            expect.objectContaining({ kind: 'answer', text: publicText, workRef: work.workRef })
+          )
+        }
+        expect(JSON.stringify(conversation)).not.toContain(privateText)
+      }
+    )
 
     it('rechecks policy that tightened after the shared gate allowed the native call', async () => {
       await selectCoordinator()
