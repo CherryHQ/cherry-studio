@@ -172,7 +172,7 @@ vi.mock('@renderer/utils/dom', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, params?: { task?: string }) => (params?.task ? `${key}:${params.task}` : key)
+    t: (key: string) => key
   })
 }))
 
@@ -1414,10 +1414,13 @@ describe('MessageGroup', () => {
 
       expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
       const marker = screen.getByTestId('scheduled-run-report-marker')
-      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label:Digest')
+      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
       expect(screen.queryByTestId('delivered-agent-message')).not.toBeInTheDocument()
       expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
       expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
+
+      // Multi-select mode takes clicks for selection.
+      if (multiSelect) return
 
       const trigger = within(marker).getByRole('button', { expanded: false })
       fireEvent.click(trigger)
@@ -1467,7 +1470,7 @@ describe('MessageGroup', () => {
 
     expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
     const marker = screen.getByTestId('scheduled-run-report-marker')
-    expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label:Digest')
+    expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
     fireEvent.click(within(marker).getByRole('button', { expanded: false }))
     expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
   })

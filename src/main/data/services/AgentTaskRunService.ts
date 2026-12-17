@@ -14,6 +14,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -31,7 +32,11 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { type AgentSessionType, agentSessionTable } from '@data/db/schemas/agentSession'
 import {
+  AGENT_TASK_RUN_CONTEXT_SOURCES,
+  AGENT_TASK_RUN_FRESH_REASONS,
   type AgentTaskRunContext,
+  type AgentTaskRunContextSource,
+  type AgentTaskRunFreshReason,
   type AgentTaskRunRow,
   agentTaskRunTable,
   type InsertAgentTaskRunRow
@@ -39,18 +44,16 @@ import {
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import type { DbOrTx } from '@data/db/types'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { NOTIFICATION_RETENTION_MS } from '@data/services/NotificationRecordService'
-import type { AgentTaskRunAttention } from '@shared/data/api/schemas/agents'
+import { countFiresBetween } from '@main/core/job/runtime/catchUp'
+import type { AgentTaskRunAttention, TaskRecentOutcomes } from '@shared/data/api/schemas/agents'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
-  AGENT_TASK_RUN_CONTEXT_SOURCES,
-  AGENT_TASK_RUN_FRESH_REASONS,
   AGENT_TASK_RUN_PROBLEM_STATUSES,
-  type AgentTaskRunContextSource,
   type AgentTaskRunFilter,
-  type AgentTaskRunFreshReason,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus
@@ -62,6 +65,18 @@ const AGENT_TASK_TYPE = 'agent.task'
 
 /** Idempotency-key prefix of the manual run that replaces a missed one-shot task. */
 export const MISSED_TASK_RUN_IDEMPOTENCY_PREFIX = 'agent-task-missed:'
+
+/** How long the session of a run that did not complete stays readable from its run record. */
+export const RETAINED_RUN_SESSION_MS = 7 * 86_400_000
+
+/** When retention clears a settled run's session; null while active or released immediately on settle. */
+export function runSessionClearsAt(
+  run: Pick<AgentTaskRunRecord, 'status' | 'report' | 'finishedAt' | 'scheduledAt'>
+): number | null {
+  if (isActiveAgentTaskRunStatus(run.status)) return null
+  if (run.status === 'completed' && run.report !== 'undelivered') return null
+  return (run.finishedAt ?? run.scheduledAt) + RETAINED_RUN_SESSION_MS
+}
 
 export type AgentTaskRunJobFacts = {
   jobId: string
@@ -691,8 +706,8 @@ export class AgentTaskRunService {
   } {
     const db = application.get('DbService').getDb()
     const where = and(
-      options.filter === 'reported'
-        ? ne(agentTaskRunTable.report, 'none')
+      options.filter === 'completed'
+        ? eq(agentTaskRunTable.status, 'completed')
         : options.filter === 'problems'
           ? inArray(agentTaskRunTable.status, [...AGENT_TASK_RUN_PROBLEM_STATUSES])
           : undefined,
@@ -758,6 +773,32 @@ export class AgentTaskRunService {
       if (row.runId && targetIds.has(row.runId)) unread.add(row.runId)
     }
     return unread
+  }
+
+  /** Settled runs of a task fired at or after `since`, by outcome; a missed record counts its fires since then. */
+  countOutcomesSince(taskId: string, since: number): TaskRecentOutcomes {
+    const db = application.get('DbService').getDb()
+    const inWindow = and(eq(agentTaskRunTable.taskId, taskId), gte(agentTaskRunTable.scheduledAt, since))
+    const rows = db
+      .select({ status: agentTaskRunTable.status, total: count() })
+      .from(agentTaskRunTable)
+      .where(inWindow)
+      .groupBy(agentTaskRunTable.status)
+      .all()
+    const sum = (...statuses: AgentTaskRunRow['status'][]) =>
+      rows.reduce((total, row) => (statuses.includes(row.status) ? total + row.total : total), 0)
+    // A missed record is dated when the app noticed it, and its fires can start before the window.
+    const trigger = jobScheduleService.getById(taskId)?.trigger
+    const missed = db
+      .select({ missedCount: agentTaskRunTable.missedCount, detectedAt: agentTaskRunTable.scheduledAt })
+      .from(agentTaskRunTable)
+      .where(and(inWindow, eq(agentTaskRunTable.status, 'missed')))
+      .all()
+      .reduce((total, record) => {
+        const fires = record.missedCount ?? 1
+        return total + (trigger ? countFiresBetween(trigger, since, record.detectedAt, fires) : fires)
+      }, 0)
+    return { completed: sum('completed'), failed: sum('failed', 'interrupted'), missed }
   }
 
   /** Unread reports per task, and the tasks with a run still queued or running with its start time, newest first. */

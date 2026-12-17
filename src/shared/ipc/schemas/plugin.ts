@@ -133,9 +133,38 @@ export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
 const settingsGenerationSchema = z.int().nonnegative()
 
 const atomKey = { pluginId: z.string().min(1).max(128), key: z.string().min(1).max(500) }
+const hostCallerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('host') }),
+  z.strictObject({
+    kind: z.literal('plugin'),
+    pluginId: z.string().min(1).max(128),
+    generation: z.int().positive()
+  })
+])
+
+export type PluginHostCaller = z.infer<typeof hostCallerSchema>
+
 export const pluginRequestSchemas = {
   'plugin.atom.read': defineRoute({ input: z.strictObject(atomKey), output: z.unknown() }),
   'plugin.atom.write': defineRoute({ input: z.strictObject({ ...atomKey, value: z.unknown() }), output: z.void() }),
+  'plugin.host.call': defineRoute({
+    input: z
+      .object({
+        caller: hostCallerSchema,
+        path: z.array(z.string().min(1).max(128)).min(1).max(16),
+        input: z.unknown(),
+        callId: z.string().min(1).max(128)
+      })
+      .strict(),
+    output: z.discriminatedUnion('ok', [
+      z.object({ ok: z.literal(true), data: z.unknown() }),
+      z.object({ ok: z.literal(false), error: serializedPluginErrorSchema })
+    ])
+  }),
+  'plugin.host.cancel': defineRoute({
+    input: z.object({ callId: z.string().min(1).max(128) }).strict(),
+    output: z.object({ cancelled: z.boolean() })
+  }),
   'plugin.rpc.call': defineRoute({
     input: z
       .object({
@@ -237,6 +266,10 @@ export type PluginStorageClearedEvent =
   | { readonly pluginId: string; readonly scope: 'cache' }
 
 export type PluginEventSchemas = {
+  'plugin.host.progress': {
+    readonly callId: string
+    readonly progress: unknown
+  }
   'plugin.event': {
     readonly pluginId: string
     readonly event: string

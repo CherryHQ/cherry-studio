@@ -14,7 +14,6 @@ import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/sc
 import {
   type AgentSessionSchemas,
   CreateAgentSessionSchema,
-  GetAgentSessionQuerySchema,
   LatestAgentSessionQuerySchema,
   ListAgentSessionsQuerySchema,
   MoveAgentSessionSchema,
@@ -27,7 +26,7 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     GET: async ({ query }) => {
       const parsed = ListAgentSessionsQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionService.listByCursor({ ...parsed.data, scope: 'ordinary' })
+      return agentSessionService.listByCursor(parsed.data)
     },
 
     POST: async ({ body }) => {
@@ -46,11 +45,7 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
   },
 
   '/agent-sessions/:sessionId': {
-    GET: async ({ params, query }) => {
-      const parsed = GetAgentSessionQuerySchema.safeParse(query ?? {})
-      if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionService.getConversationById(params.sessionId, parsed.data)
-    },
+    GET: async ({ params }) => agentSessionService.getConversationById(params.sessionId),
 
     PATCH: async ({ params, body }) => {
       // Mutations scope like reads: background sessions are not addressable here.

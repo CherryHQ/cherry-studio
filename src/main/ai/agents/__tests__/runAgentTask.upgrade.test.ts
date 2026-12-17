@@ -2,7 +2,7 @@
  * AC16: a database written by the release before the background-runs migrations keeps its task
  * conversations, and the jobs it queued run under the new rules after the upgrade.
  *
- * Only `agent_task_run` and an index are new, so the other tables are seeded with today's schema objects.
+ * The other tables are seeded with today's schema objects, except the reuse flag that `agent_task_conversation` replaced.
  */
 import { resolve } from 'node:path'
 
@@ -13,7 +13,7 @@ import {
   setupTestDatabase
 } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
@@ -86,7 +86,6 @@ function seedPreviousRelease(db: DbType) {
         workspaceId: 'ws-bound',
         name: 'Inbox check',
         taskId: 'task-reuse',
-        isTaskReuseTarget: true,
         orderKey: 'a0'
       },
       {
@@ -99,6 +98,7 @@ function seedPreviousRelease(db: DbType) {
       }
     ])
     .run()
+  db.run(sql`UPDATE agent_session SET is_task_reuse_target = 1 WHERE id = 'bound'`)
   for (const sessionId of ['bound', 'per-run']) {
     insertAgentSessionMessages(db, {
       parentId: seedSessionRoot(db, sessionId),
@@ -163,7 +163,7 @@ function messageIds(db: DbType, sessionId: string) {
 describe('upgrading task conversations (AC16)', () => {
   const dbh = setupTestDatabase({ beforeMigration: '0058_agent_task_run' })
 
-  it('keeps the bound conversation bound and leaves historical per-run conversations unchanged', () => {
+  it('keeps the bound conversation bound and lists historical per-run conversations as links of their task', () => {
     seedPreviousRelease(dbh.db)
     const perRunBefore = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'per-run')).get()
     const perRunMessages = messageIds(dbh.db, 'per-run')
@@ -174,17 +174,24 @@ describe('upgrading task conversations (AC16)', () => {
     expect(agentTaskService.listBoundTasks().map((task) => [task.id, task.reuseSessionId])).toEqual([
       ['task-reuse', 'bound']
     ])
-    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'per-run')).get()).toEqual(
-      perRunBefore
-    )
+    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'per-run')).get()).toEqual({
+      ...perRunBefore,
+      taskId: null
+    })
     expect(messageIds(dbh.db, 'per-run')).toEqual(perRunMessages)
     // Catches an upgrade that keeps the rows but leaves a conversation showing none of them.
     expect(shownTexts('per-run')).toEqual(['per-run result'])
     expect(shownTexts('bound')).toEqual(['bound result'])
     expect(agentSessionService.getById('per-run').name).toBe('Digest')
-    const ordinary = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
-    expect(ordinary).toContain('bound')
-    expect(ordinary).not.toContain('per-run')
+    expect(
+      agentSessionService
+        .listByCursor({})
+        .items.map((session) => session.id)
+        .sort()
+    ).toEqual(['bound', 'per-run'])
+    expect(agentSessionService.listByCursor({ taskId: 'task-fresh' }).items.map((session) => session.id)).toEqual([
+      'per-run'
+    ])
   })
 })
 
@@ -270,8 +277,7 @@ describe('running jobs queued before the upgrade (AC16)', () => {
     const freshRunId = mocks.startRun.mock.calls[1][0].sessionId
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, freshRunId)).get()).toMatchObject({
       type: 'background',
-      taskId: 'task-fresh',
-      isTaskReuseTarget: false
+      taskId: 'task-fresh'
     })
     expect(mocks.forkPoint).not.toHaveBeenCalled()
     expect(mocks.acceptWithNewSession).toHaveBeenCalledWith(

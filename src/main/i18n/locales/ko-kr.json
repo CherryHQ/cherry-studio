@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "시스템 워크스페이스 경로가 관리되는 워크스페이스 루트 밖에 있습니다: {{path}}",
   "agent.session.workspace_status.relocation_pending": "시스템 워크스페이스 이전을 복구해야 합니다: {{path}}",
   "agent.session.workspace_status.unsupported_type": "지원되지 않는 워크스페이스 유형입니다: {{type}}",
-  "agent.task.converted_heartbeat_name": "하트비트 · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "{{agentName}} 하트비트",
   "agent.tools.to_markdown.unsupported_windows_arm64": "내장 문서 변환기에 Windows ARM64용 네이티브 빌드가 없어 이 플랫폼에서는 to_markdown을 지원하지 않습니다. 의존성을 다시 설치해도 이 제한은 해결되지 않습니다.",
   "ai.tool_schema.skipped_message": "Gemini에서 다음 도구의 스키마 참조를 사용할 수 없습니다: {{tools}}. 해당 도구 없이 대화를 계속합니다.",
   "ai.tool_schema.skipped_title": "일부 도구를 사용할 수 없습니다",

@@ -1250,7 +1250,7 @@ describe('HistoryRecordsView agent mode', () => {
       boundConversationMocks.archivePopup.show.mockResolvedValue(choice)
       setupAgentHistory({ activeRecordId: 'session-alpha' })
 
-      const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+      const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
       const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
       await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
       await act(async () => {
