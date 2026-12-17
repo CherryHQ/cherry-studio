@@ -38,6 +38,7 @@ vi.mock('@renderer/components/SettingsPrimitives', () => {
   return {
     SettingDivider: Box,
     SettingGroup: Box,
+    SettingsPageHeader: ({ title }: { title: ReactNode }) => <h1>{title}</h1>,
     SettingHelpText: Box,
     SettingRow: Box,
     SettingRowTitle: Box,
