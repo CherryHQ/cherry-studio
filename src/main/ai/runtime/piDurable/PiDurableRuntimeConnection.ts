@@ -829,16 +829,14 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               const recoveredInputId = batch.resumedInput
               if (recoveredInputId) {
                 // Main may have exited after native placement and before committing admission.
-                if (this.context?.status === 'pending') {
-                  const thread = event.inputs.find((input) => input.inputId === recoveredInputId)?.nativeInput?.session
-                  if (thread) {
-                    const admission = contexts.confirmNativeAdmission(this.context.id, {
-                      inputId: recoveredInputId,
-                      storeId: thread.backendId,
-                      threadId: thread.id
-                    })
-                    if (admission) this.context = admission.activated
-                  }
+                if (this.context?.status === 'pending' && this.handle) {
+                  const { thread } = this.handle
+                  const admission = contexts.confirmNativeAdmission(this.context.id, {
+                    inputId: recoveredInputId,
+                    storeId: thread.backendId,
+                    threadId: thread.id
+                  })
+                  if (admission) this.context = admission.activated
                 }
                 this.placed.add(recoveredInputId)
               } else {
