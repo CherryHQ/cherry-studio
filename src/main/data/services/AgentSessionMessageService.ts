@@ -168,6 +168,7 @@ import {
   messageProvenanceSql,
   setMessageProvenanceTx,
   deleteMessageProvenanceTx,
+  deleteMessageProvenancesTx,
   refreshImportedHistoryMessageCountTx
 } from './importedSessionHistory'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
@@ -1187,12 +1188,12 @@ export class AgentSessionMessageService {
 
   readChildMessages(sessionId: string): CherryUIMessage[] {
     const db = application.get('DbService').getDb()
-    return readStoredAgentSessionPath(db, sessionId).map((row) => ({
+    return readStoredAgentSessionPath(db, sessionId, undefined, true).map((row) => ({
       id: row.id,
       role: row.role as CherryUIMessage['role'],
       metadata: { status: row.status as MessageStatus },
       parts: row.data.parts,
-      partIds: readAgentSessionMessagePartIdsTx(db, row.id)
+      partIds: row.partIds ?? []
     }))
   }
 
@@ -1507,31 +1508,27 @@ export class AgentSessionMessageService {
     this.publishDeliveryMutation(changed.map((messageId) => ({ sessionId, messageId, kind: 'membership' })))
   }
 
-  hasUnsettledWork(sessionId: string): boolean {
-    return Boolean(
-      application
-        .get('DbService')
-        .getDb()
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          or(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              or(
-                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
-                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-              )
-            ),
-            and(
-              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
-              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-            )
-          )
+  private hasUnsettledWorkTx(tx: DbOrTx, sessionId: string): boolean {
+    // 3-arm UNION ALL lets SQLite probe each partial index directly instead of full-scanning the session.
+    return (
+      tx.all<{ id: string }>(sql`
+        SELECT id FROM (
+          SELECT id FROM agent_session_message
+          WHERE session_id = ${sessionId} AND status = 'pending'
+          UNION ALL
+          SELECT id FROM agent_session_message
+          WHERE session_id = ${sessionId} AND delivery_status IN ('accepted', 'delivering')
+          UNION ALL
+          SELECT id FROM agent_session_message
+          WHERE delivery_sender_session_id = ${sessionId} AND delivery_status IN ('accepted', 'delivering')
         )
-        .limit(1)
-        .get()
+        LIMIT 1
+      `).length > 0
     )
+  }
+
+  hasUnsettledWork(sessionId: string): boolean {
+    return this.hasUnsettledWorkTx(application.get('DbService').getDb(), sessionId)
   }
 
   stampMessageContextTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[], contextId: string): void {
@@ -1733,29 +1730,7 @@ export class AgentSessionMessageService {
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
-    if (
-      tx
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          or(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              or(
-                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
-                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-              )
-            ),
-            and(
-              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
-              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-            )
-          )
-        )
-        .limit(1)
-        .get()
-    )
-      throw new AgentSessionEditError('busy')
+    if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
     return {
       ...source,
       rows,
@@ -1794,7 +1769,11 @@ export class AgentSessionMessageService {
       .where(eq(sessionTable.id, sessionId))
       .run()
     tx.delete(sessionMessagesTable).where(replaced).run()
-    for (const row of rows) deleteMessageProvenanceTx(tx, sessionId, row.id)
+    deleteMessageProvenancesTx(
+      tx,
+      sessionId,
+      rows.map((row) => row.id)
+    )
     if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
@@ -1858,9 +1837,24 @@ export class AgentSessionMessageService {
 
   readRunHistoryTx(tx: DbOrTx, sessionId: string, messageId?: string) {
     const activeHead = getAgentSessionHead(tx, sessionId)
+    // Project only the narrow fields resolveAgentSessionRunHistory inspects (omit searchableText, stats, snapshots, full data/delivery JSON).
     const metadata = (head: string) =>
       tx
-        .select()
+        .select({
+          id: sessionMessagesTable.id,
+          parentId: sessionMessagesTable.parentId,
+          role: sessionMessagesTable.role,
+          status: sessionMessagesTable.status,
+          replyId: sessionMessagesTable.replyId,
+          pos: sessionMessagesTable.pos,
+          contextId: sessionMessagesTable.contextId,
+          inputContextId: sessionMessagesTable.inputContextId,
+          nativeInputId: sessionMessagesTable.nativeInputId,
+          hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
+          nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
+          locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
+          importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+        })
         .from(sessionMessagesTable)
         .where(
           and(
@@ -1869,6 +1863,23 @@ export class AgentSessionMessageService {
           )
         )
         .all()
+        .map((row) => ({
+          id: row.id,
+          parentId: row.parentId,
+          role: row.role,
+          status: row.status,
+          replyId: row.replyId,
+          pos: row.pos,
+          contextId: row.contextId,
+          inputContextId: row.inputContextId,
+          nativeInputId: row.nativeInputId,
+          delivery: row.hasDelivery ? true : null,
+          data: {
+            nativePlaced: row.nativePlaced ? (true as const) : undefined,
+            locallyHandled: row.locallyHandled ? true : undefined,
+            importedHistory: row.importedHistory ? true : undefined
+          }
+        }))
     let head = activeHead
     let rows = head ? metadata(head) : []
     if (messageId && !rows.some((row) => row.id === messageId)) {
@@ -2084,8 +2095,15 @@ export class AgentSessionMessageService {
       cursor: query.cursor,
       createdAtFrom: query.createdAtFrom,
       cursorConfig: MESSAGE_CURSOR_CONFIG,
-      fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
+      fetchRows: ({ hasIndexedFts, buildConditions, cursor, createdAtFromMs, chunkSize }: SearchFetchContext) => {
         const createdAtCondition = createdAtFromMs !== undefined ? sql`sm.created_at >= ${createdAtFromMs}` : sql`1 = 1`
+        const conditions = buildConditions(sql`sm.searchable_text`, sql`fts.searchable_text`)
+        const ftsJoin = hasIndexedFts ? sql`JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid` : sql``
+        // Pin join order when streaming without FTS MATCH so SQLite walks agent_session_message_created_at_id_idx and early-exits.
+        const sessionJoin =
+          !hasIndexedFts && !query.sessionId
+            ? sql`CROSS JOIN agent_session s ON s.id = sm.session_id`
+            : sql`JOIN agent_session s ON s.id = sm.session_id`
 
         // Reports show only as markers, so search leaves them and their forked copies out.
         return db.all<SessionMessageSearchRow>(sql`
@@ -2099,15 +2117,15 @@ export class AgentSessionMessageService {
             sm.role,
             sm.created_at AS "createdAt"
           FROM agent_session_message sm
-          JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid
-          JOIN agent_session s ON s.id = sm.session_id
+          ${ftsJoin}
+          ${sessionJoin}
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND sm.searchable_text != ''
             AND s.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${messageSessionCondition}
             AND ${createdAtCondition}
-            AND ${sql.join(ftsConditions, sql` AND `)}
+            AND ${sql.join(conditions, sql` AND `)}
             AND ${
               cursor
                 ? sql`(sm.created_at < ${cursor.createdAt} OR (sm.created_at = ${cursor.createdAt} AND sm.id < ${cursor.id}))`
@@ -2115,9 +2133,9 @@ export class AgentSessionMessageService {
             }
           ORDER BY sm.created_at DESC, sm.id DESC
           LIMIT ${chunkSize}
-          OFFSET ${offset}
         `)
       },
+      getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.rowId }),
       getSearchableText: (row) => row.searchableText,
       buildSnippet: buildSearchSnippet,
       mapRow: (row, { snippet }) => ({
@@ -2141,12 +2159,31 @@ export class AgentSessionMessageService {
     const matchQuery = toFtsMatchQuery(query.q)
     const snippetTerms = [...extractMatchTerms(query.q), ...extractShortTerms(query.q)]
 
-    const fetchMatchRows = (shortTerms: string[], chunkLimit: number, offset: number): SessionMessageSearchRow[] => {
+    const scanLimit = Math.max(limit, 20) * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
+    const fastLimit = Math.min(Math.max(limit * 3, 40), scanLimit)
+
+    const dedupeBySession = (candidates: SessionMessageSearchRow[]): SessionMessageSearchRow[] => {
+      const seen = new Set<string>()
+      const distinct: SessionMessageSearchRow[] = []
+      for (const row of candidates) {
+        if (seen.has(row.sessionId)) continue
+        seen.add(row.sessionId)
+        distinct.push(row)
+        if (distinct.length === limit) break
+      }
+      return distinct
+    }
+
+    // Two-stage adaptive dedup: fast bounded fetch first; escalate to single-pass ROW_NUMBER() CTE only if noisy sessions saturate fastLimit.
+    const fetchDistinctMatchRows = (shortTerms: string[]): SessionMessageSearchRow[] => {
       if (!matchQuery) return []
       const shortTermConditions = shortTerms.map(
         (term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`
       )
-      return database.all<SessionMessageSearchRow>(sql`
+      const shortTermSql =
+        shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``
+
+      const fastRows = database.all<SessionMessageSearchRow>(sql`
         SELECT
           sm.id AS "rowId",
           sm.searchable_text AS "searchableText",
@@ -2161,46 +2198,21 @@ export class AgentSessionMessageService {
         JOIN agent_session s ON s.id = sm.session_id
         LEFT JOIN agent a ON a.id = s.agent_id
         WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
-            AND s.deleted_at IS NULL
+          AND s.deleted_at IS NULL
           AND json_extract(sm.data, '$.stagedFollowup') IS NULL
           AND ${agentCondition}
           AND ${addressableCondition}
-          ${shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``}
+          ${shortTermSql}
         ORDER BY bm25(agent_session_message_fts), sm.created_at DESC, sm.id DESC
-        LIMIT ${chunkLimit}
-        OFFSET ${offset}
+        LIMIT ${fastLimit}
       `)
-    }
-
-    const collectDistinctSessions = (
-      fetchRows: (chunkLimit: number, offset: number) => SessionMessageSearchRow[]
-    ): SessionMessageSearchRow[] => {
-      const rows: SessionMessageSearchRow[] = []
-      const seenSessionIds = new Set<string>()
-      const chunkLimit = Math.max(limit, 20)
-      const scanLimit = chunkLimit * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
-      let offset = 0
-      while (rows.length < limit && offset < scanLimit) {
-        const chunk = fetchRows(Math.min(chunkLimit, scanLimit - offset), offset)
-        for (const row of chunk) {
-          if (seenSessionIds.has(row.sessionId)) continue
-          seenSessionIds.add(row.sessionId)
-          rows.push(row)
-          if (rows.length === limit) break
-        }
-        if (chunk.length < chunkLimit) break
-        offset += chunk.length
+      const fastDistinct = dedupeBySession(fastRows)
+      if (fastDistinct.length >= limit || fastRows.length < fastLimit || fastLimit >= scanLimit) {
+        return fastDistinct
       }
-      return rows
-    }
 
-    let rows: SessionMessageSearchRow[]
-    if (needsLikeFallback(query.q)) {
-      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
-      if (terms.length === 0) return []
-      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
-      rows = collectDistinctSessions((chunkLimit, offset) =>
-        database.all<SessionMessageSearchRow>(sql`
+      return database.all<SessionMessageSearchRow>(sql`
+        WITH ranked_candidates AS (
           SELECT
             sm.id AS "rowId",
             sm.searchable_text AS "searchableText",
@@ -2209,7 +2221,52 @@ export class AgentSessionMessageService {
             s.agent_id AS "agentId",
             a.name AS "agentName",
             sm.role,
-            sm.created_at AS "createdAt"
+            sm.created_at AS "createdAt",
+            bm25(agent_session_message_fts) AS "rankScore"
+          FROM agent_session_message_fts
+          JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
+          JOIN agent_session s ON s.id = sm.session_id
+          LEFT JOIN agent a ON a.id = s.agent_id
+          WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
+            AND s.deleted_at IS NULL
+            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+            AND ${agentCondition}
+            AND ${addressableCondition}
+            ${shortTermSql}
+          ORDER BY "rankScore", sm.created_at DESC, sm.id DESC
+          LIMIT ${scanLimit}
+        ),
+        deduped AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (PARTITION BY "sessionId" ORDER BY "rankScore", "createdAt" DESC, "rowId" DESC) AS rn
+          FROM ranked_candidates
+        )
+        SELECT "rowId", "searchableText", "sessionId", "sessionName", "agentId", "agentName", role, "createdAt"
+        FROM deduped
+        WHERE rn = 1
+        ORDER BY "rankScore", "createdAt" DESC, "rowId" DESC
+        LIMIT ${limit}
+      `)
+    }
+
+    let rows: SessionMessageSearchRow[]
+    if (needsLikeFallback(query.q)) {
+      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
+      if (terms.length === 0) return []
+      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
+      rows = database.all<SessionMessageSearchRow>(sql`
+        WITH ranked_candidates AS (
+          SELECT
+            sm.id AS "rowId",
+            sm.searchable_text AS "searchableText",
+            sm.session_id AS "sessionId",
+            s.name AS "sessionName",
+            s.agent_id AS "agentId",
+            a.name AS "agentName",
+            sm.role,
+            sm.created_at AS "createdAt",
+            length(sm.searchable_text) AS "textLen"
           FROM agent_session_message sm
           JOIN agent_session s ON s.id = sm.session_id
           LEFT JOIN agent a ON a.id = s.agent_id
@@ -2218,20 +2275,30 @@ export class AgentSessionMessageService {
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
-          ORDER BY length(sm.searchable_text), sm.created_at DESC, sm.id DESC
-          LIMIT ${chunkLimit}
-          OFFSET ${offset}
-        `)
-      )
+          ORDER BY "textLen", sm.created_at DESC, sm.id DESC
+          LIMIT ${scanLimit}
+        ),
+        deduped AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (PARTITION BY "sessionId" ORDER BY "textLen", "createdAt" DESC, "rowId" DESC) AS rn
+          FROM ranked_candidates
+        )
+        SELECT "rowId", "searchableText", "sessionId", "sessionName", "agentId", "agentName", role, "createdAt"
+        FROM deduped
+        WHERE rn = 1
+        ORDER BY "textLen", "createdAt" DESC, "rowId" DESC
+        LIMIT ${limit}
+      `)
       return rows.map((row) =>
         mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
       )
     }
 
     const shortTerms = extractShortTerms(query.q)
-    rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows(shortTerms, chunkLimit, offset))
+    rows = fetchDistinctMatchRows(shortTerms)
     if (rows.length === 0 && shortTerms.length > 0) {
-      rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows([], chunkLimit, offset))
+      rows = fetchDistinctMatchRows([])
     }
     return rows.map((row) =>
       mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, snippetTerms, 'substring'))
@@ -2444,12 +2511,17 @@ export class AgentSessionMessageService {
 
     const hasNext = rows.length > limit
     const pageRows = hasNext ? rows.slice(0, limit) : rows
-    const readRow = database
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(eq(sessionMessagesTable.id, sql.placeholder('id')))
-      .prepare()
-    let selectedRows = pageRows.map(({ id }) => readRow.get({ id })!)
+    const pageRowIds = pageRows.map(({ id }) => id)
+    const rowsById = new Map<string, SessionMessageRow>()
+    for (let i = 0; i < pageRowIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const batch = database
+        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+        .from(sessionMessagesTable)
+        .where(inArray(sessionMessagesTable.id, pageRowIds.slice(i, i + SQLITE_INARRAY_CHUNK)))
+        .all()
+      for (const row of batch) rowsById.set(row.id, row)
+    }
+    let selectedRows = pageRows.map(({ id }) => rowsById.get(id)!)
     const ownerIds = [...new Set(selectedRows.flatMap((row) => (row.replyId ? [row.replyId] : [])))]
     const pageTail = pageRows.at(-1)
     const owner =
@@ -2759,7 +2831,7 @@ export class AgentSessionMessageService {
         and(
           eq(parts.sessionId, sessionId),
           sql`(${parts.type} = 'dynamic-tool' OR ${parts.type} LIKE 'tool-%')`,
-          sql`json_extract(${parts.payload}, '$.toolCallId') = ${toolCallId}`
+          sql`${parts.payload} ->> '$.toolCallId' = ${toolCallId}`
         )
       )
       .all()
@@ -2905,7 +2977,7 @@ export class AgentSessionMessageService {
       .where(
         and(
           eq(sessionMessagesTable.sessionId, sessionId),
-          sql`json_type(${sessionMessagesTable.data}, '$.localSessionCost') = 'object'`
+          sql`json_valid(${sessionMessagesTable.data}) AND json_type(${sessionMessagesTable.data}, '$.localSessionCost') = 'object'`
         )
       )
       .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
@@ -4164,31 +4236,29 @@ export class AgentSessionMessageService {
   }
 
   listRecoverableSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
+    const db = application.get('DbService').getDb()
     const filters = [inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    return application
-      .get('DbService')
-      .getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   listAcceptedSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
+    const db = application.get('DbService').getDb()
     const filters = [eq(sessionMessagesTable.deliveryStatus, 'accepted')]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    return application
-      .get('DbService')
-      .getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   findDeliveringSessionDeliveryByTurnRef(turnRef: string): AgentSessionMessageEntity | null {
@@ -4269,16 +4339,15 @@ export class AgentSessionMessageService {
       filters.push(eq(sessionMessagesTable.sessionId, query.sessionId))
     }
 
-    return application
-      .get('DbService')
-      .getDb()
+    const db = application.get('DbService').getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
       .limit(Math.min(Math.max(query.limit ?? 20, 1), 100))
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   transitionSessionDelivery(

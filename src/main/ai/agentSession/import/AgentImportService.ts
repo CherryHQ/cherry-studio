@@ -35,6 +35,7 @@ const receiptSchema = z.object({
 type Operation = z.infer<typeof operationSchema>
 const logger = loggerService.withContext('AgentImportService')
 const namespace = 'd1ba1619-07e0-4f3b-a76a-c26beefeaef0'
+const PROGRESS_SAVE_INTERVAL_MS = 250
 
 function readState(key: string): unknown {
   return application.get('DbService').getDb().select().from(appStateTable).where(eq(appStateTable.key, key)).get()
@@ -71,14 +72,19 @@ export class AgentImportService extends BaseService {
     if (!agent) throw new Error('Import requires an existing Agent')
     return agent
   }
+  private assertAgentExists(agentId: string) {
+    if (!agentService.agentExists(agentId)) throw new Error('Import requires an existing Agent')
+  }
   private operation(id: string) {
     return operationSchema.parse(readState(`agent-import:operation:${id}`))
   }
-  private save(operation: Operation) {
+  private save(operation: Operation, options: { updateLatest?: boolean } = {}) {
     operation.revision++
     application.get('DbService').withWriteTx((tx) => {
       writeState(tx, `agent-import:operation:${operation.id}`, operation)
-      writeState(tx, `agent-import:latest:${getConversationImporter(operation.importerId).id}`, operation.id)
+      if (options.updateLatest) {
+        writeState(tx, `agent-import:latest:${getConversationImporter(operation.importerId).id}`, operation.id)
+      }
     })
     try {
       application.get('IpcApiService').broadcast('ai.agent.import.progress', agentImportSnapshotSchema.parse(operation))
@@ -179,7 +185,7 @@ export class AgentImportService extends BaseService {
 
   start(id: string): AgentImportSnapshot {
     const operation = this.operation(id)
-    if (!operation.createAgent) this.assertAgent(operation.agentId)
+    if (!operation.createAgent) this.assertAgentExists(operation.agentId)
     if (this.stopping || this.pauseHolds.size) throw new Error('Agent imports are paused')
     if (this.runs.has(id)) return agentImportSnapshotSchema.parse(operation)
     const importerId = getConversationImporter(operation.importerId).id
@@ -198,7 +204,7 @@ export class AgentImportService extends BaseService {
       sessionIds: [],
       error: undefined
     })
-    this.save(operation)
+    this.save(operation, { updateLatest: true })
     const done = this.run(operation, controller.signal)
       .catch((error) => {
         logger.error('Failed to persist import progress', error)
@@ -220,14 +226,19 @@ export class AgentImportService extends BaseService {
         if (archive.digest !== operation.digest) throw new Error('Import file changed')
         signal.throwIfAborted()
         if (operation.createAgent) await this.createImportAgent(operation, importer, signal)
+        let lastProgressSaveAt = Date.now()
         for (const sourceId of archive.sourceIds) {
           signal.throwIfAborted()
-          this.assertAgent(operation.agentId)
+          this.assertAgentExists(operation.agentId)
           const result = await this.importConversation({ operation, importer, archive, sourceId, signal })
           operation[result.published ? 'skipped' : 'imported']++
           operation.remaining--
           operation.sessionIds.push(result.sessionId)
-          this.save(operation)
+          const now = Date.now()
+          if (now - lastProgressSaveAt >= PROGRESS_SAVE_INTERVAL_MS) {
+            this.save(operation)
+            lastProgressSaveAt = now
+          }
         }
       } finally {
         await archive.close()
@@ -305,65 +316,79 @@ export class AgentImportService extends BaseService {
       return value
     })
     if (receipt.published) return receipt
-    const source = await archive.load(sourceId, {
-      signal,
-      files: receipt.files,
-      saveFile: (id, entryId) => {
-        Object.defineProperty(receipt.files, id, {
-          value: entryId,
-          enumerable: true,
-          configurable: true,
-          writable: true
-        })
-        application.get('DbService').withWriteTx((tx) => writeState(tx, key, receipt))
-      }
-    })
-    const productId = (id: string) => uuid(id, receipt.sessionId)
-    signal.throwIfAborted()
-    const agent = this.assertAgent(operation.agentId)
-    application.get('DbService').withWriteTx((tx) => {
-      agentSessionService.createTx(
-        tx,
-        receipt.sessionId,
-        { agentId: agent.id, name: source.name, workspace: { type: 'system' } },
-        'conversation',
-        source.createdAt
-      )
-      const orderedTimes = new Map<string, number>()
-      const rows = source.messages.map((message) => {
-        const id = productId(message.sourceId)
-        const parentTime = message.parentSourceId === null ? undefined : orderedTimes.get(message.parentSourceId)
-        const sourceTime = message.createdAt
-        const createdAt = parentTime === undefined ? sourceTime : Math.max(sourceTime, parentTime + 1)
-        orderedTimes.set(message.sourceId, createdAt)
-        return {
-          id,
-          parentId: message.parentSourceId === null ? null : productId(message.parentSourceId),
-          role: message.role,
-          status: message.status,
-          data: { ...message.data, parts: message.data.parts ?? [] },
-          messageSnapshot:
-            message.role === 'assistant' && message.model
-              ? {
-                  id: agent.id,
-                  name: importer.name,
-                  emoji: importer.emoji,
-                  model: message.model
-                }
-              : null,
-          createdAt,
-          updatedAt: createdAt
+    let filesDirty = false
+    let published = false
+    try {
+      const source = await archive.load(sourceId, {
+        signal,
+        files: receipt.files,
+        saveFile: (id, entryId) => {
+          Object.defineProperty(receipt.files, id, {
+            value: entryId,
+            enumerable: true,
+            configurable: true,
+            writable: true
+          })
+          filesDirty = true
         }
       })
-      agentSessionMessageService.insertImportedMessagesTx(
-        tx,
-        receipt.sessionId,
-        rows,
-        source.activeSourceId === null ? null : productId(source.activeSourceId)
-      )
-      agentSessionService.finishHistoryImportTx(tx, receipt.sessionId, source.updatedAt)
-      writeState(tx, key, { ...receipt, published: true })
-    })
+      const productId = (id: string) => uuid(id, receipt.sessionId)
+      signal.throwIfAborted()
+      this.assertAgentExists(operation.agentId)
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionService.createTx(
+          tx,
+          receipt.sessionId,
+          { agentId: operation.agentId, name: source.name, workspace: { type: 'system' } },
+          'conversation',
+          source.createdAt
+        )
+        const orderedTimes = new Map<string, number>()
+        const rows = source.messages.map((message) => {
+          const id = productId(message.sourceId)
+          const parentTime = message.parentSourceId === null ? undefined : orderedTimes.get(message.parentSourceId)
+          const sourceTime = message.createdAt
+          const createdAt = parentTime === undefined ? sourceTime : Math.max(sourceTime, parentTime + 1)
+          orderedTimes.set(message.sourceId, createdAt)
+          return {
+            id,
+            parentId: message.parentSourceId === null ? null : productId(message.parentSourceId),
+            role: message.role,
+            status: message.status,
+            data: { ...message.data, parts: message.data.parts ?? [] },
+            messageSnapshot:
+              message.role === 'assistant' && message.model
+                ? {
+                    id: operation.agentId,
+                    name: importer.name,
+                    emoji: importer.emoji,
+                    model: message.model
+                  }
+                : null,
+            createdAt,
+            updatedAt: createdAt
+          }
+        })
+        agentSessionMessageService.insertImportedMessagesTx(
+          tx,
+          receipt.sessionId,
+          rows,
+          source.activeSourceId === null ? null : productId(source.activeSourceId)
+        )
+        agentSessionService.finishHistoryImportTx(tx, receipt.sessionId, source.updatedAt)
+        writeState(tx, key, { ...receipt, published: true })
+      })
+      published = true
+    } catch (error) {
+      if (filesDirty && !published) {
+        try {
+          application.get('DbService').withWriteTx((tx) => writeState(tx, key, receipt))
+        } catch (flushError) {
+          logger.warn('Failed to persist imported file receipt after error', { error: flushError })
+        }
+      }
+      throw error
+    }
     try {
       agentSessionService.notifyReadModelChange([receipt.sessionId], 'membership')
     } catch (error) {
