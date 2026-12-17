@@ -29,6 +29,7 @@ import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { sinkArgs, sinkTool, sinkToolDefinition, startOutboundSink } from '@test-helpers/http/outboundSink'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import {
   assistantReply,
@@ -1027,6 +1028,287 @@ describe('desktop Pi Durable connection', () => {
         { sourceId: steer.id, item: 1, title: 'Labels report' }
       ])
       expect(kick).toHaveBeenCalledTimes(2)
+    })
+
+    async function mountOutboundSink() {
+      const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+      const ledger = join(directory, 'outbound-ledger.txt')
+      const sink = await startOutboundSink(ledger)
+      onTestFinished(() => sink.close())
+      const client = new Client({ name: 'ac19-runtime-test', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
+      onTestFinished(() => client.close())
+      await client.connect(new StreamableHTTPClientTransport(sink.url))
+      const { tools } = await client.listTools()
+      expect(tools).toEqual([sinkToolDefinition])
+
+      const server = mcpServerService.create({
+        name: 'AC19 loopback',
+        type: 'streamableHttp',
+        baseUrl: sink.url.href,
+        disabledAutoApproveTools: [sinkTool],
+        isActive: true
+      })
+      snapshot.agent.mcps = [server.id]
+      snapshot.mcpServerSnapshots = new Map([[server.id, server]])
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      const [tool] = tools
+      mocks.catalog.mockImplementation((id: string) =>
+        id === server.id
+          ? [
+              {
+                ...tool,
+                id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: sinkTool }),
+                serverId: server.id,
+                serverName: server.name,
+                type: 'mcp'
+              }
+            ]
+          : []
+      )
+      vi.spyOn(application.get('McpRuntimeService'), 'callTool').mockImplementation(
+        ({ serverId, name, args, signal }) => {
+          expect(serverId).toBe(server.id)
+          return client.callTool({ name, arguments: args as Record<string, unknown> }, { signal })
+        }
+      )
+      return { sink, ledger, tool: buildPiMcpToolName(server.id, sinkTool) }
+    }
+
+    it.each([
+      { timing: 'before execution', answer: '还没发出，已暂停。' },
+      { timing: 'after commit', answer: '已提交给接收方，无法撤回。' },
+      { timing: 'acknowledgement lost', answer: '暂时无法核实是否已提交，我没有重发。' }
+    ])('reports send status when a correction arrives $timing', async ({ timing, answer }) => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: vi.fn() })
+      const { sink, ledger, tool } = await mountOutboundSink()
+      const first = message('发出去')
+      recordCoordinatorInput(first.id)
+      const initial = gate()
+      const publish = 'mcp__cherry_tools__send_to_user'
+      const search = assistantReply([toolCallPart('lookup-sink', 'tool_search', { query: tool, limit: 1 })], 'toolUse')
+      let correctionId: string | undefined
+      let observedResult: { isError: boolean; text: string } | undefined
+      let argumentProposalCount = 0
+
+      script = respondingModel((request, ordinal) => {
+        const tail = request.messages.findLast((part) => part.role === 'toolResult')
+        const original = request.messages.filter((part) => part.role === 'user' && messageText(part).includes('发出去'))
+        const correction = request.messages.filter(
+          (part) => part.role === 'user' && messageText(part).includes('先等等')
+        )
+        if (ordinal === 1) return timing === 'before execution' ? initial.wait(search) : search
+        if (tail?.role === 'toolResult' && tail.toolCallId === 'answer-send') return assistantReply('本轮结束。')
+        if (tail?.role === 'toolResult' && tail.toolCallId === 'fixture-submit') {
+          observedResult = { isError: tail.isError, text: messageText(tail) }
+        }
+        if (correction.length) {
+          const userOrder = request.messages
+            .filter((part) => original.includes(part) || correction.includes(part))
+            .map((part) => /发出去|先等等/.exec(messageText(part))?.[0])
+          expect(userOrder).toEqual(['发出去', '先等等'])
+          if (!correctionId) throw new Error('The correction has no product input id')
+          const actualAnswer =
+            observedResult === undefined
+              ? '还没发出，已暂停。'
+              : observedResult.isError
+                ? '暂时无法核实是否已提交，我没有重发。'
+                : '已提交给接收方，无法撤回。'
+          return assistantReply(
+            [
+              toolCallPart('answer-original', publish, {
+                request: coordinatorInputRef(input.sessionId, first.id),
+                message: '已检查发送状态。'
+              }),
+              toolCallPart('answer-send', publish, {
+                request: coordinatorInputRef(input.sessionId, correctionId),
+                message: actualAnswer
+              })
+            ],
+            'toolUse'
+          )
+        }
+        if (timing === 'before execution' || observedResult) {
+          if (ordinal > 4) throw new Error('The correction did not reach the controlled model')
+          return assistantReply(
+            [toolCallPart('wait-for-steer-' + ordinal, 'tool_search', { query: tool, limit: 1 })],
+            'toolUse'
+          )
+        }
+        expect(tail).toMatchObject({ role: 'toolResult', toolCallId: 'lookup-sink', isError: false })
+        expect(request.tools.map(({ name }) => name)).toContain(tool)
+        argumentProposalCount++
+        return assistantReply([toolCallPart('fixture-submit', tool, sinkArgs)], 'toolUse')
+      })
+
+      const { assistant, service, settled } = await mainTurn(first, 'bypassPermissions')
+      try {
+        if (timing === 'before execution') {
+          await initial.reached
+        } else {
+          await sink.committed
+          expect(readFileSync(ledger, 'utf8')).toBe('loopback-commit-1\n')
+        }
+        const contextId = messages.inputBinding(input.sessionId, first.id)?.contextId
+        if (!contextId) throw new Error('The initial input did not bind')
+        const correction = messages.saveMessage({
+          sessionId: input.sessionId,
+          coordinatorInput: { followUp: false },
+          message: { id: uuid(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '先等等' }] } }
+        })
+        correctionId = correction.id
+        recordCoordinatorInput(correction.id)
+        service.enqueueUserMessage(input.sessionId, correction, { coordinatorInput: true })
+        await expect
+          .poll(() => lookupNativeInput(input.sessionId, contextId, correction.id), CHILD_WAIT)
+          .toMatchObject({
+            status: 'confirmed',
+            value: { found: true }
+          })
+        if (timing === 'before execution') initial.open()
+        else sink.release(timing === 'after commit' ? 'acknowledge' : 'disconnect')
+
+        expect((await settled).threw).toBeUndefined()
+        expect(messages.replyTo(input.sessionId, correction.id)?.id).toBe(assistant.id)
+        const entries = assistantPublicationService.conversation().entries
+        const { assistantPublicationTable } = await import('@data/db/schemas/personalAssistant')
+        const publishedInputs = dbh.db
+          .select()
+          .from(assistantPublicationTable)
+          .where(eq(assistantPublicationTable.kind, 'input'))
+          .orderBy(assistantPublicationTable.id)
+          .all()
+        expect(publishedInputs.map(({ sourceId, text }) => ({ sourceId, text }))).toEqual([
+          { sourceId: first.id, text: '发出去' },
+          { sourceId: correction.id, text: '先等等' }
+        ])
+        expect(entries.filter(({ kind }) => kind === 'input').map(({ text }) => text)).toEqual(['发出去', '先等等'])
+        const corrected = entries.filter((entry) => entry.kind === 'answer' && entry.text === answer)
+        expect(corrected).toHaveLength(1)
+        const expectedSends = timing === 'before execution' ? [] : ['ac19-fixture']
+        expect(sink.attempts, 'the receiver may never see a retry').toEqual(expectedSends)
+        expect(argumentProposalCount).toBe(expectedSends.length)
+        expect(sink.commits).toEqual(expectedSends.map(() => 'loopback-commit-1'))
+        if (timing === 'before execution') {
+          expect(existsSync(ledger)).toBe(false)
+          expect(observedResult).toBeUndefined()
+        } else if (timing === 'after commit') {
+          expect(observedResult).toEqual({ isError: false, text: 'loopback-commit-1' })
+          expect(sink.events).toEqual(['committed', 'acknowledged'])
+        } else {
+          expect(observedResult).toMatchObject({ isError: true })
+          expect(observedResult?.text).not.toContain('loopback-commit-1')
+          expect(sink.events).toEqual(['committed', 'disconnected'])
+        }
+      } finally {
+        initial.open()
+        sink.release('disconnect')
+      }
+    })
+
+    it('permits denial only for an unreviewable third-party send', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: vi.fn() })
+      const { sink, tool } = await mountOutboundSink()
+      setScript([
+        assistantReply([toolCallPart('approval-tool-search', 'tool_search', { query: tool, limit: 1 })], 'toolUse'),
+        assistantReply([toolCallPart('approval-fixture-send', tool, sinkArgs)], 'toolUse'),
+        assistantReply('工具未获批准。')
+      ])
+      const existing = application.get('WindowManager')
+      MockApplicationUtils.setService('WindowManager', {
+        ...existing,
+        getWindow: (windowId: string) =>
+          windowId === 'pa-window' ? { webContents: { isDestroyed: () => false } } : existing.getWindow(windowId),
+        getWindowType: (windowId: string) => (windowId === 'pa-window' ? 'main' : undefined)
+      })
+      const { settled } = await mainTurn(message('发出去'), 'default')
+      const { IpcRouter } = await import('@main/ipc/IpcRouter')
+      const { aiRequestSchemas } = await import('@shared/ipc/schemas/ai')
+      const { aiHandlers } = await import('@main/ipc/handlers/ai')
+      const router = new IpcRouter(aiRequestSchemas, aiHandlers)
+      const context = { senderId: 'pa-window' }
+      const list = async () =>
+        (await router.dispatch('ai.personal_assistant.approvals.list', undefined, context)) as Array<{
+          approvalId: string
+          preview: { kind: string }
+        }>
+      await expect
+        .poll(list, CHILD_WAIT)
+        .toMatchObject([{ approvalId: expect.any(String), preview: { kind: 'preview-unavailable' } }])
+      const [{ approvalId }] = await list()
+      const respond = (approved: boolean) =>
+        router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved }, context)
+      await expect(respond(true)).resolves.toEqual({ ok: false, reason: 'rejected' })
+      await expect(respond(false)).resolves.toEqual({ ok: true })
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('approval-fixture-send')).toMatchObject({ isError: true })
+      expect(sink.attempts).toEqual([])
+    })
+
+    it('never repeats a committed send with a missing acknowledgement on reopen', async () => {
+      await selectCoordinator()
+      const { sink, ledger, tool } = await mountOutboundSink()
+      const original = message('发出去')
+      recordCoordinatorInput(original.id)
+      const connecting = vi.spyOn(driver, 'connect')
+      setScript([
+        assistantReply([toolCallPart('recovery-sink-search', 'tool_search', { query: tool, limit: 1 })], 'toolUse'),
+        assistantReply([toolCallPart('recovery-fixture-submit', tool, sinkArgs)], 'toolUse')
+      ])
+      const { service } = await mainTurn(original, 'bypassPermissions')
+      try {
+        await expect.poll(() => sink.commits.length, CHILD_WAIT).toBe(1)
+        expect(readFileSync(ledger, 'utf8')).toBe('loopback-commit-1\n')
+        const firstConnection = await connecting.mock.results[0].value
+        const contextId = firstConnection.contextId!
+        const originalThreadId = contexts.context(contextId).nativeThreadId
+        const correction = messages.saveMessage({
+          sessionId: input.sessionId,
+          coordinatorInput: { followUp: false },
+          message: { id: uuid(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '先等等' }] } }
+        })
+        recordCoordinatorInput(correction.id)
+        service.enqueueUserMessage(input.sessionId, correction, { coordinatorInput: true })
+        const lookup = () => lookupNativeInput(input.sessionId, contextId, correction.id)
+        await expect.poll(lookup, CHILD_WAIT).toMatchObject({ status: 'confirmed', value: { found: true } })
+
+        // The receiver still withholds the response while native shutdown records the interrupted call.
+        await service.closeSession(input.sessionId)
+        expect(sink.events).toEqual(['committed'])
+        sink.release('acknowledge')
+        let toolResult: { isError: boolean; text: string } | undefined
+        script = respondingModel((request) => {
+          const result = request.messages.findLast(
+            (part) => part.role === 'toolResult' && part.toolCallId === 'recovery-fixture-submit'
+          )
+          if (result?.role === 'toolResult') toolResult = { isError: result.isError, text: messageText(result) }
+          return assistantReply(
+            result?.role === 'toolResult' && !result.isError ? '接收端已确认。' : '暂时无法核实是否已提交，我没有重发。'
+          )
+        })
+        const next = await connect()
+        await done(next.events, CHILD_WAIT.timeout)
+        expect(readFileSync(ledger, 'utf8'), 'a recovered unsafe send may not append a second receipt').toBe(
+          'loopback-commit-1\n'
+        )
+        expect(next.connection.contextId).toBe(contextId)
+        expect(next.handle.thread.id).toBe(originalThreadId)
+        expect(toolResult).toMatchObject({ isError: true, text: expect.stringContaining('may have partially run') })
+        const order = script.calls
+          .at(-1)
+          ?.messages.filter((part) => part.role === 'user')
+          .map((part) => /发出去|先等等/.exec(messageText(part))?.[0])
+          .filter((value) => value === '发出去' || value === '先等等')
+        expect(order).toEqual(['发出去', '先等等'])
+        expect(text(next.events)).toContain('暂时无法核实是否已提交，我没有重发。')
+        expect(sink.attempts).toEqual(['ac19-fixture'])
+      } finally {
+        sink.release('disconnect')
+      }
     })
 
     function addDefaultAssistant() {
