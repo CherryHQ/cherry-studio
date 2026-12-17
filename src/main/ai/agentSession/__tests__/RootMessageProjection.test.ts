@@ -1560,7 +1560,7 @@ it.each([
 
   if (path === 'same reply') {
     const completed = f.projection.completions(f.projection.replyEntries(reply1)!)
-    expect(messages.saveCompletedMessageParts(f.sessionId, reply1, completed)).toBe(true)
+    expect(messages.saveCompletedMessageParts(f.sessionId, reply1, completed)).toEqual([...completed.parts.keys()])
     f.projection.committed(reply1, completed.parts)
   } else {
     f.save(reply1)

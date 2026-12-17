@@ -539,7 +539,7 @@ describe('toolMediaStore', () => {
         parts: new Map([[partId, part]]),
         positions: new Map([[partId, 0]])
       })
-    ).toBe(true)
+    ).toEqual([partId])
 
     const beforeRows = dbh.db
       .select()
