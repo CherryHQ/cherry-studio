@@ -195,7 +195,8 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   const displayedInstallError = useMemo(() => {
     if (!installError?.fromOperation) return installError
     const operation = snapshots[installError.name]?.operation
-    const matched = operation?.status === 'failed' &&
+    const matched =
+      operation?.status === 'failed' &&
       operation.seq !== undefined &&
       operation.seq === installError.operationSeq &&
       operation.action === installError.action
