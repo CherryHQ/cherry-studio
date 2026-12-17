@@ -1,20 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import {
-  type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
-  type MouseEvent,
-  type ReactElement,
-  type ReactNode,
-  cloneElement,
-  createContext,
-  isValidElement,
-  use
-} from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { GitRefItem } from '../../server/rpcContract'
-import { GitRefPickerPopover } from '../GitRefPickerPopover'
+import { GitRefPickerPopover, type GitRefPickerPopoverProps } from '../GitRefPickerPopover'
 
 const mockGetCachedRefs = vi.fn()
 const mockListRefs = vi.fn()
@@ -32,64 +21,6 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   })
 }))
 
-vi.mock('@cherrystudio/ui', () => {
-  type PopoverCtx = { open: boolean; onOpenChange: (next: boolean) => void }
-  const PopoverContext = createContext<PopoverCtx>({ open: false, onOpenChange: () => {} })
-
-  const Popover = ({
-    children,
-    open = false,
-    onOpenChange = () => {}
-  }: {
-    children?: ReactNode
-    open?: boolean
-    onOpenChange?: (next: boolean) => void
-  }) => <PopoverContext value={{ open, onOpenChange }}>{children}</PopoverContext>
-
-  const PopoverTrigger = ({ children, asChild }: { children: ReactNode; asChild?: boolean }) => {
-    const { open, onOpenChange } = use(PopoverContext)
-    const toggle = () => onOpenChange(!open)
-    if (asChild && isValidElement(children)) {
-      const child = children as ReactElement<{ onClick?: (event: MouseEvent) => void }>
-      // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Radix asChild slot behavior
-      return cloneElement(child, {
-        onClick: (event: MouseEvent) => {
-          child.props.onClick?.(event)
-          toggle()
-        }
-      })
-    }
-    return (
-      <button type="button" onClick={toggle}>
-        {children}
-      </button>
-    )
-  }
-
-  const PopoverContent = ({ children }: { children?: ReactNode }) => {
-    const { open } = use(PopoverContext)
-    return open ? <div data-testid="popover-content">{children}</div> : null
-  }
-
-  const Button = ({
-    children,
-    type = 'button',
-    ...props
-  }: ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => (
-    <button type={type} {...props}>
-      {children}
-    </button>
-  )
-
-  const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
-
-  const ScrollArea = ({ children, className }: { children?: ReactNode; className?: string }) => (
-    <div className={className}>{children}</div>
-  )
-
-  return { Button, Input, Popover, PopoverContent, PopoverTrigger, ScrollArea }
-})
-
 function makeRef(name: string): GitRefItem {
   return {
     ref: `refs/heads/${name}`,
@@ -99,6 +30,19 @@ function makeRef(name: string): GitRefItem {
     isDefault: name === 'main',
     isWorktree: false
   }
+}
+
+function renderPicker(props: Partial<GitRefPickerPopoverProps> = {}) {
+  render(
+    <GitRefPickerPopover
+      parentPath="/repo"
+      triggerText="Pick ref"
+      triggerTestId="ref-picker-trigger"
+      onSelect={vi.fn()}
+      {...props}
+    />
+  )
+  return screen.getByTestId('ref-picker-trigger')
 }
 
 describe('GitRefPickerPopover', () => {
@@ -111,6 +55,109 @@ describe('GitRefPickerPopover', () => {
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
+  })
+
+  it('distinguishes a pending list from an empty one, then refreshes cached rows without blanking them', async () => {
+    const pending = Promise.withResolvers<unknown>()
+    const refreshed = Promise.withResolvers<unknown>()
+    mockGetCachedRefs.mockReturnValueOnce(pending.promise)
+    mockListRefs.mockReturnValueOnce(refreshed.promise)
+    const onBranch = vi.fn()
+    const trigger = renderPicker({ onCurrentBranchChange: onBranch })
+    fireEvent.click(trigger)
+    expect(screen.queryByText('worktree.options.no_refs')).toBeNull()
+    expect(trigger.hasAttribute('aria-busy')).toBe(false)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => {
+      pending.resolve({ items: [makeRef('older')], totalCount: 1, currentBranch: 'older', shouldRevalidate: true })
+    })
+    expect(mockListRefs).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('older')).toBeTruthy()
+    expect(trigger.hasAttribute('aria-busy')).toBe(false)
+    expect(onBranch).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'newer' } })
+    expect(screen.queryByText('worktree.options.no_refs')).toBeNull()
+    expect(screen.getByRole('progressbar', { name: 'worktree.options.search_refs' })).toBeTruthy()
+    await act(async () => {
+      refreshed.resolve({ items: [makeRef('newer')], totalCount: 1, currentBranch: 'newer' })
+    })
+    expect(screen.queryByText('older')).toBeNull()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByText('newer')).toBeTruthy()
+    expect(onBranch).toHaveBeenCalledWith('newer', 'refresh')
+    expect(mockListRefs).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a fresh snapshot without a loading state or a second request', async () => {
+    mockGetCachedRefs.mockResolvedValueOnce({ items: [makeRef('main')], totalCount: 1, currentBranch: 'main' })
+    const trigger = renderPicker()
+    fireEvent.click(trigger)
+    expect(trigger.hasAttribute('aria-busy')).toBe(false)
+    await act(async () => {})
+    expect(screen.getByText('main')).toBeTruthy()
+    expect(trigger.hasAttribute('aria-busy')).toBe(false)
+    expect(mockListRefs).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed initial load without dismissing the menu or showing an empty result', async () => {
+    const pending = Promise.withResolvers<unknown>()
+    mockListRefs.mockRejectedValueOnce(new Error('scan failed')).mockReturnValueOnce(pending.promise)
+    const trigger = renderPicker()
+    await act(async () => {
+      fireEvent.click(trigger)
+    })
+    const input = screen.getByRole('textbox')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    })
+    expect(document.activeElement).toBe(input)
+    expect(screen.getByRole('progressbar')).toBeTruthy()
+    expect(screen.queryByText('worktree.options.no_refs')).toBeNull()
+    await act(async () => {
+      pending.resolve({ items: [makeRef('main')], totalCount: 1, currentBranch: 'main' })
+    })
+    expect(screen.getByTitle('main')).toBeTruthy()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('clears the previous search and shows the full list on reopen', async () => {
+    mockGetCachedRefs.mockResolvedValue({ items: [makeRef('main')], totalCount: 1, currentBranch: 'main' })
+    const trigger = renderPicker()
+    await act(async () => {
+      fireEvent.click(trigger)
+    })
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'missing' } })
+    expect(screen.queryByTitle('main')).toBeNull()
+    fireEvent.click(trigger)
+    await act(async () => {
+      fireEvent.click(trigger)
+    })
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('')
+    expect(screen.getByTitle('main')).toBeTruthy()
+  })
+
+  it('cancels a pending open on Escape or focus loss without showing a late popup', async () => {
+    const pending = Promise.withResolvers<unknown>()
+    mockListRefs.mockReturnValue(pending.promise)
+    const trigger = renderPicker()
+    await act(async () => {
+      fireEvent.click(trigger)
+    })
+    expect(trigger.getAttribute('aria-busy')).toBe('true')
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(mockListRefs.mock.calls[0][1].signal.aborted).toBe(true)
+    await act(async () => {
+      trigger.focus()
+      fireEvent.click(trigger)
+    })
+    expect(document.activeElement).toBe(trigger)
+    act(() => trigger.blur())
+    expect(mockListRefs.mock.calls[1][1].signal.aborted).toBe(true)
+    await act(async () => {
+      pending.resolve({ items: [makeRef('main')], totalCount: 1, currentBranch: 'main' })
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger.hasAttribute('aria-busy')).toBe(false)
   })
 
   it('clears stale server-search rows while a new query is in flight or fails', async () => {
@@ -142,18 +189,8 @@ describe('GitRefPickerPopover', () => {
 
     const onSelect = vi.fn()
     const onBranch = vi.fn()
-    render(
-      <GitRefPickerPopover
-        parentPath="/repo"
-        triggerText="Pick ref"
-        triggerTestId="ref-picker-trigger"
-        onSelect={onSelect}
-        onCurrentBranchChange={onBranch}
-      />
-    )
-    await act(async () => {})
-
-    fireEvent.click(screen.getByTestId('ref-picker-trigger'))
+    const trigger = renderPicker({ onSelect, onCurrentBranchChange: onBranch })
+    fireEvent.click(trigger)
     await act(async () => {})
 
     const searchInput = screen.getByPlaceholderText('worktree.options.search_refs')
@@ -173,7 +210,7 @@ describe('GitRefPickerPopover', () => {
       await vi.advanceTimersByTimeAsync(150)
     })
     expect(mockListRefs).toHaveBeenCalledWith(
-      { parentPath: '/repo', query: 'beta', limit: 5000 },
+      { parentPath: '/repo', query: 'beta', limit: mockGetCachedRefs.mock.calls[0][0].limit },
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
     expect(screen.queryByRole('button', { name: 'alpha' })).toBeNull()
@@ -182,8 +219,14 @@ describe('GitRefPickerPopover', () => {
       rejectBeta(new Error('rpc failed'))
     })
     expect(screen.queryByRole('button', { name: 'alpha' })).toBeNull()
-    expect(screen.getByText('worktree.options.no_refs')).toBeTruthy()
+    expect(screen.queryByText('worktree.options.no_refs')).toBeNull()
     expect(onSelect).not.toHaveBeenCalled()
+    mockListRefs.mockResolvedValueOnce({ items: [makeRef('beta')], totalCount: 1, currentBranch: 'main' })
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+    })
+    expect(screen.getByTitle('beta')).toBeTruthy()
   })
 
   it('highlights only the exact qualified activeRef even when a local branch name collides with the remote ref', async () => {
@@ -210,24 +253,12 @@ describe('GitRefPickerPopover', () => {
       currentBranch: 'main'
     })
 
-    render(
-      <GitRefPickerPopover
-        parentPath="/repo"
-        activeRef="refs/remotes/origin/release"
-        triggerText="Based on origin/release"
-        triggerTestId="ref-picker-trigger"
-        onSelect={vi.fn()}
-      />
-    )
+    const trigger = renderPicker({ activeRef: 'refs/remotes/origin/release', triggerText: 'Based on origin/release' })
+    fireEvent.click(trigger)
     await act(async () => {})
 
-    fireEvent.click(screen.getByTestId('ref-picker-trigger'))
-    await act(async () => {})
-
-    const popover = within(screen.getByTestId('popover-content'))
-    const remoteBtn = popover.getByRole('button', { name: /^origin\/release\b/ })
-    const localBtn = popover.getByRole('button', { name: 'refs/remotes/origin/release' })
-    expect(remoteBtn.className).toContain('bg-accent text-accent-foreground')
-    expect(localBtn.className).not.toContain('bg-accent text-accent-foreground')
+    const popover = within(screen.getByRole('dialog'))
+    expect(popover.getByRole('button', { current: true })).toBe(popover.getByTitle('origin/release'))
+    expect(popover.getByRole('button', { name: 'refs/remotes/origin/release', current: false })).toBeTruthy()
   })
 })

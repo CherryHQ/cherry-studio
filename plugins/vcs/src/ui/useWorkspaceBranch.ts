@@ -11,11 +11,13 @@ export type PickerReadMode = NonNullable<CurrentBranchInput['readMode']>
 export async function readPickerSnapshot<TSnapshot extends object>(
   signal: AbortSignal,
   read: (mode: PickerReadMode) => Promise<(TSnapshot & { shouldRevalidate?: true }) | null>,
-  publish: (result: TSnapshot & { shouldRevalidate?: true }, mode: PickerReadMode) => void
+  publish: (result: TSnapshot & { shouldRevalidate?: true }, mode: PickerReadMode) => void,
+  onMiss?: () => void
 ) {
   const first = await read('prefer-cache')
   if (signal.aborted) return
   if (first) publish(first, 'prefer-cache')
+  else onMiss?.()
   if (!first || first.shouldRevalidate) {
     const fresh = await read('refresh')
     if (!signal.aborted && fresh) publish(fresh, 'refresh')

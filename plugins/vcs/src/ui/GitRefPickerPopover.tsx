@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, GitBranch, Search } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown, ChevronRight, GitBranch, LoaderCircle, Search } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Input, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
@@ -25,6 +25,8 @@ interface SearchRefState extends RefListState {
 }
 
 const EMPTY_REF_LIST: RefListState = { items: [], totalCount: 0 }
+
+type PickerPhase = 'checking' | 'loading' | 'refreshing' | 'ready' | 'failed'
 
 function sameRows(previous: RefListState, next: RefListState): boolean {
   return (
@@ -71,8 +73,11 @@ export function GitRefPickerPopover({
 }: GitRefPickerPopoverProps) {
   const { t } = usePluginTranslation()
   const rpc = usePluginRpcClient<VcsRpcContract>()
-  const [open, setOpen] = useState(false)
+  const [isRequested, setIsRequested] = useState(false)
+  const [phase, setPhase] = useState<PickerPhase>('checking')
   const [query, setQuery] = useState('')
+  const [retryCount, retry] = useReducer((count: number) => count + 1, 0)
+  const inputRef = useRef<HTMLInputElement>(null)
   const [unfilteredState, setUnfilteredState] = useState<UnfilteredRefState | null>(null)
   const [searchState, setSearchState] = useState<SearchRefState | null>(null)
   const [expandedSections, setExpandedSections] = useState<{ local: boolean; remote: boolean }>({
@@ -81,18 +86,36 @@ export function GitRefPickerPopover({
   })
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
 
+  // Measure the popover with its first result. A tiny pending panel would jump when IPC completes.
+  const isOpening = phase === 'checking' || phase === 'loading'
+  const shouldShowLoader = isRequested && phase === 'loading'
+
+  // Keep the outgoing menu intact until Radix detaches it. Its delayed focus
+  // restoration callback may run after the next menu has already opened.
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const bindContent = useCallback(
+    (content: HTMLDivElement | null) => {
+      contentRef.current = content
+      if (content || isRequested) return
+      setSearchState(null)
+      setUnfilteredState(null)
+    },
+    [isRequested]
+  )
+
   const trimmedQuery = query.trim()
   const unfilteredResult = unfilteredState?.workspacePath === parentPath ? unfilteredState : EMPTY_REF_LIST
-  const allLoaded =
+  const isFullyLoaded =
     unfilteredState?.workspacePath === parentPath && unfilteredState.totalCount <= unfilteredState.items.length
+  const isServerSearch = Boolean(trimmedQuery) && ((phase === 'ready' && !isFullyLoaded) || phase === 'failed')
 
-  const isServerSearch = Boolean(trimmedQuery) && !allLoaded
-
+  // A live search can invalidate the full snapshot. Rejoin the server's list when the query is cleared.
   useEffect(() => {
-    if (!open || isServerSearch) return
+    if (!isRequested || isServerSearch) return
     const controller = new AbortController()
     const { signal } = controller
     const input = { parentPath, limit: REF_LIST_LIMIT }
+    const waitForRows = () => setPhase((previous) => (previous === 'checking' ? 'loading' : 'refreshing'))
     void readPickerSnapshot(
       signal,
       (mode) =>
@@ -100,21 +123,28 @@ export function GitRefPickerPopover({
           ? rpc.worktree.getCachedRefs(input, { signal }).catch(() => null)
           : rpc.worktree.listRefs(input, { signal }),
       (res, mode) => {
+        if (res.shouldRevalidate && !res.items.length) {
+          waitForRows()
+          return
+        }
         if (!res.shouldRevalidate) onCurrentBranchChange?.(res.currentBranch, mode)
         setUnfilteredState((prev) =>
           prev?.workspacePath === parentPath && sameRows(prev, res)
             ? prev
             : { workspacePath: parentPath, items: res.items, totalCount: res.totalCount }
         )
-      }
+        setPhase(res.shouldRevalidate ? 'refreshing' : 'ready')
+      },
+      waitForRows
     ).catch(() => {
-      // A failed refresh must not clear rows already displayed.
+      // Even a previously complete snapshot can miss new refs after a failed refresh.
+      if (!signal.aborted) setPhase('failed')
     })
     return () => controller.abort()
-  }, [isServerSearch, onCurrentBranchChange, open, parentPath, rpc])
+  }, [isRequested, isServerSearch, onCurrentBranchChange, parentPath, retryCount, rpc])
 
   useEffect(() => {
-    if (!open || !isServerSearch) return
+    if (!isRequested || !isServerSearch) return
     const controller = new AbortController()
     setSearchState({ workspacePath: parentPath, query: trimmedQuery, status: 'loading', items: [], totalCount: 0 })
     const timer = window.setTimeout(() => {
@@ -148,14 +178,14 @@ export function GitRefPickerPopover({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [isServerSearch, onCurrentBranchChange, open, parentPath, rpc, trimmedQuery])
+  }, [isRequested, isServerSearch, onCurrentBranchChange, parentPath, retryCount, rpc, trimmedQuery])
 
   const localSearchResult = useMemo<RefListState>(() => {
-    if (!trimmedQuery || !allLoaded) return EMPTY_REF_LIST
+    if (!trimmedQuery) return EMPTY_REF_LIST
     const needle = trimmedQuery.toLowerCase()
     const matched = unfilteredResult.items.filter((item) => item.name.toLowerCase().includes(needle))
     return { items: matched, totalCount: matched.length }
-  }, [allLoaded, trimmedQuery, unfilteredResult.items])
+  }, [trimmedQuery, unfilteredResult.items])
 
   const grouped = useMemo(
     () => (trimmedQuery ? null : groupGitRefs(unfilteredResult.items, activeRef, currentBranch)),
@@ -163,14 +193,20 @@ export function GitRefPickerPopover({
   )
 
   const matchedSearch =
+    isServerSearch &&
     searchState &&
     searchState.workspacePath === parentPath &&
     searchState.query === trimmedQuery &&
     searchState.status === 'loaded'
       ? searchState
-      : EMPTY_REF_LIST
+      : localSearchResult
 
-  const displayResult = trimmedQuery ? (allLoaded ? localSearchResult : matchedSearch) : unfilteredResult
+  const displayResult = trimmedQuery ? matchedSearch : unfilteredResult
+  const isSearching =
+    !displayResult.items.length &&
+    (phase === 'refreshing' ||
+      (isServerSearch && (searchState?.query !== trimmedQuery || searchState.status === 'loading')))
+  const hasReadError = isServerSearch ? searchState?.status === 'error' : phase === 'failed'
 
   const searchSections = useMemo(() => {
     if (!trimmedQuery) return null
@@ -208,12 +244,13 @@ export function GitRefPickerPopover({
         key={`${item.kind}:${item.ref}`}
         type="button"
         title={item.name}
+        aria-current={isSelected || undefined}
         className={`flex w-full items-center justify-between gap-2 rounded-sm py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground ${
           opts.className ?? 'px-2.5'
         } ${isSelected ? 'bg-accent text-accent-foreground' : 'text-foreground'}`}
         onClick={() => {
           onSelect(item)
-          setOpen(false)
+          setIsRequested(false)
         }}>
         <span className="truncate">{label}</span>
         {tag && <span className="shrink-0 text-[11px] text-muted-foreground">{tag}</span>}
@@ -223,16 +260,15 @@ export function GitRefPickerPopover({
 
   return (
     <Popover
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen)
-        if (!nextOpen) {
+      open={isRequested}
+      onOpenChange={(shouldOpen) => {
+        if (shouldOpen) {
           setQuery('')
-          setSearchState(null)
-          setUnfilteredState(null)
           setExpandedSections({ local: true, remote: false })
           setExpandedGroups(new Set())
+          setPhase('checking')
         }
+        setIsRequested(shouldOpen)
       }}>
       <PopoverTrigger asChild disabled={disabled}>
         <Button
@@ -240,26 +276,67 @@ export function GitRefPickerPopover({
           variant="ghost"
           size="sm"
           disabled={disabled}
+          aria-busy={shouldShowLoader || undefined}
+          onBlur={() => {
+            if (isOpening) setIsRequested(false)
+          }}
           data-testid={triggerTestId}
           className={triggerClassName}>
           <GitBranch className="size-3.5 shrink-0" />
           <span className="truncate">{triggerText}</span>
-          <ChevronDown className="size-3 shrink-0" />
+          {shouldShowLoader ? (
+            <LoaderCircle className="size-3 shrink-0 motion-safe:animate-spin" />
+          ) : (
+            <ChevronDown className="size-3 shrink-0" />
+          )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0">
+      {/* Register the Radix layer immediately so Escape cannot dismiss a parent
+          dialog. Mount a fresh focus scope with the first visible results. */}
+      <PopoverContent
+        key={isOpening ? 'pending' : 'menu'}
+        hidden={isOpening}
+        onOpenAutoFocus={isOpening ? (event) => event.preventDefault() : undefined}
+        onCloseAutoFocus={(event) => {
+          if (isOpening || contentRef.current) event.preventDefault()
+        }}
+        ref={bindContent}
+        side="top"
+        align="end"
+        className="w-80 p-0">
         <div className="flex items-center gap-2 border-b border-border px-2.5 py-2">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <Input
+            ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('worktree.options.search_refs')}
             aria-label={t('worktree.options.search_refs')}
-            className="h-7 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
+            className="h-7 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:outline-hidden"
           />
         </div>
-        <ScrollArea className="max-h-72">
-          {displayResult.items.length === 0 ? (
+        <ScrollArea className="max-h-72" aria-busy={isSearching || undefined}>
+          {isOpening ? null : isSearching ? (
+            <div
+              role="progressbar"
+              aria-label={t('worktree.options.search_refs')}
+              className="flex justify-center py-4 text-muted-foreground">
+              <LoaderCircle className="size-4 motion-safe:animate-spin" />
+            </div>
+          ) : hasReadError && !displayResult.items.length ? (
+            <div className="flex justify-center py-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  inputRef.current?.focus()
+                  retry()
+                }}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : displayResult.items.length === 0 ? (
             <div className="px-3 py-4 text-center text-xs text-muted-foreground">{t('worktree.options.no_refs')}</div>
           ) : searchSections ? (
             <div className="p-1">
