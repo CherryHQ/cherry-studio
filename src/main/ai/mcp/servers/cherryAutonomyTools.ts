@@ -130,12 +130,12 @@ function parseDurationToMs(duration: string): number {
 }
 
 const CRON_DESCRIPTION = [
-  "Manage your scheduled jobs: add, update, list, remove, and runs to read a job's run history. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating; one-time jobs use an RFC3339 'at'.",
+  "Manage your scheduled jobs: add, update, list, remove, pause, resume, and runs to read a job's run history. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating, and pause over remove when the user only wants a job stopped for now; to start a job paused, add it and then pause it. One-time jobs use an RFC3339 'at'.",
   "Each run decides whether to tell the user; when nothing is worth telling, it stays quiet. Put the user's conditions for being told in 'message', such as 'only if it will rain'. The task delivers each run's result itself: never make 'message' send it with session or messaging tools."
 ].join(' ')
 
 const CronInputSchema = z.object({
-  action: z.enum(['add', 'update', 'list', 'remove', 'runs']).describe('The action to perform'),
+  action: z.enum(['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs']).describe('The action to perform'),
   name: z
     .string()
     .min(1)
@@ -193,7 +193,7 @@ const CronInputSchema = z.object({
     .describe(
       'Bind another of your conversations instead of this one, on add or update: a sessionId that session_list returns with your agentId. Implies reuse_session true.'
     ),
-  id: z.string().min(1).optional().describe('Job ID (required for update, remove and runs)'),
+  id: z.string().min(1).optional().describe('Job ID (required for update, remove, pause, resume and runs)'),
   status: z
     .array(AgentTaskRunStatusSchema)
     .optional()
@@ -1121,6 +1121,34 @@ async function removeJob(ctx: AutonomyToolsContext, id: string | undefined): Pro
   }
 }
 
+async function pauseJob(ctx: AutonomyToolsContext, id: string | undefined): Promise<CallToolResult> {
+  if (!id) throw new Error("'id' is required for pause")
+
+  const task = await application.get('AgentJobsService').pauseTask(ctx.agentId, id)
+  if (!task) throw new Error(`Job "${id}" not found`)
+
+  logger.info('Cron job paused via tool', { agentId: ctx.agentId, taskId: id })
+  return { content: [{ type: 'text', text: `Job paused:\n${JSON.stringify(task, null, 2)}` }] }
+}
+
+function resumeJob(ctx: AutonomyToolsContext, id: string | undefined): CallToolResult {
+  if (!id) throw new Error("'id' is required for resume")
+
+  // Same rule as the task card: only an active or paused job has a schedule left to resume.
+  const status = taskService.getTask(ctx.agentId, id)?.status
+  if (status === 'completed') throw new Error(`Job "${id}" already ran its one-time trigger, so it cannot resume.`)
+  if (status === 'missed') {
+    throw new Error(
+      `Job "${id}" missed runs while its Agent was unavailable. Give it a new schedule with update, then resume it.`
+    )
+  }
+  const task = application.get('AgentJobsService').resumeTask(ctx.agentId, id)
+  if (!task) throw new Error(`Job "${id}" not found`)
+
+  logger.info('Cron job resumed via tool', { agentId: ctx.agentId, taskId: id })
+  return { content: [{ type: 'text', text: `Job resumed:\n${JSON.stringify(task, null, 2)}` }] }
+}
+
 function assertCronMutationAuthorized(ctx: AutonomyToolsContext): void {
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
   const interactive = interaction.currentTurn === 'interactive' && interaction.userResponse !== 'unavailable'
@@ -1130,7 +1158,7 @@ function assertCronMutationAuthorized(ctx: AutonomyToolsContext): void {
     interaction.autoApproveHeadlessTools === true
   if (!interactive && !authorizedHeadless) {
     throw new Error(
-      'External channel or unauthorized headless turns cannot create, update, or remove scheduled tasks. Ask the user to manage scheduled tasks in Cherry Studio.'
+      'External channel or unauthorized headless turns cannot create, update, pause, resume, or remove scheduled tasks. Ask the user to manage scheduled tasks in Cherry Studio.'
     )
   }
 }
@@ -1146,6 +1174,10 @@ async function runCron(ctx: AutonomyToolsContext, args: CronInput): Promise<Call
         return listJobs(ctx)
       case 'remove':
         return await removeJob(ctx, args.id)
+      case 'pause':
+        return await pauseJob(ctx, args.id)
+      case 'resume':
+        return resumeJob(ctx, args.id)
       case 'runs':
         return listRuns(ctx, args)
     }

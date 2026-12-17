@@ -254,6 +254,9 @@ does not own is refused. `cron list` adds `pauseReason` to paused and missed tas
 (`user`, `circuit-breaker`, `owner-unavailable` or `missed`), which `taskPauseReason`
 derives from the schedule. `session_read` reads background sessions like any other, so
 the Agent can open a retained run session through the run's `runSessionId`.
+`cron pause` and `cron resume` call `AgentJobsService.pauseTask` and `resumeTask`, the
+same commands as the task card and the Scheduled Tasks page; `resume` refuses a completed
+one-time task and a missed task.
 
 Conversations link to scheduled tasks through `agent_task_conversation`, owned by
 `AgentTaskConversationService`. A task links a conversation while it is bound

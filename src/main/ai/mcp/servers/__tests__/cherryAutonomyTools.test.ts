@@ -1109,7 +1109,7 @@ describe('cherry-tools autonomy tools', () => {
       ]) {
         const result = await callTool(server, args)
         expect(result.isError).toBe(true)
-        expect(result.content[0].text).toContain('cannot create, update, or remove scheduled tasks')
+        expect(result.content[0].text).toContain('cannot create, update, pause, resume, or remove scheduled tasks')
       }
       expect(mockCreateTask).not.toHaveBeenCalled()
       expect(mockUpdateTask).not.toHaveBeenCalled()
