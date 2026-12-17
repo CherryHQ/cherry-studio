@@ -108,7 +108,7 @@ it('serializes equivalent instructions, tool order, and committed messages acros
   })
   const reordered = await capture({ ...options, tools: [...tools].reverse(), messages: committed })
 
-  expect(JSON.stringify(first.system)).toContain(instructions)
+  expect(first.system).toContainEqual(expect.objectContaining(text(instructions)))
   expect(withReminder.messages.at(-1)).toEqual({ role: 'user', content: [text(nextInput), text(reminder)] })
   expect(reminder).toContain('r4')
   expect(JSON.stringify(withReminder.system)).toBe(JSON.stringify(first.system))
