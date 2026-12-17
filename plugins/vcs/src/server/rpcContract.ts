@@ -8,6 +8,7 @@ export const GitRefItemSchema = z.object({
   kind: z.enum(['local', 'remote']),
   isCurrent: z.boolean(),
   isDefault: z.boolean(),
+  upstream: z.object({ remote: z.string(), ref: z.string() }).optional(),
   isWorktree: z.boolean()
 })
 export type GitRefItem = z.infer<typeof GitRefItemSchema>
@@ -121,6 +122,8 @@ const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
 const ListRefsInput = z.object({
   parentPath: z.string().min(1),
   query: z.string().optional(),
+  offset: z.number().int().nonnegative().optional(),
+  activeRef: z.string().optional(),
   limit: z.number().int().min(1).max(5000).optional()
 })
 const RefListResult = z.object({
@@ -128,6 +131,13 @@ const RefListResult = z.object({
   totalCount: z.number().int().nonnegative(),
   currentBranch: z.string().nullable()
 })
+const BranchRowSchema = z.object({
+  name: z.string(),
+  local: GitRefItemSchema.optional(),
+  remotes: z.array(GitRefItemSchema)
+})
+export type BranchRow = z.infer<typeof BranchRowSchema>
+const BranchPage = RefListResult.extend({ items: z.array(BranchRowSchema) })
 const InspectSwitchInput = WorkspacePathInput.extend({
   targetRef: z.string().min(1),
   targetKind: z.enum(['local', 'remote'])
@@ -158,7 +168,7 @@ export const vcsRpcContract = {
     status: oc.input(z.object({})).output(VcsEnvStatusSchema)
   },
   worktree: {
-    listRefs: oc.input(ListRefsInput).output(RefListResult),
+    listRefs: oc.input(ListRefsInput).output(BranchPage),
     getCurrentBranch: oc.input(WorkspacePathInput).output(z.object({ branch: z.string().nullable() }))
   },
   branch: {

@@ -25,7 +25,9 @@
   "dependencies": {
     "@cherrystudio/plugin-sdk": "workspace:*",
     "@cherrystudio/ui": "workspace:*",
+    "@tanstack/react-virtual": "^3.13.24",
     "lucide-react": "^0.545.0",
+    "swr": "^2.3.6",
     "zod": "4.6.6"
   },
   "devDependencies": {

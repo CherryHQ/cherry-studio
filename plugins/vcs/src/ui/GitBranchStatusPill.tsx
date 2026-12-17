@@ -148,6 +148,7 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
         activeRef={toQualifiedLocalRef(branch)}
         triggerText={branch}
         triggerTestId="git-branch-switcher-trigger"
+        side="top"
         triggerClassName="h-7 max-w-56 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
         disabled={switching}
         loadInitialBranch={false}

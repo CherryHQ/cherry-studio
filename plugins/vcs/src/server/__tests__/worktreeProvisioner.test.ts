@@ -281,6 +281,23 @@ describe('worktree provisioner', () => {
     expect(existsSync(path.join(worktree, 'release.txt'))).toBe(true)
   })
 
+  it('fetches the latest upstream for a worktree without moving the selected local base', async () => {
+    const remote = path.join(tmp, 'team.git')
+    sh(repo, 'init', '--bare', remote)
+    sh(repo, 'remote', 'add', 'team', remote)
+    sh(repo, 'push', '-u', 'team', 'main:release')
+    const local = sh(repo, 'rev-parse', 'main')
+    sh(repo, 'checkout', '-b', 'publish')
+    sh(repo, 'commit', '--allow-empty', '-m', 'remote update')
+    const latest = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'push', remote, 'HEAD:refs/heads/release')
+    sh(repo, 'checkout', 'main')
+    expect(sh(repo, 'rev-parse', 'team/release')).toBe(local)
+    const created = await provision({ baseRef: 'refs/heads/main', fetchRemote: 'team', fetchRef: 'refs/heads/release' })
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latest)
+    expect(sh(repo, 'rev-parse', 'main')).toBe(local)
+  })
+
   it('reports uncommitted and unpushed work as release risks', async () => {
     const { path: worktree, state } = await provision()
     const inspect = () => provisioner().inspectRelease({ path: worktree, state }, call())

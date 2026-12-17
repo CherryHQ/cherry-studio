@@ -702,6 +702,7 @@ export function GitDiffPanel({
             <div className="flex min-w-0 items-center gap-0.5 text-xs text-muted-foreground">
               <span className="shrink-0 text-[11px]">{t('changes.compare_prefix')}</span>
               <GitRefPickerPopover
+                compare
                 parentPath={workspacePath}
                 activeRef={selection.targetBranch}
                 triggerText={formatRefDisplayName(selection.targetBranch)}

@@ -12,7 +12,7 @@ import { gitProviderId, vcsProviderToken, vcsTargetBranchChangedEvent } from '..
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
 import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
-import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from './refs'
+import { getWorkspaceCurrentBranch, inspectBranchSwitch, listBranchPage, switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { createTurnSnapshotManager } from './turnSnapshots'
@@ -70,7 +70,7 @@ export const vcsServerPlugin = defineServerPlugin({
         },
         worktree: {
           listRefs: osContract.worktree.listRefs.handler(({ input, context }) =>
-            listGitRefs(git, input.parentPath, { query: input.query, limit: input.limit }, context.signal)
+            listBranchPage(git, input, context.signal)
           ),
           getCurrentBranch: osContract.worktree.getCurrentBranch.handler(({ input, context }) =>
             getWorkspaceCurrentBranch(git, input.workspacePath, context.signal)
