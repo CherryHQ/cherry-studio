@@ -26,7 +26,6 @@ import { pluginCommandHost } from '@renderer/services/command'
 
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
-import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
 import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
@@ -238,14 +237,18 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
 export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
 
 /** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
-export function clearPluginUiPersistCache(pluginId: string, scope: 'cache' | 'data' = 'cache'): void {
+export function clearPluginUiPersistCache(
+  pluginId: string,
+  scope: 'cache' | 'data' = 'cache',
+  registry: UiPluginRegistry = uiPluginRegistry
+): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
     const next = { ...prev }
     delete next[pluginId]
     return next
   })
-  uiPluginRegistry.notifyStorageCleared(pluginId, scope)
+  registry.notifyStorageCleared(pluginId, scope)
 }
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
@@ -359,20 +362,6 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
         removeAllBundles(pluginId)
       }
     }
-  }
-}
-
-let bootstrapped = false
-
-export function bootstrapBuiltinUiPlugins(windowOverrides?: RendererWindowCommandOverrides): void {
-  if (windowOverrides !== undefined) uiPluginRegistry.setWindowOverrides(windowOverrides)
-  if (bootstrapped) return
-  bootstrapped = true
-
-  attachPluginI18nBridge(uiPluginRegistry, i18n)
-
-  for (const mod of getBuiltinUiPlugins()) {
-    uiPluginRegistry.registerPlugin(mod, { enabled: false })
   }
 }
 

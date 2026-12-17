@@ -12,6 +12,7 @@ export const GITHUB_PLUGIN_ID = 'builtin.github'
 
 export const githubServerPlugin = defineServerPlugin({
   id: GITHUB_PLUGIN_ID,
+  hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
   setup(ctx) {
     const getSettings = () => readGitHubSettings(ctx.storage)
     const cli = createGhCliRunner({

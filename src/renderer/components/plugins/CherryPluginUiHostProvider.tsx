@@ -1,15 +1,19 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 
-import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import type { UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
 import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
+import type { RendererWindowCommandOverrides } from '@renderer/services/plugins/rendererPluginApi'
 import {
-  bootstrapBuiltinUiPlugins,
+  attachPluginI18nBridge,
   clearPluginUiPersistCache,
+  type UiPluginRegistry,
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
@@ -110,41 +114,66 @@ function subscribePluginEvent<TPayload>(
   })
 }
 
-const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
-  getApi: (id) => uiPluginRegistry.getApi(id),
-  subscribeApi: uiPluginRegistry.subscribe,
-  invokeRpc: invokePluginRpc,
-  subscribeEvent: subscribePluginEvent,
-  usePersistCache: usePluginPersistCacheBridge,
-  useContextKey: usePluginContextKeyBridge,
-  useTranslation: usePluginTranslationBridge,
-  DiffViewComponent: LazyPluginDiffView
-}
+export function CherryPluginUiHostProvider({
+  children,
+  registry = uiPluginRegistry,
+  getBuiltins = getBuiltinUiPlugins,
+  windowOverrides = cherryPluginWindowCommands
+}: {
+  readonly children: ReactNode
+  readonly registry?: UiPluginRegistry
+  readonly getBuiltins?: () => readonly UiPluginModule[]
+  readonly windowOverrides?: RendererWindowCommandOverrides
+}) {
+  const bridge = useMemo<PluginUiHostBridge>(
+    () => ({
+      getApi: (id) => registry.getApi(id),
+      subscribeApi: registry.subscribe,
+      invokeRpc: invokePluginRpc,
+      subscribeEvent: subscribePluginEvent,
+      usePersistCache: usePluginPersistCacheBridge,
+      useContextKey: usePluginContextKeyBridge,
+      useTranslation: usePluginTranslationBridge,
+      DiffViewComponent: LazyPluginDiffView
+    }),
+    [registry]
+  )
 
-export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
-    bootstrapBuiltinUiPlugins(cherryPluginWindowCommands)
+    const store = new DisposableStore()
+    try {
+      registry.setWindowOverrides(windowOverrides)
+      store.add(attachPluginI18nBridge(registry))
+      for (const mod of getBuiltins()) {
+        store.add(registry.registerPlugin(mod, { enabled: false }))
+      }
+    } catch (error) {
+      store.dispose()
+      throw error
+    }
+
     let active = true
     void ipcApi
       .request('plugin.list')
       .then((list) => {
         if (!active || !Array.isArray(list)) return
-        for (const item of list) void uiPluginRegistry.sync(item, true)
+        for (const item of list) void registry.sync(item, true)
       })
       .catch(() => {})
     return () => {
       active = false
-      uiPluginRegistry.releaseInstallations()
+      registry.releaseInstallations()
+      store.dispose()
     }
-  }, [])
+  }, [registry, getBuiltins, windowOverrides])
 
   useIpcOn('plugin.state_changed', (summary) => {
-    void uiPluginRegistry.sync(summary)
+    void registry.sync(summary)
   })
 
   useIpcOn('plugin.storage_cleared', ({ pluginId, scope }) => {
-    clearPluginUiPersistCache(pluginId, scope)
+    clearPluginUiPersistCache(pluginId, scope, registry)
   })
 
-  return <PluginUiHostProvider bridge={CHERRY_PLUGIN_UI_HOST_BRIDGE}>{children}</PluginUiHostProvider>
+  return <PluginUiHostProvider bridge={bridge}>{children}</PluginUiHostProvider>
 }
