@@ -123,6 +123,18 @@ writes those defaults in one synchronous step, so a choice the user saves
 meanwhile is never overwritten. See the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
 
+## Auto model policy
+
+Cloud no longer routes an `auto` model itself. Each model sync also reads
+`GET /v1/auto-model/policy`: with the session and device signature when signed
+in, otherwise with the client HMAC. `autoPolicy` carries the enabled policy, or
+null when Auto is off, uses another `schema_version` or `router_mode`, or the
+server answers 404. Main keeps one policy per Cloud origin and session
+generation and reads it again after `refresh_interval_seconds`, on every full
+account refresh, and whenever the model snapshot is dropped. A failed read keeps
+that identity's last policy and waits for `Retry-After`. See the
+[Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
+
 ## Signed-out request signing
 
 Requests made while signed out (the model catalog and standalone models) carry
