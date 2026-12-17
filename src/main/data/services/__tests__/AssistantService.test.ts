@@ -741,6 +741,14 @@ describe('AssistantDataService', () => {
   })
 
   describe('createFromImport', () => {
+    it.each(['\u200B', '\u200C\u200D\uFEFF'])('rejects invisible names (%j) before writing', async (name) => {
+      expect(() =>
+        assistantDataService.createFromImport({ name, prompt: 'Valid prompt', groupName: 'New group' })
+      ).toThrow(expect.objectContaining({ code: ErrorCode.VALIDATION_ERROR }))
+      expect(await dbh.db.select().from(assistantTable)).toHaveLength(0)
+      expect(await dbh.db.select().from(groupTable)).toHaveLength(0)
+    })
+
     it('imports contextual prompts as restricted bindings in legacy array order', async () => {
       const result = assistantDataService.createFromImport({
         name: 'Imported assistant',

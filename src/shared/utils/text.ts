@@ -20,3 +20,10 @@ export function clampSurrogateBoundary(text: string, index: number): number {
   }
   return index
 }
+
+const VISIBLE_TEXT_PATTERN = /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+
+/** Checks for visible content without stripping formatters from emoji or joined scripts. */
+export function hasVisibleText(text: string): boolean {
+  return VISIBLE_TEXT_PATTERN.test(text)
+}

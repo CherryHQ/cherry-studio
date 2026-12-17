@@ -20,6 +20,7 @@ import {
 import { useImportAssistantMutation } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import { AssistantTransferError, parseAssistantImportContent } from '@renderer/utils/assistantTransfer'
+import { hasVisibleText } from '@shared/utils/text'
 
 const ALLOWED_FETCH_PROTOCOLS = new Set(['http:', 'https:'])
 const ALLOWED_FETCH_HOSTS = new Set(['gist.githubusercontent.com', 'raw.githubusercontent.com'])
@@ -188,7 +189,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
 
     const outcomes: DraftOutcome[] = []
     for (const draft of drafts) {
-      if (!draft.dto.name.trim()) {
+      if (!hasVisibleText(draft.dto.name)) {
         outcomes.push({
           kind: 'failed',
           name: t('common.unnamed'),
