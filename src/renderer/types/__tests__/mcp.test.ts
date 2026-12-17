@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { safeValidateMcpConfig } from '../mcp'
 
 describe('safeValidateMcpConfig', () => {
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('reports the required HTTP transport for %s', (name) => {
+  it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/health-vietnam'])('reports the required HTTP transport for %s', (name) => {
     const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
 
     expect(result.success).toBe(false)
@@ -31,7 +31,7 @@ describe('safeValidateMcpConfig', () => {
     expect(safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } }).success).toBe(true)
   })
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('accepts %s over streamable HTTP', (name) => {
+  it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/health-vietnam'])('accepts %s over streamable HTTP', (name) => {
     const server = { name, type: 'streamableHttp', url: 'https://example.org/mcp' }
     expect(safeValidateMcpConfig({ mcpServers: { [name]: server } }).success).toBe(true)
   })

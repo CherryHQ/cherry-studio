@@ -50,13 +50,13 @@ describe('MCP export transfer', () => {
     })
   })
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('preserves manual HTTP servers named %s', (name) => {
+  it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/health-vietnam'])('preserves manual HTTP servers named %s', (name) => {
     const manual = server(name, { type: 'streamableHttp', baseUrl: 'https://example.org/mcp', installSource: 'manual' })
     expect(isExportableMcpServer(manual)).toBe(true)
     expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
   })
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('rejects %s as an in-memory implementation', (name) => {
+  it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/health-vietnam'])('rejects %s as an in-memory implementation', (name) => {
     const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
     expect(result.success).toBe(false)
     const message = result.error?.issues[0].message
