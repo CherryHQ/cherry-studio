@@ -808,29 +808,36 @@ class AgentSessionContextService {
       .get()
   }
 
-  rebuildFileBranch(context: AgentSessionContextRow): AgentSessionContextRow {
-    let detached: AgentSessionContextRow | undefined
-    const reserved = application.get('DbService').withWriteTx((tx) => {
-      const head =
-        this.latestMessageIdForContextTx(tx, context.sessionId, context.id) ??
-        getAgentSessionHead(tx, context.sessionId)
-      const current = head ? this.resolveBranchContextTx(tx, context.sessionId, head).branchContext?.row : undefined
-      if (!current) throw new Error('The branch no longer exists')
-      if (current.id !== context.id) return current
-      const cutoff = head ?? null
-      detached = this.detachBranchTx(tx, context.id)
-      return this.reserveBranchTx(tx, {
-        sessionId: context.sessionId,
-        runtimeKind: context.runtimeKind,
-        durableStoreId: context.durableStoreId,
-        localProviderId: context.localProviderId,
-        runtimeMeta: context.runtimeMeta,
-        nativeThreadId: uuid(),
-        status: 'pending',
-        handoffCutoffMessageId: cutoff,
-        handoffStatus: cutoff ? 'pending' : 'none'
-      })
+  rebuildFileBranchTx(
+    tx: DbOrTx,
+    context: AgentSessionContextRow,
+    handoffCutoffMessageId?: string | null
+  ): { reserved: AgentSessionContextRow; detached?: AgentSessionContextRow } {
+    const head =
+      this.latestMessageIdForContextTx(tx, context.sessionId, context.id) ?? getAgentSessionHead(tx, context.sessionId)
+    const current = head ? this.resolveBranchContextTx(tx, context.sessionId, head).branchContext?.row : undefined
+    if (!current) throw new Error('The branch no longer exists')
+    if (current.id !== context.id) return { reserved: current }
+    const cutoff = handoffCutoffMessageId !== undefined ? handoffCutoffMessageId : (head ?? null)
+    const detached = this.detachBranchTx(tx, context.id)
+    const reserved = this.reserveBranchTx(tx, {
+      sessionId: context.sessionId,
+      runtimeKind: context.runtimeKind,
+      durableStoreId: context.durableStoreId,
+      localProviderId: context.localProviderId,
+      runtimeMeta: context.runtimeMeta,
+      nativeThreadId: uuid(),
+      status: 'pending',
+      handoffCutoffMessageId: cutoff,
+      handoffStatus: cutoff ? 'pending' : 'none'
     })
+    return { reserved, detached }
+  }
+
+  rebuildFileBranch(context: AgentSessionContextRow, handoffCutoffMessageId?: string | null): AgentSessionContextRow {
+    const { reserved, detached } = application
+      .get('DbService')
+      .withWriteTx((tx) => this.rebuildFileBranchTx(tx, context, handoffCutoffMessageId))
     if (detached) this.notifyReclaimable([detached])
     return reserved
   }
