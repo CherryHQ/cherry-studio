@@ -25,7 +25,7 @@ export const vcsServerPlugin = defineServerPlugin({
     const provider = createGitVcsProvider(git, { tempDir: path.join(ctx.paths.data, 'tmp') })
     ctx.registerProvider(vcsProviderToken, provider)
     const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
-    const defaultWorktreesRoot = ctx.paths.home ? path.join(ctx.paths.home, 'worktrees') : legacyWorktreesRoot
+    const defaultWorktreesRoot = ctx.paths.userAssets
     ctx.registerProvider(
       agentWorkspaceProvisionerToken,
       createWorktreeProvisioner({

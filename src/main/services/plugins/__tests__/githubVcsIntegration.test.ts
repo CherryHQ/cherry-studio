@@ -212,7 +212,11 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
         has: async () => false,
         listKeys: async () => []
       },
-      paths: { cache: baseTmp, data: baseTmp, userAssets: baseTmp, home: baseTmp },
+      paths: {
+        cache: baseTmp,
+        data: baseTmp,
+        userAssets: path.join(baseTmp, pluginId === 'builtin.vcs' ? 'worktrees' : 'repos')
+      },
       system: {
         shellEnv: async () => envStrings,
         findExecutable: async (name) => {

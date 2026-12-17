@@ -1,6 +1,14 @@
-import { type ComponentType, createContext, createElement, type ReactNode, use } from 'react'
+import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use } from 'react'
 
-import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type {
+  AgentSessionScope,
+  AgentSummary,
+  WorkspaceSummary,
+  AgentSessionSummary,
+  CreateAgentSessionInput,
+  WorkspaceEnvironmentProgress,
+  AgentPageContext
+} from '@cherrystudio/protocol/domain/agent-session'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -233,4 +241,82 @@ export function useAgentSessionScope(): AgentSessionScope | null {
 
 export function useAgentSessionActions(): AgentSessionActions {
   return use(AgentSessionPluginContext).actions
+}
+
+export type {
+  AgentSummary,
+  WorkspaceSummary,
+  AgentSessionSummary,
+  CreateAgentSessionInput,
+  WorkspaceEnvironmentProgress,
+  AgentPageContext
+}
+
+export interface AgentClient {
+  readonly agents: { list(): Promise<readonly AgentSummary[]> }
+  readonly sessions: {
+    get(sessionId: string): Promise<AgentSessionSummary | null>
+    create(
+      input: CreateAgentSessionInput,
+      options?: { onProgress?: (progress: WorkspaceEnvironmentProgress) => void; signal?: AbortSignal }
+    ): Promise<AgentSessionSummary>
+  }
+  readonly turns: {
+    submit(sessionId: string, text: string, context?: readonly AgentPageContext[]): Promise<boolean>
+    cancel(sessionId: string): Promise<void>
+  }
+  readonly workspaces: {
+    list(): Promise<readonly WorkspaceSummary[]>
+    register(path: string, name?: string): Promise<WorkspaceSummary>
+  }
+  readonly ui: {
+    pickDirectory(): Promise<string | null>
+    openSession(sessionId: string): void
+    confirmSessionDeletion(sessionId: string): Promise<boolean>
+  }
+}
+
+export interface AgentConversationProps {
+  readonly sessionId: string
+  readonly toolbar?: ReactNode
+  readonly className?: string
+  readonly getContext?: () => readonly AgentPageContext[]
+}
+
+export interface AgentChatSlotProps extends Omit<AgentConversationProps, 'sessionId'> {
+  readonly resourceId: string
+  readonly sessionId?: string
+  readonly name: string
+  readonly onSessionCreated?: (session: AgentSessionSummary) => void
+}
+
+interface AgentSurface {
+  readonly ChatSlot: ComponentType<AgentChatSlotProps>
+  readonly client: AgentClient
+  readonly Conversation: ComponentType<AgentConversationProps>
+}
+
+const AgentSurfaceContext = createContext<AgentSurface | null>(null)
+export const AgentClientProvider = AgentSurfaceContext.Provider
+
+export function useAgentClient(): AgentClient | null {
+  return use(AgentSurfaceContext)?.client ?? null
+}
+
+export function AgentConversation(props: AgentConversationProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(
+        Suspense,
+        { fallback: null },
+        createElement(surface.Conversation, { ...props, key: props.sessionId })
+      )
+    : null
+}
+
+export function AgentChatSlot(props: AgentChatSlotProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(Suspense, { fallback: null }, createElement(surface.ChatSlot, { ...props, key: props.resourceId }))
+    : null
 }

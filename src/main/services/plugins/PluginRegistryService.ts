@@ -91,6 +91,7 @@ export class PluginRegistryService extends BaseService {
       return record.activeSession?.lifetime.signal
     return undefined
   })
+  readonly observe = this.hooks.runObserver.bind(this.hooks)
   readonly collect = this.hooks.runCollector.bind(this.hooks)
   private readonly providers = new Map<
     string,
@@ -507,8 +508,7 @@ export class PluginRegistryService extends BaseService {
       paths: {
         cache: application.getPath('feature.plugins.cache', pluginId),
         data: application.getPath('feature.plugins.data', pluginId),
-        userAssets: application.getPath('feature.plugins.user_assets', pluginId),
-        home: application.getPath('cherry.home')
+        userAssets: application.getPath('feature.plugins.user_assets', pluginId)
       },
       system: {
         shellEnv: async (signal) => {

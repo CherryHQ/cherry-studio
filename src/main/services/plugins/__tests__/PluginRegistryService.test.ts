@@ -166,7 +166,8 @@ describe('PluginRegistryService', () => {
     })
 
     const summary = await service.registerPlugin(plugin)
-    expect(capturedCtx.paths.home).toBe(application.getPath('cherry.home'))
+    expect(capturedCtx.paths.userAssets).toBe(application.getPath('feature.plugins.user_assets', plugin.id))
+    expect(capturedCtx.paths).not.toHaveProperty('home')
     expect(summary).toMatchObject({
       runtimeState: 'active',
       generation: 1

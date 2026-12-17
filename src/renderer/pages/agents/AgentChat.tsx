@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, ConfirmDialog, ControlRow } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -70,6 +71,7 @@ import type { Model } from '@shared/data/types/model'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
+import { pageContextText, withPageContext } from './agentTurns'
 import { AgentChatNavbar } from './components/AgentChatNavbar'
 import AgentCitationsPanel from './components/AgentCitationsPanel'
 import {
@@ -144,6 +146,7 @@ function AgentTopBarControls(props: AgentTopBarControlsProps) {
 }
 
 interface AgentChatProps {
+  getPageContext?: () => readonly AgentPageContext[]
   /** Page-owned toolbar that replaces the standard Agent navbar. */
   conversationToolbar?: ReactNode
   centerSurface?: ConversationCenterSlot | null
@@ -180,6 +183,7 @@ interface AgentChatProps {
   onSessionPaneOpenChange?: (open: boolean) => void
   sessionPaneUserOpenIntentSeq?: number
   composerLaunchOptions?: AgentComposerLaunchOptions
+  hideRightPane?: boolean
 }
 
 interface AgentChatLayoutProps {
@@ -213,6 +217,7 @@ interface AgentChatLayoutProps {
   rightPanelDefaultOpen?: boolean
   onRightPanelOpenChange?: (open: boolean) => void
   rightPanelUserOpenIntentSeq?: number
+  hideRightPane?: boolean
   sessionSnapshot: AgentSessionEntity | null
   sidePanel?: ReactNode
   topBar?: ReactNode
@@ -220,6 +225,7 @@ interface AgentChatLayoutProps {
 }
 
 const AgentChat = ({
+  getPageContext,
   conversationToolbar,
   centerSurface,
   pane,
@@ -253,7 +259,8 @@ const AgentChat = ({
   sessionPaneOpen,
   onSessionPaneOpenChange,
   sessionPaneUserOpenIntentSeq,
-  composerLaunchOptions
+  composerLaunchOptions,
+  hideRightPane = false
 }: AgentChatProps) => {
   const { t } = useTranslation()
   const [messageStyle] = usePreference('chat.message.style')
@@ -525,6 +532,15 @@ const AgentChat = ({
       const live = liveSessionRef.current
       const targetSession = live.session
       if (!targetSession) return false
+      const page = getPageContext?.()
+      if (page?.length && !options?.body?.resendUnsentMessageId) {
+        if (options?.body)
+          options = {
+            ...options,
+            body: { ...options.body, userMessageParts: withPageContext(options.body.userMessageParts, page) }
+          }
+        else message = { text: (message?.text ?? '') + pageContextText(page) }
+      }
       return agentWorkspaceProvisioningService.sendWithProvision({
         session: targetSession,
         isEmptyConversation: live.isEmptyConversation,
@@ -538,7 +554,7 @@ const AgentChat = ({
             : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
       })
     },
-    [t]
+    [t, getPageContext]
   )
 
   const sendAgentPrompt = useCallback(
@@ -686,7 +702,15 @@ const AgentChat = ({
                 localSessionId={sessionSnapshot.id}
                 localView={localView}
                 model={activeModel}
-                workspace={sessionSnapshot.workspace}
+                workspace={
+                  sessionSnapshot.workspace && sessionSnapshot.environment
+                    ? {
+                        ...sessionSnapshot.workspace,
+                        name: sessionSnapshot.environment.name,
+                        path: sessionSnapshot.environment.path
+                      }
+                    : sessionSnapshot.workspace
+                }
                 workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
                 workspaceChanging={replacingSessionWorkspace || environmentBusy}
                 workspaceWarning={workspaceWarning}
@@ -789,11 +813,12 @@ const AgentChat = ({
     rightPanelDefaultOpen: sessionPaneOpen,
     onRightPanelOpenChange: onSessionPaneOpenChange,
     rightPanelUserOpenIntentSeq: sessionPaneUserOpenIntentSeq,
+    hideRightPane,
     paneManualToggle,
     sessionSnapshot,
     sidePanel,
     topBar: conversationToolbar ?? topBar,
-    topRightTool: rightPaneTools
+    topRightTool: hideRightPane ? undefined : rightPaneTools
   }
 
   const pluginTabId = useCurrentTabId()
@@ -1129,12 +1154,15 @@ const AgentChatSessionCenter = ({
   return <ConversationStageCenter placement="docked" main={main} composer={composer} />
 }
 
-function AgentConversationShell(props: ComponentProps<typeof ConversationShell>) {
+function AgentConversationShell({
+  hideBottomPane = false,
+  ...props
+}: ComponentProps<typeof ConversationShell> & { readonly hideBottomPane?: boolean }) {
   const bottomMaximized = useOptionalAgentWorkbench()?.dockState.maximizedGroup === 'bottom'
   return (
     <ConversationShell
       {...props}
-      bottomPane={<AgentRightPane.BottomViewport />}
+      bottomPane={hideBottomPane ? undefined : <AgentRightPane.BottomViewport />}
       bottomPaneMaximized={bottomMaximized}
     />
   )
@@ -1168,6 +1196,7 @@ function AgentChatLayout({
   rightPanelDefaultOpen,
   onRightPanelOpenChange,
   rightPanelUserOpenIntentSeq,
+  hideRightPane = false,
   paneManualToggle,
   sessionSnapshot,
   sidePanel,
@@ -1205,13 +1234,14 @@ function AgentChatLayout({
       agentAvatar={
         activeAgent ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc) : undefined
       }
-      present={!centerSurface}
+      present={!centerSurface && !hideRightPane}
       revealRequest={resourcePaneRevealRequest}>
       <AgentConversationShell
         className={className}
         pane={pane}
         paneOpen={paneOpen}
         panePosition={panePosition}
+        hideBottomPane={hideRightPane}
         hideLeftPane={centerSurface?.hideLeftPane}
         onPaneCollapse={onPaneCollapse}
         onPaneAutoCollapseChange={onPaneAutoCollapseChange}
@@ -1225,7 +1255,7 @@ function AgentChatLayout({
           <ChatLayoutModeProvider>{center}</ChatLayoutModeProvider>
         }
         sidePanel={sidePanel}
-        rightPane={<AgentRightPane.Viewport />}
+        rightPane={hideRightPane ? undefined : <AgentRightPane.Viewport />}
         centerId={centerSurface?.id}
         centerRef={centerSurface?.ref}
         centerClassName={centerClassName}
