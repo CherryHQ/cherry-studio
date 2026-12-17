@@ -399,3 +399,62 @@ describe('AgentWorkspaceProvisioningService', () => {
     expect(service.getSnapshot(session1.id)).toBe(EMPTY_SESSION_PROVISIONING_SNAPSHOT)
   })
 })
+
+describe('first-turn provisioning recovery', () => {
+  function setup() {
+    const service = new AgentWorkspaceProvisioningService()
+    service.setPendingProvision(session1.id, workspace.id, worktreeDraft)
+    const dispatch = vi.fn(async () => true)
+    const submit = () =>
+      service.sendWithProvision({
+        session: session1,
+        isEmptyConversation: true,
+        preview: { text: 'Review', files: ['a.pdf'] },
+        dispatch
+      })
+    return { service, submit, dispatch }
+  }
+
+  it('keeps the submission across a failed attempt and dispatches once on retry', async () => {
+    const { service, submit, dispatch } = setup()
+    const request = vi
+      .spyOn(ipcApi, 'request')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...session1, environmentId: 'env' })
+    const pending = submit()
+    await vi.waitFor(() =>
+      expect(service.getSnapshot(session1.id).activity).toMatchObject({ status: 'failed', files: ['a.pdf'] })
+    )
+    expect(await submit()).toBe(false)
+    expect(dispatch).not.toHaveBeenCalled()
+    service.decide(session1.id, 'retry')
+    expect(await pending).toBe(true)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(dispatch).toHaveBeenCalledOnce()
+    service.reset()
+    vi.restoreAllMocks()
+  })
+
+  it.each(['cancel', 'skip'] as const)('honors %s even if creation wins the abort race', async (choice) => {
+    const { service, submit, dispatch } = setup()
+    const creation = Promise.withResolvers<AgentSessionEntity>()
+    const request = vi.spyOn(ipcApi, 'request').mockImplementation((route) => {
+      if (route === 'agent.workspace.environment.create_session') return creation.promise
+      if (route === 'agent.workspace.environment.set_session_environment') return Promise.resolve(session1) as never
+      return Promise.resolve({ cancelled: false }) as never
+    })
+    const pending = submit()
+    service.decide(session1.id, choice)
+    expect(dispatch).not.toHaveBeenCalled()
+    creation.resolve({ ...session1, environmentId: 'env' })
+    expect(await pending).toBe(choice === 'skip')
+    expect(dispatch).toHaveBeenCalledTimes(choice === 'skip' ? 1 : 0)
+    if (choice === 'skip')
+      expect(request).toHaveBeenCalledWith('agent.workspace.environment.set_session_environment', {
+        sessionId: session1.id,
+        environmentId: null
+      })
+    service.reset()
+    vi.restoreAllMocks()
+  })
+})

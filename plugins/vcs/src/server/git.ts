@@ -88,6 +88,7 @@ export interface GitExecOptions {
   readonly timeoutMs?: number
   readonly env?: Readonly<Record<string, string>>
   readonly skipHooks?: boolean
+  readonly onOutputLine?: (line: string) => void
 }
 
 export interface GitEnvironmentStatus {
@@ -157,7 +158,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
   async function run(args: readonly string[], options: GitExecOptions): Promise<string> {
     const { executable, finalArgs, env } = await prepareExec(args, options)
     try {
-      const { stdout } = await execFileAsync(executable, finalArgs, {
+      const execution = execFileAsync(executable, finalArgs, {
         cwd: options.cwd,
         env,
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -166,7 +167,21 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
         windowsHide: true,
         encoding: 'utf8'
       })
-      return stdout
+      if (options.onOutputLine) {
+        const emit = options.onOutputLine
+        for (const stream of [execution.child.stdout, execution.child.stderr]) {
+          let pending = ''
+          stream?.on('data', (chunk: string | Buffer) => {
+            const lines = (pending + chunk.toString()).split(/[\r\n]+/)
+            pending = (lines.pop() ?? '').slice(0, 2048)
+            for (const line of lines) if (line) emit(line)
+          })
+          stream?.once('end', () => {
+            if (pending) emit(pending)
+          })
+        }
+      }
+      return (await execution).stdout
     } catch (error) {
       if (options.signal?.aborted) throw error
       const failure = error as { code?: unknown; stderr?: unknown; stdout?: unknown; message?: string }

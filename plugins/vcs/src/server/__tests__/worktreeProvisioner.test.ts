@@ -10,7 +10,7 @@ import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
 import { gitWorktreeHeadMoved } from '../../contract'
 import { createGitContextProvider } from '../agentContext'
-import { createGit, GitCommandError, normalizeGitStderr } from '../git'
+import { createGit, type Git, GitCommandError, normalizeGitStderr } from '../git'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createGitVcsProvider } from '../vcsProvider'
 import {
@@ -92,6 +92,30 @@ describe('worktree provisioner', () => {
     const result = await provisioner().provision({ parentPath: repo, options, onProgress: () => {} }, call())
     return result as typeof result & { state: WorktreeState }
   }
+
+  it('keeps measured checkout updates and omits credentials, paths and remote text', async () => {
+    const events: Array<{ logLine?: string; completed?: number; total?: number }> = []
+    const instrumented: Git = {
+      ...git,
+      run: async (args, options) => {
+        if (args[0] === 'worktree' && args[1] === 'add') {
+          options.onOutputLine?.('Updating files:  42% (42/100)')
+          options.onOutputLine?.('remote: secret-token')
+          options.onOutputLine?.('fatal: Authentication failed for https://name:secret-token@example.com')
+        }
+        return git.run(args, options)
+      }
+    }
+    await createWorktreeProvisioner({ git: instrumented, worktreesRoot: root, logger }).provision(
+      { parentPath: repo, options: {}, onProgress: (event) => events.push(event) },
+      call()
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({ completed: 42, total: 100, logLine: 'Updating files: 42% (42/100)' })
+    )
+    expect(events).toContainEqual(expect.objectContaining({ logLine: 'Git: Authentication failed' }))
+    expect(JSON.stringify(events)).not.toContain('secret-token')
+  })
 
   it('applies only to repositories that have a commit', async () => {
     const empty = path.join(tmp, 'empty')
@@ -732,11 +756,20 @@ describe('createWorktreeProvisioner with settings', () => {
       worktreesRoot,
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     })
+    const logs: string[] = []
     const created = (await p.provision(
-      { parentPath: repo, options: { branch: 'feat/submodules' }, onProgress: () => {} },
+      {
+        parentPath: repo,
+        options: { branch: 'feat/submodules' },
+        onProgress: ({ logLine }) => {
+          if (logLine) logs.push(logLine)
+        }
+      },
       call()
     )) as { path: string; state: WorktreeState }
 
+    expect(logs).toContain('Submodules: 1, uninitialized: 1, mismatched: 0, conflicts: 0')
+    expect(sh(created.path, 'submodule', 'status')).toMatch(/^-/)
     sh(created.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
 
     const cleanInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
@@ -1094,16 +1127,23 @@ describe('createWorktreeProvisioner with settings', () => {
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     })
     const stages: string[] = []
+    const logs: string[] = []
     const created = (await p.provision(
       {
         parentPath: repo,
         options: { branch: 'pr/42', fetchRemote: 'origin', fetchRef: 'refs/pull/42/head' },
-        onProgress: (prog) => stages.push(prog.stageKey)
+        onProgress: (prog) => {
+          if (stages.at(-1) !== prog.stageKey) stages.push(prog.stageKey)
+          if (prog.logLine) logs.push(prog.logLine)
+        }
       },
       call()
     )) as { path: string; state: WorktreeState }
 
-    expect(stages).toEqual(['worktree.progress.fetching', 'worktree.progress.creating'])
+    expect(logs).toContain('Preparing worktree')
+    expect(logs).toContainEqual(expect.stringMatching(/^HEAD is now at [a-f0-9]+$/))
+    expect(logs.join(' ')).not.toContain(repo)
+    expect(stages).toEqual(['worktree.progress.preparing', 'worktree.progress.fetching', 'worktree.progress.creating'])
     expect(created.state.branch).toBe('pr/42')
     expect(created.state.branchCreatedByCherry).toBe(true)
     expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(prSha)
