@@ -963,19 +963,32 @@ function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string
 }
 
 /**
- * Whether the SDK's outbound image request is an edit operation.
- * Matches the parsed pathname suffix only — a configured full-URL query such as
- * `?route=/images/edits` must not reroute a generation POST to the edit host
- * (see #25653 review).
+ * Whether the SDK's outbound image request is an edit operation. Prefer the request encoding — the SDK posts multipart FormData iff files are present (`/images/edits`) and JSON otherwise (`/images/generations`) — because appending the operation path after a configured query (`…?tenant=x/images/edits`) hides it from the pathname; URL suffixes are only a fallback.
  */
-function isImagesEditsOperation(input: string): boolean {
-  try {
-    return new URL(input).pathname.toLowerCase().endsWith('/images/edits')
-  } catch {
-    const queryIndex = input.search(/[?#]/)
-    const path = queryIndex === -1 ? input : input.slice(0, queryIndex)
-    return path.toLowerCase().endsWith('/images/edits')
+function isImagesEditsRequest(input: unknown, init?: RequestInit): boolean {
+  if (typeof FormData !== 'undefined' && init?.body instanceof FormData) return true
+  const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined)
+  if (headers) {
+    try {
+      if (new Headers(headers).get('content-type')?.toLowerCase().includes('multipart/form-data')) return true
+    } catch {
+      // Fall through to the URL checks below.
+    }
   }
+  const inputStr = input instanceof Request ? input.url : String(input)
+  let pathname: string
+  try {
+    pathname = new URL(inputStr).pathname
+  } catch {
+    const queryIndex = inputStr.search(/[?#]/)
+    pathname = queryIndex === -1 ? inputStr : inputStr.slice(0, queryIndex)
+  }
+  const lowerPath = pathname.toLowerCase()
+  // A generations pathname wins over a query value such as `?route=/images/edits`.
+  if (lowerPath.endsWith('/images/generations')) return false
+  if (lowerPath.endsWith('/images/edits')) return true
+  // The SDK appends the operation after any configured query, so it can be the raw suffix.
+  return inputStr.trim().toLowerCase().endsWith('/images/edits')
 }
 
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
@@ -1012,8 +1025,7 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
           name: ctx.actualProvider.id,
           includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
           fetch: (input, init) => {
-            const inputStr = input instanceof Request ? input.url : String(input)
-            const isEditOp = isImagesEditsOperation(inputStr)
+            const isEditOp = isImagesEditsRequest(input, init)
             const dest = isEditOp ? (editFull ?? genFull ?? baseFull) : (genFull ?? editFull ?? baseFull)
             const urlSlot = (init as { [HTTP_TRACE_FINAL_URL_SLOT]?: HttpTraceFinalUrlSlot } | undefined)?.[
               HTTP_TRACE_FINAL_URL_SLOT
