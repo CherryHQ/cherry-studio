@@ -109,7 +109,8 @@ describe('provider image endpoint drafts', () => {
     expect(
       findInvalidProviderImageEndpointDraft({
         imageGenerationBaseUrl: 'https://example .com/v1',
-        imageEditBaseUrl: ''
+        imageEditBaseUrl: '',
+        imageEditDialect: 'openai-multipart'
       })
     ).toBe('imageGenerationBaseUrl')
   })

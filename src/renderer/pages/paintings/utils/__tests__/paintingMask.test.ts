@@ -140,4 +140,25 @@ describe('supportsMaskedEditing', () => {
       expect(supportsMaskedEditing(modelId, selected, { endpointTypes: [generation] })).toBe(true)
     }
   )
+
+  it('hides the mask when the image-edit dialect is JSON images (no mask field)', () => {
+    const jsonDialect = provider({
+      defaultChatEndpoint: chat,
+      endpointConfigs: {
+        [chat]: relay,
+        [edit]: { ...relay, dialect: { imageEditDialect: 'json-images' } }
+      }
+    })
+    expect(supportsMaskedEditing(modelId, jsonDialect, { endpointTypes: [edit] })).toBe(false)
+    expect(supportsMaskedEditing(modelId, jsonDialect)).toBe(false)
+
+    const multipartDialect = provider({
+      defaultChatEndpoint: chat,
+      endpointConfigs: {
+        [chat]: relay,
+        [edit]: { ...relay, dialect: { imageEditDialect: 'openai-multipart' } }
+      }
+    })
+    expect(supportsMaskedEditing(modelId, multipartDialect, { endpointTypes: [edit] })).toBe(true)
+  })
 })

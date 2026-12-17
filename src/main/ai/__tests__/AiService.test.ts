@@ -32,6 +32,7 @@ import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
 import type * as CustomFetchModule from '../utils/customFetch'
 import { normalizeImageEditInputs } from '../utils/normalizeImageEditInputs'
+import { serializeError } from '../utils/serializeError'
 import { makeModel } from './fixtures/model'
 import { makeProvider } from './fixtures/provider'
 
@@ -1595,6 +1596,157 @@ describe('AiService', () => {
     })
     expect(mockGenerateImage.mock.calls[0][2].providerOptions).toEqual({
       google: { imageConfig: { aspectRatio: '16:9', imageSize: '2K' } }
+    })
+  })
+
+  describe('JSON image-edit dialect through AiService (#21316)', () => {
+    const baseURL = 'https://token.sensenova.cn/v1'
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
+    const dataUrl = `data:image/png;base64,${pngBase64}`
+    const requests: Array<{ url: string; body: unknown }> = []
+    let responder: (url: string) => Response = () => Response.json({ data: [{ b64_json: pngBase64 }] })
+
+    const capturedFetch = vi.fn<FetchFunction>(async (input, init) => {
+      const url = String(input)
+      const rawBody = typeof init?.body === 'string' ? init.body : undefined
+      let body: unknown
+      if (rawBody !== undefined) {
+        body = JSON.parse(rawBody)
+      } else if (init?.body instanceof FormData) {
+        body = { __formFields: [...init.body.keys()], __hasImage: init.body.has('image') }
+      }
+      requests.push({ url, body })
+      return responder(url)
+    })
+
+    function setup(dialect?: 'json-images' | 'openai-multipart') {
+      const providerId = 'sensenova-fixture'
+      const modelId = 'sensenova-u1.5-fast'
+      const uniqueModelId = createUniqueModelId(providerId, modelId)
+      mockProviderGetByProviderId.mockReturnValue(
+        makeProvider({
+          id: providerId,
+          ...(dialect
+            ? {
+                endpointConfigs: {
+                  [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: {
+                    adapterFamily: 'openai-compatible',
+                    dialect: { imageEditDialect: dialect }
+                  }
+                }
+              }
+            : {})
+        })
+      )
+      mockModelGetByKey.mockReturnValue(makeModel({ id: uniqueModelId, providerId, apiModelId: modelId }))
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: {
+          providerId: 'openai-compatible',
+          providerOptionsKey: providerId,
+          providerSettings: { name: providerId, baseURL, apiKey: 'fixture-key', fetch: capturedFetch },
+          modelId
+        }
+      })
+      return { service, uniqueModelId }
+    }
+
+    function generate(
+      service: InstanceType<typeof AiService>,
+      uniqueModelId: ReturnType<typeof createUniqueModelId>,
+      overrides: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]> = {}
+    ) {
+      return service.generateImage({
+        uniqueModelId,
+        cleanupPolicy: 'manual',
+        prompt: 'a fox',
+        inputImages: [dataUrl],
+        paramValues: {},
+        requestOptions: { maxRetries: 0 },
+        ...overrides
+      })
+    }
+
+    beforeEach(() => {
+      requests.length = 0
+      responder = () => Response.json({ data: [{ b64_json: pngBase64 }] })
+      mockGenerateImage.mockImplementation(
+        (_provider: unknown, settings: Record<string, unknown>, options: Record<string, unknown>) => {
+          const model = options.model
+          const resolvedModel =
+            model && typeof model === 'object'
+              ? (model as Parameters<typeof generateImage>[0]['model'])
+              : createOpenAICompatible({
+                  ...(settings as unknown as Parameters<typeof createOpenAICompatible>[0]),
+                  fetch: (settings.fetch as FetchFunction | undefined) ?? capturedFetch
+                }).imageModel(model as string)
+          return generateImage({ ...(options as object), model: resolvedModel } as Parameters<typeof generateImage>[0])
+        }
+      )
+      mockApplicationGet.mockImplementation((name: string) =>
+        name === 'FileManager'
+          ? { createInternalEntry: vi.fn().mockResolvedValue({ id: 'generated-image' }) }
+          : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+    })
+
+    afterEach(() => {
+      mockGenerateImage.mockReset()
+    })
+
+    it('routes JSON-dialect edits through the JSON model with canonical vendor fields on the wire', async () => {
+      const { service, uniqueModelId } = setup('json-images')
+      await generate(service, uniqueModelId, { paramValues: { addWatermark: true, promptExtend: true } })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].url).toBe(`${baseURL}/images/edits`)
+      expect(requests[0].body).toMatchObject({
+        model: 'sensenova-u1.5-fast',
+        watermark: true,
+        prompt_extend: true,
+        images: [{ image_url: expect.stringContaining('data:image/png;base64,') }]
+      })
+      expect(requests[0].body).not.toHaveProperty('addWatermark')
+      expect(requests[0].body).not.toHaveProperty('promptExtend')
+    })
+
+    it('keeps the default multipart route on /images/edits with the image file field', async () => {
+      const { service, uniqueModelId } = setup()
+      await generate(service, uniqueModelId)
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].url).toBe(`${baseURL}/images/edits`)
+      expect(requests[0].body).toMatchObject({ __hasImage: true })
+      expect((requests[0].body as { __formFields: string[] }).__formFields).not.toContain('images')
+    })
+
+    it.each([
+      [
+        'an output count above one',
+        { paramValues: { numImages: 2 } },
+        'paintings.json_image_edit.single_image_only' as const
+      ],
+      ['a mask', { mask: dataUrl }, 'paintings.json_image_edit.mask_unsupported' as const]
+    ])('rejects JSON edits with %s before any request', async (_label, overrides, messageKey) => {
+      const { service, uniqueModelId } = setup('json-images')
+      await expect(generate(service, uniqueModelId, overrides)).rejects.toMatchObject({
+        code: 'REMOTE_ERROR',
+        message: t(messageKey)
+      })
+      expect(requests).toHaveLength(0)
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it('surfaces the body-shape hint on a multipart 400 through serialization', async () => {
+      responder = () =>
+        new Response(JSON.stringify({ error: { message: 'invalid arguments', code: '3' } }), { status: 400 })
+      const { service, uniqueModelId } = setup()
+      const error: unknown = await generate(service, uniqueModelId).catch((e: unknown) => e)
+
+      const serialized = serializeError(error)
+      expect(serialized.message).toContain('invalid arguments')
+      expect(serialized.message).toContain(t('paintings.json_image_edit.body_shape_hint'))
+      expect(serialized.statusCode).toBe(400)
     })
   })
 

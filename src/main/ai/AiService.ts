@@ -55,6 +55,7 @@ import {
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import {
   isSeedream5xTargetModel,
   sanitizeSeedreamImageParams,
@@ -1549,6 +1550,20 @@ export class AiService extends BaseService {
       (inputImages?.length ?? 0) > 0 &&
       sdkConfig.providerId === 'openai-compatible'
 
+    // The SDK splits `n` across `maxImagesPerCall = 1` calls, so the model's
+    // own n=1 guard would pass once per paid request. Validate the requested
+    // count (and mask support) here, before any request leaves the app.
+    if (useJsonImageEdit && request.mask) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: t('paintings.json_image_edit.mask_unsupported')
+      })
+    }
+    if (useJsonImageEdit && (structured.n ?? 1) !== 1) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: t('paintings.json_image_edit.single_image_only')
+      })
+    }
+
     // Only the genuine AI SDK `ImageModelV3CallOptions` image params (n/size/seed/
     // aspectRatio). The vendor knobs (negativePrompt/quality/numInferenceSteps/…)
     // are NOT typed SDK options — they reach the wire via `providerOptions[id]`
@@ -1651,22 +1666,27 @@ export class AiService extends BaseService {
           })
         }
         // #21316: a 400 on multipart `/images/edits` often means the vendor
-        // expects JSON `images: [{ image_url }]` (SenseNova, …). `responseBody`
-        // stays redacted by design — surface the safe message plus an actionable
-        // hint instead of restoring raw bytes.
+        // expects JSON `images: [{ image_url }]` (SenseNova, …). Only the
+        // openai-compatible path can honor the dialect setting, so only it gets
+        // the hint. Base it on the safe extracted message: the serializer
+        // re-extracts from `responseBody` (kept for error-code classification)
+        // and preserves guidance appended to that message.
         if (
           !useJsonImageEdit &&
+          sdkConfig.providerId === 'openai-compatible' &&
           (inputImages?.length ?? 0) > 0 &&
           APICallError.isInstance(error) &&
           error.statusCode === 400
         ) {
+          const safeMessage = getSafeProviderErrorMessage(error) || error.message
           throw new APICallError({
-            message: `${error.message} (image edit request body shape may be incompatible; try the JSON images dialect in the provider image endpoint settings)`,
+            message: `${safeMessage} (${t('paintings.json_image_edit.body_shape_hint')})`,
             url: error.url,
             requestBodyValues: error.requestBodyValues,
             statusCode: error.statusCode,
             responseHeaders: error.responseHeaders,
             responseBody: error.responseBody,
+            data: error.data,
             cause: error.cause,
             isRetryable: error.isRetryable
           })

@@ -70,13 +70,15 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     expect(requests[0].body).not.toHaveProperty('images')
   })
 
-  it('forwards vendor extras (watermark/prompt_extend/size) in the JSON body', async () => {
+  it('maps canonical vendor extras to wire names in the JSON body', async () => {
     const { image, requests } = model(async () => ok({ data: [{ b64_json: 'QUJD' }] }), 'sensenova')
+    // Canonical `paramValues` keys as AiService forwards them (passthrough bag):
+    // `addWatermark`/`promptExtend` must not leak camelCase onto the wire.
     await image.doGenerate(
       opts({
         files: [file(1), file(2)],
         size: '1024x1024',
-        providerOptions: { sensenova: { watermark: true, prompt_extend: true } }
+        providerOptions: { sensenova: { addWatermark: true, promptExtend: true } }
       })
     )
 
@@ -86,6 +88,35 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
       prompt_extend: true,
       size: '1024x1024'
     })
+    expect(requests[0].body).not.toHaveProperty('addWatermark')
+    expect(requests[0].body).not.toHaveProperty('promptExtend')
+
+    // Wire-ready keys keep passing through untouched.
+    await image.doGenerate(
+      opts({ files: [file(1)], providerOptions: { sensenova: { watermark: false, prompt_extend: false } } })
+    )
+    expect(requests[1].body).toMatchObject({ watermark: false, prompt_extend: false })
+  })
+
+  it('rejects masked edits before any request instead of dropping the mask', async () => {
+    const { image, requests } = model(async () => ok({ data: [{ b64_json: 'QUJD' }] }))
+    const mask = file(9) as unknown as ImageModelV3CallOptions['mask']
+    await expect(image.doGenerate(opts({ files: [file(1)], mask }))).rejects.toThrow(/do not support masked/)
+    expect(requests).toHaveLength(0)
+  })
+
+  it('extracts the provider error message without leaking an echoed image_url into logs', async () => {
+    const echo = JSON.stringify({
+      error: { message: 'invalid arguments', type: 'invalid_request_error', code: '3' },
+      image_url: 'data:image/png;base64,QUJDREVGRw=='
+    })
+    const { image } = model(async () => new Response(echo, { status: 400 }))
+    const error = await image.doGenerate(opts({ files: [file(1)] })).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(APICallError)
+    expect((error as Error).message).toContain('invalid arguments')
+    expect((error as Error).message).not.toContain('data:image')
+    expect((error as Error).message).not.toContain('QUJDREVGRw')
+    expect((error as Error).stack ?? '').not.toContain('data:image')
   })
 
   it('retries without response_format on 400 and surfaces the original error when the retry also fails', async () => {

@@ -77,21 +77,31 @@ describe('SenseNova image-edit boundary (#21316)', () => {
   })
 
   it('enforces the vendor input limits before sending', async () => {
+    let sends = 0
     const json = new JsonImageEditModel('sensenova-u1.5-fast', {
       provider: 'custom',
       url: ({ path }) => `${baseURL}${path}`,
       headers: () => ({}),
-      fetch: () => Promise.resolve(new Response(JSON.stringify({ data: [] }), { status: 200 }))
+      fetch: () => {
+        sends += 1
+        return Promise.resolve(new Response(JSON.stringify({ data: [] }), { status: 200 }))
+      }
     })
     await expect(
       json.doGenerate(opts({ files: [file(1), file(2), file(3), file(4), file(5), file(6)] }))
     ).rejects.toThrow(/max 5/)
     await expect(json.doGenerate(opts({ files: [file(1)], n: 2 }))).rejects.toThrow(/n=1/)
+    const mask = file(9) as unknown as ImageModelV3CallOptions['mask']
+    await expect(json.doGenerate(opts({ files: [file(1)], mask }))).rejects.toThrow(/do not support masked/)
+    expect(sends).toBe(0)
   })
 
   it('redacts image bytes and credentials from errors while surfacing the vendor message', async () => {
+    // A vendor echoing the rejected `image_url` next to its error must not leak
+    // reference-image bytes into `Error.message`/`stack` (the log path).
     const rawBody = JSON.stringify({
-      error: { message: 'invalid arguments', type: 'invalid_request_error', code: '3' }
+      error: { message: 'invalid arguments', type: 'invalid_request_error', code: '3' },
+      image_url: 'data:image/png;base64,QUJDREVGRw=='
     })
     const json = new JsonImageEditModel('sensenova-u1.5-fast', {
       provider: 'custom',
@@ -102,6 +112,9 @@ describe('SenseNova image-edit boundary (#21316)', () => {
     const error = await json.doGenerate(opts({ files: [file(1)] })).catch((e) => e)
     // Safe message preserves the vendor cause for diagnostics.
     expect(getSafeProviderErrorMessage(error)).toContain('invalid arguments')
+    expect((error as Error).message).toContain('invalid arguments')
+    expect((error as Error).message).not.toContain('data:image')
+    expect((error as Error).stack ?? '').not.toContain('QUJDREVGRw')
     // Serialized form redacts the raw body, request values (base64), and headers.
     const serialized = serializeNestedProviderError(error) as unknown as Record<string, unknown>
     expect(serialized).toMatchObject({ statusCode: 400, responseBody: null, requestBodyValues: null })

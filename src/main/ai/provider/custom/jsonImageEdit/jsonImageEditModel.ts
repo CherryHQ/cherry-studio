@@ -2,6 +2,7 @@ import { APICallError, type ImageModelV3, type ImageModelV3CallOptions, type Sha
 import { type FetchFunction } from '@ai-sdk/provider-utils'
 
 import { mergeHeaders } from '@main/utils/http'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 
 import { fileToDataUrl } from '../transportUtils'
 
@@ -64,6 +65,31 @@ function imageUsageMetadata(raw: unknown): Record<string, unknown> {
   return { providerMetadata: { openaiCompatible: { images: [], usage: raw } } }
 }
 
+/**
+ * Canonical `paramValues` keys AiService forwards verbatim (WireProfile
+ * passthrough) → their JSON wire names. The fallback diffusion profile does
+ * not map these, so without this the body would carry `addWatermark` /
+ * `promptExtend` instead of SenseNova's `watermark` / `prompt_extend`.
+ * Already-wire keys (`watermark`, `prompt_extend`) pass through untouched.
+ */
+const CANONICAL_TO_JSON_WIRE: Record<string, string> = {
+  addWatermark: 'watermark',
+  promptExtend: 'prompt_extend'
+}
+
+function toJsonWireArgs(bag: Record<string, unknown>): Record<string, unknown> {
+  const args: Record<string, unknown> = {}
+  // Explicit wire-ready keys win over a canonical alias of the same field.
+  for (const [key, value] of Object.entries(bag)) {
+    if (!(key in CANONICAL_TO_JSON_WIRE)) args[key] = value
+  }
+  for (const [key, value] of Object.entries(bag)) {
+    const wireKey = CANONICAL_TO_JSON_WIRE[key]
+    if (wireKey && !(wireKey in args)) args[wireKey] = value
+  }
+  return args
+}
+
 export class JsonImageEditModel implements ImageModelV3 {
   readonly specificationVersion = 'v3'
   readonly maxImagesPerCall = 1
@@ -81,8 +107,12 @@ export class JsonImageEditModel implements ImageModelV3 {
     const { prompt, n, size, providerOptions, headers, abortSignal, files, mask } = options
     const warnings: SharedV3Warning[] = []
 
+    // The JSON dialect has no mask field: silently dropping it would turn a
+    // masked edit into an unrestricted paid edit. Reject before any request.
     if (mask != null) {
-      warnings.push({ type: 'unsupported', feature: 'mask' })
+      throw new Error(
+        'JSON image edits do not support masked edits; remove the mask or use the OpenAI multipart dialect'
+      )
     }
 
     const filesList = files ?? []
@@ -99,8 +129,9 @@ export class JsonImageEditModel implements ImageModelV3 {
     // `response_format` is an explicit user/provider choice when present in the
     // bag; otherwise default to `b64_json` like the OpenAI-compatible patch.
     const explicitResponseFormat = typeof bag.response_format === 'string' ? bag.response_format : undefined
-    const args = { ...bag }
-    delete args.response_format
+    const bagWithoutResponseFormat = { ...bag }
+    delete bagWithoutResponseFormat.response_format
+    const args = toJsonWireArgs(bagWithoutResponseFormat)
 
     const isEdit = filesList.length > 0
     const path = isEdit ? '/images/edits' : '/images/generations'
@@ -138,8 +169,14 @@ export class JsonImageEditModel implements ImageModelV3 {
       const responseBody = await response.text()
 
       if (!response.ok) {
+        // Never put the raw body in `message`: its stack reaches the logs, and a
+        // vendor echoing the rejected `image_url` would persist reference-image
+        // bytes there. Extract the provider message (like the frozen SDK);
+        // `responseBody` stays on the error for code-based classification and
+        // is nulled by the serializer.
+        const safeMessage = getSafeProviderErrorMessage({ responseBody })
         throw new APICallError({
-          message: responseBody || response.statusText,
+          message: safeMessage || response.statusText || `HTTP ${response.status}`,
           url,
           requestBodyValues: body,
           statusCode: response.status,

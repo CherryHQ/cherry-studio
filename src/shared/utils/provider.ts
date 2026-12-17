@@ -236,6 +236,18 @@ export function resolveImageEditDialect(
   return provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.dialect?.imageEditDialect ?? 'openai-multipart'
 }
 
+/**
+ * Whether the JSON image-edit dialect can take effect for this provider.
+ * `AiService` only activates it on the direct `openai-compatible` SDK path;
+ * a missing adapter family falls back to `openai-compatible` in main-process
+ * endpoint resolution, while an explicit non-compatible family (built-in
+ * OpenAI's `openai`, `newapi`, …) silently ignores the setting.
+ */
+export function supportsJsonImageEditDialect(provider: Pick<Provider, 'endpointConfigs'>): boolean {
+  const adapterFamily = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.adapterFamily
+  return !adapterFamily || adapterFamily === 'openai-compatible'
+}
+
 // These hosted SKUs search through Responses or Anthropic, never Chat enable_search.
 // Keep their vendor wire spellings when catalog normalization collapses aliases.
 export const DASHSCOPE_HOSTED_WEB_SEARCH_MODELS = [

@@ -19,10 +19,17 @@ import type { ProviderImageEndpointDraft, ProviderImageEndpointDraftField } from
 interface ProviderImageEndpointFieldsProps {
   value: ProviderImageEndpointDraft
   invalidField?: ProviderImageEndpointDraftField | null
+  /** False when the provider's image adapter cannot honor the dialect (`AiService` only activates JSON for `openai-compatible`). */
+  imageEditDialectSupported?: boolean
   onChange: (value: ProviderImageEndpointDraft) => void
 }
 
-export function ProviderImageEndpointFields({ value, invalidField, onChange }: ProviderImageEndpointFieldsProps) {
+export function ProviderImageEndpointFields({
+  value,
+  invalidField,
+  imageEditDialectSupported = true,
+  onChange
+}: ProviderImageEndpointFieldsProps) {
   const { t } = useTranslation()
   const uid = useId()
   const generationInputId = `${uid}-image-generation-base-url`
@@ -33,6 +40,9 @@ export function ProviderImageEndpointFields({ value, invalidField, onChange }: P
   const editErrorId = `${uid}-image-edit-base-url-error`
   const editDialectId = `${uid}-image-edit-dialect`
   const editDialectHelpId = `${uid}-image-edit-dialect-help`
+  const editDialectHelp = imageEditDialectSupported
+    ? t('settings.provider.image_endpoints.image_edit_dialect.help')
+    : t('settings.provider.image_endpoints.image_edit_dialect.unsupported')
 
   return (
     <div className="flex flex-col gap-4">
@@ -95,12 +105,13 @@ export function ProviderImageEndpointFields({ value, invalidField, onChange }: P
           <FieldLabel htmlFor={editDialectId} className="text-[13px] text-foreground">
             {t('settings.provider.image_endpoints.image_edit_dialect.label')}
             <span id={editDialectHelpId} className="sr-only">
-              {t('settings.provider.image_endpoints.image_edit_dialect.help')}
+              {editDialectHelp}
             </span>
           </FieldLabel>
-          <HelpTooltip content={t('settings.provider.image_endpoints.image_edit_dialect.help')} />
+          <HelpTooltip content={editDialectHelp} />
         </div>
         <Select
+          disabled={!imageEditDialectSupported}
           value={value.imageEditDialect}
           onValueChange={(dialect) =>
             onChange({ ...value, imageEditDialect: dialect as typeof value.imageEditDialect })
