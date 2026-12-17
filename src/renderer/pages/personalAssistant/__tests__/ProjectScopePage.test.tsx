@@ -249,6 +249,24 @@ it('does not apply a late scope rejection to another selected project', async ()
   expect(screen.getByRole('combobox', { name: 'Project scope' })).toHaveTextContent('#87654321')
 })
 
+it('keeps a lost submission receipt visible after a project rename', async () => {
+  const pa = await openPage()
+  await pa.select('Reports · #12345678')
+  await pa.type('Confirm receipt before sending again')
+  pa.reply(() => {
+    throw new Error('IPC disconnected')
+  })
+  await pa.send()
+  expect(await screen.findByRole('alert')).toHaveTextContent(en['personal_assistant.send_unknown'])
+
+  pa.reads['/pa/scopes'] = [{ ...north, name: 'New name', revision: 2 }, south]
+  act(() => emitDataChange({ endpoint: '/pa/scopes', kind: 'projection' }))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Project scope' })).toHaveTextContent('New name'))
+  expect(screen.getByRole('alert')).toHaveTextContent(en['personal_assistant.send_unknown'])
+  expect(screen.getByRole('textbox')).toHaveTextContent('Confirm receipt before sending again')
+  expect(pa.sends()).toHaveLength(1)
+})
+
 it('continues only the exact work reference after clearing or matching the explicit scope', async () => {
   const first = fixtureWork('work-north', north.workspaceId)
   const second = fixtureWork('work-south', south.workspaceId)

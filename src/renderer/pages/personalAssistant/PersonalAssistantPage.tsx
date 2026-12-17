@@ -149,7 +149,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
   const [submissionError, setSubmissionError] = useState<{
     text: string
     workspaceId?: string
-    projectRevision?: number
+    blockedRevision?: number
     workRef?: string
   }>()
   const currentWork = selected && data?.work.find((work) => work.workRef === selected.workRef)
@@ -160,7 +160,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
   const project = projects.find((item) => item.workspaceId === effectiveWorkspaceId)
   const message =
     submissionError?.workspaceId === effectiveWorkspaceId &&
-    submissionError?.projectRevision === project?.revision &&
+    (submissionError?.blockedRevision === undefined || submissionError.blockedRevision === project?.revision) &&
     submissionError?.workRef === selected?.workRef
       ? submissionError?.text
       : undefined
@@ -186,11 +186,11 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
   }
   const submit: PersonalAssistantComposerProps['onSubmit'] = async (userMessageParts) => {
     if (blocked || !agent?.model) return false
-    const reportError = (text: string) =>
+    const reportError = (text: string, blockedRevision?: number) =>
       setSubmissionError({
         text,
         workspaceId: effectiveWorkspaceId,
-        projectRevision: project?.revision,
+        blockedRevision,
         workRef: selected?.workRef
       })
     setSubmissionError(undefined)
@@ -203,15 +203,17 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
       if (result.mode === 'blocked') {
         const scopedBlock =
           effectiveWorkspaceId !== undefined && (result.reason === 'paused' || result.reason === 'binding-unavailable')
-        if (scopedBlock) void refreshProjects()
+        if (scopedBlock) {
+          void refreshProjects()
+          reportError(t('personal_assistant.project.scope_blocked'), project?.revision)
+          return false
+        }
         reportError(
           result.reason === 'attachment-unavailable'
             ? t('personal_assistant.file_unavailable')
             : result.reason === 'work-unavailable'
               ? t('personal_assistant.work.changed')
-              : scopedBlock
-                ? t('personal_assistant.project.scope_blocked')
-                : t('personal_assistant.send_error')
+              : t('personal_assistant.send_error')
         )
         return false
       }
