@@ -169,9 +169,10 @@ const test = smoke.extend<{
         evidence,
         record,
         async restart(held) {
-          if (held) await crash(running!, held)
-          else await closeElectronApp(running!)
+          const app = running!
           running = undefined
+          if (held) await crash(app, held)
+          else await closeElectronApp(app)
           const next = await launch()
           running = next.app
           await openAssistant(next.page)
@@ -346,7 +347,9 @@ type StoredSubmission = {
   placements: number
 }
 
-function workerInput(work: Revision) {
+type WorkerInputRef = Pick<Revision, 'sessionId' | 'deliveryId'>
+
+function workerInput(work: WorkerInputRef) {
   const [binding] = profileRows<InputBinding>(
     `
     SELECT c.id AS contextId, c.durable_store_id AS storeId, c.native_thread_id AS threadId,
@@ -388,7 +391,7 @@ function workerInput(work: Revision) {
   return { ...identity, submissions }
 }
 
-async function expectWorkerInput(work: Revision, status: 'placed' | 'done') {
+async function expectWorkerInput(work: WorkerInputRef, status: 'placed' | 'done') {
   await expect
     .poll(() => workerInput(work)?.submissions, { timeout })
     .toEqual([

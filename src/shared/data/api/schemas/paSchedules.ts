@@ -131,6 +131,51 @@ export function readPaPlan(metadata: Record<string, unknown>): PaPlan | null {
   return parsed.success ? parsed.data : null
 }
 
+export const PlanChangeActionSchema = z.enum(['edit', 'pause', 'resume', 'run', 'remove'])
+export type PlanChangeAction = z.infer<typeof PlanChangeActionSchema>
+
+const PlanTimezoneSchema = z
+  .string()
+  .min(1)
+  .max(120)
+  .refine((timeZone) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone })
+      return true
+    } catch {
+      return false
+    }
+  }, 'Select a valid time zone.')
+
+export const PlanEditPatchSchema = z
+  .strictObject({
+    timezone: PlanTimezoneSchema.optional(),
+    trigger: TimeTriggerSchema.optional()
+  })
+  .superRefine((patch, ctx) => {
+    if (!patch.timezone && !patch.trigger) ctx.addIssue({ code: 'custom', message: 'Provide a time zone or trigger.' })
+    if (patch.trigger?.kind !== 'cron' || !patch.trigger.timezone) return
+    if (
+      !PlanTimezoneSchema.safeParse(patch.trigger.timezone).success ||
+      (patch.timezone && patch.timezone !== patch.trigger.timezone)
+    )
+      ctx.addIssue({ code: 'custom', path: ['trigger', 'timezone'], message: 'Use a valid matching time zone.' })
+  })
+export type PlanEditPatch = z.infer<typeof PlanEditPatchSchema>
+
+const PlanChangeIdentity = { id: ReferenceSchema, expectedRevision: z.int().positive() }
+export const PlanChangeInputSchema = z.discriminatedUnion('action', [
+  z.strictObject({ ...PlanChangeIdentity, action: z.literal('edit'), patch: PlanEditPatchSchema }),
+  z.strictObject({ ...PlanChangeIdentity, action: z.literal('run'), operationId: ReferenceSchema }),
+  z.strictObject({ ...PlanChangeIdentity, action: z.enum(['pause', 'resume', 'remove']) })
+])
+export type PlanChangeInput = z.infer<typeof PlanChangeInputSchema>
+
+export const PlanQuerySchema = z.strictObject({ workspaceId: ReferenceSchema.optional() })
+export type PaScheduleSchemas = {
+  '/pa/schedules': { GET: { query?: z.infer<typeof PlanQuerySchema>; response: PlanCardData[] } }
+}
+
 export type PlanCardData = Pick<
   PaPlan,
   | 'revision'
@@ -149,6 +194,10 @@ export type PlanCardData = Pick<
   trigger: z.infer<typeof TimeTriggerSchema>
   nextRun: string | null
   firstObservedAt?: number
+  actions: PlanChangeAction[]
+  queuedCount: number
+  runningCount: number
+  missedCount: number
   state: 'active' | 'paused' | 'completed' | 'blocked' | 'missed'
   blocker?: 'unavailable' | 'binding' | 'observation'
 }

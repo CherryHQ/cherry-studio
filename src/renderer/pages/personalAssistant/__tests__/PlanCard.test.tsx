@@ -1,0 +1,292 @@
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { useState } from 'react'
+import { I18nextProvider } from 'react-i18next'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
+
+import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
+import en from '@renderer/i18n/locales/en-us.json'
+import { type PlanCardData, PlanChangeInputSchema } from '@shared/data/api/schemas/paSchedules'
+import type { InputFor } from '@shared/ipc/types'
+
+import { PlanCardsDialog } from '../PlanCard'
+import {
+  commandReply,
+  commandRequest,
+  dataCalls,
+  dataReply,
+  dataRequest,
+  emitDataChange,
+  missingFixture
+} from './personalAssistantTransport'
+
+vi.unmock('@cherrystudio/ui')
+vi.unmock('@data/hooks/useDataApi')
+vi.mock('@data/DataApiService', async (importActual) => {
+  const { installPersonalAssistantTransport } = await import('./personalAssistantTransport')
+  installPersonalAssistantTransport()
+  return importActual()
+})
+
+const i18n = createInstance()
+beforeAll(async () => {
+  await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
+})
+afterEach(() => {
+  cleanup()
+  commandRequest.mockReset()
+  dataRequest.mockReset()
+})
+
+type Change = InputFor<'ai.pa.schedule.change'>
+
+const saved: PlanCardData = {
+  id: 'saved-f8901234',
+  owner: 'project',
+  workspaceId: 'reports-id',
+  revision: 1,
+  execution: 'work',
+  target: { ref: 'work-anchor', name: 'Weekly digest' },
+  sources: [{ ref: 'source-secret-id', name: 'Report draft.md' }],
+  timezone: 'America/New_York',
+  trigger: { kind: 'cron', expr: '0 9 * * 1', timezone: 'America/New_York', limit: 4 },
+  awareness: 'next_turn',
+  delivery: 'conditional',
+  condition: 'Only when figures change',
+  instruction: 'Check the figures on Mondays',
+  nextRun: '2027-01-18T14:00:00.000Z',
+  firstObservedAt: Date.parse('2027-01-11T14:00:00.000Z'),
+  queuedCount: 1,
+  runningCount: 0,
+  missedCount: 2,
+  state: 'active',
+  actions: ['edit', 'pause', 'run', 'remove']
+}
+
+function setup(initial: PlanCardData[] = [saved], workspaceId = saved.workspaceId) {
+  const current = { plans: initial }
+  dataRequest.mockImplementation(async (req) =>
+    req.method === 'GET' && req.path === '/pa/schedules' ? dataReply(req.id, current.plans) : missingFixture(req)
+  )
+  let onChange: (request: Change) => Promise<unknown> = async (request) =>
+    commandReply(current.plans.find((plan) => plan.id === request.id) ?? null)
+  commandRequest.mockImplementation(async (route, input) => {
+    if (route !== 'ai.pa.schedule.change') throw new Error('Unexpected route ' + route)
+    return onChange(PlanChangeInputSchema.parse(input))
+  })
+
+  function Host() {
+    const [open, setOpen] = useState(false)
+    return (
+      <PlanCardsDialog
+        workspaceId={workspaceId}
+        open={open}
+        onOpenChange={setOpen}
+        trigger={<button type="button">Plans</button>}
+      />
+    )
+  }
+  const { Wrapper } = createSWRTestWrapper()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Wrapper>
+        <Host />
+      </Wrapper>
+    </I18nextProvider>
+  )
+  const user = userEvent.setup()
+  return {
+    current,
+    user,
+    whenChanged: (handler: typeof onChange) => {
+      onChange = handler
+    },
+    open: async () => {
+      await user.click(screen.getByRole('button', { name: 'Plans' }))
+      return screen.findByRole('dialog', { name: 'Plans' })
+    }
+  }
+}
+
+it('reads scoped plans on request and displays only the projected target, sources and run facts', async () => {
+  const pa = setup()
+  expect(dataCalls('GET')).toEqual([])
+  const panel = await pa.open()
+  const card = await within(panel).findByRole('article', { name: 'Scheduled work' })
+  expect(dataCalls('GET')).toEqual([
+    expect.objectContaining({ path: '/pa/schedules', params: { workspaceId: 'reports-id' } })
+  ])
+  expect(card).toHaveAccessibleDescription(saved.instruction)
+  expect(within(card).getByRole('definition', { name: 'Running' })).toHaveTextContent(/^0$/)
+  expect(card).toHaveTextContent('Weekly digest')
+  expect(card).toHaveTextContent('Report draft.md')
+  expect(card).not.toHaveTextContent('source-secret-id')
+  expect(card).toHaveTextContent('Only when figures change')
+  expect(card).toHaveTextContent('On the next relevant turn')
+  expect(within(card).getByRole('definition', { name: 'Queued runs' })).toHaveTextContent(/^1$/)
+  expect(within(card).getByRole('definition', { name: 'Missed runs' })).toHaveTextContent(/^2$/)
+  expect(within(card).getByRole('definition', { name: 'First successful check' })).toHaveTextContent(
+    /Jan 11, 2027.*9:00 AM/i
+  )
+  expect(commandRequest).not.toHaveBeenCalled()
+
+  pa.current.plans = [{ ...saved, state: 'paused', runningCount: 1, queuedCount: 0, actions: ['remove'] }]
+  act(() => emitDataChange({ endpoint: '/pa/schedules', kind: 'projection' }))
+  expect(await within(card).findByText('Paused')).toBeVisible()
+  expect(within(card).getByRole('definition', { name: 'Running' })).toHaveTextContent(/^1$/)
+  expect(within(card).getByRole('definition', { name: 'Queued runs' })).toHaveTextContent(/^0$/)
+  expect(within(card).queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument()
+  expect(within(card).queryByRole('button', { name: 'Run now' })).not.toBeInTheDocument()
+  expect(within(card).getByRole('definition', { name: 'Next Run' })).toHaveTextContent('None')
+})
+
+it('rechecks a linked target when reopening plans immediately after unlinking', async () => {
+  const pa = setup()
+  const dialog = await pa.open()
+  expect(await within(dialog).findByRole('button', { name: 'Run now' })).toBeEnabled()
+  await pa.user.click(within(dialog).getByRole('button', { name: 'Close' }))
+  pa.current.plans = [{ ...saved, target: undefined, sources: [], state: 'blocked', actions: ['pause', 'remove'] }]
+  const reopened = await pa.open()
+  expect(await within(reopened).findByText('Blocked')).toBeVisible()
+  expect(within(reopened).queryByRole('button', { name: 'Run now' })).not.toBeInTheDocument()
+  expect(within(reopened).queryByText('Weekly digest')).not.toBeInTheDocument()
+})
+
+it('updates the time zone without writing an unchanged trigger and restores the saved zone on reopening', async () => {
+  const pa = setup()
+  pa.whenChanged(async (change) => {
+    if (change.action !== 'edit') throw new Error('Unexpected change ' + change.action)
+    pa.current.plans = [{ ...saved, ...change.patch, revision: 2 }]
+    return commandReply(pa.current.plans[0])
+  })
+  const panel = await pa.open()
+  await pa.user.click(await within(panel).findByRole('button', { name: 'Edit' }))
+  const editor = await screen.findByRole('dialog', { name: 'Edit plan' })
+  const zone = within(editor).getByRole('textbox', { name: 'Time zone' })
+  expect(zone).toHaveValue('America/New_York')
+  await pa.user.clear(zone)
+  await pa.user.type(zone, 'Asia/Shanghai')
+  await pa.user.click(within(editor).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(editor).not.toBeInTheDocument())
+  expect(commandRequest).toHaveBeenCalledExactlyOnceWith('ai.pa.schedule.change', {
+    id: saved.id,
+    expectedRevision: 1,
+    action: 'edit',
+    patch: { timezone: 'Asia/Shanghai' }
+  })
+  expect(within(panel).getByRole('definition', { name: 'Next Run' })).toHaveTextContent(/Jan 18, 2027.*10:00 PM/i)
+  await pa.user.click(within(panel).getByRole('button', { name: 'Close' }))
+  await pa.open()
+  await pa.user.click(await screen.findByRole('button', { name: 'Edit' }))
+  expect(
+    within(await screen.findByRole('dialog', { name: 'Edit plan' })).getByRole('textbox', { name: 'Time zone' })
+  ).toHaveValue('Asia/Shanghai')
+})
+
+it('blocks a stale edit until explicit review and retains cron limits when changing the rule', async () => {
+  const pa = setup()
+  pa.whenChanged(async (change) => {
+    if (change.action !== 'edit') throw new Error('Unexpected change ' + change.action)
+    if (change.expectedRevision === 1) {
+      pa.current.plans = [{ ...saved, revision: 2, timezone: 'Europe/Paris' }]
+      return { ok: false, error: { code: 'CONFLICT', message: 'Stale plan' } }
+    }
+    pa.current.plans = [{ ...pa.current.plans[0], ...change.patch, revision: 3 }]
+    return commandReply(pa.current.plans[0])
+  })
+  const panel = await pa.open()
+  await pa.user.click(await within(panel).findByRole('button', { name: 'Edit' }))
+  const editor = await screen.findByRole('dialog', { name: 'Edit plan' })
+  const time = within(editor).getByRole('textbox', { name: 'Time' })
+  await pa.user.clear(time)
+  await pa.user.type(time, '10:15')
+  const button = within(editor).getByRole('button', { name: 'Save' })
+  await pa.user.click(button)
+  const alert = await within(editor).findByRole('alert')
+  expect(await within(alert).findByText(/Europe\/Paris/)).toBeVisible()
+  expect(time).toHaveValue('10:15')
+  expect(button).toBeDisabled()
+  expect(commandRequest).toHaveBeenCalledTimes(1)
+
+  await pa.user.click(within(alert).getByRole('button', { name: 'Keep my edits' }))
+  expect(within(editor).getByRole('textbox', { name: 'Time zone' })).toHaveValue('Europe/Paris')
+  await pa.user.click(button)
+  expect(commandRequest).toHaveBeenLastCalledWith('ai.pa.schedule.change', {
+    id: saved.id,
+    expectedRevision: 2,
+    action: 'edit',
+    patch: { trigger: { kind: 'cron', expr: '15 10 * * 1', timezone: 'Europe/Paris', limit: 4 } }
+  })
+})
+
+it('retries an uncertain manual run after reopening with the exact original operation and revision', async () => {
+  const pa = setup()
+  pa.whenChanged(async () => {
+    if (commandRequest.mock.calls.length === 1) {
+      pa.current.plans = [{ ...saved, revision: 2, queuedCount: 2 }]
+      throw new Error('Lost acknowledgement')
+    }
+    return commandReply(pa.current.plans[0])
+  })
+  const panel = await pa.open()
+  await pa.user.click(await within(panel).findByRole('button', { name: 'Run now' }))
+  expect(await within(panel).findByText(/may already have been requested/)).toBeVisible()
+  await pa.user.click(within(panel).getByRole('button', { name: 'Close' }))
+  const reopened = await pa.open()
+  await pa.user.click(await within(reopened).findByRole('button', { name: 'Retry' }))
+  expect(await within(reopened).findByText('Run requested.')).toBeVisible()
+  expect(commandRequest.mock.calls[0]).toEqual([
+    'ai.pa.schedule.change',
+    { id: saved.id, expectedRevision: 1, action: 'run', operationId: expect.stringMatching(/^[a-f0-9-]{36}$/) }
+  ])
+  expect(commandRequest.mock.calls[1]).toEqual(commandRequest.mock.calls[0])
+
+  await pa.user.click(within(reopened).getByRole('button', { name: 'Run now' }))
+  expect(commandRequest.mock.calls[2]).toEqual([
+    'ai.pa.schedule.change',
+    { id: saved.id, expectedRevision: 2, action: 'run', operationId: expect.any(String) }
+  ])
+  expect(commandRequest.mock.calls[2]).not.toEqual(commandRequest.mock.calls[1])
+})
+
+it('keeps same-target plans separate and sends pause, resume and confirmed removal to the selected plan only', async () => {
+  const first = { ...saved, id: 'first-12345678' }
+  const second = { ...saved, id: 'second-87654321' }
+  const pa = setup([first, second])
+  pa.whenChanged(async (req) => {
+    const current = pa.current.plans
+    pa.current.plans =
+      req.action === 'remove'
+        ? current.filter((plan) => plan.id !== req.id)
+        : current.map((plan) =>
+            plan.id !== req.id
+              ? plan
+              : {
+                  ...plan,
+                  revision: plan.revision + 1,
+                  state: req.action === 'pause' ? 'paused' : 'active',
+                  actions: req.action === 'pause' ? ['resume', 'remove'] : saved.actions
+                }
+          )
+    return commandReply(pa.current.plans.find((plan) => plan.id === req.id) ?? null)
+  })
+  const panel = await pa.open()
+  const card = await within(panel).findByRole('article', { name: /#87654321/ })
+  await pa.user.click(within(card).getByRole('button', { name: 'Pause' }))
+  await pa.user.click(await within(card).findByRole('button', { name: 'Resume' }))
+  await pa.user.click(within(card).getByRole('button', { name: 'Remove plan' }))
+  let confirmation = await screen.findByRole('dialog', { name: 'Remove this plan?' })
+  await pa.user.click(within(confirmation).getByRole('button', { name: 'Cancel' }))
+  expect(commandRequest).toHaveBeenCalledTimes(2)
+  await pa.user.click(within(card).getByRole('button', { name: 'Remove plan' }))
+  confirmation = await screen.findByRole('dialog', { name: 'Remove this plan?' })
+  await pa.user.click(within(confirmation).getByRole('button', { name: 'Remove plan' }))
+  await waitFor(() => expect(card).not.toBeInTheDocument())
+  expect(commandRequest.mock.calls.map(([, input]) => input)).toEqual([
+    { id: second.id, expectedRevision: 1, action: 'pause' },
+    { id: second.id, expectedRevision: 2, action: 'resume' },
+    { id: second.id, expectedRevision: 3, action: 'remove' }
+  ])
+  expect(within(panel).getByText('Check the figures on Mondays')).toBeVisible()
+})

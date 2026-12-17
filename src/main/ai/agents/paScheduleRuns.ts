@@ -13,6 +13,7 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { JobScheduleSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 import { readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
+import { notifyPaPlanCards } from './paScheduleNotifications'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 
 export type PaScheduleJobInput = { paPlanId: string }
@@ -111,9 +112,11 @@ export function registerDuePaRun(schedule: JobScheduleSnapshot, now: number): st
   const plan = readPaPlan(schedule.metadata)
   const scheduledForUtc = Date.parse(schedule.nextRun)
   if (!plan || !Number.isFinite(scheduledForUtc) || scheduledForUtc > now) return null
-  return application
+  const runId = application
     .get('DbService')
     .withWriteTx((tx) => registerRunTx(tx, schedule.id, plan.revision, { kind: 'schedule', scheduledForUtc }))
+  if (runId) notifyPaPlanCards(schedule.id)
+  return runId
 }
 
 /** Compose with plan creation for initialization or use a standalone write transaction for a fire. */
@@ -124,7 +127,11 @@ export function registerRunTx(tx: DbOrTx, planId: string, revision: number, fire
   const scheduledAt = natural ? fire.scheduledForUtc : now
   const key = natural ? { revision, scheduledAt } : { operationId: fire.operationId }
   const replay = agentTaskRunService.findManagedRunIdTx(tx, planId, key)
-  if (replay) return replay
+  if (replay) {
+    if (natural) return replay
+    const prior = agentTaskRunService.getManagedRunTx(tx, replay)
+    return prior?.operationKind === fire.kind && prior.planRevision === revision ? replay : null
+  }
 
   const schedule = jobScheduleService.getByIdTx(tx, planId)
   if (!schedule?.enabled || schedule.type !== 'agent.task' || schedule.trigger.kind === 'external') return null

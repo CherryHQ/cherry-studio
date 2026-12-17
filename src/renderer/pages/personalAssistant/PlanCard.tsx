@@ -1,0 +1,705 @@
+import { CalendarClock } from 'lucide-react'
+import { type FormEvent, type ReactElement, useId, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  DateTimePicker,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  Field,
+  FieldLabel,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip
+} from '@cherrystudio/ui'
+import {
+  formStateToTrigger,
+  getTriggerSummary,
+  getWeekdayLabel,
+  parseScheduleDate,
+  preserveCompatibleTriggerMetadata,
+  scheduleForKind,
+  scheduleInputsEqual,
+  triggerToFormState,
+  triggersEqual,
+  type ScheduleFormState,
+  type ScheduleKind
+} from '@renderer/components/ScheduledTask/scheduleForm'
+import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
+import { ipcApi } from '@renderer/ipc'
+import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import type { InputFor } from '@shared/ipc/types'
+
+type Change = InputFor<'ai.pa.schedule.change'>
+type RunRequest = Extract<Change, { action: 'run' }>
+type EditPatch = Extract<Change, { action: 'edit' }>['patch']
+
+const states = {
+  active: 'agent.tasks.status.active',
+  paused: 'agent.tasks.status.paused',
+  completed: 'agent.tasks.status.completed',
+  missed: 'agent.tasks.status.missed',
+  blocked: 'personal_assistant.work.status.blocked'
+} as const satisfies Record<PlanCardData['state'], string>
+
+const owners = {
+  global: 'title.personal_assistant',
+  project: 'personal_assistant.plan.owner.project',
+  work: 'personal_assistant.plan.owner.work'
+} as const satisfies Record<PlanCardData['owner'], string>
+
+const execution = {
+  remind: 'personal_assistant.plan.execution.remind',
+  work: 'personal_assistant.plan.execution.work',
+  coordinate: 'personal_assistant.plan.execution.coordinate'
+} as const satisfies Record<PlanCardData['execution'], string>
+
+const delivery = {
+  always: 'personal_assistant.plan.delivery.always',
+  conditional: 'personal_assistant.plan.delivery.conditional',
+  silent: 'personal_assistant.plan.delivery.silent'
+} as const satisfies Record<PlanCardData['delivery'], string>
+
+const awareness = {
+  lookup: 'personal_assistant.plan.awareness.lookup',
+  next_turn: 'personal_assistant.plan.awareness.next_turn',
+  wake: 'personal_assistant.plan.awareness.wake'
+} as const satisfies Record<PlanCardData['awareness'], string>
+
+const blockers = {
+  unavailable: 'personal_assistant.plan.unavailable',
+  binding: 'personal_assistant.plan.binding_unavailable',
+  observation: 'personal_assistant.plan.observation_pending'
+} as const satisfies Record<NonNullable<PlanCardData['blocker']>, string>
+
+function planTime(value: string | number, timezone: string, language: string) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return undefined
+  const options = { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone } as const
+  try {
+    return new Intl.DateTimeFormat(language, options).format(date)
+  } catch {
+    return undefined
+  }
+}
+
+type Draft = { base: PlanCardData; timezone: string; schedule: ScheduleFormState }
+
+function draftFor(plan: PlanCardData): Draft {
+  return { base: plan, timezone: plan.timezone, schedule: { ...triggerToFormState(plan.trigger), timeoutMinutes: '' } }
+}
+
+function patchFor(draft: Draft): EditPatch | undefined {
+  const { base, schedule } = draft
+  const timezone = draft.timezone.trim()
+  if (!timezone || timezone.length > 120) return undefined
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: timezone })
+  } catch {
+    return undefined
+  }
+
+  const patch: EditPatch = timezone === base.timezone ? {} : { timezone }
+  if (!scheduleInputsEqual(schedule, draftFor(base).schedule)) {
+    const parsed = formStateToTrigger(schedule)
+    if (!parsed) return undefined
+    const preserved = preserveCompatibleTriggerMetadata(base.trigger, parsed)
+    const trigger = preserved.kind === 'cron' ? { ...preserved, timezone } : preserved
+    if (!triggersEqual(base.trigger, trigger)) patch.trigger = trigger
+  }
+  return patch
+}
+
+function RunDetail({ label, value }: { label: string; value: string }) {
+  const id = useId()
+  return (
+    <>
+      <dt id={id}>{label}</dt>
+      <dd className="tabular-nums" aria-labelledby={id}>
+        {value}
+      </dd>
+    </>
+  )
+}
+
+type PlanCardProps = {
+  plan: PlanCardData
+  reference?: string
+  onRefresh?: () => Promise<void>
+  pendingRuns?: Map<string, RunRequest>
+}
+
+export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardProps) {
+  const { t, i18n } = useTranslation()
+  const invalidate = useInvalidateCache()
+  const refresh = onRefresh ?? (() => invalidate('/pa/schedules'))
+  const titleId = useId()
+  const instructionId = useId()
+  const busyRef = useRef(false)
+  const localRuns = useRef(new Map<string, RunRequest>())
+  const runRequests = pendingRuns ?? localRuns.current
+  const [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState<'conflict' | 'failed' | 'unavailable'>()
+  const [runRequested, setRunRequested] = useState(false)
+  const [draft, setDraft] = useState<Draft>()
+  const [conflictRevision, setConflictRevision] = useState<number>()
+  const [removeRevision, setRemoveRevision] = useState<number>()
+  const [invalid, setInvalid] = useState(false)
+  const planActions = plan.actions
+  const pendingRun = runRequests.get(plan.id)
+  const language = i18n.resolvedLanguage ?? i18n.language
+  const numbers = new Intl.NumberFormat(language)
+  const when = (value: string | number) => planTime(value, plan.timezone, language)
+  const summary =
+    plan.trigger.kind === 'once' ? (when(plan.trigger.at) ?? t('common.none')) : getTriggerSummary(plan.trigger, t)
+  const staleDraft = !!draft && (draft.base.revision !== plan.revision || conflictRevision === draft.base.revision)
+  const canReview = !!draft && draft.base.revision !== plan.revision
+  const removeStale = removeRevision !== undefined && removeRevision !== plan.revision
+  const issueText =
+    issue === 'conflict'
+      ? t('personal_assistant.plan.conflict')
+      : issue === 'unavailable'
+        ? t('personal_assistant.plan.unavailable')
+        : t('personal_assistant.plan.action_error')
+
+  async function change(request: Change): Promise<boolean> {
+    if (busyRef.current || !planActions.includes(request.action)) return false
+    busyRef.current = true
+    setBusy(true)
+    setIssue(undefined)
+    setRunRequested(false)
+    if (request.action === 'run') runRequests.set(plan.id, request)
+    try {
+      await ipcApi.request('ai.pa.schedule.change', request)
+      if (request.action === 'run') {
+        runRequests.delete(plan.id)
+        setRunRequested(true)
+      }
+      return true
+    } catch (error) {
+      const code = error instanceof IpcError ? error.code : undefined
+      if (code === 'CONFLICT') {
+        setIssue('conflict')
+        if (request.action === 'edit') setConflictRevision(request.expectedRevision)
+      } else if (code === 'NOT_FOUND' || code === 'RESOURCE_LOCKED' || code === IpcErrorCode.FORBIDDEN_SENDER) {
+        setIssue('unavailable')
+      } else {
+        setIssue('failed')
+      }
+      if (
+        request.action === 'run' &&
+        code &&
+        [
+          'CONFLICT',
+          'NOT_FOUND',
+          'RESOURCE_LOCKED',
+          IpcErrorCode.FORBIDDEN_SENDER,
+          IpcErrorCode.VALIDATION_FAILED,
+          IpcErrorCode.ROUTE_NOT_FOUND
+        ].includes(code)
+      ) {
+        runRequests.delete(plan.id)
+      }
+      return false
+    } finally {
+      await refresh().catch(() => undefined)
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  function run() {
+    if (busyRef.current) return
+    void change(
+      pendingRun ?? {
+        action: 'run',
+        id: plan.id,
+        expectedRevision: plan.revision,
+        operationId: crypto.randomUUID()
+      }
+    )
+  }
+
+  function save(event: FormEvent) {
+    event.preventDefault()
+    if (!draft || staleDraft) return
+    const patch = patchFor(draft)
+    if (!patch) {
+      setInvalid(true)
+      return
+    }
+    if (!Object.keys(patch).length) {
+      setDraft(undefined)
+      return
+    }
+    void change({ id: plan.id, action: 'edit', expectedRevision: draft.base.revision, patch }).then((saved) => {
+      if (saved) setDraft(undefined)
+    })
+  }
+
+  function review(keep: boolean) {
+    if (!draft) return
+    const latest = draftFor(plan)
+    if (keep) {
+      const base = draftFor(draft.base)
+      if (draft.timezone !== base.timezone) latest.timezone = draft.timezone
+      if (!scheduleInputsEqual(draft.schedule, base.schedule)) latest.schedule = draft.schedule
+    }
+    setDraft(latest)
+    setConflictRevision(undefined)
+    setIssue(undefined)
+  }
+
+  return (
+    <article
+      aria-labelledby={titleId}
+      aria-describedby={instructionId}
+      data-ui="personal-assistant.plan-card"
+      data-plan-ref={plan.id}
+      className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 id={titleId} className="min-w-0 text-sm font-medium">
+          {t(execution[plan.execution])}
+          {reference ? <span className="ml-2 font-mono text-xs text-muted-foreground">{reference}</span> : null}
+        </h3>
+        <span className="text-xs text-muted-foreground">{t(states[plan.state])}</span>
+      </div>
+      <p
+        id={instructionId}
+        dir="auto"
+        className="max-h-40 overflow-auto text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {plan.instruction}
+      </p>
+      <dl
+        aria-live="polite"
+        className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm [&_dd]:break-words [&_dt]:break-words [&_dt]:text-muted-foreground">
+        <dt>{t('personal_assistant.plan.owner.label')}</dt>
+        <dd>{t(owners[plan.owner])}</dd>
+        {plan.target ? (
+          <>
+            <dt>{t('personal_assistant.plan.target')}</dt>
+            <dd>{plan.target.name}</dd>
+          </>
+        ) : null}
+        {plan.sources.length ? (
+          <>
+            <dt>{t('personal_assistant.plan.sources')}</dt>
+            <dd>
+              <ul>
+                {plan.sources.map((source) => (
+                  <li key={source.ref}>{source.name}</li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        ) : null}
+        <dt>{t('agent.tasks.frequency.label')}</dt>
+        <dd>{summary}</dd>
+        <dt>{t('personal_assistant.plan.timezone')}</dt>
+        <dd>{plan.timezone}</dd>
+        <dt>{t('personal_assistant.plan.awareness.label')}</dt>
+        <dd>{t(awareness[plan.awareness])}</dd>
+        <dt>{t('personal_assistant.plan.delivery.label')}</dt>
+        <dd>
+          {t(delivery[plan.delivery])}
+          {plan.delivery === 'conditional' && plan.condition ? <p dir="auto">{plan.condition}</p> : null}
+        </dd>
+        <RunDetail
+          label={t('agent.tasks.nextRun')}
+          value={plan.state === 'active' && plan.nextRun ? (when(plan.nextRun) ?? t('common.none')) : t('common.none')}
+        />
+        {plan.firstObservedAt !== undefined ? (
+          <RunDetail
+            label={t('personal_assistant.plan.first_observed')}
+            value={when(plan.firstObservedAt) ?? t('common.none')}
+          />
+        ) : null}
+        <RunDetail label={t('agent.tasks.runSummary.running')} value={numbers.format(plan.runningCount)} />
+        <RunDetail label={t('personal_assistant.plan.queued')} value={numbers.format(plan.queuedCount)} />
+        <RunDetail label={t('personal_assistant.plan.missed')} value={numbers.format(plan.missedCount)} />
+      </dl>
+      {plan.blocker ? <Alert type="warning" message={t(blockers[plan.blocker])} /> : null}
+      {pendingRun && !busy ? <Alert type="warning" message={t('personal_assistant.plan.run_unknown')} /> : null}
+      {issue && !pendingRun && !draft && removeRevision === undefined ? (
+        <Alert type="error" message={issueText} />
+      ) : null}
+      {runRequested ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t('personal_assistant.plan.run_requested')}
+        </p>
+      ) : null}
+      {planActions.length ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {planActions.includes('edit') ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setDraft(draftFor(plan))
+                setConflictRevision(undefined)
+                setIssue(undefined)
+                setInvalid(false)
+              }}>
+              {t('common.edit')}
+            </Button>
+          ) : null}
+          {planActions.includes('pause') ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void change({
+                  id: plan.id,
+                  expectedRevision: plan.revision,
+                  action: 'pause'
+                })
+              }>
+              {t('agent.tasks.pause')}
+            </Button>
+          ) : null}
+          {planActions.includes('resume') ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void change({
+                  id: plan.id,
+                  expectedRevision: plan.revision,
+                  action: 'resume'
+                })
+              }>
+              {t('agent.tasks.resume')}
+            </Button>
+          ) : null}
+          {planActions.includes('run') ? (
+            <Button size="sm" variant="outline" disabled={busy} onClick={run}>
+              {pendingRun && !busy ? t('common.retry') : t('scheduledTasks.runNow')}
+            </Button>
+          ) : null}
+          {planActions.includes('remove') ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setIssue(undefined)
+                setRemoveRevision(plan.revision)
+              }}>
+              {t('personal_assistant.plan.remove')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {draft ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !busyRef.current) {
+              setDraft(undefined)
+              setIssue(undefined)
+            }
+          }}>
+          <DialogContent
+            size="compact"
+            className="flex max-h-[calc(100dvh-2rem)] flex-col"
+            guardDismiss={busy}
+            closeOnOverlayClick={false}
+            closeLabel={t('common.close')}>
+            <DialogHeader className="shrink-0">
+              <DialogTitle>{t('personal_assistant.plan.edit')}</DialogTitle>
+              <DialogDescription className="max-h-24 overflow-auto [overflow-wrap:anywhere]">
+                {plan.instruction}
+              </DialogDescription>
+            </DialogHeader>
+            <form className="-m-1 flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-1" onSubmit={save}>
+              <PlanScheduleFields
+                draft={draft}
+                disabled={busy}
+                invalid={invalid}
+                onChange={(next) => {
+                  setDraft(next)
+                  setInvalid(false)
+                }}
+              />
+              {staleDraft ? (
+                <Alert type="error">
+                  <p>{t('personal_assistant.plan.conflict')}</p>
+                  {canReview ? (
+                    <>
+                      <p className="mt-2">
+                        {summary} · {plan.timezone}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button type="button" size="sm" variant="outline" onClick={() => review(true)}>
+                          {t('personal_assistant.project.keep_edits')}
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => review(false)}>
+                          {t('personal_assistant.project.use_latest')}
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => void refresh()}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                </Alert>
+              ) : issue ? (
+                <Alert type="error" message={issueText} />
+              ) : null}
+              <Button type="submit" className="self-end" disabled={busy || staleDraft || !planActions.includes('edit')}>
+                {t('common.save')}
+              </Button>
+            </form>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+      {removeRevision !== undefined ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setRemoveRevision(undefined)
+              setIssue(undefined)
+            }
+          }}
+          title={t('personal_assistant.plan.remove_title')}
+          description={t('personal_assistant.plan.remove_help')}
+          content={
+            removeStale || issue ? (
+              <Alert type="error" message={removeStale ? t('personal_assistant.plan.conflict') : issueText} />
+            ) : undefined
+          }
+          confirmText={t('personal_assistant.plan.remove')}
+          cancelText={t('common.cancel')}
+          destructive
+          confirmDisabled={removeStale || issue === 'conflict' || !planActions.includes('remove')}
+          onConfirm={() => change({ id: plan.id, expectedRevision: removeRevision, action: 'remove' })}
+        />
+      ) : null}
+    </article>
+  )
+}
+
+const kindKeys = {
+  hourly: 'agent.tasks.schedule.hourly',
+  daily: 'agent.tasks.schedule.daily',
+  weekdays: 'agent.tasks.schedule.weekdaysOnly',
+  weekly: 'agent.tasks.schedule.weekly',
+  interval: 'agent.tasks.schedule.interval',
+  once: 'agent.tasks.schedule.once',
+  cron: 'agent.tasks.schedule.cron'
+} as const satisfies Record<ScheduleKind, string>
+
+function PlanScheduleFields({
+  draft,
+  disabled,
+  invalid,
+  onChange
+}: {
+  draft: Draft
+  disabled: boolean
+  invalid: boolean
+  onChange: (draft: Draft) => void
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  const { schedule } = draft
+  const update = (fields: Partial<ScheduleFormState>) => onChange({ ...draft, schedule: { ...schedule, ...fields } })
+  const valueLabel =
+    schedule.kind === 'cron'
+      ? t('agent.tasks.schedule.cron')
+      : schedule.kind === 'interval'
+        ? t('agent.tasks.schedule.intervalMinutes')
+        : t('agent.tasks.schedule.time')
+
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor={`${id}-timezone`}>{t('personal_assistant.plan.timezone')}</FieldLabel>
+        <Input
+          id={`${id}-timezone`}
+          value={draft.timezone}
+          disabled={disabled}
+          maxLength={120}
+          onChange={(event) => onChange({ ...draft, timezone: event.target.value })}
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={`${id}-kind`}>{t('agent.tasks.frequency.label')}</FieldLabel>
+        <Select
+          disabled={disabled}
+          value={schedule.kind}
+          onValueChange={(next) => {
+            onChange({ ...draft, schedule: scheduleForKind(next as ScheduleKind, schedule) })
+          }}>
+          <SelectTrigger id={`${id}-kind`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(Object.keys(kindKeys) as ScheduleKind[]).map((kind) => (
+              <SelectItem key={kind} value={kind}>
+                {t(kindKeys[kind])}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      {schedule.kind === 'weekly' ? (
+        <Field>
+          <FieldLabel htmlFor={`${id}-weekday`}>{t('agent.tasks.schedule.weekday')}</FieldLabel>
+          <Select disabled={disabled} value={schedule.weekday} onValueChange={(weekday) => update({ weekday })}>
+            <SelectTrigger id={`${id}-weekday`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {['1', '2', '3', '4', '5', '6', '0'].map((day) => (
+                <SelectItem key={day} value={day}>
+                  {getWeekdayLabel(day, t)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      ) : null}
+      {schedule.kind === 'once' ? (
+        <Field role="group" aria-labelledby={`${id}-once`}>
+          <FieldLabel id={`${id}-once`}>{t('personal_assistant.plan.once_device_time')}</FieldLabel>
+          <DateTimePicker
+            value={parseScheduleDate(schedule.value) ?? null}
+            granularity="minute"
+            format="yyyy-MM-dd HH:mm"
+            placeholder={t('agent.tasks.oncePlaceholder')}
+            disabled={disabled}
+            labels={{ hour: t('agent.tasks.schedule.hour'), minute: t('agent.tasks.schedule.minute') }}
+            onChange={(date) => update({ value: date?.toISOString() ?? '' })}
+          />
+        </Field>
+      ) : schedule.kind !== 'hourly' ? (
+        <Field>
+          <FieldLabel htmlFor={`${id}-value`}>{valueLabel}</FieldLabel>
+          <Input
+            id={`${id}-value`}
+            type={schedule.kind === 'interval' ? 'number' : 'text'}
+            min={schedule.kind === 'interval' ? 1 : undefined}
+            value={schedule.value}
+            disabled={disabled}
+            onChange={(event) => update({ value: event.target.value })}
+          />
+        </Field>
+      ) : null}
+      {invalid ? <Alert type="error" message={t('agent.tasks.error.triggerInvalid')} /> : null}
+    </>
+  )
+}
+
+export function PlansButton({ workspaceId }: { workspaceId?: string }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return (
+    <PlanCardsDialog
+      open={open}
+      onOpenChange={setOpen}
+      workspaceId={workspaceId}
+      trigger={
+        <Button
+          variant="ghost"
+          size="icon-navbar"
+          aria-label={t('personal_assistant.plan.list')}
+          className="shrink-0 text-muted-foreground">
+          <CalendarClock aria-hidden />
+        </Button>
+      }
+    />
+  )
+}
+
+export function PlanCardsDialog({
+  open,
+  onOpenChange,
+  trigger,
+  workspaceId
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  trigger: ReactElement
+  workspaceId?: string
+}) {
+  const { t } = useTranslation()
+  const pendingRuns = useRef(new Map<string, RunRequest>())
+  const { data, error, isLoading, refetch } = useQuery('/pa/schedules', {
+    enabled: open,
+    query: workspaceId === undefined ? undefined : { workspaceId },
+    swrOptions: { revalidateOnMount: true, keepPreviousData: false, dedupingInterval: 0 }
+  })
+  const refresh = async () => {
+    await refetch().catch(() => undefined)
+  }
+  const byInstruction = Map.groupBy(data ?? [], (plan) => plan.instruction)
+  useDataChange(open ? '/pa/schedules' : [], () => void refresh())
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <Tooltip content={t('personal_assistant.plan.list')} asChild>
+        <DialogTrigger asChild>{trigger}</DialogTrigger>
+      </Tooltip>
+      <DialogContent size="lg" className="flex max-h-[calc(100dvh-2rem)] flex-col" closeLabel={t('common.close')}>
+        <DialogHeader>
+          <DialogTitle>{t('personal_assistant.plan.list')}</DialogTitle>
+          <DialogDescription>{t('personal_assistant.plan.list_help')}</DialogDescription>
+        </DialogHeader>
+        {error ? (
+          <Alert
+            type="error"
+            message={t('personal_assistant.plan.load_error')}
+            action={
+              <Button size="sm" variant="outline" onClick={() => void refresh()}>
+                {t('common.retry')}
+              </Button>
+            }
+          />
+        ) : isLoading || !data ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t('common.loading')}
+          </p>
+        ) : data.length ? (
+          <div className="-m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1">
+            {data.map((plan) => {
+              const matching = byInstruction.get(plan.instruction) ?? []
+              const short = plan.id.slice(-8)
+              const reference =
+                matching.length > 1
+                  ? `#${matching.some((item) => item.id !== plan.id && item.id.endsWith(short)) ? plan.id : short}`
+                  : undefined
+              return (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  reference={reference}
+                  onRefresh={refresh}
+                  pendingRuns={pendingRuns.current}
+                />
+              )
+            })}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t('personal_assistant.plan.empty')}</p>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}

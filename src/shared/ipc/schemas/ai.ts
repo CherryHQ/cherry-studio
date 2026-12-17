@@ -61,6 +61,7 @@ import {
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
+import { type PlanCardData, PlanChangeInputSchema } from '@shared/data/api/schemas/paSchedules'
 import { CreateManagedProjectSchema, type ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
@@ -517,6 +518,10 @@ export const aiRequestSchemas = {
 
   // ── Streaming chat (AiStreamManager) ──
   // Requests are R→M; the produced chunk/done/error events ride the AiEventSchemas block below.
+  'ai.pa.schedule.change': defineRoute({
+    input: PlanChangeInputSchema,
+    output: z.custom<PlanCardData>().nullable()
+  }),
   'ai.personal_assistant.projects.create': defineRoute({
     input: CreateManagedProjectSchema,
     output: z.custom<ProjectScope>()

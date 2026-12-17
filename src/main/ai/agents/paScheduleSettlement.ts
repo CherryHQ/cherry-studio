@@ -20,6 +20,7 @@ import type { UserMessage } from '../agentSession/coordinatorPublication'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
 import { wakeSettledOwner } from './paScheduleAwareness'
 import { hasScheduledWorkTx } from './paScheduledWork'
+import { notifyPaPlanCards } from './paScheduleNotifications'
 import { completePaObservationTx, priorPaObservationTx } from './paScheduleObservation'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
@@ -260,6 +261,7 @@ export function settleReadyPaReminder(reportSessionId: string): boolean {
     return changed ? runs.getManagedRunTx(tx, run.id) : null
   })
   if (result) {
+    notifyPaPlanCards(result.taskId)
     publishCoordinatorEvent({ kind: 'schedule', sessionId: reportSessionId, ref: reportSessionId })
     wakeSettledOwner(result)
   }

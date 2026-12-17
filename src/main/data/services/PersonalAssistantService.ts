@@ -172,6 +172,12 @@ class PersonalAssistantService {
     if (update?.renamed) effects.push(...update.effects)
     if (resumed) application.getExisting('AgentSessionDeliveryService')?.kick()
     if (scheduleIds.length) jobs?.syncRecoveredProjectPlans(scheduleIds)
+    if (jobs?.isPaSchedulingEnabled() && (update?.renamed || scheduleIds.length > 0))
+      effects.push({
+        endpoint: '/pa/schedules',
+        kind: 'projection',
+        ...(!update?.renamed && { entityIds: scheduleIds })
+      })
     effects.push(
       { endpoint: '/pa/conversation' },
       { endpoint: '/pa/works', kind: 'projection' },
@@ -212,65 +218,78 @@ class PersonalAssistantService {
     return this.ensureCoordinator(workspaceId)
   }
 
+  /** The plan writer provisions the same M2 identity in its own transaction. */
+  ensureProjectCoordinatorTx(tx: DbOrTx, workspaceId: string) {
+    const result = this.ensureCoordinatorTx(tx, workspaceId)
+    return () => this.notifyCoordinatorCreated(result, workspaceId)
+  }
+
   private ensureCoordinator(workspaceId?: string): PersonalAssistantBinding {
+    const result = application.get('DbService').withWriteTx((tx) => this.ensureCoordinatorTx(tx, workspaceId))
+    this.notifyCoordinatorCreated(result, workspaceId)
+    return result.binding
+  }
+
+  private ensureCoordinatorTx(tx: DbOrTx, workspaceId?: string) {
     const role = BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
     const ensureInput = buildBuiltinAgentEnsureInput(
       role,
       parseBuiltinAgentDefaults(role, { ...definition, name: t('agent.builtin.personal_assistant.name') })
     )
-    const result = application.get('DbService').withWriteTx((tx) => {
-      if (workspaceId === undefined) {
-        const existing = this.getGlobalBindingTx(tx)
-        if (existing) return { binding: existing }
-      } else {
-        const project = readProjectTx(tx, workspaceId)
-        if (project.scope.binding === 'needs_repair')
-          throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Project')
-        if (project.agentId && project.mainSessionId)
-          return { binding: { agentId: project.agentId, mainSessionId: project.mainSessionId } }
-        if (project.state !== 'active') throw DataApiErrorFactory.resourceLocked('Project', workspaceId, project.state)
-        workspaces.assertWorkspaceCanEnableProject(workspaceId)
-        const global = this.readGlobalBinding(tx, 'empty')
-        if (global) {
-          const selected = tx
-            .select({ model: agentTable.model })
-            .from(agentTable)
-            .where(eq(agentTable.id, global.agentId))
-            .get()
-          if (isUniqueModelId(selected?.model)) ensureInput.preferredModelId = selected.model
-        }
+    if (workspaceId === undefined) {
+      const existing = this.getGlobalBindingTx(tx)
+      if (existing) return { binding: existing }
+    } else {
+      const project = readProjectTx(tx, workspaceId)
+      if (project.scope.binding === 'needs_repair')
+        throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Project')
+      if (project.agentId && project.mainSessionId)
+        return { binding: { agentId: project.agentId, mainSessionId: project.mainSessionId } }
+      if (project.state !== 'active') throw DataApiErrorFactory.resourceLocked('Project', workspaceId, project.state)
+      workspaces.assertWorkspaceCanEnableProject(workspaceId)
+      const global = this.readGlobalBinding(tx, 'empty')
+      if (global) {
+        const selected = tx
+          .select({ model: agentTable.model })
+          .from(agentTable)
+          .where(eq(agentTable.id, global.agentId))
+          .get()
+        if (isUniqueModelId(selected?.model)) ensureInput.preferredModelId = selected.model
       }
-      const { agent } = agentService.ensureBuiltinAgentTx(tx, ensureInput, { createScopedIdentity: true })
-      const mainSessionId = uuidv4()
-      agentSessionService.createTx(
-        tx,
-        mainSessionId,
-        {
-          agentId: agent.id,
-          name: '',
-          workspace:
-            workspaceId === undefined
-              ? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
-              : { type: AGENT_WORKSPACE_TYPE.USER, workspaceId }
-        },
-        { type: 'conversation', purpose: 'coordinator' }
-      )
-      const binding = { agentId: agent.id, mainSessionId }
-      if (workspaceId === undefined)
-        tx.insert(personalAssistantTable)
-          .values({ scope: 'global', ...binding })
-          .run()
-      else tx.update(projects).set(binding).where(eq(projects.workspaceId, workspaceId)).run()
-      return { binding, agent }
-    })
-
-    if (result.agent) {
-      agentService.emitAgentCreated(result.agent)
-      agentSessionService.notifyReadModelChange([result.binding.mainSessionId], 'membership')
-      if (workspaceId !== undefined)
-        notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }])
     }
-    return result.binding
+    const { agent } = agentService.ensureBuiltinAgentTx(tx, ensureInput, { createScopedIdentity: true })
+    const mainSessionId = uuidv4()
+    agentSessionService.createTx(
+      tx,
+      mainSessionId,
+      {
+        agentId: agent.id,
+        name: '',
+        workspace:
+          workspaceId === undefined
+            ? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+            : { type: AGENT_WORKSPACE_TYPE.USER, workspaceId }
+      },
+      { type: 'conversation', purpose: 'coordinator' }
+    )
+    const binding = { agentId: agent.id, mainSessionId }
+    if (workspaceId === undefined)
+      tx.insert(personalAssistantTable)
+        .values({ scope: 'global', ...binding })
+        .run()
+    else tx.update(projects).set(binding).where(eq(projects.workspaceId, workspaceId)).run()
+    return { binding, agent }
+  }
+
+  private notifyCoordinatorCreated(
+    result: ReturnType<PersonalAssistantService['ensureCoordinatorTx']>,
+    workspaceId?: string
+  ): void {
+    if (!result.agent) return
+    agentService.emitAgentCreated(result.agent)
+    agentSessionService.notifyReadModelChange([result.binding.mainSessionId], 'membership')
+    if (workspaceId !== undefined)
+      notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }])
   }
 
   private readGlobalBinding(db: DbOrTx, invalid: 'error' | 'empty' = 'error'): PersonalAssistantBinding | undefined {

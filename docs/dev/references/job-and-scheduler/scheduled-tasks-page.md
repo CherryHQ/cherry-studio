@@ -17,6 +17,9 @@ sources:
   - src/main/data/services/AgentTaskRunService.ts
   - src/main/data/services/NotificationRecordService.ts
   - src/main/ai/agents/paScheduleAvailability.ts
+  - src/main/ai/agents/paScheduleManagement.ts
+  - src/main/data/api/handlers/paSchedules.ts
+  - src/renderer/pages/personalAssistant/PlanCard.tsx
   - src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts
 ---
 
@@ -75,7 +78,11 @@ Creation, pause, resume, explicit execution, editing, and deletion use the exist
 
 The [remote Task API](../../../../packages/remote-protocol/README.md#task-queries) reads these same business owners through an independent public schema. Its run status preserves queued work and pending cancellation, while desktop logs retain their existing presentation. No second task store is maintained.
 
-Personal Assistant plan execution is available only in an [explicitly isolated development profile](../../contrib/development.md#start). The profile supports linking a single Workspace file as a live source from an active project in Personal Assistant. Managed plans have a separate [execution lifecycle](./overview.md#handler-owned-schedules). The ordinary task and job APIs exclude these records before counting and pagination. Remote task lists, details and run logs apply the same filtering. Linked conversations retain their regular Work entry. While a plan reserves a conversation for execution, another schedule cannot reserve it for reuse. Several plans can report to the same coordinator.
+Personal Assistant plan execution is available only in an [explicitly isolated development profile](../../contrib/development.md#start). The profile supports linking a single Workspace file as a live source from an active project in Personal Assistant.
+
+Ask Personal Assistant to schedule a reminder, check or delegated task. Open **Plans** to inspect saved instructions, execution target, time zone and delivery settings. Select a project to narrow the list. You can edit timing, pause, resume, run now or remove a plan, subject to the actions on the current card. A run request acknowledges acceptance. Check running, queued and missed counts separately. Removing a plan keeps its conversation and earlier deliveries.
+
+Managed plans have a separate [execution lifecycle](./overview.md#handler-owned-schedules). The ordinary task and job APIs exclude these records before counting and pagination. Remote task lists, details and run logs apply the same filtering. Linked conversations retain their regular Work entry. While a plan reserves a conversation for execution, another schedule cannot reserve it for reuse. Several plans can report to the same coordinator.
 
 ## Shortcut upgrades
 

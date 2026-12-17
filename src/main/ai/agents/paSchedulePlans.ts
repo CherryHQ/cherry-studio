@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto'
 
+import { and, eq, isNotNull, sql } from 'drizzle-orm'
+
 import { application } from '@application'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import type { DbOrTx } from '@data/db/types'
 import { readMaterialSourcePartsTx } from '@data/services/assistantMaterials'
+import { readProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { selectedProjectTx } from '@main/ai/agentSession/coordinatorProjects'
 import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
@@ -19,6 +24,7 @@ import {
   readPaPlan
 } from '@shared/data/api/schemas/paSchedules'
 
+import { notifyPaPlanCards } from './paScheduleNotifications'
 import { firstPaObservedAtTx } from './paScheduleObservation'
 import {
   assertPaPlanScopeTx,
@@ -42,6 +48,25 @@ function unavailable(): never {
 
 function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+}
+
+function readPaPlanCountsTx(tx: DbOrTx, id: string, revision: number) {
+  const run = agentTaskRunTable
+  const totals = tx
+    .select({
+      queuedCount: sql<number>`coalesce(sum(case when ${run.status} = 'queued' and ${run.planRevision} = ${revision} then 1 else 0 end), 0)`,
+      runningCount: sql<number>`coalesce(sum(case when ${run.status} = 'running' then 1 else 0 end), 0)`,
+      missedCount: sql<number>`coalesce(sum(case when ${run.status} = 'missed' then coalesce(${run.missedCount}, 1) else 0 end), 0)`
+    })
+    .from(run)
+    .where(and(eq(run.taskId, id), isNotNull(run.planRevision)))
+    .get()
+  return totals ?? { queuedCount: 0, runningCount: 0, missedCount: 0 }
+}
+
+export function paPlanActions(schedule: JobScheduleSnapshot, available: boolean): PlanCardData['actions'] {
+  if (!available) return schedule.enabled ? ['pause', 'remove'] : ['remove']
+  return schedule.enabled ? ['edit', 'pause', 'run', 'remove'] : ['edit', 'resume', 'remove']
 }
 
 export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPlan): PlanCardData {
@@ -71,9 +96,12 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
     trigger: schedule.trigger,
     nextRun: schedule.nextRun,
     firstObservedAt,
+    actions: paPlanActions(schedule, available),
+    ...readPaPlanCountsTx(tx, schedule.id, revision),
     state: missed ? 'missed' : paused ? 'paused' : available ? (completed ? 'completed' : 'active') : 'blocked',
-    blocker:
-      !available && !paused
+    blocker: paused
+      ? undefined
+      : !available
         ? 'binding'
         : plan.observeOnCreate && firstObservedAt === undefined
           ? 'observation'
@@ -110,8 +138,10 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     input.deadline
   ])
   const jobManager = application.get('JobManager')
+  if (application.getExisting('AiStreamManager')?.isWriteQuiesced)
+    throw DataApiErrorFactory.resourceLocked('Plan', input.id ?? scheduleName, 'paused write operations')
   const result = application.get('DbService').withWriteTx((tx) => {
-    const owners = resolveOwnersTx(tx, origin, input, selectedProjectTx(tx, origin))
+    const selected = selectedProjectTx(tx, origin)
     const existing = input.id
       ? schedules.getByIdTx(tx, input.id)
       : schedules.getByTypeAndNameTx(tx, AGENT_TASK, scheduleName)
@@ -119,6 +149,17 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
 
     if (existing && !prior) unavailable()
     if (input.id && !prior) unavailable()
+    const notifyCoordinatorCreated =
+      !existing &&
+      selected !== undefined &&
+      ((input.owner === 'project' &&
+        input.workspaceId === selected &&
+        !(input.target?.kind === 'coordinator' && input.target.workspaceId !== undefined)) ||
+        (input.execution === 'coordinate' && !input.target && input.workspaceId === selected)) &&
+      readProjectTx(tx, selected).scope.binding === 'unbound'
+        ? pa.ensureProjectCoordinatorTx(tx, selected)
+        : undefined
+    const owners = resolveOwnersTx(tx, origin, input, selected)
     if (
       prior &&
       (prior.removed ||
@@ -131,7 +172,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     if (!input.id && existing && prior) {
       if (prior.intentDigest !== fingerprint) conflict()
       if (!verifyPaPlanTx(tx, existing, prior)) unavailable()
-      return { card: toPlanCard(tx, existing, prior), rearm: false }
+      return { card: toPlanCard(tx, existing, prior), rearm: false, changed: false }
     }
     if (prior && prior.revision !== input.expectedRevision) conflict()
     if (prior && existing && !verifyPaPlanTx(tx, existing, prior)) unavailable()
@@ -212,8 +253,10 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     }
     const schedule = schedules.getByIdTx(tx, id)
     if (!schedule) unavailable()
-    return { card: toPlanCard(tx, schedule, plan), rearm }
+    return { card: toPlanCard(tx, schedule, plan), rearm, changed: true, notifyCoordinatorCreated }
   })
+  result.notifyCoordinatorCreated?.()
   if (result.rearm) jobManager.syncJobScheduleTimerById(result.card.id)
+  if (result.changed) notifyPaPlanCards(result.card.id, input.id ? 'projection' : 'membership')
   return result.card
 }

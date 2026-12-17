@@ -20,6 +20,7 @@ import type { AssistantConversation, AssistantEntry, WorkCardData } from '@share
 import { LinkedConversations } from './LinkedConversations'
 import { PersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'
+import { PlansButton } from './PlanCard'
 import { ProjectScopePicker, ProjectSettings } from './ProjectSettings'
 import { useProjectScopes, workspaceLabel } from './useProjectScopes'
 import { AttachmentButtons, WorkCard, WorkDetails, workStatusKeys } from './WorkCard'
@@ -281,6 +282,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
               </Button>
             }
           />
+          {data.schedulingEnabled === true ? <PlansButton workspaceId={workspaceId} /> : null}
           <Tooltip content={t('personal_assistant.link.open')} asChild>
             <Button
               variant="ghost"

@@ -41,6 +41,7 @@ import {
   deleteRunSession
 } from './agentTaskRunRetentionJobHandler'
 import { convertHeartbeatSchedules, isRetiredHeartbeatPrompt } from './heartbeatConversion'
+import { listPaPlans } from './paScheduleManagement'
 import { savePaPlan } from './paSchedulePlans'
 import { recoverPaPlans, syncRecoveredProjectPlans, updateProjectPlanTimersTx } from './paScheduleRecovery'
 import { readManagedScheduleTx, requireScheduledScopeTx } from './paScheduleRuns'
@@ -217,6 +218,10 @@ export class AgentJobsService extends BaseService {
   readonly requireScheduledScopeTx = requireScheduledScopeTx
   readonly updateProjectPlanTimersTx = updateProjectPlanTimersTx
   readonly syncRecoveredProjectPlans = syncRecoveredProjectPlans
+
+  listPaPlans(workspaceId?: string): PlanCardData[] {
+    return listPaPlans(workspaceId)
+  }
 
   savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData {
     if (this.isShuttingDown || application.get('JobManager').isQuiesced)

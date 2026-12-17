@@ -18,6 +18,7 @@ import type { JobScheduleSnapshot, TimeTrigger } from '@shared/data/api/schemas/
 import { PA_PLAN_METADATA_KEY, type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 
+import { notifyPaPlanCards } from './paScheduleNotifications'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { nextPaScheduleOccurrence, registerRunTx } from './paScheduleRuns'
 
@@ -70,15 +71,15 @@ function recordMissesTx(
   row: NonNullable<ReturnType<typeof protectedSchedule>>,
   until: number,
   reason: MissReason
-): void {
+): boolean {
   const { schedule, trigger, plan } = row
-  if (schedule.nextRun === null) return
+  if (schedule.nextRun === null) return false
   const start = Date.parse(schedule.nextRun)
-  if (!Number.isFinite(start)) return
+  if (!Number.isFinite(start)) return false
   const agentId = plan.targetAgentId ?? pa.getCoordinatorBindingTx(tx, plan.reportSessionId)?.agentId
-  if (!agentId) return
+  if (!agentId) return false
   const { count, next } = elapsedOccurrences(trigger, start, until)
-  if (count === 0) return
+  if (count === 0) return false
   tx.insert(runs)
     .values({
       taskId: schedule.id,
@@ -96,6 +97,7 @@ function recordMissesTx(
 
   schedules.setNextRunTx(tx, schedule.id, next)
   if (trigger.kind === 'once') schedules.setMetadataTx(tx, schedule.id, { ...schedule.metadata, paMissedOnceAt: start })
+  return true
 }
 
 function finishPauseWindowTx(
@@ -103,22 +105,24 @@ function finishPauseWindowTx(
   row: NonNullable<ReturnType<typeof protectedSchedule>>,
   until: number,
   reason: MissReason
-): void {
-  recordMissesTx(tx, row, until, reason)
+): boolean {
+  const changed = recordMissesTx(tx, row, until, reason)
   const saved = schedules.getByIdTx(tx, row.schedule.id)
-  if (!saved) return
+  if (!saved) return changed
   const metadata = { ...saved.metadata }
   if (saved.nextRun !== null && Date.parse(saved.nextRun) < until) metadata.paPauseWindow = { until, reason }
   else delete metadata.paPauseWindow
   if (metadata.paPauseWindow || saved.metadata.paPauseWindow) schedules.setMetadataTx(tx, saved.id, metadata)
+  return changed
 }
 
 /** Used by JobManager before arming or doing generic overdue recovery. */
 export function recoverPaSchedule(schedule: JobScheduleSnapshot, now: number): boolean {
-  return application.get('DbService').withWriteTx((tx) => {
+  const result = application.get('DbService').withWriteTx((tx) => {
     const row = protectedSchedule(tx, schedule.id)
-    if (!row?.schedule.enabled) return false
-    tx.update(runs)
+    if (!row?.schedule.enabled) return { allowed: false, changed: false }
+    const cancelled = tx
+      .update(runs)
       .set({ status: 'cancelled', reasonCode: 'plan-revised', finishedAt: now })
       .where(
         and(
@@ -128,6 +132,7 @@ export function recoverPaSchedule(schedule: JobScheduleSnapshot, now: number): b
         )
       )
       .run()
+    let changed = cancelled.changes > 0
     const pending = row.schedule.metadata.paPauseWindow
     if (
       pending &&
@@ -137,25 +142,28 @@ export function recoverPaSchedule(schedule: JobScheduleSnapshot, now: number): b
       'reason' in pending &&
       (pending.reason === 'plan-paused' || pending.reason === 'project-paused' || pending.reason === 'project-archived')
     ) {
-      finishPauseWindowTx(tx, row, pending.until, pending.reason)
+      changed = finishPauseWindowTx(tx, row, pending.until, pending.reason) || changed
       const saved = protectedSchedule(tx, schedule.id)
-      if (!saved || saved.schedule.metadata.paPauseWindow) return false
+      if (!saved || saved.schedule.metadata.paPauseWindow) return { allowed: false, changed }
     }
     const current = protectedSchedule(tx, schedule.id)
-    if (!current) return false
+    if (!current) return { allowed: false, changed }
     const state = readPaPlanProjectSuspension(tx, current.plan)
     const allowed = !state && verifyPaPlanTx(tx, current.schedule, current.plan)
-    recordMissesTx(tx, current, now, state ?? (allowed ? 'app-not-running' : 'authority-unavailable'))
-    return allowed
+    const missed = recordMissesTx(tx, current, now, state ?? (allowed ? 'app-not-running' : 'authority-unavailable'))
+    return { allowed, changed: changed || missed }
   })
+  if (result.changed) notifyPaPlanCards(schedule.id)
+  return result.allowed
 }
 
 export function accountBlockedPaFire(schedule: JobScheduleSnapshot, now: number): void {
-  application.get('DbService').withWriteTx((tx) => {
+  const changed = application.get('DbService').withWriteTx((tx) => {
     const row = protectedSchedule(tx, schedule.id)
-    if (!row?.schedule.enabled || verifyPaPlanTx(tx, row.schedule, row.plan)) return
-    recordMissesTx(tx, row, now + 1, readPaPlanProjectSuspension(tx, row.plan) ?? 'authority-unavailable')
+    if (!row?.schedule.enabled || verifyPaPlanTx(tx, row.schedule, row.plan)) return false
+    return recordMissesTx(tx, row, now + 1, readPaPlanProjectSuspension(tx, row.plan) ?? 'authority-unavailable')
   })
+  if (changed) notifyPaPlanCards(schedule.id)
 }
 
 function relatedPlanIdsTx(tx: DbOrTx, workspaceId: string): string[] {
@@ -277,7 +285,7 @@ export async function holdOrRetireScheduleInput(input: RecoveredScheduleInput): 
     runtime.isDeliverySettlementPending(sessionId, assistantMessageId)
   )
     return true
-  db.withWriteTx((tx) => {
+  const planId = db.withWriteTx((tx) => {
     if (replayStateTx(tx, input) !== 'retired') return
     const closed = tx
       .update(messageRows)
@@ -296,13 +304,15 @@ export async function holdOrRetireScheduleInput(input: RecoveredScheduleInput): 
     const run = agentTaskRunService.getManagedRunTx(tx, runId)!
     if (input.wake || (!closed.changes && run.reasonCode !== 'awaiting-work')) return
     const unknown = Boolean(bound || run.executionStartedAt !== null)
-    agentTaskRunService.finishManagedRunTx(
+    const settled = agentTaskRunService.finishManagedRunTx(
       tx,
       run,
       unknown ? 'interrupted' : 'cancelled',
       unknown ? 'native-outcome-unknown' : 'authorization-retired'
     )
+    return settled ? run.taskId : undefined
   })
+  if (planId) notifyPaPlanCards(planId)
   return true
 }
 
