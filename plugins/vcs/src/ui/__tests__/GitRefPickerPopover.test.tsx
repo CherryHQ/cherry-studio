@@ -16,11 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GitRefItem } from '../../server/rpcContract'
 import { GitRefPickerPopover } from '../GitRefPickerPopover'
 
-const mockGetCurrentBranch = vi.fn()
+const mockGetCachedRefs = vi.fn()
 const mockListRefs = vi.fn()
 const mockRpcClient = {
   worktree: {
-    getCurrentBranch: (...args: unknown[]) => mockGetCurrentBranch(...args),
+    getCachedRefs: (...args: unknown[]) => mockGetCachedRefs(...args),
     listRefs: (...args: unknown[]) => mockListRefs(...args)
   }
 }
@@ -104,7 +104,7 @@ function makeRef(name: string): GitRefItem {
 describe('GitRefPickerPopover', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    mockGetCurrentBranch.mockReset()
+    mockGetCachedRefs.mockReset().mockResolvedValue(null)
     mockListRefs.mockReset()
   })
 
@@ -119,7 +119,6 @@ describe('GitRefPickerPopover', () => {
       rejectBeta = reject
     })
 
-    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
     mockListRefs.mockImplementation(({ query }: { query?: string }) => {
       if (!query) {
         return Promise.resolve({
@@ -132,7 +131,7 @@ describe('GitRefPickerPopover', () => {
         return Promise.resolve({
           items: [makeRef('alpha')],
           totalCount: 1,
-          currentBranch: 'main'
+          currentBranch: 'alpha'
         })
       }
       if (query === 'beta') {
@@ -142,12 +141,14 @@ describe('GitRefPickerPopover', () => {
     })
 
     const onSelect = vi.fn()
+    const onBranch = vi.fn()
     render(
       <GitRefPickerPopover
         parentPath="/repo"
         triggerText="Pick ref"
         triggerTestId="ref-picker-trigger"
         onSelect={onSelect}
+        onCurrentBranchChange={onBranch}
       />
     )
     await act(async () => {})
@@ -162,6 +163,7 @@ describe('GitRefPickerPopover', () => {
     })
 
     expect(screen.getByRole('button', { name: 'alpha' })).toBeTruthy()
+    expect(onBranch).toHaveBeenCalledWith('alpha', 'refresh')
 
     // Typing a new query immediately clears the prior query's results before debounce/network completes.
     fireEvent.change(searchInput, { target: { value: 'beta' } })
@@ -202,7 +204,6 @@ describe('GitRefPickerPopover', () => {
       isWorktree: false
     }
 
-    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
     mockListRefs.mockResolvedValue({
       items: [collidingLocal, remoteItem],
       totalCount: 2,

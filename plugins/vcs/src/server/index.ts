@@ -12,7 +12,8 @@ import { gitProviderId, vcsProviderToken, vcsTargetBranchChangedEvent } from '..
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
 import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
-import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from './refs'
+import { createGitRefReader } from './gitRefReader'
+import { switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { createTurnSnapshotManager } from './turnSnapshots'
@@ -29,7 +30,14 @@ export const vcsServerPlugin = defineServerPlugin({
     const git = createGit(ctx.system, process.platform, {
       getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
     })
-    const provider = createGitVcsProvider(git, { tempDir: path.join(ctx.paths.data, 'tmp'), storage: ctx.storage })
+    const lifetime = new AbortController()
+    ctx.onDispose(() => lifetime.abort())
+    const refs = createGitRefReader(git, ctx.memoryCache, lifetime.signal)
+    const provider = createGitVcsProvider(git, {
+      tempDir: path.join(ctx.paths.data, 'tmp'),
+      storage: ctx.storage,
+      onCheckout: refs.invalidate
+    })
     ctx.registerProvider(vcsProviderToken, provider)
     const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
     const defaultWorktreesRoot = ctx.paths.userAssets
@@ -69,20 +77,30 @@ export const vcsServerPlugin = defineServerPlugin({
           })
         },
         worktree: {
-          listRefs: osContract.worktree.listRefs.handler(({ input, context }) =>
-            listGitRefs(git, input.parentPath, { query: input.query, limit: input.limit }, context.signal)
-          ),
+          getCachedRefs: osContract.worktree.getCachedRefs.handler(({ input }) => refs.getCachedRefs(input)),
+          listRefs: osContract.worktree.listRefs.handler(({ input, context }) => refs.listRefs(input, context.signal)),
           getCurrentBranch: osContract.worktree.getCurrentBranch.handler(({ input, context }) =>
-            getWorkspaceCurrentBranch(git, input.workspacePath, context.signal)
+            refs.getCurrentBranch(input, context.signal)
           )
         },
         branch: {
           inspectSwitch: osContract.branch.inspectSwitch.handler(({ input, context }) =>
-            inspectBranchSwitch(git, input.workspacePath, input.targetRef, input.targetKind, context.signal)
+            refs.inspectSwitch(input, context.signal)
           ),
-          switch: osContract.branch.switch.handler(({ input, context }) =>
-            switchBranch(git, input.workspacePath, input.targetRef, input.targetKind, input.strategy, context.signal)
-          )
+          switch: osContract.branch.switch.handler(async ({ input, context }) => {
+            try {
+              return await switchBranch(
+                git,
+                input.workspacePath,
+                input.targetRef,
+                input.targetKind,
+                input.strategy,
+                context.signal
+              )
+            } finally {
+              refs.invalidate()
+            }
+          })
         },
         changes: {
           status: osContract.changes.status.handler(({ input, context }) =>

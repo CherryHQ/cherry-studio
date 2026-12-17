@@ -40,11 +40,16 @@ export function isActiveGitRef(item: GitRefItem, activeRef?: string): boolean {
   return Boolean(activeRef) && item.ref === activeRef
 }
 
+/** A refreshed HEAD can supersede the row markers before the new list arrives. */
+export function isCurrentGitRef(item: GitRefItem, currentBranch?: string | null): boolean {
+  return currentBranch === undefined ? item.isCurrent : item.kind === 'local' && item.name === currentBranch
+}
+
 function refIdentity(item: GitRefItem): string {
   return `${item.kind}:${item.ref}`
 }
 
-function collectPinned(items: readonly GitRefItem[], activeRef?: string): GitRefItem[] {
+function collectPinned(items: readonly GitRefItem[], activeRef?: string, currentBranch?: string | null): GitRefItem[] {
   const pinned: GitRefItem[] = []
   const seen = new Set<string>()
   const pushIfNew = (item: GitRefItem | undefined) => {
@@ -55,7 +60,7 @@ function collectPinned(items: readonly GitRefItem[], activeRef?: string): GitRef
     pinned.push(item)
   }
 
-  pushIfNew(items.find((item) => item.isCurrent))
+  pushIfNew(items.find((item) => isCurrentGitRef(item, currentBranch)))
   pushIfNew(items.find((item) => item.isDefault))
   if (activeRef) {
     pushIfNew(items.find((item) => isActiveGitRef(item, activeRef)))
@@ -246,8 +251,12 @@ function buildRemoteSection(remoteItems: readonly GitRefItem[]): GitRefSection {
  * Splits fetched Git refs into pinned quick-pick items plus collapsible
  * `local` and `remote` sections grouped by multi-branch prefix.
  */
-export function groupGitRefs(items: readonly GitRefItem[], activeRef?: string): GroupedGitRefs {
-  const pinned = collectPinned(items, activeRef)
+export function groupGitRefs(
+  items: readonly GitRefItem[],
+  activeRef?: string,
+  currentBranch?: string | null
+): GroupedGitRefs {
+  const pinned = collectPinned(items, activeRef, currentBranch)
   const pinnedKeys = new Set(pinned.map(refIdentity))
 
   const localItems: GitRefItem[] = []
