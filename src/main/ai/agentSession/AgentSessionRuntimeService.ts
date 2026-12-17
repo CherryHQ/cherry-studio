@@ -1570,7 +1570,7 @@ export class AgentSessionRuntimeService extends BaseService {
       return
     }
     if (this.isShuttingDown || this.isWriteQuiesced) return
-    const session = agentSessionService.getConversationById(sessionId, { excludeTaskSessions: true })
+    const session = agentSessionService.getConversationById(sessionId)
     const config = this.localConfigForSession(sessionId, session.agentId)
     if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
 

@@ -191,7 +191,7 @@ const CronInputSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Bind another of your conversations instead of this one, on add or update: a sessionId that session_list returns with your agentId. That conversation must not already receive another task's results. Implies reuse_session true."
+      'Bind another of your conversations instead of this one, on add or update: a sessionId that session_list returns with your agentId. Implies reuse_session true.'
     ),
   id: z.string().min(1).optional().describe('Job ID (required for update, remove and runs)'),
   status: z
@@ -958,22 +958,15 @@ function getNotifyChannelAccess(
 /** The calling conversation, when a task created from it can report back to it (#21190). */
 function bindableCallerSessionId(ctx: AutonomyToolsContext): string | undefined {
   const facts = agentSessionService.getTaskBindingFactsTx(application.get('DbService').getDb(), ctx.sessionId)
-  return facts?.type === 'conversation' && facts.agentId === ctx.agentId && facts.taskId === null
-    ? ctx.sessionId
-    : undefined
+  return facts?.type === 'conversation' && facts.agentId === ctx.agentId ? ctx.sessionId : undefined
 }
 
-/** Why a task could not bind the calling conversation and where its results go, for the Agent to pass on. */
-function unboundNote(ctx: AutonomyToolsContext, task: ScheduledTaskEntity): string {
-  const facts = agentSessionService.getTaskBindingFactsTx(application.get('DbService').getDb(), ctx.sessionId)
-  const owner = facts?.taskId ? taskService.getTaskById(facts.taskId)?.name : undefined
-  const reason = owner
-    ? `this conversation already receives the results of task "${owner}", and a conversation receives one task's results`
-    : 'it was not set up from a conversation it can report to'
+/** Where the results of a task not bound to the calling conversation go, for the Agent to pass on. */
+function unboundNote(task: ScheduledTaskEntity): string {
   const destination = task.reuseSessionId
     ? 'Its results keep arriving in the conversation it is already bound to, not here.'
     : 'Its next run opens a new conversation, and its results arrive there, not here.'
-  return `\n\nNote: this task is not bound here because ${reason}. ${destination} Tell the user where to find them.`
+  return `\n\nNote: this task is not bound here because it was not set up from a conversation it can report to. ${destination} Tell the user where to find them.`
 }
 
 function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'update'): CallToolResult {
@@ -1028,7 +1021,7 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
 
   const service = application.get('AgentJobsService')
   // Asking for results binds the named conversation, else this one; the service rejects another Agent's
-  // conversation and one that another task uses.
+  // conversation and a background session.
   const reuseSessionId = targetSessionId ?? (reuseSession === true ? bindableCallerSessionId(ctx) : undefined)
   const patch = {
     name,
@@ -1054,9 +1047,9 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
 
   const outcome = action === 'add' ? 'created' : 'updated'
   logger.info(`Cron job ${outcome} via tool`, { agentId: ctx.agentId, taskId: task.id })
-  // Until a conversation can receive several tasks' results, say plainly where an unbound task reports.
+  // When this session cannot be bound, say plainly where the task reports.
   // The note follows a blank line so the chat card still parses the task JSON.
-  const note = !targetSessionId && reuseSession && task.reuseSessionId !== ctx.sessionId ? unboundNote(ctx, task) : ''
+  const note = !targetSessionId && reuseSession && task.reuseSessionId !== ctx.sessionId ? unboundNote(task) : ''
   return {
     content: [{ type: 'text', text: `Job ${outcome}:\n${JSON.stringify(task, null, 2)}${note}` }]
   }

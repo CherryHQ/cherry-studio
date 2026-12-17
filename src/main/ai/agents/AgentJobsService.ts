@@ -190,7 +190,7 @@ export class AgentJobsService extends BaseService {
     const jobManager = application.get('JobManager')
     const { id } = application.get('DbService').withWriteTx((tx) => {
       const workspace = chosenSessionId
-        ? this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId, null)
+        ? this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId)
         : form.workspace
       const created = jobManager.registerJobScheduleTx(tx, {
         type: AGENT_TASK_TYPE,
@@ -204,8 +204,8 @@ export class AgentJobsService extends BaseService {
           workspace,
           reuseRevision: 0
         },
-        // Reuse configuration lives in metadata; the sticky session itself is
-        // a constrained relation owned by AgentSessionService.
+        // Reuse configuration lives in metadata; the bound conversation is a
+        // flagged link in agent_task_conversation.
         metadata: writeTaskSessionReuse(undefined, {
           enabled: form.reuseSession === true,
           revision: 0
@@ -464,21 +464,12 @@ export class AgentJobsService extends BaseService {
 
   /**
    * The workspace of a conversation chosen as a task's bound conversation (#21190). It must be a live
-   * conversation of the task's Agent that no other task uses; the task shares its workspace.
+   * conversation of the task's Agent, which other tasks may also bind; the task shares its workspace.
    */
-  private chosenConversationWorkspaceTx(
-    tx: DbOrTx,
-    agentId: string,
-    sessionId: string,
-    taskId: string | null
-  ): AgentSessionWorkspaceSource {
+  private chosenConversationWorkspaceTx(tx: DbOrTx, agentId: string, sessionId: string): AgentSessionWorkspaceSource {
     const facts = agentSessionService.getTaskBindingFactsTx(tx, sessionId)
     if (!facts || facts.type !== 'conversation' || facts.agentId !== agentId) {
       throw new Error(`Conversation not found: ${sessionId}`)
-    }
-    if (facts.taskId !== null && facts.taskId !== taskId) {
-      const owner = jobScheduleService.getByIdTx(tx, facts.taskId)
-      throw new Error(`The conversation is already used by the scheduled task "${owner?.name ?? facts.taskId}"`)
     }
     return facts.workspace
   }
@@ -490,7 +481,7 @@ export class AgentJobsService extends BaseService {
     taskId: string,
     sessionId: string
   ): AgentSessionWorkspaceSource {
-    const workspace = this.chosenConversationWorkspaceTx(tx, agentId, sessionId, taskId)
+    const workspace = this.chosenConversationWorkspaceTx(tx, agentId, sessionId)
     agentSessionService.clearTaskScheduleTx(tx, taskId)
     if (!agentSessionService.bindTaskScheduleTx(tx, { sessionId, taskScheduleId: taskId, expectedAgentId: agentId })) {
       throw new Error(`Conversation not found: ${sessionId}`)

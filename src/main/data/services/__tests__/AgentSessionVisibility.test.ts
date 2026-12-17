@@ -6,7 +6,8 @@ import { agentSessionMessageHandlers } from '@data/api/handlers/agentSessionMess
 import { agentSessionHandlers } from '@data/api/handlers/agentSessions'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
+import { jobScheduleTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -130,9 +131,7 @@ describe('background session isolation', () => {
     } while (cursor)
     expect(ids).toEqual([first.id, second.id])
     expect(agentSessionService.getLatestActive()?.id).toBe(second.id)
-    expect(
-      agentSessionService.listByCursor({ scope: 'ordinary', agentId: 'agent' }).items.map((row) => row.id)
-    ).toEqual(ids)
+    expect(agentSessionService.listByCursor({ agentId: 'agent' }).items.map((row) => row.id)).toEqual(ids)
 
     dbh.db.update(agentSessionTable).set({ agentId: null }).run()
     expect(agentSessionService.getLatestActive({ agentId: 'unlinked' })?.id).toBe(second.id)
@@ -140,8 +139,8 @@ describe('background session isolation', () => {
     expect(agentSessionService.getById(unpinnedBackground.id).id).toBe(unpinnedBackground.id)
   })
 
-  // AC10: the bound conversation joins DataApi pagination and latest restore; per-run conversations stay out of both.
-  it('excludes per-run task conversations from DataApi pagination and latest restore, but keeps remote discovery and reads', async () => {
+  // AC10: catches a task-linked conversation, bound or not, missing from DataApi pagination, latest restore or reads.
+  it('lists task-linked conversations in DataApi pagination, latest restore and reads like any other', async () => {
     const ordinary = create('ordinary')
     const sticky = create('sticky task')
     const perRun = create('per-run task')
@@ -158,33 +157,25 @@ describe('background session isolation', () => {
       })
       .run()
     dbh.db
-      .update(agentSessionTable)
-      .set({ isTaskReuseTarget: true, taskId: 'task' })
-      .where(eq(agentSessionTable.id, sticky.id))
+      .insert(agentTaskConversationTable)
+      .values(
+        [sticky, perRun, legacy].map((session) => ({
+          taskId: 'task',
+          sessionId: session.id,
+          isBound: session === sticky,
+          createdAt: 1,
+          updatedAt: 1
+        }))
+      )
       .run()
-    for (const [session, metadata, output] of [
-      [perRun, { sessionId: perRun.id }, null],
-      [legacy, {}, { sessionId: legacy.id }]
+    for (const [session, offset] of [
+      [sticky, 20_000],
+      [perRun, 40_000],
+      [legacy, 60_000]
     ] as const) {
       dbh.db
-        .insert(jobTable)
-        .values({
-          id: `job-${session.id}`,
-          scheduleId: 'task',
-          type: 'agent.task',
-          status: 'completed',
-          queue: 'agent',
-          input: {},
-          scheduledAt: Date.now(),
-          metadata,
-          output
-        })
-        .run()
-    }
-    for (const session of [sticky, perRun, legacy]) {
-      dbh.db
         .update(agentSessionTable)
-        .set({ taskId: 'task', lastActivityAt: Date.now() + 60_000 })
+        .set({ lastActivityAt: Date.now() + offset })
         .where(eq(agentSessionTable.id, session.id))
         .run()
     }
@@ -199,45 +190,19 @@ describe('background session isolation', () => {
       ids.push(...page.items.map((row) => row.id))
       cursor = page.nextCursor
     } while (cursor)
-    expect(ids).toEqual([sticky.id, ordinary.id])
-    const discovered: string[] = []
-    cursor = undefined
-    do {
-      const page = agentSessionService.listByCursor({ scope: 'all-conversations', agentId: 'agent', limit: 1, cursor })
-      discovered.push(...page.items.map((row) => row.id))
-      cursor = page.nextCursor
-    } while (cursor)
-    expect(discovered[0]).toBe(perRun.id)
-    expect(new Set(discovered)).toEqual(new Set([ordinary.id, sticky.id, perRun.id, legacy.id]))
-    expect(agentSessionService.getLatestActive()?.id).toBe(sticky.id)
-    expect(agentSessionService.getLatestActive({ agentId: 'agent' })?.id).toBe(sticky.id)
-    for (const session of [sticky, perRun, legacy]) {
-      expect(agentSessionService.getConversationById(session.id).id).toBe(session.id)
-      const restored = agentSessionHandlers['/agent-sessions/:sessionId'].GET({
-        params: { sessionId: session.id },
-        query: { excludeTaskSessions: true }
-      })
-      if (session === sticky) await expect(restored).resolves.toMatchObject({ id: sticky.id })
-      else await expect(restored).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+    expect(ids[0]).toBe(perRun.id)
+    expect(new Set(ids)).toEqual(new Set([ordinary.id, sticky.id, perRun.id, legacy.id]))
+    expect(ids).toHaveLength(4)
+    expect(agentSessionService.getLatestActive()?.id).toBe(legacy.id)
+    expect(agentSessionService.getLatestActive({ agentId: 'agent' })?.id).toBe(legacy.id)
+    for (const session of [ordinary, sticky, perRun, legacy]) {
       await expect(
-        agentSessionHandlers['/agent-sessions/:sessionId'].GET({
-          params: { sessionId: session.id }
-        })
+        agentSessionHandlers['/agent-sessions/:sessionId'].GET({ params: { sessionId: session.id } })
       ).resolves.toMatchObject({ id: session.id })
-      expect(
-        agentSessionService.listByCursor({ scope: 'ordinary', ids: [session.id] }).items.map((row) => row.id)
-      ).toEqual([session.id])
+      expect(agentSessionService.listByCursor({ ids: [session.id] }).items.map((row) => row.id)).toEqual([session.id])
     }
-    await expect(
-      agentSessionHandlers['/agent-sessions/:sessionId'].GET({
-        params: { sessionId: ordinary.id },
-        query: { excludeTaskSessions: true }
-      })
-    ).resolves.toMatchObject({ id: ordinary.id })
     agentSessionService.delete(perRun.id)
-    expect(agentSessionService.listByCursor({ scope: 'ordinary', inTrash: true }).items.map((row) => row.id)).toEqual([
-      perRun.id
-    ])
+    expect(agentSessionService.listByCursor({ inTrash: true }).items.map((row) => row.id)).toEqual([perRun.id])
   })
 
   it('keeps background sessions out of both active and trash conversation lists', () => {
@@ -249,13 +214,8 @@ describe('background session isolation', () => {
       dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
     }
 
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((row) => row.id)).toEqual([active.id])
-    expect(agentSessionService.listByCursor({ scope: 'all-conversations' }).items.map((row) => row.id)).toEqual([
-      active.id
-    ])
-    expect(agentSessionService.listByCursor({ scope: 'ordinary', inTrash: true }).items.map((row) => row.id)).toEqual([
-      trashed.id
-    ])
+    expect(agentSessionService.listByCursor({}).items.map((row) => row.id)).toEqual([active.id])
+    expect(agentSessionService.listByCursor({ inTrash: true }).items.map((row) => row.id)).toEqual([trashed.id])
     expect(agentSessionService.search({ q: 'needle', limit: 10 }).map((row) => row.id)).toEqual([active.id])
     expect(agentSessionService.listAddressableByCursor({}).items.map((row) => row.sessionId)).toEqual([active.id])
     expect(agentSessionService.getById(background.id).id).toBe(background.id)
@@ -304,9 +264,7 @@ describe('background session isolation', () => {
     expect(placeholder.created).toBe(true)
     expect(placeholder.session.id).not.toBe(background.id)
     expect(agentSessionService.getById(background.id).id).toBe(background.id)
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((row) => row.id)).toEqual([
-      placeholder.session.id
-    ])
+    expect(agentSessionService.listByCursor({}).items.map((row) => row.id)).toEqual([placeholder.session.id])
   })
 
   it('excludes background metadata and message results from discovery, including short-term search', () => {

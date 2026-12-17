@@ -85,7 +85,7 @@ function resolveBoundConversation(
   if (existing?.agentId === agentId) return existing
   if (existing) logger.warn('Bound conversation belongs to another agent — rebinding', { ...binding, agentId })
   else logger.info('Bound conversation unavailable — creating a new one', binding)
-  const session = agentSessionService.create({ agentId, name, workspace }, 'conversation', binding.scheduleId)
+  const session = agentSessionService.create({ agentId, name, workspace })
   application.get('AgentJobsService').bindTaskSessionReuse({ ...binding, sessionId: session.id, agentId, workspace })
   return session
 }
