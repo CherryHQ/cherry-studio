@@ -13,7 +13,7 @@ Status: proposed
 3. **用户聊天时，复用的对话会丢失运行。** 触发落到忙碌的复用会话时不会启动，并被记为 `Skipped (session busy)`（`startAgentSessionRun` 的 `requireIdle`）。
 4. **运行不可审计。** 运行历史由 `job` 行派生，终态 GC 会在七天后删除它们（[JobManager.ts](../../../../src/main/core/job/JobManager.ts) 的 `GC_TERMINAL_TTL_MS`）。智能体任务使用 `skip-missed` 补跑策略（[AgentJobsService.ts](../../../../src/main/ai/agents/AgentJobsService.ts)），且 `agent.task` handler 没有实现 `onMissed`，所以 Cherry Studio 未运行期间错过的触发不留任何记录。熔断暂停只存在于调度元数据里。
 5. **智能体读不到运行历史。** `cron` 工具只提供 `add`、`update`、`list` 和 `remove`（[cherryAutonomyTools.ts](../../../../src/main/ai/mcp/servers/cherryAutonomyTools.ts)），被问到任务为何没有运行时，智能体无处可查。
-6. **心跳是一个隐藏的定时任务，结果无处可去。** 智能体的心跳是一个 `agent.task` 计划，由 [heartbeatSchedule.ts](../../../../src/main/ai/agents/heartbeatSchedule.ts) 根据智能体的 `heartbeat_*` 设置生成，并以一个保留 prompt 识别。每次触发都从智能体数据目录读取 `heartbeat.md`，在隔离的后台会话中运行。这个计划没有频道收件人，而 `notify` 只在有收件人时挂载，所以心跳框定语要求使用的 `notify` 并不存在。用户唯一能看到的痕迹是一条以内部计划名为标题的任务结果通知，任务页还打不开它的目标。任务列表、远程 Task API、智能体统计和运行审计都各自为它开了例外。这个概念随 CherryClaw（#13359）从 OpenClaw 引入；在 OpenClaw 中，心跳在主会话中运行，并提醒最近使用的频道，而 OpenClaw 2026.11.13 已把它退役为普通的自动化任务。
+6. **心跳是一个隐藏的定时任务，结果无处可去。** 智能体的心跳是一个 `agent.task` 计划，由 `heartbeatSchedule.ts` 根据智能体的 `heartbeat_*` 设置生成，并以一个保留 prompt 识别。每次触发都从智能体数据目录读取 `heartbeat.md`，在隔离的后台会话中运行。这个计划没有频道收件人，而 `notify` 只在有收件人时挂载，所以心跳框定语要求使用的 `notify` 并不存在。用户唯一能看到的痕迹是一条以内部计划名为标题的任务结果通知，任务页还打不开它的目标。任务列表、远程 Task API、智能体统计和运行审计都各自为它开了例外。这个概念随 CherryClaw（#13359）从 OpenClaw 引入；在 OpenClaw 中，心跳在主会话中运行，并提醒最近使用的频道，而 OpenClaw 2026.11.13 已把它退役为普通的自动化任务。
 7. **任务不能向用户已有的对话报告。** 使用已有会话的任务只能沿用第一次触发创建的对话。想更换只能关掉再打开该选项，而且仍然选不了目标（#21190，[会话选择器](2026-11-13-scheduled-task-session-picker.md)）。
 
 ## Proposal

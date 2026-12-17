@@ -19,11 +19,6 @@ import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import type { AutoConfigDraft } from '@renderer/utils/resourceCatalog'
-import {
-  DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
-  DEFAULT_HEARTBEAT_ENABLED,
-  DEFAULT_HEARTBEAT_TIMEOUT_MINUTES
-} from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -107,9 +102,6 @@ function getDefaultValues(
     languageMode: 'inherit',
     languageCustom: '',
     claudeCodeNativePromptEnabled: true,
-    heartbeatEnabled: DEFAULT_HEARTBEAT_ENABLED,
-    heartbeatInterval: DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
-    heartbeatTimeoutMinutes: DEFAULT_HEARTBEAT_TIMEOUT_MINUTES,
     envVarsText: '',
     ...initialValues
   }
@@ -271,7 +263,7 @@ function WizardFooter({
  * caller's `onStartConversation`.
  *
  * In the steps, Assistants go basic → System Prompt → knowledge; Agents go basic → tools → skills →
- * knowledge → MCP → channels → advanced (System Prompt, language, heartbeat, env vars), each shown only when
+ * knowledge → MCP → channels → advanced (System Prompt, language, env vars), each shown only when
  * the runtime supports it. A left rail tracks step progress
  * (completed and current steps keep their numbers); the right pane swaps the active
  * step's form as the footer drives navigation. One form collects every field
@@ -537,9 +529,6 @@ export function ResourceCreateWizard({
         ...(values.agentType === 'claude-code' && !values.claudeCodeNativePromptEnabled
           ? { claudeCodeNativePromptEnabled: false }
           : {}),
-        heartbeatEnabled: values.heartbeatEnabled,
-        heartbeatInterval: values.heartbeatInterval,
-        heartbeatTimeoutMinutes: values.heartbeatTimeoutMinutes,
         envVarsText: values.envVarsText
       }
     }

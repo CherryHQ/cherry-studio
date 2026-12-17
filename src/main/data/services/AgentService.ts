@@ -19,8 +19,12 @@ import {
   type LocalAgentBindingPatch,
   type LocalAgentProviderPrecondition
 } from '@data/services/AgentProviderService'
-import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
-import { agentTaskService, HEARTBEAT_PROMPT_SENTINEL } from '@data/services/AgentTaskService'
+import {
+  type ArchivedSystemWorkspacesHook,
+  agentSessionService,
+  ordinaryConversationFilter
+} from '@data/services/AgentSessionService'
+import { agentTaskService } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
 import { getDataService } from '@data/services/dataServiceRegistry'
@@ -67,11 +71,6 @@ export interface AgentUpdatedEvent {
   updates: UpdateAgentDto
   agent: AgentEntity
   taskScheduleIds?: string[]
-}
-
-export interface AgentCreatedEvent {
-  agentId: string
-  agent: AgentEntity
 }
 
 export interface AgentPurgeImpact {
@@ -314,9 +313,6 @@ function sameIds(current: readonly string[], expected: readonly string[]): boole
 }
 
 export class AgentService {
-  private readonly _onAgentCreated = new Emitter<AgentCreatedEvent>()
-  readonly onAgentCreated: Event<AgentCreatedEvent> = this._onAgentCreated.event
-
   private readonly _onAgentUpdated = new Emitter<AgentUpdatedEvent>()
   readonly onAgentUpdated: Event<AgentUpdatedEvent> = this._onAgentUpdated.event
 
@@ -415,7 +411,6 @@ export class AgentService {
         !req.localRuntime ||
         req.planModel ||
         req.smallModel ||
-        req.configuration?.heartbeat_enabled ||
         req.configuration?.scheduler_enabled ||
         req.model !== null ||
         req.mcps?.length ||
@@ -517,7 +512,6 @@ export class AgentService {
       }
     }
     notifyDataApiDataChange(effects)
-    this._onAgentCreated.fire({ agentId: id, agent })
     return agent
   }
 
@@ -688,15 +682,12 @@ export class AgentService {
   /** Publish an Agent creation/restore only after the caller-owned transaction commits. */
   emitAgentCreated(agent: AgentEntity): void {
     notifyDataApiDataChange([{ endpoint: '/agents', kind: 'membership', entityIds: [agent.id] }])
-    this._onAgentCreated.fire({ agentId: agent.id, agent })
   }
 
   /** Return the active built-in Agent or restore one from trusted package defaults. */
   ensureBuiltinAgent(input: EnsureBuiltinAgentInput): AgentEntity {
     const result = application.get('DbService').withWriteTx((tx) => this.ensureBuiltinAgentTx(tx, input))
 
-    // A restored builtin re-fires the creation event: post-commit
-    // provisioning subscribers (heartbeat schedule sync) must cover both.
     if (result.created || result.restored) {
       this.emitAgentCreated(result.agent)
     }
@@ -712,6 +703,12 @@ export class AgentService {
     const result = database.select().from(agentsTable).where(whereClause).limit(1).all()
 
     return result[0]
+  }
+
+  /** The Agent's name, including an Agent in the Recycle Bin; null when the row is gone. */
+  getNameIncludingDeletedTx(tx: DbOrTx, id: string): string | null {
+    const [row] = tx.select({ name: agentsTable.name }).from(agentsTable).where(eq(agentsTable.id, id)).limit(1).all()
+    return row?.name ?? null
   }
 
   getImportTargetTx(tx: DbOrTx, id: string) {
@@ -736,7 +733,7 @@ export class AgentService {
         and(
           eq(agentSessionTable.agentId, id),
           eq(agentSessionTable.type, 'conversation'),
-          isNull(agentSessionTable.taskId),
+          ordinaryConversationFilter,
           isNull(agentSessionTable.deletedAt)
         )
       )
@@ -748,7 +745,6 @@ export class AgentService {
         and(
           eq(jobTable.type, 'agent.task'),
           sql`json_extract(${jobTable.input}, '$.agentId') = ${id}`,
-          sql`json_extract(${jobTable.input}, '$.prompt') IS NOT ${HEARTBEAT_PROMPT_SENTINEL}`,
           gte(jobTable.startedAt, since),
           lte(jobTable.startedAt, now)
         )
@@ -977,7 +973,6 @@ export class AgentService {
             if (
               updates.planModel ||
               updates.smallModel ||
-              updates.configuration?.heartbeat_enabled ||
               updates.configuration?.scheduler_enabled ||
               updates.model ||
               updates.mcps?.length ||
@@ -1190,6 +1185,7 @@ export class AgentService {
     changeKind: 'membership' | 'projection'
     deliveryResults: ReturnType<typeof agentSessionService.prepareForAgentDeletionTx>['deliveryResults']
     purgedSystemWorkspacePaths: string[]
+    touchedRunReports?: boolean
   } {
     const permanent = options.permanent === true
     const deleteSessions = options.deleteSessions === true && (!permanent || options.targetState === 'active')
@@ -1286,7 +1282,11 @@ export class AgentService {
       purgedSystemWorkspacePaths:
         result.sessionImpact && 'purgedSystemWorkspacePaths' in result.sessionImpact
           ? result.sessionImpact.purgedSystemWorkspacePaths
-          : []
+          : [],
+      touchedRunReports:
+        result.sessionImpact && 'touchedRunReports' in result.sessionImpact
+          ? result.sessionImpact.touchedRunReports
+          : false
     }
   }
 
@@ -1294,7 +1294,9 @@ export class AgentService {
     if (!impact.deleted) return
     agentTaskService.notifyReadModelChange(impact.taskScheduleIds)
     getDataService('AgentSessionMessageService').publishDeliveryChanges(impact.deliveryResults)
-    agentSessionService.notifyReadModelChange(impact.affectedSessionIds, impact.changeKind)
+    agentSessionService.notifyReadModelChange(impact.affectedSessionIds, impact.changeKind, undefined, {
+      touchedRunReports: impact.touchedRunReports
+    })
     if (impact.affectedChannelIds.length > 0)
       notifyDataApiDataChange([
         { endpoint: '/agent-channels', kind: 'projection', entityIds: impact.affectedChannelIds },

@@ -22,8 +22,6 @@ export interface AgentRuntimeCapabilities {
   permissionModes: readonly AgentPermissionMode[]
   /** plan/small model fields. */
   modelTiers: boolean
-  /** Heartbeat orchestration. */
-  heartbeat: boolean
   knowledgeBases: boolean
   mcp: boolean
   skills: boolean
@@ -78,7 +76,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Local agents',
     permissionModes: [],
     modelTiers: false,
-    heartbeat: false,
     knowledgeBases: false,
     mcp: false,
     skills: false,
@@ -94,7 +91,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Claude Agent',
     permissionModes: ALL_PERMISSION_MODES,
     modelTiers: true,
-    heartbeat: true,
     knowledgeBases: true,
     mcp: true,
     skills: true,
@@ -122,7 +118,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // not Claude's model-side classifier — same user-facing promise, different mechanism.
     permissionModes: ALL_PERMISSION_MODES.filter((mode) => mode !== 'plan'),
     modelTiers: false,
-    heartbeat: true,
     knowledgeBases: true,
     // Native Pi MCP tools retain Cherry's approval gate.
     mcp: true,

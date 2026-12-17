@@ -28,6 +28,7 @@ import {
   useUpdateTask
 } from '@renderer/hooks/agent/useTasks'
 import { cn } from '@renderer/utils/style'
+import type { AgentType } from '@shared/data/api/schemas/agents'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 type Editing = { task?: ScheduledTaskEntity }
@@ -43,10 +44,12 @@ const ADD_BUTTON_CLASS =
 export function AgentTasksPage({
   agentId,
   agentName,
+  agentType,
   onCreateWithAgent
 }: {
   agentId: string
   agentName: string
+  agentType: AgentType
   onCreateWithAgent: () => void
 }) {
   const { t } = useTranslation()
@@ -62,7 +65,7 @@ export function AgentTasksPage({
   // Kept mounted after first use so the form can finish its exit animation.
   const [editing, setEditing] = useState<Editing>()
   const [formOpen, setFormOpen] = useState(false)
-  const agents = [{ id: agentId, name: agentName }]
+  const agents = [{ id: agentId, name: agentName, type: agentType }]
   const open = (next: Editing) => {
     setEditing(next)
     setFormOpen(true)

@@ -8,6 +8,7 @@ on:
       - "docs/website/locales.json"
       - "docs/website/page-aliases.json"
       - "docs/website/shadowed-baseline.json"
+      - "scripts/websiteDocs/content.mjs"
   repository_dispatch:
     types: [website-docs-changed]
   schedule:

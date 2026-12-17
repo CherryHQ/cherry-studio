@@ -160,6 +160,14 @@ clears the marker only if it still belongs to that Job; failures remain missed.
 Recovery can reconcile a completed Job whose post-settlement update was interrupted.
 This does not strengthen the harness's existing at-least-once execution contract.
 
+Deleting a task first purges its run Sessions, the background Sessions its runs used,
+aborting any work still running in them. It then moves the task's other Sessions to the
+Recycle Bin and deletes the schedule in one transaction, and the run audit rows cascade.
+Run retention deletes run Sessions through `deleteRunSessionsPermanently`, which
+refuses a busy Session instead of aborting it. Unlike a user's permanent deletion, it
+asks nobody about workspace environments, so like the trash purge it releases the
+environments no other Session uses.
+
 Reconciliation reads owners including archived rows. Missing owners permit
 schedule deletion; archived owners require suspension, not deletion; active owners
 with residual archive markers follow the same restore rules. The initial DB-only

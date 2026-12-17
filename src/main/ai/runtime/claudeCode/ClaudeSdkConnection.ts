@@ -38,6 +38,7 @@ import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/a
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import {
   appendAgentAttachmentPaths,
+  extractAgentMessageText,
   withAgentContext,
   wrapAgentSessionDeliveryContent
 } from '@main/ai/runtime/agentUserContent'
@@ -49,7 +50,7 @@ import type { LocalAgentNotice } from '@shared/ai/localAgent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { AsyncEventQueue } from '@shared/utils/async'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -1141,6 +1142,7 @@ async function materializeUserContent(
   const routedParts = parts.filter(
     (part) =>
       part.type === 'text' ||
+      isScheduledRunReportPart(part) ||
       (part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId) && isImageFilePart(part))
   )
   const externalFileParts = parts.filter(
@@ -1171,10 +1173,7 @@ async function materializeUserContent(
     preparedParts = prepared.parts
   }
 
-  const text = preparedParts
-    .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n')
+  const text = extractAgentMessageText(preparedParts)
   const images: ImageBlockParam[] = []
   const pathCandidates: Array<{ part: FileUIPart; required: boolean }> = []
   const unavailableParts: FileUIPart[] = []
