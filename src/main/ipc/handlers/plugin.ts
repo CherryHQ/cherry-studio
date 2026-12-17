@@ -1,6 +1,5 @@
 import { application } from '@application'
 import { discoverLocalPlugins } from '@main/features/plugins'
-import { hostApiIpcDispatcher } from '@main/services/plugins/host/hostApi'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
@@ -32,17 +31,15 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     application.get('PluginRegistryService').writeAtom(pluginId, key, value),
   'plugin.host.call': (input, ctx) =>
     withSendingWindow(ctx.senderId, (senderId, signal) =>
-      hostApiIpcDispatcher.dispatch(input, {
+      application.get('PluginRegistryService').dispatchHostApi(input, {
         senderId,
         signal,
-        resolvePluginCaller: (pluginId, generation) =>
-          application.get('PluginRegistryService').resolveTrustedPluginCaller(pluginId, generation),
         sendProgress: (callId, progress) =>
           application.get('IpcApiService').send(senderId, 'plugin.host.progress', { callId, progress })
       })
     ),
   'plugin.host.cancel': async ({ callId }, { senderId }) => ({
-    cancelled: senderId !== null && hostApiIpcDispatcher.cancel(senderId, callId)
+    cancelled: senderId !== null && application.get('PluginRegistryService').cancelHostApi(senderId, callId)
   }),
   'plugin.rpc.call': (input, ctx) =>
     withSendingWindow(ctx.senderId, (senderId, signal) =>

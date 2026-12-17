@@ -63,6 +63,17 @@ Choose an entry point by identifying who defines the behavior and who initiates 
 
 For example, a GitHub page asks Agent to create a session. During workspace preparation the host calls the provisioner registered by Git. The page can also mount a host conversation. These paths need a business API, an extension point and a component respectively. Tying all three to a mounted chat would force a custom page to render chat before sending a request.
 
+Use four changes to check ownership. Verify each extension against the [client contract and its consumers](2026-12-17-agent-plugin-client.md).
+
+| Change | Edit | Keep stable |
+|---|---|---|
+| Add a second plugin of the same kind | Plugin package, registration and implementations of existing extension points | SDK, host domain handlers and IPC routes |
+| Introduce a host domain | Domain contract, client, Main implementation and explicit composition in the SDK and Main | Generic dispatch and transports |
+| Add an operation to a domain | Domain contract, public method, validation and handler | Local and IPC transports, plugin registry |
+| Add a transport | Caller binding, cancellation and progress delivery | Domain handlers and method signatures used by plugins |
+
+Each domain supplies its own window interactions. Domain plugins own repository, ref and review identities exchanged between plugins. The host dispatches the environment request to the registered provisioner.
+
 #### Target directories and public entry points
 
 This layout assigns source ownership. Check the [SDK export map](../../../../packages/plugin-sdk/package.json) for import paths available today.
@@ -71,9 +82,9 @@ This layout assigns source ownership. Check the [SDK export map](../../../../pac
 packages/protocol/src/{domain,ui}/
 packages/plugin-sdk/src/
   shared/
-  api/{agent,workspace,ui}/
+  api/{agent,workspace,files}/
   server/agent/
-  ui/{agent,diff}/
+  ui/{index.ts,agent/}
 plugins/vcs/src/{contract,server,ui}/
 plugins/github/src/{server,ui}/
 ```

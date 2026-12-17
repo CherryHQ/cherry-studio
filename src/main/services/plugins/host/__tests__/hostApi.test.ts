@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { PluginError, PluginErrorCode, type StandardSchemaV1 } from '@cherrystudio/plugin-sdk'
 import {
   createPluginApi,
   type HostApiContract,
@@ -28,7 +28,6 @@ import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 
-import { hostApiIpcDispatcher } from '../hostApi'
 import { createHostApiIpcDispatcher } from '../ipcTransport'
 import { createHostApiRuntime, defineHostOperation, type HostDomainRouter } from '../runtime'
 
@@ -109,7 +108,7 @@ describe('Host API runtime, transports, and domain parity', () => {
   })
 
   afterEach(async () => {
-    hostApiIpcDispatcher.dispose()
+    await registry._doDestroy()
     destroyed.dispose()
     pooled.dispose()
     BaseService.resetInstances()
@@ -128,7 +127,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     const { generation } = registry.getRuntime(pluginId)
     let seq = 0
     return {
-      async call(operationPath, input, options) {
+      async call(operationPath, input, options?) {
         const signal = options?.signal
         if (signal?.aborted) {
           throw new PluginError(PluginErrorCode.CANCELLED, 'Aborted before dispatch', { outcome: 'not-dispatched' })
@@ -530,4 +529,202 @@ describe('Host API runtime, transports, and domain parity', () => {
       progressListeners.delete(unrelatedListener)
     }
   )
+
+  it('aborts calls cancelled or deactivated during async input validation before domain write handlers run', async () => {
+    type WriteContract = {
+      readonly write: {
+        readonly mutate: HostOperation<{ readonly name: string }, { readonly saved: string }>
+      }
+    }
+
+    const createDeferredSchema = () => {
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const schema: StandardSchemaV1<unknown, { readonly name: string }> = {
+        '~standard': {
+          version: 1,
+          vendor: 'test',
+          validate: async (value) => {
+            entered.resolve()
+            await release.promise
+            return { value: value as { readonly name: string } }
+          }
+        }
+      }
+      return { entered, release, schema }
+    }
+
+    // 1. Local server transport deactivated during async validation never enters the domain handler.
+    const localSchema = createDeferredSchema()
+    const localHandler = vi.fn(({ name }: { readonly name: string }) => ({ saved: name }))
+    const localRouter: HostDomainRouter<WriteContract> = {
+      write: {
+        mutate: defineHostOperation<WriteContract['write']['mutate']>({
+          input: localSchema.schema,
+          handler: localHandler
+        })
+      }
+    }
+    const localRuntime = createHostApiRuntime<WriteContract>(localRouter)
+    const pluginLifetime = new AbortController()
+    const localTransport = localRuntime.createLocalTransport({
+      caller: { kind: 'plugin', pluginId: 'fixture.deactivating', generation: 1 },
+      interaction: { kind: 'headless' },
+      lifetime: pluginLifetime.signal
+    })
+
+    const localPending = localTransport.call(['write', 'mutate'], { name: 'local-write' })
+    await localSchema.entered.promise
+    pluginLifetime.abort()
+    localSchema.release.resolve()
+
+    await expect(localPending).rejects.toMatchObject({
+      code: PluginErrorCode.CANCELLED,
+      outcome: 'not-dispatched'
+    })
+    expect(localHandler).not.toHaveBeenCalled()
+
+    // 2. IPC dispatcher deactivated during async validation never enters the domain handler either.
+    const ipcSchema = createDeferredSchema()
+    const ipcHandler = vi.fn(({ name }: { readonly name: string }) => ({ saved: name }))
+    const ipcRouter: HostDomainRouter<WriteContract> = {
+      write: {
+        mutate: defineHostOperation<WriteContract['write']['mutate']>({
+          input: ipcSchema.schema,
+          handler: ipcHandler
+        })
+      }
+    }
+    const ipcRuntime = createHostApiRuntime<WriteContract>(ipcRouter)
+    const ipcDispatcher = createHostApiIpcDispatcher(ipcRuntime)
+    const ipcPluginLifetime = new AbortController()
+
+    const ipcPending = ipcDispatcher.dispatch(
+      {
+        caller: { kind: 'plugin', pluginId: 'fixture.deactivating', generation: 1 },
+        path: ['write', 'mutate'],
+        input: { name: 'ipc-write' },
+        callId: 'async-val-1'
+      },
+      {
+        senderId: 'win-1',
+        signal: new AbortController().signal,
+        resolvePluginCaller: () => ({
+          ok: true,
+          caller: { kind: 'plugin', pluginId: 'fixture.deactivating', generation: 1 },
+          lifetime: ipcPluginLifetime.signal
+        }),
+        sendProgress: vi.fn()
+      }
+    )
+
+    await ipcSchema.entered.promise
+    ipcPluginLifetime.abort()
+    ipcSchema.release.resolve()
+
+    await expect(ipcPending).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: PluginErrorCode.CANCELLED,
+        outcome: 'not-dispatched'
+      }
+    })
+    expect(ipcHandler).not.toHaveBeenCalled()
+    ipcDispatcher.dispose()
+  })
+
+  it('disposes the Host API IPC dispatcher on PluginRegistryService shutdown and aborts in-flight host-page calls', async () => {
+    const repoDir = makeTempDir('host-api-shutdown-repo-')
+    const envDir = makeTempDir('host-api-shutdown-env-')
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const rollback = vi.fn(async () => {})
+    let progressEmitter: ((progress: WorkspaceEnvironmentProgress) => void) | undefined
+
+    const provisioner: AgentWorkspaceProvisioner<{ tag: string }, { dir: string }> = {
+      id: 'env',
+      labelKey: 'env.label',
+      optionsSchema: z.object({ tag: z.string() }),
+      stateSchema: z.object({ dir: z.string() }),
+      isApplicable: async () => true,
+      provision: async ({ onProgress }) => {
+        progressEmitter = onProgress
+        onProgress({ stageKey: 'starting' })
+        entered.resolve()
+        await release.promise
+        return { path: envDir, name: 'env', state: { dir: envDir } }
+      },
+      rollback,
+      inspectRelease: async () => ({ risks: [], options: [] }),
+      release: async () => {}
+    }
+
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.shutdown.provider',
+        setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provisioner)
+      })
+    )
+
+    const wsResponse = await pluginHandlers['plugin.host.call'](
+      {
+        caller: { kind: 'host' },
+        path: ['workspace', 'register'],
+        input: { path: repoDir, name: 'Shutdown Repo' },
+        callId: 'host-ws-1'
+      },
+      { senderId: 'win-host' }
+    )
+    expect(wsResponse).toMatchObject({ ok: true })
+    const workspaceId = (wsResponse as { ok: true; data: { id: string } }).data.id
+
+    const pendingHostCall = pluginHandlers['plugin.host.call'](
+      {
+        caller: { kind: 'host' },
+        path: ['agent', 'sessions', 'create'],
+        input: {
+          agentId: 'agent-1',
+          name: 'Host Page Session',
+          workspaceId,
+          provisioner: { pluginId: 'fixture.shutdown.provider', provisionerId: 'env', options: { tag: 'shutdown' } }
+        },
+        callId: 'host-prov-1'
+      },
+      { senderId: 'win-host' }
+    )
+
+    await entered.promise
+    const progressCountBeforeDestroy = sentProgress.length
+    expect(progressCountBeforeDestroy).toBe(1)
+
+    const destroyPromise = registry._doDestroy()
+    progressEmitter?.({ stageKey: 'after-destroy' })
+    release.resolve()
+
+    await expect(pendingHostCall).resolves.toMatchObject({
+      ok: false,
+      error: { code: PluginErrorCode.CANCELLED }
+    })
+    await destroyPromise
+
+    expect(rollback).toHaveBeenCalledOnce()
+    expect(sentProgress).toHaveLength(progressCountBeforeDestroy)
+    expect(destroyed.listenerCount).toBe(0)
+    expect(pooled.listenerCount).toBe(0)
+
+    await expect(
+      pluginHandlers['plugin.host.call'](
+        {
+          caller: { kind: 'host' },
+          path: ['agent', 'list'],
+          input: undefined,
+          callId: 'host-after-destroy'
+        },
+        { senderId: 'win-host' }
+      )
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: PluginErrorCode.UNAVAILABLE, outcome: 'not-dispatched' }
+    })
+  })
 })

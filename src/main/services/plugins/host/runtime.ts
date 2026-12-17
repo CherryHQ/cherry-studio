@@ -10,8 +10,12 @@ import type {
   AnyHostOperation,
   HostApiTransport,
   HostCallOptions,
+  HostOperationAt,
+  HostOperationCallArgs,
   HostOperationHandler,
   HostOperationInput,
+  HostOperationOutput,
+  HostOperationPath,
   HostOperationTree
 } from '@cherrystudio/plugin-sdk/api'
 import { call, resolveRouterProcedure, ORPCError, os } from '@cherrystudio/plugin-sdk/server'
@@ -56,7 +60,14 @@ export function defineHostOperation<Op extends AnyHostOperation>(definition: Hos
   return os
     .$context<Context>()
     .input(definition.input)
-    .handler(({ input, context }) => definition.handler(input, context))
+    .handler(({ input, context }) => {
+      if (context.signal.aborted) {
+        throw new PluginError(PluginErrorCode.CANCELLED, 'Host API call was cancelled before handler execution', {
+          outcome: 'not-dispatched'
+        })
+      }
+      return definition.handler(input, context)
+    })
 }
 
 function mapDataApiErrorCode(code: ErrorCode): PluginErrorCode {
@@ -206,11 +217,10 @@ export function createHostApiRuntime<TContract extends HostOperationTree>(
   }
 
   function createLocalTransport(binding: LocalHostBinding): HostApiTransport<TContract> {
-    async function callLocal(
-      path: readonly string[],
-      input: unknown,
-      options?: HostCallOptions<unknown>
-    ): Promise<unknown> {
+    async function callLocal<P extends HostOperationPath<TContract>>(
+      ...args: HostOperationCallArgs<TContract, P>
+    ): Promise<HostOperationOutput<HostOperationAt<TContract, P>>> {
+      const [path, input, options] = args as readonly [readonly string[], unknown, HostCallOptions<unknown>?]
       if (binding.isStale?.() || binding.lifetime.aborted) {
         throw new PluginError(PluginErrorCode.UNAVAILABLE, 'Plugin has been disabled', {
           outcome: 'not-dispatched'
@@ -224,7 +234,13 @@ export function createHostApiRuntime<TContract extends HostOperationTree>(
       }
 
       if (!callerSignal || callerSignal === binding.lifetime) {
-        return execute({ ...binding, path, input, signal: binding.lifetime, onProgress: options?.onProgress })
+        return execute({
+          ...binding,
+          path,
+          input,
+          signal: binding.lifetime,
+          onProgress: options?.onProgress
+        })
       }
 
       const controller = new AbortController()
@@ -245,7 +261,7 @@ export function createHostApiRuntime<TContract extends HostOperationTree>(
       }
     }
 
-    return { call: callLocal } as HostApiTransport<TContract>
+    return { call: callLocal }
   }
 
   return { invokeWire, createLocalTransport }

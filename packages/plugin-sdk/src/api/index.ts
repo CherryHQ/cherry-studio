@@ -17,6 +17,7 @@ export type {
   HostCallOptions,
   HostOperation,
   HostOperationAt,
+  HostOperationCallArgs,
   HostOperationHandler,
   HostOperationInput,
   HostOperationOutput,
