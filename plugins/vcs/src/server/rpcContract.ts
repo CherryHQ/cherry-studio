@@ -118,6 +118,30 @@ export const VcsFileDiffSchema = z.object({
 export type VcsFileDiffDto = z.infer<typeof VcsFileDiffSchema>
 
 const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
+const ListRefsInput = z.object({
+  parentPath: z.string().min(1),
+  query: z.string().optional(),
+  limit: z.number().int().min(1).max(5000).optional()
+})
+const RefListResult = z.object({
+  items: z.array(GitRefItemSchema),
+  totalCount: z.number().int().nonnegative(),
+  currentBranch: z.string().nullable()
+})
+const InspectSwitchInput = WorkspacePathInput.extend({
+  targetRef: z.string().min(1),
+  targetKind: z.enum(['local', 'remote'])
+})
+const InspectSwitchResult = z.object({
+  dirtyCount: z.number().int().nonnegative(),
+  isCurrent: z.boolean(),
+  checkedOutInWorktree: z.boolean(),
+  targetBranchName: z.string()
+})
+export type InspectSwitchInput = z.infer<typeof InspectSwitchInput>
+export type InspectSwitchResult = Readonly<z.infer<typeof InspectSwitchResult>>
+export type ListRefsInput = z.infer<typeof ListRefsInput>
+export type RefListResult = Readonly<z.infer<typeof RefListResult>>
 const OkOutput = z.object({ ok: z.literal(true) })
 
 export const VcsEnvStatusSchema = z.object({
@@ -134,56 +158,17 @@ export const vcsRpcContract = {
     status: oc.input(z.object({})).output(VcsEnvStatusSchema)
   },
   worktree: {
-    listRefs: oc
-      .input(
-        z.object({
-          parentPath: z.string().min(1),
-          query: z.string().optional(),
-          limit: z.number().int().min(1).max(5000).optional()
-        })
-      )
-      .output(
-        z.object({
-          items: z.array(GitRefItemSchema),
-          totalCount: z.number().int().nonnegative(),
-          currentBranch: z.string().nullable()
-        })
-      ),
-    getCurrentBranch: oc
-      .input(z.object({ workspacePath: z.string().min(1) }))
-      .output(z.object({ branch: z.string().nullable() }))
+    listRefs: oc.input(ListRefsInput).output(RefListResult),
+    getCurrentBranch: oc.input(WorkspacePathInput).output(z.object({ branch: z.string().nullable() }))
   },
   branch: {
-    inspectSwitch: oc
-      .input(
-        z.object({
-          workspacePath: z.string().min(1),
-          targetRef: z.string().min(1),
-          targetKind: z.enum(['local', 'remote'])
-        })
-      )
-      .output(
-        z.object({
-          dirtyCount: z.number().int().nonnegative(),
-          checkedOutInWorktree: z.boolean(),
-          targetBranchName: z.string()
-        })
-      ),
-    switch: oc
-      .input(
-        z.object({
-          workspacePath: z.string().min(1),
-          targetRef: z.string().min(1),
-          targetKind: z.enum(['local', 'remote']),
-          strategy: z.enum(['normal', 'stash'])
-        })
-      )
-      .output(
-        z.object({
-          branch: z.string().nullable(),
-          stashed: z.boolean()
-        })
-      )
+    inspectSwitch: oc.input(InspectSwitchInput).output(InspectSwitchResult),
+    switch: oc.input(InspectSwitchInput.extend({ strategy: z.enum(['normal', 'stash']) })).output(
+      z.object({
+        branch: z.string().nullable(),
+        stashed: z.boolean()
+      })
+    )
   },
   changes: {
     status: oc.input(WorkspacePathInput).output(VcsStatusSchema),

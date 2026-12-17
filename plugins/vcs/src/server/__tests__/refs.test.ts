@@ -6,9 +6,10 @@ import path from 'node:path'
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { createGit } from '../git'
+import { createGit, GitCommandError } from '../git'
 import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from '../refs'
 import { readRepo } from '../repo'
+import { listWorktrees } from '../worktrees'
 
 const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-refs-xdg-'))
 afterAll(() => {
@@ -183,14 +184,66 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(await getWorkspaceCurrentBranch(git, repo)).toEqual({ branch: 'feat/current' })
   })
 
+  it('reads a nested workspace branch without waiting for worktree metadata and rejects non-checkouts', async () => {
+    const nested = path.join(repo, 'nested')
+    await mkdir(nested)
+    const headOnly: typeof git = {
+      ...git,
+      run: (args, options) => {
+        if (args.includes('--git-dir') || args.includes('--git-common-dir')) {
+          throw new Error('Worktree metadata unavailable')
+        }
+        return git.run(args, options)
+      }
+    }
+    expect(await getWorkspaceCurrentBranch(headOnly, nested)).toEqual({ branch: 'feat/current' })
+    expect(await getWorkspaceCurrentBranch(git, path.join(repo, '.git'))).toEqual({ branch: null })
+    expect(await getWorkspaceCurrentBranch(git, remote)).toEqual({ branch: null })
+    expect(await getWorkspaceCurrentBranch(git, path.join(tmp, 'wt-a'))).toEqual({ branch: 'feat/worktree-a' })
+  })
+
+  it('keeps the picker label and current row consistent when a tag shares the branch name', async () => {
+    sh(repo, 'tag', 'feat/current')
+    sh(repo, 'checkout', 'main')
+    const switched = await switchBranch(git, repo, 'refs/heads/feat/current', 'local', 'normal')
+    expect(switched.branch).toBe('feat/current')
+    expect(await getWorkspaceCurrentBranch(git, repo)).toEqual({ branch: switched.branch })
+    const listed = await listGitRefs(git, repo)
+    expect(listed.currentBranch).toBe('feat/current')
+    expect(listed.items.filter((item) => item.isCurrent).map((item) => item.name)).toEqual(['feat/current'])
+  })
+
+  it('reads legacy worktree output only when Git does not support NUL records', async () => {
+    let failure = new GitCommandError('unknown switch', [], 129, "error: unknown switch `z'")
+    const legacyGit: typeof git = {
+      ...git,
+      run: (args, options) => {
+        if (args[0] === 'worktree' && args.includes('-z')) throw failure
+        return git.run(args, options)
+      }
+    }
+    expect(await inspectBranchSwitch(legacyGit, repo, 'refs/heads/feat/worktree-a', 'local')).toMatchObject({
+      checkedOutInWorktree: true,
+      isCurrent: false
+    })
+    failure = new GitCommandError('unavailable', [], 128, 'worktree unavailable')
+    await expect(listWorktrees(legacyGit, repo)).rejects.toBe(failure)
+  })
+
   it('inspects dirty working trees and linked worktrees before switching', async () => {
+    expect(await inspectBranchSwitch(git, repo, 'refs/heads/feat/current', 'local')).toMatchObject({
+      isCurrent: true,
+      checkedOutInWorktree: false
+    })
     expect(await inspectBranchSwitch(git, repo, 'main', 'local')).toEqual({
+      isCurrent: false,
       dirtyCount: 0,
       checkedOutInWorktree: false,
       targetBranchName: 'main'
     })
 
     expect(await inspectBranchSwitch(git, repo, 'feat/worktree-a', 'local')).toEqual({
+      isCurrent: false,
       dirtyCount: 0,
       checkedOutInWorktree: true,
       targetBranchName: 'feat/worktree-a'
@@ -198,11 +251,13 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
 
     await writeFile(path.join(repo, 'untracked.txt'), 'draft')
     expect(await inspectBranchSwitch(git, repo, 'refs/remotes/origin/origin-only', 'remote')).toEqual({
+      isCurrent: false,
       dirtyCount: 1,
       checkedOutInWorktree: false,
       targetBranchName: 'origin-only'
     })
     expect(await inspectBranchSwitch(git, repo, 'refs/heads/feat/worktree-a', 'local')).toEqual({
+      isCurrent: false,
       dirtyCount: 1,
       checkedOutInWorktree: true,
       targetBranchName: 'feat/worktree-a'
