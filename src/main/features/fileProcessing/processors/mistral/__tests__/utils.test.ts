@@ -1,8 +1,14 @@
 import fs from 'node:fs/promises'
 
+import sharp from 'sharp'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { buildMarkdownConversionResult, buildTextExtractionResult, uploadDocument } from '../utils'
+import {
+  buildMarkdownConversionResult,
+  buildTextExtractionResult,
+  prepareDocumentPayload,
+  uploadDocument
+} from '../utils'
 
 describe('mistral utils', () => {
   beforeEach(() => {
@@ -41,6 +47,29 @@ describe('mistral utils', () => {
         signal: undefined
       }
     )
+  })
+
+  it('transcodes an image format outside the provider MIME map to PNG', async () => {
+    const avif = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ff0000' } })
+      .avif()
+      .toBuffer()
+    vi.spyOn(fs, 'readFile').mockResolvedValue(avif)
+
+    const document = await prepareDocumentPayload({
+      file: { path: '/tmp/photo.avif', name: 'photo', ext: 'avif' }
+    } as never)
+
+    const [, base64] = document.imageUrl.split(',') as [string, string]
+    expect(document.imageUrl.startsWith('data:image/png;base64,')).toBe(true)
+    await expect(sharp(Buffer.from(base64, 'base64')).metadata()).resolves.toMatchObject({ format: 'png' })
+  })
+
+  it('rejects undecodable image bytes outside the provider MIME map', async () => {
+    vi.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('not-an-image'))
+
+    await expect(
+      prepareDocumentPayload({ file: { path: '/tmp/photo.ico', name: 'photo', ext: 'ico' } } as never)
+    ).rejects.toThrow('Unsupported image type for Mistral OCR: .ico')
   })
 
   it('combines page markdown into markdown conversion output', () => {
