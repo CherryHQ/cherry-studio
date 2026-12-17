@@ -2617,6 +2617,7 @@
   "library.config.agent.field.language.other_placeholder": "Nhập một ngôn ngữ, ví dụ Svenska",
   "library.config.agent.field.language.preset_group": "Ngôn ngữ cụ thể",
   "library.config.agent.field.model.label": "Mô hình chính (bắt buộc)",
+  "library.config.agent.field.model.runtime_hint": "Mô hình mà agent này chạy trên đó. {{runtime}} là runtime của agent, không phải một mô hình, vì vậy nó không xuất hiện ở đây.",
   "library.config.agent.field.name.hint": "Hiển thị trong danh sách thư viện và phiên",
   "library.config.agent.field.name.label": "Tên Agent",
   "library.config.agent.field.name.placeholder": "Đặt tên cho Agent",
