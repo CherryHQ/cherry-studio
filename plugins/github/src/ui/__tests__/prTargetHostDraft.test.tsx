@@ -11,7 +11,7 @@ import type {
 import { cloneElement, isValidElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { gitProviderId, VCS_TARGET_BRANCH_CHANGED_EVENT } from '@cherrystudio/plugin-vcs/contract'
+import { gitPluginId, VCS_TARGET_BRANCH_CHANGED_EVENT } from '@cherrystudio/plugin-vcs-git/contract'
 
 import type { AccountPullRequestDetail, PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
 import { getSelectedGitHubPr, parseSessionPrBindingKey, setSelectedGitHubPr } from '../events'
@@ -95,7 +95,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async () => {
       handler: (payload: unknown) => void
     ) => {
       react.useEffect(() => {
-        const pluginId = typeof event === 'string' ? gitProviderId : event.pluginId
+        const pluginId = typeof event === 'string' ? gitPluginId : event.pluginId
         const eventName = typeof event === 'string' ? event : event.event
         const wrapped = (pId: string, ev: string, payload: unknown) => {
           if (pId === pluginId && ev === eventName) handler(payload)
@@ -362,7 +362,7 @@ describe('GitHub UI C2/C3/C4 contracts', () => {
     // User manually overrides base branch; subsequent target branch event must NOT clobber the manual override.
     fireEvent.change(screen.getByLabelText('dialog.pr_base_label'), { target: { value: 'custom/manual-base' } })
     await act(async () => {
-      emitPluginEvent(gitProviderId, VCS_TARGET_BRANCH_CHANGED_EVENT, {
+      emitPluginEvent(gitPluginId, VCS_TARGET_BRANCH_CHANGED_EVENT, {
         workspacePath: '/ws',
         sessionId: 's1',
         target: { ref: 'refs/heads/release-3', branchName: 'release-3', kind: 'local', remoteName: null }
@@ -400,7 +400,7 @@ describe('GitHub UI C2/C3/C4 contracts', () => {
     expect(submitBtn.disabled).toBe(false)
 
     act(() => {
-      emitPluginEvent(gitProviderId, VCS_TARGET_BRANCH_CHANGED_EVENT, {
+      emitPluginEvent(gitPluginId, VCS_TARGET_BRANCH_CHANGED_EVENT, {
         workspacePath: '/ws',
         sessionId: 's1',
         target: { ref: 'refs/remotes/origin/release', branchName: 'release', kind: 'remote', remoteName: 'origin' }

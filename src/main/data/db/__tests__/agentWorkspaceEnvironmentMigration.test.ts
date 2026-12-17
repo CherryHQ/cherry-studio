@@ -15,6 +15,7 @@ describe('agent_workspace_environment migration (0056)', () => {
 
   // Catches migration loss on populated tables, broken FK ON DELETE SET NULL semantics, or accidental workspace mutation.
   it('migrates populated agent_workspace and agent_session rows intact and enforces environment FKs', () => {
+    const pluginId = 'builtin.vcs.git'
     const workspaceId = uuid()
     const sessionId = uuid()
     dbh.sqlite
@@ -51,7 +52,7 @@ describe('agent_workspace_environment migration (0056)', () => {
         workspaceId,
         name: 'feat-1',
         path: '/tmp/repo-wt-1',
-        pluginId: 'builtin.vcs',
+        pluginId,
         provisionerId: 'worktree',
         releasedAt: null
       })
@@ -67,7 +68,7 @@ describe('agent_workspace_environment migration (0056)', () => {
           workspaceId,
           name: 'dup',
           path: '/tmp/repo-wt-1',
-          pluginId: 'builtin.vcs',
+          pluginId,
           provisionerId: 'worktree',
           releasedAt: null
         })
@@ -89,7 +90,7 @@ describe('agent_workspace_environment migration (0056)', () => {
         workspaceId,
         name: 'orphan-wt',
         path: '/tmp/repo-wt-2',
-        pluginId: 'builtin.vcs',
+        pluginId,
         provisionerId: 'worktree',
         releasedAt: null
       })

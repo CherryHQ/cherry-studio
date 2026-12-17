@@ -3,9 +3,9 @@ import path from 'node:path'
 import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 import type { AgentContextInput, AgentContextItem } from '@cherrystudio/plugin-sdk/server/agent'
 
+import type { VcsPluginSettings } from '../settings'
 import { type Git, GitUnavailableError } from './git'
 import { currentBranch, readRepo } from './repo'
-import type { VcsPluginSettings } from './settings'
 
 /** Tells the Agent which branch it works on and, inside a linked worktree, to leave the main checkout alone. */
 export function createGitContextProvider(git: Git, opts?: { readonly getSettings?: () => Promise<VcsPluginSettings> }) {

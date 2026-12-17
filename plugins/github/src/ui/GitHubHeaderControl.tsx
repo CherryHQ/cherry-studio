@@ -30,6 +30,7 @@ import {
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
+import { DEFAULT_GITHUB_SETTINGS } from '../settings'
 import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh, useVcsTargetBranchChanged } from './events'
 import {
   computeOverviewGitActions,
@@ -84,7 +85,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const [commitMessage, setCommitMessage] = useState('')
   const [prTitle, setPrTitle] = useState('')
   const [prBody, setPrBody] = useState('')
-  const [prDraft, setPrDraft] = useState(false)
+  const [prDraft, setPrDraft] = useState(DEFAULT_GITHUB_SETTINGS.prDefaultDraft)
   const [baseBranch, setBaseBranch] = useState('')
   const [baseBranchTouched, setBaseBranchTouched] = useState(false)
 
@@ -147,7 +148,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
     }
     if (!prDraftTouchedRef.current) {
-      setPrDraft(Boolean(status.prDefaultDraft))
+      setPrDraft(status.prDefaultDraft ?? DEFAULT_GITHUB_SETTINGS.prDefaultDraft)
     }
   }, [actionDialogOpen, dialogMode, status])
 
@@ -312,7 +313,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       setDialogMode(mode)
       setDialogFeatureBranch(featureBranch)
       setDialogExpectedBranch(status.branch ?? null)
-      setPrDraft(Boolean(status.prDefaultDraft))
+      setPrDraft(status.prDefaultDraft ?? DEFAULT_GITHUB_SETTINGS.prDefaultDraft)
       setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
       setActionDialogOpen(true)
       if (mode === 'commit_push_pr') {

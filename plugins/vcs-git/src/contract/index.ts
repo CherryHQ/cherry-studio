@@ -281,9 +281,11 @@ export interface VcsProvider {
 export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 
 // The Git implementation owns its provisioner identity and branch collision policy.
-export const gitProviderId = 'builtin.vcs'
+export const gitPluginId = 'builtin.vcs.git'
+// Consumers select by provider ID across plugins, so keep the Git provider namespaced.
+export const gitProviderId = gitPluginId
 export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
-  gitProviderId,
+  gitPluginId,
   'vcs.targetBranch.changed',
   { visibility: 'public' }
 )
@@ -293,7 +295,7 @@ export const gitWorktreeHeadMoved = 'GIT_WORKTREE_HEAD_MOVED'
 
 export function gitReviewWorktree(input: { branch: string; remote: string; ref: string; expectedCommitOid?: string }) {
   return {
-    pluginId: gitProviderId,
+    pluginId: gitPluginId,
     provisionerId: gitWorktreeId,
     options: {
       branch: input.branch,

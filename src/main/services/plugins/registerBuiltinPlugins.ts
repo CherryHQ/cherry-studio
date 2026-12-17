@@ -2,7 +2,7 @@ import { application } from '@application'
 import { githubServerPlugin } from '@cherrystudio/plugin-github/server'
 import { assertValidPluginId, PLUGIN_ID_PATTERN } from '@cherrystudio/plugin-sdk'
 import { defineServerPlugin, type ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
-import { vcsServerPlugin } from '@cherrystudio/plugin-vcs/server'
+import { gitServerPlugin } from '@cherrystudio/plugin-vcs-git/server'
 import type { PathKey } from '@main/core/paths/pathRegistry'
 import { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 
@@ -29,7 +29,7 @@ function withAssetDirectory(plugin: ServerPluginModule, pathKey: BuiltinUserAsse
   })
 }
 const builtins = [
-  withAssetDirectory(vcsServerPlugin, 'feature.plugins.user_assets.worktrees'),
+  withAssetDirectory(gitServerPlugin, 'feature.plugins.user_assets.worktrees'),
   withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos')
 ]
 

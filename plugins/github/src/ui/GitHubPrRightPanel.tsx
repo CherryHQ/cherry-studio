@@ -64,6 +64,7 @@ import type {
   PullRequestReviewThread,
   WorkspaceGitHubStatus
 } from '../server/rpcContract'
+import { DEFAULT_GITHUB_SETTINGS } from '../settings'
 import {
   dispatchGitHubWorkspaceRefresh,
   getSelectedGitHubPr,
@@ -308,7 +309,7 @@ export function GitHubPrRightPanel({
   // Inline create PR form when current branch has no open PR yet
   const [createTitle, setCreateTitle] = useState('')
   const [createBody, setCreateBody] = useState('')
-  const [createDraft, setCreateDraft] = useState(false)
+  const [createDraft, setCreateDraft] = useState(DEFAULT_GITHUB_SETTINGS.prDefaultDraft)
   const [showCreatePrForm, setShowCreatePrForm] = useState(false)
 
   // Checks log expansion state
@@ -432,7 +433,7 @@ export function GitHubPrRightPanel({
       }
       setStatus(nextStatus)
       if (!createDraftTouchedRef.current) {
-        setCreateDraft(Boolean(nextStatus?.prDefaultDraft))
+        setCreateDraft(nextStatus?.prDefaultDraft ?? DEFAULT_GITHUB_SETTINGS.prDefaultDraft)
       }
       if (target && (target.mode === 'repo' || (targetWorkspace && !nextStatus?.prError))) {
         const expectedWorkspaceTarget =
@@ -571,7 +572,7 @@ export function GitHubPrRightPanel({
       setCreateTitle('')
       setCreateBody('')
       createDraftTouchedRef.current = false
-      setCreateDraft(Boolean(status?.prDefaultDraft))
+      setCreateDraft(status?.prDefaultDraft ?? DEFAULT_GITHUB_SETTINGS.prDefaultDraft)
       setShowCreatePrForm(false)
       dispatchGitHubWorkspaceRefresh(targetWorkspace)
     } catch (err) {
@@ -935,7 +936,7 @@ export function GitHubPrRightPanel({
     return showResolvedThreads ? detail.reviewThreads : detail.reviewThreads.filter((thread) => !thread.isResolved)
   }, [detail, showResolvedThreads])
 
-  const defaultMergeMethod = status?.prDefaultMergeMethod ?? 'squash'
+  const defaultMergeMethod = status?.prDefaultMergeMethod ?? DEFAULT_GITHUB_SETTINGS.prDefaultMergeMethod
   const orderedMergeMethods = useMemo<readonly PrMergeMethod[]>(() => {
     return [defaultMergeMethod, ...MERGE_METHODS_ORDER.filter((method) => method !== defaultMergeMethod)]
   }, [defaultMergeMethod])
@@ -1320,7 +1321,7 @@ export function GitHubPrRightPanel({
                 disabled={submitting || Boolean(status?.hasConflicts)}
                 onClick={() => {
                   if (!showCreatePrForm && !createDraftTouchedRef.current) {
-                    setCreateDraft(Boolean(status?.prDefaultDraft))
+                    setCreateDraft(status?.prDefaultDraft ?? DEFAULT_GITHUB_SETTINGS.prDefaultDraft)
                   }
                   setShowCreatePrForm((prev) => !prev)
                 }}>

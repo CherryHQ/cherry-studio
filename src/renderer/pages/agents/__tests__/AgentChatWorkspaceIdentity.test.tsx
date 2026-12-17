@@ -272,7 +272,7 @@ describe('AgentChat top-bar controls', () => {
         environment: {
           id: 'env-1',
           workspaceId: workspace.id,
-          pluginId: 'builtin.vcs',
+          pluginId: 'builtin.vcs.git',
           provisionerId: 'worktree',
           name: 'My workspace (pr/42)',
           path: '/worktrees/pr-42',

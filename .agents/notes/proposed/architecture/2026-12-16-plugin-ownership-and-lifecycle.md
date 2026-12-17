@@ -59,7 +59,7 @@ The SDK exports types, authoring helpers and local disposal primitives. The host
 | Manifest and SDK | The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) excludes external executable manifests in `readUiManifest`. The [IPC route](../../../../src/shared/ipc/schemas/plugin.ts) declares output as `z.unknown()`. The [window host](../../../../src/renderer/services/plugins/uiPluginRegistry.ts) parses it again with the [manifest parser](../../../../src/renderer/services/plugins/pluginManifest.ts). | Keep checks at both file and IPC boundaries. Public locations and execution profiles must match host permissions. Test trusted fixtures separately from external packages (I7). |
 | Window contributions | The [UI registry](../../../../src/renderer/services/plugins/uiPluginRegistry.ts) owns each plugin activation. [One projection](../../../../src/renderer/services/plugins/uiContributions.ts) derives slots, panels, themes, settings, translations and the [command index](../../../../src/renderer/services/command/contributions.ts) from those records. | Only the window host may replace published contributions. Menus and shortcuts read the same index version without retaining component references. If the final entry fails, inspect every notification as well as the final state (I3). |
 
-**Tracing a command.** Start with the `resource.context` case in the [manifest tests](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts) for inputs the host accepts. Then read the lazy activation and unload case in the same file. The former checks menu resolution. The latter checks that commands and shortcuts share activation. Neither establishes executable support for installed packages. See the [VCS server](../../../../plugins/vcs/src/server/index.ts) and [VCS UI](../../../../plugins/vcs/src/ui/index.ts) for a working built-in plugin spanning both processes.
+**Tracing a command.** Start with the `resource.context` case in the [manifest tests](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts) for inputs the host accepts. Then read the lazy activation and unload case in the same file. The former checks menu resolution. The latter checks that commands and shortcuts share activation. Neither establishes executable support for installed packages. See the [VCS server](../../../../plugins/vcs-git/src/server/index.ts) and [VCS UI](../../../../plugins/vcs-git/src/ui/index.ts) for a working built-in plugin spanning both processes.
 
 ### Invariants — What survives a change of state or owner?
 
@@ -113,7 +113,7 @@ This change adds no new authoritative store or global service. The manager assig
 
 ### Evolution — What changes for the next two plugins?
 
-Use the existing [VCS server](../../../../plugins/vcs/src/server/index.ts) and [UI](../../../../plugins/vcs/src/ui/index.ts) as the first implementation. The next two examples are design tests, not shipped plugins.
+Use the existing [VCS server](../../../../plugins/vcs-git/src/server/index.ts) and [UI](../../../../plugins/vcs-git/src/ui/index.ts) as the first implementation. The next two examples are design tests, not shipped plugins.
 
 | Addition | Plugin author changes | Host changes allowed | Failure of the design |
 | --- | --- | --- | --- |

@@ -1,5 +1,5 @@
 {
-  "name": "@cherrystudio/plugin-vcs",
+  "name": "@cherrystudio/plugin-vcs-git",
   "version": "0.0.1",
   "private": true,
   "description": "Built-in version control plugin: isolated Git worktree workspaces and Git context for Agents",
@@ -20,7 +20,7 @@
   },
   "scripts": {
     "test": "pnpm --workspace-root test:plugins",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs/tsconfig.ui.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs-git/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit -p plugins/vcs-git/tsconfig.ui.json"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.13.24",

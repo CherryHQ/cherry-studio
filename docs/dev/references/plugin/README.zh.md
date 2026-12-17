@@ -1,7 +1,7 @@
 ---
 description: VCS 和 GitHub 插件如何声明宿主提供的模块、插件自身的依赖和开发工具
 sources:
-  - plugins/vcs/package.json
+  - plugins/vcs-git/package.json
   - plugins/github/package.json
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/ui/src/components/primitives/portal-container.tsx
@@ -14,7 +14,7 @@ sources:
 
 [English](README.md) | 中文
 
-给 [VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。即使应用和插件都用到了同一个库，也不一定要共享实例。
+给 [VCS](../../../../plugins/vcs-git/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。即使应用和插件都用到了同一个库，也不一定要共享实例。
 
 ## 选择依赖字段
 

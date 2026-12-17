@@ -6,7 +6,7 @@ Status: proposed
 
 ## Problem
 
-Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff（[AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)），而 [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) 另行维护独立的 Pierre Worker 池与主题同步。与此同时，[Git 与 GitHub 插件](../feature/2026-12-03-git-github-plugins.md)原计划让各个领域插件（`plugins/vcs`、`plugins/github`）各自注册一整块右侧边栏（`agentRightPanelSlot`）并自行打包 `@pierre/diffs`。
+Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff（[AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)），而 [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) 另行维护独立的 Pierre Worker 池与主题同步。与此同时，[Git 与 GitHub 插件](../feature/2026-12-03-git-github-plugins.md)原计划让各个领域插件（`plugins/vcs-git`、`plugins/github`）各自注册一整块右侧边栏（`agentRightPanelSlot`）并自行打包 `@pierre/diffs`。
 
 把 diff 渲染器与右侧审阅面板外壳留在领域插件里会造成四个具体问题：
 
@@ -61,7 +61,7 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 
 ## Alternatives considered
 
-- **继续把 `@pierre/diffs` 与 `GitDiffPanel` 留在 `plugins/vcs` 和 `plugins/github`**：不采用，会导致跨包重复打入重型 diff Worker 与主题监听、工作区改动与 PR diff 体验不一致，且非 Git 工作区缺少右侧与回合级 diff 能力。
+- **继续把 `@pierre/diffs` 与 `GitDiffPanel` 留在 `plugins/vcs-git` 和 `plugins/github`**：不采用，会导致跨包重复打入重型 diff Worker 与主题监听、工作区改动与 PR diff 体验不一致，且非 Git 工作区缺少右侧与回合级 diff 能力。
 - **仅靠同步 Git 检查点驱动消息末尾 Turn Diff 卡片**：不采用，同步全仓索引会在大仓中拖慢回合结束结算，且普通非 Git 目录完全不可用；采用“宿主纯内存即时聚合 + 后续 VCS 后台异步增强”可彻底避免阻塞主交互链路。
 - **在 `@cherrystudio/protocol/ui/diff` 中直接放入 VCS/Forge 专用作用域名称**：不采用，协议包必须维持严格领域中立，避免具体插件领域词汇泄漏到宿主核心与 SDK 边界。
 
@@ -80,5 +80,5 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 ## Risks
 
 - **嵌套或多实例 Pierre Worker 池**：若 `FileEditor` 与 `DiffReviewPanel` 同屏挂载，可能重复创建 Worker；`PierreWorkerPoolProvider` 必须检测已存在的祖先池（`useWorkerPool()`）或在渲染窗口内共享单引用计数池。
-- **内存统计与真实 VCS diff 的覆盖差异**：纯内存聚合基于显式 `edit` / `multi_edit` / `write` 工具调用，无法感知任意 shell 命令对磁盘的修改；后续 `plugins/vcs` 接入时需通过后台异步仓库快照补齐权威 VCS 作用域，且仍不阻塞消息结束。
+- **内存统计与真实 VCS diff 的覆盖差异**：纯内存聚合基于显式 `edit` / `multi_edit` / `write` 工具调用，无法感知任意 shell 命令对磁盘的修改；后续 `plugins/vcs-git` 接入时需通过后台异步仓库快照补齐权威 VCS 作用域，且仍不阻塞消息结束。
 - **Oxlint flat-config 规则覆盖优先级**：在 `import-boundaries.mjs` 新增针对 `src/renderer/**/*.{ts,tsx}` 的 `no-restricted-imports` 覆盖项会静默顶掉同路径先前的 `no-restricted-imports` 规则，必须将该禁令合并到既有的渲染层限制规则数组中。

@@ -4,15 +4,15 @@ import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import type { VcsProvider, VcsRepository } from '@cherrystudio/plugin-vcs/contract'
+import { gitProviderId, type VcsProvider, type VcsRepository } from '@cherrystudio/plugin-vcs-git/contract'
 
+import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings } from '../../settings'
 import type { CliRunOptions, GhCliRunner } from '../cli'
 import { createGhCliGitHubAdapter } from '../githubAdapter'
-import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings } from '../settings'
 
 function createMockVcs(reposByPath: Record<string, VcsRepository | null>): VcsProvider {
   return {
-    id: 'builtin.vcs',
+    id: gitProviderId,
     detectRepository: vi.fn(async (cwd: string) => reposByPath[cwd] ?? null),
     getStatus: vi.fn(),
     listBranches: vi.fn(),

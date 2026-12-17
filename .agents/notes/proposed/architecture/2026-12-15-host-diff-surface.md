@@ -6,7 +6,7 @@ English | [中文](2026-12-15-host-diff-surface.zh.md)
 
 ## Problem
 
-Cherry Studio currently renders diffs through `@pierre/diffs` in inline tool cards ([AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)) while [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) runs its own separate Pierre worker pool and theme sync. Meanwhile, [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md) planned for each domain plugin (`plugins/vcs`, `plugins/github`) to register an entire standalone right panel (`agentRightPanelSlot`) and bundle `@pierre/diffs` directly.
+Cherry Studio currently renders diffs through `@pierre/diffs` in inline tool cards ([AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)) while [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) runs its own separate Pierre worker pool and theme sync. Meanwhile, [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md) planned for each domain plugin (`plugins/vcs-git`, `plugins/github`) to register an entire standalone right panel (`agentRightPanelSlot`) and bundle `@pierre/diffs` directly.
 
 Leaving diff rendering and the right-panel review shell inside domain plugins causes four concrete problems:
 
@@ -61,7 +61,7 @@ For example, Git can control target branch, staging, commits and turn selection.
 
 ## Alternatives considered
 
-- **Keep `@pierre/diffs` and `GitDiffPanel` inside `plugins/vcs` and `plugins/github`**: rejected because it duplicates heavy diff workers and theme listeners across packages, yields inconsistent diff UX between workspace changes and PRs, and provides no right-panel or turn-scoped diff experience in non-Git workspaces.
+- **Keep `@pierre/diffs` and `GitDiffPanel` inside `plugins/vcs-git` and `plugins/github`**: rejected because it duplicates heavy diff workers and theme listeners across packages, yields inconsistent diff UX between workspace changes and PRs, and provides no right-panel or turn-scoped diff experience in non-Git workspaces.
 - **Capture message-end turn diffs only from synchronous Git checkpoints**: rejected because synchronous repository indexing delays turn completion on large workspaces and leaves non-Git folders empty; combining immediate in-memory host aggregation with optional background VCS augmentation in later layers avoids blocking turns.
 - **Put VCS/forge-specific scope names inside `@cherrystudio/protocol/ui/diff`**: rejected because protocol must remain domain-neutral so host code and SDK contracts never leak concrete plugin vocabulary.
 
@@ -80,5 +80,5 @@ For example, Git can control target branch, staging, commits and turn selection.
 ## Risks
 
 - **Nested or multi-instance Pierre worker pools**: `FileEditor` and `DiffReviewPanel` could accidentally spawn redundant pools if mounted together; `PierreWorkerPoolProvider` must detect an existing ancestor pool (`useWorkerPool()`) or share one ref-counted pool per renderer window.
-- **Line-count parity vs. full VCS diffs**: in-memory aggregation covers explicit `edit` / `multi_edit` / `write` tool calls and cannot detect edits made indirectly via arbitrary shell commands; follow-up `plugins/vcs` integration must present asynchronous repository snapshots as supplemental/authoritative VCS scopes without blocking message completion.
+- **Line-count parity vs. full VCS diffs**: in-memory aggregation covers explicit `edit` / `multi_edit` / `write` tool calls and cannot detect edits made indirectly via arbitrary shell commands; follow-up `plugins/vcs-git` integration must present asynchronous repository snapshots as supplemental/authoritative VCS scopes without blocking message completion.
 - **Oxlint flat-config rule precedence**: adding a second `no-restricted-imports` override targeting `src/renderer/**/*.{ts,tsx}` can overwrite earlier renderer import restrictions unless merged cleanly with existing `import-boundaries.mjs` rules.

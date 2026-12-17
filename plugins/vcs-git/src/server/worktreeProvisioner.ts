@@ -13,9 +13,10 @@ import type {
 } from '@cherrystudio/plugin-sdk/server/agent'
 
 import { gitWorktreeHeadMoved, gitWorktreeId, type VcsFetchSource } from '../contract'
+import { DEFAULT_VCS_SETTINGS, type VcsPluginSettings } from '../settings'
 import { type Git, GitCommandError } from './git'
 import { currentHeadRef, readRepo } from './repo'
-import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
+import { resolveWorktreesRoot } from './settings'
 
 export const BRANCH_SOURCE_REMOTE_CONFIG_KEY = 'cherrySourceRemote'
 export const BRANCH_SOURCE_REF_CONFIG_KEY = 'cherrySourceRef'
@@ -569,7 +570,7 @@ async function chooseBranch(
     (await isValidFormat(branch))
 
   if (!requested) {
-    const candidatePrefix = prefix || 'cherry/'
+    const candidatePrefix = prefix || DEFAULT_VCS_SETTINGS.worktreeBranchPrefix
     const testCandidate = `${candidatePrefix}worktree-${randomBytes(3).toString('hex')}`
     const prefixUsable =
       (await isValidFormat(testCandidate)) && !hasRefNamespaceConflict(testCandidate, existingBranches)
@@ -606,7 +607,11 @@ async function chooseBranch(
     }
     // Requested prefix collides with an existing ref (e.g. local branch `pr` blocks `pr/*`); pick a safe alternative.
     const flatBase = sanitizeBranchCandidateForFallback(base.replace(/\//g, '-')) ?? 'worktree'
-    const normalizedConfiguredPrefix = prefix ? (prefix.endsWith('/') ? prefix : `${prefix}/`) : 'cherry/'
+    const normalizedConfiguredPrefix = prefix
+      ? prefix.endsWith('/')
+        ? prefix
+        : `${prefix}/`
+      : DEFAULT_VCS_SETTINGS.worktreeBranchPrefix
     const candidateBases = [
       `${normalizedConfiguredPrefix}${flatBase}`,
       `cherry/${flatBase}`,

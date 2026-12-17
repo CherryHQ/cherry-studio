@@ -58,7 +58,7 @@ Cherry 的插件体系采用双向**端口与适配器（六边形架构）**：
 | 宿主业务 API | 按业务域组织，运行环境决定可用操作 | `api/agent`、`api/workspace` 和 `api/files` 分别管理会话、工作区和文件选择 |
 | 宿主 UI | 宿主控制组件渲染与交互 | 页面挂载 `AgentChatSlot`、`AgentConversation` 或 `PluginDiffView` |
 | 宿主扩展点 | 宿主声明何时、在何处调用插件 | 插件注册 Slot、Hook、环境供应器或 Diff 数据源 |
-| 插件领域 API | 提供能力的插件维护兼容性 | 其他插件通过 `@cherrystudio/plugin-vcs/contract` 等公开入口依赖它 |
+| 插件领域 API | 提供能力的插件维护兼容性 | 其他插件通过 `@cherrystudio/plugin-vcs-git/contract` 等公开入口依赖它 |
 | 插件私有实现 | 插件自行演进 | Git CLI、GitHub 登录、PR 列表和评审策略留在各自包内 |
 
 例如，GitHub 页面调用 Agent 创建会话时，宿主处理请求。宿主准备工作区时，会反过来调用 Git 注册的环境供应器。页面还可以挂载宿主会话组件。三条路径分别需要业务 API、扩展点和组件。把它们都塞进一个页面上下文，会迫使自绘页面先挂载聊天界面。
@@ -85,7 +85,7 @@ packages/plugin-sdk/src/
   api/{agent,workspace,files}/
   server/agent/
   ui/{index.ts,agent/}
-plugins/vcs/src/{contract,server,ui}/
+plugins/vcs-git/src/{contract,server,ui}/
 plugins/github/src/{server,ui}/
 ```
 
@@ -123,7 +123,7 @@ plugins/github/src/{server,ui}/
 
 在 renderer 侧采用与 [Renderer 架构](../../../../docs/dev/references/architecture/renderer.md) 一致的**薄契约分包加业务垂直切片混合拆分**：
 
-- **零运行期协议底包 `packages/protocol` + 宿主平台 SDK `packages/plugin-sdk` + 物理隔离的 `plugins/*` 插件包（零 `@main/*` 与 `@renderer/*` 导入）**：在已有 `packages/ui` 与 `packages/file-preview` 之外，设立零运行期依赖的 `packages/protocol`（`@cherrystudio/protocol`）承载跨层公开值类型与枚举（如右侧面板布局策略/就绪态与会话作用域投影），让宿主核心（`src/renderer/`、`src/main/`）与 `packages/plugin-sdk` 共同依赖同一真源，既避免宿主核心反向依赖 `plugin-sdk` 的概念倒置，也从物理上消除类型漂移。`packages/plugin-sdk` 严格只承载宿主平台插件运行期契约与已有宿主真实锚点的扩展点（绝不放 VCS 或代码托管等业务领域 SPI、不提前堆积无宿主触发点的悬空 Hook，也不新造混合 Command/Menu/QuickPanel 的 `packages/ui-slots` 大杂烩包）。第一方领域插件放在 `plugins/*`（写入 `pnpm-workspace.yaml`，如 `plugins/vcs`、`plugins/github`），仅允许依赖 `@cherrystudio/plugin-sdk`、`@cherrystudio/ui` 以及可选的纯契约 `@cherrystudio/plugin-*/contract` 子路径（不绕过 `plugin-sdk` 直接导入 `@cherrystudio/protocol`）。
+- **零运行期协议底包 `packages/protocol` + 宿主平台 SDK `packages/plugin-sdk` + 物理隔离的 `plugins/*` 插件包（零 `@main/*` 与 `@renderer/*` 导入）**：在已有 `packages/ui` 与 `packages/file-preview` 之外，设立零运行期依赖的 `packages/protocol`（`@cherrystudio/protocol`）承载跨层公开值类型与枚举（如右侧面板布局策略/就绪态与会话作用域投影），让宿主核心（`src/renderer/`、`src/main/`）与 `packages/plugin-sdk` 共同依赖同一真源，既避免宿主核心反向依赖 `plugin-sdk` 的概念倒置，也从物理上消除类型漂移。`packages/plugin-sdk` 严格只承载宿主平台插件运行期契约与已有宿主真实锚点的扩展点（绝不放 VCS 或代码托管等业务领域 SPI、不提前堆积无宿主触发点的悬空 Hook，也不新造混合 Command/Menu/QuickPanel 的 `packages/ui-slots` 大杂烩包）。第一方领域插件放在 `plugins/*`（写入 `pnpm-workspace.yaml`，如 `plugins/vcs-git`、`plugins/github`），仅允许依赖 `@cherrystudio/plugin-sdk`、`@cherrystudio/ui` 以及可选的纯契约 `@cherrystudio/plugin-*/contract` 子路径（不绕过 `plugin-sdk` 直接导入 `@cherrystudio/protocol`）。
 - **现有子系统各归其位，核心非插件业务域留在 `src/renderer/features/<domain>/`**：Command/ContextKey/Menu 继续留在 `src/renderer/components/command/` 与 `hooks/command/`，QuickPanel 继续留在 `src/renderer/components/QuickPanel/`，核心非插件 UI 域（`chat`、`agent`、`mini-app`）收口到 `index.ts` barrel，不把内部页面拆成 25 个以上 `packages/ui-*` 微包（保留 Vite HMR、Tailwind v4、TanStack Router、统一 i18n 和串行 typecheck 效率）。
 
 不新增进程根目录，也不预先把所有功能搬成包。
@@ -168,7 +168,7 @@ UI 容器声明每个 slot 的 ID、接受的贡献形状、作用域、顺序�
 
 加固 `@cherrystudio/ui` 的组件契约是开放宿主代渲染协议与纯数据主题插件的前提。当前 `src/renderer/` 中存在大量通过 `className` 覆写弹窗宽度/滚动布局、浮层 `z-index`/最大高度和按钮尺寸的做法，且绕开了库中已有的复合组件（`menu-list`、`tree-view`、`entity-selector`、`form`、`confirm-dialog`、`data-table`、`page-side-panel`）。在开放宿主代渲染协议或主题包之前，`@cherrystudio/ui` 必须收回并固化语义化弹窗尺寸与可滚布局、统一的浮层层级令牌与视口上限、语义化按钮/菜单变体，以及带交互契约测试（键盘导航、焦点回退、截断、暗色模式）的复合组件；同时收紧 renderer 的 `className` 边界，仅允许外部布局定位（通过 `uiContract`/lint 拦截 `z-*`、`rounded-*` 与硬编码高度覆写）。
 
-冻结首批公开 slot ID 前，按三个切口渐进演进 renderer：第一步保持 Command/Menu/QuickPanel 留在各自原目录，在 `@cherrystudio/plugin-sdk/ui` 暴露四件套客户端插件契约（并在宿主自持的 `@cherrystudio/plugin-sdk/ui/agent` 暴露 Agent 槽位 Token）且同步加固所需的 `@cherrystudio/ui` 复合组件；第二步以 `plugins/*` 内置领域插件（`plugins/vcs`、`plugins/github`）和 Unit A 工具/代码块预览做试点，跑通 `(kind, version, schema)` 选择与宿主回退；第三步将三处模型选择器、`ModelSpeedControl` 与 Composer 收敛到共享无 React 客户端模型，并将核心垂直域提升至 `src/renderer/features/<domain>/`。
+冻结首批公开 slot ID 前，按三个切口渐进演进 renderer：第一步保持 Command/Menu/QuickPanel 留在各自原目录，在 `@cherrystudio/plugin-sdk/ui` 暴露四件套客户端插件契约（并在宿主自持的 `@cherrystudio/plugin-sdk/ui/agent` 暴露 Agent 槽位 Token）且同步加固所需的 `@cherrystudio/ui` 复合组件；第二步以 `plugins/*` 内置领域插件（`plugins/vcs-git`、`plugins/github`）和 Unit A 工具/代码块预览做试点，跑通 `(kind, version, schema)` 选择与宿主回退；第三步将三处模型选择器、`ModelSpeedControl` 与 Composer 收敛到共享无 React 客户端模型，并将核心垂直域提升至 `src/renderer/features/<domain>/`。
 
 物理隔离的 UI 插件（`plugins/*` 禁止导入 `@renderer/*`）不能只靠裸 `SlotRegistry` 工作。因此 `@cherrystudio/plugin-sdk/ui` 将**启动注册期**（`defineUiPlugin({ id, setup(ctx) })`）与**组件渲染期 React Hooks** 明确分层，提供四项刚需能力：
 

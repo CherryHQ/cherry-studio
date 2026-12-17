@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 
-import { type GitHubPluginSettings, normalizeGitHubHost } from './settings'
+import { type GitHubPluginSettings } from '../settings'
+import { normalizeGitHubHost } from './settings'
 
 export const DEFAULT_CLI_TIMEOUT_MS = 20_000
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024

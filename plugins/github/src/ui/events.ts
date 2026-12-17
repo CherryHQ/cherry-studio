@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react'
 
 import { usePluginEvent } from '@cherrystudio/plugin-sdk/ui'
-import { vcsTargetBranchChangedEvent, type VcsTargetBranchChangedPayload } from '@cherrystudio/plugin-vcs/contract'
+import { vcsTargetBranchChangedEvent, type VcsTargetBranchChangedPayload } from '@cherrystudio/plugin-vcs-git/contract'
 
 import type { WorkspaceGitHubStatus } from '../server/rpcContract'
 

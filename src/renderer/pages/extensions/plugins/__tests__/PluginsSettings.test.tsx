@@ -548,7 +548,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
   })
 
   it('waits for the current Activity refresh before saving edits after a missed clear', async () => {
-    const pluginId = 'builtin.vcs'
+    const pluginId = 'builtin.vcs.git'
     const key = 'git.injectAgentContext'
     const registry = new UiPluginRegistry()
     registry.registerPlugin(

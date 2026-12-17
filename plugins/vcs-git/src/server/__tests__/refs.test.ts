@@ -11,7 +11,7 @@ import { type ServerPluginContext, invokePluginRpc } from '@cherrystudio/plugin-
 import { type VcsProvider, vcsProviderToken } from '../../contract'
 import { REF_LIST_LIMIT } from '../../shared/refList'
 import { createGit, GitCommandError } from '../git'
-import { vcsServerPlugin } from '../index'
+import { gitServerPlugin } from '../index'
 import {
   getWorkspaceCurrentBranch,
   groupGitRefs,
@@ -265,7 +265,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
   it('serves a cached branch only for its checkout, and invalidates stale refs after checkout or live inspection', async () => {
     let router!: Parameters<typeof invokePluginRpc>[0]
     let provider!: VcsProvider
-    await vcsServerPlugin.setup!({
+    await gitServerPlugin.setup!({
       system: { shellEnv: async () => cleanShellEnv, findExecutable: async () => gitPath },
       paths: { data: tmp },
       storage: { kv: { list: async () => [] } },
@@ -281,7 +281,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     } as unknown as ServerPluginContext)
     const call = async (method: string[], input: unknown) => {
       const result = await invokePluginRpc(router, method, input, {
-        pluginId: vcsServerPlugin.id,
+        pluginId: gitServerPlugin.id,
         generation: 1,
         signal: new AbortController().signal
       })
