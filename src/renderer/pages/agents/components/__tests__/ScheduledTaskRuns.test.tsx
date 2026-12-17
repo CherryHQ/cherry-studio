@@ -1,5 +1,5 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -16,7 +16,8 @@ vi.mock('@cherrystudio/ui', async () => {
   const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
   const button = await import('@cherrystudio/ui/components/primitives/button')
   const dialog = await import('@cherrystudio/ui/components/primitives/dialog')
-  return { ...MockCherrystudioUI, ...button, ...dialog }
+  const tooltip = await import('@cherrystudio/ui/components/primitives/tooltip')
+  return { ...MockCherrystudioUI, ...button, ...dialog, ...tooltip }
 })
 const i18n = createInstance()
 beforeAll(async () => {
@@ -137,6 +138,53 @@ it('tells a report that never arrived from one its Agent could not reply to', ()
 
   expect(screen.getByText(en['scheduledTasks.run.undelivered'])).toBeInTheDocument()
   expect(screen.getByText(en['scheduledTasks.run.relayFailed'])).toBeInTheDocument()
+})
+
+it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus and hover', async (kind) => {
+  const user = userEvent.setup()
+  const summary = 'Checked all scheduled reports and archived the completed items. '.repeat(8) + 'All done.'
+  const item = run(kind, {
+    result: summary,
+    ...(kind === 'relayed' && { report: 'relayed', reportSessionId: 'conv' })
+  })
+  const onViewConversation = vi.fn()
+  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  height.mockReturnValue(40)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent === summary ? 100 : 20
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <TaskRunList
+        runs={[run('short', { result: 'Done.', startedAt: '2026-01-02T00:01:00Z' }), item]}
+        showTask={false}
+        tasks={new Map()}
+        agentLabels={new Map()}
+        hasMore
+        loading={false}
+        onRetry={vi.fn()}
+        onLoadMore={vi.fn()}
+        onViewConversation={onViewConversation}
+        onViewProcess={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  const detail = screen.getByText(summary)
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  await user.tab()
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  await user.tab()
+  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+  await user.hover(detail)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  await user.click(detail)
+  if (kind === 'relayed') expect(onViewConversation).toHaveBeenCalledWith(item, 'conv')
+  else expect(onViewConversation).not.toHaveBeenCalled()
+  expect(item.result).toBe(summary)
 })
 
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.
