@@ -73,6 +73,9 @@ export const agentHandlers: HandlersFor<AgentSchemas> = {
     GET: async ({ params }) => taskService.getRunProcess(params.runId)
   },
 
+  '/agent-tasks/:taskId/related-conversations': {
+    GET: async ({ params }) => ({ count: taskService.listRelatedConversationIds(params.taskId).length })
+  },
   '/agent-tasks/:taskId': {
     GET: async ({ params }) => {
       const task = taskService.getTaskDetail(params.taskId)

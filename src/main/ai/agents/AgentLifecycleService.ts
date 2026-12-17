@@ -204,28 +204,38 @@ export class AgentLifecycleService extends BaseService {
   }
 
   /**
-   * Delete a task: its run sessions permanently, its per-run conversations to the Recycle Bin, then
-   * the schedule, whose audit records cascade. Deleting the schedule unbinds the bound conversation,
-   * which stays an ordinary conversation, as report conversations do.
+   * Delete a task: its run sessions permanently, its per-run conversations from earlier versions and,
+   * with `deleteConversations`, its related conversations to the Recycle Bin, then the schedule, whose
+   * audit records cascade. Otherwise deleting the schedule unbinds the bound conversation, which stays
+   * an ordinary conversation, as report conversations do.
    */
-  deleteTaskWithSessions(taskId: string) {
+  deleteTaskWithSessions(
+    taskId: string,
+    options: { deleteConversations?: boolean; onAdmitted?: () => Promise<void> } = {}
+  ) {
     return this.runOperation('delete-task:' + taskId, async () => {
-      const runSessionIds = agentSessionService.listTaskSessionIds(taskId, 'background')
-      if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'active', true, true)
-      const taskSessionIds = () => agentSessionService.listUnboundTaskSessionIds(taskId)
+      const taskSessionIds = () => [
+        ...new Set([
+          ...agentSessionService.listLegacyRunConversationIds(taskId),
+          ...(options.deleteConversations ? agentTaskService.listRelatedConversationIds(taskId) : [])
+        ])
+      ]
       return this.withStableSessions(
         taskSessionIds,
-        async () => {
+        async (stableSessionIds) => {
+          await options.onAdmitted?.()
+          const runSessionIds = agentSessionService.listTaskSessionIds(taskId, 'background')
+          if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'active', true, true)
           await Promise.all(
-            taskSessionIds().map((id) => application.get('AgentSessionRuntimeService').closeSessionForArchive(id))
+            stableSessionIds.map((id) => application.get('AgentSessionRuntimeService').closeSessionForArchive(id))
           )
-          const hasSystemWorkspaces = agentSessionService.listSystemWorkspaceSessions(taskSessionIds()).length > 0
+          const hasSystemWorkspaces = agentSessionService.listSystemWorkspaceSessions(stableSessionIds).length > 0
           const archiveHold = hasSystemWorkspaces
             ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
             : undefined
           try {
             const result = application.get('DbService').withWriteTx((tx) => {
-              const trashed = agentSessionService.trashByIdsTx(tx, taskSessionIds(), {
+              const trashed = agentSessionService.trashByIdsTx(tx, stableSessionIds, {
                 onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
               })
               const deleted = agentTaskService.deleteScheduleTx(tx, taskId)
@@ -233,13 +243,16 @@ export class AgentLifecycleService extends BaseService {
             })
             this.syncSchedules([taskId])
             agentSessionService.notifyReadModelChange(result.trashedIds, 'membership')
+            // An archived conversation can be another task's bound conversation, which it leaves.
+            agentTaskService.notifyReadModelChange(result.taskScheduleIds)
             await this.finishDeletion(result.trashedIds, result.deliveryResults)
             return result.deleted
           } finally {
             archiveHold?.dispose()
           }
         },
-        true
+        // Conversations the user chose to delete are archived like any other: one still replying blocks it.
+        !options.deleteConversations
       )
     })
   }
@@ -1010,7 +1023,7 @@ export class AgentLifecycleService extends BaseService {
 
   private async withStableSessions<T>(
     readIds: () => string[],
-    operation: () => T | Promise<T>,
+    operation: (sessionIds: string[]) => T | Promise<T>,
     permanent: boolean
   ): Promise<T> {
     for (;;) {
@@ -1020,7 +1033,7 @@ export class AgentLifecycleService extends BaseService {
         const currentSessionIds = readIds()
         if (!this.sameIds(sessionIds, currentSessionIds)) return RETRY_AGENT_SESSION_ARCHIVE
         if (!permanent) this.assertSessionsSettled(sessionIds)
-        return operation()
+        return operation(sessionIds)
       }
       const result = await (permanent
         ? this.withOperationLocks(sessionIds, apply)

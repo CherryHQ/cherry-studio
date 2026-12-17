@@ -28,7 +28,8 @@ describe('parseScheduledTaskResult', () => {
   it.each([
     ['plain text', `Job created:\n${TASK_JSON}`],
     ['an MCP text content list', { content: [{ type: 'text', text: `Job updated:\n${TASK_JSON}` }] }],
-    ['a content string', { content: `Job created:\n${TASK_JSON}` }]
+    ['a content string', { content: `Job created:\n${TASK_JSON}` }],
+    ['a result followed by a note', `Job created:\n${TASK_JSON}\n\nNote: this task is not bound here.`]
   ])('reads the written task from %s', (_label, output) => {
     expect(parseScheduledTaskResult(output)).toEqual({ taskId: 'task-1', name: 'Gold price' })
   })

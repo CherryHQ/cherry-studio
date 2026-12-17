@@ -1,13 +1,6 @@
+import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
-import {
-  ArrowUpRight,
-  CircleCheck,
-  CircleDashed,
-  CircleStop,
-  CircleX,
-  type LucideIcon,
-  LoaderCircle
-} from 'lucide-react'
+import { CircleCheck, CircleDashed, CircleStop, CircleX, type LucideIcon, LoaderCircle } from 'lucide-react'
 import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -66,15 +59,23 @@ function formatDuration(ms: number, t: TFunction): string {
 function presentRun(
   run: AgentTaskRunListItem,
   t: TFunction
-): { icon: LucideIcon; tone: RunTone; label: string; spin?: boolean } {
+): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string; spin?: boolean } {
   if (run.status === 'running') {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
-    return { icon: LoaderCircle, tone: 'info', label: t('scheduledTasks.run.running', { minutes }), spin: true }
+    return {
+      icon: LoaderCircle,
+      tone: 'info',
+      label: t('agent.tasks.runSummary.running'),
+      elapsed: t('scheduledTasks.run.elapsed', { minutes }),
+      spin: true
+    }
   }
   if (run.status === 'completed') {
     if (run.report === 'none') return { icon: CircleCheck, tone: 'muted', label: t('scheduledTasks.run.silent') }
-    if (run.report === 'undelivered' || run.report === 'relay-failed')
+    if (run.report === 'undelivered')
       return { icon: CircleCheck, tone: 'warning', label: t('scheduledTasks.run.undelivered') }
+    if (run.report === 'relay-failed')
+      return { icon: CircleCheck, tone: 'warning', label: t('scheduledTasks.run.relayFailed') }
     return { icon: CircleCheck, tone: 'success', label: t(TASK_RUN_STATUS_KEYS.completed) }
   }
   if (run.status === 'failed' || run.status === 'interrupted')
@@ -111,6 +112,8 @@ function TaskRunRow({
   agentLabel,
   showTask,
   focused,
+  joinsPrevious,
+  joinsNext,
   onViewConversation,
   onViewProcess
 }: {
@@ -119,6 +122,9 @@ function TaskRunRow({
   agentLabel?: ReactNode
   showTask: boolean
   focused: boolean
+  /** Draws the timeline line to the run above or below in the same day. */
+  joinsPrevious: boolean
+  joinsNext: boolean
   onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
@@ -139,45 +145,59 @@ function TaskRunRow({
     return () => clearTimeout(timer)
   }, [focused])
 
-  return (
-    <div
-      ref={ref}
-      className={cn(
-        'flex items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-700',
-        flash && 'bg-primary/10'
-      )}>
-      <Icon
-        aria-hidden
-        className={cn('mt-0.5 size-4 shrink-0', TONE_CLASS[status.tone], status.spin && 'motion-safe:animate-spin')}
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
+  const open = conversationId
+    ? { label: t('scheduledTasks.run.viewConversation'), run: () => onViewConversation(run, conversationId) }
+    : run.sessionId
+      ? { label: t('scheduledTasks.run.viewProcess'), run: () => onViewProcess(run) }
+      : null
+  const content = (
+    <>
+      <span aria-hidden className="flex w-4 shrink-0 flex-col items-center self-stretch">
+        <span className={cn('-mt-2 mb-1 h-1.5 w-px', joinsPrevious && 'bg-border')} />
+        <Icon
+          className={cn(
+            'lucide-custom size-4 shrink-0',
+            TONE_CLASS[status.tone],
+            status.spin && 'motion-safe:animate-spin'
+          )}
+        />
+        <span className={cn('mt-1 -mb-2 min-h-0 w-px flex-1', joinsNext && 'bg-border')} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
           <span className="tabular-nums">{clock(run.startedAt)}</span>
           {showTask && <span className="min-w-0 truncate font-medium">{run.taskName}</span>}
           {showTask && agentLabel && <span className="min-w-0 truncate text-muted-foreground">{agentLabel}</span>}
           <span className={TONE_CLASS[status.tone]}>{status.label}</span>
+          {status.elapsed && <span className="text-foreground-tertiary">{status.elapsed}</span>}
           {run.durationMs !== null && !running && (
             <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
           )}
-        </div>
-        {detail && <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{detail}</p>}
-      </div>
+        </span>
+        {detail && <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">{detail}</span>}
+      </span>
       {run.unread && (
         <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary">
           <span className="sr-only">{t('scheduledTasks.run.unread')}</span>
         </span>
       )}
-      {conversationId ? (
-        <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onViewConversation(run, conversationId)}>
-          {t('scheduledTasks.run.viewConversation')}
-          <ArrowUpRight aria-hidden className="size-3" />
-        </Button>
-      ) : (
-        run.sessionId && (
-          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onViewProcess(run)}>
-            {t('scheduledTasks.run.viewProcess')}
+      {open && <span className="sr-only">{open.label}</span>}
+    </>
+  )
+
+  return (
+    <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
+      {open ? (
+        <RovingFocusGroup.Item asChild focusable>
+          <Button
+            variant="ghost"
+            className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
+            onClick={open.run}>
+            {content}
           </Button>
-        )
+        </RovingFocusGroup.Item>
+      ) : (
+        <div className="flex items-start gap-2.5 px-2.5 py-2">{content}</div>
       )}
     </div>
   )
@@ -235,25 +255,30 @@ export function TaskRunList({
     if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run)
     else days.push({ label, runs: [run] })
   }
+  // One tab stop for the whole list: arrow keys move between the runs that open something.
   return (
     <div className="flex flex-col gap-1">
-      {days.map((day) => (
-        <section key={day.label} aria-label={day.label}>
-          <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
-          {day.runs.map((run) => (
-            <TaskRunRow
-              key={run.id}
-              run={run}
-              task={tasks.get(run.scheduleId)}
-              agentLabel={agentLabels.get(run.agentId)}
-              showTask={showTask}
-              focused={run.id === focusRunId}
-              onViewConversation={onViewConversation}
-              onViewProcess={onViewProcess}
-            />
-          ))}
-        </section>
-      ))}
+      <RovingFocusGroup.Root orientation="vertical" className="flex flex-col gap-1 outline-none">
+        {days.map((day) => (
+          <section key={day.label} aria-label={day.label}>
+            <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
+            {day.runs.map((run, index) => (
+              <TaskRunRow
+                key={run.id}
+                run={run}
+                task={tasks.get(run.scheduleId)}
+                agentLabel={agentLabels.get(run.agentId)}
+                showTask={showTask}
+                focused={run.id === focusRunId}
+                joinsPrevious={index > 0}
+                joinsNext={index < day.runs.length - 1}
+                onViewConversation={onViewConversation}
+                onViewProcess={onViewProcess}
+              />
+            ))}
+          </section>
+        ))}
+      </RovingFocusGroup.Root>
       {hasMore && (
         <Button variant="ghost" size="sm" className="self-start" disabled={loading} onClick={onLoadMore}>
           {t('scheduledTasks.recent.more')}
@@ -299,18 +324,27 @@ export function TaskRunIndicator({
 }
 
 /** A run's retained steps, for a failed or running run with no conversation to show them. */
+/** Whole days until a time, at least one: retention sweeps once a day, so a due process can linger until then. */
+function daysUntil(time: string): number {
+  return Math.max(1, Math.ceil((new Date(time).getTime() - Date.now()) / 86_400_000))
+}
+
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
   const { t } = useTranslation()
   const running = run?.status === 'running'
-  const { data, error, isLoading } = useQuery('/agent-task-runs/:runId/process', {
+  const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
     enabled: !!run,
     swrOptions: { keepPreviousData: false, refreshInterval: running ? 3000 : 0 }
   })
+  const prevRef = useRef<{ id: string; running: boolean } | null>(null)
+  useEffect(() => {
+    const prev = prevRef.current
+    if (run && prev && prev.id === run.id && prev.running && !running) void refetch()
+    prevRef.current = run ? { id: run.id, running } : null
+  }, [run, running, refetch])
   const lines: Array<{ text: string; tone?: 'mono' | 'error' }> = []
   if (data) {
-    if (data.contextSource === 'fork') lines.push({ text: t('scheduledTasks.process.context.fork') })
-    if (data.contextSource === 'fresh') lines.push({ text: t('scheduledTasks.process.context.fresh') })
     for (const step of data.steps) {
       if (step.kind === 'text') lines.push({ text: step.text })
       else
@@ -325,10 +359,24 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
     <Dialog open={!!run} onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="lg" className="flex max-h-[calc(100dvh-2rem)] flex-col">
         <DialogHeader>
-          <DialogTitle>
-            {run && t('scheduledTasks.process.title', { name: run.taskName, time: formatRunWhen(run.startedAt, t) })}
+          <DialogTitle className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            {t('scheduledTasks.process.title')}
+            {run && (
+              <>
+                {' '}
+                <span className="min-w-0 truncate font-normal text-muted-foreground">{run.taskName}</span>{' '}
+                <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
+                  {formatRunWhen(run.startedAt, t)}
+                </span>
+              </>
+            )}
           </DialogTitle>
-          <DialogDescription>{t('scheduledTasks.process.retention')}</DialogDescription>
+          <DialogDescription>
+            {t('scheduledTasks.process.retention')}
+            {data?.clearsAt && (
+              <span className="ms-1">{t('scheduledTasks.process.clearsIn', { count: daysUntil(data.clearsAt) })}</span>
+            )}
+          </DialogDescription>
         </DialogHeader>
         {data ? (
           <ol className="flex min-h-0 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text">

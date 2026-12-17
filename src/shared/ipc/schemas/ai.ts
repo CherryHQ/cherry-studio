@@ -979,7 +979,8 @@ export const aiRequestSchemas = {
     output: ScheduledTaskEntitySchema
   }),
   'ai.agent.task.delete': defineRoute({
-    input: agentTaskRefSchema,
+    // deleteConversations also moves the task's related conversations to the Recycle Bin.
+    input: agentTaskRefSchema.extend({ deleteConversations: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.task.run': defineRoute({

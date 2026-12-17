@@ -53,7 +53,11 @@ describe('scheduled task conversation', () => {
 
     render(<SessionAutomationsList scheduledTasks={bindings} onOpenTask={onOpenTask} />)
 
-    expect(screen.getByText(i18next.t('scheduledTasks.run.running', { minutes: 5 }))).toBeVisible()
+    expect(
+      screen.getByText(
+        `${i18next.t('agent.tasks.runSummary.running')} ${i18next.t('scheduledTasks.run.elapsed', { minutes: 5 })}`
+      )
+    ).toBeVisible()
     expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toBeVisible()
     expect(screen.getByText(i18next.t('agent.tasks.status.paused'))).toBeVisible()
     expect(screen.getByText(i18next.t('scheduledTasks.missedTime'))).toBeVisible()

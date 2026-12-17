@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "Путь к системной рабочей области находится вне управляемого корня рабочих областей: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Перенос системной рабочей области требует восстановления: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Неподдерживаемый тип рабочей области: {{type}}",
-  "agent.task.converted_heartbeat_name": "Пульс · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "Пульс {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown не поддерживается в Windows ARM64, поскольку встроенный конвертер документов не имеет нативной сборки для этой платформы. Переустановка зависимостей не устранит это ограничение.",
   "ai.tool_schema.skipped_message": "Gemini не может использовать ссылки в схемах этих инструментов: {{tools}}. Разговор продолжится без них.",
   "ai.tool_schema.skipped_title": "Некоторые инструменты недоступны",

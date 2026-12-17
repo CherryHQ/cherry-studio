@@ -19,7 +19,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import type { AnchorMessage } from '../types'
-import { formatScheduledRunReportLabel } from '../utils/scheduledRunReport'
+import { scheduledRunReportTaskName } from '../utils/scheduledRunReport'
 
 interface MessageLineProps {
   /** Topology only — see `AnchorMessage`. MessageList projects onto it so this
@@ -528,7 +528,9 @@ const MessageAnchorPreviewCard: FC<MessageAnchorPreviewCardProps> = ({ turn, top
       className="pointer-events-none absolute right-full z-30 flex w-max max-w-80 -translate-y-1/2 flex-col gap-1 rounded-xl border-[0.5px] border-border bg-popover p-3 text-popover-foreground shadow-lg transition-[top] duration-150 ease-[cubic-bezier(0.25,1,0.5,1)] empty:hidden"
       style={{ top }}>
       {turn.reportRun ? (
-        <div className={USER_PREVIEW_CLASS}>{formatScheduledRunReportLabel(t, turn.reportRun)}</div>
+        <div className={USER_PREVIEW_CLASS}>
+          {t('agent.session_delivery.scheduled_run.label')} {scheduledRunReportTaskName(turn.reportRun)}
+        </div>
       ) : (
         <AnchorPreviewLine {...preview} messageId={turn.userMessageId} className={USER_PREVIEW_CLASS} />
       )}

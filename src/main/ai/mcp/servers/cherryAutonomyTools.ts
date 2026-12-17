@@ -80,6 +80,7 @@ import {
   MCP_TASK_STATUS_TOOL_NAME,
   NOTIFY_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -128,8 +129,10 @@ function parseDurationToMs(duration: string): number {
   return totalMs
 }
 
-const CRON_DESCRIPTION =
-  "Manage your scheduled jobs: add, update, list, remove, and runs to read a job's run history. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating; one-time jobs use an RFC3339 'at'."
+const CRON_DESCRIPTION = [
+  "Manage your scheduled jobs: add, update, list, remove, and runs to read a job's run history. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating; one-time jobs use an RFC3339 'at'.",
+  "Each run decides whether to tell the user; when nothing is worth telling, it stays quiet. Put the user's conditions for being told in 'message', such as 'only if it will rain'. The task delivers each run's result itself: never make 'message' send it with session or messaging tools."
+].join(' ')
 
 const CronInputSchema = z.object({
   action: z.enum(['add', 'update', 'list', 'remove', 'runs']).describe('The action to perform'),
@@ -181,7 +184,14 @@ const CronInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Run each fire from the context of one bound conversation and report back to it, instead of starting from empty context and opening a new conversation per report. A run whose runtime cannot fork that conversation starts from empty context. On add, this conversation becomes the bound conversation. Default is false on add; omit on update to keep the current setting.'
+      'Whether results come to this conversation. Default is true on add: this conversation becomes the bound conversation, each run works in the background from its context, and its result arrives here. A run whose runtime cannot fork that conversation starts from empty context. Set false only when the user wants each result in a new conversation; each run then starts from empty context. On update, true makes this conversation the bound conversation; omit to keep the current setting.'
+    ),
+  session_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Bind another of your conversations instead of this one, on add or update: a sessionId that session_list returns with your agentId. That conversation must not already receive another task's results. Implies reuse_session true."
     ),
   id: z.string().min(1).optional().describe('Job ID (required for update, remove and runs)'),
   status: z
@@ -953,6 +963,19 @@ function bindableCallerSessionId(ctx: AutonomyToolsContext): string | undefined 
     : undefined
 }
 
+/** Why a task could not bind the calling conversation and where its results go, for the Agent to pass on. */
+function unboundNote(ctx: AutonomyToolsContext, task: ScheduledTaskEntity): string {
+  const facts = agentSessionService.getTaskBindingFactsTx(application.get('DbService').getDb(), ctx.sessionId)
+  const owner = facts?.taskId ? taskService.getTaskById(facts.taskId)?.name : undefined
+  const reason = owner
+    ? `this conversation already receives the results of task "${owner}", and a conversation receives one task's results`
+    : 'it was not set up from a conversation it can report to'
+  const destination = task.reuseSessionId
+    ? 'Its results keep arriving in the conversation it is already bound to, not here.'
+    : 'Its next run opens a new conversation, and its results arrive there, not here.'
+  return `\n\nNote: this task is not bound here because ${reason}. ${destination} Tell the user where to find them.`
+}
+
 function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'update'): CallToolResult {
   const {
     name,
@@ -961,9 +984,13 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
     every,
     at,
     timeout_minutes: timeoutMinutes,
-    reuse_session: reuseSession,
+    reuse_session: reuseSessionArg,
+    session_id: targetSessionId,
     id
   } = args
+  if (targetSessionId && reuseSessionArg === false) throw new Error("'session_id' needs reuse_session true")
+  // A task set up in a conversation reports back to it, or to the one named, unless the Agent opts out.
+  const reuseSession = targetSessionId ? true : action === 'add' ? (reuseSessionArg ?? true) : reuseSessionArg
   if (action === 'update' && !id) throw new Error("'id' is required for update")
   if (action === 'add' && !name) throw new Error("'name' is required for add")
   if (action === 'add' && !message) throw new Error("'message' is required for add")
@@ -1000,13 +1027,17 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
   }
 
   const service = application.get('AgentJobsService')
+  // Asking for results binds the named conversation, else this one; the service rejects another Agent's
+  // conversation and one that another task uses.
+  const reuseSessionId = targetSessionId ?? (reuseSession === true ? bindableCallerSessionId(ctx) : undefined)
   const patch = {
     name,
     prompt: message,
     trigger,
     timeoutMinutes,
     channelIds,
-    ...(reuseSession !== undefined ? { reuseSession } : {})
+    ...(reuseSession !== undefined ? { reuseSession } : {}),
+    ...(reuseSessionId ? { reuseSessionId } : {})
   }
   const task =
     action === 'add'
@@ -1016,7 +1047,6 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
           prompt: message!,
           trigger: trigger!,
           workspace: ctx.workspaceSource,
-          reuseSessionId: reuseSession === true ? bindableCallerSessionId(ctx) : undefined,
           channelIds: channelIds?.length ? channelIds : undefined
         })
       : service.updateTask(ctx.agentId, id!, patch)
@@ -1024,8 +1054,11 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
 
   const outcome = action === 'add' ? 'created' : 'updated'
   logger.info(`Cron job ${outcome} via tool`, { agentId: ctx.agentId, taskId: task.id })
+  // Until a conversation can receive several tasks' results, say plainly where an unbound task reports.
+  // The note follows a blank line so the chat card still parses the task JSON.
+  const note = !targetSessionId && reuseSession && task.reuseSessionId !== ctx.sessionId ? unboundNote(ctx, task) : ''
   return {
-    content: [{ type: 'text', text: `Job ${outcome}:\n${JSON.stringify(task, null, 2)}` }]
+    content: [{ type: 'text', text: `Job ${outcome}:\n${JSON.stringify(task, null, 2)}${note}` }]
   }
 }
 

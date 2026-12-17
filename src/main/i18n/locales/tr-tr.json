@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "Sistem çalışma alanı yolu, yönetilen çalışma alanı kök dizininin dışında: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Sistem çalışma alanının taşınması için kurtarma gerekiyor: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Desteklenmeyen çalışma alanı türü: {{type}}",
-  "agent.task.converted_heartbeat_name": "Durum denetimi · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "{{agentName}} durum denetimi",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Birlikte gelen belge dönüştürücünün bu platform için yerel bir derlemesi olmadığından to_markdown, Windows ARM64 üzerinde desteklenmemektedir. Bağımlılıkları yeniden yüklemek bu sınırlamayı gidermez.",
   "ai.tool_schema.skipped_message": "Gemini şu araçların şema başvurularını kullanamıyor: {{tools}}. Görüşme bu araçlar olmadan devam edecek.",
   "ai.tool_schema.skipped_title": "Bazı araçlar kullanılamıyor",
