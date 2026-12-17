@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
+import { StatusBadge } from '@renderer/components/chat/primitives'
 import { StaticMarkdown } from '@renderer/components/markdown'
+import { extractTaskGetOutputText, parseTaskGetResult, type TaskGetSummary } from '@shared/ai/taskGetResult'
 
 import { AgentToolsType, type ResolvedAgentToolPresentation, type ToolRendererProps } from '../shared/agentToolTypes'
 import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
@@ -33,6 +35,49 @@ function TaskTextOutput({ text }: { text: string }) {
       </div>
     </div>
   )
+}
+
+type TaskGetProps = ToolRendererProps<typeof AgentToolsType.TaskGet>
+
+function TaskGetHeader({ input, id, subject }: Pick<TaskGetProps, 'input'> & { id?: string; subject?: string }) {
+  const { t } = useTranslation()
+  const target = getTaskTargetLabel(id ?? input?.taskId, t)
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.TaskGet}
+      args={input}
+      params={[target, subject].filter(Boolean).join(' · ')}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
+
+function TaskGetStatus({ status }: { status: TaskGetSummary['status'] }) {
+  const { t } = useTranslation()
+  switch (status) {
+    case 'completed':
+      return <StatusBadge status="success">{t('common.completed')}</StatusBadge>
+    case 'in_progress':
+      return <StatusBadge status="loading">{t('message.tools.status.running')}</StatusBadge>
+    case 'pending':
+      return <StatusBadge>{t('message.tools.pending')}</StatusBadge>
+    case 'error':
+      return <StatusBadge status="error">{t('message.tools.status.error')}</StatusBadge>
+    default:
+      return null
+  }
+}
+
+export function TaskGetTool({ input, output }: TaskGetProps): ResolvedAgentToolPresentation {
+  const task = parseTaskGetResult(output)
+  const detail = task ? task.description?.trim() : extractTaskGetOutputText(output)?.trim()
+  return {
+    key: AgentToolsType.TaskGet,
+    header: <TaskGetHeader input={input} id={task?.id} subject={task?.subject} />,
+    headerTrailing: task?.status ? <TaskGetStatus status={task.status} /> : undefined,
+    renderBody: detail ? () => <TaskOutputBody output={detail} /> : undefined
+  }
 }
 
 function TaskOutputHeader({ input }: { input?: ToolRendererProps<typeof AgentToolsType.TaskOutput>['input'] }) {

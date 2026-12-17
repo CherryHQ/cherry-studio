@@ -131,6 +131,7 @@ vi.mock('@renderer/components/icons/LoadingIcon', () => ({
 describe('AgentExecutionTimeline', () => {
   // Mock translations for tools
   const mockTranslations: Record<string, string> = {
+    'common.completed': 'Completed',
     'message.tools.labels.bash': 'Bash',
     'message.tools.labels.readFile': 'Read File',
     'message.tools.labels.todoWrite': 'Todo Write',
@@ -432,6 +433,109 @@ describe('AgentExecutionTimeline', () => {
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)
+    })
+
+    it.each(['legacy', 'canonical'])('shows %s TaskGet results with lazy details', (source) => {
+      const view = createToolResponse({
+        tool: { name: 'TaskGet' },
+        status: 'done',
+        arguments: { taskId: '7' },
+        ...(source === 'legacy'
+          ? {
+              response: {
+                task: {
+                  id: '7',
+                  subject: 'MCV Inspection Detail',
+                  status: 'completed',
+                  description: 'Inspect the details'
+                }
+              }
+            }
+          : {
+              canonicalTool: { kind: 'task_control', action: 'get', taskId: '7' },
+              response: 'Task #7: MCV Inspection Detail\nStatus: completed\nDescription: Inspect the details'
+            })
+      })
+      render(<AgentExecutionTimeline view={view} />)
+      expect(screen.getByText('Task 7 · MCV Inspection Detail')).toBeVisible()
+      expect(screen.getByText('Completed')).toBeVisible()
+      expect(screen.queryByText('Inspect the details')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByTestId('collapse-content-TaskGet')).toHaveTextContent('Inspect the details')
+    })
+
+    it.each(['#27832', '7'])('displays numeric TaskGet subject %s with expandable details', (subject) => {
+      const description = 'Inspect issue #27832'
+      const view = createToolResponse({
+        tool: { name: 'TaskGet' },
+        status: 'done',
+        arguments: { taskId: '7' },
+        response: { task: { id: '7', subject, status: 'completed', description } }
+      })
+      render(<AgentExecutionTimeline view={view} />)
+      expect(screen.getByText(`Task 7 · ${subject}`)).toBeVisible()
+      expect(screen.getByText('Completed')).toBeVisible()
+      expect(screen.queryByText(description)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByTestId('collapse-content-TaskGet')).toHaveTextContent(description)
+    })
+
+    const workBuddy = (output: unknown, failed = false) =>
+      projectToolCall({
+        type: 'dynamic-tool',
+        toolCallId: 'lookup',
+        toolName: 'TaskGet',
+        input: { taskId: '7' },
+        ...(failed
+          ? { state: 'output-error' as const, errorText: 'Task not found' }
+          : { state: 'output-available' as const, output }),
+        callProviderMetadata: {
+          cherry: {
+            transport: 'acp',
+            canonicalTool: { kind: 'task_control', action: 'get', taskId: '7', status: failed ? 'failed' : 'completed' }
+          }
+        }
+      })!
+    const text = 'Task ID: 7\nSubject: MCV Inspection Detail\nStatus: completed\nDescription: Inspect the details'
+    const block = { type: 'text', text }
+    it.each([
+      ['typed', block],
+      ['envelope', { output: text }],
+      ['plain', text],
+      ['content', [{ type: 'content', content: block }]]
+    ] as const)('renders WorkBuddy %s TaskGet through the timeline', (_, output) => {
+      render(<AgentExecutionTimeline view={workBuddy(output)} />)
+      expect(screen.getByText('Task 7 · MCV Inspection Detail')).toBeVisible()
+      expect(screen.getByText('Completed')).toBeVisible()
+      expect(screen.queryByText('Inspect the details')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByTestId('collapse-content-TaskGet')).toHaveTextContent('Inspect the details')
+    })
+    it('keeps the WorkBuddy lookup target on errors and exposes not-found text', () => {
+      const { rerender } = render(<AgentExecutionTimeline view={workBuddy(undefined, true)} />)
+      expect(screen.getByText('Task 7')).toBeVisible()
+      rerender(<AgentExecutionTimeline view={workBuddy({ output: 'Task not found' })} />)
+      expect(screen.getByText('Task 7')).toBeVisible()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByTestId('collapse-content-TaskGet')).toHaveTextContent('Task not found')
+    })
+
+    it('retains the TaskGet target for missing tasks and exposes only non-empty details', () => {
+      const query = (response: unknown) => (
+        <AgentExecutionTimeline
+          view={createToolResponse({ tool: { name: 'TaskGet' }, status: 'done', arguments: { taskId: '7' }, response })}
+        />
+      )
+      const { rerender } = render(query({ task: null }))
+      expect(screen.getByText('Task 7')).toBeVisible()
+      expect(screen.queryByRole('button', { expanded: false })).not.toBeInTheDocument()
+      rerender(query('Task #7: Inspect\nStatus: pending'))
+      expect(screen.getByText('Task 7 · Inspect')).toBeVisible()
+      expect(screen.queryByRole('button', { expanded: false })).not.toBeInTheDocument()
+      rerender(query('Task not found'))
+      expect(screen.getByText('Task 7')).toBeVisible()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByTestId('collapse-content-TaskGet')).toHaveTextContent('Task not found')
     })
 
     it('renders dsh skill names and text-block results through the Skill card', () => {
@@ -1207,7 +1311,7 @@ describe('AgentExecutionTimeline', () => {
         title: 'Inspect renderer'
       })
       rerender(withParts([started, completed]))
-      expect(screen.getByText('common.completed')).toBeVisible()
+      expect(screen.getByText('Completed')).toBeVisible()
       expect(
         within(screen.getByRole('button', { name: /Inspect renderer/ })).getByText(
           'Requested model: Anthropic Claude Sonnet 4.5'

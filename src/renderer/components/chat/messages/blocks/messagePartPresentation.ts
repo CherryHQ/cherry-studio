@@ -16,29 +16,21 @@ const HIDDEN_PART_TYPES = new Set([
   'data-clear'
 ])
 
-const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([
-  'TodoWrite',
-  'todo_write',
-  'TaskCreate',
-  'TaskUpdate',
-  'TaskList',
-  'TaskGet'
-])
+const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set(['TodoWrite', 'todo_write', 'TaskCreate', 'TaskUpdate', 'TaskList'])
 
 function isTaskPlanToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
   const canonical = readCachedCherryCallMeta(part)?.canonicalTool
+  const isTaskGet = canonical
+    ? canonical.kind === 'task_control' && canonical.action === 'get'
+    : getToolName(part) === 'TaskGet'
+  if (isTaskGet) return part.state !== 'output-available' || Boolean(part.preliminary)
   if (canonical) {
     if (canonical.kind === 'todo_write') return true
-    if (canonical.kind === 'task_control') {
-      return (
-        canonical.action === 'create' ||
-        canonical.action === 'update' ||
-        canonical.action === 'list' ||
-        canonical.action === 'get'
-      )
-    }
-    return false
+    return (
+      canonical.kind === 'task_control' &&
+      (canonical.action === 'create' || canonical.action === 'update' || canonical.action === 'list')
+    )
   }
   return HIDDEN_TASK_PLAN_TOOL_NAMES.has(getToolName(part))
 }

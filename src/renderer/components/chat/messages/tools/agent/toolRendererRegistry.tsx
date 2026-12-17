@@ -25,7 +25,7 @@ import { ReadTool } from './ReadTool'
 import { SkillTool } from './SkillTool'
 import { createStructuredAgentTool } from './StructuredAgentTool'
 import { presentSubagentControlTool } from './SubagentControlTool'
-import { TaskOutputTool, TaskStopTool } from './TaskTool'
+import { TaskGetTool, TaskOutputTool, TaskStopTool } from './TaskTool'
 import { ToolSearchTool } from './ToolSearchTool'
 import { WebFetchTool } from './WebFetchTool'
 import { WorkflowTool } from './WorkflowTool'
@@ -35,6 +35,7 @@ export const agentToolPresenters: AgentToolPresentersMap = {
   [AgentToolsType.Agent]: AgentTool,
   [AgentToolsType.Read]: ReadTool,
   [AgentToolsType.Task]: createStructuredAgentTool(AgentToolsType.Task),
+  [AgentToolsType.TaskGet]: TaskGetTool,
   [AgentToolsType.TaskOutput]: TaskOutputTool,
   [AgentToolsType.TaskStop]: TaskStopTool,
   [AgentToolsType.Bash]: BashTool,
@@ -278,7 +279,7 @@ export function resolveCanonicalToolPresentation(
       )
     case 'task_control': {
       const targetName = getCanonicalCoreDisplayToolName(canonical)!
-      if (canonical.action !== 'output' && canonical.action !== 'stop') {
+      if (canonical.action !== 'get' && canonical.action !== 'output' && canonical.action !== 'stop') {
         return {
           key: targetName,
           header: <CanonicalFallbackLabel label={canonical.rawName ?? targetName} />

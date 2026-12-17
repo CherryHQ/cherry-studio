@@ -198,6 +198,16 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     rerender(<AgentToolCallCard toolCallId="tc-1" toolName="TaskStop" canonicalTool={stopCanonical} status="done" />)
     expect(screen.getByText('Task bg-1')).toBeInTheDocument()
 
+    const getCanonical = {
+      kind: 'task_control',
+      action: 'get',
+      taskId: '7',
+      output: 'Task #7: Inspect\nStatus: completed'
+    } as const
+    expect(resolveCanonicalToolPresentation(getCanonical).key).toBe('TaskGet')
+    rerender(<AgentToolCallCard toolCallId="tc-1" toolName="TaskGet" canonicalTool={getCanonical} status="done" />)
+    expect(screen.getByText('Task 7 · Inspect')).toBeInTheDocument()
+
     rerender(<AgentToolCallCard toolCallId="tc-1" toolName="TaskList" canonicalTool={listCanonical} status="done" />)
     expect(screen.getByText('TaskList')).toBeInTheDocument()
 

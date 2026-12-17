@@ -421,6 +421,53 @@ describe('remote agent access', () => {
     await call('connection.authenticate', { deviceId: device.id })
   })
 
+  it.each(['TaskGet', 'stored plan'])('keeps remote %s indexes consistent across part pages', async (toolName) => {
+    const parts: CherryMessagePart[] =
+      toolName === 'stored plan'
+        ? [
+            {
+              type: 'data-agent-plan',
+              id: 'task-plan',
+              data: { entries: [{ id: '7', content: 'Inspect', status: 'completed' }] }
+            }
+          ]
+        : [
+            {
+              type: 'dynamic-tool',
+              toolName,
+              toolCallId: 'tool',
+              state: 'output-available',
+              input: { taskId: '7' },
+              output: { task: { id: '7', subject: 'Inspect', status: 'completed' } }
+            }
+          ]
+    const { id } = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'assistant', status: 'success', data: { parts } }
+    })
+    const { session } = await call('agent.sessions.get', { sessionId })
+    const params = { sessionId, historyRevision: session.historyRevision }
+    const [summary] = (await call('agent.messages.list', { ...params, partsMode: 'paged' })).items
+    expect(summary).toMatchObject({ messageId: id, partsMode: 'paged' })
+    expect(summary).not.toHaveProperty('partIds')
+    const [message] = (await call('agent.messages.list', params)).items
+    const ids: string[] = []
+    let cursor: string | null = null
+    do {
+      const page: AgentResult<'agent.parts.list'> = await call('agent.parts.list', {
+        sessionId,
+        messageId: id,
+        messageRevision: message.revision,
+        limit: 1,
+        ...(cursor ? { cursor } : {})
+      })
+      ids.push(...page.items.map((part) => part.partId))
+      cursor = page.nextCursor
+    } while (cursor)
+    expect(ids).toEqual(toolName === 'stored plan' ? [id + ':0'] : [id + ':0:in', id + ':0:out'])
+    expect(message.partIds).toEqual(ids)
+  })
+
   it('counts all persisted user turns on the selected path on the first messages page', async () => {
     const firstPage = async (partsMode?: 'paged'): Promise<AgentResult<'agent.messages.list'>> => {
       const { session } = await call('agent.sessions.get', { sessionId })

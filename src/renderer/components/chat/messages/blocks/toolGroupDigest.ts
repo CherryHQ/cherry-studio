@@ -171,8 +171,9 @@ function classifyCanonicalBucket(canonical: CanonicalToolCall): ToolActivityBuck
       return canonical.action === 'list' ? 'silent' : 'subagent'
     case 'todo_write':
     case 'exit_plan_mode':
-    case 'task_control':
       return 'silent'
+    case 'task_control':
+      return canonical.action === 'get' ? 'extension' : 'silent'
     case 'ask_user_question':
     case 'skill':
       return 'extension'
@@ -241,7 +242,6 @@ function classifyLegacyBucket(toolName: string): ToolActivityBucket {
     case AgentToolsType.TodoWrite:
     case AgentToolsType.ExitPlanMode:
     case AgentToolsType.TaskCreate:
-    case AgentToolsType.TaskGet:
     case AgentToolsType.TaskUpdate:
     case AgentToolsType.TaskList:
     case AgentToolsType.TaskOutput:
