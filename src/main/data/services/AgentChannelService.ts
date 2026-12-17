@@ -127,10 +127,21 @@ export class AgentChannelService {
       .select({ channel: channelsTable })
       .from(channelSessionsTable)
       .innerJoin(channelsTable, eq(channelSessionsTable.channelId, channelsTable.id))
-      .where(eq(channelSessionsTable.sessionId, sessionId))
+      .where(and(eq(channelSessionsTable.sessionId, sessionId), eq(channelSessionsTable.isActive, true)))
       .limit(1)
       .all()
     return result[0] ? this.rowToEntity(result[0].channel) : null
+  }
+
+  /** Deactivate active channel session bindings for a reassigned session and return affected channel IDs. */
+  deactivateSessionTx(tx: DbOrTx, sessionId: string): string[] {
+    const rows = tx
+      .update(channelSessionsTable)
+      .set({ isActive: false })
+      .where(and(eq(channelSessionsTable.sessionId, sessionId), eq(channelSessionsTable.isActive, true)))
+      .returning({ channelId: channelSessionsTable.channelId })
+      .all()
+    return [...new Set(rows.map((row) => row.channelId))]
   }
 
   getActiveSessionId(channelId: string, conversationId: string): string | null {

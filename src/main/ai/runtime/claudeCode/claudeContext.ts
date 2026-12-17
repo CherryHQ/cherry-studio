@@ -9,11 +9,24 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
-  asProductMessageId,
+  planSessionTransition,
+  resolveBranchContextAllocationTx,
   resolveBranchOwnershipTx,
-  resolveExecutionTransition,
   resolvePreTurnBranchHeadTx
 } from '@main/ai/agentSession/threadOwnership'
+
+export function resolveClaudeResumeToken(
+  sessionId: string,
+  configDir: string,
+  branchHead?: string
+): string | undefined {
+  const { plan } = planSessionTransition(
+    sessionId,
+    { kind: 'claude-code', claudeConfigDir: configDir || null },
+    branchHead
+  )
+  return plan.kind === 'reuse' || plan.kind === 'resume_with_delta' ? plan.context.nativeThreadId : undefined
+}
 
 export function prepareClaudeBranch(
   sessionId: string,
@@ -27,36 +40,21 @@ export function prepareClaudeBranch(
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const anchor = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? getAgentSessionHead(tx, sessionId) ?? root)
-    const resolution = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code')
-    const existing = resolution.branchContext?.row
     const normalizedConfigDir = configDir || null
-    if (
-      existing &&
-      existing.status !== 'reclaimable' &&
-      existing.runtimeKind === 'claude-code' &&
-      (existing.runtimeMeta?.configDir ?? null) === normalizedConfigDir
-    ) {
-      if (opening || !nativeId || existing.nativeThreadId === nativeId) {
-        return existing
-      }
+    const allocation = resolveBranchContextAllocationTx(
+      tx,
+      sessionId,
+      { kind: 'claude-code', claudeConfigDir: normalizedConfigDir },
+      anchor,
+      { canReuse: (row) => opening || !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
+    )
+    if (allocation.kind === 'reuse') {
+      return allocation.context
     }
-    const plan = resolveExecutionTransition({
-      target: {
-        kind: 'claude-code',
-        agentId: '',
-        agentUpdatedAt: '',
-        claudeConfigDir: normalizedConfigDir
-      },
-      branchContext: resolution.branchContext,
-      branchHead: asProductMessageId(anchor),
-      hasVisibleHistory: resolution.hasVisibleHistory
-    })
     const cutoff =
-      plan.kind === 'create_fresh' &&
-      plan.handoffCutoffMessageId &&
-      (Boolean(resolution.branchContext) || !nativeId || opening)
-        ? plan.handoffCutoffMessageId
-        : opening && !nativeId && resolution.hasVisibleHistory
+      allocation.cutoffMessageId && (Boolean(allocation.branchContext) || !nativeId || opening)
+        ? allocation.cutoffMessageId
+        : opening && !nativeId && allocation.hasVisibleHistory
           ? anchor
           : null
     const boundImmediately = Boolean(db && nativeId)

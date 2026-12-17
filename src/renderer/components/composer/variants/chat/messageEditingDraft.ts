@@ -148,7 +148,7 @@ export function replaceEditedMessageParts(
   if (!span) return editedParts
 
   const isKept = (part: CherryMessagePart) =>
-    part.type !== 'file' && part.type !== 'data-translation' && !isDroppedOnEdit(part)
+    part.type !== 'file' && part.type !== 'data-translation' && part.type !== 'data-handoff' && !isDroppedOnEdit(part)
   const prefix = originalParts.slice(0, span.start).filter(isKept)
   const suffix = originalParts.slice(span.end + 1).filter(isKept)
   const hiddenInsideSpan = originalParts

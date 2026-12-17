@@ -17,6 +17,7 @@ import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSes
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
 import { terminalConversationId } from '@main/services/terminal/contracts'
+import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentLaunchSettings } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -100,7 +101,8 @@ export class AgentLifecycleService extends BaseService {
 
   /**
    * Reassign a settled Session to another Agent without mutating existing contexts, checkpoints, or messages.
-   * Closes incompatible live runtime connections; actual harness cutover waits for the next committed turn.
+   * Keeps warm live runtime connections intact so A -> B (no send) -> A stays warm; actual harness cutover
+   * waits for the next committed turn.
    */
   reassignSession(sessionId: string, { agentId }: { agentId: string }): Promise<AgentSessionEntity> {
     return this.runOperation('reassign-session:' + sessionId, () =>
@@ -122,10 +124,11 @@ export class AgentLifecycleService extends BaseService {
           throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'unsettled work')
         }
 
-        if (runtimeService?.closeSessionForArchive) {
-          await runtimeService.closeSessionForArchive(sessionId)
+        const updated = agentSessionService.update(sessionId, { agentId })
+        if (application.isReady()) {
+          application.get('CacheService').deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))
         }
-        return agentSessionService.update(sessionId, { agentId })
+        return updated
       })
     )
   }

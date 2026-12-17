@@ -69,6 +69,11 @@ import {
   UniqueModelIdSchema
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
+import {
+  ContextHandoffAgentSchema,
+  ContextHandoffFromAgentSchema,
+  ContextHandoffModeSchema
+} from '@shared/data/types/uiParts'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
 import {
@@ -325,6 +330,14 @@ const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
 ])
 
 export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
+
+export const AgentSessionTransitionPreviewSchema = z.strictObject({
+  kind: z.enum(['none', ...ContextHandoffModeSchema.options]),
+  fromAgent: ContextHandoffFromAgentSchema.optional(),
+  toAgent: ContextHandoffAgentSchema.optional(),
+  deltaMessageCount: z.number().int().nonnegative().optional()
+})
+export type AgentSessionTransitionPreview = z.infer<typeof AgentSessionTransitionPreviewSchema>
 
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
@@ -955,6 +968,13 @@ export const aiRequestSchemas = {
   'ai.agent.session.open_path': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1), path: z.string().min(1) }),
     output: z.void()
+  }),
+  'ai.agent.session.get_transition_preview': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      branchHeadId: z.string().min(1).optional()
+    }),
+    output: AgentSessionTransitionPreviewSchema
   }),
 
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──
