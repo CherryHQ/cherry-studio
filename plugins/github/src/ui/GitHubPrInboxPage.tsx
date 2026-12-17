@@ -2059,7 +2059,12 @@ export function GitHubPrInboxPage() {
                                   <span className="text-muted-foreground">{t('inbox.none')}</span>
                                 ) : (
                                   activeDetail.labels.map((label) => (
-                                    <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="sm" />
+                                    <GitHubLabelBadge
+                                      key={label.name}
+                                      name={label.name}
+                                      color={label.color}
+                                      size="sm"
+                                    />
                                   ))
                                 )}
                                 {activeDetail.viewerCanWrite && (
@@ -2141,7 +2146,9 @@ export function GitHubPrInboxPage() {
                             <GitHubPrCommentBox
                               detail={activeDetail}
                               value={commentDraftsByKey[activeTab.key] ?? ''}
-                              onChange={(value) => setCommentDraftsByKey((prev) => ({ ...prev, [activeTab.key]: value }))}
+                              onChange={(value) =>
+                                setCommentDraftsByKey((prev) => ({ ...prev, [activeTab.key]: value }))
+                              }
                               submitting={submitting}
                               onAddComment={handleAddComment}
                               onSetStateWithComment={handleSetState}

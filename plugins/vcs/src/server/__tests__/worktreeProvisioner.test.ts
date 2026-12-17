@@ -78,7 +78,13 @@ describe('worktree provisioner', () => {
   const provisioner = () => createWorktreeProvisioner({ git, worktreesRoot: root, logger })
 
   async function provision(
-    options: { branch?: string; baseRef?: string; fetchRemote?: string; fetchRef?: string; allowBranchFallback?: boolean } = {}
+    options: {
+      branch?: string
+      baseRef?: string
+      fetchRemote?: string
+      fetchRef?: string
+      allowBranchFallback?: boolean
+    } = {}
   ) {
     const result = await provisioner().provision({ parentPath: repo, options, onProgress: () => {} }, call())
     return result as typeof result & { state: WorktreeState }
