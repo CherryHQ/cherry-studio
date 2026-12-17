@@ -586,4 +586,43 @@ describe('AgentTaskRunService', () => {
       'Invalid run cursor'
     )
   })
+
+  // Catches the page's filters drifting from the report state and problem statuses they promise.
+  it('lists runs of every task newest first, filtered by report or problem', () => {
+    const first = seedTask('Inbox check')
+    const second = seedTask('Reading pick')
+    const seed = (id: string, taskId: string, values: Partial<typeof agentTaskRunTable.$inferInsert>) =>
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt: 1000,
+          ...values
+        })
+        .run()
+    seed('reported', first, { scheduledAt: 5000, report: 'relayed' })
+    seed('silent', second, { scheduledAt: 4000 })
+    seed('failed', first, { scheduledAt: 3000, status: 'failed' })
+    seed('missed', second, { scheduledAt: 2000, status: 'missed', trigger: 'missed', missedCount: 1 })
+    seed('undelivered', second, { scheduledAt: 1000, report: 'undelivered' })
+
+    const list = (filter?: 'reported' | 'problems') => agentTaskRunService.listAll({ filter, limit: 10 })
+    expect(list().runs.map((run) => [run.id, run.taskName])).toEqual([
+      ['reported', 'Inbox check'],
+      ['silent', 'Reading pick'],
+      ['failed', 'Inbox check'],
+      ['missed', 'Reading pick'],
+      ['undelivered', 'Reading pick']
+    ])
+    expect(list('reported').runs.map((run) => run.id)).toEqual(['reported', 'undelivered'])
+    expect(list('problems').runs.map((run) => run.id)).toEqual(['failed', 'missed'])
+    expect(agentTaskRunService.listAll({ limit: 2, offset: 2 })).toMatchObject({
+      total: 5,
+      runs: [{ id: 'failed' }, { id: 'missed' }]
+    })
+  })
 })

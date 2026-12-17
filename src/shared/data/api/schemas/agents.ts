@@ -11,7 +11,11 @@ import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
-import { AgentTaskRunTriggerSchema } from '@shared/data/api/schemas/agentTaskRuns'
+import {
+  AgentTaskRunFilterSchema,
+  AgentTaskRunReportStateSchema,
+  AgentTaskRunTriggerSchema
+} from '@shared/data/api/schemas/agentTaskRuns'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import { ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -240,9 +244,17 @@ export const TaskRunLogEntitySchema = z.strictObject({
   /** How many due times a missed record covers. */
   missedCount: z.number().int().nullable(),
   result: z.string().nullable().optional(),
-  error: z.string().nullable().optional()
+  error: z.string().nullable().optional(),
+  /** Delivery state of the run's report; `none` when the run produced no report. */
+  report: AgentTaskRunReportStateSchema,
+  /** The conversation and message that received the report, while both exist. */
+  reportSessionId: z.string().nullable(),
+  reportMessageId: z.string().nullable()
 })
 export type TaskRunLogEntity = z.infer<typeof TaskRunLogEntitySchema>
+
+/** A run in the cross-task run list, with the task it belongs to. */
+export type AgentTaskRunListItem = TaskRunLogEntity & { taskName: string; agentId: string }
 
 // ============================================================================
 // Agent update DTOs (derived via .pick() from AgentEntitySchema — Rule C)
@@ -306,6 +318,11 @@ export const ListTasksQuerySchema = ListQuerySchema.extend({
     .optional()
 })
 export type ListTasksQuery = z.infer<typeof ListTasksQuerySchema>
+
+export const ListAgentTaskRunsQuerySchema = ListQuerySchema.extend({
+  filter: AgentTaskRunFilterSchema.optional()
+})
+export type ListAgentTaskRunsQuery = z.infer<typeof ListAgentTaskRunsQuerySchema>
 
 export const AGENTS_DEFAULT_PAGE = 1
 export const AGENTS_DEFAULT_LIMIT = 100
@@ -382,6 +399,14 @@ export type AgentSchemas = {
     GET: {
       query?: ListTasksQuery
       response: OffsetPaginationResponse<ScheduledTaskListItem>
+    }
+  }
+
+  /** List runs across every scheduled task, newest planned time first (paginated) */
+  '/agent-task-runs': {
+    GET: {
+      query?: ListAgentTaskRunsQuery
+      response: OffsetPaginationResponse<AgentTaskRunListItem>
     }
   }
 

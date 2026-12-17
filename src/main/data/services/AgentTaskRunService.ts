@@ -39,12 +39,14 @@ import {
   agentTaskRunTable,
   type InsertAgentTaskRunRow
 } from '@data/db/schemas/agentTaskRun'
-import { jobTable } from '@data/db/schemas/job'
+import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { jobService } from '@data/services/JobService'
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_PROBLEM_STATUSES,
+  type AgentTaskRunFilter,
   type AgentTaskRunStatus,
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus
@@ -72,6 +74,8 @@ export type AgentTaskRunRecord = AgentTaskRunRow & {
   /** A live cancel request on the run's job; a settled run carries its outcome in `status` instead. */
   cancelRequested: boolean
   cancelRequestedAt: number | null
+  /** Whether the conversation the report reached can be opened; an archived one cannot. */
+  reportSessionOpen: boolean
 }
 
 export type AgentTaskRunListOptions = {
@@ -215,9 +219,15 @@ function toRunRecord(row: {
   run: AgentTaskRunRow
   cancelRequested: boolean | null
   cancelRequestedAt: number | null
+  openReportSessionId: string | null
 }): AgentTaskRunRecord {
   const pending = isActiveAgentTaskRunStatus(row.run.status) && row.cancelRequested === true
-  return { ...row.run, cancelRequested: pending, cancelRequestedAt: pending ? row.cancelRequestedAt : null }
+  return {
+    ...row.run,
+    cancelRequested: pending,
+    cancelRequestedAt: pending ? row.cancelRequestedAt : null,
+    reportSessionOpen: row.openReportSessionId !== null
+  }
 }
 
 export function taskReadModelEffects(
@@ -231,6 +241,12 @@ export function taskReadModelEffects(
     { endpoint: '/agents/:agentId/tasks/:taskId', entityIds }
   ]
 }
+
+/** Joins the conversation a run's report reached while it is not archived. */
+const openReportSession = and(
+  eq(agentSessionTable.id, agentTaskRunTable.reportSessionId),
+  isNull(agentSessionTable.deletedAt)
+)
 
 export class AgentTaskRunService {
   /** Record an enqueued run. A job that already has a record keeps it. */
@@ -382,11 +398,12 @@ export class AgentTaskRunService {
     tx.update(agentTaskRunTable).set({ report }).where(eq(agentTaskRunTable.id, runId)).run()
   }
 
-  /** Publish task and run-log projections after a run record or report state commits. */
+  /** Publish task and run-list projections after a run record or report state commits. */
   notifyRunChange(taskId: string, runId: string, kind: 'membership' | 'projection'): void {
     notifyDataApiDataChange([
       ...taskReadModelEffects([taskId]),
-      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [runId] }
+      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [runId] },
+      { endpoint: '/agent-task-runs', kind, entityIds: [runId] }
     ])
   }
 
@@ -628,6 +645,39 @@ export class AgentTaskRunService {
     return { runs: page, nextCursor: rows.length > options.limit && last ? `${last.scheduledAt}:${last.id}` : null }
   }
 
+  /** Records of every task, newest planned time first, each with its task's name. */
+  listAll(options: { filter?: AgentTaskRunFilter; limit: number; offset?: number }): {
+    runs: Array<AgentTaskRunRecord & { taskName: string }>
+    total: number
+  } {
+    const db = application.get('DbService').getDb()
+    const where =
+      options.filter === 'reported'
+        ? ne(agentTaskRunTable.report, 'none')
+        : options.filter === 'problems'
+          ? inArray(agentTaskRunTable.status, [...AGENT_TASK_RUN_PROBLEM_STATUSES])
+          : undefined
+    const rows = db
+      .select({
+        run: agentTaskRunTable,
+        cancelRequested: jobTable.cancelRequested,
+        cancelRequestedAt: jobTable.cancelRequestedAt,
+        openReportSessionId: agentSessionTable.id,
+        taskName: jobScheduleTable.name
+      })
+      .from(agentTaskRunTable)
+      .innerJoin(jobScheduleTable, eq(jobScheduleTable.id, agentTaskRunTable.taskId))
+      .leftJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
+      .leftJoin(agentSessionTable, openReportSession)
+      .where(where)
+      .orderBy(desc(agentTaskRunTable.scheduledAt), desc(agentTaskRunTable.id))
+      .limit(options.limit)
+      .offset(options.offset ?? 0)
+      .all()
+    const total = db.select({ total: count() }).from(agentTaskRunTable).where(where).get()?.total ?? 0
+    return { runs: rows.map((row) => ({ ...toRunRecord(row), taskName: row.taskName })), total }
+  }
+
   /** One of a task's records, or null when the task has no record with this id. */
   getByTask(taskId: string, runId: string): AgentTaskRunRecord | null {
     const row = this.selectRecords(application.get('DbService').getDb())
@@ -646,10 +696,12 @@ export class AgentTaskRunService {
       .select({
         run: agentTaskRunTable,
         cancelRequested: jobTable.cancelRequested,
-        cancelRequestedAt: jobTable.cancelRequestedAt
+        cancelRequestedAt: jobTable.cancelRequestedAt,
+        openReportSessionId: agentSessionTable.id
       })
       .from(agentTaskRunTable)
       .leftJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
+      .leftJoin(agentSessionTable, openReportSession)
   }
 
   /** Records with a live run session. Only background sessions count, so no conversation is ever a run's to delete. */

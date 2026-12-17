@@ -1,11 +1,15 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { agentHandlers } from '@data/api/handlers/agents'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import {
   agentTaskRunFactsFromJob,
   agentTaskRunOutcomeFromJob,
@@ -14,6 +18,10 @@ import {
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
+
+const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 describe('AgentTaskService active-Agent read contract', () => {
   const dbh = setupTestDatabase()
@@ -236,6 +244,123 @@ describe('AgentTaskService active-Agent read contract', () => {
     dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, 'owner')).run()
     expect(() => agentTaskService.listTaskRuns(taskId, { limit: 2 })).toThrow()
     expect(() => agentTaskService.getTaskRun(taskId, 'a')).toThrow()
+  })
+
+  // Catches a run offering a report conversation that is archived, which the user cannot open from it.
+  it('links a run to its report conversation only while that conversation is not archived', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'reported')
+    reconcileRuns()
+    const report = agentSessionService.create({ agentId: 'owner', name: 'report', workspace: { type: 'system' } })
+    const other = agentSessionService.create({ agentId: 'owner', name: 'other', workspace: { type: 'system' } })
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ report: 'relayed', reportSessionId: report.id })
+      .where(eq(agentTaskRunTable.id, 'reported'))
+      .run()
+    const linked = () => [
+      agentTaskService.getTaskLogs(taskId).logs[0].reportSessionId,
+      agentTaskService.listAllRuns({ limit: 10 }).runs[0].reportSessionId
+    ]
+    const refreshedRuns = () =>
+      notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agent-task-runs' || effect.endpoint.endsWith('/logs'))
+    expect(linked()).toEqual([report.id, report.id])
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWithImpact(other.id)
+    expect(refreshedRuns()).toEqual([])
+
+    agentSessionService.deleteWithImpact(report.id)
+    expect(linked()).toEqual([null, null])
+    expect(refreshedRuns()).toHaveLength(2)
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.restore(report.id)
+    expect(linked()).toEqual([report.id, report.id])
+    expect(refreshedRuns()).toHaveLength(2)
+  })
+
+  // Catches ON DELETE SET NULL erasing reportSessionId before post-commit notifyReadModelChange checks it.
+  it('refreshes run lists when a report conversation is physically deleted with its workspace', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'reported')
+    reconcileRuns()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-report', type: 'user', name: 'Workspace', path: '/tmp/report-workspace', orderKey: 'a0' })
+      .run()
+    const report = agentSessionService.create({
+      agentId: 'owner',
+      name: 'report',
+      workspace: { type: 'user', workspaceId: 'ws-report' }
+    })
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ report: 'relayed', reportSessionId: report.id })
+      .where(eq(agentTaskRunTable.id, 'reported'))
+      .run()
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWorkspaceCascade('ws-report')
+
+    expect(agentTaskService.getTaskLogs(taskId).logs[0].reportSessionId).toBeNull()
+    expect(agentTaskService.listAllRuns({ limit: 10 }).runs[0].reportSessionId).toBeNull()
+    expect(
+      notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agent-task-runs' || effect.endpoint.endsWith('/logs'))
+    ).toEqual([
+      { endpoint: '/agent-task-runs', kind: 'projection' },
+      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind: 'projection' }
+    ])
+  })
+
+  // Catches retained sessions failing an in-flight scheduled run relay without publishing a run refresh.
+  it('refreshes run lists when deleting an Agent fails a pending scheduled run report', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'run-pending')
+    reconcileRuns()
+    const runSession = agentSessionService.create(
+      { agentId: 'owner', name: 'Run session', workspace: { type: 'system' } },
+      'background',
+      taskId
+    )
+    const scheduledRun = {
+      taskId,
+      taskName: 'task',
+      runId: 'run-pending',
+      firedAt: new Date(1000).toISOString()
+    }
+    agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: 'owner',
+      senderSessionId: runSession.id,
+      sessionName: 'task · 1970-01-01 08:00',
+      workspace: { type: 'system' },
+      parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR ready' })],
+      replyPolicy: 'none',
+      scheduledRun
+    })
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentService.deleteAgent('owner', { deleteSessions: false })
+
+    expect(agentTaskRunService.getById('run-pending')?.report).toBe('relay-failed')
+    expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toEqual(
+      expect.arrayContaining([
+        { endpoint: '/agent-task-runs', kind: 'projection', entityIds: ['run-pending'] },
+        {
+          endpoint: '/agents/:agentId/tasks/:taskId/logs',
+          kind: 'projection',
+          routeParams: { taskId },
+          entityIds: ['run-pending']
+        }
+      ])
+    )
   })
 
   it('shows a skipped run as skipped in the desktop summary and history', () => {

@@ -174,8 +174,9 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
         )
       application.get('AgentJobsService').releaseRunSession(event.jobId)
     }
+    // Settling moves the run into or out of filtered run lists, such as the problems list.
     if (event.scheduleId) {
-      agentTaskService.notifyRunChange(event.scheduleId, event.jobId, 'projection')
+      agentTaskService.notifyRunChange(event.scheduleId, event.jobId, 'membership')
     }
     if (event.scheduleId) {
       try {

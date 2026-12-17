@@ -13,6 +13,7 @@ import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/sc
 import {
   type AgentSchemas,
   ListAgentsQuerySchema,
+  ListAgentTaskRunsQuerySchema,
   type ListQuery,
   ListQuerySchema,
   ListTasksQuerySchema,
@@ -45,6 +46,16 @@ export const agentHandlers: HandlersFor<AgentSchemas> = {
         ...('status' in parsed.data ? { status: parsed.data.status } : {})
       })
       return { items: tasks, total, page }
+    }
+  },
+
+  '/agent-task-runs': {
+    GET: async ({ query }) => {
+      const parsed = ListAgentTaskRunsQuerySchema.safeParse(query ?? {})
+      if (!parsed.success) throw toDataApiError(parsed.error)
+      const { page, limit, offset } = paginationFromQuery(parsed.data)
+      const { runs, total } = taskService.listAllRuns({ filter: parsed.data.filter, limit, offset })
+      return { items: runs, total, page }
     }
   },
 
