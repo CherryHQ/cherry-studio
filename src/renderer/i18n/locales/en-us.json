@@ -5183,6 +5183,8 @@
   "settings.data.app_logs.label": "App Logs",
   "settings.data.backup.skip_file_data_help": "Skip backing up data files such as pictures and knowledge bases during backup, and only back up chat records and settings. Reduce space occupancy and speed up the backup speed.",
   "settings.data.backup.skip_file_data_title": "Slim Backup",
+  "settings.data.backup.syncStart.help": "Anchor automatic backups to this local time of day; later runs follow the interval from this time. Leave empty to use the interval only.",
+  "settings.data.backup.syncStart.label": "Scheduled Backup Time",
   "settings.data.backup.title": "Backup Settings",
   "settings.data.clear_cache.approximately": "Approx. {{size}}",
   "settings.data.clear_cache.button": "Clear Cache",

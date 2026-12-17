@@ -5183,6 +5183,8 @@
   "settings.data.app_logs.label": "アプリログ",
   "settings.data.backup.skip_file_data_help": "バックアップ時に、画像やナレッジベースなどのデータファイルをバックアップ対象から除外し、チャット履歴と設定のみをバックアップします。スペースの占有を減らし、バックアップ速度を向上させます。",
   "settings.data.backup.skip_file_data_title": "軽量バックアップ",
+  "settings.data.backup.syncStart.help": "自動バックアップをこのローカル時刻に揃えて実行し、以降は選択した間隔で繰り返します。空欄にすると間隔のみで実行されます。",
+  "settings.data.backup.syncStart.label": "定時バックアップ時刻",
   "settings.data.backup.title": "バックアップ設定",
   "settings.data.clear_cache.approximately": "約 {{size}}",
   "settings.data.clear_cache.button": "キャッシュをクリア",
