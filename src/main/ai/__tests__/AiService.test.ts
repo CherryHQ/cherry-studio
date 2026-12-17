@@ -4056,7 +4056,8 @@ describe('AiService tool approval', () => {
     ).rejects.toThrow('Rerank health check returned empty ranking')
   })
 
-  it('uses lightweight /api/show probe for Ollama providers', async () => {
+  it.each([false, true])('uses /api/show to check Ollama when provider isEnabled=%s', async (isEnabled) => {
+    mockProviderResolveApiKey.mockReturnValueOnce({ value: '', apiKeySelection: { attribution: 'unknown' } })
     const service = createService()
     const generateSpy = vi.spyOn(service, 'generateText')
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }))
@@ -4069,7 +4070,7 @@ describe('AiService tool approval', () => {
       authType: 'api-key',
       reportsActualCost: false,
       settings: {},
-      isEnabled: true,
+      isEnabled,
       endpointConfigs: {
         'ollama-chat': { baseUrl: 'http://localhost:11434' }
       },
@@ -4101,6 +4102,7 @@ describe('AiService tool approval', () => {
   })
 
   it('passes apiKeyOverride into the Ollama probe', async () => {
+    mockProviderResolveApiKey.mockReturnValueOnce({ value: 'sk-selected', apiKeySelection: { attribution: 'unknown' } })
     const service = createService()
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }))
 
@@ -4141,6 +4143,7 @@ describe('AiService tool approval', () => {
   })
 
   it('surfaces Ollama string error from /api/show', async () => {
+    mockProviderResolveApiKey.mockReturnValueOnce({ value: '', apiKeySelection: { attribution: 'unknown' } })
     const service = createService()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'model "nope" not found' }), { status: 404 })
