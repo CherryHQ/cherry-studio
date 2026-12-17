@@ -309,14 +309,45 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
     const firstArticle = directChildren.find(
       (child): child is HTMLElement => child instanceof HTMLElement && child.tagName.toUpperCase() === 'ARTICLE'
     )
+    // A continuous section-property change (e.g. a column-count change) makes
+    // docx-preview emit one <article> per section inside a single <section>.
+    // Blocks are measured at their original article's width/columns, so
+    // flattening articles with different column layouts into the first
+    // article's template would rewrap them at stale heights. Leave such
+    // sections untouched rather than paginating them incorrectly. Articles
+    // contributing no flow nodes (e.g. the empty trailing article after a
+    // final section break) do not count.
+    const articles = directChildren.filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && child.tagName.toUpperCase() === 'ARTICLE'
+    )
+    const contributingArticles = articles.filter((article) =>
+      Array.from(article.childNodes).some(
+        (child) => child.nodeType !== Node.TEXT_NODE || (child.textContent ?? '').trim() !== ''
+      )
+    )
+    const columnKey = (article: HTMLElement): string =>
+      `${getColumnCount(article)}|${article.style?.columnGap ?? ''}|${article.style?.columnRule ?? ''}`
+    if (
+      contributingArticles.length > 1 &&
+      contributingArticles.some((article) => columnKey(article) !== columnKey(contributingArticles[0]))
+    ) {
+      return sections
+    }
+    const templateArticle = contributingArticles[0] ?? firstArticle
     // Multi-column articles fragment across columns; placement is planned
     // per column below rather than by aggregate height.
-    const columnCount = getColumnCount(firstArticle)
+    const columnCount = getColumnCount(templateArticle)
     const hasArticles = firstArticle != null
-    const articleTemplate = hasArticles ? (firstArticle.cloneNode(false) as HTMLElement) : null
+    const articleTemplate = hasArticles && templateArticle ? (templateArticle.cloneNode(false) as HTMLElement) : null
 
     // Snapshot positions so the overflow guard can restore moved nodes.
-    const placements = flowNodes.map((node) => ({ node, parent: node.parentNode, next: node.nextSibling }))
+    // Footnote/endnote lists are included: they move to the last page late in
+    // the split, and a failure there must not lose them from the section.
+    const placements = [...flowNodes, ...notesSources].map((node) => ({
+      node,
+      parent: node.parentNode,
+      next: node.nextSibling
+    }))
     restoreFlowNodes = () => {
       for (let index = placements.length - 1; index >= 0; index -= 1) {
         const { node, parent, next } = placements[index]

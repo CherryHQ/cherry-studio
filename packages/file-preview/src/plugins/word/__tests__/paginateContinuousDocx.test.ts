@@ -243,4 +243,87 @@ describe('paginateContinuousDocument', () => {
       body.remove()
     }
   })
+
+  it('returns the complete original section when the plan exceeds the page limit', () => {
+    // Each 1000px block needs its own ~933px page, so 1002 blocks plan 1002
+    // pages — over MAX_FLOW_PAGES. The guard must bail before moving any
+    // node, not truncate the beginning of the document.
+    const { body } = makeSection({ blocks: Array(1002).fill(1000) })
+    try {
+      const pages = paginateContinuousDocument(body)
+      expect(pages).toHaveLength(1)
+      expect(body.querySelectorAll('section')).toHaveLength(1)
+      expect(body.querySelectorAll('article > p')).toHaveLength(1002)
+      expect(body.textContent).toContain('Paragraph 1')
+      expect(body.textContent).toContain('Paragraph 1002')
+    } finally {
+      body.remove()
+    }
+  })
+
+  it('leaves multi-article sections with different column layouts untouched', () => {
+    // A continuous section-property change makes docx-preview emit one
+    // article per section in a single section element. Flattening articles
+    // with different column counts would rewrap blocks at stale heights.
+    const body = document.createElement('div')
+    body.innerHTML =
+      '<section style="min-height:550pt;padding-top:50pt;padding-bottom:50pt">' +
+      '<article style="column-count:1"><p>A1</p><p>A2</p><p>A3</p></article>' +
+      '<article style="column-count:2"><p>B1</p><p>B2</p><p>B3</p></article>' +
+      '</section>'
+    document.body.appendChild(body)
+    try {
+      for (const p of body.querySelectorAll('p')) setBlockHeight(p, 400)
+      const pages = paginateContinuousDocument(body)
+      expect(pages).toHaveLength(1)
+      expect(body.querySelectorAll('section')).toHaveLength(1)
+      const articles = body.querySelectorAll('article')
+      expect(articles).toHaveLength(2)
+      expect(articles[0].style.columnCount).toBe('1')
+      expect(articles[1].style.columnCount).toBe('2')
+      expect(body.querySelectorAll('article > p')).toHaveLength(6)
+    } finally {
+      body.remove()
+    }
+  })
+})
+
+describe('getSectionUsableHeight header/footer chrome', () => {
+  function makeChromeSection(headerHeight: number, footerHeight: number): HTMLElement {
+    const body = document.createElement('div')
+    body.innerHTML =
+      '<section style="min-height:600pt;padding-top:75pt;padding-bottom:75pt">' +
+      '<header style="margin-top:-20px"><p>Header</p></header>' +
+      '<article><p>Body</p></article>' +
+      '<footer style="margin-bottom:-20px"><p>Footer</p></footer>' +
+      '</section>'
+    document.body.appendChild(body)
+    const section = body.querySelector<HTMLElement>('section')!
+    setBlockHeight(section.querySelector<HTMLElement>('header')!, headerHeight)
+    setBlockHeight(section.querySelector<HTMLElement>('footer')!, footerHeight)
+    return section
+  }
+
+  it('does not deduct short headers/footers already inside the page padding', () => {
+    // docx-preview offsets header/footer boxes with negative margins equal
+    // to their reserved (min) heights, so short chrome consumes no extra
+    // space beyond the 75pt top/bottom padding: 800px - 100px - 100px.
+    const section = makeChromeSection(20, 20)
+    try {
+      expect(getSectionUsableHeight(section)).toBeCloseTo(600, 5)
+    } finally {
+      section.parentElement?.remove()
+    }
+  })
+
+  it('deducts only the header/footer intrusion beyond the reserved zone', () => {
+    // Header 120px with a -20px offset intrudes 100px into the content area;
+    // the short footer intrudes nothing.
+    const section = makeChromeSection(120, 20)
+    try {
+      expect(getSectionUsableHeight(section)).toBeCloseTo(500, 5)
+    } finally {
+      section.parentElement?.remove()
+    }
+  })
 })
