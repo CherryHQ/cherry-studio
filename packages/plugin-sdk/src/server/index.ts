@@ -17,7 +17,7 @@ import {
   type ProviderToken
 } from '../shared'
 
-export { defineProvider, eventIterator, implement, oc, ORPCError, os }
+export { call, defineProvider, eventIterator, implement, oc, ORPCError, os }
 export type { AnyContractRouter, AnyRouter, ProviderToken }
 
 /**
@@ -233,7 +233,7 @@ export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule 
   return approved
 }
 
-function resolveRouterProcedure(router: AnyRouter, path: readonly string[]): unknown {
+export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
   if (path.length === 0) return undefined
   let current: unknown = router
   for (const segment of path) {
@@ -299,7 +299,7 @@ export async function invokePluginRpc(
     }
   }
   try {
-    const data = await call(procedure as Parameters<typeof call>[0], input, {
+    const data = await call(procedure, input, {
       context,
       signal: context.signal
     })

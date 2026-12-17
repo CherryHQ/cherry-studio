@@ -115,11 +115,14 @@ lint directives requires checking their intended scope.
 Run `pnpm test:scripts scripts/lint/__tests__/import-layout.test.ts` for rule and
 repository configuration coverage.
 
-## Plugin client ownership
+## Plugin client ownership and host boundaries
 
-`plugin-contract/client-owner` reserves client factories for `packages/plugin-sdk/src/api`.
-Host adapters supply operations to `createPluginApi`. The rule flags known factory
-declarations, inline client objects combining Agent sessions and turns with Workspace,
-and retired client aliases in SDK declarations and exports. It cannot infer the
-behavior of arbitrary wrappers. Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts)
-and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.
+`plugin-contract/client-owner` reserves client factories and Host API domain contract declarations (`AgentHostContract`, `WorkspaceHostContract`, `HostApiContract`) for `packages/plugin-sdk/src/api`.
+Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule flags known factory declarations, retired flat host interfaces (`AgentHost`, `WorkspaceHost`, `PluginHost`), inline client objects combining Agent sessions and turns with Workspace, and retired client aliases in SDK declarations and exports.
+
+`plugin-contract/host-boundary` enforces host runtime and transport boundaries:
+- Keeps `PluginRegistryService.ts`, `serverPluginApi.ts`, `src/main/services/plugins/host/runtime.ts`, `src/main/services/plugins/host/ipcTransport.ts`, `src/main/ipc/handlers/plugin.ts`, `PluginApiService.ts`, and `hostApiTransport.ts` free of concrete host business-domain imports (only `src/main/services/plugins/host/hostApi.ts` statically composes domain routers).
+- Forbids deriving Main domain Host API contracts from `@shared/ipc/schemas/*` in `src/main/ai/agents/*PluginApi.ts`.
+- Rejects untyped escape hatches: direct `plugin.host.*` IPC calls outside `hostApiTransport.ts`, `invokeWire` calls outside the host IPC runtime/transport, `any`, double assertions through `unknown` and casts to `never` in Host API contracts, runtime, transports and handlers, and `sessions` internals inside `packages/plugin-sdk/src/api/index.ts`.
+
+Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.

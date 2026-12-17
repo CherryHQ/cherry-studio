@@ -208,3 +208,75 @@ it('reserves domain client implementations for the SDK API and rejects legacy cl
       .sort()
   ).toEqual([0, 1, 4, 5, 7].map((i) => Object.keys(files)[i]).sort())
 })
+
+it('enforces domain-agnostic host runtime/transports, forbids IPC-derived domain contracts, and rejects untyped host paths', () => {
+  const files = {
+    'src/main/services/plugins/host/runtime.ts': [
+      "import { agentService } from '@data/services/AgentService'",
+      'export const leak: any = agentService'
+    ].join('\n'),
+    'src/main/services/plugins/host/ipcTransport.ts':
+      "import { agentPluginApi } from '@main/ai/agents/agentPluginApi'\nexport const x = agentPluginApi",
+    'src/main/services/plugins/host/hostApi.ts':
+      "import { agentPluginApi } from '@main/ai/agents/agentPluginApi'\nexport const router = { agent: agentPluginApi }",
+    'src/main/services/plugins/serverPluginApi.ts':
+      "import { hostApiRuntime } from './host'\nexport const bad = () => hostApiRuntime.invokeWire({})",
+    'src/main/ai/agents/agentPluginApi.ts':
+      "import { agentRequestSchemas } from '@shared/ipc/schemas/agent'\nexport const schema = agentRequestSchemas",
+    'src/renderer/services/plugins/PluginApiService.ts': [
+      "import { dataApiService } from '@data/DataApiService'",
+      "import { ipcApi } from '@renderer/ipc'",
+      "export const bad = () => [dataApiService, ipcApi.request('plugin.host.call', {})]"
+    ].join('\n'),
+    'src/renderer/services/plugins/hostApiTransport.ts':
+      "import { ipcApi } from '@renderer/ipc'\nexport const ok = () => ipcApi.request('plugin.host.call', {})",
+    'src/renderer/pages/agents/BypassProbe.ts':
+      "import { ipcApi } from '@renderer/ipc'\nexport const bypass = () => ipcApi.request('plugin.host.call', {})",
+    'packages/plugin-sdk/src/api/index.ts':
+      'export function bad(window: { sessions: unknown }) { return window.sessions }',
+    'packages/plugin-sdk/src/api/agent/flat.ts': 'export interface AgentHost { listAgents(): Promise<unknown> }',
+    'src/main/services/plugins/PluginRegistryService.ts':
+      "import { pluginStorageService } from '@data/services/PluginStorageService'\nexport const ok = pluginStorageService"
+  }
+
+  const { diagnostics } = lintSources(files)
+  const hostBoundary = diagnostics.filter((d) => d.code.includes('host-boundary')).map((d) => d.filename)
+  const clientOwner = diagnostics.filter((d) => d.code.includes('client-owner')).map((d) => d.filename)
+
+  expect(hostBoundary.sort()).toEqual(
+    [
+      'packages/plugin-sdk/src/api/index.ts',
+      'src/main/ai/agents/agentPluginApi.ts',
+      'src/main/services/plugins/host/ipcTransport.ts',
+      'src/main/services/plugins/host/runtime.ts',
+      'src/main/services/plugins/host/runtime.ts',
+      'src/main/services/plugins/serverPluginApi.ts',
+      'src/renderer/pages/agents/BypassProbe.ts',
+      'src/renderer/services/plugins/PluginApiService.ts',
+      'src/renderer/services/plugins/PluginApiService.ts'
+    ].sort()
+  )
+  expect(clientOwner).toEqual(['packages/plugin-sdk/src/api/agent/flat.ts'])
+})
+
+it('rejects unsafe transport casts and new domain leaks without enumerating domain names', () => {
+  const { diagnostics } = lintSources({
+    'packages/plugin-sdk/src/api/sample/index.ts': `export const bad = path as unknown as HostOperationPath<Contract>`,
+    'src/main/services/plugins/host/runtime.ts': `import { knowledge } from '@main/features/knowledge'
+      export const bad = knowledge`,
+    'src/main/features/sample/samplePluginApi.ts': `import { schema } from '@shared/ipc/schemas/sample'
+      export const bad = schema`,
+    'src/main/services/plugins/host/hostApi.ts': `import { knowledge } from '@main/features/knowledge'
+      export const domains = { knowledge }`
+  })
+  expect(
+    diagnostics
+      .filter((d) => d.code.includes('host-boundary'))
+      .map((d) => d.filename)
+      .sort()
+  ).toEqual([
+    'packages/plugin-sdk/src/api/sample/index.ts',
+    'src/main/features/sample/samplePluginApi.ts',
+    'src/main/services/plugins/host/runtime.ts'
+  ])
+})

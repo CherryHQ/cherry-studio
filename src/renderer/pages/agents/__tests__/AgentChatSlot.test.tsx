@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
 import { AgentChatSlot, AgentSurfaceProvider } from '@cherrystudio/plugin-sdk/ui/agent'
-import { dataApiService } from '@data/DataApiService'
+import { ipcApi } from '@renderer/ipc'
 
 import ChatSlot from '../AgentChatSlot'
 
@@ -16,9 +16,19 @@ vi.mock('../AgentConversation', () => ({ default: ({ sessionId }: { sessionId: s
 afterEach(() => vi.restoreAllMocks())
 
 it('keeps a created session on the same resource and resets it when the page switches resources', async () => {
-  const create = vi
-    .spyOn(dataApiService, 'post')
-    .mockResolvedValue({ id: 'session-one', agentId: 'a', name: 'Review', workspace: { path: '/repo' } })
+  const create = vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    ok: true,
+    data: {
+      id: 'session-one',
+      agentId: 'a',
+      name: 'Review',
+      workspaceId: null,
+      workspacePath: '/repo',
+      environmentId: null,
+      environmentName: null,
+      updatedAt: 'now'
+    }
+  })
   const page = (resourceId: string) => (
     <AgentSurfaceProvider value={{ ChatSlot, Conversation: () => null }}>
       <AgentChatSlot resourceId={resourceId} name="Review" />
@@ -27,9 +37,15 @@ it('keeps a created session on the same resource and resets it when the page swi
   const user = userEvent.setup()
   const view = render(page('note-1'))
   await user.click(screen.getByRole('button', { name: /Writer/ }))
-  expect(create).toHaveBeenCalledWith('/agent-sessions', {
-    body: expect.objectContaining({ agentId: 'a', name: 'Review' })
-  })
+  expect(create).toHaveBeenCalledWith(
+    'plugin.host.call',
+    expect.objectContaining({
+      path: ['agent', 'sessions', 'create'],
+      input: { agentId: 'a', name: 'Review' },
+      callId: expect.any(String)
+    })
+  )
+  expect(create.mock.calls[0][1]).toHaveProperty('caller', { kind: 'host' })
   await screen.findByText('session-one')
   view.rerender(page('note-1'))
   expect(screen.getByText('session-one')).toBeInTheDocument()

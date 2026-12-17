@@ -142,7 +142,7 @@ function workerActions(
   }
 }
 
-export function activateUiPlugin(mod: UiModule, nextSequence: () => number, changed: () => void) {
+export function activateUiPlugin(mod: UiModule, nextSequence: () => number, changed: () => void, generation: number) {
   const pluginId = mod.id
   const store = new DisposableStore()
   const entries = new Set<Contribution>()
@@ -185,7 +185,7 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
   try {
     let api: UiPluginContext['api'] | undefined
     if ('setup' in mod) {
-      api = pluginApiService.activate(store)
+      api = pluginApiService.activate(pluginId, generation, store)
       mod.setup({
         api,
         pluginId,
@@ -212,7 +212,7 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
       if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))
     }
     published = true
-    return { entries, store, cacheClearListeners, api }
+    return { entries, store, cacheClearListeners, api, generation }
   } catch (error) {
     store.dispose()
     throw error
