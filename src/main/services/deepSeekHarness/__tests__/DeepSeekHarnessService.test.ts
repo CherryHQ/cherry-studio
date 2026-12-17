@@ -726,6 +726,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('fails fast with a repair action when the managed install is missing dsh-scope (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
@@ -763,6 +764,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('localizes the missing-peer repair action instead of hardcoding English (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
@@ -807,6 +809,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('fails fast when the managed install state cannot be determined (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
@@ -840,6 +843,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('preserves a working system executable when the managed copy is broken (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -874,6 +878,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('preserves a working system executable when the managed query fails (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -908,6 +913,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('carries a verified peer failure with no fallback into an actionable repair (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
@@ -948,6 +954,7 @@ describe('DeepSeekHarnessService', () => {
     // snapshot as a verified peer loss. Only a verified peer may name
     // `dsh-scope`; otherwise keep the Install guidance with a generic message.
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
@@ -984,6 +991,7 @@ describe('DeepSeekHarnessService', () => {
 
   it('reports a generic runnable error for a managed mise broken install when the peer is present (#19313)', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'BinaryManager') {
         return {
