@@ -3107,7 +3107,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Uttapen - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.uttapen.ir/v1",
+          "modelsApiUrls": {
+            "default": "https://api.uttapen.ir/v1/models"
+          }
+        }
+      },
+      "id": "uttapen",
+      "metadata": {
+        "website": {
+          "apiKey": "https://uttapen.ir/en/dashboard/keys",
+          "docs": "https://uttapen.ir/en/docs",
+          "models": "https://uttapen.ir/en/models",
+          "official": "https://uttapen.ir/en"
+        }
+      },
+      "name": "Uttapen"
     }
   ],
-  "version": "cb03111d996b1479"
+  "version": "1d7e2f3a5f1103dd"
 }
