@@ -4,10 +4,12 @@ import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { JobContext, JobHandler, JobSettledEvent } from '@main/core/job/types'
-import { t } from '@main/i18n'
 import { ACTIVE_JOB_STATUSES, type JobSnapshot } from '@shared/data/api/schemas/jobs'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
+  formatKnowledgeItemReindexScheduleFailedError,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
+  KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED,
   type KnowledgeItem,
   type KnowledgeItemStatus
 } from '@shared/data/types/knowledge'
@@ -220,13 +222,16 @@ export function createReindexSubtreeJobHandler(
           .map((item) => item.id)
           .filter((rootItemId) => !completedSchedulingRootIds.has(rootItemId))
         if (unscheduledRootIds.length > 0) {
-          // A shutdown abort (deliberate quit) lands here when `throwIfAborted` fires in the
-          // scheduling loop. Store the localized `indexing_interrupted` code instead of a raw
-          // `…: JobManager shutdown` string the tooltip would pass through verbatim; a genuine
-          // scheduling failure keeps its diagnostic message.
+          // A shutdown abort takes precedence over the scheduler's diagnostic.
+          const isMissingLocalOcrModel =
+            error instanceof Error &&
+            'code' in error &&
+            error.code === FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
           const failError = ctx.signal.aborted
             ? KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED
-            : t('knowledge.reindex.schedule_failed', { message })
+            : isMissingLocalOcrModel
+              ? KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+              : formatKnowledgeItemReindexScheduleFailedError(message)
           knowledgeItemService.setSubtreeStatus(baseId, unscheduledRootIds, 'failed', {
             error: failError
           })

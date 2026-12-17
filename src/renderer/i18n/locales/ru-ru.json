@@ -2576,6 +2576,7 @@
   "knowledge.recall.submit": "Поиск",
   "knowledge.recall.top_score": "Верх: {{score}}",
   "knowledge.reindex.directory_blocked": "В этой папке есть документы, добавленные по отдельности. Откройте папку и выберите документы для повторной индексации. Документы остались на своих местах.",
+  "knowledge.reindex.schedule_failed": "Не удалось запланировать повторную индексацию после сброса: {{message}}",
   "knowledge.rename_title": "Переименовать базу знаний",
   "knowledge.restore.action": "Пересобрать базу знаний",
   "knowledge.restore.default_name": "{{name}}_bak",

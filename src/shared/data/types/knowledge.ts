@@ -138,7 +138,7 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
  * - `local_ocr_model_not_downloaded`: local document parsing requires the missing OCR model.
  * Modeled as a zod enum (the same shape as the base error codes above) so the renderer's
  * code → i18n switch in `error.ts` stays exhaustive-checkable and the code ↔ translator-key
- * triple is tied together. Codes are localized by the UI; any other value is a free-form message.
+ * triple is tied together. The UI localizes these codes and the reindex prefix below. Other messages pass through.
  */
 export const KNOWLEDGE_ITEM_ERROR_CODES = [
   'directory_not_migrated',
@@ -153,6 +153,18 @@ export const KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT: KnowledgeItemErrorCode =
 export const KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED: KnowledgeItemErrorCode = 'indexing_interrupted'
 export const KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED: KnowledgeItemErrorCode =
   'local_ocr_model_not_downloaded'
+
+export const KNOWLEDGE_ITEM_ERROR_REINDEX_SCHEDULE_FAILED_PREFIX = 'reindex_schedule_failed:'
+
+export function formatKnowledgeItemReindexScheduleFailedError(message: string): string {
+  return `${KNOWLEDGE_ITEM_ERROR_REINDEX_SCHEDULE_FAILED_PREFIX}${message.trim()}`
+}
+
+export function parseKnowledgeItemReindexScheduleFailedError(error: string): string | null {
+  return error.startsWith(KNOWLEDGE_ITEM_ERROR_REINDEX_SCHEDULE_FAILED_PREFIX)
+    ? error.slice(KNOWLEDGE_ITEM_ERROR_REINDEX_SCHEDULE_FAILED_PREFIX.length)
+    : null
+}
 
 export const KnowledgeChunkSizeSchema = z.number().int().positive()
 export const KnowledgeChunkOverlapSchema = z.number().int().min(0)

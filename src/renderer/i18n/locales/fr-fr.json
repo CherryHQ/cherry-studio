@@ -2544,6 +2544,7 @@
   "knowledge.recall.submit": "Rechercher",
   "knowledge.recall.top_score": "Haut : {{score}}",
   "knowledge.reindex.directory_blocked": "Ce dossier contient des documents ajoutés individuellement. Ouvrez le dossier et sélectionnez les documents à réindexer. Vos documents sont toujours en place.",
+  "knowledge.reindex.schedule_failed": "Impossible de planifier la réindexation après la réinitialisation : {{message}}",
   "knowledge.rename_title": "Renommer la base de connaissances",
   "knowledge.restore.action": "Reconstruire la base de connaissances",
   "knowledge.restore.default_name": "{{name}}_sauvegarde",

@@ -2544,6 +2544,7 @@
   "knowledge.recall.submit": "Pesquisar",
   "knowledge.recall.top_score": "Topo: {{score}}",
   "knowledge.reindex.directory_blocked": "Esta pasta contém documentos adicionados individualmente. Abra a pasta e selecione os documentos que pretende voltar a indexar. Os seus documentos continuam no mesmo lugar.",
+  "knowledge.reindex.schedule_failed": "Não foi possível agendar a reindexação após a reposição: {{message}}",
   "knowledge.rename_title": "Renomear Base de Conhecimento",
   "knowledge.restore.action": "Reconstruir base de conhecimento",
   "knowledge.restore.default_name": "{{name}}_bak",

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { FileProcessingTaskId } from '@main/features/fileProcessing'
 import { t } from '@main/i18n'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import { KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED } from '@shared/data/types/knowledge'
 import { KeyedMutex } from '@shared/utils/async'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
@@ -698,7 +699,7 @@ describe('reindex-subtree job handler', () => {
     expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('dir-1', 'preparing')
     expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('dir-2', 'preparing')
     expect(knowledgeItemSetSubtreeStatusMock).toHaveBeenCalledWith('kb-1', ['dir-2'], 'failed', {
-      error: 'Failed to schedule reindex after reset: enqueue failed'
+      error: 'reindex_schedule_failed:enqueue failed'
     })
   })
 
@@ -731,7 +732,7 @@ describe('reindex-subtree job handler', () => {
     // Only the rebuildable root that was reset-but-not-scheduled is failed; the missing-source
     // root (dir-2) was never reset and keeps its vectors, so it must not be flipped to failed.
     expect(knowledgeItemSetSubtreeStatusMock).toHaveBeenCalledWith('kb-1', ['dir-1'], 'failed', {
-      error: 'Failed to schedule reindex after reset: enqueue failed'
+      error: 'reindex_schedule_failed:enqueue failed'
     })
     expect(knowledgeItemSetSubtreeStatusMock).not.toHaveBeenCalledWith(
       'kb-1',
@@ -742,9 +743,11 @@ describe('reindex-subtree job handler', () => {
   })
 
   it.each([
-    ['zh-CN', '重置后调度重新索引失败：', '请前往「设置 → 本地模型 → 本地 OCR 模型」下载'],
-    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → OCR to download it']
-  ] as const)('stores the reindex failure and OCR guidance in %s', async (language, prefix, guidance) => {
+    ['zh-CN', false, '请前往「设置 → 本地模型 → 本地 OCR 模型」下载'],
+    ['en-US', false, 'Open Settings → Local Models → OCR to download it'],
+    ['zh-CN', true, '请前往「设置 → 本地模型 → 本地 OCR 模型」下载'],
+    ['en-US', true, 'Open Settings → Local Models → OCR to download it']
+  ] as const)('stores reindex errors in %s (OCR code present: %s)', async (language, coded, guidance) => {
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,
       ingestionService,
@@ -757,7 +760,9 @@ describe('reindex-subtree job handler', () => {
     )
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
     const message = t('file_processing.errors.local_ocr_model_not_downloaded')
-    scheduleItemMock.mockRejectedValueOnce(new Error(message))
+    const failure = new Error(message)
+    if (coded) Object.assign(failure, { code: FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED })
+    scheduleItemMock.mockRejectedValueOnce(failure)
 
     await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: [root.id] }, 'reindex-job'))).rejects.toThrow(
       message
@@ -765,7 +770,7 @@ describe('reindex-subtree job handler', () => {
 
     expect(message).toContain(guidance)
     expect(knowledgeItemSetSubtreeStatusMock).toHaveBeenCalledWith('kb-1', [root.id], 'failed', {
-      error: prefix + message
+      error: coded ? 'local_ocr_model_not_downloaded' : `reindex_schedule_failed:${message}`
     })
   })
 

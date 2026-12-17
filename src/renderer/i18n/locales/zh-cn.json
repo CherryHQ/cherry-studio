@@ -2544,6 +2544,7 @@
   "knowledge.recall.submit": "检索",
   "knowledge.recall.top_score": "最高：{{score}}",
   "knowledge.reindex.directory_blocked": "此文件夹包含单独添加的文档。请打开文件夹，选中需要更新的文档，再点击“重新索引”。文档仍保留在原位置。",
+  "knowledge.reindex.schedule_failed": "重置后调度重新索引失败：{{message}}",
   "knowledge.rename_title": "重命名知识库",
   "knowledge.restore.action": "重建知识库",
   "knowledge.restore.default_name": "{{name}}_副本",
