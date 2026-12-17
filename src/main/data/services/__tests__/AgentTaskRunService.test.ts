@@ -596,6 +596,48 @@ describe('AgentTaskRunService', () => {
     )
   })
 
+  it('pages delayed runs by actual start and unstarted runs by planned time', () => {
+    const taskId = seedTask()
+    const day = Date.UTC(2026, 11, 16)
+    const base = { taskId, agentId: 'agent-1', trigger: 'schedule', status: 'completed' } as const
+    const regular = Array.from({ length: 51 }, (_, i) => ({
+      ...base,
+      id: `regular-${i}`,
+      scheduledAt: day + i,
+      startedAt: day + i
+    }))
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        ...regular,
+        { ...base, id: 'delayed', scheduledAt: Date.UTC(2026, 11, 14), startedAt: day + 50 },
+        { ...base, id: 'queued', status: 'queued', scheduledAt: day + 51 },
+        { ...base, id: 'missed', status: 'missed', trigger: 'missed', scheduledAt: day },
+        {
+          ...base,
+          id: 'coalesced',
+          taskId: seedTask('Other'),
+          status: 'coalesced',
+          scheduledAt: Date.UTC(2026, 11, 15)
+        }
+      ])
+      .run()
+
+    const ids = (options: Parameters<typeof agentTaskRunService.listAll>[0]) =>
+      agentTaskRunService.listAll(options).runs.map((run) => run.id)
+    const first = ids({ limit: 50 })
+    expect(first.slice(0, 4)).toEqual(['queued', 'regular-50', 'delayed', 'regular-49'])
+    const next = ids({ limit: 50, offset: 50 })
+    expect(next).toEqual(['regular-2', 'regular-1', 'regular-0', 'missed', 'coalesced'])
+    expect(ids({ limit: 100 })).toEqual([...first, ...next])
+    expect(ids({ taskId, limit: 2, filter: 'completed', includeRunId: 'regular-0' })).toEqual([
+      'regular-50',
+      'delayed',
+      'regular-0'
+    ])
+    expect(ids({ taskId, limit: 50, filter: 'problems', includeRunId: 'delayed' })).toEqual(['missed'])
+  })
+
   // Catches the page's filters drifting from the report state and problem statuses they promise.
   it('lists runs of every task newest first, filtered by report or problem', () => {
     const first = seedTask('Inbox check')
