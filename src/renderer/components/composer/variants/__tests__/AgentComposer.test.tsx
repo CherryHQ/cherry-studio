@@ -646,7 +646,7 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 })
 
 vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut, reasoning }: any) => (
+  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut }: any) => (
     <div data-testid="agent-model-selector" data-open={String(Boolean(open))} data-shortcut={shortcut ?? ''}>
       {trigger}
       {onOpenChange ? (
@@ -695,31 +695,6 @@ vi.mock('@renderer/components/ModelSelector', () => ({
         }>
         select reasoning model
       </button>
-      {reasoning ? (
-        <button
-          type="button"
-          onClick={() =>
-            reasoning.onSelect(
-              {
-                id: 'anthropic::claude-reasoning',
-                providerId: 'anthropic',
-                apiModelId: 'claude-reasoning',
-                name: 'Claude Reasoning',
-                capabilities: ['reasoning'],
-                supportsStreaming: true,
-                isEnabled: true,
-                isHidden: false,
-                reasoning: {
-                  controls: [{ kind: 'effort', values: ['low', 'high'] }],
-                  selectableEfforts: ['low', 'high']
-                }
-              },
-              'high'
-            )
-          }>
-          select reasoning model with high effort
-        </button>
-      ) : null}
     </div>
   )
 }))
@@ -7746,7 +7721,7 @@ describe('AgentComposer', () => {
     })
   })
 
-  it('keeps the model selector in sendAccessory with externalContextControls and forwards model + reasoning effort', async () => {
+  it('keeps the model selector in sendAccessory with externalContextControls and forwards only the selected model', async () => {
     const user = userEvent.setup()
     const onModelSelect = vi.fn()
     render(
@@ -7772,11 +7747,11 @@ describe('AgentComposer', () => {
     expect(within(sendAccessory).getByTestId('agent-model-selector')).toBeInTheDocument()
     expect(within(sendAccessory).getByTitle(/^Claude Sonnet 4.5 \|/)).toBeInTheDocument()
 
-    await user.click(within(sendAccessory).getByText('select reasoning model with high effort'))
-    expect(onModelSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'anthropic::claude-reasoning' }), 'high')
+    await user.click(within(sendAccessory).getByText('select reasoning model'))
+    expect(onModelSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'anthropic::claude-reasoning' }))
   })
 
-  it('skips delayed agent reasoning update from a superseded model switch once a newer effort edit occurs', async () => {
+  it('preserves a newer effort edit while the model switch is pending', async () => {
     let resolveSession!: (value: { id: string }) => void
     mocks.updateSession.mockImplementationOnce(
       () =>
@@ -7797,7 +7772,7 @@ describe('AgentComposer', () => {
     )
 
     const sendAccessory = screen.getByTestId('composer-send-accessory')
-    fireEvent.click(within(sendAccessory).getByText('select reasoning model with high effort'))
+    fireEvent.click(within(sendAccessory).getByText('select reasoning model'))
 
     await waitFor(() =>
       expect(mocks.updateSession).toHaveBeenCalledWith(
@@ -7821,7 +7796,6 @@ describe('AgentComposer', () => {
       resolveSession({ id: 'session-1' })
     })
 
-    // The superseded model switch's delayed updateAgent({ reasoning_effort: 'high' }) must not run.
     expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
   })
 })

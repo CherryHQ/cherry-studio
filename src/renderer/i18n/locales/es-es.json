@@ -3226,6 +3226,7 @@
   "marketplace.category.web_development": "Desarrollo web",
   "marketplace.configure": "Configurar",
   "marketplace.copy_description": "Copiar descripción",
+  "marketplace.copy_instructions": "Copiar instrucciones",
   "marketplace.curated": "Selección",
   "marketplace.downloads": "Descargas",
   "marketplace.included_skills": "Habilidades incluidas ({{total}})",

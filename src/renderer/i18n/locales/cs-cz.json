@@ -3229,6 +3229,7 @@
   "marketplace.category.web_development": "Vývoj webu",
   "marketplace.configure": "Nastavit",
   "marketplace.copy_description": "Kopírovat popis",
+  "marketplace.copy_instructions": "Kopírovat pokyny",
   "marketplace.curated": "Doporučené",
   "marketplace.downloads": "Staženo",
   "marketplace.included_skills": "Obsažené dovednosti ({{total}})",
