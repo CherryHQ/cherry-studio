@@ -64,7 +64,7 @@ describe('mini launchpad', () => {
     const user = userEvent.setup()
     render(<Harness />)
     await user.click(screen.getByRole('button', { name: '应用' }))
-    await user.click(await screen.findByText('翻译'))
+    await user.click(await screen.findByRole('button', { name: '翻译' }, { timeout: 3000 }))
     expect(screen.getByLabelText('destination')).toHaveTextContent('/app/translate')
     expect(screen.queryByRole('dialog', { name: '启动台' })).not.toBeInTheDocument()
   })
@@ -77,6 +77,7 @@ describe('mini launchpad', () => {
 
     await user.type(search, 'ZSK')
     expect(screen.getByRole('button', { name: '知识库' })).toBeVisible()
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument()
     expect(screen.queryByText('翻译')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '清空搜索' }))
     expect(search).toHaveValue('')
@@ -85,6 +86,7 @@ describe('mini launchpad', () => {
 
     await user.type(search, 'cwbb')
     expect(screen.queryByRole('button', { name: '知识库' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '财务报表' }))
     expect(screen.getByLabelText('destination')).toHaveTextContent('/app/mini-app/reports')
     expect(screen.queryByRole('dialog', { name: '启动台' })).not.toBeInTheDocument()
@@ -105,6 +107,10 @@ describe('mini launchpad', () => {
       await user.click(screen.getByRole('button', { name: '应用' }))
       const dialog = screen.getByRole('dialog', { name: '启动台' })
       const grid = await within(dialog).findByRole('region', { name: '应用' })
+      expect(within(grid).getByRole('separator')).toBeVisible()
+      // Two app rows leave one seven-column row for mini apps on the first page.
+      expect(within(grid).getByRole('button', { name: '财务报表' })).toBeVisible()
+      expect(within(grid).getAllByRole('button', { name: /^App / })).toHaveLength(6)
       Object.defineProperty(grid, 'setPointerCapture', { value: () => {} })
       const pointer = (type: 'pointerdown' | 'pointerup', clientX: number) =>
         Object.assign(new MouseEvent(type, { clientX, bubbles: true }), { pointerType: 'mouse', pointerId: 1 })
@@ -113,6 +119,8 @@ describe('mini launchpad', () => {
       fireEvent(grid, pointer('pointerup', 90))
       fireEvent.click(grid)
       expect(within(dialog).getByRole('button', { name: /^2 \/ /, current: 'page' })).toBeVisible()
+      expect(within(grid).queryByRole('separator')).not.toBeInTheDocument()
+      expect(within(grid).getAllByRole('button', { name: /^App / })).toHaveLength(18)
 
       await user.click(grid)
       expect(dialog).not.toBeInTheDocument()

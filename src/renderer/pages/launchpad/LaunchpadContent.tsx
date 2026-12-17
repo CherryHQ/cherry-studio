@@ -12,7 +12,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
-import { Button, SearchInput, Sortable } from '@cherrystudio/ui'
+import { Button, SearchInput, Separator, Sortable } from '@cherrystudio/ui'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
@@ -299,10 +299,14 @@ export function LaunchpadContent({
     matchesSearchText(app.nameKey ? t(app.nameKey) : app.name, search)
   )
   const filteredPlugins = pluginPageItems.filter((item) => matchesSearchText(item.text, search))
-  const itemCount = filteredApps.length + filteredMiniApps.length + filteredPlugins.length
-  const needsPagination = itemCount > layout.columns * layout.rows
+  // In the compact grid plugin pages belong with apps, and mini apps start on a fresh row.
+  const appCount = filteredApps.length + (compact ? filteredPlugins.length : 0)
+  const miniAppStart = compact ? Math.ceil(appCount / layout.columns) * layout.columns : appCount
+  const pluginStart = compact ? filteredApps.length : miniAppStart + filteredMiniApps.length
+  const slotCount = compact ? miniAppStart + filteredMiniApps.length : pluginStart + filteredPlugins.length
+  const needsPagination = slotCount > layout.columns * layout.rows
   const pageSize = layout.columns * (needsPagination ? layout.pagedRows : layout.rows)
-  const pageCount = Math.max(1, Math.ceil(itemCount / pageSize))
+  const pageCount = Math.max(1, Math.ceil(slotCount / pageSize))
   const currentPage = Math.min(page, pageCount - 1)
   const turnPage = (direction: number) =>
     setPage((previousPage) => {
@@ -368,16 +372,13 @@ export function LaunchpadContent({
   }
 
   const start = currentPage * pageSize
-  const visibleApps = filteredApps.slice(start, start + pageSize)
-  const visibleMiniApps = filteredMiniApps.slice(
-    Math.max(0, start - filteredApps.length),
-    Math.max(0, start + pageSize - filteredApps.length)
-  )
-  const pluginStart = filteredApps.length + filteredMiniApps.length
-  const visiblePlugins = filteredPlugins.slice(
-    Math.max(0, start - pluginStart),
-    Math.max(0, start + pageSize - pluginStart)
-  )
+  const pageItems = <T,>(items: T[], offset: number) =>
+    items.slice(Math.max(0, start - offset), Math.max(0, start + pageSize - offset))
+  const visibleApps = pageItems(filteredApps, 0)
+  const visibleMiniApps = pageItems(filteredMiniApps, miniAppStart)
+  const visiblePlugins = pageItems(filteredPlugins, pluginStart)
+  const showDivider = compact && start < miniAppStart && visibleMiniApps.length > 0
+  const rowsBeforeDivider = (miniAppStart - start) / layout.columns
 
   const handleAppsSortEnd = useCallback(
     ({ oldIndex, newIndex }: { oldIndex: number; newIndex: number }) => {
@@ -518,6 +519,7 @@ export function LaunchpadContent({
           className="grid min-h-0 w-full max-w-[900px] flex-1 content-start justify-items-center gap-x-2 overflow-y-auto"
           style={{
             gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`,
+            gridTemplateRows: showDivider ? `repeat(${rowsBeforeDivider}, ${LAUNCHPAD_ROW_HEIGHT}px) 0px` : undefined,
             gridAutoRows: `${LAUNCHPAD_ROW_HEIGHT}px`
           }}
           onPointerDown={handleGridPointerDown}
@@ -530,7 +532,7 @@ export function LaunchpadContent({
             if (!suppressGridClickRef.current) onDismiss?.()
             suppressGridClickRef.current = false
           }}>
-          {itemCount === 0 ? (
+          {slotCount === 0 ? (
             <p role="status" className="col-span-full self-center text-muted-foreground">
               {t('common.no_results')}
             </p>
@@ -550,6 +552,13 @@ export function LaunchpadContent({
               renderItem={(item) => renderAppMenuItem(item)}
             />
           )}
+          {compact && visiblePlugins.map(renderPluginPageItem)}
+          {showDivider && (
+            <Separator
+              decorative={false}
+              className="pointer-events-none col-span-full max-w-[calc(100%-4.5rem)] -translate-y-3"
+            />
+          )}
           {search ? (
             visibleMiniApps.map(renderMiniAppItem)
           ) : (
@@ -565,7 +574,7 @@ export function LaunchpadContent({
               renderItem={(item) => renderMiniAppItem(item)}
             />
           )}
-          {visiblePlugins.map(renderPluginPageItem)}
+          {!compact && visiblePlugins.map(renderPluginPageItem)}
         </div>
         {needsPagination && (
           <nav
