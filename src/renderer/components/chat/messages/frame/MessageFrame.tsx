@@ -288,7 +288,6 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       ) : (
         <UserMessageNotice message={message} />
       )}
-      {!isAssistantMessage && message.delivery ? <AgentSessionDeliveryFailureNotice message={message} /> : null}
     </>
   )
 
