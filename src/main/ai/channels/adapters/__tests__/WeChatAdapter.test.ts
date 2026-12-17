@@ -469,4 +469,175 @@ describe('WeChatAdapter', () => {
 
     expect(messageSpy).not.toHaveBeenCalled()
   })
+
+  it('rejects outbound operations while initial QR login is pending and cleans up on failure and disconnect', async () => {
+    let rejectLogin!: (error: Error) => void
+    const bot = {
+      ...mockBot,
+      hasCredentials: vi.fn().mockResolvedValue(false),
+      login: vi.fn().mockImplementation(
+        () =>
+          new Promise((_, reject) => {
+            rejectLogin = reject
+          })
+      )
+    }
+
+    vi.mocked(WeixinBot).mockImplementation(function WeixinBotMock(opts?: any) {
+      if (!opts?.onQrUrl) {
+        return { hasCredentials: vi.fn().mockResolvedValue(false) } as never
+      }
+      return bot as never
+    })
+
+    const adapter = createAdapter()
+    const qrLogin = vi.fn()
+    const statusChange = vi.fn()
+    adapter.on('qrLogin', qrLogin)
+    adapter.on('statusChange', statusChange)
+
+    await adapter.connect()
+    await vi.waitFor(() => expect(bot.login).toHaveBeenCalledTimes(1))
+
+    await expect(adapter.sendMessage('user-1', 'Task failed')).rejects.toThrow('Bot is not connected')
+    await expect(
+      adapter.sendFile('user-1', {
+        filename: 'report.txt',
+        data: Buffer.from('hi').toString('base64'),
+        media_type: 'text/plain',
+        size: 2
+      })
+    ).rejects.toThrow('Bot is not connected')
+    await expect(adapter.sendTypingIndicator('user-1')).rejects.toThrow('Bot is not connected')
+
+    expect(bot.send).not.toHaveBeenCalled()
+    expect(bot.sendFile).not.toHaveBeenCalled()
+    expect(bot.sendTyping).not.toHaveBeenCalled()
+    expect(bot.login).toHaveBeenCalledTimes(1)
+
+    rejectLogin(new Error('QR login failed'))
+    await vi.waitFor(() =>
+      expect(statusChange).toHaveBeenCalledWith({
+        channelId: 'ch-1',
+        connected: false,
+        error: 'QR login failed'
+      })
+    )
+    expect(qrLogin).toHaveBeenCalledWith({
+      type: 'wechat',
+      data: { channelId: 'ch-1', url: '', status: 'error', userId: undefined }
+    })
+
+    qrLogin.mockClear()
+    await adapter.disconnect()
+
+    expect(bot.stop).not.toHaveBeenCalled()
+    expect(qrLogin).not.toHaveBeenCalled()
+    expect(adapter.connected).toBe(false)
+  })
+
+  it('ignores rejection from a superseded pending QR login before and after replacement connects', async () => {
+    let rejectLogin1!: (error: Error) => void
+    let resolveLogin2!: (creds: { userId: string }) => void
+    let rejectLateLogin1!: (error: Error) => void
+    let resolveLogin3!: (creds: { userId: string }) => void
+
+    const createPendingBot = (
+      onLogin: (resolve: (v: { userId: string }) => void, reject: (e: Error) => void) => void
+    ) => {
+      const bot: Record<string, any> = {
+        ...mockBot,
+        hasCredentials: vi.fn().mockResolvedValue(false),
+        login: vi.fn().mockImplementation(
+          () =>
+            new Promise<{ userId: string }>((resolve, reject) => {
+              onLogin(resolve, reject)
+            })
+        ),
+        run: vi.fn().mockReturnValue(new Promise<void>(() => {})),
+        stop: vi.fn()
+      }
+      return bot
+    }
+
+    const bot1 = createPendingBot((_resolve, reject) => {
+      rejectLogin1 = reject
+    })
+    bot1.stop.mockImplementation(() => {
+      rejectLogin1(new Error('Login cancelled'))
+    })
+
+    const bot2 = createPendingBot((resolve) => {
+      resolveLogin2 = resolve
+    })
+    const bot3 = createPendingBot((_resolve, reject) => {
+      rejectLateLogin1 = reject
+    })
+    const bot4 = createPendingBot((resolve) => {
+      resolveLogin3 = resolve
+    })
+
+    const bots = [bot1, bot2, bot3, bot4]
+    let botIndex = 0
+    vi.mocked(WeixinBot).mockImplementation(function WeixinBotMock(opts?: any) {
+      if (!opts?.onQrUrl) {
+        return { hasCredentials: vi.fn().mockResolvedValue(false) } as never
+      }
+      return bots[botIndex++] as never
+    })
+
+    const adapter = createAdapter()
+    const qrLogin = vi.fn()
+    const statusChange = vi.fn()
+    adapter.on('qrLogin', qrLogin)
+    adapter.on('statusChange', statusChange)
+
+    // Case 1: first pending login rejects immediately when superseded before replacement resolves
+    await adapter.connect()
+    await vi.waitFor(() => expect(bot1.login).toHaveBeenCalledTimes(1))
+
+    await adapter.connect()
+    await vi.waitFor(() => expect(bot2.login).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(bot1.stop).toHaveBeenCalledTimes(1)
+    expect(qrLogin).not.toHaveBeenCalled()
+    expect(statusChange).not.toHaveBeenCalled()
+
+    resolveLogin2({ userId: 'user-2' })
+    await vi.waitFor(() => expect(adapter.connected).toBe(true))
+    expect(statusChange).toHaveBeenCalledTimes(1)
+    expect(statusChange).toHaveBeenCalledWith({ channelId: 'ch-1', connected: true })
+    expect(qrLogin).toHaveBeenCalledWith({
+      type: 'wechat',
+      data: { channelId: 'ch-1', url: '', status: 'confirmed', userId: 'user-2' }
+    })
+
+    // Case 2: superseded pending login rejects late after the newer connection is already active
+    qrLogin.mockClear()
+    statusChange.mockClear()
+
+    await adapter.connect()
+    await vi.waitFor(() => expect(bot3.login).toHaveBeenCalledTimes(1))
+
+    await adapter.connect()
+    await vi.waitFor(() => expect(bot4.login).toHaveBeenCalledTimes(1))
+    expect(bot3.stop).toHaveBeenCalledTimes(1)
+
+    resolveLogin3({ userId: 'user-4' })
+    await vi.waitFor(() =>
+      expect(qrLogin).toHaveBeenCalledWith({
+        type: 'wechat',
+        data: { channelId: 'ch-1', url: '', status: 'confirmed', userId: 'user-4' }
+      })
+    )
+
+    rejectLateLogin1(new Error('Login cancelled'))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(adapter.connected).toBe(true)
+    expect(qrLogin).toHaveBeenCalledTimes(1)
+    expect(statusChange).toHaveBeenCalledTimes(1)
+    expect(statusChange).toHaveBeenCalledWith({ channelId: 'ch-1', connected: true })
+  })
 })

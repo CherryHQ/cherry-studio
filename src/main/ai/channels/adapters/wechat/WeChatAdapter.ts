@@ -17,6 +17,7 @@ const WECHAT_MAX_LENGTH = 2000
 
 class WeChatAdapter extends ChannelAdapter {
   private bot: WeixinBot | null = null
+  private pendingBot: WeixinBot | null = null
   private readonly tokenPath: string
   private readonly allowedChatIds: string[]
 
@@ -36,49 +37,50 @@ class WeChatAdapter extends ChannelAdapter {
 
   protected override async performConnect(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return
-    if (this.bot) {
-      this.bot.stop()
-      this.bot = null
-    }
+    this.stopBots()
 
     const bot = new WeixinBot({
       tokenPath: this.tokenPath,
       onError: (error) => {
-        if (this.bot !== bot || signal.aborted) return
+        if (!this.isCurrentBot(bot) || signal.aborted) return
         this.log.error('WeChat bot error', {
           error: error instanceof Error ? error.message : String(error)
         })
       },
       onQrUrl: (url) => {
-        if (this.bot !== bot || signal.aborted) return
+        if (!this.isCurrentBot(bot) || signal.aborted) return
         this.emit('qr', url)
         this.emitQrLogin(url, 'pending')
       }
     })
-    this.bot = bot
+    this.pendingBot = bot
 
     let credentials: Awaited<ReturnType<WeixinBot['login']>>
     try {
       credentials = await bot.login({ signal })
     } catch (error) {
-      if (this.bot === bot) {
-        this.bot = null
+      const wasPending = this.pendingBot === bot
+      if (wasPending) {
+        this.pendingBot = null
       }
-      if (!signal.aborted) {
-        const isExpired =
-          error instanceof Error &&
-          error.message === 'QR login failed after 3 expired QR codes. Use config tool to reconnect.'
-        this.emitQrLogin('', isExpired ? 'expired' : 'error')
+      if (signal.aborted || !wasPending) {
+        return
       }
+      const isExpired =
+        error instanceof Error &&
+        error.message === 'QR login failed after 3 expired QR codes. Use config tool to reconnect.'
+      this.emitQrLogin('', isExpired ? 'expired' : 'error')
       throw error
     }
-    if (signal.aborted || this.bot !== bot) {
-      if (this.bot === bot) {
-        this.bot = null
+    if (signal.aborted || this.pendingBot !== bot) {
+      if (this.pendingBot === bot) {
+        this.pendingBot = null
       }
       return
     }
 
+    this.pendingBot = null
+    this.bot = bot
     this.emitQrLogin('', 'confirmed', credentials.userId)
     this.registerMessageHandler(bot)
     this.markConnected()
@@ -97,9 +99,7 @@ class WeChatAdapter extends ChannelAdapter {
   }
 
   protected override async performDisconnect(): Promise<void> {
-    if (this.bot) {
-      this.bot.stop()
-      this.bot = null
+    if (this.stopBots()) {
       this.emitQrLogin('', 'disconnected')
       this.log.info('WeChat bot stopped')
     }
@@ -107,11 +107,7 @@ class WeChatAdapter extends ChannelAdapter {
 
   // oxlint-disable-next-line no-unused-vars -- abstract method signature
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
-    if (!this.bot) {
-      throw new Error('Bot is not connected')
-    }
-
-    const bot = this.bot
+    const bot = this.getConnectedBot()
     try {
       const chunks = splitMessage(text, WECHAT_MAX_LENGTH)
       for (let i = 0; i < chunks.length; i++) {
@@ -127,25 +123,42 @@ class WeChatAdapter extends ChannelAdapter {
   }
 
   override async sendFile(chatId: string, file: FileAttachment): Promise<void> {
-    if (!this.bot) {
-      throw new Error('Bot is not connected')
-    }
-
-    await this.bot.sendFile(chatId, file.filename, Buffer.from(file.data, 'base64'), file.media_type)
+    const bot = this.getConnectedBot()
+    await bot.sendFile(chatId, file.filename, Buffer.from(file.data, 'base64'), file.media_type)
     this.log.info('Sent file', { chatId, filename: file.filename, size: file.size })
   }
 
   async sendTypingIndicator(chatId: string): Promise<void> {
-    if (!this.bot) {
-      throw new Error('Bot is not connected')
-    }
-
+    const bot = this.getConnectedBot()
     try {
-      await this.bot.sendTyping(chatId)
+      await bot.sendTyping(chatId)
     } catch {
       // sendTyping requires a cached context_token from a prior message;
       // silently ignore if not yet available
     }
+  }
+
+  private isCurrentBot(bot: WeixinBot): boolean {
+    return this.pendingBot === bot || this.bot === bot
+  }
+
+  private stopBots(): boolean {
+    const pendingBot = this.pendingBot
+    const activeBot = this.bot
+    this.pendingBot = null
+    this.bot = null
+    pendingBot?.stop()
+    if (activeBot && activeBot !== pendingBot) {
+      activeBot.stop()
+    }
+    return Boolean(pendingBot || activeBot)
+  }
+
+  private getConnectedBot(): WeixinBot {
+    if (!this.bot || !this.connected) {
+      throw new Error('Bot is not connected')
+    }
+    return this.bot
   }
 
   private emitQrLogin(url: string, status: ChannelQrStatus, userId?: string): void {
