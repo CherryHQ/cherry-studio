@@ -323,7 +323,7 @@ Pi Durable extension 是内置执行的深度扩展 API。同步事务折叠保�
 | `@cherrystudio/plugin-sdk/server` | Bucket 0、Bucket 1 `Worker`、Bucket 2..k 沙盒 | `defineServerPlugin`、`ServerPluginContext`、`CallContext`、强类型 Hook Token 工厂（`define*Hook`）、oRPC 路由注册与宿主能力客户端 |
 | `@cherrystudio/plugin-sdk/server/session` | 同 `/server` | 会话生命周期 Hook Token（`sessionBeforeCreateHook`、`sessionCreatedHook`） |
 | `@cherrystudio/plugin-sdk/server/provider` | 同 `/server` | `llm`、`memory`、`ocr`、`web-search`、`local-agent` SPI 与 `ProviderAuthHook` |
-| `@cherrystudio/plugin-sdk/api` | 纯类型入口，客户端类型与 React 绑定分离 | Agent、工作区、UI 命令，详见[客户端设计](2026-12-17-agent-plugin-client.md) |
+| `@cherrystudio/plugin-sdk/api` | 按激活实例绑定的客户端和类型，无 React 依赖 | Agent、工作区、UI 命令，详见[客户端设计](2026-12-17-agent-plugin-client.md) |
 | `@cherrystudio/plugin-sdk/server/agent` | 同 `/server` | `AgentToolDefinition`、领域 Hook Token（`agentTurnBeforeHook`、`agentTurnAfterHook`、`agentContextProviderHook`、策略钩子）、`PolicyHookDecision`、斜杠命令 |
 | `@cherrystudio/plugin-sdk/server/agent/acp` | 同 `/server` | 官方 ACP 协议适配辅助层 |
 | `@cherrystudio/plugin-sdk/server/usage` | 同 `/server` | 账号配额与计费窗口 `UsageSourceDefinition` |

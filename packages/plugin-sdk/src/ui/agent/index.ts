@@ -1,4 +1,4 @@
-import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use } from 'react'
+import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use, useMemo } from 'react'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
@@ -19,6 +19,7 @@ import type {
 } from '@cherrystudio/protocol/ui/right-panel'
 
 import {
+  usePluginApi,
   type AnyContractRouter,
   type ContractRouterClient,
   defineExtensionPoint,
@@ -30,7 +31,7 @@ import {
   type ViewRenderer,
   type SlotContributionBase
 } from '..'
-import type { AgentClient, AgentPageContext, AgentSessionSummary } from '../../api'
+import { asAgentClient, type AgentClient, type AgentPageContext, type AgentSessionSummary } from '../../api'
 
 export type {
   AgentSessionScope,
@@ -270,7 +271,9 @@ const AgentSurfaceContext = createContext<AgentSurface | null>(null)
 export const AgentClientProvider = AgentSurfaceContext.Provider
 
 export function useAgentClient(): AgentClient | null {
-  return use(AgentSurfaceContext)?.client ?? null
+  const scoped = usePluginApi()
+  const surface = use(AgentSurfaceContext)
+  return useMemo(() => (scoped ? asAgentClient(scoped) : (surface?.client ?? null)), [scoped, surface])
 }
 
 export function AgentConversation(props: AgentConversationProps): ReactNode {

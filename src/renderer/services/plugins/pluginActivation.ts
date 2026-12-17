@@ -20,6 +20,7 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
 
+import { pluginApiService } from './PluginApiService'
 import { createAtomFactory } from './pluginAtom'
 import type { Extension, parseUiManifest } from './pluginManifest'
 
@@ -182,8 +183,11 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
     return add({ point, contribution, pluginId, id, order, sequence: nextSequence() })
   }
   try {
+    let api: UiPluginContext['api'] | undefined
     if ('setup' in mod) {
+      api = pluginApiService.activate(store)
       mod.setup({
+        api,
         pluginId,
         atom: createAtomFactory(pluginId, () => store.isDisposed),
         contribute,
@@ -208,7 +212,7 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
       if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))
     }
     published = true
-    return { entries, store, cacheClearListeners }
+    return { entries, store, cacheClearListeners, api }
   } catch (error) {
     store.dispose()
     throw error

@@ -56,6 +56,7 @@ import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
+import { isAgentSessionBusy } from '@renderer/services/agentTurns'
 import {
   restoreRecycleBinItem,
   restoreRecycleBinItems,
@@ -119,7 +120,6 @@ import {
   isAgentSessionNotFoundError
 } from '@shared/ipc/errors/ai'
 
-import { isAgentSessionBusy } from '../../agentTurns'
 import { rejectPendingAgentSessionImageActions } from '../../messages/agentSessionImageActionBus'
 import type { CreateAgentSessionDefaults } from '../../types'
 import { useOptionalAgentFileNavigation } from '../AgentRightPane'

@@ -1,8 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
-
-import { agentTurns } from '../agentTurns'
+import { agentTurns } from '@renderer/services/agentTurns'
 
 afterEach(() => vi.restoreAllMocks())
 

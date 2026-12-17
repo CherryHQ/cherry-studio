@@ -96,7 +96,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     ])
   })
 
-  it('erases the entire host API in consumers without loading the UI or server', () => {
+  it('keeps the callable host API independent of external runtime imports', () => {
     for (const file of apiFiles) expect(collectRuntimeImports(file), file).toEqual([])
   })
 

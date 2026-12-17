@@ -15,6 +15,9 @@ import {
   PluginScopeProvider,
   usePluginContextKey,
   useHostActions,
+  useAgent,
+  useWorkspace,
+  usePluginApi,
   usePluginRpcClient,
   usePluginTranslation
 } from '@cherrystudio/plugin-sdk/ui'
@@ -62,6 +65,45 @@ vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) =>
 describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('shares the activation API with scoped React consumers without a chat provider', () => {
+    let fromSetup!: NonNullable<ReturnType<typeof usePluginApi>>
+    const id = 'fixture.api'
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id,
+        setup(ctx) {
+          fromSetup = ctx.api
+        }
+      })
+    )
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue('/repo')
+    function Panel() {
+      const api = usePluginApi()
+      const workspace = useWorkspace()
+      const agent = useAgent()
+      if (!api || agent !== fromSetup.agent || workspace !== fromSetup.workspace) return null
+      return (
+        <button type="button" onClick={() => void api.ui.pickDirectory()}>
+          Pick
+        </button>
+      )
+    }
+    const view = render(
+      <CherryPluginUiHostProvider>
+        <PluginScopeProvider pluginId={id}>
+          <Panel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Pick' }))
+      expect(request).toHaveBeenCalledWith('file.select_folder', {})
+    } finally {
+      view.unmount()
+      registration.dispose()
+    }
   })
 
   it('replaces a package once and ignores earlier removals after a same-ID reinstall', async () => {
