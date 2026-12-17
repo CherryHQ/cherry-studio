@@ -120,7 +120,7 @@ export function WorkspaceProvisioningCard({
             : t('agent.session.derived_workspace.creating')
   const cancel = () => agentWorkspaceProvisioningService.decide(sessionId, 'cancel')
   return (
-    <div className={done ? 'py-1' : 'mx-auto w-full max-w-3xl px-5 py-6'}>
+    <div className={done ? 'py-1' : 'py-3'}>
       {(!done || activity.text || activity.files.length > 0) && (
         <div className="mb-6 ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2 whitespace-pre-wrap wrap-anywhere">
           {activity.text}

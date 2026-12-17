@@ -174,11 +174,19 @@ const AgentSessionMessages = ({
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
-  const afterMessages = useMemo(
-    () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
-    [messageIds, sessionId]
-  )
   const { activity } = useAgentWorkspaceProvisioning(sessionId)
+  const pendingActivity = messages.length === 0 ? activity : undefined
+  const afterMessages = useMemo(
+    () => (
+      <>
+        {pendingActivity && (
+          <WorkspaceProvisioningCard key={pendingActivity.status} sessionId={sessionId} activity={pendingActivity} />
+        )}
+        <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />
+      </>
+    ),
+    [messageIds, pendingActivity, sessionId]
+  )
   const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
   const firstTurnActivity = useMemo(
     () =>

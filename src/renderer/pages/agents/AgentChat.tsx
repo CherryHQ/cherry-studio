@@ -85,7 +85,6 @@ import {
   WorkspaceEnvironmentBadge,
   WorkspaceEnvironmentComposerBar
 } from './components/WorkspaceEnvironmentAction'
-import { WorkspaceProvisioningCard } from './components/WorkspaceProvisioningCard'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { CreateAgentSessionDefaults } from './types'
 import {
@@ -1121,35 +1120,25 @@ const AgentChatSessionCenter = ({
   )
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {provisioning.activity && runtime.uiMessages.length === 0 ? (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <WorkspaceProvisioningCard
-            key={provisioning.activity.status}
-            sessionId={session.id}
-            activity={provisioning.activity}
+      {isEmptyConversation && !provisioning.activity && (
+        <div className="pointer-events-none absolute inset-0 z-10">
+          <ConversationGreeting
+            avatarIcon={
+              activeAgent?.localRuntime ? (
+                <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={48} />
+              ) : undefined
+            }
+            avatar={
+              activeAgent
+                ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
+                : undefined
+            }
+            profileName={activeAgent?.name}
+            title={homeWelcomeText ?? ''}
           />
         </div>
-      ) : (
-        isEmptyConversation && (
-          <div className="pointer-events-none absolute inset-0 z-10">
-            <ConversationGreeting
-              avatarIcon={
-                activeAgent?.localRuntime ? (
-                  <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={48} />
-                ) : undefined
-              }
-              avatar={
-                activeAgent
-                  ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
-                  : undefined
-              }
-              profileName={activeAgent?.name}
-              title={homeWelcomeText ?? ''}
-            />
-          </div>
-        )
       )}
-      {(!provisioning.activity || runtime.uiMessages.length > 0) && messageList}
+      {messageList}
     </div>
   )
 

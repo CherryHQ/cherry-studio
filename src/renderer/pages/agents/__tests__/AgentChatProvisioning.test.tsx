@@ -48,9 +48,18 @@ vi.mock('@renderer/components/chat/shell/ConversationStageCenter', () => ({
   )
 }))
 
-vi.mock('../AgentChatMain', () => ({
-  default: () => <div data-testid="agent-chat-main" />
-}))
+vi.mock('../messages/AgentPendingAttachments', () => ({ AgentPendingAttachments: () => null }))
+
+vi.mock('../AgentChatMain', () => import('../components/AgentSessionMessages'))
+
+vi.mock('@renderer/components/chat/messages/MessageList', async () => {
+  const { useMessageListData } = await import('@renderer/components/chat/messages/MessageListProvider')
+  return {
+    default: function MessageList() {
+      return <div data-testid="message-list">{useMessageListData().afterMessages}</div>
+    }
+  }
+})
 
 vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls', () => ({
   AgentConversationControls: () => null,
@@ -122,7 +131,11 @@ vi.mock('@renderer/hooks/useHistoryReplies', () => ({ useHistoryReplies: () => [
 vi.mock('@renderer/hooks/useTopicSpeech', () => ({ useTopicSpeech: () => {} }))
 vi.mock('@renderer/hooks/useTopicCompletion', () => ({ useTopicCompletion: () => {} }))
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({ isPending: false })
+  useTopicStreamStatus: () => ({
+    isPending: false,
+    activeExecutions: mocks.activeExecutions,
+    awaitingApprovalAnchors: []
+  })
 }))
 vi.mock('@renderer/hooks/agent/useAgentWorkspaceWarning', () => ({
   useAgentWorkspaceWarning: () => undefined
@@ -235,6 +248,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
 
+    const list = screen.getByTestId('message-list')
     const sendViaComposer = mocks.sendViaComposer!
 
     let firstPromise!: Promise<boolean>
@@ -244,7 +258,8 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       secondPromise = sendViaComposer({ text: 'Fix CI' })
     })
 
-    expect(screen.getByText('Fix CI')).toBeInTheDocument()
+    expect(screen.getByTestId('message-list')).toBe(list)
+    expect(list).toContainElement(screen.getByText('Fix CI'))
     expect(screen.getByRole('button', { name: i18n.t('agent.session.derived_workspace.creating') })).toHaveAttribute(
       'aria-expanded',
       'false'
