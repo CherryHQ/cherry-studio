@@ -6,7 +6,13 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import type { AgentConfiguration } from '@shared/data/types/agent'
 
-import { buildBootstrapInstructions, SOUL_CONTENT_THRESHOLD } from '../bootstrap'
+import { agentDataDirectoryPath } from '../agentDataDirectory'
+import {
+  buildBootstrapInstructions,
+  hasSubstantiveIdentityContent,
+  type InheritedUserProfile,
+  USER_CONTENT_THRESHOLD
+} from '../bootstrap'
 import { resolveAgentCapabilities } from '../builtin/builtinAgentCapabilities'
 
 const logger = loggerService.withContext('PromptBuilder')
@@ -135,7 +141,13 @@ export class PromptBuilder {
     hasUserInstructions = false,
     agentDataPath = workspacePath,
     agentName?: string | null,
-    configTool?: string
+    configTool?: string,
+    /**
+     * Whether bootstrap may offer opt-in write-back of profile corrections to the
+     * sibling Agent this profile was seeded from. Channel-linked sessions pass
+     * `false`: cross-agent writes must wait for sender-identity isolation.
+     */
+    sharedProfileWriteBackEnabled = true
   ): Promise<AgentPromptParts> {
     const contextParts: string[] = []
 
@@ -151,8 +163,11 @@ export class PromptBuilder {
 
     // Bootstrap detection: inject bootstrap instructions if not completed
     const needsBootstrap = await this.shouldRunBootstrap(agentDataPath, config)
+    const inheritedUserProfile = needsBootstrap
+      ? await this.resolveInheritedUserProfile(agentDataPath, config, sharedProfileWriteBackEnabled)
+      : undefined
     const bootstrap = needsBootstrap
-      ? `${buildBootstrapInstructions(hasUserInstructions, agentName, configTool)}\n\nDuring bootstrap, write persona and user-profile files at these exact absolute paths:\n- ${path.join(agentDataPath, 'SOUL.md')}\n- ${path.join(agentDataPath, 'USER.md')}`
+      ? `${buildBootstrapInstructions(hasUserInstructions, agentName, configTool, inheritedUserProfile)}\n\nDuring bootstrap, write persona and user-profile files at these exact absolute paths:\n- ${path.join(agentDataPath, 'SOUL.md')}\n- ${path.join(agentDataPath, 'USER.md')}`
       : undefined
     if (bootstrap) {
       contextParts.push(bootstrap)
@@ -209,16 +224,42 @@ ${content}
     const soulPath = await resolveFile(agentDataPath, 'SOUL.md')
     if (soulPath) {
       const content = await this.readCachedFile(soulPath, agentDataPath)
-      if (content && content.length > SOUL_CONTENT_THRESHOLD) {
-        // Strip template headings to check for actual user content
-        const stripped = content.replace(/^#.*$/gm, '').replace(/^>.*$/gm, '').trim()
-        if (stripped.length > SOUL_CONTENT_THRESHOLD) {
-          return false
-        }
+      if (content && hasSubstantiveIdentityContent(content)) {
+        return false
       }
     }
 
     return true
+  }
+
+  /**
+   * Whether this Agent's own `USER.md` already holds a substantive profile —
+   * seeded from a sibling Agent at creation (#25615) or filled by an earlier
+   * setup. Present means bootstrap confirms/corrects instead of asking from
+   * scratch. The write-back source is named only when config recorded one at
+   * seeding, the sibling file still exists, and this session may write across
+   * agents (`sharedProfileWriteBackEnabled` is false for channel-linked ones).
+   */
+  private async resolveInheritedUserProfile(
+    agentDataPath: string,
+    config: AgentConfiguration | undefined,
+    sharedProfileWriteBackEnabled = true
+  ): Promise<InheritedUserProfile | undefined> {
+    const userPath = await resolveFile(agentDataPath, 'USER.md')
+    if (!userPath) return undefined
+    const content = await this.readCachedFile(userPath, agentDataPath)
+    if (!content || !hasSubstantiveIdentityContent(content, USER_CONTENT_THRESHOLD)) return undefined
+
+    const sourceAgentId = config?.shared_user_profile_source_agent_id
+    if (!sharedProfileWriteBackEnabled || !sourceAgentId) return {}
+    try {
+      const sourceDataPath = agentDataDirectoryPath(path.dirname(agentDataPath), sourceAgentId)
+      const sourceUserPath = await resolveFile(sourceDataPath, 'USER.md')
+      return sourceUserPath ? { sourceUserPath } : {}
+    } catch {
+      // A malformed recorded source id simply offers no write-back path.
+      return {}
+    }
   }
 
   /** Load a complete, replaceable identity snapshot, including explicitly empty sections. */

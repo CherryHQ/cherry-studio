@@ -5,9 +5,11 @@ import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { withCreatedImageEntry } from '@main/services/entityImageBinding'
 import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { CreateAgentCommand } from '@shared/ipc/schemas/ai'
 
 import { createAgentDataDirectory, removeAgentDataDirectory } from './agentDataDirectory'
+import { resolveSharedUserProfile, type SharedUserProfileSource } from './sharedUserProfile'
 
 const logger = loggerService.withContext('CreateAgent')
 
@@ -28,14 +30,42 @@ export async function createAgent(request: CreateAgentCommand) {
     )!
   }
   const agentsDataRoot = application.getPath('feature.agents.data')
-  await createAgentDataDirectory(agentsDataRoot, agentId)
+  // Inherit the newest sibling USER.md (#25615) so first-conversation bootstrap
+  // confirms the known profile instead of re-asking. Best-effort: built-in
+  // Agents' stock profiles are excluded, and any failure creates unseeded.
+  let sharedProfile: SharedUserProfileSource | undefined
+  try {
+    const excludedAgentIds = new Set<string>([agentId])
+    for (const role of Object.values(BUILTIN_AGENT_ROLE)) {
+      for (const builtin of agentService.listAgents({ builtinRole: role }).agents) {
+        excludedAgentIds.add(builtin.id)
+      }
+    }
+    sharedProfile = await resolveSharedUserProfile(agentsDataRoot, { excludeAgentIds: excludedAgentIds })
+  } catch (error) {
+    logger.warn('Failed to resolve shared user profile for new agent', {
+      agentId,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+  await createAgentDataDirectory(
+    agentsDataRoot,
+    agentId,
+    sharedProfile ? { userProfileContent: sharedProfile.content } : undefined
+  )
+  const createData = sharedProfile
+    ? {
+        ...data,
+        configuration: { ...data.configuration, shared_user_profile_source_agent_id: sharedProfile.agentId }
+      }
+    : data
 
   try {
     const agent = avatarImage
       ? await withCreatedImageEntry(avatarImage, 'delete_when_unreferenced', (fileId) =>
-          agentService.createAgentWithId(agentId, data, fileId)
+          agentService.createAgentWithId(agentId, createData, fileId)
         )
-      : agentService.createAgentWithId(agentId, data)
+      : agentService.createAgentWithId(agentId, createData)
     // Adapters start only once the Agent and its channels are committed.
     if (data.channels?.length) {
       try {

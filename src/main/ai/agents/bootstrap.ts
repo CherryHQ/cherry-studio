@@ -1,4 +1,14 @@
 /**
+ * What a brand-new Agent already knows about the user before its first
+ * conversation. `sourceUserPath` is the sibling Agent's `USER.md` this
+ * Agent's profile was seeded from at creation, when write-back to it is
+ * allowed; it is omitted for channel-linked sessions and legacy profiles.
+ */
+export interface InheritedUserProfile {
+  sourceUserPath?: string
+}
+
+/**
  * Bootstrap instructions are embedded rather than written to disk. Agents with
  * a configured System Prompt only personalize its presentation; legacy Agents
  * without one keep the role-discovery flow that stores the role in SOUL.md.
@@ -6,12 +16,18 @@
  * `agentName` is the name already configured for the Agent. When present, the
  * naming step is skipped entirely: asking for a name and writing the answer back
  * would silently overwrite a configuration the user already set.
+ *
+ * `inheritedUserProfile` is present when this Agent's `USER.md` already holds a
+ * substantive profile (seeded from a sibling Agent at creation, or filled by an
+ * earlier setup): the user-profile questions become a confirmation instead of
+ * being asked from scratch. Without it the original item-by-item Q&A runs.
  */
 export function buildBootstrapInstructions(
   hasAgentInstructions: boolean,
   agentName?: string | null,
   /** How the runtime calls the Cherry `config` tool, already formatted (backticks included). */
-  configTool = '`mcp__cherry-tools__config`'
+  configTool = '`mcp__cherry-tools__config`',
+  inheritedUserProfile?: InheritedUserProfile
 ): string {
   const configuredName = agentName?.trim() ? agentName.trim() : null
   const configuredNameGuard = configuredName
@@ -39,6 +55,20 @@ ${configuredName ? '' : `   ${nameDiscovery}`}   - What personality, tone, and c
    - What kind of assistant do they need? (coding partner, project manager, research aide, creative collaborator, life assistant, etc.)
 ${configuredName ? '' : `   ${legacyNameDiscovery}`}   - What tone and personality fits this role? (professional, casual, playful, concise, thorough, etc.)
    - Any boundaries, things you should never do, or strong preferences?`
+  const inheritedProfileGuidance = inheritedUserProfile
+    ? `3. **Confirm the inherited user profile** — This agent's \`USER.md\` already contains a user profile (see the \`<user>\` identity snapshot), so do not ask for the user's name, preferred form of address, timezone, working hours, language, or communication preferences again. Briefly summarize what is already recorded and ask only whether it is still correct and complete. Ask only about gaps that matter for how you will work together, and correct \`USER.md\` with anything the user confirms or changes.
+   - Confirmations and corrections apply to this agent's \`USER.md\` only by default; do not edit any other agent's files.${
+     inheritedUserProfile.sourceUserPath
+       ? `
+   - Only if the user explicitly asks you to also update your other agents, apply the same user-profile corrections to \`${inheritedUserProfile.sourceUserPath}\` as well. Never write back unless the user asks for it in this conversation.`
+       : ''
+   }
+`
+    : `3. **Learn about the user** — Naturally weave in questions about:
+   - Their name and how they'd like to be addressed
+   - Their timezone and working hours
+   - Communication preferences (language, verbosity, formality)
+`
   const identity = hasAgentInstructions ? 'persona and user context' : 'identity'
   const soulUpdate = hasAgentInstructions
     ? configuredName
@@ -66,11 +96,7 @@ If the user wants to proceed, your goal in this conversation is to:
 
 1. **Introduce yourself** — ${introduction}
 2. ${discovery}
-3. **Learn about the user** — Naturally weave in questions about:
-   - Their name and how they'd like to be addressed
-   - Their timezone and working hours
-   - Communication preferences (language, verbosity, formality)
-4. **Commit the ${identity}** — When you have enough information:
+${inheritedProfileGuidance}4. **Commit the ${identity}** — When you have enough information:
 ${configuredName ? '' : `   - Rename yourself using ${configTool} (action: "rename", name: the chosen name)\n`}   - ${soulUpdate} Use Write if the file is missing; use Edit if it already exists.
    - Update \`USER.md\` with everything you learned about the user. Use Write if the file is missing; use Edit if it already exists.
    - If the memory tool is available, log the bootstrap completion with it (append action, tags: ["bootstrap"])
@@ -88,3 +114,15 @@ Guidelines:
 
 /** Minimum character count for SOUL.md to be considered non-template (already configured). */
 export const SOUL_CONTENT_THRESHOLD = 50
+
+/** Minimum character count for USER.md to be considered a real user profile rather than a template. */
+export const USER_CONTENT_THRESHOLD = SOUL_CONTENT_THRESHOLD
+
+/**
+ * Whether identity-file content is real user/agent content rather than an
+ * empty or template file: template headings and blockquotes do not count.
+ */
+export function hasSubstantiveIdentityContent(content: string, threshold = SOUL_CONTENT_THRESHOLD): boolean {
+  const stripped = content.replace(/^#.*$/gm, '').replace(/^>.*$/gm, '').trim()
+  return stripped.length > threshold
+}

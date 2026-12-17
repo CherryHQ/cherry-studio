@@ -51,6 +51,15 @@ describe('agentDataDirectory', () => {
     expect(lstatSync(path.join(agentPath, 'USER.md')).isFile()).toBe(true)
   })
 
+  it('seeds USER.md with an inherited user profile when provided', async () => {
+    const profile = '# User\n\nName: Vincent\nTimezone: UTC+8\nLanguage: English'
+    const agentPath = await createAgentDataDirectory(agentsDataRoot, AGENT_ID, { userProfileContent: profile })
+
+    expect(await readFile(path.join(agentPath, 'USER.md'), 'utf-8')).toBe(profile)
+    // SOUL.md stays an empty placeholder: presentation setup still runs.
+    expect(await readFile(path.join(agentPath, 'SOUL.md'), 'utf-8')).toBe('')
+  })
+
   it('removes only the requested managed storage subtree', async () => {
     const systemRoot = path.join(agentsDataRoot, 'system')
     const target = path.join(systemRoot, '2026-09-16', 'session-target')

@@ -120,7 +120,10 @@ export async function buildAgentPrompt({
     agent.name,
     // The call form differs per runtime (Pi spells the server `cherry_tools`), so name the tool the way
     // this session can reach it. Without a runtime reference the default spelling is kept.
-    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined
+    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined,
+    // Channel-linked sessions must not write back to another Agent's profile
+    // (#15600 sender identity is not isolated yet); desktop sessions may opt in.
+    !channelLinked
   )
 
   const base: AgentPromptBase =

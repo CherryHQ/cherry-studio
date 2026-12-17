@@ -2,15 +2,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 
-const { createAgentDataDirectory, removeAgentDataDirectory, createAgentWithId, reconcileAgent } = vi.hoisted(() => ({
+const {
+  createAgentDataDirectory,
+  removeAgentDataDirectory,
+  createAgentWithId,
+  listAgents,
+  resolveSharedUserProfile,
+  reconcileAgent
+} = vi.hoisted(() => ({
   createAgentDataDirectory: vi.fn(),
   removeAgentDataDirectory: vi.fn(),
   createAgentWithId: vi.fn(),
+  listAgents: vi.fn(),
+  resolveSharedUserProfile: vi.fn(),
   reconcileAgent: vi.fn()
 }))
 
-vi.mock('@data/services/AgentService', () => ({ agentService: { createAgentWithId } }))
+vi.mock('@data/services/AgentService', () => ({ agentService: { createAgentWithId, listAgents } }))
 vi.mock('../agentDataDirectory', () => ({ createAgentDataDirectory, removeAgentDataDirectory }))
+vi.mock('../sharedUserProfile', () => ({ resolveSharedUserProfile }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
@@ -32,6 +42,8 @@ describe('createAgent', () => {
     vi.clearAllMocks()
     vi.mocked(application.getPath).mockReturnValue('/tmp/agents')
     createAgentDataDirectory.mockResolvedValue('/tmp/agents/11111111-1111-4111-8111-111111111111')
+    listAgents.mockReturnValue({ agents: [], total: 0 })
+    resolveSharedUserProfile.mockResolvedValue(undefined)
     removeAgentDataDirectory.mockResolvedValue(undefined)
     createAgentWithId.mockImplementation((id: string, input: object) => ({ id, ...input }))
     reconcileAgent.mockImplementation(() => undefined)
@@ -42,7 +54,11 @@ describe('createAgent', () => {
       id: '11111111-1111-4111-8111-111111111111',
       name: 'Test'
     })
-    expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111')
+    expect(createAgentDataDirectory).toHaveBeenCalledWith(
+      '/tmp/agents',
+      '11111111-1111-4111-8111-111111111111',
+      undefined
+    )
     expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
     expect(createAgentDataDirectory.mock.invocationCallOrder[0]).toBeLessThan(
       createAgentWithId.mock.invocationCallOrder[0]
@@ -63,6 +79,68 @@ describe('createAgent', () => {
 
     await expect(createAgent(request)).rejects.toThrow('unsafe path')
     expect(createAgentWithId).not.toHaveBeenCalled()
+  })
+
+describe('shared user profile inheritance', () => {
+    const profile = {
+      agentId: 'source-agent',
+      userPath: '/tmp/agents/source-agent/USER.md',
+      content: 'Name: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding.',
+      mtimeMs: 1
+    }
+
+    it('seeds the new agent and records the source when a sibling profile exists', async () => {
+      listAgents.mockReturnValue({ agents: [{ id: 'builtin-1' }], total: 1 })
+      resolveSharedUserProfile.mockResolvedValue(profile)
+
+      await createAgent(request)
+
+      expect(resolveSharedUserProfile).toHaveBeenCalledWith('/tmp/agents', {
+        excludeAgentIds: expect.any(Set)
+      })
+      const excluded = resolveSharedUserProfile.mock.calls[0][1].excludeAgentIds as Set<string>
+      expect(excluded.has('11111111-1111-4111-8111-111111111111')).toBe(true)
+      expect(excluded.has('builtin-1')).toBe(true)
+      expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111', {
+        userProfileContent: profile.content
+      })
+      expect(createAgentWithId).toHaveBeenCalledWith(
+        '11111111-1111-4111-8111-111111111111',
+        expect.objectContaining({
+          configuration: { shared_user_profile_source_agent_id: 'source-agent' }
+        })
+      )
+    })
+
+    it('creates unseeded without the source key when no sibling profile qualifies', async () => {
+      resolveSharedUserProfile.mockResolvedValue(undefined)
+
+      await expect(createAgent(request)).resolves.toMatchObject({ name: 'Test' })
+
+      expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
+    })
+
+    it('stays non-fatal when shared-profile resolution fails', async () => {
+      resolveSharedUserProfile.mockRejectedValue(new Error('disk gone'))
+
+      await expect(createAgent(request)).resolves.toMatchObject({
+        id: '11111111-1111-4111-8111-111111111111'
+      })
+      expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
+      expect(removeAgentDataDirectory).not.toHaveBeenCalled()
+    })
+
+    it('stays non-fatal when listing built-in agents fails', async () => {
+      listAgents.mockImplementation(() => {
+        throw new Error('database gone')
+      })
+
+      await expect(createAgent(request)).resolves.toMatchObject({
+        id: '11111111-1111-4111-8111-111111111111'
+      })
+      expect(resolveSharedUserProfile).not.toHaveBeenCalled()
+      expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
+    })
   })
 
   describe('with channels', () => {

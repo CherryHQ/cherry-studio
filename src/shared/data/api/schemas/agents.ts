@@ -81,6 +81,12 @@ export const AgentConfigurationSchema = z
     service_tier: ServiceTierSelectionSchema.optional(),
     env_vars: z.record(z.string(), z.string()).optional(),
     bootstrap_completed: z.boolean().optional(),
+    /**
+     * Id of the sibling Agent whose `USER.md` seeded this Agent's user profile at
+     * creation. Written by main-process creation only; enables the opt-in
+     * write-back offered during bootstrap. Absent for legacy/command-created Agents.
+     */
+    shared_user_profile_source_agent_id: z.string().min(1).optional(),
     scheduler_enabled: z.boolean().optional(),
     scheduler_type: AgentSchedulerTypeSchema.optional(),
     scheduler_cron: z.string().optional(),

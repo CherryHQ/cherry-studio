@@ -303,6 +303,104 @@ Always cite primary sources.`
     expect(await builder.buildMemoriesSection(posix('/workspace'))).toContain('Cached soul')
   })
 
+  describe('inherited user profile bootstrap', () => {
+    const substantiveUser =
+      'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
+
+    it('confirms an inherited profile and names the write-back source', async () => {
+      setupFiles({
+        [posix('/agent-data/USER.md')]: substantiveUser,
+        [posix('/source-agent/USER.md')]: substantiveUser
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data')
+      )
+
+      expect(context).toContain('**Confirm the inherited user profile**')
+      expect(context).toContain(posix('/source-agent/USER.md'))
+      expect(context).not.toContain('**Learn about the user**')
+      // Presentation discovery still runs: a seeded USER.md does not skip bootstrap.
+      expect(context).toContain('complete_bootstrap')
+    })
+
+    it('confirms a legacy substantive profile without a write-back source', async () => {
+      setupFiles({ [posix('/agent-data/USER.md')]: substantiveUser })
+
+      const { context } = await builder.buildPromptParts(posix('/workspace'), {}, false, posix('/agent-data'))
+
+      expect(context).toContain('**Confirm the inherited user profile**')
+      expect(context).not.toContain('apply the same user-profile corrections')
+    })
+
+    it('suppresses the write-back source for channel-linked sessions', async () => {
+      setupFiles({
+        [posix('/agent-data/USER.md')]: substantiveUser,
+        [posix('/source-agent/USER.md')]: substantiveUser
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data'),
+        undefined,
+        undefined,
+        false
+      )
+
+      expect(context).toContain('**Confirm the inherited user profile**')
+      expect(context).not.toContain(posix('/source-agent/USER.md'))
+    })
+
+    it('keeps the full Q&A when USER.md is only a template', async () => {
+      setupFiles({
+        [posix('/agent-data/USER.md')]: '# User\n\n## Name\n\nTodo: fill this in.'
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data')
+      )
+
+      expect(context).toContain('**Learn about the user**')
+      expect(context).not.toContain('**Confirm the inherited user profile**')
+    })
+
+    it('omits the write-back source when the recorded source profile is gone', async () => {
+      setupFiles({ [posix('/agent-data/USER.md')]: substantiveUser })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'deleted-agent' },
+        false,
+        posix('/agent-data')
+      )
+
+      expect(context).toContain('**Confirm the inherited user profile**')
+      expect(context).not.toContain('deleted-agent')
+      expect(context).not.toContain('apply the same user-profile corrections')
+    })
+
+    it('injects no bootstrap at all when bootstrap is already complete', async () => {
+      setupFiles({ [posix('/agent-data/USER.md')]: substantiveUser })
+
+      const { bootstrap } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { bootstrap_completed: true, shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data')
+      )
+
+      expect(bootstrap).toBeUndefined()
+    })
+  })
+
   describe('buildFactsSection', () => {
     it('returns undefined when no FACT.md exists', async () => {
       setupFiles({})

@@ -1,8 +1,11 @@
-import { open } from 'node:fs/promises'
+import { open, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
+import { loggerService } from '@logger'
 import { ensureDir, isPathInside, lstat, mkdir, realpath, removeDir } from '@main/utils/file'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+
+const logger = loggerService.withContext('AgentDataDirectory')
 
 const AGENT_DATA_FILES = ['SOUL.md', 'USER.md'] as const
 
@@ -156,7 +159,12 @@ export async function ensureAgentDataDirectory(
   return agentDataPath
 }
 
-export async function createAgentDataDirectory(agentsDataRoot: string, agentId: string): Promise<string> {
+export async function createAgentDataDirectory(
+  agentsDataRoot: string,
+  agentId: string,
+  /** Sibling `USER.md` content inherited at creation (#25615); best-effort — a failed seed never fails creation. */
+  options: { userProfileContent?: string } = {}
+): Promise<string> {
   const agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
   await ensureAgentStorageDirectory(agentsDataRoot, agentsDataRoot)
   await assertAgentStoragePath(agentsDataRoot, agentDataPath)
@@ -167,6 +175,16 @@ export async function createAgentDataDirectory(agentsDataRoot: string, agentId: 
   await mkdir(asAbsolutePath(agentDataPath))
   try {
     await ensureAgentDataDirectory(agentsDataRoot, agentId)
+    if (options.userProfileContent) {
+      try {
+        await writeFile(path.join(agentDataPath, 'USER.md'), options.userProfileContent, 'utf-8')
+      } catch (error) {
+        logger.warn('Failed to seed inherited user profile', {
+          agentId,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
     return agentDataPath
   } catch (error) {
     await removeAgentDataDirectory(agentsDataRoot, agentId).catch(() => undefined)

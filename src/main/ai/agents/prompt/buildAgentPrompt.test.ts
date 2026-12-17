@@ -239,6 +239,36 @@ describe('Agent prompt onboarding', () => {
     expect(append).not.toContain('**Discover the role**')
   })
 
+  it('confirms a seeded user profile on first conversation and gates cross-agent write-back by channel', async () => {
+    const profile =
+      'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
+    const sourceId = randomUUID()
+    const sourceUserPath = path.join(root, sourceId, 'USER.md')
+    await mkdir(path.join(root, sourceId), { recursive: true })
+    await writeFile(sourceUserPath, profile)
+
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id, { userProfileContent: profile })
+    agentService.createAgentWithId(id, {
+      type: 'claude-code',
+      name: 'Seeded Agent',
+      model,
+      instructions: undefined,
+      configuration: { shared_user_profile_source_agent_id: sourceId }
+    })
+    const agent = agentService.getAgent(id)!
+
+    const desktop = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
+    expect(desktop.append).toContain('**Confirm the inherited user profile**')
+    expect(desktop.append).toContain(`apply the same user-profile corrections to \`${sourceUserPath}\``)
+    expect(desktop.append).not.toContain('**Learn about the user**')
+
+    const channel = await buildAgentPrompt({ workspacePath, agentDataPath, agent, channelLinked: true })
+    expect(channel.append).toContain('**Confirm the inherited user profile**')
+    expect(channel.append).not.toContain(sourceUserPath)
+    expect(channel.append).not.toContain('apply the same user-profile corrections')
+  })
+
   it('loads an established identity from Agent storage without restarting onboarding', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
