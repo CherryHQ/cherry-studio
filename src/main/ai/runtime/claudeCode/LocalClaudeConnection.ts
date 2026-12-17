@@ -21,6 +21,8 @@ import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
@@ -118,6 +120,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private target: LocalLaunchTarget = this.input.localTarget
   private provisionalNativeConfirmed = false
   private promptSuggestionsEnabled = false
+  private taskRunResult = false
 
   get localRuntime(): LocalAgentRuntime {
     return this.config
@@ -234,6 +237,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const promptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     this.promptSuggestionsEnabled = promptSuggestions
+    const taskRunResult = agentTaskRunService.isRunSession(sessionId)
+    this.taskRunResult = taskRunResult
     const options: Options = {
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
@@ -242,6 +247,13 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       ...(headless
         ? { permissionMode: 'dontAsk', tools: ['Read', 'Glob', 'Grep'], strictMcpConfig: true }
         : { allowDangerouslySkipPermissions: true }),
+      // A task run ends with a schema-checked result instead of free text.
+      ...(taskRunResult && {
+        outputFormat: {
+          type: 'json_schema' as const,
+          schema: TASK_RUN_RESULT_JSON_SCHEMA as Record<string, unknown>
+        }
+      }),
       ...(this.browserLease && {
         mcpServers: {
           [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
@@ -532,6 +544,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const wantPromptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
+    if (agentTaskRunService.isRunSession(this.input.sessionId) !== this.taskRunResult) return 'rebuild'
     return localBindingMatches(
       this.target,
       current,

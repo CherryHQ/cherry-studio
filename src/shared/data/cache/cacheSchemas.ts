@@ -174,6 +174,8 @@ export type UseCacheSchema = {
   'ui.window.chat.narrow_width': number
   'ui.window.chat.right_pane_open_override': boolean | null
   'ui.window.agent.right_pane_open_override': boolean | null
+  'ui.window.agent.workbench.right_width_custom': boolean
+  'ui.window.agent.workbench.bottom_height': number | null
 
   // Detached Chat/Agent windows keep list-group expansion within their renderer process. These
   // values are seeded from the matching persisted preference but never sync back to the main window.
@@ -284,6 +286,8 @@ export const DefaultUseCache: UseCacheSchema = {
   'ui.window.chat.narrow_width': 800,
   'ui.window.chat.right_pane_open_override': null,
   'ui.window.agent.right_pane_open_override': null,
+  'ui.window.agent.workbench.right_width_custom': false,
+  'ui.window.agent.workbench.bottom_height': null,
   'ui.window.chat.topic.expansion.time': [],
   'ui.window.chat.topic.expansion.assistant': null,
   'ui.window.agent.session.expansion.time': [],
@@ -436,6 +440,8 @@ export type SharedCacheSchema = {
   // A file-processing task's latest state, main -> all windows. FileProcessingService rewrites it on
   // every change and lets only a terminal state expire; after that, ask `file_processing.get_task`.
   'file_processing.task.${taskId}': FileProcessingTask | null
+  // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
+  'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
@@ -503,7 +509,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.directory_copy_progress.${itemId}': null,
   'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
-  'file_processing.task.${taskId}': null
+  'file_processing.task.${taskId}': null,
+  'agent.workbench.tab_groups.${sessionId}': null
 }
 
 /**
@@ -526,6 +533,7 @@ export type RendererPersistCacheSchema = {
   'ui.global_search.recent_items': CacheValueTypes.GlobalSearchRecentEntry[]
   'ui.sidebar.docked_tabs': CacheValueTypes.Tab[]
   'ui.sidebar.width': number
+  'ui.sidebar.last_visible_width': number
   'ui.chat.sidebar.width': number
   'ui.chat.artifact_pane.width': number
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
@@ -558,6 +566,8 @@ export type RendererPersistCacheSchema = {
   'ui.agent.last_used_workspace_id': string | null
   // Kept separate so the assistant and agent surfaces don't bleed into each other.
   'ui.agent.right_pane_open_override': boolean | null
+  'ui.agent.workbench.right_width_custom': boolean
+  'ui.agent.workbench.bottom_height': number | null
   'ui.agent.details.open': boolean
   'ui.agent.session.expansion.time': string[]
   'ui.agent.session.expansion.agent': string[] | null
@@ -608,6 +618,8 @@ export type RendererPersistCacheSchema = {
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
 
+const DEFAULT_SIDEBAR_ICON_WIDTH = 48
+
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'local_agent.model_catalogs': {},
   'ui.model_selector.presentation': 'popover',
@@ -620,7 +632,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.tab.active_tab_id': '',
   'ui.global_search.recent_items': [],
   'ui.sidebar.docked_tabs': [],
-  'ui.sidebar.width': 50, // keep in sync with SIDEBAR_ICON_WIDTH (renderer Sidebar/constants.ts)
+  'ui.sidebar.last_visible_width': DEFAULT_SIDEBAR_ICON_WIDTH,
+  'ui.sidebar.width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.chat.sidebar.width': 275,
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
@@ -639,6 +652,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.last_used_agent_id': null,
   'ui.agent.last_used_workspace_id': null,
   'ui.agent.right_pane_open_override': null,
+  'ui.agent.workbench.right_width_custom': false,
+  'ui.agent.workbench.bottom_height': null,
   'ui.agent.details.open': true,
   'ui.agent.session.expansion.time': [],
   'ui.agent.session.expansion.agent': null,
@@ -708,6 +723,8 @@ export type MainPersistCacheSchema = {
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
   // Disposable main-process plugin persist cache partitioned by pluginId.
   'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
+  // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
+  'agent.workbench.tab_groups': Record<string, CacheValueTypes.AgentWorkbenchSessionTabGroups>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -722,7 +739,8 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'window.bounds': {},
   'local_agent.session_overrides': {},
   'local_agent.subscription_usage.prewarm_agents': {},
-  'plugin.persist_cache': {}
+  'plugin.persist_cache': {},
+  'agent.workbench.tab_groups': {}
 }
 
 // ============================================================================

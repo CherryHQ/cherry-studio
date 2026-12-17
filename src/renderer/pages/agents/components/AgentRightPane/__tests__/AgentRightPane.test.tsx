@@ -1,3 +1,4 @@
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -11,8 +12,15 @@ import type {
   ReactNode
 } from 'react'
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  defineUiPlugin,
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
+import { agentRightPanelSlot, type DiffReviewTarget, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -23,10 +31,14 @@ import type * as ArtifactPanePath from '@renderer/components/chat/panes/artifact
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as CommandComponents from '@renderer/components/command'
+import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
+import type { StyledDiffViewProps } from '@renderer/components/diff/StyledDiffView'
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
+import type * as CommandHooks from '@renderer/hooks/command'
 import type * as RendererIpc from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
@@ -36,13 +48,7 @@ import type { EventPayload } from '@shared/ipc/types'
 import type { AbsoluteFilePath, PhysicalFileMetadata } from '@shared/types/file'
 import { TreeDirRoot } from '@shared/utils/file'
 
-import type * as ResourceTabsModule from '../AgentResourceTabs'
 import type * as AgentRightPaneProjection from '../agentRightPaneProjection'
-
-vi.mock('../AgentResourceTabs', async (importActual) => ({
-  ...(await importActual<typeof ResourceTabsModule>()),
-  AgentResourceTabs: () => null
-}))
 
 const {
   desktopState,
@@ -261,6 +267,55 @@ vi.mock('@renderer/ipc', async (importActual) => ({
       if (route === 'terminal.cleanup.status') return Promise.resolve({ count: 0 })
       return ipcRequestMock(route, ...args)
     }
+  }
+}))
+
+vi.mock('@renderer/components/diff/StyledDiffView', () => ({
+  StyledDiffView: ({ source, onLineComment }: StyledDiffViewProps) => {
+    const filePath = source.kind === 'file-diff' ? source.fileDiff.name : source.filePath
+    const body =
+      source.kind === 'hunks'
+        ? source.hunks.map((h) => `${h.oldString ?? ''}->${h.newString ?? ''}`).join('|')
+        : source.kind === 'patch'
+          ? source.patch
+          : source.kind === 'contents'
+            ? `${source.oldContents}=>${source.newContents}`
+            : source.fileDiff.name
+    return (
+      <div data-testid="mock-styled-diff-view" data-file-path={filePath}>
+        <span>{body}</span>
+        {onLineComment ? (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'file',
+                  side: 'additions',
+                  startLine: 2,
+                  endLine: 3,
+                  lines: 'const a = 2',
+                  comment: 'Check edge case'
+                })
+              }>
+              Submit diff comment
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onLineComment({
+                  coordinateSpace: 'excerpt',
+                  side: 'additions',
+                  lines: 'const x = newExpr()',
+                  comment: 'Check offset-less snippet'
+                })
+              }>
+              Submit excerpt comment
+            </button>
+          </>
+        ) : null}
+      </div>
+    )
   }
 }))
 
@@ -484,13 +539,15 @@ vi.mock('@renderer/hooks/agent/useAgentSessionStreamStatuses', () => ({
     new Map(sessionIds.map((sessionId) => [sessionId, { isPending: true, status: 'streaming' }]))
 }))
 
-vi.mock('@renderer/hooks/command', () => ({
+vi.mock('@renderer/hooks/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof CommandHooks>()),
   useCommandHandler: useCommandHandlerMock
 }))
 
 vi.mock('@renderer/hooks/tab', () => ({
   useCurrentTabId: () => null,
-  useIsActiveTab: () => true
+  useIsActiveTab: () => true,
+  useOptionalTabsContext: () => null
 }))
 
 vi.mock('@renderer/hooks/useFileSize', () => ({
@@ -575,6 +632,41 @@ function TestAgentRightPane({
       {children}
     </AgentRightPane.Scope>
   )
+}
+
+function openWorkbenchToolSync(toolId: 'files' | 'changes' | 'browser' | 'terminal' | 'trace') {
+  const pin = screen.queryByTestId(`workbench-pin-${toolId}`)
+  if (pin) {
+    fireEvent.click(pin)
+    return
+  }
+  if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+    const toggle = screen.getByTestId('agent-workbench-toggle')
+    if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle)
+    if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+      fireEvent.click(screen.getByTestId('agent-resources-plus'))
+    }
+  }
+  fireEvent.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))
+}
+
+async function openWorkbenchTool(
+  user: ReturnType<typeof userEvent.setup>,
+  toolId: 'files' | 'changes' | 'browser' | 'terminal' | 'trace'
+) {
+  const pin = screen.queryByTestId(`workbench-pin-${toolId}`)
+  if (pin) {
+    await user.click(pin)
+    return
+  }
+  if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+    const toggle = screen.getByTestId('agent-workbench-toggle')
+    if (toggle.getAttribute('aria-pressed') !== 'true') await user.click(toggle)
+    if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+      await user.click(screen.getByTestId('agent-resources-plus'))
+    }
+  }
+  await user.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))
 }
 
 function OpenFlowButton({
@@ -739,6 +831,10 @@ describe('AgentRightPane', () => {
     expect(handler).toBeDefined()
     handler?.()
   }
+
+  beforeAll(() => {
+    installDndDomStubs()
+  })
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1031,18 +1127,21 @@ describe('AgentRightPane', () => {
     const pane = (browserEnabled: boolean) => (
       <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
         <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
+        <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
     const view = render(pane(true))
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeVisible()
+    fireEvent.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.getByTestId('workbench-tool-tile-browser')).toBeVisible()
     view.rerender(pane(false))
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.browser' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-tool-tile-browser')).not.toBeInTheDocument()
     view.rerender(pane(true))
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeVisible()
+    expect(screen.getByTestId('workbench-tool-tile-browser')).toBeVisible()
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
     view.unmount()
     render(pane(true))
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.browser' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.queryByTestId('workbench-tool-tile-browser')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -1220,7 +1319,7 @@ describe('AgentRightPane', () => {
     expect(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeInTheDocument()
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     fireEvent.click(toggle)
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    openWorkbenchToolSync('files')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('artifact-pane')).toBeInTheDocument()
   })
@@ -1271,7 +1370,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-security-profile', 'agent-browser')
@@ -1290,7 +1389,7 @@ describe('AgentRightPane', () => {
           <AgentRightPane.Viewport />
         </TestAgentRightPane>
       )
-      fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+      openWorkbenchToolSync('browser')
       const onAnnotationSaved = webviewBrowserMock.mock.calls.at(-1)?.[0]?.onAnnotationSaved as
         | ((payload: WebviewAnnotationSavedPayload) => void)
         | undefined
@@ -1800,14 +1899,14 @@ describe('AgentRightPane', () => {
 
     rerender(renderPane('session-baseline-b', sessionBMessage, sessionBPart))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6975/')
     )
 
     rerender(renderPane('session-baseline-a', sessionAMessage, sessionAPart))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     await waitFor(() =>
       expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6950/')
     )
@@ -1839,7 +1938,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     const browser = screen.getByTestId('webview-browser')
     expect(browser).toHaveAttribute('data-url', 'http://localhost:5173/')
@@ -1872,7 +1971,6 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' })).toBeInTheDocument()
     expect(screen.getByTestId('webview-browser')).toBe(browser)
   })
 
@@ -1904,7 +2002,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
@@ -1935,7 +2033,7 @@ describe('AgentRightPane', () => {
 
     expect(ipcRequestMock).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
     )
@@ -1969,7 +2067,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6150/')
     expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.tool.get_result', { ...deferredToolResult, purpose: 'preview' })
@@ -1998,7 +2096,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
 
@@ -2035,7 +2133,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
 
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...newerRef, purpose: 'preview' })
@@ -2065,14 +2163,14 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
     const { rerender } = render(renderPane('session-a', 'm-a', partA))
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...refA, purpose: 'preview' })
     )
 
     rerender(renderPane('session-b', 'm-b', partB))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     await waitFor(() =>
       expect(ipcRequestMock).toHaveBeenCalledWith('ai.tool.get_result', { ...refB, purpose: 'preview' })
     )
@@ -2113,7 +2211,7 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
     const { rerender } = render(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'http://localhost:6600/')
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
@@ -2259,7 +2357,7 @@ describe('AgentRightPane', () => {
     )
     const { rerender } = render(renderPane([olderMessage], { [olderMessage.id]: [olderPart] }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    openWorkbenchToolSync('browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', previewUrl)
 
     fireEvent.click(screen.getByRole('button', { name: 'open artifact' }))
@@ -2394,7 +2492,7 @@ describe('AgentRightPane', () => {
     expect(tabNames()).toEqual(['README.md', 'src/deep.ts'])
 
     // A new file lands right after the active tab, wherever that is.
-    fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+    fireEvent.click(within(screen.getByTestId('artifact-pane')).getByRole('button', { name: 'README.md' }))
     fireEvent.click(screen.getByRole('button', { name: 'open Markdown file link' }))
     await waitFor(() => expect(tabNames()).toEqual(['README.md', 'DESIGN.md', 'src/deep.ts']))
     expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('DESIGN.md')
@@ -2500,11 +2598,13 @@ describe('AgentRightPane', () => {
       <TestAgentRightPane sessionId="session-a" messages={[]} partsByMessageId={{}}>
         <ArtifactCapabilityProbe />
         <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
 
     expect(screen.getByTestId('can-open-artifact-file')).toHaveTextContent('false')
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeNull()
+    fireEvent.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.queryByTestId('workbench-tool-tile-files')).toBeNull()
 
     rerender(
       <TestAgentRightPane
@@ -2515,11 +2615,12 @@ describe('AgentRightPane', () => {
         partsByMessageId={{}}>
         <ArtifactCapabilityProbe />
         <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
 
     expect(screen.getByTestId('can-open-artifact-file')).toHaveTextContent('true')
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeInTheDocument()
+    expect(screen.getByTestId('workbench-tool-tile-files')).toBeInTheDocument()
   })
 
   it('opens the common child projection for Claude and displays its availability diagnostic', async () => {
@@ -3382,7 +3483,7 @@ describe('AgentRightPane', () => {
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    await openWorkbenchTool(user, 'files')
     await user.click(screen.getByRole('button', { name: 'select README.md' }))
     expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md')
     expect(fileSessionDiscardMock).not.toHaveBeenCalled()
@@ -3797,8 +3898,12 @@ describe('AgentRightPane', () => {
       </TestAgentRightPane>
     )
 
-    await user.click(screen.getByRole('button', { name: 'trace.label' }))
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('trace.label')
+    await openWorkbenchTool(user, 'trace')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
     expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
 
     await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
@@ -3811,7 +3916,11 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'common.back' }))
 
     expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('trace.label')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
     expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
   })
 
@@ -3835,9 +3944,13 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'Preview attachment' }))
     expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
 
-    await user.click(screen.getByRole('button', { name: 'trace.label' }))
+    await openWorkbenchTool(user, 'trace')
     expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('trace.label')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
 
     await previewSameAttachmentAgain(user)
@@ -3847,7 +3960,11 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'common.back' }))
 
     expect(screen.getByTestId('active-panel')).toHaveTextContent('trace')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('trace.label')
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveAttribute(
+      'data-workbench-tab-active',
+      'true'
+    )
+    expect(document.querySelector('[data-workbench-tab-key="trace"]')).toHaveTextContent('trace.label')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
   })
 
@@ -3871,7 +3988,7 @@ describe('AgentRightPane', () => {
     expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('notes.md')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
 
-    await user.click(document.querySelector('[data-shell-tab-shortcut="files"]') as HTMLElement)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
 
     await previewSameAttachmentAgain(user)
@@ -3906,7 +4023,7 @@ describe('AgentRightPane', () => {
     )
     act(() => browserOpenListener({ sessionId: 'session-b', url: 'https://other.example/' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    await openWorkbenchTool(user, 'browser')
     expect(screen.getByTestId('webview-browser')).not.toHaveAttribute('data-url')
   })
 
@@ -3921,7 +4038,7 @@ describe('AgentRightPane', () => {
     )
     act(() => browserOpenListener({ sessionId: 'session-a', url: 'https://example.com/browsed' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    await openWorkbenchTool(user, 'browser')
     expect(screen.getByTestId('webview-browser')).toHaveAttribute('data-url', 'https://example.com/browsed')
   })
 
@@ -3934,10 +4051,10 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    await openWorkbenchTool(user, 'files')
     act(() => browserOpenListener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('artifact-pane')).toBeVisible()
   })
 
@@ -3956,7 +4073,7 @@ describe('AgentRightPane', () => {
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
     view.rerender(pane())
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.browser' }))
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
     act(() => listener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', true)
@@ -3965,5 +4082,251 @@ describe('AgentRightPane', () => {
     act(() => listener({ sessionId: 'session-a' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('webview-browser')).toBeVisible()
+  })
+
+  it('opens the Changes diff pane from shortcut and openDiffReview with tool-call/turn targets and emits line comments', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    const user = userEvent.setup()
+    const commentListener = vi.fn()
+    const offComment = EventEmitter.on(EVENT_NAMES.INSERT_COMPOSER_SELECTION_REFERENCE, commentListener)
+
+    function DiffTriggerControls({ target }: { target: DiffReviewTarget }) {
+      const { openDiffReview } = useAgentRightPaneActions()
+      const pluginActions = useAgentSessionActions()
+      return (
+        <div>
+          <button type="button" onClick={() => openDiffReview(target)}>
+            Open host diff review
+          </button>
+          <button type="button" onClick={() => pluginActions.openDiffReview({ kind: 'scope', scopeId: 'session:all' })}>
+            Open plugin diff review
+          </button>
+        </div>
+      )
+    }
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/workspace/src/main.ts',
+        old_string: 'const a = 1',
+        new_string: 'const a = 2'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ 'turn-1': [editPart] }}>
+        <DiffTriggerControls target={{ kind: 'tool-call', toolCallId: 'tc-edit-1', filePath: 'src/main.ts' }} />
+        <ActivePanelProbe />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+        <AgentRightPane.BottomViewport />
+      </TestAgentRightPane>
+    )
+
+    try {
+      await openWorkbenchTool(user, 'changes')
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+      expect(await screen.findByTestId('mock-styled-diff-view')).toHaveTextContent('const a = 1->const a = 2')
+
+      await user.click(screen.getByRole('button', { name: 'Submit diff comment' }))
+      expect(commentListener).toHaveBeenCalledWith({
+        topicId: 'agent-session:session-a',
+        reference: {
+          path: '/workspace/src/main.ts',
+          startLine: 2,
+          endLine: 3,
+          excerpt: 'const a = 2',
+          comment: 'Check edge case'
+        }
+      })
+
+      await user.click(screen.getByRole('button', { name: 'Submit excerpt comment' }))
+      const lastCall = commentListener.mock.calls.at(-1)?.[0]
+      expect(lastCall).toEqual({
+        topicId: 'agent-session:session-a',
+        reference: {
+          path: '/workspace/src/main.ts',
+          kind: 'excerpt',
+          excerpt: 'const x = newExpr()',
+          comment: 'Check offset-less snippet'
+        }
+      })
+      const token = createSelectionReferenceToken(lastCall.reference, (key) => key)
+      expect(token.label).toBe('main.ts · chat.input.selection_reference.excerpt')
+      expect(token.promptText).not.toContain('main.ts:1')
+
+      await openWorkbenchTool(user, 'files')
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('files')
+
+      await user.click(screen.getByRole('button', { name: 'Open host diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+      expect(await screen.findByTestId('mock-styled-diff-view')).toHaveAttribute('data-file-path', 'src/main.ts')
+
+      await openWorkbenchTool(user, 'files')
+      await user.click(screen.getByRole('button', { name: 'Open plugin diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('changes')
+
+      // Dock Changes tab independently to Bottom alongside Right Files tab, then verify openDiffReview routes there
+      await openWorkbenchTool(user, 'files')
+      await openWorkbenchTool(user, 'changes')
+      await user.click(screen.getByTestId('workbench-more-button'))
+      await user.click(await screen.findByTestId('workbench-move-tab-bottom'))
+      const bottomPane = screen.getByTestId('agent-workbench-bottom-group')
+      expect(document.querySelector('[data-bottom-pane]')).toHaveAttribute('data-open', 'true')
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('files')
+      expect(await within(bottomPane).findByTestId('mock-styled-diff-view')).toHaveAttribute(
+        'data-file-path',
+        'src/main.ts'
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Open host diff review' }))
+      expect(screen.getByTestId('active-panel')).toHaveTextContent('files')
+      expect(within(bottomPane).getByTestId('mock-styled-diff-view')).toHaveAttribute('data-file-path', 'src/main.ts')
+    } finally {
+      offComment()
+    }
+  })
+
+  it('scopes plugin right-panel shortcut icons to their pluginId and isolates throwing shortcut icons', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const user = userEvent.setup()
+
+    function ScopedIcon() {
+      const { t } = usePluginTranslation()
+      return <span data-testid="scoped-icon-text">{t('icon.label')}</span>
+    }
+
+    function ThrowingIcon(): ReactNode {
+      throw new Error('shortcut icon boom')
+    }
+
+    const hostBridge: PluginUiHostBridge = {
+      useHostActions: () => ({
+        apiVersion: 1,
+        has: () => false,
+        notify: vi.fn(),
+        openExternalUrl: vi.fn(async () => {}),
+        saveFile: vi.fn(async () => {}),
+        sendMessage: vi.fn(async () => {}),
+        updateResource: vi.fn(async () => {})
+      }),
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
+    }
+
+    const scopedDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.scoped-shortcut',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'scoped-panel',
+            titleKey: 'panel.title',
+            icon: ScopedIcon,
+            resolve: () => ({ instanceKey: 'scoped', readiness: 'ready' }),
+            component: () => <div data-testid="scoped-panel-body">Scoped panel</div>
+          })
+        }
+      })
+    )
+
+    const throwingDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.throwing-shortcut',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'throwing-panel',
+            titleKey: 'throwing.title',
+            icon: ThrowingIcon,
+            resolve: () => ({ instanceKey: 'throwing', readiness: 'ready' }),
+            component: () => <div>Never shown</div>
+          })
+        }
+      })
+    )
+
+    try {
+      const view = render(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane
+            sessionId="session-plugin-shortcuts"
+            workspacePath="/workspace"
+            messages={[]}
+            partsByMessageId={{}}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
+
+      // Upstream plugin shortcuts do not flood the horizontal capsule by default; they live in Workbench Launcher and can be pinned.
+      expect(screen.queryByTestId('workbench-pin-scoped-panel')).not.toBeInTheDocument()
+      expect(screen.queryByText('shortcut icon boom')).not.toBeInTheDocument()
+
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      expect(screen.getByTestId('workbench-tool-tile-scoped-panel')).toBeInTheDocument()
+      expect(screen.getByTestId('scoped-icon-text')).toHaveTextContent('fixture.scoped-shortcut:icon.label')
+      expect(screen.getByTestId('workbench-tool-tile-files')).toBeInTheDocument()
+      expect(screen.getByTestId('workbench-tool-tile-changes')).toBeInTheDocument()
+      expect(screen.queryByText('shortcut icon boom')).not.toBeInTheDocument()
+
+      await user.click(screen.getByTestId('workbench-tool-tile-scoped-panel'))
+      expect(await screen.findByTestId('scoped-panel-body')).toBeInTheDocument()
+      const scopedTab = document.querySelector('[data-workbench-tab-key="scoped-panel"]')
+      expect(scopedTab).not.toBeNull()
+      expect(scopedTab).toHaveTextContent('panel.title')
+
+      MockUsePreferenceUtils.setPreferenceValue('agent.workbench.config', {
+        order: ['files', 'changes', 'browser', 'terminal', 'trace'],
+        pinnedIds: ['scoped-panel'],
+        hiddenIds: [],
+        dockPosition: 'right'
+      })
+      view.rerender(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane
+            sessionId="session-plugin-shortcuts"
+            workspacePath="/workspace"
+            messages={[]}
+            partsByMessageId={{}}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
+      const pinnedShortcut = screen.getByTestId('workbench-pin-scoped-panel')
+      expect(within(pinnedShortcut).getByTestId('scoped-icon-text')).toHaveTextContent(
+        'fixture.scoped-shortcut:icon.label'
+      )
+    } finally {
+      MockUsePreferenceUtils.setPreferenceValue('agent.workbench.config', {
+        order: ['files', 'changes', 'browser', 'terminal', 'trace'],
+        pinnedIds: [],
+        hiddenIds: [],
+        dockPosition: 'right'
+      })
+      scopedDisposable.dispose()
+      throwingDisposable.dispose()
+      errorSpy.mockRestore()
+    }
   })
 })

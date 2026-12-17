@@ -186,8 +186,10 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
         terminal_id: terminal.id,
         control_revision: terminal.controlRevision,
         prompt_revision: terminal.shellFacts.revision,
+        draft_revision: terminal.editor!.revision,
         kind: 'command',
-        data: 'printf from-%s server; read -r first; read -r second; printf "pair:%s:%s" "$first" "$second"; sleep 30',
+        // Announce readiness from the foreground process so Ctrl-C cannot race the shell's job launch.
+        data: `printf from-%s server; read -r first; read -r second; sh -c 'printf "pair:%s:%s" "$1" "$2"; exec sleep 30' sh "$first" "$second"`,
         yield_ms: 100
       },
       { thread: 'native-root', id: 'server' }

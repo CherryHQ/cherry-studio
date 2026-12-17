@@ -363,6 +363,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
   const getCurrentPanelOptions = useCallback(
     (defaultIndex?: number): QuickPanelOpenOptions => ({
       title: ctx.title,
+      footerTitle: ctx.footerTitle,
       list: ctx.list,
       footerActions: ctx.footerActions,
       symbol: ctx.symbol,
@@ -1181,7 +1182,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
             activeActionId={footerActions[activeIndex - list.length]?.id}
             compact={footerWidth > 0 && footerWidth <= 620}
             containerRef={footerRef}
-            title={ctx.readOnly ? undefined : ctx.title}
+            title={ctx.footerTitle ?? (ctx.readOnly ? undefined : ctx.title)}
             assistiveKey={ASSISTIVE_KEY}
             assistiveKeyActive={isAssistiveKeyPressed}
             showPageHint

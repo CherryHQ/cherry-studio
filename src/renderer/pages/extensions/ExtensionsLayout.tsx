@@ -86,10 +86,7 @@ function ExtensionsShell() {
       data-ui="extensions.view"
       onClickCapture={openExternalLink}
       onAuxClickCapture={openExternalLink}
-      className={cn(
-        'flex h-full min-h-0 flex-1 flex-row',
-        isMacTransparentWindow ? 'bg-transparent' : 'bg-background'
-      )}>
+      className="flex h-full min-h-0 flex-1 flex-row">
       <aside
         data-ui="extensions.navigation"
         aria-label={t('extensions.title')}

@@ -1,5 +1,6 @@
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, Download, Loader2, Plus } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRInfinite from 'swr/infinite'
 
@@ -20,6 +21,63 @@ export const SKILL_REGISTRY_SOURCES = ['skills.sh', 'claude-plugins.dev', 'clawh
 export type SkillRegistrySource = (typeof SKILL_REGISTRY_SOURCES)[number]
 const DISPLAY_PAGE_SIZE = 30
 
+type DisplayRegistryItem = SkillSearchResult & {
+  readonly id: string
+  readonly supported: boolean
+}
+
+const RegistrySkillCard = memo(function RegistrySkillCard({
+  item,
+  added,
+  busy,
+  installedUnavailable,
+  language,
+  installLabel,
+  addedLabel,
+  onOpen,
+  onAdd
+}: {
+  item: DisplayRegistryItem
+  added: boolean
+  busy: boolean
+  installedUnavailable: boolean
+  language: string
+  installLabel: string
+  addedLabel: string
+  onOpen: (item: DisplayRegistryItem, event: MouseEvent<HTMLButtonElement>) => void
+  onAdd: (item: DisplayRegistryItem) => void
+}) {
+  const actionLabel = added ? addedLabel : installLabel
+  return (
+    <MarketplaceCard
+      name={item.name}
+      description={item.description || item.slug.slice(0, item.slug.lastIndexOf('/'))}
+      icon={<MarketplaceSkillIcon skill={{ icon: null, sourceUrl: item.sourceUrl }} />}
+      onOpen={(event) => onOpen(item, event)}
+      action={
+        <MarketplaceCardAction
+          title={actionLabel}
+          aria-label={actionLabel + ': ' + item.name}
+          aria-busy={busy}
+          disabled={added || busy || !item.supported || installedUnavailable}
+          onClick={() => onAdd(item)}>
+          {busy ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : added ? (
+            <Check className="size-4" />
+          ) : (
+            <Plus className="size-4" />
+          )}
+        </MarketplaceCardAction>
+      }>
+      <span className="mt-1 flex items-center gap-1 text-xs font-normal text-foreground-tertiary">
+        <Download className="size-3" />
+        {item.downloads.toLocaleString(language)}
+      </span>
+    </MarketplaceCard>
+  )
+})
+
 export function RegistrySkillsCatalog({
   query,
   active,
@@ -39,6 +97,8 @@ export function RegistrySkillsCatalog({
   const [visibleCount, setVisibleCount] = useState(DISPLAY_PAGE_SIZE)
   const sentinel = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState<HTMLElement | null>(null)
+  const [viewportSize, setViewportSize] = useState({ height: 0, columns: 1 })
   const { results, searching, error: searchError, search, clear } = useSkillSearch(source)
   const [debouncing, setDebouncing] = useState(false)
   const installed = useInstalledSkills()
@@ -65,16 +125,47 @@ export function RegistrySkillsCatalog({
   }, [data])
   const hasMore = data?.at(-1)?.hasMore ?? false
   const items = keyword ? results : ranked.slice(0, visibleCount)
+  const displayItems = useMemo<DisplayRegistryItem[]>(
+    () =>
+      items.map((item) => {
+        const parsed = parseSkillSourceUrl(item.sourceUrl ?? '')
+        return {
+          ...item,
+          id: item.installSource,
+          supported: parsed?.installSource === item.installSource
+        }
+      }),
+    [items]
+  )
   const installedSources = useMemo(
     () =>
       new Set(
         installed.skills.flatMap((skill) => {
-          const source = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
-          return source ? [source.installSource] : []
+          const parsed = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
+          return parsed ? [parsed.installSource] : []
         })
       ),
     [installed.skills]
   )
+
+  useEffect(() => {
+    const el = content.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
+    setViewport(el)
+    if (!el) return
+    const updateSize = (width: number, height: number) => {
+      const nextColumns = width >= 720 ? 2 : 1
+      setViewportSize((prev) =>
+        prev.height === height && prev.columns === nextColumns ? prev : { height, columns: nextColumns }
+      )
+    }
+    updateSize(el.clientWidth, el.clientHeight)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      updateSize(entry.contentRect.width, entry.contentRect.height)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     clear()
@@ -125,20 +216,76 @@ export function RegistrySkillsCatalog({
     return () => observer.disconnect()
   }, [active, keyword, isSearchOnlySource, error, isLoading, isValidating, visibleCount, ranked.length, hasMore])
 
-  const add = async (item: SkillSearchResult) => {
-    if (pending.current.has(item.installSource)) return
-    pending.current.add(item.installSource)
-    try {
-      const result = await install(item.installSource)
-      if (result.skill) {
-        toast.success(t('settings.skills.installSuccess', { name: item.name }))
-      } else {
-        toast.error(result.error || t('settings.skills.installFailed', { name: item.name }))
+  const add = useCallback(
+    async (item: SkillSearchResult) => {
+      if (pending.current.has(item.installSource)) return
+      pending.current.add(item.installSource)
+      try {
+        const result = await install(item.installSource)
+        if (result.skill) {
+          toast.success(t('settings.skills.installSuccess', { name: item.name }))
+        } else {
+          toast.error(result.error || t('settings.skills.installFailed', { name: item.name }))
+        }
+      } finally {
+        pending.current.delete(item.installSource)
       }
-    } finally {
-      pending.current.delete(item.installSource)
-    }
-  }
+    },
+    [install, t]
+  )
+
+  const handleOpen = useCallback((item: DisplayRegistryItem, event: MouseEvent<HTMLButtonElement>) => {
+    trigger.current = event.currentTarget
+    setSelected(item)
+  }, [])
+  const handleAdd = useCallback(
+    (item: DisplayRegistryItem) => {
+      void add(item)
+    },
+    [add]
+  )
+
+  const installedUnavailable = installed.loading || Boolean(installed.error)
+  const installLabel = t('settings.skills.install')
+  const addedLabel = t('marketplace.added')
+
+  const renderRegistryItem = useCallback(
+    (item: DisplayRegistryItem) => (
+      <RegistrySkillCard
+        item={item}
+        added={installedSources.has(item.installSource)}
+        busy={isInstalling(item.installSource)}
+        installedUnavailable={installedUnavailable}
+        language={i18n.language}
+        installLabel={installLabel}
+        addedLabel={addedLabel}
+        onOpen={handleOpen}
+        onAdd={handleAdd}
+      />
+    ),
+    [
+      addedLabel,
+      handleAdd,
+      handleOpen,
+      i18n.language,
+      installLabel,
+      installedSources,
+      installedUnavailable,
+      isInstalling
+    ]
+  )
+
+  const isVirtualized = viewportSize.height > 0
+  const columns = viewportSize.columns
+  const rows = useVirtualizer({
+    count: isVirtualized ? Math.ceil(displayItems.length / columns) : 0,
+    getScrollElement: () => viewport,
+    estimateSize: () => 88,
+    getItemKey: (index) => displayItems[index * columns].id,
+    overscan: 5,
+    gap: 8,
+    enabled: isVirtualized
+  })
 
   const selectedSource = displayedSelection?.sourceUrl ? parseSkillSourceUrl(displayedSelection.sourceUrl) : null
   const repository =
@@ -189,55 +336,38 @@ export function RegistrySkillsCatalog({
         <MarketplaceLoadState
           loading={keyword ? searching || debouncing : isLoading}
           error={keyword ? searchError : error}
-          empty={!items.length}
+          empty={!displayItems.length}
           retry={() => (keyword ? search(keyword) : mutate())}
         />
       )}
-      <MarketplaceGrid
-        items={items.map((item) => ({ ...item, id: item.installSource }))}
-        renderItem={(item) => {
-          const added = installedSources.has(item.installSource)
-          const busy = isInstalling(item.installSource)
-          const supported = parseSkillSourceUrl(item.sourceUrl ?? '')?.installSource === item.installSource
-          return (
-            <MarketplaceCard
-              name={item.name}
-              description={item.description || item.slug.slice(0, item.slug.lastIndexOf('/'))}
-              icon={<MarketplaceSkillIcon skill={{ icon: null, sourceUrl: item.sourceUrl }} />}
-              onOpen={(event) => {
-                trigger.current = event.currentTarget
-                setSelected(item)
-              }}
-              action={
-                <MarketplaceCardAction
-                  title={t(added ? 'marketplace.added' : 'settings.skills.install')}
-                  aria-label={t(added ? 'marketplace.added' : 'settings.skills.install') + ': ' + item.name}
-                  aria-busy={busy}
-                  disabled={added || busy || !supported || installed.loading || Boolean(installed.error)}
-                  onClick={() => void add(item)}>
-                  {busy ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : added ? (
-                    <Check className="size-4" />
-                  ) : (
-                    <Plus className="size-4" />
-                  )}
-                </MarketplaceCardAction>
-              }>
-              <span className="mt-1 flex items-center gap-1 text-xs font-normal text-foreground-tertiary">
-                <Download className="size-3" />
-                {item.downloads.toLocaleString(i18n.language)}
-              </span>
-            </MarketplaceCard>
-          )
-        }}
-      />
+      {isVirtualized ? (
+        <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
+          {rows.getVirtualItems().map((row) => (
+            <div
+              key={row.key}
+              ref={rows.measureElement}
+              data-index={row.index}
+              className="absolute top-0 left-0 grid w-full gap-4"
+              style={{
+                transform: 'translateY(' + row.start + 'px)',
+                gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))'
+              }}>
+              {displayItems.slice(row.index * columns, (row.index + 1) * columns).map((item) => (
+                <div key={item.id} className="min-w-0">
+                  {renderRegistryItem(item)}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <MarketplaceGrid items={displayItems} renderItem={renderRegistryItem} />
+      )}
       {!keyword && (visibleCount < ranked.length || hasMore) ? <div ref={sentinel} className="h-8" /> : null}
       {!keyword && isValidating && !isLoading ? <Spinner text={t('common.loading')} /> : null}
       <MarketplaceSkillDialog
         skill={selectedSkill}
         fetchDetail={false}
-        curated={false}
         open={Boolean(selected) && active}
         onOpenChange={(open) => {
           if (!open) setSelected(null)

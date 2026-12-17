@@ -223,11 +223,11 @@ export function createMiniAppProtocolHandler(
     const finalize = () => {
       if (finalized) return
       finalized = true
-      void handle.close()
       release()
+      return handle.close().catch(() => undefined)
     }
 
-    const body = handle.readableWebStream() as unknown as ReadableStream<Uint8Array>
+    const body = handle.readableWebStream({ autoClose: true }) as unknown as ReadableStream<Uint8Array>
     return new Response(
       body.pipeThrough(
         // `cancel` is missing from the bundled lib.dom `Transformer` (TS 5.8); Node 24 honours it.

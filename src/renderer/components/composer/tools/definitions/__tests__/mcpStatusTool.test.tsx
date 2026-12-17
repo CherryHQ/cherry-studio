@@ -90,6 +90,7 @@ const translations: Record<string, string> = {
   'settings.mcp.runtimeStatus.connecting': 'Connecting',
   'settings.mcp.runtimeStatus.disabled': 'Disabled',
   'settings.mcp.runtimeStatus.error': 'Error',
+  'settings.mcp.shortTitle': 'MCP',
   'library.config.tools.mode.auto.label': 'Auto',
   'library.config.tools.mode.disabled.label': 'Disabled',
   'library.config.tools.mode.manual.label': 'Manual',
@@ -251,7 +252,7 @@ describe('mcpStatusTool', () => {
       label: mcpServer.name,
       icon: 'mcp'
     }))
-    const launcher = createMcpStatusLauncher(items, t)
+    const launcher = createMcpStatusLauncher(items, t, 'auto')
     const quickPanel = { open: vi.fn() }
     const inputAdapter = {
       deleteTriggerRange: vi.fn(),
@@ -269,6 +270,9 @@ describe('mcpStatusTool', () => {
       triggerInfo: { type: 'input', position: 0, originalText: '/mcp' }
     } as any)
 
+    expect(quickPanel.open).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'MCP / Auto', footerTitle: 'MCP', readOnly: true })
+    )
     expect(inputAdapter.deleteTriggerRange).toHaveBeenCalledWith({ from: 0, to: 4 })
   })
 

@@ -274,3 +274,13 @@ export interface LocalAgentModelCacheEntry {
 }
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */
 export type CacheDoctorAgentState = DoctorAgentState
+
+/** Restorable layout and active keys per Agent session workbench. */
+export interface AgentWorkbenchSessionTabGroups {
+  rightKeys?: string[]
+  bottomKeys?: string[]
+  rightActiveKey?: string | null
+  bottomActiveKey?: string | null
+  rightOpen?: boolean
+  bottomOpen?: boolean
+}

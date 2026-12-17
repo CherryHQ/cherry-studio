@@ -77,7 +77,15 @@ export function toRenderSpec(view: GenUiView, streaming = false): Spec {
   const elements: Spec['elements'] = Object.fromEntries(
     Object.values(view.elements).map((element) => {
       let props: Record<string, unknown> = element.props
-      if (element.type === 'Tabs') {
+      if (
+        element.type === 'Stack' &&
+        element.props.direction === 'horizontal' &&
+        element.props.wrap === undefined &&
+        element.children.length > 1 &&
+        element.children.every((id) => Object.hasOwn(view.elements, id) && view.elements[id].type === 'Button')
+      ) {
+        props = { ...element.props, wrap: true }
+      } else if (element.type === 'Tabs') {
         const labels = element.children.map((id) => {
           const tab = Object.hasOwn(view.elements, id) ? view.elements[id] : undefined
           return tab?.type === 'Tab' ? tab.props.label : ''

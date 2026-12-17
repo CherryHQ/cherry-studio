@@ -1,16 +1,10 @@
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
-import {
-  getPluginI18nNamespace,
-  PluginScopeProvider,
-  type SettingsFieldSchema,
-  type UiPluginRegistry,
-  useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace, PluginScopeProvider, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -30,6 +24,7 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -47,55 +42,64 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiPersistCache,
   uiPluginRegistry,
-  usePluginNamespaceTranslation
+  usePluginNamespaceTranslation,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import type { OutputFor } from '@shared/ipc/types'
+
+import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
+const SUBTITLE_OVERFLOW_TOLERANCE_PX = 1
+
+function isSubtitleTruncated(element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>): boolean {
+  return element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX
+}
 
 interface PluginSchemaFieldRowProps {
   readonly pluginId: string
   readonly field: SettingsFieldSchema
   readonly value: unknown
+  readonly generation: number
+  readonly disabled?: boolean
+  readonly onEdit: (key: string, generation: number, editing: boolean) => void
   readonly onChange: (nextValue: unknown) => void
 }
 
-function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchemaFieldRowProps) {
+function PluginSchemaFieldRow({
+  pluginId,
+  field,
+  value,
+  generation,
+  disabled,
+  onEdit,
+  onChange
+}: PluginSchemaFieldRowProps) {
   const { t } = usePluginNamespaceTranslation(pluginId)
   const resolvedValue = value !== undefined ? value : field.defaultValue
-  const [draft, setDraft] = useState<string>(() =>
-    field.type === 'number'
-      ? typeof resolvedValue === 'number'
-        ? String(resolvedValue)
-        : ''
-      : typeof resolvedValue === 'string'
-        ? resolvedValue
-        : ''
-  )
+  const stringValue = typeof resolvedValue === 'string' ? resolvedValue : ''
+  const textValue =
+    field.type === 'number' ? (typeof resolvedValue === 'number' ? String(resolvedValue) : '') : stringValue
+  const [draft, setDraft] = useState(textValue)
   const pendingTimerRef = useRef<number | null>(null)
-  const latestOnChangeRef = useRef(onChange)
-  latestOnChangeRef.current = onChange
+  useLayoutEffect(() => {
+    setDraft(textValue)
+  }, [textValue, generation])
 
-  useEffect(() => {
-    setDraft(
-      field.type === 'number'
-        ? typeof resolvedValue === 'number'
-          ? String(resolvedValue)
-          : ''
-        : typeof resolvedValue === 'string'
-          ? resolvedValue
-          : ''
-    )
-  }, [field.type, resolvedValue])
-
-  useEffect(
+  useLayoutEffect(
     () => () => {
-      if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current)
+        pendingTimerRef.current = null
+        onEdit(field.key, generation, false)
+      }
     },
-    []
+    [field.key, generation, onEdit]
   )
 
   const commitText = (raw: string) => {
@@ -103,17 +107,19 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
       window.clearTimeout(pendingTimerRef.current)
       pendingTimerRef.current = null
     }
+    onEdit(field.key, generation, false)
     if (field.type === 'number') {
       const trimmed = raw.trim()
       if (!trimmed) return
       const parsed = Number(trimmed)
-      if (Number.isFinite(parsed) && parsed !== resolvedValue) latestOnChangeRef.current(parsed)
-    } else if (raw !== resolvedValue) {
-      latestOnChangeRef.current(raw)
+      if (Number.isFinite(parsed) && parsed !== resolvedValue) onChange(parsed)
+    } else if (raw !== stringValue) {
+      onChange(raw)
     }
   }
 
   const scheduleCommitText = (raw: string) => {
+    onEdit(field.key, generation, true)
     setDraft(raw)
     if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
     pendingTimerRef.current = window.setTimeout(() => {
@@ -132,10 +138,16 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
       </div>
       <div className="shrink-0">
         {field.type === 'boolean' && (
-          <Switch size="sm" checked={Boolean(resolvedValue)} onCheckedChange={(checked) => onChange(checked)} />
+          <Switch
+            size="sm"
+            disabled={disabled}
+            checked={Boolean(resolvedValue)}
+            onCheckedChange={(checked) => onChange(checked)}
+          />
         )}
         {field.type === 'string' && (
           <Input
+            disabled={disabled}
             className={cn('h-8 text-sm', settingsControlClasses.field)}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
@@ -145,6 +157,7 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
         )}
         {field.type === 'number' && (
           <Input
+            disabled={disabled}
             type="number"
             className={cn('h-8 text-right text-sm tabular-nums', settingsControlClasses.compact)}
             value={draft}
@@ -153,7 +166,10 @@ function PluginSchemaFieldRow({ pluginId, field, value, onChange }: PluginSchema
           />
         )}
         {field.type === 'select' && (
-          <Select value={typeof resolvedValue === 'string' ? resolvedValue : ''} onValueChange={onChange}>
+          <Select
+            disabled={disabled}
+            value={typeof resolvedValue === 'string' ? resolvedValue : ''}
+            onValueChange={onChange}>
             <SelectTrigger size="sm" className={cn('h-8', settingsControlClasses.field)}>
               <SelectValue />
             </SelectTrigger>
@@ -183,30 +199,73 @@ function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): strin
   return 'border-0 bg-muted text-muted-foreground'
 }
 
-export function PluginSettingsDetail({
-  pluginId,
-  registry = uiPluginRegistry
-}: {
+interface PluginSettingsDetailProps {
   readonly pluginId: string
   readonly registry?: UiPluginRegistry
-}) {
+}
+
+export function PluginSettingsDetail(props: PluginSettingsDetailProps) {
+  return <PluginSettingsDetailContent key={props.pluginId} {...props} />
+}
+
+function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: PluginSettingsDetailProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   void snapshot.version
-  const [catalogItem, setCatalogItem] = useState<PluginCatalogItem | null>(null)
-  const [loading, setLoading] = useState(true)
+  const { getCachedPlugin, syncCachedPlugin, patchCachedPlugin } = usePluginCatalogCacheActions()
+  const getCachedPluginRef = useRef(getCachedPlugin)
+  getCachedPluginRef.current = getCachedPlugin
+  const initialCachedItem = getCachedPlugin(pluginId)
+  const [catalogItem, setCatalogItem] = useState<PluginCatalogItem | null>(initialCachedItem)
+  const [loading, setLoading] = useState(() => initialCachedItem === null)
+  const catalogItemRef = useRef<PluginCatalogItem | null>(catalogItem)
+  catalogItemRef.current = catalogItem
   const [clearingCache, setClearingCache] = useState(false)
   const [clearingData, setClearingData] = useState(false)
   const [uninstalling, setUninstalling] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
-  const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
+  const [uninstallDialog, setUninstallDialog] = useState<'confirm' | 'cleanup' | null>(null)
   const [showAllSkills, setShowAllSkills] = useState(false)
+  const subtitleRef = useRef<HTMLParagraphElement>(null)
+  const [subtitleOverflowing, setSubtitleOverflowing] = useState(false)
   const [subtitleExpanded, setSubtitleExpanded] = useState(false)
-  const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
+  const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
+  const currentSettings = useRef(settings)
+  const [settingsReady, setSettingsReady] = useState(false)
+  const settingsReadyRef = useRef(false)
+  const activeSessionRef = useRef(0)
+  const localEdits = useRef({ drafts: new Set<string>(), saves: 0, revision: 0 })
+
+  // Activity retains the form but disconnects clear notifications while hidden.
+  useLayoutEffect(() => {
+    const session = activeSessionRef.current + 1
+    activeSessionRef.current = session
+    settingsReadyRef.current = false
+    setSettingsReady(false)
+    localEdits.current.drafts.clear()
+    return () => {
+      activeSessionRef.current = session + 1
+      settingsReadyRef.current = false
+    }
+  }, [])
+
+  const markSettingsReady = useCallback(() => {
+    settingsReadyRef.current = true
+    setSettingsReady(true)
+  }, [])
+
+  const updateSettings = useCallback((next: OutputFor<'plugin.settings.get'>) => {
+    if (currentSettings.current?.generation !== next.generation) {
+      localEdits.current = { drafts: new Set<string>(), saves: 0, revision: 0 }
+    }
+    currentSettings.current = next
+    setSettings(next)
+  }, [])
 
   const entry = registry.getSettingsPage(pluginId)
+  const pluginIcon = registry.getPluginIcon(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const title = entry
     ? String(
@@ -231,46 +290,53 @@ export function PluginSettingsDetail({
 
   const reloadCatalogItem = useCallback(async () => {
     try {
-      const list = await ipcApi.request('plugin.catalog')
-      if (Array.isArray(list)) {
-        setCatalogItem(list.find((item) => item.id === pluginId) ?? null)
-      }
+      const item = await ipcApi.request('plugin.get', { pluginId })
+      const nextItem = item ?? null
+      setCatalogItem(nextItem)
+      syncCachedPlugin(pluginId, nextItem)
+      return nextItem
     } catch {
       // Preserve current catalog item on transient read failure.
+      return undefined
     }
-  }, [pluginId])
+  }, [pluginId, syncCachedPlugin])
 
   const reloadSettings = useCallback(async () => {
+    const session = activeSessionRef.current
+    const edits = localEdits.current
+    const { revision } = edits
+    const startedDuringEdit = edits.drafts.size > 0 || edits.saves > 0
     try {
       const loaded = await ipcApi.request('plugin.settings.get', { pluginId })
-      setSettingsValues(loaded ?? {})
+      if (activeSessionRef.current !== session) return
+      const current = currentSettings.current
+      if (!loaded || (current && loaded.generation < current.generation)) return
+      const latestEdits = localEdits.current
+      // A read overlapping an edit can return the pre-edit snapshot after the save settles.
+      const overlapsEdit =
+        edits === latestEdits ? startedDuringEdit || latestEdits.revision !== revision : latestEdits.revision > 0
+      if (loaded.generation !== current?.generation || !overlapsEdit) updateSettings(loaded)
+      markSettingsReady()
     } catch {
       // Preserve current values on transient read failure.
     }
-  }, [pluginId])
+  }, [pluginId, updateSettings, markSettingsReady])
 
   useEffect(() => {
     let active = true
-    setLoading(true)
-    setCatalogItem(null)
-    setSettingsValues({})
-    setShowAllSkills(false)
-    setSubtitleExpanded(false)
+    const cachedMatch = getCachedPluginRef.current(pluginId)
+    setCatalogItem(cachedMatch)
+    setLoading(cachedMatch === null)
     void ipcApi
-      .request('plugin.settings.get', { pluginId })
-      .then((loaded) => {
-        if (active && loaded) setSettingsValues(loaded)
-      })
-      .catch(() => {})
-    void ipcApi
-      .request('plugin.catalog')
-      .then((list) => {
+      .request('plugin.get', { pluginId })
+      .then((item) => {
         if (!active) return
-        const match = Array.isArray(list) ? (list.find((item) => item.id === pluginId) ?? null) : null
+        const match = item ?? null
         setCatalogItem(match)
+        syncCachedPlugin(pluginId, match)
       })
       .catch(() => {
-        if (active) setCatalogItem(null)
+        if (active && !cachedMatch) setCatalogItem(null)
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -278,72 +344,85 @@ export function PluginSettingsDetail({
     return () => {
       active = false
     }
-  }, [pluginId])
+  }, [pluginId, syncCachedPlugin])
 
-  useIpcOn('plugin.storage_cleared', ({ pluginId: clearedPluginId, scope }) => {
-    if (clearedPluginId === pluginId && scope === 'data') {
-      clearPluginUiPersistCache(pluginId)
-      void reloadSettings()
-    }
+  useIpcOn('plugin.storage_cleared', (event) => {
+    if (event.pluginId !== pluginId || event.scope !== 'data') return
+    if (currentSettings.current && event.generation <= currentSettings.current.generation) return
+    clearPluginUiPersistCache(pluginId, 'data')
+    updateSettings({ generation: event.generation, values: {} })
+    markSettingsReady()
+    void reloadSettings()
   })
+
+  useEffect(() => {
+    void reloadSettings()
+  }, [reloadSettings])
 
   useIpcOn('plugin.state_changed', (summary) => {
     if (summary.id !== pluginId) return
     setLoading(false)
     if (summary.installState === 'uninstalled') {
       setCatalogItem(null)
+      syncCachedPlugin(pluginId, null)
       return
     }
+    const current = catalogItemRef.current
+    if (!current) setUninstallDialog(null)
     setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
-    void reloadCatalogItem()
+    patchCachedPlugin(pluginId, summary)
+    if (!current || summary.version !== current.version) {
+      void reloadCatalogItem()
+    }
   })
 
-  const handleSettingChange = useCallback(
-    async (key: string, nextValue: unknown) => {
-      if (!isValidPluginSettingKey(key)) {
-        toast.error({ title: t('common.save_failed') })
-        return
+  const handleSettingEdit = useCallback((key: string, generation: number, editing: boolean) => {
+    if (!settingsReadyRef.current) return
+    if (currentSettings.current?.generation !== generation) return
+    const edits = localEdits.current
+    if (editing) {
+      edits.drafts.add(key)
+      edits.revision++
+    } else {
+      edits.drafts.delete(key)
+    }
+  }, [])
+
+  const handleSettingChange = async (key: string, nextValue: unknown, generation: number) => {
+    if (!settingsReadyRef.current) return
+    if (!isValidPluginSettingKey(key)) {
+      toast.error({ title: t('common.save_failed') })
+      return
+    }
+    const current = currentSettings.current
+    if (!current || current.generation !== generation) return
+    const edits = localEdits.current
+    edits.saves++
+    edits.revision++
+    const previousValue = Object.hasOwn(current.values, key) ? current.values[key] : undefined
+    updateSettings({ generation, values: { ...current.values, [key]: nextValue } })
+    try {
+      await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue, generation })
+    } catch {
+      const latest = currentSettings.current
+      if (latest?.generation !== generation) return
+      if (Object.is(latest.values[key], nextValue)) {
+        const restored = { ...latest.values, [key]: previousValue }
+        if (previousValue === undefined) delete restored[key]
+        updateSettings({ generation, values: restored })
       }
-      let previousValue: unknown
-      setSettingsValues((prev) => {
-        previousValue = Object.hasOwn(prev, key) ? prev[key] : undefined
-        const next = { ...prev }
-        Object.defineProperty(next, key, {
-          value: nextValue,
-          enumerable: true,
-          writable: true,
-          configurable: true
-        })
-        return next
-      })
-      try {
-        await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue })
-      } catch {
-        setSettingsValues((prev) => {
-          const restored = { ...prev }
-          if (previousValue === undefined) {
-            delete restored[key]
-          } else {
-            Object.defineProperty(restored, key, {
-              value: previousValue,
-              enumerable: true,
-              writable: true,
-              configurable: true
-            })
-          }
-          return restored
-        })
-        toast.error({ title: t('common.save_failed') })
-      }
-    },
-    [pluginId, t]
-  )
+      toast.error({ title: t('common.save_failed') })
+    } finally {
+      edits.saves--
+    }
+  }
 
   const handleToggleEnabled = async (nextEnabled: boolean) => {
     setToggling(true)
     try {
       const updated = await ipcApi.request('plugin.set_enabled', { pluginId, enabled: nextEnabled })
       setCatalogItem((prev) => (prev ? { ...prev, ...updated } : prev))
+      patchCachedPlugin(pluginId, updated)
       if (nextEnabled) registry.enablePlugin(pluginId)
       else registry.disablePlugin(pluginId)
     } catch {
@@ -370,7 +449,7 @@ export function PluginSettingsDetail({
     setClearingData(true)
     try {
       await ipcApi.request('plugin.clear_data', { pluginId })
-      clearPluginUiPersistCache(pluginId)
+      clearPluginUiPersistCache(pluginId, 'data')
       await reloadSettings()
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
@@ -385,13 +464,21 @@ export function PluginSettingsDetail({
   const handleConfirmUninstall = async () => {
     setUninstalling(true)
     try {
-      await ipcApi.request('plugin.uninstall', { pluginId })
+      await ipcApi.request(
+        'plugin.uninstall',
+        uninstallDialog === 'cleanup' ? { pluginId, cleanupOnly: true } : { pluginId }
+      )
       clearPluginUiPersistCache(pluginId)
-      setConfirmUninstallOpen(false)
+      syncCachedPlugin(pluginId, null)
+      setUninstallDialog(null)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
       void navigate({ to: '/app/marketplace/plugins' })
+      return true
     } catch {
       toast.error({ title: t('settings.plugins.uninstallFailed', { name: title }) })
+      const installed = await reloadCatalogItem()
+      setUninstallDialog(installed ? null : 'cleanup')
+      return Boolean(installed)
     } finally {
       setUninstalling(false)
     }
@@ -405,6 +492,46 @@ export function PluginSettingsDetail({
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
+
+  const lastSubtitleTextRef = useRef(subtitleText)
+
+  useLayoutEffect(() => {
+    if (!subtitleText || lastSubtitleTextRef.current === subtitleText) return
+    lastSubtitleTextRef.current = subtitleText
+    setSubtitleExpanded(false)
+  }, [subtitleText])
+
+  useLayoutEffect(() => {
+    const element = subtitleRef.current
+    if (!subtitleText || !element) {
+      setSubtitleOverflowing(false)
+      return
+    }
+    // Only the clamped paragraph exposes the difference between visible and full height.
+    if (subtitleExpanded) return
+
+    let cancelled = false
+    const measure = () => {
+      if (!cancelled) setSubtitleOverflowing(isSubtitleTruncated(element))
+    }
+    measure()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined
+    observer?.observe(element)
+
+    // A font change can rewrap the text without resizing the three-line box.
+    const { documentElement, fonts } = element.ownerDocument
+    const themeObserver = new MutationObserver(measure)
+    themeObserver.observe(documentElement, { attributes: true, attributeFilter: ['style', 'class', 'lang'] })
+    fonts?.addEventListener?.('loadingdone', measure)
+    void fonts?.ready?.then(measure)
+
+    return () => {
+      cancelled = true
+      observer?.disconnect()
+      themeObserver.disconnect()
+      fonts?.removeEventListener?.('loadingdone', measure)
+    }
+  }, [subtitleText, subtitleExpanded])
 
   const infoRows: Array<{ readonly label: string; readonly value?: string; readonly href?: string }> = []
   if (isExternalPackage && catalogItem && display) {
@@ -448,13 +575,23 @@ export function PluginSettingsDetail({
               onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
-            {display?.logoDataUrl && (
+            {display?.logoDataUrl ? (
               <img
                 src={display.logoDataUrl}
                 alt={display.displayName}
                 className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
               />
-            )}
+            ) : pluginIcon ? (
+              <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle p-1">
+                <PluginIcon
+                  icon={pluginIcon.icon}
+                  svgIcon={pluginIcon.svgIcon}
+                  prefer="svgIcon"
+                  size={22}
+                  className="size-full object-contain"
+                />
+              </span>
+            ) : null}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">{title}</h1>
@@ -477,15 +614,18 @@ export function PluginSettingsDetail({
               </div>
               {subtitleText && (
                 <div className="mt-1">
-                  <p className={cn('text-[13px] leading-5 text-muted-foreground', !subtitleExpanded && 'line-clamp-3')}>
+                  <p
+                    ref={subtitleRef}
+                    className={cn('text-[13px] leading-5 text-muted-foreground', !subtitleExpanded && 'line-clamp-3')}>
                     {subtitleText}
                   </p>
-                  {(subtitleText.length > 140 || subtitleText.includes('\n')) && (
+                  {(subtitleExpanded || subtitleOverflowing) && (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       className="mt-0.5 h-6 px-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
+                      aria-expanded={subtitleExpanded}
                       onClick={() => setSubtitleExpanded((prev) => !prev)}>
                       {subtitleExpanded ? t('common.collapse') : t('common.expand')}
                     </Button>
@@ -528,7 +668,7 @@ export function PluginSettingsDetail({
                     <DropdownMenuItem
                       disabled={isBusy}
                       className="text-destructive focus:text-destructive"
-                      onSelect={() => setConfirmUninstallOpen(true)}>
+                      onSelect={() => setUninstallDialog('confirm')}>
                       <Trash2 className="lucide-custom size-3.5" />
                       <span>{t('settings.plugins.uninstall')}</span>
                     </DropdownMenuItem>
@@ -714,15 +854,18 @@ export function PluginSettingsDetail({
             </SettingGroup>
           )}
 
-          {hasSchema && entry?.contribution.schema && (
+          {hasSchema && entry?.contribution.schema && settings && (
             <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
               {entry.contribution.schema.map((field) => (
                 <div key={field.key}>
                   <PluginSchemaFieldRow
                     pluginId={pluginId}
                     field={field}
-                    value={Object.hasOwn(settingsValues, field.key) ? settingsValues[field.key] : undefined}
-                    onChange={(nextValue) => void handleSettingChange(field.key, nextValue)}
+                    value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                    generation={settings.generation}
+                    disabled={!settingsReady}
+                    onEdit={handleSettingEdit}
+                    onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
                   />
                   <SettingDivider className={settingsFlatDividerClassName} />
                 </div>
@@ -756,16 +899,16 @@ export function PluginSettingsDetail({
       />
 
       <ConfirmDialog
-        open={confirmUninstallOpen}
+        open={uninstallDialog !== null}
         onOpenChange={(open) => {
-          if (!open && !uninstalling) setConfirmUninstallOpen(false)
+          if (!open && !uninstalling) setUninstallDialog(null)
         }}
         destructive
         title={t('settings.plugins.uninstallConfirmTitle', { name: title })}
         description={t('settings.plugins.uninstallConfirmDescription', { name: title })}
-        confirmText={t('settings.plugins.uninstall')}
+        confirmText={uninstallDialog === 'cleanup' ? t('common.retry') : t('settings.plugins.uninstall')}
         confirmLoading={uninstalling}
-        onConfirm={() => void handleConfirmUninstall()}
+        onConfirm={handleConfirmUninstall}
       />
     </SettingsContentColumn>
   )

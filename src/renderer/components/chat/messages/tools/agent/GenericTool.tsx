@@ -447,7 +447,14 @@ function GenericToolBlockView({
           <ClickableFilePath path={block.path} />
           <AgentFileDiffView
             filePath={block.path}
-            hunks={[{ ...(block.oldText != null && { oldString: block.oldText }), newString: block.newText }]}
+            hunks={[
+              {
+                ...(block.oldText != null && { oldString: block.oldText }),
+                newString: block.newText,
+                ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+                ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+              }
+            ]}
           />
         </div>
       )

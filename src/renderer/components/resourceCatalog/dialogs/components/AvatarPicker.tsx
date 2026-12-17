@@ -35,6 +35,9 @@ import {
   parseCherryIpAvatarSpec
 } from '@shared/utils/cherryIpAvatar'
 
+export const UNSELECTED_COLOR_SWATCH_CLASS =
+  'border border-foreground/40 dark:border-foreground/65 focus-visible:border-ring dark:focus-visible:border-ring'
+
 const RANDOM_AVATAR_EMOJIS = [
   '💬',
   '✍️',
@@ -306,7 +309,7 @@ export function AvatarPicker({
       />
       <PopoverContent
         portalContainer={portalContainer}
-        className="w-80 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
+        className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto p-0"
         // Using the file input is not leaving the picker, so the menu stays for a retry.
         onInteractOutside={(event) => event.target === inputRef.current && event.preventDefault()}>
         <fieldset disabled={pending} aria-busy={pending} className="m-0 min-w-0 border-0 p-0">
@@ -407,7 +410,9 @@ export function AvatarPicker({
                           style={{ backgroundColor: colorMeta.swatch }}
                           className={cn(
                             'size-6.5 cursor-pointer rounded-full transition-transform hover:scale-110',
-                            isColorSelected && 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
+                            isColorSelected
+                              ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
+                              : UNSELECTED_COLOR_SWATCH_CLASS
                           )}
                         />
                       </Tooltip>
@@ -416,7 +421,7 @@ export function AvatarPicker({
                 </div>
               </TabsContent>
 
-              <TabsContent value="emoji" className="m-0 w-full">
+              <TabsContent value="emoji" className="m-0 w-full min-w-0">
                 <EmojiPicker
                   onEmojiClick={(next) => {
                     onEmojiChange(next)

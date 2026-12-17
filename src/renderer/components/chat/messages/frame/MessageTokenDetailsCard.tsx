@@ -244,7 +244,7 @@ const MessageTokenDetailsCard = ({
     !!(stats.requestCount || stats.costs?.length)
   const nativeSummary = hasProviderUsage ? undefined : message.localTurnUsage
   const nativeUsage = nativeSummary?.usage
-  const { inputTokens, outputTokens } = nativeUsage ?? getMessageTokenUsage(stats)
+  const { inputTokens, outputTokens, totalTokens } = nativeUsage ?? getMessageTokenUsage(stats)
   const reasoningTokens = Math.min(
     Math.max(nativeUsage?.reasoningTokens ?? stats.outputTokenDetails?.reasoningTokens ?? 0, 0),
     outputTokens ?? 0
@@ -253,6 +253,10 @@ const MessageTokenDetailsCard = ({
   const cacheWriteTokens = nativeUsage?.cacheWriteTokens ?? stats.inputTokenDetails?.cacheWriteTokens ?? 0
   const noCacheTokens = nativeUsage?.noCacheTokens ?? stats.inputTokenDetails?.noCacheTokens ?? 0
   const performance = buildMessagePerformanceViewModel(stats, records)
+  const showTotalTokens =
+    totalTokens !== undefined &&
+    (nativeUsage !== undefined ||
+      (inputTokens === undefined && outputTokens === undefined && performance.modelTokensPerSecond === undefined))
   const createdAt = Date.parse(message.createdAt)
   const createdAtLabel = Number.isFinite(createdAt) ? dateFormatter.format(new Date(createdAt)) : undefined
   const formatTokens = (value: number) =>
@@ -402,11 +406,11 @@ const MessageTokenDetailsCard = ({
             label={t('chat.message.token_details.output')}
             value={formatOptionalTokens(outputTokens)}
           />
-          {nativeUsage ? (
+          {showTotalTokens ? (
             <PrimaryMetric
               testId="message-metric-total"
               label={t('settings.usage.local.totalTokens')}
-              value={formatTokens(nativeUsage.totalTokens)}
+              value={formatTokens(totalTokens)}
             />
           ) : (
             <PrimaryMetric

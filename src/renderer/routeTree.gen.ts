@@ -20,6 +20,7 @@ import { Route as AppFilePreviewRouteImport } from './routes/app/file-preview'
 import { Route as AppFilesRouteImport } from './routes/app/files'
 import { Route as AppKnowledgeRouteImport } from './routes/app/knowledge'
 import { Route as AppLaunchpadRouteImport } from './routes/app/launchpad'
+import { Route as AppLocalAgentsRouteImport } from './routes/app/local-agents'
 import { Route as AppMarketplaceRouteImport } from './routes/app/marketplace'
 import { Route as AppNotesRouteImport } from './routes/app/notes'
 import { Route as AppReleaseNotesRouteImport } from './routes/app/release-notes'
@@ -89,6 +90,7 @@ import { Route as AppMarketplacePluginsIndexRouteImport } from './routes/app/mar
 import { Route as AppMarketplacePluginsPluginIdRouteImport } from './routes/app/marketplace/plugins.$pluginId'
 import { Route as AppMarketplaceSkillsIndexRouteImport } from './routes/app/marketplace/skills.index'
 import { Route as AppMarketplaceSkillsSkillIdRouteImport } from './routes/app/marketplace/skills.$skillId'
+import { Route as AppPluginsPluginIdPageIdRouteImport } from './routes/app/plugins.$pluginId.$pageId'
 import { Route as SettingsMcpSettingsServerIdRouteImport } from './routes/settings/mcp/settings.$serverId'
 
 const AppRoute = AppRouteImport.update({
@@ -144,6 +146,11 @@ const AppKnowledgeRoute = AppKnowledgeRouteImport.update({
 const AppLaunchpadRoute = AppLaunchpadRouteImport.update({
   id: '/launchpad',
   path: '/launchpad',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppLocalAgentsRoute = AppLocalAgentsRouteImport.update({
+  id: '/local-agents',
+  path: '/local-agents',
   getParentRoute: () => AppRoute,
 } as any)
 const AppMarketplaceRoute = AppMarketplaceRouteImport.update({
@@ -500,6 +507,12 @@ const AppMarketplaceSkillsSkillIdRoute =
     path: '/skills/$skillId',
     getParentRoute: () => AppMarketplaceRoute,
   } as any)
+const AppPluginsPluginIdPageIdRoute =
+  AppPluginsPluginIdPageIdRouteImport.update({
+    id: '/plugins/$pluginId/$pageId',
+    path: '/plugins/$pluginId/$pageId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const SettingsMcpSettingsServerIdRoute =
   SettingsMcpSettingsServerIdRouteImport.update({
     id: '/settings/$serverId',
@@ -519,6 +532,7 @@ export interface FileRoutesByFullPath {
   '/app/files': typeof AppFilesRoute
   '/app/knowledge': typeof AppKnowledgeRoute
   '/app/launchpad': typeof AppLaunchpadRoute
+  '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
@@ -585,6 +599,7 @@ export interface FileRoutesByFullPath {
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
   '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp/': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins/': typeof AppMarketplacePluginsIndexRoute
@@ -601,6 +616,7 @@ export interface FileRoutesByTo {
   '/app/files': typeof AppFilesRoute
   '/app/knowledge': typeof AppKnowledgeRoute
   '/app/launchpad': typeof AppLaunchpadRoute
+  '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/notes': typeof AppNotesRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
@@ -662,6 +678,7 @@ export interface FileRoutesByTo {
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
   '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins': typeof AppMarketplacePluginsIndexRoute
@@ -680,6 +697,7 @@ export interface FileRoutesById {
   '/app/files': typeof AppFilesRoute
   '/app/knowledge': typeof AppKnowledgeRoute
   '/app/launchpad': typeof AppLaunchpadRoute
+  '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
@@ -746,6 +764,7 @@ export interface FileRoutesById {
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
   '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp/': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins/': typeof AppMarketplacePluginsIndexRoute
@@ -765,6 +784,7 @@ export interface FileRouteTypes {
     | '/app/files'
     | '/app/knowledge'
     | '/app/launchpad'
+    | '/app/local-agents'
     | '/app/marketplace'
     | '/app/notes'
     | '/app/release-notes'
@@ -831,6 +851,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/$serverId'
     | '/app/marketplace/plugins/$pluginId'
     | '/app/marketplace/skills/$skillId'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
     | '/app/marketplace/mcp/'
     | '/app/marketplace/plugins/'
@@ -847,6 +868,7 @@ export interface FileRouteTypes {
     | '/app/files'
     | '/app/knowledge'
     | '/app/launchpad'
+    | '/app/local-agents'
     | '/app/notes'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
@@ -908,6 +930,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/$serverId'
     | '/app/marketplace/plugins/$pluginId'
     | '/app/marketplace/skills/$skillId'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
     | '/app/marketplace/mcp'
     | '/app/marketplace/plugins'
@@ -925,6 +948,7 @@ export interface FileRouteTypes {
     | '/app/files'
     | '/app/knowledge'
     | '/app/launchpad'
+    | '/app/local-agents'
     | '/app/marketplace'
     | '/app/notes'
     | '/app/release-notes'
@@ -991,6 +1015,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/$serverId'
     | '/app/marketplace/plugins/$pluginId'
     | '/app/marketplace/skills/$skillId'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
     | '/app/marketplace/mcp/'
     | '/app/marketplace/plugins/'
@@ -1079,6 +1104,13 @@ declare module '@tanstack/react-router' {
       path: '/launchpad'
       fullPath: '/app/launchpad'
       preLoaderRoute: typeof AppLaunchpadRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/local-agents': {
+      id: '/app/local-agents'
+      path: '/local-agents'
+      fullPath: '/app/local-agents'
+      preLoaderRoute: typeof AppLocalAgentsRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/marketplace': {
@@ -1564,6 +1596,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMarketplaceSkillsSkillIdRouteImport
       parentRoute: typeof AppMarketplaceRoute
     }
+    '/app/plugins/$pluginId/$pageId': {
+      id: '/app/plugins/$pluginId/$pageId'
+      path: '/plugins/$pluginId/$pageId'
+      fullPath: '/app/plugins/$pluginId/$pageId'
+      preLoaderRoute: typeof AppPluginsPluginIdPageIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/settings/mcp/settings/$serverId': {
       id: '/settings/mcp/settings/$serverId'
       path: '/settings/$serverId'
@@ -1612,6 +1651,7 @@ interface AppRouteChildren {
   AppFilesRoute: typeof AppFilesRoute
   AppKnowledgeRoute: typeof AppKnowledgeRoute
   AppLaunchpadRoute: typeof AppLaunchpadRoute
+  AppLocalAgentsRoute: typeof AppLocalAgentsRoute
   AppMarketplaceRoute: typeof AppMarketplaceRouteWithChildren
   AppNotesRoute: typeof AppNotesRoute
   AppReleaseNotesRoute: typeof AppReleaseNotesRoute
@@ -1622,6 +1662,7 @@ interface AppRouteChildren {
   AppPaintingsSplatRoute: typeof AppPaintingsSplatRoute
   AppMiniAppIndexRoute: typeof AppMiniAppIndexRoute
   AppPaintingsIndexRoute: typeof AppPaintingsIndexRoute
+  AppPluginsPluginIdPageIdRoute: typeof AppPluginsPluginIdPageIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -1634,6 +1675,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppFilesRoute: AppFilesRoute,
   AppKnowledgeRoute: AppKnowledgeRoute,
   AppLaunchpadRoute: AppLaunchpadRoute,
+  AppLocalAgentsRoute: AppLocalAgentsRoute,
   AppMarketplaceRoute: AppMarketplaceRouteWithChildren,
   AppNotesRoute: AppNotesRoute,
   AppReleaseNotesRoute: AppReleaseNotesRoute,
@@ -1644,6 +1686,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPaintingsSplatRoute: AppPaintingsSplatRoute,
   AppMiniAppIndexRoute: AppMiniAppIndexRoute,
   AppPaintingsIndexRoute: AppPaintingsIndexRoute,
+  AppPluginsPluginIdPageIdRoute: AppPluginsPluginIdPageIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

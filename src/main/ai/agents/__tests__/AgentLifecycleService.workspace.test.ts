@@ -16,6 +16,8 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -952,6 +954,93 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(await readFile(path.join(parent, 'output.txt'), 'utf8')).toBe('system output')
   })
 
+  describe('a system workspace shared with a task run session (AC9)', () => {
+    const addRunSession = () =>
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'run', agentId: 'agent', workspaceId: 'system', name: 'run', orderKey: 'a2' })
+        .run()
+    const sessionRow = (id: string) => dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, id)).get()
+    const queuedArchives = () =>
+      mocks.enqueueTx.mock.calls.filter((call) => call[1] === 'agent.archive-system-workspace')
+    const expectUnpacked = async () => {
+      expect(await readFile(path.join(workspacePath(root, 'system'), 'output.txt'), 'utf8')).toBe('system output')
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(false)
+    }
+
+    // Catches the archive or the daily sweep packing a directory a live run is still working in.
+    it('stays unpacked through archive and sweep while either session is live', async () => {
+      addRunSession()
+      await lifecycle.archiveSessions(['system'])
+      await lifecycle.sweepOrphans()
+      expect(queuedArchives()).toEqual([])
+      await expectUnpacked()
+
+      await lifecycle.archiveSessions(['run'])
+      await flushArchiveJobs()
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
+
+      await lifecycle.restoreSession('system')
+      await lifecycle.sweepOrphans()
+      await flushArchiveJobs()
+      await expectUnpacked()
+      expect(sessionRow('run')?.deletedAt).not.toBeNull()
+    })
+
+    // Catches the workspace row cascade deleting the bound conversation with a purged run.
+    it('keeps the other session and the directory when a run session is permanently deleted or expires', async () => {
+      addRunSession()
+      await lifecycle.deleteActiveSessionsPermanently(['run'])
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      await expectUnpacked()
+
+      addRunSession()
+      await lifecycle.archiveSessions(['run'])
+      await expect(lifecycle.purgeExpiredSessions(Number.MAX_SAFE_INTEGER, 10)).resolves.toMatchObject({
+        purgedIds: ['run'],
+        deferredWorkspacePaths: []
+      })
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      await expectUnpacked()
+
+      await lifecycle.deleteActiveSessionsPermanently(['system'])
+      expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    })
+
+    // Catches a restore that unpacks the same shared directory once per session.
+    it('restores a shared workspace once when its sessions come back together', async () => {
+      addRunSession()
+      await lifecycle.archiveAgent('agent', { archiveSessions: true })
+      await flushArchiveJobs()
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
+
+      await lifecycle.restoreAgent('agent')
+
+      await expectUnpacked()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      expect(sessionRow('run')?.deletedAt).toBeNull()
+    })
+
+    it('purges root background sessions when permanently deleting an agent while retaining conversations', async () => {
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'run', type: 'background', agentId: 'agent', workspaceId: 'system', name: 'run', orderKey: 'a2' })
+        .run()
+
+      const result = await lifecycle.deleteActiveAgentPermanently('agent', false)
+
+      expect(result).toEqual({ deleted: true })
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.agentId).toBeNull()
+      await expectUnpacked()
+
+      await lifecycle.deleteActiveSessionsPermanently(['system'])
+      expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    })
+  })
+
   it('keeps registration blocked through DB activation and final cleanup', async () => {
     const parent = workspacePath(root, 'system')
     await lifecycle.archiveSessions(['system'])
@@ -1375,5 +1464,88 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(existsSync(workspacePath(root, 'system'))).toBe(false)
     expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt).toBe(1)
+  })
+
+  it('launches user terminals in the bound workspace environment working directory and falls back to the workspace path otherwise', async () => {
+    const parentDir = path.join(root, 'parent-workspace')
+    const envDir = path.join(root, 'env-worktree')
+    await mkdir(parentDir, { recursive: true })
+    await mkdir(envDir, { recursive: true })
+
+    const userWorkspace = agentWorkspaceService.findOrCreateByPath(parentDir)
+    const environment = dbh.db.transaction((tx) =>
+      agentWorkspaceEnvironmentService.createTx(tx, {
+        workspaceId: userWorkspace.id,
+        path: envDir,
+        name: 'feat-env',
+        pluginId: 'plugin.vcs',
+        provisionerId: 'worktree',
+        provisionerStateJson: '{}'
+      })
+    )
+
+    const envSession = agentSessionService.create({
+      agentId: 'agent',
+      name: 'Env Session',
+      workspace: { type: 'user', workspaceId: userWorkspace.id }
+    })
+    agentSessionService.setEnvironment(envSession.id, environment.id)
+
+    const plainSession = agentSessionService.create({
+      agentId: 'agent',
+      name: 'Plain Session',
+      workspace: { type: 'user', workspaceId: userWorkspace.id }
+    })
+
+    const originalTerminal = application.get('TerminalService')
+    const createUserTerminal = vi.fn(
+      async (
+        _conversationId: string,
+        _cwd: string,
+        _shell: 'default' | 'bash' | 'powershell',
+        _replayKey: string,
+        _workspaceRevision: number,
+        prepare: () => Promise<void>
+      ) => {
+        await prepare()
+        return { kind: 'rejected' as const, reason: 'closing' as const }
+      }
+    )
+    MockApplicationUtils.setService('TerminalService', {
+      ...originalTerminal,
+      workspaceRevision: vi.fn(() => 7),
+      createUserTerminal
+    })
+
+    try {
+      await lifecycle.createUserTerminal({ sessionId: envSession.id, shell: 'bash', operationId: 'op-env' })
+      expect(createUserTerminal).toHaveBeenNthCalledWith(
+        1,
+        envSession.id,
+        envDir,
+        'bash',
+        'op-env',
+        7,
+        expect.any(Function)
+      )
+
+      await lifecycle.createUserTerminal({ sessionId: plainSession.id, shell: 'bash', operationId: 'op-plain' })
+      expect(createUserTerminal).toHaveBeenNthCalledWith(
+        2,
+        plainSession.id,
+        parentDir,
+        'bash',
+        'op-plain',
+        7,
+        expect.any(Function)
+      )
+
+      await rm(envDir, { recursive: true, force: true })
+      await expect(
+        lifecycle.createUserTerminal({ sessionId: envSession.id, shell: 'bash', operationId: 'op-missing-env' })
+      ).rejects.toThrow(envDir)
+    } finally {
+      MockApplicationUtils.setService('TerminalService', originalTerminal)
+    }
   })
 })

@@ -25,8 +25,8 @@ export const PendingPermissionsDialog: FC<{
       onOpenChange={(open) => {
         if (!open) onCancel()
       }}>
-      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined} className="sm:max-w-md">
-        <DialogHeader className="min-w-0">
+      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined} size="compact">
+        <DialogHeader>
           <DialogTitle className="truncate">{t('miniApp.detail.pending_title')}</DialogTitle>
           <p className="truncate text-muted-foreground text-sm">{name}</p>
         </DialogHeader>

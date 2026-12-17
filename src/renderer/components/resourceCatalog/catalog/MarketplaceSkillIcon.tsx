@@ -43,12 +43,8 @@ export function MarketplaceSkillIcon({
 }) {
   const resolvedSize = size ?? (large ? 'lg' : 'md')
   const boxClass =
-    resolvedSize === 'sm'
-      ? 'size-8 rounded-lg'
-      : resolvedSize === 'lg'
-        ? 'size-14 rounded-2xl shadow-sm'
-        : 'size-10 rounded-xl'
-  const iconClass = resolvedSize === 'sm' ? 'size-4' : resolvedSize === 'lg' ? 'size-7' : 'size-5'
+    resolvedSize === 'sm' ? 'size-8 rounded-lg' : resolvedSize === 'lg' ? 'size-11 rounded-xl' : 'size-10 rounded-xl'
+  const iconClass = resolvedSize === 'sm' ? 'size-4' : resolvedSize === 'lg' ? 'size-6' : 'size-5'
   const Icon = skill.icon && Object.hasOwn(icons, skill.icon) ? icons[skill.icon as keyof typeof icons] : Sparkles
   const source = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
   if (!skill.icon && (source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev')) {

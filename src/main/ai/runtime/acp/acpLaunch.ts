@@ -1,6 +1,6 @@
 import { application } from '@application'
 import { acpGatewayPath } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpLaunch, AcpModelSelection } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpLaunch, AcpModelSelection, AcpModelSelectionContext } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AgentPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
@@ -97,9 +97,13 @@ export async function prepareAcpChatLaunch(
   }
 }
 
-export function acpModelSelection(config: LocalAgentConfiguration, launch: AcpLaunch): AcpModelSelection {
+export function acpModelSelection(
+  config: LocalAgentConfiguration,
+  launch: AcpLaunch,
+  context?: AcpModelSelectionContext
+): AcpModelSelection {
   return (
-    acpPreset(config.presetId)?.selectModel?.(config.nativeModel, launch) ?? {
+    acpPreset(config.presetId)?.selectModel?.(config.nativeModel, launch, context) ?? {
       model: config.nativeModel ?? launch.nativeModel
     }
   )

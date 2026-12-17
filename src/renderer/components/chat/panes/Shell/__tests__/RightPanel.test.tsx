@@ -543,37 +543,28 @@ describe('RightPanel', () => {
     expect(findSecondTip()).toHaveAttribute('data-disabled', 'true')
   })
 
-  it('keeps shell controls available when a content-composed panel fails to render', () => {
+  it('keeps unified header controls available without adding a fallback title when content fails', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const scope = { ...readyScope, firstHeaderMode: 'content' as const }
-
-    const { rerender } = render(
-      <Harness defaultOpen scope={scope}>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.maximize' }))
-    expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-maximized', 'true')
-
-    rerender(
-      <Harness defaultOpen scope={{ ...scope, firstShouldThrow: true }}>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    expect(screen.getByRole('alert')).toHaveTextContent('render error')
-    expect(screen.getByTestId('shell-tab-list')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'common.minimize' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
-    expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'false')
-
-    consoleError.mockRestore()
+    try {
+      render(
+        <Harness defaultOpen scope={{ ...readyScope, firstHeaderMode: 'content', firstShouldThrow: true }}>
+          <div role="toolbar" aria-label="Resource tabs">
+            <RightPanelHeaderControls canMaximize />
+          </div>
+          <RightPanelViewport>
+            <RightPanel />
+          </RightPanelViewport>
+        </Harness>
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent('render error')
+      expect(screen.queryByTestId('shell-tab-list')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.maximize' }))
+      expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-maximized', 'true')
+      fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
+      expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'false')
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 
   it('rejects duplicate panel ids', () => {
@@ -587,5 +578,54 @@ describe('RightPanel', () => {
         </RightPanelProvider>
       )
     ).toThrow('Duplicate right-panel id: first')
+  })
+
+  it('exposes toggleMaximized and minimizes cleanly when active entry sets canMaximize to false', () => {
+    const toggleableCapabilities: RightPanelCapability<TestScope>[] = [
+      capabilities[0],
+      {
+        component: capabilities[0].component,
+        resolve: (scope) => ({
+          id: 'restricted',
+          instanceKey: `restricted:${scope.firstKey}`,
+          title: 'Restricted Panel',
+          readiness: 'ready',
+          canMaximize: false
+        })
+      }
+    ]
+
+    function MaxProbe() {
+      const state = useRightPanelState()
+      const actions = useRightPanelActions()
+      return (
+        <>
+          <output data-testid="probe-maximized">{String(state.presentationMaximized)}</output>
+          <output data-testid="probe-entry-key">{actions.getEntryIdentity?.('first')?.instanceKey ?? ''}</output>
+          <button type="button" onClick={() => actions.toggleMaximized()}>
+            toggle max
+          </button>
+          <button type="button" onClick={() => actions.tryOpen('restricted')}>
+            open restricted
+          </button>
+        </>
+      )
+    }
+
+    render(
+      <RightPanelProvider capabilities={toggleableCapabilities} scope={readyScope} defaultOpen defaultPanelId="first">
+        <MaxProbe />
+        <RightPanelViewport>
+          <RightPanel />
+        </RightPanelViewport>
+      </RightPanelProvider>
+    )
+
+    expect(screen.getByTestId('probe-entry-key')).toHaveTextContent('first')
+    fireEvent.click(screen.getByRole('button', { name: 'toggle max' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'open restricted' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
   })
 })

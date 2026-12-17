@@ -9,6 +9,7 @@ import {
   Loader2,
   Monitor,
   Package,
+  Plug,
   Terminal,
   Workflow
 } from 'lucide-react'
@@ -21,6 +22,7 @@ import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
+import { AgentSessionDetailsSlots } from '@renderer/components/plugins/AgentSessionDetailsSlots'
 import { technical, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ipcApi } from '@renderer/ipc'
@@ -38,6 +40,7 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
+import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
 const logger = loggerService.withContext('AgentSessionDetails')
 
@@ -119,7 +122,7 @@ function RunTaskList({
   onOpenFlow?: (input: AgentToolFlowOpenInput) => void
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1">
       {tasks.map((task) => {
         const toolCallId = onOpenFlow && isSubagentRunTask(task) ? task.toolUseId : undefined
         const primaryLabel = task.status === 'in_progress' && task.activeText ? task.activeText : task.title
@@ -150,7 +153,7 @@ function RunTaskList({
         )
 
         return (
-          <div key={task.id} className="flex items-start gap-2 rounded-md px-1 py-2">
+          <div key={task.id} className="flex items-start gap-2 rounded-md px-1 py-1.5">
             {toolCallId ? (
               <Button
                 variant="ghost"
@@ -176,14 +179,14 @@ function WorkflowRunTaskList({ tasks, sessionId }: { tasks: AgentRunTask[]; sess
   const { t } = useTranslation()
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1">
       {tasks.map((task) => {
         const activity = task.status === 'in_progress' ? task.activeText : undefined
         const usage = formatRunTaskUsage(task.usage, (count) => t('agent.right_pane.status.tool_uses', { count }))
         const metadata = [task.lastToolName, usage].filter(Boolean).join(' · ')
 
         return (
-          <div key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1 py-2">
+          <div key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1 py-1.5">
             <TaskStatusIcon status={task.status} />
             <div className="min-w-0 flex-1">
               <div
@@ -286,12 +289,32 @@ export function AgentSessionDetailsSections({
   contextUsage,
   desktopControls = [],
   pendingDesktopControls,
-  stopDesktopControl
+  stopDesktopControl,
+  mcpConnectors,
+  mcpSummary,
+  mcpHasActiveActivity = false,
+  mcpBusyId,
+  onRespondMcpTask,
+  onCancelMcpTask,
+  onDismissMcpTask,
+  onPauseMcpWatch,
+  onResumeMcpWatch,
+  onDeleteMcpWatch
 }: {
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
   pendingDesktopControls?: ReadonlySet<string>
   stopDesktopControl?: (control: ComputerUseControl) => Promise<void>
+  mcpConnectors?: SessionMcpConnectorGroup[]
+  mcpSummary?: string
+  mcpHasActiveActivity?: boolean
+  mcpBusyId?: string | null
+  onRespondMcpTask?: (taskId: string) => void
+  onCancelMcpTask?: (taskId: string) => void
+  onDismissMcpTask?: (taskId: string) => void
+  onPauseMcpWatch?: (subscriptionId: string) => void
+  onResumeMcpWatch?: (subscriptionId: string) => void
+  onDeleteMcpWatch?: (subscriptionId: string) => void
   status: AgentRightPaneStatus
   sessionId?: string
   workspacePath?: string
@@ -313,6 +336,12 @@ export function AgentSessionDetailsSections({
   const workspaceLabel =
     workspaceType === 'system' ? t('agent.session.workspace_selector.no_project') : workspaceName || workspacePath
   const [preferences, persistSections] = usePreference('agent.details.sections')
+  const [openSections, setOpenSections] = useState<string[]>(() => (mcpHasActiveActivity ? ['mcp_servers'] : []))
+  const [autoOpenedMcp, setAutoOpenedMcp] = useState(mcpHasActiveActivity)
+  if (mcpHasActiveActivity && !autoOpenedMcp) {
+    setAutoOpenedMcp(true)
+    setOpenSections((prev) => (prev.includes('mcp_servers') ? prev : [...prev, 'mcp_servers']))
+  }
   const defaults = getDefaultValue('agent.details.sections')
   const knownIds = new Set(defaults.map(({ id }) => id))
   const seen = new Set<string>()
@@ -327,6 +356,7 @@ export function AgentSessionDetailsSections({
   const labels: Record<string, { label: string; icon: ReactNode }> = {
     workspace: { label: t('code.adv.permission_modes.workspace'), icon: <FolderOpen className="size-4" /> },
     desktop_control: { label: t('agent.right_pane.info.desktop_control.title'), icon: <Monitor className="size-4" /> },
+    mcp_servers: { label: t('agent.right_pane.info.mcp_servers'), icon: <Plug className="size-4" /> },
     plan: { label: t('agent.right_pane.info.plan'), icon: <ListChecks className="size-4" /> },
     subagents: { label: t('agent.right_pane.info.subagents'), icon: <Bot className="size-4" /> },
     workflows: { label: t('agent.right_pane.info.workflows'), icon: <Workflow className="size-4" /> },
@@ -337,7 +367,7 @@ export function AgentSessionDetailsSections({
   }
   const content: Record<string, ReactNode> = {
     workspace: workspaceLabel && (
-      <div className="flex min-w-0 items-center gap-2 px-3 py-2">
+      <div className="flex min-h-9 min-w-0 items-center gap-2 px-3 py-1">
         <Tooltip asChild content={workspacePath || workspaceLabel}>
           <span
             tabIndex={0}
@@ -412,6 +442,25 @@ export function AgentSessionDetailsSections({
           })}
       </DetailsSection>
     ) : null,
+    mcp_servers:
+      mcpConnectors && mcpConnectors.length > 0 ? (
+        <DetailsSection
+          id="mcp_servers"
+          title={t('agent.right_pane.info.mcp_servers')}
+          icon={<Plug className="size-4" />}
+          summary={mcpSummary ?? String(mcpConnectors.length)}>
+          <SessionMcpConnectorsList
+            connectors={mcpConnectors}
+            busyId={mcpBusyId}
+            onRespondTask={onRespondMcpTask}
+            onCancelTask={onCancelMcpTask}
+            onDismissTask={onDismissMcpTask}
+            onPauseWatch={onPauseMcpWatch}
+            onResumeWatch={onResumeMcpWatch}
+            onDeleteWatch={onDeleteMcpWatch}
+          />
+        </DetailsSection>
+      ) : null,
     plan: status.tasks.length > 0 && (
       <DetailsSection
         id="plan"
@@ -492,12 +541,18 @@ export function AgentSessionDetailsSections({
         </ul>
       </DetailsSection>
     ),
-    context: contextUsage && <div className="border-t border-border-subtle py-2">{contextUsage}</div>
+    context: contextUsage && (
+      <div className="border-t border-border-subtle py-1.5 [[data-slot=accordion-item]+&]:border-t-0">
+        {contextUsage}
+      </div>
+    )
   }
   return (
     <>
-      <div className="flex items-center justify-between gap-2 ps-3 pe-2 py-1">
-        <span className="text-xs font-medium text-muted-foreground">{t('agent.right_pane.tabs.details')}</span>
+      <div className="sticky top-0 z-10 flex min-h-10 items-center justify-between gap-2 bg-popover px-3">
+        <h2 className="min-w-0 truncate text-sm font-semibold text-popover-foreground">
+          {t('agent.right_pane.tabs.details')}
+        </h2>
         <AgentDetailsCustomize
           items={sections.map((section) => ({ ...section, ...labels[section.id] }))}
           onChange={saveSections}
@@ -510,12 +565,13 @@ export function AgentSessionDetailsSections({
           }
         />
       </div>
-      <Accordion type="multiple">
+      <Accordion type="multiple" value={openSections} onValueChange={setOpenSections}>
         {sections
           .filter(({ visible }) => visible)
           .map(({ id }) => (
             <Fragment key={id}>{content[id]}</Fragment>
           ))}
+        <AgentSessionDetailsSlots />
       </Accordion>
     </>
   )
@@ -538,12 +594,14 @@ function DetailsSection({
 }) {
   return (
     <AccordionItem value={id} className="mx-3 border-border-subtle last:border-0">
-      <AccordionTrigger className="gap-2 py-2.5 text-xs font-medium">
+      <AccordionTrigger className="min-h-9 cursor-pointer gap-2 py-2 text-xs font-medium [&>svg]:size-3.5 [&>svg]:-rotate-90 [&[data-state=open]>svg]:rotate-0">
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
             {icon}
-            <span className="shrink-0">{title}</span>
-            <span className="ms-auto text-right text-xs font-normal tabular-nums">{summary}</span>
+            <span className="min-w-0 flex-1 truncate" title={title}>
+              {title}
+            </span>
+            <span className="shrink-0 text-end text-xs font-normal tabular-nums">{summary}</span>
           </span>
           {subtitle && (
             <span title={subtitle} className="mt-1 block truncate ps-5.5 text-muted-foreground">
@@ -552,7 +610,7 @@ function DetailsSection({
           )}
         </span>
       </AccordionTrigger>
-      <AccordionContent className="pb-3">{children}</AccordionContent>
+      <AccordionContent className="pt-1 pb-2">{children}</AccordionContent>
     </AccordionItem>
   )
 }

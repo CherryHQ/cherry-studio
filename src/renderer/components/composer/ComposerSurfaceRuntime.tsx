@@ -87,6 +87,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
+import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import { ComposerToolFooterActionsSync, ComposerToolMenu, useComposerPinnedTools } from './ComposerToolRuntime'
@@ -354,8 +355,6 @@ export interface ComposerSurfaceProps {
   focusOnTabActivation?: boolean
   fontSize: number
   narrowMode: boolean
-  /** Opts this composer into the China-edition AI-generated content disclaimer. */
-  showAiDisclaimer?: boolean
   /** Extra padding on both sides matching the message column's anchor-rail gutter,
    * keeping the composer centred and its margins symmetric while the rail shows. */
   railGutterPx?: number
@@ -752,8 +751,7 @@ export default function ComposerSurfaceRuntime({
   sendAccessory,
   deferQuickPanel = false,
   initialTextSelection,
-  deferredIntent,
-  showAiDisclaimer = false
+  deferredIntent
 }: ComposerSurfaceProps) {
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
@@ -2726,17 +2724,14 @@ export default function ComposerSurfaceRuntime({
     </div>
   ) : null
   const inputbarElement = (
-    <div
-      id="inputbar"
-      data-ui="chat.composer"
-      data-composer-inputbar=""
+    <ComposerSurfaceFrame
+      embedded={embedded}
       data-voice-target-id={voiceTarget?.targetId}
       data-composer-presentation={isCompact ? 'compact' : 'regular'}
       onPointerDownCapture={onVoiceTargetInteraction}
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
-        'inputbar-container relative transition-all duration-200 ease-in-out',
-        !embedded && 'bg-composer-surface rounded-[20px] border-[0.5px] border-border shadow-sm',
+        'transition-all duration-200 ease-in-out',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
         !embedded && (belowControls ? 'mb-0.5' : 'mb-3'),
         isEditingBorderHighlighted && !isDragging && 'border-primary ring-2 ring-primary/20',
@@ -2831,6 +2826,7 @@ export default function ComposerSurfaceRuntime({
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
         <div
           data-ui="part:composer-actions"
+          data-composer-actions=""
           data-composer-toolbar={isCompact ? undefined : ''}
           className={
             isCompact
@@ -2838,11 +2834,16 @@ export default function ComposerSurfaceRuntime({
               : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
           }>
           {isCompact ? null : (
-            <div className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">{leftControls}</div>
+            <div
+              data-composer-fit-group=""
+              className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+              {leftControls}
+            </div>
           )}
           <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
             {isCompact ? compactControls : null}
             <div
+              data-composer-fit-group=""
               className={cn(
                 'flex items-center gap-1',
                 isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
@@ -2853,7 +2854,7 @@ export default function ComposerSurfaceRuntime({
           </div>
         </div>
       </div>
-    </div>
+    </ComposerSurfaceFrame>
   )
   const inputbarStack = (
     <div className="relative z-1">
@@ -2907,11 +2908,6 @@ export default function ComposerSurfaceRuntime({
               {inputbarStack}
             </>
           )}
-          {showAiDisclaimer ? (
-            <div className="text-muted-foreground -mt-3 pt-1.5 pb-2.5 text-center text-[11px]">
-              {t('chat.input.ai_disclaimer')}
-            </div>
-          ) : null}
         </div>
       </div>
     </NarrowLayout>

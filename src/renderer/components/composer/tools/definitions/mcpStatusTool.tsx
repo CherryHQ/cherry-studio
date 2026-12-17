@@ -285,6 +285,7 @@ export function createMcpStatusLauncher(
       onOpen?.()
       quickPanel.open({
         title: mode ? `MCP / ${getMcpModeLabel(t, mode)}` : 'MCP',
+        footerTitle: editable ? undefined : t('settings.mcp.shortTitle'),
         list: items,
         symbol: ComposerPanelSymbol.McpStatus,
         parentPanel,

@@ -319,7 +319,7 @@ function RealMarketplaceSkillsHarness({ sourceId = 'sub' }: { sourceId?: string;
   return <MarketplaceSkills market={market} query="" active />
 }
 
-it('confirms and removes all plugins sharing a repository URL through real useMarketplace state', async () => {
+it.each([false, true])('uninstalls shared packages with cleanup failure=%s', async (failCleanup) => {
   const user = userEvent.setup()
   const sharedUrl = 'https://github.com/acme/shared-suite'
   const entry: MarketplaceSkill = {
@@ -385,18 +385,25 @@ it('confirms and removes all plugins sharing a repository URL through real useMa
     } satisfies InstalledSkill
   ])
   extensionsContextState.pluginsCatalog = [pluginAlpha, pluginBeta]
+  let firstRemoval = true
   vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'plugin.uninstall' && failCleanup && firstRemoval) {
+      firstRemoval = false
+      throw Object.assign(new Error('cleanup denied'), { code: 'PLUGIN_CLEANUP_PENDING' })
+    }
     if (route === 'skill.subscription.list' || route === 'skill.subscription.refresh') {
       return { items: [entry], skipped: 0 }
     }
     return undefined
   })
 
-  render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <RealMarketplaceSkillsHarness />
+  const swrCache = new Map()
+  const renderUi = (tick: number) => (
+    <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>
+      <RealMarketplaceSkillsHarness tick={tick} />
     </SWRConfig>
   )
+  const view = render(renderUi(0))
 
   const uninstallBtn = await screen.findByRole('button', { name: 'Uninstall: Shared Suite' })
   await user.click(uninstallBtn)
@@ -415,6 +422,18 @@ it('confirms and removes all plugins sharing a repository URL through real useMa
       ['plugin.uninstall', { pluginId: 'plugin-beta' }]
     ])
   })
+  if (failCleanup) {
+    // The catalog can already contain a replacement with the same ID and URL.
+    extensionsContextState.pluginsCatalog = [{ ...pluginAlpha, installedAt: 200 }]
+    view.rerender(renderUi(1))
+    await user.click(await within(dialog).findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'plugin.uninstall')).toEqual([
+      ['plugin.uninstall', { pluginId: 'plugin-alpha' }],
+      ['plugin.uninstall', { pluginId: 'plugin-beta' }],
+      ['plugin.uninstall', { pluginId: 'plugin-alpha', cleanupOnly: true }]
+    ])
+  }
   expect(ipcApi.request).not.toHaveBeenCalledWith('skill.uninstall', expect.anything())
 })
 

@@ -75,6 +75,7 @@ const mocks = vi.hoisted(() => ({
   MessageMenuBar: vi.fn((props: ComponentProps<typeof MessageMenuBarComponent>) => (
     <div className="message-menubar" data-message-id={props.message.id}>
       menubar
+      {props.aiDisclaimer && <span>{props.aiDisclaimer}</span>}
     </div>
   )),
   MessageOutline: vi.fn(() => null),
@@ -342,6 +343,7 @@ describe('MessageGroup', () => {
   it('renders one process body while preserving member lookup, multi-selection and capture', () => {
     const messages = ['call', 'result'].map((id, index) => ({
       ...createMessage(id, index, 'vertical'),
+      isImportedHistory: true,
       historicalProcessGroupId: 'result'
     }))
     const parts = Object.fromEntries(
@@ -371,12 +373,16 @@ describe('MessageGroup', () => {
       <MessageGroup
         messages={messages.map((message) => ({ ...message }))}
         partsByMessageId={sparse}
+        isLatestAssistantGroup
+        aiDisclaimer="AI-generated content"
         registerMessageElement={registerMessageElement}
       />
     )
     expect(screen.getAllByTestId('message-parts-content')).toHaveLength(1)
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-tool-outputs', '["call","result"]')
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-part-text', 'Final answer')
+    expect(screen.getByText('AI-generated content')).toBeVisible()
+    expect(screen.queryByText('menubar')).not.toBeInTheDocument()
     expect(elements.get('call')).toBeInstanceOf(HTMLElement)
     expect(elements.get('result')).toBe(elements.get('call'))
     expect(screen.queryByText('menu')).toBeNull()
@@ -821,6 +827,21 @@ describe('MessageGroup', () => {
     expect(container.querySelectorAll('[data-testid="message-tail"]')).toHaveLength(1)
   })
 
+  it('places the disclaimer only in the selected reply footer and clears it when a newer turn starts', () => {
+    const messages = [
+      { ...createMessage('model-a', 0, 'horizontal'), isActiveBranch: true },
+      createMessage('model-b', 1, 'horizontal')
+    ]
+    const { container, rerender } = render(<MessageGroup messages={messages} isLatestAssistantGroup />)
+    rerender(<MessageGroup messages={messages} isLatestAssistantGroup aiDisclaimer="AI-generated content" />)
+    expect(container.querySelector('#message-model-a .message-footer-slot')).toContainElement(
+      screen.getByText('AI-generated content')
+    )
+
+    rerender(<MessageGroup messages={messages} />)
+    expect(screen.queryByText('AI-generated content')).not.toBeInTheDocument()
+  })
+
   it('makes horizontal message content keyboard focusable', () => {
     const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
 
@@ -1152,7 +1173,7 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-user-editing-1 .message-menubar')).toBeNull()
   })
 
-  it('passes locked mentioned models into the editing snapshot', async () => {
+  it.each([1, 2])('passes the historical models into the editing snapshot (count %i)', async (count) => {
     const startEditing = vi.fn()
     let runtime: { startEditing: () => void } | undefined
     mocks.messageListActions.mockReturnValue({
@@ -1197,7 +1218,7 @@ describe('MessageGroup', () => {
 
     render(
       <MessageGroup
-        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels]])}
+        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels.slice(0, count)]])}
         messages={[userMessage]}
       />
     )
@@ -1214,10 +1235,10 @@ describe('MessageGroup', () => {
         lockedMentionedModels: [
           expect.objectContaining({ id: 'provider-a::model-a', name: 'Model A', providerId: 'provider-a' }),
           expect.objectContaining({ id: 'provider-b::model-b', name: 'Model B', providerId: 'provider-b' })
-        ]
+        ].slice(0, count)
       })
     )
-    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(2)
+    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(count)
   })
 
   it('does not start editing an assistant reply while its translation is active', async () => {

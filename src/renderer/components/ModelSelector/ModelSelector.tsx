@@ -255,6 +255,7 @@ function ModelRow({
   item,
   disabled,
   badge,
+  endBadge,
   description,
   tags,
   optionId,
@@ -270,6 +271,7 @@ function ModelRow({
   item: ModelSelectorModelItem
   disabled: boolean
   badge?: ReactNode
+  endBadge?: ReactNode
   description?: ReactNode
   tags: readonly ModelSelectorTag[]
   optionId: string
@@ -316,11 +318,13 @@ function ModelRow({
     />
   ) : null
 
+  // Free sits last, where a subscribed model shows its plan, so both line up at the row's end.
+  const orderedTags = tags.includes('free') ? [...tags.filter((tag) => tag !== 'free'), 'free' as const] : tags
   const trailing =
-    badge || tags.length > 0 ? (
+    badge || endBadge || tags.length > 0 ? (
       <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
         {badge}
-        {tags.map((tag) => (
+        {orderedTags.map((tag) => (
           <ModelTag
             key={`${item.key}-${tag}`}
             tag={tag}
@@ -330,6 +334,7 @@ function ModelRow({
             className="h-full items-center"
           />
         ))}
+        {endBadge}
       </div>
     ) : null
 
@@ -1435,6 +1440,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             item={item}
             disabled={isSelectionDisabled(item.model, item.provider)}
             badge={presentation.badge}
+            endBadge={presentation.endBadge}
             description={presentation.description}
             tags={presentation.tags}
             optionId={getModelSelectorOptionDomId(listboxId, item.key)}
