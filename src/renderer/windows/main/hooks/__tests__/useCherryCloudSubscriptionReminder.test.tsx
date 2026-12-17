@@ -5,6 +5,7 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
+import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type {
@@ -191,7 +192,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
   })
-  async function activateWithAdoption(adopted: boolean, name = 'Auto Router') {
+  async function activateWithAdoption(adopted: boolean, name = 'Auto Router', activation = 'Plus 已生效') {
     const fallback = request.getMockImplementation()!
     request.mockImplementation(async (route, input) =>
       route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: adopted } : fallback(route, input)
@@ -210,16 +211,42 @@ describe('useCherryCloudSubscriptionReminder', () => {
     mockPreferenceState.set('feature.quick_assistant.model_id', null)
     plans = paid('Plus')
     await returnFromBrowser()
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(activation))
     expect(request).toHaveBeenCalledWith('cherry_cloud.default_model.adopt', { modelId: 'cherryai-subscription::auto' })
   }
   it('names the adopted model when main reports that a default changed', async () => {
     await activateWithAdoption(true)
     await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router'))
   })
-  it.each(['', '   '])('names the adopted model by ID when its display name is %j', async (name) => {
-    await activateWithAdoption(true, name)
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 auto'))
+  describe.each([
+    ['zh-CN', '默认模型已切换为 ', 'Plus 已生效'],
+    ['en-US', 'Default model switched to ', 'Plus is active']
+  ])('model notice in %s', (language, prefix, activation) => {
+    it.each(['', '   ', '\u200b', '\t\u0000\u200c\u200d\u2060\ufeff\ufe0f'])(
+      'names the adopted model by ID when its display name is %j',
+      async (name) => {
+        await i18n.changeLanguage(language)
+        try {
+          await activateWithAdoption(true, name, activation)
+          await waitFor(() => expect(toast.info).toHaveBeenCalledWith(`${prefix}auto`))
+        } finally {
+          await act(async () => {
+            await i18n.changeLanguage('zh-CN')
+          })
+        }
+      }
+    )
+    it.each([' \u200b自动模型\u200d ', '👩‍💻'])('preserves a visible display name unchanged: %j', async (name) => {
+      await i18n.changeLanguage(language)
+      try {
+        await activateWithAdoption(true, name, activation)
+        await waitFor(() => expect(toast.info).toHaveBeenCalledWith(`${prefix}${name}`))
+      } finally {
+        await act(async () => {
+          await i18n.changeLanguage('zh-CN')
+        })
+      }
+    })
   })
   it('shows no model notice when main reports that no default changed', async () => {
     await activateWithAdoption(false)

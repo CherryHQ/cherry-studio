@@ -54,9 +54,12 @@ export function useCherryCloudSubscriptionReminder(): void {
             preferenceService.getCachedValue('feature.quick_assistant.model_id') !== defaultModelId
           )
             return
+          const modelName = model?.name ?? ''
           toast.info(
             t('settings.subscription.default_model_switched', {
-              model: model?.name?.trim() ? model.name : parseUniqueModelId(defaultModelId).modelId
+              model: /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(modelName)
+                ? modelName
+                : parseUniqueModelId(defaultModelId).modelId
             })
           )
         })
