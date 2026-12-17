@@ -308,7 +308,7 @@ export class AgentSessionService {
     if (effects.length === 0) return
     if (kind === 'membership') effects.push({ endpoint: '/agent-workspaces', kind: 'membership' })
     // Physical deletion clears ON DELETE SET NULL before post-commit reads, so callers pass pre-delete evidence.
-    if (kind === 'membership' && (options?.touchedRunReports || this.receivedRunReports(sessionIds))) {
+    if (kind === 'membership' && (options?.touchedRunReports || this.linkedToRuns(sessionIds))) {
       effects.push(
         { endpoint: '/agent-task-runs', kind: 'projection' },
         { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind: 'projection' }
@@ -324,17 +324,19 @@ export class AgentSessionService {
     notifyDataApiDataChange(effects)
   }
 
-  private receivedRunReports(sessionIds: readonly string[]): boolean {
-    return this.receivedRunReportsTx(application.get('DbService').getDb(), sessionIds)
+  private linkedToRuns(sessionIds: readonly string[]): boolean {
+    return this.linkedToRunsTx(application.get('DbService').getDb(), sessionIds)
   }
 
-  private receivedRunReportsTx(tx: DbOrTx, sessionIds: readonly string[]): boolean {
+  private linkedToRunsTx(tx: DbOrTx, sessionIds: readonly string[]): boolean {
     return chunk([...sessionIds], SQLITE_INARRAY_CHUNK).some(
       (idChunk) =>
         tx
           .select({ id: agentTaskRunTable.id })
           .from(agentTaskRunTable)
-          .where(inArray(agentTaskRunTable.reportSessionId, idChunk))
+          .where(
+            or(inArray(agentTaskRunTable.reportSessionId, idChunk), inArray(agentTaskRunTable.runSessionId, idChunk))
+          )
           .limit(1)
           .get() !== undefined
     )
@@ -2037,7 +2039,7 @@ export class AgentSessionService {
     const purgedIds = rows.map((row) => row.session.id)
     const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
     const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
-    if (this.receivedRunReportsTx(tx, allPurgedIds)) out.touchedRunReports = true
+    if (this.linkedToRunsTx(tx, allPurgedIds)) out.touchedRunReports = true
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
@@ -2067,7 +2069,7 @@ export class AgentSessionService {
         .all()
         .map((session) => session.id)
       const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(tx, sessionIds)
-      const touchedRunReports = this.receivedRunReportsTx(tx, sessionIds)
+      const touchedRunReports = this.linkedToRunsTx(tx, sessionIds)
       const deletedIds = this.deleteByWorkspaceTx(tx, workspaceId)
       agentWorkspaceService.deleteByIdTx(tx, workspaceId)
       return { deletedIds, taskScheduleIds, channelReferences, taskReferences, deliveryResults, touchedRunReports }
@@ -2306,7 +2308,9 @@ export class AgentSessionService {
     const sessionIds = rows.map((row) => row.session.id)
     const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(tx, sessionIds)
     const taskScheduleIds = this.getTaskScheduleIdsForSessionIdsTx(tx, sessionIds)
-    const touchedRunReports = this.receivedRunReportsTx(tx, sessionIds)
+    // Background run session deletion emits its own scoped notifyRunChange in deleteRunSession.
+    const conversationIds = rows.filter((row) => row.session.type === 'conversation').map((row) => row.session.id)
+    const touchedRunReports = this.linkedToRunsTx(tx, conversationIds)
     // Deleting a root deletes the child archives it owns; the workspace itself waits for its last reference.
     const deletedIds = this.deleteByIdsTx(tx, sessionIds)
     return {

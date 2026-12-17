@@ -43,7 +43,8 @@ export const agentHandlers: HandlersFor<AgentSchemas> = {
       const { tasks, total } = taskService.listAllTasks({
         limit,
         offset,
-        ...('status' in parsed.data ? { status: parsed.data.status } : {})
+        ...('status' in parsed.data ? { status: parsed.data.status } : {}),
+        ...('sortBy' in parsed.data ? { sortBy: parsed.data.sortBy } : {})
       })
       return { items: tasks, total, page }
     }
@@ -54,9 +55,18 @@ export const agentHandlers: HandlersFor<AgentSchemas> = {
       const parsed = ListAgentTaskRunsQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
       const { page, limit, offset } = paginationFromQuery(parsed.data)
-      const { runs, total } = taskService.listAllRuns({ filter: parsed.data.filter, limit, offset })
+      const { filter, taskId, includeRunId } = parsed.data
+      const { runs, total } = taskService.listAllRuns({ filter, taskId, includeRunId, limit, offset })
       return { items: runs, total, page }
     }
+  },
+
+  '/agent-task-runs/attention': {
+    GET: async () => taskService.getRunAttention()
+  },
+
+  '/agent-task-runs/:runId/process': {
+    GET: async ({ params }) => taskService.getRunProcess(params.runId)
   },
 
   '/agent-tasks/:taskId': {
