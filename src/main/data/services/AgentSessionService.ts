@@ -89,7 +89,11 @@ const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
 const SQLITE_INARRAY_CHUNK = 500
 const conversationFilter = eq(sessionsTable.type, 'conversation')
-const ordinaryConversationFilter = isNull(sessionsTable.taskId)
+/**
+ * Conversations listed as an Agent's own: every one outside a task, and an existing-session task's
+ * bound conversation. Historical per-run conversations keep their task and stay out.
+ */
+export const ordinaryConversationFilter = or(isNull(sessionsTable.taskId), eq(sessionsTable.isTaskReuseTarget, true))
 type SessionEntitySearchItem = Extract<EntitySearchItem, { type: 'session' }>
 // agentId is main-only: reassignment must go through AgentLifecycleService, which settles the live runtime first.
 type AgentSessionPatch = UpdateAgentSessionDto & { agentId?: string }
@@ -670,13 +674,13 @@ export class AgentSessionService {
   }
 
   /** Read all task-owned sessions, including non-reusing runs whose jobs were collected. */
-  listTaskSessionIds(taskScheduleId: string): string[] {
+  listTaskSessionIds(taskScheduleId: string, type?: AgentSessionType): string[] {
     return application
       .get('DbService')
       .getDb()
       .select({ id: sessionsTable.id })
       .from(sessionsTable)
-      .where(eq(sessionsTable.taskId, taskScheduleId))
+      .where(and(eq(sessionsTable.taskId, taskScheduleId), type ? eq(sessionsTable.type, type) : undefined))
       .all()
       .map((row) => row.id)
   }
@@ -870,14 +874,18 @@ export class AgentSessionService {
     }
   }
 
-  /** Relation maintenance is not session activity and must not affect recency restore. */
+  /**
+   * Unbind the task's bound conversations among `where`. An unbound conversation leaves the task,
+   * so it stays listed as an ordinary conversation instead of joining the per-run history.
+   * Relation maintenance is not session activity and must not affect recency restore.
+   */
   private clearTaskReuseTx(tx: DbOrTx, where: SQL): boolean {
     return (
       tx
         .update(sessionsTable)
         // Explicit self-assignment suppresses updatedAt's table-level $onUpdateFn.
-        .set({ isTaskReuseTarget: false, updatedAt: sql`${sessionsTable.updatedAt}` })
-        .where(where)
+        .set({ isTaskReuseTarget: false, taskId: null, updatedAt: sql`${sessionsTable.updatedAt}` })
+        .where(and(where, eq(sessionsTable.isTaskReuseTarget, true)))
         .run().changes > 0
     )
   }

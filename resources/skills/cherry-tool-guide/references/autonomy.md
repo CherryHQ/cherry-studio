@@ -26,8 +26,17 @@ Actions:
   for which fields express that.
 - **`update`** — edit an existing job by ID. Supply only changed fields; omitted fields
   keep their values. Use this to edit prompts instead of removing and re-creating jobs.
-- **`list`** — existing jobs owned by the current Agent.
+- **`list`** — existing jobs owned by the current Agent. A paused or missed job carries
+  `pauseReason`: `user`, `circuit-breaker` (repeated failures), `owner-unavailable` (the
+  Agent was archived) or `missed`.
 - **`remove`** — delete a job.
+- **`runs`** — a job's run history, newest first, including missed, skipped, failed and
+  coalesced runs with their reason, summary, context source and report state. Filter
+  with `status` and page with `next_cursor`. Read a failed run's `runSessionId` with
+  `session_read` while it is retained.
+
+When the user asks why a job did not run or what it reported, check `runs` before
+guessing.
 
 `reuse_session` on `add` / `update` makes each run start from the context of one bound
 conversation instead of empty context. A run whose runtime cannot fork that conversation

@@ -2,9 +2,8 @@
  * The background session a task run executes in. A run never executes in a
  * conversation: its process stays in a session owned by the task.
  *
- * A heartbeat and a new-session task start from empty context. An
- * existing-session task forks its bound conversation at the latest forkable
- * reply and works in that conversation's workspace and environment, never a
+ * A new-session task starts from empty context. An existing-session task
+ * forks its bound conversation at the latest forkable reply and works in that conversation's workspace and environment, never a
  * copy. Without a fork it starts from empty context in the same workspace and
  * records why, so the fallback is declared rather than silent.
  */

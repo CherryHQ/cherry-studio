@@ -1,3 +1,5 @@
+// Registers the task read model that session deletion publishes to.
+import '@data/services/AgentTaskService'
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +12,7 @@ import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: vi.fn() }))
@@ -240,6 +243,41 @@ describe('AgentSessionMessageService scheduled run reports', () => {
         })
       ])
     )
+  })
+
+  // AC13: deleting the run session right after acceptance must not take the report or its relay with it.
+  it('relays an accepted report after its run session is deleted', () => {
+    dbh.db.update(agentTaskRunTable).set({ runSessionId: 'run-session' }).where(eq(agentTaskRunTable.id, 'run-1')).run()
+    const report = acceptReport()
+
+    agentSessionService.deleteByIdsWithImpact(['run-session'], { permanent: true, targetState: 'active' })
+
+    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'run-session')).get()).toBeUndefined()
+    expect(agentSessionMessageService.getSessionMessage('bound', report.id).delivery).toMatchObject({
+      scheduledRun,
+      status: 'accepted'
+    })
+    expect(auditRow()).toMatchObject({ runSessionId: null, reportSessionId: 'bound', reportMessageId: report.id })
+    agentSessionMessageService.saveMessage({
+      sessionId: 'bound',
+      message: {
+        id: assistantId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Relayed' }] }
+      }
+    })
+    agentSessionMessageService.transitionSessionDelivery('bound', report.id, 'delivering', {
+      expected: ['accepted'],
+      turnRef: assistantId
+    })
+    agentSessionMessageService.finalizeSessionDelivery({
+      requestSessionId: 'bound',
+      requestMessageId: report.id,
+      assistantMessageId: assistantId,
+      outcome: 'success'
+    })
+    expect(auditRow()?.report).toBe('relayed')
   })
 
   it('records a report whose relay could not start as failed and publishes run invalidation', () => {

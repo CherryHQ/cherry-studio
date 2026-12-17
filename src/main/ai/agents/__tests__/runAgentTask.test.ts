@@ -1,6 +1,6 @@
 /**
  * Phase 1 coverage: focuses on the pure branches that do not engage the
- * Claude Code subprocess (heartbeat skip + agent-not-found). The full
+ * Claude Code subprocess (agent-not-found). The full
  * streaming path is exercised by integration tests / Phase 5 manual e2e.
  *
  * Where a run's session starts (fork or fresh) is covered by taskRunSession.test.ts;
@@ -23,9 +23,7 @@ const {
   mockOpenRunSession,
   mockAcceptDelivery,
   mockAcceptWithNewSession,
-  mockUpdateJobScheduleTx,
-  mockSyncJobScheduleTimerById,
-  mockAssertAgentStorageDirectory,
+  mockDiscardRunSession,
   captured
 } = vi.hoisted(() => {
   const captured: { listeners: Array<Record<string, (arg?: unknown) => void>> } = { listeners: [] }
@@ -38,11 +36,9 @@ const {
       return { mode: 'started' as const }
     }),
     mockOpenRunSession: vi.fn(),
+    mockDiscardRunSession: vi.fn(),
     mockAcceptDelivery: vi.fn(),
     mockAcceptWithNewSession: vi.fn(),
-    mockUpdateJobScheduleTx: vi.fn(),
-    mockSyncJobScheduleTimerById: vi.fn(),
-    mockAssertAgentStorageDirectory: vi.fn(),
     captured
   }
 })
@@ -51,17 +47,14 @@ vi.mock('@application', async () => {
   const mod = await import('@test-mocks/main/application')
   return mod.mockApplicationFactory({
     // ChannelManager + AiStreamManager aren't in the default mock service set; the
-    // streaming path (post heartbeat-skip) reads both, so wire minimal stubs here.
+    // streaming path reads both, so wire minimal stubs here.
     ChannelManager: { getAdapter: mockGetAdapter },
     AiStreamManager: { abort: mockAbort, removeListener: mockRemoveListener },
-    AgentJobsService: { syncHeartbeat: syncHeartbeatScheduleMock },
+    AgentJobsService: { discardRunSession: mockDiscardRunSession },
     AgentSessionDeliveryService: { accept: mockAcceptDelivery, acceptWithNewSession: mockAcceptWithNewSession },
-    // An untrusted agent directory pauses its heartbeat schedule.
     JobManager: {
       ...mod.defaultServiceInstances.JobManager,
-      cancel: vi.fn(async () => ({ outcome: 'cancelled' })),
-      updateJobScheduleTx: mockUpdateJobScheduleTx,
-      syncJobScheduleTimerById: mockSyncJobScheduleTimerById
+      cancel: vi.fn(async () => ({ outcome: 'cancelled' }))
     }
   } as never)
 })
@@ -86,27 +79,15 @@ vi.mock('@data/services/JobScheduleService', () => ({
 vi.mock('@data/services/JobService', () => ({
   jobService: { getById: vi.fn() }
 }))
-vi.mock('@main/ai/agents/heartbeat', () => ({
-  readHeartbeat: vi.fn()
-}))
 
-const { syncHeartbeatScheduleMock } = vi.hoisted(() => ({ syncHeartbeatScheduleMock: vi.fn(async () => 'noop') }))
-vi.mock('@main/ai/agents/agentDataDirectory', async (importOriginal) => ({
-  ...(await importOriginal<typeof AgentDataDirectoryModule>()),
-  assertAgentStorageDirectory: mockAssertAgentStorageDirectory
-}))
-
-import { application } from '@application'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
-import { readHeartbeat } from '@main/ai/agents/heartbeat'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
-import type * as AgentDataDirectoryModule from '../agentDataDirectory'
 import { runAgentTask } from '../runAgentTask'
 
 function makeJobSnapshot(scheduleId: string | null = 's1'): JobSnapshot {
@@ -154,7 +135,7 @@ function makeCtx(overrides: TestJobContextOverrides = {}) {
     jobId: 'j1',
     input: {
       agentId: 'a1',
-      prompt: '__heartbeat__',
+      prompt: 'run my report',
       timeoutMinutes: 2,
       workspace: { type: 'user', workspaceId: 'ws-1' },
       reuseRevision: 0,
@@ -170,7 +151,7 @@ function makeCtx(overrides: TestJobContextOverrides = {}) {
   } as JobContext<TestAgentTaskInput>
 }
 
-function makeAgent(config: Record<string, unknown> = { heartbeat_enabled: true }): AgentEntity {
+function makeAgent(config: Record<string, unknown> = {}): AgentEntity {
   return {
     id: 'a1',
     type: 'claude-code',
@@ -206,11 +187,11 @@ function makeSession(workspacePath: string | null = '/ws/a'): AgentSessionEntity
 }
 
 function makeSchedule(
-  name: string | null = 'heartbeat',
+  name: string | null = 'daily-summary',
   metadata: Record<string, unknown> = {},
   jobInputTemplate: Record<string, unknown> = {
     agentId: 'a1',
-    prompt: '__heartbeat__',
+    prompt: 'run my report',
     timeoutMinutes: 2,
     workspace: { type: 'user', workspaceId: 'ws-1' },
     reuseRevision: 0
@@ -236,7 +217,6 @@ function makeSchedule(
 
 describe('runAgentTask', () => {
   beforeEach(() => {
-    vi.mocked(application.getPath).mockReturnValue('/agent-data')
     vi.mocked(jobService.getById).mockReset()
     vi.mocked(jobScheduleService.getById).mockReset()
     vi.mocked(agentService.getAgent).mockReset()
@@ -244,8 +224,6 @@ describe('runAgentTask', () => {
     mockAcceptDelivery.mockReset()
     mockAcceptWithNewSession.mockReset()
     vi.mocked(jobScheduleService.getByIdTx).mockReset()
-    vi.mocked(readHeartbeat).mockReset()
-    mockAssertAgentStorageDirectory.mockReset().mockResolvedValue(undefined)
     vi.mocked(agentChannelService.getSubscribedChannels).mockReset().mockReturnValue([])
     mockStartRun.mockClear()
     mockAbort.mockClear()
@@ -260,125 +238,25 @@ describe('runAgentTask', () => {
 
   it('throws when the agent cannot be found', async () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('heartbeat'))
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule())
     vi.mocked(agentService.getAgent).mockReturnValueOnce(null)
 
     await expect(runAgentTask(makeCtx())).rejects.toThrow('Agent not found: a1')
   })
 
-  // A disabled heartbeat must short-circuit BEFORE createSession — that call also
-  // lazily provisions a workspace on first fire, so creating a session for a fire
-  // we're going to drop would accrete a session row (and workspace) every interval.
-  it.each([false, undefined])(
-    'skips heartbeat without an opt-in (enabled=%s) WITHOUT creating a session',
-    async (enabled) => {
-      vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-      vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('heartbeat'))
-      vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({ heartbeat_enabled: enabled }))
-
-      const out = await runAgentTask(makeCtx())
-
-      expect(out).toEqual({ kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'heartbeat-disabled' })
-      expect(mockOpenRunSession).not.toHaveBeenCalled()
-      expect(readHeartbeat).not.toHaveBeenCalled()
-    }
-  )
-
-  // v1 gave every agent a `heartbeat` task; v2's job_schedule is UNIQUE on (type, name), so
-  // the migration renames all but the first to `task_<v1Id>` — still heartbeats, still gated.
-  it('skips a disabled heartbeat whose schedule name the migration disambiguated', async () => {
+  // Catches a heartbeat whose conversion failed sending its marker prompt to the model as the instruction.
+  it('skips a run carrying the retired heartbeat prompt without opening a session', async () => {
     vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('task_hb-2'))
-    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({ heartbeat_enabled: false }))
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule())
+    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
 
-    const out = await runAgentTask(makeCtx())
-
-    expect(out).toEqual({ kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'heartbeat-disabled' })
+    await expect(runAgentTask(makeCtx({ input: { prompt: ' __heartbeat__\n' } }))).resolves.toEqual({
+      kind: 'skipped',
+      result: 'Skipped (retired heartbeat)',
+      reasonCode: 'retired-heartbeat'
+    })
     expect(mockOpenRunSession).not.toHaveBeenCalled()
     expect(mockStartRun).not.toHaveBeenCalled()
-  })
-
-  it('runs a disambiguated heartbeat from heartbeat.md rather than the raw sentinel', async () => {
-    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('task_hb-2'))
-    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({ heartbeat_enabled: true }))
-    vi.mocked(readHeartbeat).mockResolvedValueOnce('check the inbox')
-    mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
-
-    const promise = runAgentTask(makeCtx())
-    await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
-    captured.listeners[0].onDone({ status: 'completed' })
-    await promise
-
-    expect(mockStartRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userParts: [{ type: 'text', text: expect.stringContaining('check the inbox') }]
-      })
-    )
-    expect(mockStartRun).not.toHaveBeenCalledWith(
-      expect.objectContaining({ userParts: [{ type: 'text', text: '__heartbeat__' }] })
-    )
-  })
-
-  it('skips an enabled heartbeat whose agent directory fails the run-time storage check', async () => {
-    // A parent directory swapped for a symlink AFTER provisioning must not let
-    // the heartbeat.md read escape managed storage: re-validation happens on
-    // every fire, and a failure skips the tick without creating a session.
-    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('heartbeat'))
-    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({ heartbeat_enabled: true }))
-    mockAssertAgentStorageDirectory.mockRejectedValueOnce(new Error('Agent storage path contains a symbolic link'))
-
-    const out = await runAgentTask(makeCtx())
-
-    expect(out).toEqual({
-      kind: 'skipped',
-      result: 'Skipped (untrusted agent data path)',
-      reasonCode: 'untrusted-data-path'
-    })
-    expect(mockOpenRunSession).not.toHaveBeenCalled()
-    expect(readHeartbeat).not.toHaveBeenCalled()
-    // Reconcile immediately so repairing the directory can re-arm the schedule.
-    expect(mockUpdateJobScheduleTx).toHaveBeenCalledWith(expect.anything(), 's1', { enabled: false })
-    expect(mockSyncJobScheduleTimerById).toHaveBeenCalledWith('s1')
-    expect(syncHeartbeatScheduleMock).toHaveBeenCalledWith('a1')
-  })
-
-  it('does not pause an ordinary task when an old heartbeat job finds an untrusted data path', async () => {
-    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(
-      makeSchedule(
-        'report',
-        {},
-        {
-          agentId: 'a1',
-          prompt: 'run my report',
-          workspace: { type: 'system' }
-        }
-      )
-    )
-    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-    mockAssertAgentStorageDirectory.mockRejectedValueOnce(new Error('untrusted path'))
-
-    expect(await runAgentTask(makeCtx())).toEqual({
-      kind: 'skipped',
-      result: 'Skipped (untrusted agent data path)',
-      reasonCode: 'untrusted-data-path'
-    })
-    expect(mockUpdateJobScheduleTx).not.toHaveBeenCalled()
-    expect(syncHeartbeatScheduleMock).not.toHaveBeenCalled()
-  })
-
-  it('skips an enabled heartbeat with no heartbeat.md WITHOUT creating a session', async () => {
-    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('heartbeat'))
-    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({ heartbeat_enabled: true }))
-    vi.mocked(readHeartbeat).mockResolvedValueOnce(undefined)
-
-    const out = await runAgentTask(makeCtx())
-
-    expect(out).toEqual({ kind: 'skipped', result: 'Skipped (no file)', reasonCode: 'heartbeat-missing' })
-    expect(mockOpenRunSession).not.toHaveBeenCalled()
   })
 
   describe('run session', () => {
@@ -463,6 +341,16 @@ describe('runAgentTask', () => {
         `Task run session sess-new could not start (${reason})`
       )
       expect(mockAbort).not.toHaveBeenCalled()
+    })
+
+    // Catches a run replayed after a crash that leaves its first session for no sweep to find.
+    it('discards the session a replayed run replaces', async () => {
+      vi.mocked(agentTaskRunService.recordRunSessionTx).mockReturnValueOnce('first-attempt')
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
+
+      await runToCompletion({})
+
+      expect(mockDiscardRunSession).toHaveBeenCalledWith('first-attempt')
     })
 
     // Catches a session opened for a run cancelled meanwhile that never reaches its audit row, so retention misses it.
@@ -582,17 +470,16 @@ describe('runAgentTask', () => {
     const firedAt = '2026-05-20T00:00:00.000Z'
     const result = (report: string | null) => JSON.stringify({ summary: 'Checked 3 PRs.', report })
 
-    async function completeRun(text: string, boundSessionId: string | null, prompt = 'hi') {
+    async function completeRun(text: string, boundSessionId: string | null) {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
       vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
-      vi.mocked(readHeartbeat).mockResolvedValueOnce('check things')
       mockOpenRunSession.mockResolvedValueOnce({
         session: { ...makeSession('/ws/a'), environmentId: 'env-1' },
         context: boundSessionId ? { source: 'fork' } : null,
         boundSessionId
       })
-      const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt, timeoutMinutes: 0 } }))
+      const promise = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'hi', timeoutMinutes: 0 } }))
       await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
       captured.listeners[0].onDone({
         status: 'success',
@@ -647,13 +534,6 @@ describe('runAgentTask', () => {
       expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
     })
 
-    it('delivers nothing from a heartbeat', async () => {
-      await completeRun(result('All good.'), null, '__heartbeat__')
-
-      expect(mockStartRun).toHaveBeenCalled()
-      expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
-    })
-
     it('completes a run whose report could not be accepted and records the report as undelivered', async () => {
       mockAcceptDelivery.mockImplementationOnce(() => {
         throw new Error('Target Session not found')
@@ -665,6 +545,22 @@ describe('runAgentTask', () => {
       })
       expect(agentTaskRunService.recordReportOutcomeTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'undelivered')
       expect(agentTaskRunService.notifyRunChange).toHaveBeenCalledWith('s1', 'j1', 'projection')
+    })
+
+    // Catches delivery failure + audit write failure leaving report='none' in job output so retention would drop the session.
+    it('flags reportUndelivered on the job output even if the inline undelivered audit write fails', async () => {
+      mockAcceptDelivery.mockImplementationOnce(() => {
+        throw new Error('Target Session not found')
+      })
+      vi.mocked(agentTaskRunService.recordReportOutcomeTx).mockImplementationOnce(() => {
+        throw new Error('SQLITE_BUSY')
+      })
+
+      await expect(completeRun(result('PR #12 needs your review.'), 'bound-1')).resolves.toMatchObject({
+        kind: 'executed',
+        summary: 'Checked 3 PRs.',
+        reportUndelivered: true
+      })
     })
   })
 

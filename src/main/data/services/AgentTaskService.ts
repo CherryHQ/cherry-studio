@@ -40,11 +40,9 @@ import {
 import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
 import type { CursorPaginationResponse, ListOptions } from '@shared/data/api/types'
 
-import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES, HEARTBEAT_PROMPT_SENTINEL } from './agentTaskDefaults'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from './agentTaskDefaults'
 
 const AGENT_TASK_TYPE = 'agent.task' as const
-
-export { HEARTBEAT_PROMPT_SENTINEL }
 
 type AgentTaskJobInputTemplate = {
   agentId: string
@@ -55,7 +53,6 @@ type AgentTaskJobInputTemplate = {
 
 type TaskOwnerStateChange = {
   scheduleIds: string[]
-  deletedSchedules: JobScheduleSnapshot[]
 }
 
 /** A run as the remote Task API projects it. Missed fires never ran, so they are not runs there. */
@@ -123,11 +120,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * Set by the agent-task circuit breaker (consecutive failed terminal runs) so
- * config-driven convergence (heartbeat sync) can tell "paused by the breaker"
- * apart from plain drift and must not silently re-arm it.
- */
+/** Set by the agent-task circuit breaker (consecutive failed terminal runs), so its pause reads as such. */
 export function isCircuitBreakerPaused(metadata: unknown): boolean {
   return isPlainRecord(metadata) && metadata[CIRCUIT_BREAKER_PAUSED_KEY] === true
 }
@@ -189,6 +182,20 @@ export function clearMissedTask(metadata: Record<string, unknown>): Record<strin
   return next
 }
 
+/** Why a task does not fire on its own. */
+export type AgentTaskPauseReason = 'user' | 'circuit-breaker' | 'missed' | 'owner-unavailable'
+
+/** The pause reason of a paused or missed task, or null when it fires or has completed. */
+export function taskPauseReason(snapshot: JobScheduleSnapshot): AgentTaskPauseReason | null {
+  const status = deriveStatus(snapshot)
+  if (status === 'missed') return 'missed'
+  if (status !== 'paused') return null
+  if (isCircuitBreakerPaused(snapshot.metadata)) return 'circuit-breaker'
+  const ownerMarker = snapshot.metadata.agentTrash
+  if (isPlainRecord(ownerMarker) && ownerMarker.resumeOnRestore === true) return 'owner-unavailable'
+  return 'user'
+}
+
 function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['status'] {
   if (isMissedTask(snapshot.metadata)) return 'missed'
   if (
@@ -202,23 +209,6 @@ function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['statu
 }
 
 export class AgentTaskService {
-  getHeartbeatSchedule(agentId: string): JobScheduleSnapshot | null {
-    return (
-      jobScheduleService.listAll({ type: AGENT_TASK_TYPE }).find((schedule) => {
-        const template = normalizeAgentTaskTemplate(schedule.jobInputTemplate)
-        return template?.agentId === agentId && template.prompt === HEARTBEAT_PROMPT_SENTINEL
-      }) ?? null
-    )
-  }
-
-  getHeartbeatStatus(agentId: string) {
-    const schedule = this.getHeartbeatSchedule(agentId)
-    return {
-      scheduleEnabled: schedule?.enabled ?? false,
-      latestRun: schedule ? (jobService.list({ scheduleId: schedule.id, limit: 1 })[0] ?? null) : null
-    }
-  }
-
   completeMissedRunTx(tx: DbOrTx, taskId: string, jobId: string, finishedAt: number, output: unknown): boolean {
     if (isPlainRecord(output) && output.kind === 'skipped') return false
     const schedule = jobScheduleService.getByIdTx(tx, taskId)
@@ -250,10 +240,7 @@ export class AgentTaskService {
       .listAllTx(tx, { type: AGENT_TASK_TYPE })
       .filter((schedule) => isPlainRecord(schedule.jobInputTemplate) && schedule.jobInputTemplate.agentId === agentId)
     for (const schedule of schedules) this.transitionOwnerTx(tx, schedule, state, now)
-    return {
-      scheduleIds: schedules.map((schedule) => schedule.id),
-      deletedSchedules: state === 'missing' ? schedules : []
-    }
+    return { scheduleIds: schedules.map((schedule) => schedule.id) }
   }
 
   reconcileOwnerStatesTx(tx: DbOrTx, now: number): TaskOwnerStateChange {
@@ -285,7 +272,7 @@ export class AgentTaskService {
         })
       )
     ]
-    if (ids.length === 0) return { scheduleIds: [], deletedSchedules: [] }
+    if (ids.length === 0) return { scheduleIds: [] }
     const owners = new Map(
       tx
         .select({
@@ -301,7 +288,6 @@ export class AgentTaskService {
         .map((row) => [row.id, row])
     )
     const changedIds: string[] = []
-    const orphanedSchedules: JobScheduleSnapshot[] = []
     for (const schedule of schedules) {
       const template = schedule.jobInputTemplate
       if (!isPlainRecord(template) || typeof template.agentId !== 'string') continue
@@ -309,7 +295,6 @@ export class AgentTaskService {
       const localDisabled = owner?.type === 'local' && owner.localEnabled !== true
       const state = !owner ? 'missing' : owner.deletedAt !== null || localDisabled ? 'trashed' : 'active'
       if (this.transitionOwnerTx(tx, schedule, state, now)) changedIds.push(schedule.id)
-      if (state === 'missing') orphanedSchedules.push(schedule)
       const missed = schedule.metadata.missed
       const job = isPlainRecord(missed) && typeof missed.jobId === 'string' ? completed.get(missed.jobId) : undefined
       if (
@@ -320,7 +305,7 @@ export class AgentTaskService {
         changedIds.push(schedule.id)
       }
     }
-    return { scheduleIds: changedIds, deletedSchedules: orphanedSchedules }
+    return { scheduleIds: changedIds }
   }
 
   private transitionOwnerTx(
@@ -406,7 +391,6 @@ export class AgentTaskService {
     if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
     const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!template || !this.getActiveAgentIds([template.agentId]).has(template.agentId)) return null
-    if (template.prompt === HEARTBEAT_PROMPT_SENTINEL) return null
     return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
   }
 
@@ -428,15 +412,26 @@ export class AgentTaskService {
     return task
   }
 
+  /** Pause reasons of the paused and missed tasks among `taskIds`; other tasks are absent. */
+  getPauseReasons(taskIds: readonly string[]): Map<string, AgentTaskPauseReason> {
+    const wanted = new Set(taskIds)
+    const reasons = new Map<string, AgentTaskPauseReason>()
+    for (const snapshot of jobScheduleService.listAll({ type: AGENT_TASK_TYPE })) {
+      const reason = wanted.has(snapshot.id) ? taskPauseReason(snapshot) : null
+      if (reason) reasons.set(snapshot.id, reason)
+    }
+    return reasons
+  }
+
   listTasks(
     agentId: string,
-    options: ListOptions & { includeHeartbeat?: boolean } = {}
+    options: ListOptions = {}
   ): { tasks: ScheduledTaskEntity[]; total: number; activeTotal: number } {
     return this.queryTasks({ ...options, agentId })
   }
 
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
-  listAllTasks(options: ListOptions & { includeHeartbeat?: boolean; status?: ListTasksQuery['status'] } = {}): {
+  listAllTasks(options: ListOptions & { status?: ListTasksQuery['status'] } = {}): {
     tasks: ScheduledTaskListItem[]
     total: number
   } {
@@ -448,21 +443,18 @@ export class AgentTaskService {
     }
   }
 
-  queryTasks(
-    options: ListOptions & { includeHeartbeat?: boolean; agentId?: string; status?: ListTasksQuery['status'] }
-  ): {
+  queryTasks(options: ListOptions & { agentId?: string; status?: ListTasksQuery['status'] }): {
     tasks: ScheduledTaskEntity[]
     total: number
     activeTotal: number
   } {
-    const { agentId, includeHeartbeat = false, limit, offset } = options
+    const { agentId, limit, offset } = options
     const all = jobScheduleService.listAll({ type: AGENT_TASK_TYPE })
 
     const candidates = all.filter((s) => {
       const template = normalizeAgentTaskTemplate(s.jobInputTemplate)
       if (!template) return false
       if (agentId !== undefined && template.agentId !== agentId) return false
-      if (!includeHeartbeat && template.prompt === HEARTBEAT_PROMPT_SENTINEL) return false
       return true
     })
     const activeAgentIds = this.getActiveAgentIds(

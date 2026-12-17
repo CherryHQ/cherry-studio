@@ -8,7 +8,6 @@
 import * as z from 'zod'
 
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
-import { MAX_HEARTBEAT_TIMEOUT_MINUTES } from '@shared/ai/agentHeartbeat'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
@@ -22,7 +21,7 @@ import { isSensitiveKey } from '@shared/utils/redaction'
 import type { OffsetPaginationResponse } from '../types'
 import type { OrderEndpoints } from './_endpointHelpers'
 import { AgentSessionWorkspaceSourceSchema } from './agentWorkspaces'
-import { type JobSnapshot, TimeTriggerSchema } from './jobs'
+import { TimeTriggerSchema } from './jobs'
 
 // ============================================================================
 // Field atoms (shared validators reused across entity and DTO schemas)
@@ -84,9 +83,6 @@ export const AgentConfigurationSchema = z
     scheduler_interval: z.number().optional(),
     scheduler_one_time_delay: z.number().optional(),
     scheduler_last_run: z.string().optional(),
-    heartbeat_enabled: z.boolean().optional(),
-    heartbeat_interval: z.number().optional(),
-    heartbeat_timeout_minutes: z.number().int().positive().max(MAX_HEARTBEAT_TIMEOUT_MINUTES).optional(),
     builtin_role: z
       .enum([BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.DOCTOR])
       .optional(),
@@ -109,7 +105,7 @@ export type AgentConfiguration = z.infer<typeof AgentConfigurationSchema>
  *
  * `safeParse` failure on `.loose()` schemas means a *known* key has the wrong
  * type — not unknown extras. Returning the raw blob as-is would launder a
- * type mismatch (e.g. `heartbeat_interval: "5"`) into the response, defeating downstream
+ * type mismatch (e.g. `permission_mode: 5`) into the response, defeating downstream
  * `?? DEFAULT` fallbacks. Instead, drop only the offending top-level keys so
  * those branches can fire normally; well-typed fields and unknown extras are
  * preserved.
@@ -398,13 +394,6 @@ export type AgentSchemas = {
   }
 
   /** List tasks for an agent (mutations live on IpcApi `ai.agent.task.*`) */
-  '/agents/:agentId/heartbeat': {
-    GET: {
-      params: { agentId: string }
-      response: { scheduleEnabled: boolean; latestRun: JobSnapshot | null }
-    }
-  }
-
   '/agents/:agentId/tasks': {
     GET: {
       params: { agentId: string }
