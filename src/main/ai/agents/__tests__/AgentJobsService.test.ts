@@ -6,7 +6,6 @@
  * state-aware pause/resume no-ops, and trigger equality filtering.
  */
 
-import '@data/services/AgentSessionMessageService'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceExport } from '@test-mocks/main/DbService'
@@ -17,6 +16,7 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable, agentChannelTaskTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
@@ -24,6 +24,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskService, taskPauseReason, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
@@ -1715,6 +1716,52 @@ describe('AgentJobsService', () => {
       expect(sessionRow(report.id)?.deletedAt).toBeNull()
       expect(runRows(task.id)).toEqual([])
       expect(dbh.db.select().from(agentTaskConversationTable).all()).toEqual([])
+    })
+
+    it('permanently deletes active and archived runs and their messages only for the deleted task', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const otherTask = service.createTask(AGENT_ID, { ...form, name: 'Other task' })
+      const active = seedRunSession(task.id)
+      const archived = seedRunSession(task.id)
+      const other = seedRunSession(otherTask.id)
+      const report = agentSessionService.create({ agentId: AGENT_ID, name: 'report', workspace: { type: 'system' } })
+      seedRun('active', task.id, { runSessionId: active.id, reportSessionId: report.id })
+      seedRun('archived', task.id, { runSessionId: archived.id })
+      seedRun('other', otherTask.id, { runSessionId: other.id })
+
+      const messages = (id: string) =>
+        dbh.db
+          .select()
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.sessionId, id))
+          .orderBy(agentSessionMessageTable.role)
+          .all()
+      for (const { id } of [active, archived, other, report]) {
+        agentSessionMessageService.saveMessage({
+          sessionId: id,
+          message: { id: crypto.randomUUID(), role: 'user', data: { parts: [{ type: 'text', text: 'Hello' }] } }
+        })
+        expect(messages(id).map((row) => row.role)).toEqual(['root', 'user'])
+      }
+      const reportMessages = messages(report.id)
+      const otherMessages = messages(other.id)
+
+      await lifecycle.archiveSessions([archived.id])
+      expect(sessionRow(archived.id)).toMatchObject({ taskId: task.id, deletedAt: expect.anything() })
+      expect(sessionRow(active.id)).toMatchObject({ taskId: task.id, deletedAt: null })
+
+      expect(await service.deleteTask(AGENT_ID, task.id)).toBe(true)
+
+      expect(jobScheduleService.getById(task.id)).toBeNull()
+      expect(runRows(task.id)).toEqual([])
+      for (const { id } of [active, archived]) {
+        expect.soft(sessionRow(id)).toBeUndefined()
+        expect.soft(messages(id).map((row) => row.role)).toEqual([])
+      }
+      expect(sessionRow(report.id)).toMatchObject({ taskId: null, deletedAt: null })
+      expect(messages(report.id)).toEqual(reportMessages)
+      expect(sessionRow(other.id)).toMatchObject({ taskId: otherTask.id, deletedAt: null })
+      expect(messages(other.id)).toEqual(otherMessages)
     })
 
     // Catches a completed run's session waiting for the sweep, a failed one lost before its 7 days, or a busy one torn down.

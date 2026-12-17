@@ -220,7 +220,7 @@ export class AgentLifecycleService extends BaseService {
         async (stableSessionIds) => {
           await options.onAdmitted?.()
           const runSessionIds = agentSessionService.listTaskSessionIds(taskId)
-          if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'active', true, true)
+          if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'any', true, true)
           await Promise.all(
             stableSessionIds.map((id) => application.get('AgentSessionRuntimeService').closeSessionForArchive(id))
           )
@@ -620,7 +620,7 @@ export class AgentLifecycleService extends BaseService {
   private async deleteSessionsInternal(
     ids: string[],
     permanent: boolean,
-    targetState: 'active' | 'trashed' = 'trashed',
+    targetState: 'active' | 'trashed' | 'any' = 'trashed',
     abortRunning = false,
     releaseEnvironments = targetState === 'trashed'
   ): Promise<{ deletedIds: string[] }> {
@@ -642,7 +642,7 @@ export class AgentLifecycleService extends BaseService {
         const result = agentSessionService.deleteByIdsWithImpact(ids, {
           permanent,
           onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx,
-          ...(targetState === 'active' ? { targetState } : {})
+          ...(targetState !== 'trashed' ? { targetState } : {})
         })
         await this.finishDeletion(result.deletedIds, result.deliveryResults, [], !permanent)
         await this.removePurgedSystemWorkspaces(

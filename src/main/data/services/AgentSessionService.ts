@@ -1746,7 +1746,7 @@ export class AgentSessionService {
     ids: string[],
     options: {
       permanent?: boolean
-      targetState?: 'active' | 'trashed'
+      targetState?: 'active' | 'trashed' | 'any'
       onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
     } = {}
   ): AgentSessionBatchDeletionOutcome {
@@ -1775,7 +1775,11 @@ export class AgentSessionService {
           .where(
             and(
               inArray(sessionsTable.id, idChunk),
-              options.targetState === 'active' ? isNull(sessionsTable.deletedAt) : isNotNull(sessionsTable.deletedAt)
+              options.targetState === 'any'
+                ? undefined
+                : options.targetState === 'active'
+                  ? isNull(sessionsTable.deletedAt)
+                  : isNotNull(sessionsTable.deletedAt)
             )
           )
           .all()
