@@ -503,6 +503,22 @@ function isReferencedYamlAnchor(node: unknown, aliasSources: Set<string>): boole
   return anchor !== undefined && aliasSources.has(anchor)
 }
 
+/** True when the node or anything nested under it (keys included) anchors a referenced alias. */
+function containsReferencedYamlAnchor(node: unknown, aliasSources: Set<string>, seen = new Set<unknown>()): boolean {
+  if (!node || typeof node !== 'object' || seen.has(node) || isAlias(node)) return false
+  seen.add(node)
+  if (isReferencedYamlAnchor(node, aliasSources)) return true
+  if (isMap(node)) {
+    return node.items.some(
+      (pair) =>
+        containsReferencedYamlAnchor(pair.key, aliasSources, seen) ||
+        containsReferencedYamlAnchor(pair.value, aliasSources, seen)
+    )
+  }
+  if (isSeq(node)) return node.items.some((item) => containsReferencedYamlAnchor(item, aliasSources, seen))
+  return false
+}
+
 /** Resolves a YAML node (following aliases) to its scalar value or the node itself. */
 function resolveYamlNodeValue(node: unknown, anchors: Map<string, unknown>): unknown {
   let current = node
@@ -523,7 +539,7 @@ function resolveYamlNodeValue(node: unknown, anchors: Map<string, unknown>): unk
  * managed top-level keys Cherry used to write there, and nests any other valid
  * top-level string entry under `refs:`. A usable nested string wins on conflict,
  * a null/empty nested entry is replaced by the top-level value, and any other
- * nested value (or an anchored top-level entry still referenced by an alias)
+ * nested value (or a top-level entry whose key or value still anchors an alias)
  * is left untouched. Returns whether the document was mutated.
  */
 function healVersionedCredentialsDocument(document: Document): boolean {
@@ -552,7 +568,8 @@ function healVersionedCredentialsDocument(document: Document): boolean {
     const rawKey = (pair.key as { value?: unknown })?.value
     const key = typeof rawKey === 'string' ? rawKey : String(pair.key)
     if (key === 'version' || key === 'refs' || key === 'records') continue
-    const anchoredAndReferenced = isReferencedYamlAnchor(pair.value, aliasSources)
+    const anchoredAndReferenced =
+      containsReferencedYamlAnchor(pair.key, aliasSources) || containsReferencedYamlAnchor(pair.value, aliasSources)
     if (MANAGED_CREDENTIAL_REF_RE.test(key)) {
       if (!anchoredAndReferenced) {
         document.delete(key)

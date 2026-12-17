@@ -394,6 +394,32 @@ describe('DeepSeek Harness config transaction', () => {
     })
   })
 
+  it('keeps a top-level entry whose key node is anchored and referenced elsewhere', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\n&k USER_KEY: saved-value\nrecords:\n  copy: *k\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      USER_KEY: 'saved-value',
+      refs: { USER_KEY: 'saved-value' },
+      records: { copy: 'USER_KEY' }
+    })
+  })
+
+  it('keeps a managed entry holding an anchor referenced from records', async () => {
+    const polluted =
+      'version: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY:\n  inner: &shared sk-stale\nrecords:\n  copy: *shared\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
   it('leaves a sequence refs section untouched instead of discarding user data', async () => {
     const polluted = 'version: 1\nrefs:\n  - USER_KEY: saved-value\nUSER_KEY: sk-user\n'
     await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
