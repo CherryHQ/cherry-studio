@@ -1566,8 +1566,17 @@ export class AgentSessionMessageService {
       if (context.handoffStatus !== 'pending' || previous?.status !== 'reclaimable' || previous?.parentContextId)
         throw new Error('Message already bound; create a new input')
     }
-    const nextContextId =
-      row.contextId === null || (previous && previous.status === 'reclaimable') ? contextId : row.contextId
+    const stampedContext =
+      row.contextId === null
+        ? undefined
+        : row.contextId === row.inputContextId
+          ? previous
+          : tx
+              .select({ status: agentSessionContextTable.status })
+              .from(agentSessionContextTable)
+              .where(eq(agentSessionContextTable.id, row.contextId))
+              .get()
+    const nextContextId = row.contextId === null || stampedContext?.status === 'reclaimable' ? contextId : row.contextId
     tx.update(sessionMessagesTable)
       .set({
         inputContextId: contextId,
@@ -3549,6 +3558,14 @@ export class AgentSessionMessageService {
         defaultHandlersFor('Message', String(existingRow.id))
       )
       if (resolvedContextId && params.runtimeAnchor !== undefined) {
+        if (existingRow.contextId && params.contextId && existingRow.contextId !== params.contextId) {
+          logger.warn('Assistant context mismatch while persisting checkpoint', {
+            sessionId,
+            messageId: existingRow.id,
+            existingContextId: existingRow.contextId,
+            runtimeContextId: params.contextId
+          })
+        }
         agentSessionContextService.saveCheckpointTx(db, resolvedContextId, existingRow.id, params.runtimeAnchor)
       }
       replaceAgentSessionMessagePartsTx(db, {

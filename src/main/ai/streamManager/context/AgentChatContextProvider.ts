@@ -490,7 +490,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
             agentSessionMessageService.stampMessageContextTx(
               tx,
               validated.sessionId,
-              [validated.userMessageId, result.assistantMessageId],
+              [validated.userMessageId],
               reserved.id
             )
           }

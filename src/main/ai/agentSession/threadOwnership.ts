@@ -221,13 +221,40 @@ export interface BranchOwnershipResolution {
   readonly hasVisibleHistory: boolean
 }
 
+export type TurnBranchView =
+  | {
+      readonly kind: 'settled'
+      readonly settledHead: ProductMessageId
+      readonly hasVisibleHistory: boolean
+      readonly branchContext: ResolvedBranchContext | undefined
+    }
+  | {
+      readonly kind: 'unclaimed_pending'
+      readonly pendingAssistantId: ProductMessageId
+      readonly pendingUserId: ProductMessageId
+      readonly settledHead: ProductMessageId
+      readonly hasVisibleHistory: boolean
+      readonly branchContext: ResolvedBranchContext | undefined
+    }
+  | {
+      readonly kind: 'reserved_pending'
+      readonly pendingAssistantId: ProductMessageId
+      readonly pendingUserId: ProductMessageId
+      readonly settledHead: ProductMessageId
+      readonly hasVisibleHistory: boolean
+      readonly branchContext: ResolvedBranchContext
+    }
+
 /**
- * Step back past a newly dispatched unsubmitted turn (pending assistant reply over an unbound user
- * input) so branch ownership and handoff cutoff inspect pre-turn settled history only.
- * Keep `branchHeadId` when the pending turn already carries an explicit non-reclaimable context
- * reservation (e.g. an edit-and-resend branch stamped with its newly forked context).
+ * Inspect `branchHeadId` into a structured pre-turn view separating the current turn's live
+ * context reservation (e.g. an edit-and-resend branch) from pre-turn settled history (`settledHead`).
  */
-export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branchHeadId: string): string {
+export function inspectTurnBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  branchHeadId: string,
+  preferredKind?: RuntimeKind
+): TurnBranchView {
   const head = tx
     .select({
       role: agentSessionMessageTable.role,
@@ -240,7 +267,8 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     .limit(1)
     .get()
   if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null) {
-    return branchHeadId
+    const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, branchHeadId, preferredKind)
+    return { kind: 'settled', settledHead: asProductMessageId(branchHeadId), hasVisibleHistory, branchContext }
   }
   const parent = tx
     .select({
@@ -261,27 +289,54 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     parent.nativeInputId !== null ||
     parent.pos !== null
   ) {
-    return branchHeadId
+    const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, branchHeadId, preferredKind)
+    return { kind: 'settled', settledHead: asProductMessageId(branchHeadId), hasVisibleHistory, branchContext }
   }
+  const settledHeadId = parent.parentId ?? branchHeadId
+  const settled = resolveBranchOwnershipTx(tx, sessionId, settledHeadId, preferredKind)
   const stampedContextIds = [...new Set([head.contextId, parent.contextId].filter((id): id is string => id !== null))]
   if (stampedContextIds.length > 0) {
-    const hasLiveReservation = Boolean(
-      tx
-        .select({ id: agentSessionContextTable.id })
-        .from(agentSessionContextTable)
-        .where(
-          and(
-            eq(agentSessionContextTable.sessionId, sessionId),
-            inArray(agentSessionContextTable.id, stampedContextIds),
-            ne(agentSessionContextTable.status, 'reclaimable')
-          )
+    const rows = tx
+      .select()
+      .from(agentSessionContextTable)
+      .where(
+        and(
+          eq(agentSessionContextTable.sessionId, sessionId),
+          inArray(agentSessionContextTable.id, stampedContextIds),
+          ne(agentSessionContextTable.status, 'reclaimable')
         )
-        .limit(1)
-        .get()
-    )
-    if (hasLiveReservation) return branchHeadId
+      )
+      .all()
+    const row = [head.contextId, parent.contextId]
+      .map((id) => (id ? rows.find((candidate) => candidate.id === id) : undefined))
+      .find((candidate): candidate is AgentSessionContextRow => candidate !== undefined)
+    if (row) {
+      const durableStore = row.durableStoreId
+        ? agentSessionContextService.durableStoreTx(tx, row.durableStoreId)
+        : undefined
+      const reservedContext: ResolvedBranchContext = {
+        row,
+        context: toHarnessContext(row),
+        ...(durableStore ? { durableStore } : {})
+      }
+      return {
+        kind: 'reserved_pending',
+        pendingAssistantId: asProductMessageId(branchHeadId),
+        pendingUserId: asProductMessageId(head.parentId),
+        settledHead: asProductMessageId(settledHeadId),
+        hasVisibleHistory: settled.hasVisibleHistory,
+        branchContext: reservedContext
+      }
+    }
   }
-  return parent.parentId ?? branchHeadId
+  return {
+    kind: 'unclaimed_pending',
+    pendingAssistantId: asProductMessageId(branchHeadId),
+    pendingUserId: asProductMessageId(head.parentId),
+    settledHead: asProductMessageId(settledHeadId),
+    hasVisibleHistory: settled.hasVisibleHistory,
+    branchContext: settled.branchContext
+  }
 }
 
 /** Resolve and narrow a branch's persisted harness context into an AI-domain lifecycle state. */
@@ -321,14 +376,19 @@ export interface ExecutionTransitionInput {
   readonly branchContext: ResolvedBranchContext | undefined
   readonly branchHead: ProductMessageId
   readonly hasVisibleHistory: boolean
+  readonly unavailableContextId?: HarnessContextId
 }
 
 /** Pure transition policy deciding reuse vs. fresh-context handoff across all runtimes. */
 export function resolveExecutionTransition(input: ExecutionTransitionInput): ExecutionPlan {
-  const { target, branchContext, branchHead, hasVisibleHistory } = input
+  const { target, branchContext, branchHead, hasVisibleHistory, unavailableContextId } = input
   const cutoff = hasVisibleHistory ? branchHead : null
 
-  if (!branchContext || branchContext.context.status !== 'active') {
+  if (
+    !branchContext ||
+    branchContext.context.status !== 'active' ||
+    (unavailableContextId !== undefined && branchContext.context.id === unavailableContextId)
+  ) {
     return {
       [executionPlanProof]: true,
       kind: 'create_fresh',

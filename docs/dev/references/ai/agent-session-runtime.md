@@ -930,7 +930,7 @@ failed, `agent_session_context.native_thread_id` still records that token so the
 connection can recover from the newest driver-known state.
 
 User rows do not need a resume token. Branch resolution walks `parentId` ancestors
-along `agent_session_message.context_id` (via `resolvePreTurnBranchHeadTx` and
+along `agent_session_message.context_id` (via `inspectTurnBranchTx` and
 `resolveBranchContextTx`), rather than relying on the globally newest assistant row or
 duplicated message-level runtime tokens. An edited Pi input carries its intended
 native identity and resolves through its branch binding in `agent_session_context`,
@@ -1492,7 +1492,7 @@ existing migration below.
 `AgentSessionRuntimeService` supplies a selected product-history prefix as model-only
 `AgentRuntimeCommand.context` when a branch has a pending handoff or no previous native
 input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
-`resolvePreTurnBranchHeadTx` and `resolveExecutionTransition`). The generic
+`inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
 `readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
 `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
 input and unfinished deliveries, and retains role labels, reasoning, tool names,

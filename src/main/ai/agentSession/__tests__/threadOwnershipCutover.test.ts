@@ -38,9 +38,9 @@ import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjecti
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import {
   asProductMessageId,
+  inspectTurnBranchTx,
   resolveBranchOwnership,
-  resolveExecutionTransition,
-  resolvePreTurnBranchHeadTx
+  resolveExecutionTransition
 } from '@main/ai/agentSession/threadOwnership'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -1284,12 +1284,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         'edit'
       )
       const reserved = reserveDurableBranchTx(tx, sessionId, persisted.userMessage.id, '205', ctxBId)
-      messages.stampMessageContextTx(
-        tx,
-        sessionId,
-        [persisted.userMessage.id, persisted.assistantMessageId],
-        reserved.id
-      )
+      messages.stampMessageContextTx(tx, sessionId, [persisted.userMessage.id], reserved.id)
       contexts.saveCheckpointsTx(tx, reserved.id, [
         {
           messageId: a1.id,
@@ -1306,6 +1301,11 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       contexts.activateContextTx(tx, reserved.id, '205', { supersedeSession: false })
       return { persisted, reserved }
     })
+
+    const preTurnView = inspectTurnBranchTx(dbh.db, sessionId, edited.persisted.assistantMessageId, 'pi-durable')
+    expect(preTurnView.kind).toBe('reserved_pending')
+    expect(preTurnView.settledHead).toBe(asProductMessageId(a1.id))
+    expect(preTurnView.branchContext?.row.id).toBe(edited.reserved.id)
 
     // Connecting the pending edit-and-resend turn must select the newly forked context (thread 205), not old thread 4.
     const connected = prepareDurableBranch(sessionId, edited.persisted.assistantMessageId)
@@ -1357,13 +1357,12 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         shouldAutoNameInitialTurn: false
       })
     )
+    const turn3View = inspectTurnBranchTx(dbh.db, sessionId, turn3.assistantMessageId, 'pi-durable')
+    expect(turn3View.kind).toBe('unclaimed_pending')
+    expect(turn3View.settledHead).toBe(asProductMessageId(edited.persisted.assistantMessageId))
     const connectedTurn3 = prepareDurableBranch(sessionId, turn3.assistantMessageId)
     expect(connectedTurn3.id).toBe(edited.reserved.id)
     expect(connectedTurn3.nativeThreadId).toBe('205')
-    // Normal unstamped pending turn still steps back to pre-turn settled head (reply 2 edited).
-    expect(resolvePreTurnBranchHeadTx(dbh.db, sessionId, turn3.assistantMessageId)).toBe(
-      edited.persisted.assistantMessageId
-    )
     expect(readHistoryActions(sessionId, [turn3.userMessage.id]).get(turn3.userMessage.id)?.edit).toBeNull()
     const checkpointRow = dbh.db
       .select()
@@ -1377,16 +1376,64 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         connected
       )
     ).toBe(true)
+  })
 
-    // Detached/reclaimable stamped edit reservations still step back past the pending turn.
-    const detachedEdit = application.get('DbService').withWriteTx((tx) => {
+  it('rebuilds missing Pi Durable storage on edited turns using pre-edit settled history without falling back to prior active threads', () => {
+    const modelId: UniqueModelId = 'openai::gpt-4o'
+    const sessionId = 's-edit-rebuild-dur'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Edit Rebuild Durable', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const ctxA = contexts.activateContext(prepareDurableBranch(sessionId, rootId).id, '4', {
+      supersedeSession: false
+    }).activated
+
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: ctxA.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 1' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, ctxA.id))
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: ctxA.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: ctxA.durableStoreId!, conversationId: '4', entryId: '10' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
+    })
+    const u2 = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      contextId: ctxA.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 2 original' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u2.id, ctxA.id))
+    messages.saveMessage({
+      sessionId,
+      parentId: u2.id,
+      contextId: ctxA.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: ctxA.durableStoreId!, conversationId: '4', entryId: '20' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 2 original' }] } }
+    })
+
+    const ctxBId = uuidv7()
+    const editedTurn2 = application.get('DbService').withWriteTx((tx) => {
+      const snapshot = messages.readEditSnapshotTx(tx, sessionId, u2.id)
+      messages.replaceEditBranchTx(tx, sessionId, snapshot.plan)
       const persisted = agentChatContextProvider.persistDispatchTx(
         tx,
         {
           sessionId,
           topicId: `agent-session:${sessionId}`,
           agentId: 'ag-dur',
-          parentMessageId: turn3.assistantMessageId,
+          parentMessageId: a1.id,
           agentUpdatedAt: '1',
           agentType: 'pi-durable',
           agentName: 'Durable Agent',
@@ -1397,24 +1444,117 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
           headless: false,
           messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
           userMessageId: uuidv7(),
-          userMessageParts: [{ type: 'text', text: 'detached edit' }],
+          userMessageParts: [{ type: 'text', text: 'turn 2 edited' }],
           shouldAutoNameInitialTurn: false
         },
         undefined,
         'edit'
       )
-      const detachedCtx = reserveDurableBranchTx(tx, sessionId, persisted.userMessage.id, '206', uuidv7())
-      messages.stampMessageContextTx(
-        tx,
-        sessionId,
-        [persisted.userMessage.id, persisted.assistantMessageId],
-        detachedCtx.id
-      )
-      contexts.detachBranchTx(tx, detachedCtx.id)
-      return persisted
+      const reserved = reserveDurableBranchTx(tx, sessionId, persisted.userMessage.id, '205', ctxBId)
+      messages.stampMessageContextTx(tx, sessionId, [persisted.userMessage.id], reserved.id)
+      contexts.activateContextTx(tx, reserved.id, '205', { supersedeSession: false })
+      return { persisted, reserved }
     })
-    expect(resolvePreTurnBranchHeadTx(dbh.db, sessionId, detachedEdit.assistantMessageId)).toBe(
-      turn3.assistantMessageId
+
+    // Missing-store rebuild on Turn 2+ edit detaches ctxB, anchors replacement at a1 (not pending assistant),
+    // and keeps subsequent retries on replacement instead of falling back to ctxA (thread 4).
+    const replacement = prepareDurableBranch(
+      sessionId,
+      editedTurn2.persisted.assistantMessageId,
+      editedTurn2.reserved.id
     )
+    expect(contexts.context(editedTurn2.reserved.id).status).toBe('reclaimable')
+    expect(replacement.id).not.toBe(ctxA.id)
+    expect(replacement.id).not.toBe(editedTurn2.reserved.id)
+    expect(replacement.handoffCutoffMessageId).toBe(a1.id)
+    expect(replacement.handoffStatus).toBe('pending')
+
+    const retried = prepareDurableBranch(sessionId, editedTurn2.persisted.assistantMessageId)
+    expect(retried.id).toBe(replacement.id)
+
+    const boundReplacement = contexts.bindContext(replacement.id, '1')
+    prepareNativeSubmission(sessionId, editedTurn2.persisted.userMessage.id, boundReplacement.id)
+    new AgentSessionMessageBackend({
+      sessionId,
+      assistantMessageId: editedTurn2.persisted.assistantMessageId,
+      modelId,
+      runtimeResumeToken: () => '1',
+      contextId: () => boundReplacement.id,
+      forkAnchor: () => ({
+        checkpoint: {
+          runtime: 'pi-durable',
+          backendId: boundReplacement.durableStoreId!,
+          conversationId: '1',
+          entryId: '2'
+        }
+      })
+    }).persistAssistant({
+      finalMessage: {
+        id: editedTurn2.persisted.assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'rebuilt reply 2' }]
+      },
+      status: 'success'
+    })
+    contexts.confirmNativeAdmission(boundReplacement.id)
+
+    const reattributedUser = dbh.db
+      .select({ contextId: agentSessionMessageTable.contextId })
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, editedTurn2.persisted.userMessage.id))
+      .get()
+    const reattributedAssistant = dbh.db
+      .select({ contextId: agentSessionMessageTable.contextId })
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, editedTurn2.persisted.assistantMessageId))
+      .get()
+    const checkpointRow = dbh.db
+      .select()
+      .from(agentSessionContextCheckpointTable)
+      .where(eq(agentSessionContextCheckpointTable.messageId, editedTurn2.persisted.assistantMessageId))
+      .get()
+    expect(reattributedUser?.contextId).toBe(boundReplacement.id)
+    expect(reattributedAssistant?.contextId).toBe(boundReplacement.id)
+    expect(checkpointRow?.contextId).toBe(boundReplacement.id)
+
+    // Turn 1 edit + missing-store rebuild must have no visible prior history (handoffCutoffMessageId = null).
+    const sTurn1 = 's-edit-rebuild-turn1'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sTurn1, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Turn 1 Rebuild', orderKey: 'a1' })
+      .run()
+    const turn1Root = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sTurn1))
+    const turn1Edit = application.get('DbService').withWriteTx((tx) => {
+      const persisted = agentChatContextProvider.persistDispatchTx(
+        tx,
+        {
+          sessionId: sTurn1,
+          topicId: `agent-session:${sTurn1}`,
+          agentId: 'ag-dur',
+          parentMessageId: turn1Root,
+          agentUpdatedAt: '1',
+          agentType: 'pi-durable',
+          agentName: 'Durable Agent',
+          agentDefaultModel: modelId,
+          uniqueModelId: modelId,
+          reasoningEffort: 'default',
+          serviceTier: 'standard',
+          headless: false,
+          messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
+          userMessageId: uuidv7(),
+          userMessageParts: [{ type: 'text', text: 'turn 1 edited' }],
+          shouldAutoNameInitialTurn: false
+        },
+        undefined,
+        'edit'
+      )
+      const reserved = reserveDurableBranchTx(tx, sTurn1, persisted.userMessage.id, '1')
+      messages.stampMessageContextTx(tx, sTurn1, [persisted.userMessage.id], reserved.id)
+      return { persisted, reserved }
+    })
+    const turn1Replacement = prepareDurableBranch(sTurn1, turn1Edit.persisted.assistantMessageId, turn1Edit.reserved.id)
+    expect(turn1Replacement.handoffCutoffMessageId).toBeNull()
+    expect(turn1Replacement.handoffStatus).toBe('none')
+    expect(prepareDurableBranch(sTurn1, turn1Edit.persisted.assistantMessageId).id).toBe(turn1Replacement.id)
   })
 })
