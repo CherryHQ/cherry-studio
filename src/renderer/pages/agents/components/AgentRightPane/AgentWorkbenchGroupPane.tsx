@@ -357,6 +357,7 @@ function WorkbenchGroupPaneInner({
                   if (isNewTabKey(tab.key)) return row
                   const showAnchoredHint =
                     group === 'right' &&
+                    tab.key === activeKey &&
                     workbench.activeHint === 'terminal-dock' &&
                     workbench.hintAnchorTabKey === tab.key
                   if (!showAnchoredHint) return row
