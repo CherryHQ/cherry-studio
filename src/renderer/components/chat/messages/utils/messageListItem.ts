@@ -12,6 +12,7 @@ import {
 import { hasClearContextPart } from '@shared/data/types/uiParts'
 
 import type { MessageListItem } from '../types'
+import { scheduledRunFromParts } from './scheduledRunReport'
 
 export interface MessageListItemContext {
   assistantId?: string
@@ -68,7 +69,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     ...((metadata.wakeupKind ?? metadata.delivery?.wakeupKind)
       ? { wakeupKind: metadata.wakeupKind ?? metadata.delivery?.wakeupKind }
       : {}),
-    scheduledRunReport: metadata.scheduledRunReport,
+    scheduledRunReport: scheduledRunFromParts(message.parts),
     turnOrigin: metadata.turnOrigin
   }
 }

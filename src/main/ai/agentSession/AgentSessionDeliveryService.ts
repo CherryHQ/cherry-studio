@@ -6,7 +6,7 @@ import type { CreateAgentSessionInput } from '@data/services/AgentSessionService
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
+import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -48,7 +48,6 @@ export type AcceptSessionDeliveryInput = {
   senderAgentId: string
   senderSessionId: string
   receiverSessionId: string
-  content: string
   replyPolicy?: 'none' | 'completion'
   wakeupKind?: 'mcp-task' | 'mcp-events'
   autoApproveHeadlessTools?: boolean
@@ -58,7 +57,7 @@ export type AcceptSessionDeliveryInput = {
   onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
   /** Marks a scheduled task run's report; its relay turn streams to the task's channels. */
   scheduledRun?: AgentSessionScheduledRun
-}
+} & DeliveryPayload
 
 export type CreateSessionDeliveryInput = {
   delegation?: true
@@ -68,10 +67,9 @@ export type CreateSessionDeliveryInput = {
   sessionName: string
   workspace: CreateAgentSessionInput['workspace']
   environmentId?: string | null
-  content: string
   replyPolicy?: 'none' | 'completion'
   scheduledRun?: AgentSessionScheduledRun
-}
+} & DeliveryPayload
 
 @Injectable('AgentSessionDeliveryService')
 @ServicePhase(Phase.WhenReady)

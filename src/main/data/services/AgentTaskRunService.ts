@@ -25,6 +25,7 @@ import {
 } from 'drizzle-orm'
 
 import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import {
   AGENT_TASK_RUN_CONTEXT_SOURCES,
@@ -48,6 +49,7 @@ import {
   isActiveAgentTaskRunStatus
 } from '@shared/data/api/schemas/agentTaskRuns'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 
 const AGENT_TASK_TYPE = 'agent.task'
 
@@ -215,6 +217,18 @@ function toRunRecord(row: {
   return { ...row.run, cancelRequested: pending, cancelRequestedAt: pending ? row.cancelRequestedAt : null }
 }
 
+export function taskReadModelEffects(
+  entityIds: string[],
+  kind: 'membership' | 'projection' = 'projection'
+): DataApiDataChangeEffect[] {
+  return [
+    { endpoint: '/agent-tasks', kind, entityIds },
+    { endpoint: '/agents/:agentId/tasks', kind, entityIds },
+    { endpoint: '/agent-tasks/:taskId', entityIds },
+    { endpoint: '/agents/:agentId/tasks/:taskId', entityIds }
+  ]
+}
+
 export class AgentTaskRunService {
   /** Record an enqueued run. A job that already has a record keeps it. */
   recordQueuedTx(tx: DbOrTx, facts: AgentTaskRunJobFacts): void {
@@ -313,6 +327,24 @@ export class AgentTaskRunService {
       .run()
   }
 
+  /** Read the delivered report link recorded for a run, if any. */
+  getReportDeliveryTx(
+    tx: DbOrTx,
+    runId: string
+  ): { reportSessionId: string | null; reportMessageId: string | null } | null {
+    return (
+      tx
+        .select({
+          reportSessionId: agentTaskRunTable.reportSessionId,
+          reportMessageId: agentTaskRunTable.reportMessageId
+        })
+        .from(agentTaskRunTable)
+        .where(eq(agentTaskRunTable.id, runId))
+        .limit(1)
+        .all()[0] ?? null
+    )
+  }
+
   /** Link a run to the delivery that carries its report, in the transaction that accepts it. */
   recordReportAcceptedTx(tx: DbOrTx, runId: string, report: { sessionId: string; messageId: string }): void {
     tx.update(agentTaskRunTable)
@@ -324,6 +356,14 @@ export class AgentTaskRunService {
   /** Settle a run's report once its relay turn ends, or as undelivered when its delivery was not accepted. */
   recordReportOutcomeTx(tx: DbOrTx, runId: string, report: 'relayed' | 'relay-failed' | 'undelivered'): void {
     tx.update(agentTaskRunTable).set({ report }).where(eq(agentTaskRunTable.id, runId)).run()
+  }
+
+  /** Publish task and run-log projections after a run record or report state commits. */
+  notifyRunChange(taskId: string, runId: string, kind: 'membership' | 'projection'): void {
+    notifyDataApiDataChange([
+      ...taskReadModelEffects([taskId]),
+      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [runId] }
+    ])
   }
 
   /**

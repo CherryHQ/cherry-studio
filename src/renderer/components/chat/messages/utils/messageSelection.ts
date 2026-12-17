@@ -8,6 +8,18 @@ import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/me
 
 import type { MessageListItem } from '../types'
 import { createMessageExportView } from './messageListItem'
+import { getScheduledRunReport } from './scheduledRunReport'
+
+function getExportableSelectedMessageIds(
+  messageIds: readonly string[],
+  orderedMessages: readonly MessageListItem[]
+): string[] {
+  const messageById = new Map(orderedMessages.map((message) => [message.id, message]))
+  return getOrderedSelectedMessageIds(messageIds, orderedMessages).filter((messageId) => {
+    const message = messageById.get(messageId)
+    return !message || !getScheduledRunReport(message)
+  })
+}
 
 export function getOrderedSelectedMessageIds(
   messageIds: readonly string[],
@@ -34,7 +46,7 @@ export function createSelectedMessageExportViews(
     partsByMessageId
   )
 
-  return getOrderedSelectedMessageIds(messageIds, orderedMessages)
+  return getExportableSelectedMessageIds(messageIds, orderedMessages)
     .map((messageId) => {
       const message = messageById.get(messageId)
       if (!message) return null
@@ -52,7 +64,7 @@ export function getSelectedMessagesPlainText(
   orderedMessages: readonly MessageListItem[],
   partsByMessageId: MessagePartRows
 ): string {
-  return getOrderedSelectedMessageIds(messageIds, orderedMessages)
+  return getExportableSelectedMessageIds(messageIds, orderedMessages)
     .map((messageId) =>
       getComposerTextFromParts(messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []))
     )
@@ -65,7 +77,7 @@ export function getSelectedMessagesRichClipboardContent(
   orderedMessages: readonly MessageListItem[],
   partsByMessageId: MessagePartRows
 ): ComposerRichClipboardContent | null {
-  const partGroups = getOrderedSelectedMessageIds(messageIds, orderedMessages).map((messageId) =>
+  const partGroups = getExportableSelectedMessageIds(messageIds, orderedMessages).map((messageId) =>
     messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? [])
   )
 

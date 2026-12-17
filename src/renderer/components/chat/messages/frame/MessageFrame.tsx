@@ -10,9 +10,9 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { classNames, cn } from '@renderer/utils/style'
-import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
+import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
 import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
@@ -21,6 +21,7 @@ import MessageImageBlock from '../blocks/MessageImageBlock'
 import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePartsContext'
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
 import MessageTimelineMarker from '../blocks/MessageTimelineMarker'
+import { ScheduledRunReportCard } from '../blocks/ScheduledRunReportCard'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
@@ -33,7 +34,7 @@ import {
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
-import { formatScheduledRunReportLabel, getScheduledRunReport } from '../utils/scheduledRunReport'
+import { getScheduledRunReport } from '../utils/scheduledRunReport'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -356,7 +357,13 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
       {scheduledRun ? (
-        <ScheduledRunReportMarker message={message} delivery={message.delivery} scheduledRun={scheduledRun} />
+        <ScheduledRunReportCard
+          message={message}
+          delivery={message.delivery}
+          scheduledRun={scheduledRun}
+          reportText={getScheduledRunReportPart(messageParts)?.data.report}
+          footer={<UserMessageNotice message={message} />}
+        />
       ) : mcpWakeup ? (
         <div className="flex w-full flex-col items-center">
           <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
@@ -438,52 +445,6 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
       <Button variant="ghost" size="sm" onClick={() => editUnsentMessage(message)}>
         {t('agent.unsent_message.edit')}
       </Button>
-    </div>
-  )
-}
-
-/** A task run's report is written for the Agent, so the user sees only this marker and the relay reply. */
-const ScheduledRunReportMarker: FC<{
-  message: MessageListItem
-  /** Absent on a forked copy, which keeps only the report's run. */
-  delivery: MessageListItem['delivery']
-  scheduledRun: AgentSessionScheduledRun
-}> = ({ message, delivery, scheduledRun }) => {
-  const { t } = useTranslation()
-  const { navigateToRoute } = useMessageListActions()
-  const failed = delivery?.status === 'failed' || delivery?.outcome === 'failed'
-  const label = formatScheduledRunReportLabel(t, scheduledRun, delivery?.senderSnapshot?.sessionName)
-  return (
-    <div data-testid="scheduled-run-report-marker" className="my-1 flex w-full flex-col items-center">
-      <div className="flex w-full min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <span aria-hidden className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
-        <span className="min-w-0 truncate">{label}</span>
-        {failed && (
-          <Tooltip content={delivery?.error?.message ?? label}>
-            <Badge
-              variant="outline"
-              className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
-              {t('agent.session_delivery.status.failed')}
-            </Badge>
-          </Tooltip>
-        )}
-        {navigateToRoute && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0"
-            onClick={() =>
-              void navigateToRoute({
-                path: '/app/scheduled-tasks',
-                query: { taskId: scheduledRun.taskId, runId: scheduledRun.runId }
-              })
-            }>
-            {t('agent.session_delivery.scheduled_run.open')}
-          </Button>
-        )}
-        <span aria-hidden className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
-      </div>
-      <UserMessageNotice message={message} />
     </div>
   )
 }

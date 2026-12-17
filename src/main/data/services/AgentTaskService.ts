@@ -16,7 +16,7 @@ import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { type AgentTaskRunRecord, agentTaskRunService, taskReadModelEffects } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -38,7 +38,7 @@ import {
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
-import type { CursorPaginationResponse, DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
+import type { CursorPaginationResponse, ListOptions } from '@shared/data/api/types'
 
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES, HEARTBEAT_PROMPT_SENTINEL } from './agentTaskDefaults'
 
@@ -199,18 +199,6 @@ function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['statu
     return 'completed'
   if (!snapshot.enabled) return 'paused'
   return 'active'
-}
-
-function taskReadModelEffects(
-  entityIds: string[],
-  kind: 'membership' | 'projection' = 'projection'
-): DataApiDataChangeEffect[] {
-  return [
-    { endpoint: '/agent-tasks', kind, entityIds },
-    { endpoint: '/agents/:agentId/tasks', kind, entityIds },
-    { endpoint: '/agent-tasks/:taskId', entityIds },
-    { endpoint: '/agents/:agentId/tasks/:taskId', entityIds }
-  ]
 }
 
 export class AgentTaskService {
@@ -377,10 +365,7 @@ export class AgentTaskService {
 
   /** Publish task and run-log projections together: membership on enqueue, projection on state changes. */
   notifyRunChange(taskId: string, jobId: string, kind: 'membership' | 'projection'): void {
-    notifyDataApiDataChange([
-      ...taskReadModelEffects([taskId]),
-      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [jobId] }
-    ])
+    agentTaskRunService.notifyRunChange(taskId, jobId, kind)
   }
 
   listWorkspaceReferencesTx(tx: DbOrTx, workspaceId: string): AgentWorkspaceReferenceItem[] {

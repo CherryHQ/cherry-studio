@@ -13,7 +13,8 @@ const HIDDEN_PART_TYPES = new Set([
   'data-citation',
   'data-agent-task-event',
   'data-knowledge-scope',
-  'data-clear'
+  'data-clear',
+  'data-scheduled-run-report'
 ])
 
 const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([

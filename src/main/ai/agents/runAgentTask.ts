@@ -47,6 +47,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 const logger = loggerService.withContext('runAgentTask')
 
@@ -387,13 +388,14 @@ function deliverReport(params: {
 }): void {
   const { agentId, runSession, boundSessionId, report, scheduledRun } = params
   const delivery = application.get('AgentSessionDeliveryService')
+  const part = createScheduledRunReportPart({ ...scheduledRun, report: report.trim() })
   try {
     if (boundSessionId) {
       delivery.accept({
         senderAgentId: agentId,
         senderSessionId: runSession.id,
         receiverSessionId: boundSessionId,
-        content: report,
+        parts: [part],
         replyPolicy: 'none',
         scheduledRun
       })
@@ -405,7 +407,7 @@ function deliverReport(params: {
       sessionName: `${params.taskName} · ${formatFireTime(scheduledRun.firedAt)}`,
       workspace: { type: 'shared', workspaceId: runSession.workspaceId },
       environmentId: runSession.environmentId ?? null,
-      content: report,
+      parts: [part],
       replyPolicy: 'none',
       scheduledRun
     })
@@ -420,6 +422,7 @@ function deliverReport(params: {
       application
         .get('DbService')
         .withWriteTx((tx) => agentTaskRunService.recordReportOutcomeTx(tx, scheduledRun.runId, 'undelivered'))
+      agentTaskRunService.notifyRunChange(scheduledRun.taskId, scheduledRun.runId, 'projection')
     } catch (auditError) {
       logger.warn('Failed to record the undelivered task run report', { runId: scheduledRun.runId, error: auditError })
     }

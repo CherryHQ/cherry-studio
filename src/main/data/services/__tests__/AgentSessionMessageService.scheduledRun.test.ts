@@ -3,12 +3,14 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: vi.fn() }))
 
@@ -76,18 +78,62 @@ describe('AgentSessionMessageService scheduled run reports', () => {
       senderAgentId: 'agent-a',
       senderSessionId: 'run-session',
       receiverSessionId: 'bound',
-      content: 'PR #12 needs your review.',
+      parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })],
       replyPolicy: 'none',
       scheduledRun
     })
   }
 
-  // AC4: the report is a durable delivery that names its run, linked from the run's audit record.
-  it('marks a report delivery with its run and links the run audit to it in one write', () => {
+  // AC4: the report is a durable delivery stored as a typed part and linked to the run audit atomically.
+  it('marks a report delivery with its run, persists data-scheduled-run-report, and links the audit in one write', () => {
+    vi.mocked(notifyDataApiDataChange).mockClear()
     const report = acceptReport()
 
     expect(report.delivery).toMatchObject({ scheduledRun, replyPolicy: 'none', status: 'accepted' })
+    expect(report.data.parts).toEqual([
+      {
+        type: 'data-scheduled-run-report',
+        data: { ...scheduledRun, report: 'PR #12 needs your review.' }
+      }
+    ])
     expect(auditRow()).toMatchObject({ report: 'pending', reportSessionId: 'bound', reportMessageId: report.id })
+    expect(notifyDataApiDataChange).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          endpoint: '/agents/:agentId/tasks/:taskId/logs',
+          kind: 'projection',
+          routeParams: { taskId: 'task-1' },
+          entityIds: ['run-1']
+        })
+      ])
+    )
+  })
+
+  it('rejects unsupported part types on delivery acceptance', () => {
+    expect(() =>
+      agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'run-session',
+        receiverSessionId: 'bound',
+        parts: [{ type: 'data-clear', data: {} }] as never
+      })
+    ).toThrow(
+      expect.objectContaining({
+        message: 'Request validation failed',
+        details: { fieldErrors: { parts: ['unsupported delivery part type: data-clear'] } }
+      })
+    )
+  })
+
+  it('is idempotent when replaying acceptSessionDelivery for the same runId', () => {
+    const first = acceptReport()
+    vi.mocked(notifyDataApiDataChange).mockClear()
+
+    const replay = acceptReport()
+
+    expect(replay.id).toBe(first.id)
+    expect(agentSessionMessageService.listSessionMessages('bound').items.map((m) => m.id)).toEqual([first.id])
+    expect(notifyDataApiDataChange).not.toHaveBeenCalled()
   })
 
   // Catches a report reaching a conversation that moved to another Agent or task while the run was running.
@@ -115,16 +161,17 @@ describe('AgentSessionMessageService scheduled run reports', () => {
   })
 
   // AC7: one ordinary conversation of the Agent, in the run's workspace, whose first message is the report.
-  it('creates one ordinary conversation in the run workspace for a new-session report', () => {
-    const created = agentSessionMessageService.createSessionWithDelivery({
+  it('creates one ordinary conversation in the run workspace for a new-session report and replays idempotently', () => {
+    const input = {
       senderAgentId: 'agent-a',
       senderSessionId: 'run-session',
       sessionName: 'Digest · 2026-12-14 16:00',
-      workspace: { type: 'shared', workspaceId: 'ws-run' },
-      content: 'PR #12 needs your review.',
-      replyPolicy: 'none',
+      workspace: { type: 'shared' as const, workspaceId: 'ws-run' },
+      parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })],
+      replyPolicy: 'none' as const,
       scheduledRun
-    })
+    }
+    const created = agentSessionMessageService.createSessionWithDelivery(input)
 
     const session = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, created.session.id)).get()
     expect(session).toMatchObject({ type: 'conversation', taskId: null, agentId: 'agent-a', workspaceId: 'ws-run' })
@@ -133,11 +180,24 @@ describe('AgentSessionMessageService scheduled run reports', () => {
       created.message.id
     ])
     expect(created.message.delivery).toMatchObject({ scheduledRun, replyPolicy: 'none' })
+    expect(created.message.data.parts).toEqual([
+      {
+        type: 'data-scheduled-run-report',
+        data: { ...scheduledRun, report: 'PR #12 needs your review.' }
+      }
+    ])
     expect(auditRow()).toMatchObject({
       report: 'pending',
       reportSessionId: created.session.id,
       reportMessageId: created.message.id
     })
+
+    vi.mocked(notifyDataApiDataChange).mockClear()
+    const replayed = agentSessionMessageService.createSessionWithDelivery(input)
+    expect(replayed.session.id).toBe(created.session.id)
+    expect(replayed.message.id).toBe(created.message.id)
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(3)
+    expect(notifyDataApiDataChange).not.toHaveBeenCalled()
   })
 
   function relay(status: 'success' | 'error') {
@@ -158,8 +218,9 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     ['a relay turn that succeeds', 'success', 'relayed'],
     ['a relay turn that fails', 'failed', 'relay-failed'],
     ['a stopped relay turn', 'interrupted', 'relayed']
-  ] as const)('settles the report state with %s', (_case, outcome, expected) => {
+  ] as const)('settles the report state with %s and publishes run invalidation', (_case, outcome, expected) => {
     const report = relay(outcome === 'success' ? 'success' : 'error')
+    vi.mocked(notifyDataApiDataChange).mockClear()
 
     agentSessionMessageService.finalizeSessionDelivery({
       requestSessionId: 'bound',
@@ -169,14 +230,35 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     })
 
     expect(auditRow()?.report).toBe(expected)
+    expect(notifyDataApiDataChange).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          endpoint: '/agents/:agentId/tasks/:taskId/logs',
+          kind: 'projection',
+          routeParams: { taskId: 'task-1' },
+          entityIds: ['run-1']
+        })
+      ])
+    )
   })
 
-  it('records a report whose relay could not start as failed', () => {
+  it('records a report whose relay could not start as failed and publishes run invalidation', () => {
     const report = acceptReport()
+    vi.mocked(notifyDataApiDataChange).mockClear()
 
     agentSessionMessageService.failSessionDelivery(report, { code: 'TARGET_UNAVAILABLE', message: 'No model' })
 
     expect(auditRow()?.report).toBe('relay-failed')
+    expect(notifyDataApiDataChange).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          endpoint: '/agents/:agentId/tasks/:taskId/logs',
+          kind: 'projection',
+          routeParams: { taskId: 'task-1' },
+          entityIds: ['run-1']
+        })
+      ])
+    )
   })
 
   it.each([
@@ -190,7 +272,7 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     expect(auditRow()?.report).toBe('relay-failed')
   })
 
-  // Reports show only as markers, so search must not surface their text, forked copies included.
+  // Reports show only as markers by default, so search must not surface their text, forked copies included.
   it('keeps reports and their forked copies out of message search', () => {
     acceptReport()
     agentSessionMessageService.saveMessage({
@@ -199,7 +281,7 @@ describe('AgentSessionMessageService scheduled run reports', () => {
         id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091',
         role: 'user',
         status: 'success',
-        data: { parts: [{ type: 'text', text: 'PR #12 needs your review.' }], scheduledRunReport: scheduledRun }
+        data: { parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })] }
       }
     })
     agentSessionMessageService.saveMessage({

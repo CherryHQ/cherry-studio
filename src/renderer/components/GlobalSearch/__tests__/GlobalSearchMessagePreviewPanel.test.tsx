@@ -89,13 +89,16 @@ vi.mock('@renderer/components/chat/messages/frame/MessageContent', () => ({
   )
 }))
 
-vi.mock('@renderer/components/chat/messages/utils/messageListItem', () => ({
-  toMessageListItem: (message: any) => ({
-    ...message,
-    delivery: message.metadata?.delivery,
-    scheduledRunReport: message.metadata?.scheduledRunReport
-  })
-}))
+vi.mock('@renderer/components/chat/messages/utils/messageListItem', async () => {
+  const { scheduledRunFromParts } = await import('@renderer/components/chat/messages/utils/scheduledRunReport')
+  return {
+    toMessageListItem: (message: any) => ({
+      ...message,
+      delivery: message.metadata?.delivery,
+      scheduledRunReport: scheduledRunFromParts(message.parts)
+    })
+  }
+})
 
 vi.mock('@renderer/components/VirtualList', async () => {
   const { useImperativeHandle } = await import('react')
@@ -513,12 +516,12 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     expect(screen.queryByText('User')).not.toBeInTheDocument()
   })
 
-  // The conversation hides a report behind its marker, so the preview must not show its text either.
+  // The conversation collapses a report behind its marker, so the preview shows only its marker too.
   it.each([
     ['delivered report', { delivery: { scheduledRun: REPORT_RUN } }],
     [
       'forked copy of a report',
-      { data: { parts: [{ type: 'text', text: 'raw report' }], scheduledRunReport: REPORT_RUN } }
+      { data: { parts: [{ type: 'data-scheduled-run-report', data: { ...REPORT_RUN, report: 'raw report' } }] } }
     ]
   ])('previews a %s as its marker instead of its text', async (_case, fields) => {
     mocks.topicPages = []
@@ -529,7 +532,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
             ...createSessionMessage(),
             id: 'report-message',
             role: 'user',
-            data: { parts: [{ type: 'text', text: 'raw report' }] },
+            data: { parts: [{ type: 'data-scheduled-run-report', data: { ...REPORT_RUN, report: 'raw report' } }] },
             ...fields
           },
           createSessionMessage()

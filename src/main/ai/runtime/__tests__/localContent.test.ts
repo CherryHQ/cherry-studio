@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { t } from '@main/i18n'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import { acpContent } from '../acp/acpContent'
 import { localContent } from '../localContent'
@@ -48,17 +49,18 @@ describe('localContent and acpContent', () => {
   describe('localContent', () => {
     // A local Agent relaying a task run's report gets the same host framing as built-in runtimes.
     it('frames a session delivery with its host-authored envelope', async () => {
+      const scheduledRun = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
       const result = await localContent(
         {
           message: {
             id: 'report-1',
-            data: { parts: [{ type: 'text', text: 'PR #12 needs your review.' }] },
+            data: { parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })] },
             delivery: {
               sender: { agentId: 'agent-a', sessionId: 'run-session' },
               receiver: { agentId: 'agent-a', sessionId: 'bound' },
               inReplyTo: null,
               outcome: null,
-              scheduledRun: { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+              scheduledRun
             }
           }
         } as unknown as AgentRuntimeUserInput,

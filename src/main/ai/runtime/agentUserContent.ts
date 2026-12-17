@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { defangSystemReminderTags } from '@main/ai/untrustedContent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { isScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 export function withAgentContext(
   message: AgentSessionMessageEntity,
@@ -23,7 +24,7 @@ export function withAgentContext(
  */
 export function buildAgentUserContent(message: AgentSessionMessageEntity, context?: CherryMessagePart[]): string {
   message = withAgentContext(message, context)
-  const text = extractMessageText(message)
+  const text = extractAgentMessageText(message.data?.parts)
   const content = appendAgentAttachmentPaths(text, extractAttachments(message))
   return wrapAgentSessionDeliveryContent(message, content)
 }
@@ -42,10 +43,10 @@ export function appendAgentAttachmentPaths(
   return text.trim() ? `${text}\n\n${section}` : section
 }
 
-// The user sees only a marker for the report, so the relay reply is what they read.
+// The user sees the report collapsed behind a marker by default, so the relay reply is what they read.
 const SCHEDULED_RUN_REPORT_NOTICE =
   `[SCHEDULED TASK REPORT: A background run of your scheduled task sent this report. ` +
-  `The user does not see the report; tell them what it means for them.]`
+  `The raw report stays collapsed by default; tell the user what it means for them.]`
 
 /** Preserve trusted routing metadata while isolating model-authored cross-Session content. */
 export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEntity, content: string): string {
@@ -76,13 +77,17 @@ export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEnti
   ].join('\n')
 }
 
-function extractMessageText(message: AgentSessionMessageEntity): string {
-  return (
-    message.data?.parts
-      ?.filter((part): part is { type: 'text'; text: string } => part.type === 'text' && 'text' in part)
-      .map((part) => part.text)
-      .join('\n') ?? ''
-  )
+/** Extract model-visible text from message parts, including structured scheduled run reports. */
+export function extractAgentMessageText(parts: readonly CherryMessagePart[] | undefined): string {
+  const segments: string[] = []
+  for (const part of parts ?? []) {
+    if (part.type === 'text' && 'text' in part) {
+      segments.push(part.text)
+    } else if (isScheduledRunReportPart(part)) {
+      segments.push(part.data.report)
+    }
+  }
+  return segments.join('\n')
 }
 
 /** Original names and absolute local paths of composer attachments. */

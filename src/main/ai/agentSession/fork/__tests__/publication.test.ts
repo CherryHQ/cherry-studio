@@ -555,12 +555,16 @@ describe('Agent fork publication', () => {
     expect(agentSessionMessageService.getSessionMessage(sessionId, messageId).data.parts).toEqual(parts)
   })
 
-  // Catches a forked conversation showing a task run's report as a plain user message once its delivery is dropped.
-  it('keeps the report marker of a relayed task run report in the forked copy', async () => {
+  // Catches a forked conversation losing a task run's report part once its delivery envelope is dropped.
+  it('keeps the report marker part of a relayed task run report in the forked copy', async () => {
     const scheduledRun = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const reportPart = {
+      type: 'data-scheduled-run-report' as const,
+      data: { ...scheduledRun, report: 'PR #12 needs review.' }
+    }
     const report = agentSessionMessageService.saveMessage({
       sessionId,
-      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'PR #12 needs review.' }] } }
+      message: { role: 'user', status: 'success', data: { parts: [reportPart] } }
     })
     dbh.db
       .update(agentSessionMessageTable)
@@ -596,10 +600,7 @@ describe('Agent fork publication', () => {
 
     const copy = agentSessionMessageService.listSessionMessages(childId).items.find((item) => item.role === 'user')!
     expect(copy.delivery).toBeNull()
-    expect(copy.data).toMatchObject({
-      scheduledRunReport: scheduledRun,
-      parts: [{ type: 'text', text: 'PR #12 needs review.' }]
-    })
+    expect(copy.data.parts).toEqual([reportPart])
   })
 
   // Editing must never append the replacement to the old native prompt or partially delete a turn.

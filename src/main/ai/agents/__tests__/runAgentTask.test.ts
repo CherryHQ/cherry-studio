@@ -78,7 +78,7 @@ vi.mock('@data/services/AgentService', () => ({
 }))
 vi.mock('@main/ai/agents/taskRunSession', () => ({ openTaskRunSession: mockOpenRunSession }))
 vi.mock('@data/services/AgentTaskRunService', () => ({
-  agentTaskRunService: { recordRunSessionTx: vi.fn(), recordReportOutcomeTx: vi.fn() }
+  agentTaskRunService: { recordRunSessionTx: vi.fn(), recordReportOutcomeTx: vi.fn(), notifyRunChange: vi.fn() }
 }))
 vi.mock('@data/services/JobScheduleService', () => ({
   jobScheduleService: { getById: vi.fn(), getByIdTx: vi.fn() }
@@ -104,6 +104,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { readHeartbeat } from '@main/ai/agents/heartbeat'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import type * as AgentDataDirectoryModule from '../agentDataDirectory'
 import { runAgentTask } from '../runAgentTask'
@@ -604,13 +605,14 @@ describe('runAgentTask', () => {
     it('delivers the report of an existing-session run to the bound conversation', async () => {
       await completeRun(result('PR #12 needs your review.'), 'bound-1')
 
+      const scheduledRun = { taskId: 's1', taskName: 'daily-summary', runId: 'j1', firedAt }
       expect(mockAcceptDelivery).toHaveBeenCalledWith({
         senderAgentId: 'a1',
         senderSessionId: 'sess-new',
         receiverSessionId: 'bound-1',
-        content: 'PR #12 needs your review.',
+        parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })],
         replyPolicy: 'none',
-        scheduledRun: { taskId: 's1', taskName: 'daily-summary', runId: 'j1', firedAt }
+        scheduledRun
       })
       expect(mockAcceptWithNewSession).not.toHaveBeenCalled()
     })
@@ -619,15 +621,16 @@ describe('runAgentTask', () => {
     it('delivers the report of a new-session run to a new conversation in the run workspace', async () => {
       await completeRun(result('PR #12 needs your review.'), null)
 
+      const scheduledRun = { taskId: 's1', taskName: 'daily-summary', runId: 'j1', firedAt }
       expect(mockAcceptWithNewSession).toHaveBeenCalledWith({
         senderAgentId: 'a1',
         senderSessionId: 'sess-new',
         sessionName: expect.stringMatching(/^daily-summary · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
         workspace: { type: 'shared', workspaceId: 'ws-1' },
         environmentId: 'env-1',
-        content: 'PR #12 needs your review.',
+        parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })],
         replyPolicy: 'none',
-        scheduledRun: { taskId: 's1', taskName: 'daily-summary', runId: 'j1', firedAt }
+        scheduledRun
       })
       expect(mockAcceptDelivery).not.toHaveBeenCalled()
     })
@@ -661,6 +664,7 @@ describe('runAgentTask', () => {
         summary: 'Checked 3 PRs.'
       })
       expect(agentTaskRunService.recordReportOutcomeTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'undelivered')
+      expect(agentTaskRunService.notifyRunChange).toHaveBeenCalledWith('s1', 'j1', 'projection')
     })
   })
 

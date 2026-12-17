@@ -190,23 +190,28 @@ A final reply that is still not a valid result keeps its text as the report and
 stores no summary.
 
 A completed run with a report delivers it as a [cross-session delivery](#cross-session-delivery)
-from the run session, with `replyPolicy: 'none'` and a `scheduledRun` envelope
-discriminator naming the task, the run and the fire time. An existing-session run
-delivers to its bound conversation. A new-session run creates one ordinary conversation
-of the Agent, named after the task and the fire time, that references the run
-session's workspace and environment; the delivery is its first message. A null report
-or an empty final reply delivers nothing, and so does every run that did not
-complete. The receiving Agent relays the report in one turn. The renderer shows the
-delivery as a one-line marker linked to the run record, never the report text, and
-global search leaves reports out.
+from the run session, with `replyPolicy: 'none'`, a `scheduledRun` envelope
+discriminator naming the task, the run and the fire time, and a structured
+`data-scheduled-run-report` part carrying the report text and run snapshot.
+Acceptance is idempotent per `runId` while the delivery row persists, so crash
+replay before job finalization returns the existing delivery without creating
+a second report or conversation. An existing-session run delivers to its bound
+conversation. A new-session run creates one ordinary conversation of the Agent,
+named after the task and the fire time, that references the run session's
+workspace and environment; the delivery is its first message. A null report or an
+empty final reply delivers nothing, and so does every run that did not complete.
+The receiving Agent relays the report in one turn. The renderer shows the delivery
+as a default-collapsed one-line marker linked to the run record that users can
+click to expand and inspect the raw report; global search and message exports leave
+reports out.
 
 The run's audit row links the delivery in the transaction that accepts it
-(`report: 'pending'`) and settles with the relay turn: `relayed` when the turn succeeds
+(`report: 'pending'`), settles with the relay turn (`relayed` when the turn succeeds
 or is stopped or interrupted, because the report already reached the conversation,
 and `relay-failed` when the turn fails, when the relay failed admission, or when the
-conversation or its Agent is deleted before the relay. A report whose delivery is not
-accepted is
-`undelivered` and stays only in the run session. Channels
+conversation or its Agent is deleted before the relay), and publishes run read-model
+invalidation when acceptance or settlement commits. A report whose delivery is not
+accepted is `undelivered` and stays only in the run session. Channels
 the task subscribes for its Agent receive the relay reply; the run's own stream
 reaches no channel. A run failure still sends the `[Task failed]` notice.
 
@@ -636,10 +641,15 @@ reply policy, optional display snapshots, result provenance, outcome, error, and
 timestamp live in the Main-authored `delivery` JSON. Names are display-only snapshots and never
 participate in routing or authorization.
 
-A scheduled task run's report also carries `scheduledRun` (`taskId`, `runId`,
-`firedAt`) in the envelope. Main frames it for the receiver as a report the user does
-not see, so the relay reply is what the user reads; the renderer reads the same
-field for its marker, so the marker survives deletion of the run session.
+Cross-session delivery accepts constrained `DeliveryPayload` inputs (plain `text`,
+`file`, or structured `data-scheduled-run-report` parts) while keeping envelope
+routing, role, and lifecycle columns main-authored. A scheduled task run's report
+carries `scheduledRun` (`taskId`, `taskName`, `runId`, `firedAt`) in the envelope
+and persists a `data-scheduled-run-report` part in `data.parts`. Main extracts its
+report text into the runtime prompt for the receiver while global search FTS and
+message exports naturally exclude non-`text` data parts, and the renderer keeps
+the raw report collapsed behind a clickable marker even after a fork strips
+live `delivery` metadata.
 
 Completion requests also retain a Main-private `deliveryReplyAnchor` in message
 data. Results and failure replies append to that sending branch's tip even if the
@@ -807,8 +817,8 @@ that only the metadata is host-authored while the body is untrusted. Literal `sy
 are defanged without otherwise rewriting model-authored Unicode content. The envelope is
 informational context, not authority: database metadata remains the source of truth, and the random
 boundary prevents model text that imitates an envelope from changing trusted routing fields. A
-scheduled run report adds a host-authored line telling the receiver that the user does not see the
-report.
+scheduled run report adds a host-authored line telling the receiver that the raw
+report stays collapsed by default and asking it to tell the user what it means.
 
 ## Starting the next runtime turn
 

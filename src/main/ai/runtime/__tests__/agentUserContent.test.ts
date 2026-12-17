@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import { buildAgentUserContent } from '../agentUserContent'
 
@@ -40,12 +41,12 @@ describe('buildAgentUserContent', () => {
     outcome: null
   }
 
-  // AC4: the receiver relays a report the user never sees, so it is told what the delivery is.
-  it('frames a scheduled run report with its run and asks the receiver to relay it', () => {
+  // AC4: the receiver relays a report whose raw text stays collapsed by default.
+  it('frames a scheduled run report part with its run and asks the receiver to relay it', () => {
     const scheduledRun = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
     const content = buildAgentUserContent({
       id: 'report-1',
-      data: { parts: [{ type: 'text', text: 'PR #12 needs your review.' }] },
+      data: { parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })] },
       delivery: { ...delivery, scheduledRun }
     } as unknown as AgentSessionMessageEntity)
 

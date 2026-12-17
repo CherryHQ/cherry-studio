@@ -1,6 +1,8 @@
+import type { FileUIPart, TextUIPart } from 'ai'
 import * as z from 'zod'
 
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
+import type { ScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 export const AgentSessionDeliveryStatusSchema = z.enum(['accepted', 'delivering', 'consumed', 'failed'])
 export type AgentSessionDeliveryStatus = z.infer<typeof AgentSessionDeliveryStatusSchema>
@@ -90,3 +92,11 @@ export const SESSION_DELIVERIES_TOOL_NAME = 'session_deliveries'
 export const SESSION_SEND_TOOL_NAME = 'session_send'
 
 export const AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES = ['accepted', 'delivering'] as const
+
+/** Constrained part types that may enter a durable cross-session delivery. */
+export type DeliveryMessagePart = TextUIPart | FileUIPart | ScheduledRunReportPart
+
+/** Either plain text or explicit constrained parts; envelope, role, and lifecycle remain main-owned. */
+export type DeliveryPayload =
+  | { content: string; parts?: never }
+  | { parts: readonly DeliveryMessagePart[]; content?: never }

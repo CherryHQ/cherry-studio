@@ -439,14 +439,16 @@ describe('MessageAnchorLine', () => {
     it('previews a report turn by its marker and the relay reply', () => {
       restoreGeometry = installRailGeometry({ scrollHeight: RAIL_VIEWPORT_PX, clientHeight: RAIL_VIEWPORT_PX }).restore
       const animationFrame = installDeferredAnimationFrame()
-      partsMap['user-2'] = [textPart('Raw report for the Agent')]
-      partsMap['assistant-2'] = [textPart('Relayed summary')]
       const scheduledRunReport = {
         taskId: 'task-1',
         taskName: 'Digest',
         runId: 'run-1',
         firedAt: '2026-12-14T08:00:00.000Z'
       }
+      partsMap['user-2'] = [
+        { type: 'data-scheduled-run-report', data: { ...scheduledRunReport, report: 'Raw report for the Agent' } }
+      ]
+      partsMap['assistant-2'] = [textPart('Relayed summary')]
       const withReport = stableAnchorMessages(
         messages.map((message) => (message.id === 'user-2' ? { ...message, scheduledRunReport } : message)),
         createStableAnchorMessagesCache()

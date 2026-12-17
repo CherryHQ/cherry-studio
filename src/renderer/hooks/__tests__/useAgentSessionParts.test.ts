@@ -5,6 +5,7 @@ import { createElement, type ReactNode, startTransition, Suspense } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 const dataApiMocks = MockUseDataApi
 
@@ -138,10 +139,13 @@ describe('toAgentSessionUIMessage', () => {
 
 describe('toAgentSessionUIMessage scheduled run reports', () => {
   // Catches a forked report copy losing its marker on the way from the row to the message list.
-  it('carries the report snapshot of a forked copy to the message list item', () => {
+  it('derives the report snapshot of a forked copy from its data part', () => {
     const scheduledRunReport = { taskId: 'task-1', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
     const row = sessionMessageRow('report-copy')
-    row.data = { ...row.data, scheduledRunReport }
+    row.data = {
+      ...row.data,
+      parts: [createScheduledRunReportPart({ ...scheduledRunReport, report: 'PR #12 needs your review.' })]
+    }
 
     const item = toMessageListItem(toAgentSessionUIMessage(row), { topicId: 'session-1' })
 
