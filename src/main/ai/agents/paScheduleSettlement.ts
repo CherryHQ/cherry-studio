@@ -180,11 +180,10 @@ export function settleRunTx(tx: DbOrTx, runId: string, outcome: AgentTaskRunOutc
     return false
 
   const current = planForRunTx(tx, run)
-  const authorized = current && verifyPaPlanTx(tx, current.schedule, current.plan)
   const completed = outcome.status === 'completed'
   const actualStatus = outcome.status === 'failed' && run.executionStartedAt === null ? 'skipped' : outcome.status
-  const completedObservation =
-    completed && authorized && current ? completePaObservationTx(tx, run, current.plan) : null
+  // A pause can arrive after the evidence was recorded. Recheck live access before publication.
+  const completedObservation = completed && current ? completePaObservationTx(tx, run, current.plan) : null
   const observation = completedObservation?.resultRef === reply.id ? completedObservation : null
   const keptOutlet = current && personalAssistantService.getCoordinatorBindingTx(tx, current.plan.reportSessionId)
   const intent = completed && current && keptOutlet ? deliveryDecisionTx(tx, run, current.plan) : null
@@ -278,6 +277,12 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
         )
           return false
         if (decision.kind === 'requested' && !provenDecisionTx(tx, run, decision)) return false
+        if (
+          current.plan.delivery === 'conditional' &&
+          current.plan.observeOnCreate &&
+          (!completePaObservationTx(tx, run, current.plan) || !priorPaObservationTx(tx, run, current.plan))
+        )
+          return false
         if (decision.kind === 'automatic' && current.plan.delivery !== 'always') return false
         if (
           decision.kind === 'reminder' &&

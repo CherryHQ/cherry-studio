@@ -18,7 +18,7 @@ import {
   claimOwnerScheduleWakeTx,
   eligibleOwnerScheduleWakeTx,
   listOwnerScheduleRunStatus,
-  pendingOwnerScheduleWakeTx,
+  pendingOwnerScheduleWakesTx,
   readOwnerScheduleAwareness
 } from '../paScheduleAwareness'
 
@@ -122,11 +122,13 @@ describe('scheduled run owner awareness', () => {
       })
     )
     expect(eligibleOwnerScheduleWakeTx(dbh.db, owner.sessionId)).toBeUndefined()
-    expect(pendingOwnerScheduleWakeTx(dbh.db, owner.sessionId)).toEqual({
-      runId: 'run',
-      inputMessageId: 'wake',
-      assistantMessageId: 'wake-reply'
-    })
+    expect(pendingOwnerScheduleWakesTx(dbh.db, owner.sessionId)).toEqual([
+      {
+        runId: 'run',
+        inputMessageId: 'wake',
+        assistantMessageId: 'wake-reply'
+      }
+    ])
     expect(agentSessionMessageService.findCrashOrphanedAssistantMessages().map(({ id }) => id)).not.toContain(
       'wake-reply'
     )
@@ -135,7 +137,7 @@ describe('scheduled run owner awareness', () => {
     expect(dbh.db.select().from(assistantPublicationTable).all()).toHaveLength(0)
 
     dbh.db.update(messages).set({ status: 'success' }).where(eq(messages.id, 'wake-reply')).run()
-    expect(pendingOwnerScheduleWakeTx(dbh.db, owner.sessionId)).toBeUndefined()
+    expect(pendingOwnerScheduleWakesTx(dbh.db, owner.sessionId)).toEqual([])
     expect(eligibleOwnerScheduleWakeTx(dbh.db, owner.sessionId)).toBeUndefined()
   })
 

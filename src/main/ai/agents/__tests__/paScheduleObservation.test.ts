@@ -12,7 +12,10 @@ import { agentSessionMessagePartTable } from '@data/db/schemas/agentSessionMessa
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { assistantPublicationTable } from '@data/db/schemas/personalAssistant'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { readMaterialPartsTx } from '@data/services/assistantMaterials'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -21,12 +24,14 @@ import { PA_OBSERVATION_RECORD_TOOL } from '@main/ai/toolApproval/readonlyEventP
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 
+import { finishManagedScheduleTurn } from '../paScheduleAdmission'
 import {
   firstPaObservedAtTx,
   previousObservation,
   readPaObservationSource,
   recordPaObservation
 } from '../paScheduleObservation'
+import { flushScheduledPublications } from '../paScheduleSettlement'
 
 vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
 
@@ -77,13 +82,16 @@ describe('PA scheduled observations', () => {
     ).toBeUndefined()
   })
 
-  it('uses only successful, still authorized observations with an intact history reference', async () => {
+  async function seedMonitor(workspaceId?: string) {
     directory = await mkdtemp(path.join(os.tmpdir(), 'pa-observation-'))
     const physical = path.join(directory, 'evidence.csv')
     await writeFile(physical, 'risk,A')
     MockApplicationUtils.setService('FileManager', { getPhysicalPath: () => physical })
 
-    const { mainSessionId: sessionId, agentId } = personalAssistantService.ensureGlobal()
+    const origin = personalAssistantService.ensureGlobal()
+    const { mainSessionId: sessionId, agentId } = workspaceId
+      ? personalAssistantService.ensureProjectCoordinator(workspaceId)
+      : origin
     const fileEntryId = randomUUID()
     fixture.db
       .insert(fileEntryTable)
@@ -98,7 +106,7 @@ describe('PA scheduled observations', () => {
     const sourceRef = 'source-input'
     insertAgentSessionMessages(fixture.db, {
       id: sourceRef,
-      sessionId,
+      sessionId: origin.mainSessionId,
       role: 'user',
       status: 'success',
       data: {
@@ -119,12 +127,14 @@ describe('PA scheduled observations', () => {
       revision: 1,
       operationKey: 'create',
       intentDigest: 'fingerprint',
-      originSessionId: sessionId,
+      originSessionId: origin.mainSessionId,
       originSourceRef: sourceRef,
-      targetAuthoritySessionId: sessionId,
-      owner: 'global',
+      targetAuthoritySessionId: origin.mainSessionId,
+      owner: workspaceId ? 'project' : 'global',
+      workspaceId,
+      targetWorkspaceId: workspaceId,
       ownerSessionId: sessionId,
-      reportSessionId: sessionId,
+      reportSessionId: origin.mainSessionId,
       execution: 'coordinate',
       targetSessionId: sessionId,
       targetAgentId: agentId,
@@ -134,7 +144,7 @@ describe('PA scheduled observations', () => {
       instruction: 'Check the risk evidence.',
       timezone: 'Asia/Shanghai',
       observeOnCreate: true,
-      sources: [{ ref: 'f1', name: 'evidence.csv', sessionId, sourceRef, fileEntryId }]
+      sources: [{ ref: 'f1', name: 'evidence.csv', sessionId: origin.mainSessionId, sourceRef, fileEntryId }]
     }
     const taskId = jobScheduleService.create({
       type: 'agent.task',
@@ -145,7 +155,7 @@ describe('PA scheduled observations', () => {
       metadata: { paPlan: plan }
     }).id
     const wall = vi.spyOn(Date, 'now')
-    function run(id: string, time: number, initialize = false) {
+    function run(id: string, time: number, initialize = false, notice?: string) {
       wall.mockReturnValue(time)
       const turn = { sessionId, inputId: id + '-in', assistantMessageId: id + '-out' }
       insertAgentSessionMessages(fixture.db, [
@@ -165,7 +175,19 @@ describe('PA scheduled observations', () => {
                 toolCallId: id + '-observation',
                 input: { observation: 'Risk A present.' },
                 output: 'Recorded'
-              }
+              },
+              ...(notice
+                ? [
+                    {
+                      type: 'dynamic-tool' as const,
+                      toolName: 'schedule_request_delivery',
+                      toolCallId: 'notify',
+                      state: 'output-available' as const,
+                      input: { outcome: 'notify', message: notice },
+                      output: 'Staged'
+                    }
+                  ]
+                : [])
             ]
           }
         }
@@ -192,6 +214,58 @@ describe('PA scheduled observations', () => {
     const settle = (id: string, status: 'completed' | 'failed') =>
       fixture.db.update(agentTaskRunTable).set({ status }).where(eq(agentTaskRunTable.id, id)).run()
 
+    return { run, settle, sessionId, taskId, plan, sourceRef }
+  }
+
+  it('keeps both confirmed observations and one private notice when the project pauses during settlement', async () => {
+    const workspaceId = agentWorkspaceService.findOrCreateByPath(path.join(os.tmpdir(), 'pa-risks')).id
+    personalAssistantService.enableProject({ workspaceId })
+    const { run, settle, sessionId, taskId, plan } = await seedMonitor(workspaceId)
+    const first = run('first', 1000, true)
+    await readPaObservationSource(first, 'f1')
+    recordPaObservation(first, 'first-observation')
+    settle('first', 'completed')
+    const notice = 'Risk B needs review'
+    const current = run('second', 2000, false, notice)
+    await readPaObservationSource(current, 'f1')
+    recordPaObservation(current, 'second-observation')
+    const db = fixture.db
+    const saved = () => agentTaskRunService.getManagedRunTx(db, 'second')!
+    expect(
+      agentTaskRunService.requestManagedDeliveryTx(db, saved(), {
+        kind: 'requested',
+        callId: 'notify',
+        text: notice,
+        attachments: []
+      })
+    ).toBe(true)
+    const change = (state: 'paused' | 'active') =>
+      personalAssistantService.updateProject(workspaceId, {
+        state,
+        expectedRevision: personalAssistantService.resolveProject(workspaceId).revision
+      })
+    change('paused')
+    expect(
+      finishManagedScheduleTurn({
+        sessionId,
+        assistantMessageId: current.assistantMessageId,
+        boundary: 'turn',
+        status: 'success'
+      })
+    ).toBe(true)
+    expect(saved()).toMatchObject({ taskId, status: 'completed', report: 'pending', observedAt: 2000 })
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
+    expect(db.select().from(assistantPublicationTable).all()).toEqual([])
+    change('active')
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(true)
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
+    expect(db.select().from(assistantPublicationTable).all()).toMatchObject([
+      { sessionId: plan.reportSessionId, text: notice }
+    ])
+  })
+
+  it('uses only successful, still authorized observations with an intact history reference', async () => {
+    const { run, settle, sessionId, taskId, plan, sourceRef } = await seedMonitor()
     const failed = run('initial-failed', 1000, true)
     expect(() => recordPaObservation(failed, 'initial-failed-observation')).toThrow()
     settle('initial-failed', 'failed')

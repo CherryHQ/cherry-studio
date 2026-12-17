@@ -9,7 +9,7 @@ import {
   assertOwnerScheduleWakeTx,
   claimOwnerScheduleWakeTx,
   PA_SCHEDULE_WAKE_INPUT,
-  pendingOwnerScheduleWakeTx
+  pendingOwnerScheduleWakesTx
 } from './paScheduleAwareness'
 import { holdOrRetireScheduleInput } from './paScheduleRecovery'
 
@@ -56,10 +56,20 @@ export async function startOwnerScheduleWake(input: {
 
 /** Reuse the reserved owner input or let native recovery finish the input it already owns. */
 export async function reconcileOwnerScheduleWake(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+  const db = application.get('DbService').getDb()
+  for (const pending of pendingOwnerScheduleWakesTx(db, sessionId)) {
+    if (await reconcileWake(sessionId, pending, subscriber)) return true
+  }
+  return false
+}
+
+async function reconcileWake(
+  sessionId: string,
+  pending: WakeReplay & { runId: string },
+  subscriber: StreamListener
+): Promise<boolean> {
   const runtime = application.get('AgentSessionRuntimeService')
   const db = application.get('DbService').getDb()
-  const pending = pendingOwnerScheduleWakeTx(db, sessionId)
-  if (!pending) return false
   if (runtime.isSessionBusy(sessionId) || runtime.isDeliverySettlementPending(sessionId, pending.assistantMessageId))
     return true
   if (await holdOrRetireScheduleInput({ sessionId, ...pending, wake: true })) return false

@@ -303,9 +303,21 @@ export function completePaObservationTx(
     return null
   const schedule = jobScheduleService.getByIdTx(tx, run.taskId)
   const current = schedule && readPaPlan(schedule.metadata)
-  if (!schedule || !current || current.revision !== plan.revision || !verifyPaPlanTx(tx, schedule, current)) return null
+  if (
+    !schedule ||
+    !current ||
+    current.removed ||
+    current.revision !== plan.revision ||
+    current.targetAgentId !== run.agentId
+  )
+    return null
   const evidence = readEvidence(run)
-  if (!evidence?.callId || evidence.sourceKey !== sourceKey(current) || !observationTextTx(tx, run, evidence.callId))
+  if (
+    !evidence?.callId ||
+    evidence.sourceKey !== sourceKey(current) ||
+    current.sources.some(({ ref }) => !evidence.readRefs.includes(ref)) ||
+    !observationTextTx(tx, run, evidence.callId)
+  )
     return null
   return { observedAt: run.observedAt, resultRef: run.assistantMessageId }
 }

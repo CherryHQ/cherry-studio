@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 
 import { application } from '@application'
@@ -359,7 +359,7 @@ export function ownerScheduleWakeTargetsTx(tx: DbOrTx): string[] {
     .filter(Boolean)
 }
 
-export function pendingOwnerScheduleWakeTx(tx: DbOrTx, sessionId: string) {
+export function pendingOwnerScheduleWakesTx(tx: DbOrTx, sessionId: string) {
   return tx
     .select({ runId: runs.id, inputMessageId: messages.id, assistantMessageId: replies.id })
     .from(runs)
@@ -372,8 +372,8 @@ export function pendingOwnerScheduleWakeTx(tx: DbOrTx, sessionId: string) {
         sql`${messages.data} ->> '$.paScheduleWake' = ${runs.id}`
       )
     )
-    .orderBy(desc(replies.createdAt))
-    .get()
+    .orderBy(asc(replies.createdAt), asc(replies.id))
+    .all()
 }
 
 /** Restore the confined native profile only from the private Product input and its run receipt. */
